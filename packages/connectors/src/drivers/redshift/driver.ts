@@ -7,15 +7,15 @@ import {
   redact,
   unavailable,
 } from "../../errors.ts";
-import type { LexerDialect } from "../../sql-lexer.ts";
-import type {
-  Connection,
-  Driver,
-  IntrospectedTable,
-  IntrospectOptions,
-  RunHandle,
-  RunOptions,
-  RunRequest,
+import {
+  type Connection,
+  DEFAULT_STATEMENT_LIMIT,
+  type Driver,
+  type IntrospectedTable,
+  type IntrospectOptions,
+  type RunHandle,
+  type RunOptions,
+  type RunRequest,
 } from "../../types.ts";
 import { type WireEngine, WirePool } from "../postgres/wire.ts";
 import {
@@ -66,19 +66,6 @@ const FORM_OPTIONS: ServerFormOptions = {
   host: "examplecluster.abc123xyz789.us-east-1.redshift.amazonaws.com",
   database: "dev",
   connections: 4,
-};
-
-/**
- * Redshift's SQL as the statement gate reads it: backslash escapes in every
- * string, `$$` strings, and nested block comments.
- */
-const REDSHIFT_LEXER: LexerDialect = {
-  backslashEscapes: "always",
-  dollarQuotes: true,
-  nestedComments: true,
-  mysqlComments: false,
-  bracketNames: false,
-  backtickNames: false,
 };
 
 const READS = new Set(["SELECT", "SHOW", "EXPLAIN"]);
@@ -266,6 +253,9 @@ export function redshiftDriver(): Driver {
     id: "redshift",
     displayName: "Amazon Redshift",
     form: serverForm(FORM_OPTIONS),
+    // A cluster, which queues statements past its own slots (WLM).
+    defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
+    statementLimitPerServer: false,
     capabilities: {
       structured: true,
       native: true,
@@ -297,7 +287,6 @@ export function redshiftDriver(): Driver {
       }
       const engine: WireEngine = {
         displayName: "Redshift",
-        lexer: REDSHIFT_LEXER,
         reads: READS,
         parser: redshiftTypeParser,
         column: (oid) => ({ databaseType: redshiftTypeName(oid), baseType: redshiftBaseType(oid) }),

@@ -48,13 +48,14 @@ export interface StartOptions {
  */
 const connectContextOf =
   (config: Config): ConnectContextFactory =>
-  ({ sourceTimeZone, session }) =>
+  ({ sourceTimeZone, session, languages }) =>
     createConnectContext({
       allowedHosts: config.allowedHosts,
       fileRoots: [config.filesDir, ...config.fileRoots],
       deniedDirectories: [config.dataDir],
       sourceTimeZone,
       session,
+      languages,
     });
 
 /**

@@ -6,11 +6,11 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   collect,
-  createConnectContext,
   createSampleDatabase,
   type IntrospectedTable,
   sqliteDriver,
 } from "../src/index.ts";
+import { contextFor } from "./support/languages.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
 const base = mkdtempSync(join(tmpdir(), "novi-sample-"));
@@ -109,7 +109,7 @@ describe("createSampleDatabase", { timeout: 30_000 }, () => {
   it("reads through the SQLite driver with its keys and row counts", async () => {
     const connection = await sqliteDriver().connect(
       { path },
-      createConnectContext({ fileRoots: [base] }),
+      contextFor("sqlite", { fileRoots: [base] }),
     );
     try {
       const tables: IntrospectedTable[] = [];

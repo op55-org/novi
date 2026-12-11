@@ -1,114 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { SQLITE_FUNCTIONS, valueAt } from "@novi/core";
-import { afterAll, describe, expect, it } from "vitest";
-import { collect, createConnectContext, type StopOutcome, sqliteDriver } from "../src/index.ts";
-import { describeConformance, type Engine } from "./support/conformance.ts";
+import { valueAt } from "@novi/core";
+import { describe, expect, it } from "vitest";
+import { collect, type StopOutcome, sqliteDriver } from "../src/index.ts";
+import { ALL_FUNCTIONS, context, path, root } from "./engines/sqlite.ts";
+import { contextFor } from "./support/languages.ts";
 import { TEST_RUN } from "./support/run-id.ts";
-
-const FIXTURE = `
-CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
-CREATE TABLE orders (
-  id INTEGER PRIMARY KEY,
-  customer_id INTEGER REFERENCES customers (id),
-  total DECIMAL(12, 2),
-  created_at DATETIME
-);
-CREATE VIEW big_orders AS SELECT * FROM orders WHERE total > 100;
-CREATE TABLE types_demo (
-  id INTEGER PRIMARY KEY, small_int INTEGER, big_int BIGINT, ratio REAL, amount DECIMAL(12, 2),
-  wide TEXT, flag BOOLEAN, day DATE, local_ts DATETIME, instant DATETIME, clock TIME, doc JSON,
-  bytes BLOB, label TEXT
-);
-INSERT INTO customers VALUES (1, 'Ann Okafor'), (2, 'Bo Lindqvist'), (3, 'O''Brien; DROP TABLE customers');
-INSERT INTO orders VALUES
-  (1, 1, 25.5, '2024-01-02 10:00:00'), (2, 1, 150, '2024-02-03 11:00:00'), (3, 2, 300.25, '2024-03-04 12:00:00');
-INSERT INTO types_demo VALUES
-  (1, 42, 9007199254740993, 1.25, 12345.67, '12345678901234567890.123', 1, '2024-03-10',
-   '2024-03-10 12:30:00', '2024-03-10T12:30:00Z', '13:45:30', '{"a":1}', x'0102', 'héllo'),
-  (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
-`;
-
-const base = mkdtempSync(join(tmpdir(), "novi-sqlite-"));
-const root = join(base, "data");
-const outside = join(base, "outside");
-mkdirSync(root);
-mkdirSync(outside);
-const path = join(root, "fixture.db");
-const db = new DatabaseSync(path);
-db.exec(FIXTURE);
-db.close();
-writeFileSync(
-  join(root, "notes.txt"),
-  "These are not a database, but they are long enough to be read as a file header.",
-);
-writeFileSync(join(outside, "elsewhere.db"), "");
-afterAll(() => rmSync(base, { recursive: true, force: true }));
-
-/** Every function Novi has for SQLite, as the SQLite dialect asks for them. */
-const ALL_FUNCTIONS = [
-  ...Object.keys(SQLITE_FUNCTIONS.scalar),
-  ...Object.keys(SQLITE_FUNCTIONS.aggregate),
-];
-const context = createConnectContext({
-  fileRoots: [root],
-  session: { functions: ALL_FUNCTIONS },
-});
-
-describeConformance(
-  "SQLite",
-  async (): Promise<Engine> => ({
-    driver: sqliteDriver(),
-    config: { path, maxConnections: 1 },
-    context,
-    param: () => "?",
-    // Each row takes many steps, so the thread returns to JavaScript between
-    // them and a stopped worker exits soon.
-    slowQuery:
-      "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000000) SELECT x FROM c WHERE x % 5000000 = 0",
-    manyRows: (count) =>
-      `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ${count}) SELECT x, 'row ' || x AS label FROM c`,
-    wideRows: (count, width) =>
-      `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ${count}) SELECT x, replace(hex(zeroblob(${width})), '00', 'x') AS label FROM c`,
-    denseRows: (count) =>
-      `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ${count}) SELECT x % 2 AS x FROM c`,
-    schema: null,
-    comments: false,
-    wideDecimals: false,
-    createdAt: "iso-text",
-    stopWithinMs: 1500,
-    failures: [
-      {
-        name: "a missing file",
-        config: { path: join(root, "missing.db") },
-        code: "datasource-unavailable",
-        message: /no file/,
-      },
-      {
-        name: "a file outside the roots",
-        config: { path: join(outside, "elsewhere.db") },
-        code: "forbidden",
-        message: /NOVI_FILE_ROOTS/,
-      },
-      {
-        name: "a file that is not a database",
-        config: { path: join(root, "notes.txt") },
-        code: "datasource-unavailable",
-        message: /not a SQLite database/,
-      },
-      {
-        name: "a relative path",
-        config: { path: "fixture.db" },
-        code: "datasource-unavailable",
-        message: /full path/,
-      },
-      { name: "no path", config: {}, code: "invalid-request", message: /path of the SQLite file/ },
-    ],
-    stop: async () => undefined,
-  }),
-);
 
 const limits = { maxRows: 100, maxBytes: 1_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
 
@@ -175,7 +72,7 @@ describe("SQLite specifics", () => {
   });
 
   it("registers only what the session names, and refuses a name it does not have", async () => {
-    const own = createConnectContext({ fileRoots: [root], session: { functions: ["novi_fold"] } });
+    const own = contextFor("sqlite", { fileRoots: [root], session: { functions: ["novi_fold"] } });
     const connection = await sqliteDriver().connect({ path }, own);
     try {
       const listed = await collect(
@@ -194,7 +91,7 @@ describe("SQLite specifics", () => {
     } finally {
       await connection.close();
     }
-    const unknown = createConnectContext({ fileRoots: [root], session: { functions: ["nope"] } });
+    const unknown = contextFor("sqlite", { fileRoots: [root], session: { functions: ["nope"] } });
     await expect(sqliteDriver().connect({ path }, unknown)).rejects.toMatchObject({
       code: "unsupported",
     });

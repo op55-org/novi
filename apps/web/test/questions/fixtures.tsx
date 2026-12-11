@@ -141,6 +141,7 @@ export const datasource: DatasourceSummary = {
         dashCommentNeedsSpace: false,
         hashComments: false,
         nestedBlockComments: false,
+        executableComments: false,
         placeholders: { question: true, dollarNumber: false, named: [":", "@", "$"] },
       },
       sql: true,
@@ -166,6 +167,7 @@ export const patternLanguage: SourceLanguage = {
     dashCommentNeedsSpace: false,
     hashComments: false,
     nestedBlockComments: false,
+    executableComments: false,
     regexes: {
       afterWords: ["SELECT", "FROM", "WHERE", "BY", "AND", "OR"],
       afterSigns: [

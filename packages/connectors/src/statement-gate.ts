@@ -1,10 +1,11 @@
-import { NoviError } from "@novi/core";
+import { type NativeSyntax, NoviError } from "@novi/core";
 import { emptyStatement, multipleStatements, notReadOnly } from "./errors.ts";
-import { type LexerDialect, leadingKeyword, lex, type Statement } from "./sql-lexer.ts";
+import { leadingKeyword, lex, type Statement } from "./sql-lexer.ts";
 
 /** What a driver lets through before the engine sees a statement. */
 export interface GateRules {
-  lexer: LexerDialect;
+  /** How the language writes strings, quoted names, and comments (`ConnectContext.syntax`). */
+  syntax: NativeSyntax;
   /** Leading keywords of statements that only read (`SELECT`, `VALUES`, ...). */
   reads: ReadonlySet<string>;
   /** Words refused anywhere in a statement, each with the refusal's message. */
@@ -24,7 +25,7 @@ export interface GateRules {
  * read-only transaction or connection is the second.
  */
 export function checkStatement(text: string, rules: GateRules): Statement {
-  const lexed = lex(text, rules.lexer);
+  const lexed = lex(text, rules.syntax);
   if (lexed.unterminated) {
     throw new NoviError(
       "invalid-query",

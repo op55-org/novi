@@ -1,7 +1,7 @@
 import type { NativeQuery, ParameterValues, TemplateTag } from "@novi/core";
 import { isNoviError, nativeQuerySchema } from "@novi/core";
 import { lex, templateTags } from "@novi/query";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   mysql,
   type NativeLanguage,
@@ -10,8 +10,9 @@ import {
   sqlite,
   templatePlace,
 } from "../src/index.ts";
-import { type Engine, openEngines } from "./engines.ts";
-import { DATASOURCE, nativeTable, relations, SCHEMAS } from "./fixtures.ts";
+import { type Engine, forEachEngine } from "./engines.ts";
+import { DATASOURCE, nativeTable, relations, schemaOf } from "./fixtures.ts";
+import { bindsOrRefuses } from "./harness.ts";
 
 /** Native queries: the lexer, template tags, optional clauses, and field filters. */
 
@@ -255,145 +256,131 @@ describe("renderNative", () => {
   });
 });
 
-describe("native queries on the engines", () => {
-  let engines: Engine[] = [];
-  beforeAll(async () => {
-    engines = await openEngines();
-  });
-  afterAll(async () => {
-    for (const engine of engines) await engine.close();
-  });
-
-  it("run with every kind of tag, the same on every engine", async () => {
-    const results = [];
-    for (const engine of engines) {
-      const query = native(
-        `select id, '{{not a tag}}' as text from ${nativeTable(engine, "orders")} o
+forEachEngine(({ engines, it }) => {
+  describe("native queries on the engines", () => {
+    it("run with every kind of tag, the same on every engine", async () => {
+      const results = [];
+      for (const engine of engines) {
+        const query = native(
+          `select id, '{{not a tag}}' as text from ${nativeTable(engine, "orders")} o
          where {{created}} [[ and status = {{status}} ]] and quantity in ({{quantities}}) -- {{ignored}}
          order by id`,
-        [
-          { name: "status", kind: "value", type: "text" },
-          { name: "quantities", kind: "value", type: "number", multiple: true },
-          {
-            name: "created",
-            kind: "field-filter",
-            type: "date-range",
-            field: {
-              schema: SCHEMAS[engine.id],
-              table: "orders",
-              column: "created_at",
-              alias: "o",
+          [
+            { name: "status", kind: "value", type: "text" },
+            { name: "quantities", kind: "value", type: "number", multiple: true },
+            {
+              name: "created",
+              kind: "field-filter",
+              type: "date-range",
+              field: {
+                schema: schemaOf(engine.id),
+                table: "orders",
+                column: "created_at",
+                alias: "o",
+              },
             },
+          ],
+        );
+        const info = relations(engine.id)
+          .find((relation) => relation.name === "orders")
+          ?.columns.find((column) => column.name === "created_at");
+        const rendered = renderNative(
+          query,
+          {
+            created: { type: "absolute", from: "2026-02-01", to: "2026-03-08" },
+            quantities: [1, 2, 3],
           },
-        ],
-      );
-      const info = relations(engine.id)
-        .find((relation) => relation.name === "orders")
-        ?.columns.find((column) => column.name === "created_at");
-      const rendered = renderNative(
-        query,
-        {
-          created: { type: "absolute", from: "2026-02-01", to: "2026-03-08" },
-          quantities: [1, 2, 3],
-        },
-        engine.dialect,
-        { ...options, reportTimeZone: "America/New_York", field: () => info },
-      );
-      results.push(await engine.raw(rendered.text, rendered.params));
-    }
-    // Feb 1st to March 8th inclusive, in New York: orders 3 and 4 (order 2 is January 31st there).
-    for (const rows of results) {
-      expect(rows.map((row) => [Number(row[0]), row[1]])).toEqual([
-        [3, "{{not a tag}}"],
-        [4, "{{not a tag}}"],
-      ]);
-    }
-  });
-});
-
-describe("tag values on the engines", () => {
-  let engines: Engine[] = [];
-  beforeAll(async () => {
-    engines = await openEngines();
-  });
-  afterAll(async () => {
-    for (const engine of engines) await engine.close();
-  });
-
-  const ids = async (engine: Engine, query: NativeQuery, values: ParameterValues) => {
-    const rendered = renderNative(query, values, engine.dialect, options);
-    const rows = await engine.raw(rendered.text, rendered.params);
-    return rows.map((row) => Number(row[0]));
-  };
-
-  it("take the default when absent, filter nothing when cleared, and refuse a required one", async () => {
-    for (const engine of engines) {
-      const tags = (required: boolean): TemplateTag[] => [
-        { name: "status", kind: "value", type: "text", default: "pending", required },
-        {
-          name: "qty",
-          kind: "field-filter",
-          type: "number",
-          default: 1,
-          field: { schema: SCHEMAS[engine.id], table: "orders", column: "quantity", alias: "o" },
-        },
-      ];
-      const query = native(
-        `select id from ${nativeTable(engine, "orders")} o where 1 = 1 [[ and status = {{status}} ]] and {{qty}} order by id`,
-        tags(false),
-      );
-      const found = {
-        absent: await ids(engine, query, {}),
-        cleared: await ids(engine, query, { status: null }),
-        bothCleared: await ids(engine, query, { status: null, qty: null }),
-        emptyList: await ids(engine, query, { status: null, qty: [] }),
-        given: await ids(engine, query, { status: "paid" }),
-      };
-      expect({ engine: engine.name, found }).toEqual({
-        engine: engine.name,
-        found: {
-          absent: [3],
-          cleared: [1, 3, 5],
-          bothCleared: [1, 2, 3, 4, 5, 6, 7, 8],
-          emptyList: [1, 2, 3, 4, 5, 6, 7, 8],
-          given: [1],
-        },
-      });
-      const required = native(query.text, tags(true));
-      expect(await ids(engine, required, {})).toEqual([3]);
-      expect(errorOf(() => renderNative(required, { status: null }, engine.dialect, options))).toBe(
-        "invalid-query: status needs a value.",
-      );
-    }
-  });
-
-  it("keep numbers a double would change exact", async () => {
-    for (const engine of engines) {
-      const query = native("select 1 from (select 9007199254740993 as id) big where id = {{n}}", [
-        { name: "n", kind: "value", type: "number" },
-      ]);
-      const found = {
-        exact: (await ids(engine, query, { n: "9007199254740993" })).length,
-        neighbour: (await ids(engine, query, { n: "9007199254740992" })).length,
-      };
-      expect({ engine: engine.name, found }).toEqual({
-        engine: engine.name,
-        found: { exact: 1, neighbour: 0 },
-      });
-      const decimal = native("select 1 from (select 1 as one) t where {{a}} > {{b}}", [
-        { name: "a", kind: "value", type: "number" },
-        { name: "b", kind: "value", type: "number" },
-      ]);
-      const values = { a: "0.1234567890123456789", b: "0.1234567890123456788" };
-      // SQLite has no exact decimals: both would be the same double there, so it refuses them.
-      if (engine.id === "sqlite") {
-        await expect(ids(engine, decimal, values)).rejects.toThrow(/cannot hold the number/);
-        continue;
+          engine.dialect,
+          { ...options, reportTimeZone: "America/New_York", field: () => info },
+        );
+        results.push(await engine.raw(rendered.text, rendered.params));
       }
-      expect({ engine: engine.name, rows: await ids(engine, decimal, values) }).toEqual({
-        engine: engine.name,
-        rows: [1],
-      });
-    }
+      // Feb 1st to March 8th inclusive, in New York: orders 3 and 4 (order 2 is January 31st there).
+      for (const rows of results) {
+        expect(rows.map((row) => [Number(row[0]), row[1]])).toEqual([
+          [3, "{{not a tag}}"],
+          [4, "{{not a tag}}"],
+        ]);
+      }
+    });
+  });
+
+  describe("tag values on the engines", () => {
+    const ids = async (engine: Engine, query: NativeQuery, values: ParameterValues) => {
+      const rendered = renderNative(query, values, engine.dialect, options);
+      const rows = await engine.raw(rendered.text, rendered.params);
+      return rows.map((row) => Number(row[0]));
+    };
+
+    it("take the default when absent, filter nothing when cleared, and refuse a required one", async () => {
+      for (const engine of engines) {
+        const tags = (required: boolean): TemplateTag[] => [
+          { name: "status", kind: "value", type: "text", default: "pending", required },
+          {
+            name: "qty",
+            kind: "field-filter",
+            type: "number",
+            default: 1,
+            field: { schema: schemaOf(engine.id), table: "orders", column: "quantity", alias: "o" },
+          },
+        ];
+        const query = native(
+          `select id from ${nativeTable(engine, "orders")} o where 1 = 1 [[ and status = {{status}} ]] and {{qty}} order by id`,
+          tags(false),
+        );
+        const found = {
+          absent: await ids(engine, query, {}),
+          cleared: await ids(engine, query, { status: null }),
+          bothCleared: await ids(engine, query, { status: null, qty: null }),
+          emptyList: await ids(engine, query, { status: null, qty: [] }),
+          given: await ids(engine, query, { status: "paid" }),
+        };
+        expect({ engine: engine.name, found }).toEqual({
+          engine: engine.name,
+          found: {
+            absent: [3],
+            cleared: [1, 3, 5],
+            bothCleared: [1, 2, 3, 4, 5, 6, 7, 8],
+            emptyList: [1, 2, 3, 4, 5, 6, 7, 8],
+            given: [1],
+          },
+        });
+        const required = native(query.text, tags(true));
+        expect(await ids(engine, required, {})).toEqual([3]);
+        expect(
+          errorOf(() => renderNative(required, { status: null }, engine.dialect, options)),
+        ).toBe("invalid-query: status needs a value.");
+      }
+    });
+
+    it("keep numbers a double would change exact", async () => {
+      for (const engine of engines) {
+        const query = native("select 1 from (select 9007199254740993 as id) big where id = {{n}}", [
+          { name: "n", kind: "value", type: "number" },
+        ]);
+        const found = {
+          exact: (await ids(engine, query, { n: "9007199254740993" })).length,
+          neighbour: (await ids(engine, query, { n: "9007199254740992" })).length,
+        };
+        expect({ engine: engine.name, found }).toEqual({
+          engine: engine.name,
+          found: { exact: 1, neighbour: 0 },
+        });
+        const decimal = native("select 1 from (select 1 as one) t where {{a}} > {{b}}", [
+          { name: "a", kind: "value", type: "number" },
+          { name: "b", kind: "value", type: "number" },
+        ]);
+        const values = { a: "0.1234567890123456789", b: "0.1234567890123456788" };
+        // Where the dialect cannot bind them exactly (SQLite's would both be one double), it refuses them.
+        if (bindsOrRefuses(engine.dialect, values.a) !== "bound") {
+          await expect(ids(engine, decimal, values)).rejects.toThrow(/cannot hold the number/);
+          continue;
+        }
+        expect({ engine: engine.name, rows: await ids(engine, decimal, values) }).toEqual({
+          engine: engine.name,
+          rows: [1],
+        });
+      }
+    });
   });
 });

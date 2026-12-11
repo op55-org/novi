@@ -102,6 +102,12 @@ interface SubqueryColumn extends Carried {
    * question's column. A column a stage computed holds what it computed.
    */
   stored?: boolean | undefined;
+  /**
+   * The date-and-time type of a native question's column that its dialect
+   * does not classify (`Dialect.nativeTimes`): the column is refused where
+   * it is read.
+   */
+  unclassified?: string | undefined;
 }
 
 /**
@@ -492,7 +498,7 @@ export class QueryCompiler {
       columns: columns.map((column, index) => ({
         alias: `c${index}`,
         type: column.baseType,
-        time: nativeTime(column, this.statement.dialect),
+        ...nativeTime(column, this.statement.dialect),
         databaseType: column.databaseType,
         widthUnknown: exactNumber(column.baseType) && column.databaseType === undefined,
         stored: true,
@@ -542,6 +548,12 @@ export class QueryCompiler {
    * column of that type.
    */
   private subqueryColumn(reference: Sql, found: SubqueryColumn): Compiled {
+    if (found.unclassified !== undefined) {
+      throw new NoviError(
+        "unsupported",
+        `A column of the question this is built on holds dates and times of the type ${found.unclassified === "" ? "its database did not name" : found.unclassified}, and Novi does not know whether ${this.statement.dialect.displayName} keeps instants or wall-clock times in it. Cast the column in that question's SQL to a type of dates and times Novi reads, or leave it out.`,
+      );
+    }
     if (found.stored && found.type === "string" && found.databaseType !== undefined) {
       const text = this.storedText(reference, found.databaseType);
       if (text !== undefined) return text;
@@ -617,7 +629,7 @@ export class QueryCompiler {
   /** Refuses a step whose aggregates the dialect cannot compute together (`Dialect.aggregateConflict`). */
   private checkAggregates(stage: ResolvedStage): void {
     const { dialect } = this.statement;
-    if (dialect.aggregateConflict === undefined) return;
+    if (dialect.aggregateConflict === null) return;
     // Each aggregate function, with the first measure that uses it.
     const measures = new Map<string, string>();
     for (const output of stage.outputs) {
@@ -1162,7 +1174,7 @@ export class QueryCompiler {
         "\n",
       );
     }
-    if (dialect.mergesSubqueries === true && this.mergedSize(written) > MAX_MERGED_SIZE) {
+    if (dialect.mergesSubqueries && this.mergedSize(written) > MAX_MERGED_SIZE) {
       this.statement.report(
         `stages[${stage.index}]`,
         "too-large",
@@ -1525,7 +1537,7 @@ export class QueryCompiler {
           body.push(sql`ORDER BY ${join([...start.limit.order], ", ")}`);
         }
         body.push(this.statement.dialect.limit(start.limit.rows));
-      } else if (fence !== undefined) body.push(raw(fence));
+      } else if (fence !== null) body.push(raw(fence));
       from = sql`(${join(body, "\n")}) AS ${raw(alias)}`;
       carrier = alias;
       for (const [index, value] of computed) known.set(index, value);
@@ -1570,11 +1582,18 @@ export class QueryCompiler {
   }
 }
 
-/** How a native question's time column reads, from the type its driver reported (`Dialect.nativeTime`). */
-function nativeTime(column: QueryColumn, dialect: Dialect): TimeRep | undefined {
-  if (column.baseType === "date") return "date";
-  if (column.baseType !== "datetime") return undefined;
+/**
+ * How a native question's time column reads, from the type its driver
+ * reported (`Dialect.nativeTimes`); for a date and time of a type the
+ * dialect does not classify, that type, refused where the column is read.
+ */
+function nativeTime(
+  column: QueryColumn,
+  dialect: Dialect,
+): { time?: TimeRep; unclassified?: string } {
+  if (column.baseType === "date") return { time: "date" };
+  if (column.baseType !== "datetime") return {};
   const type = column.databaseType ?? "";
-  if (dialect.nativeTime !== undefined) return dialect.nativeTime(type);
-  return /time zone|tz/i.test(type) ? "instant" : "source-local";
+  const found = dialect.nativeTimes.find((each) => each.pattern.test(type));
+  return found === undefined ? { unclassified: type } : { time: found.time };
 }

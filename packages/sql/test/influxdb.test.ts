@@ -30,8 +30,11 @@ import {
   sql,
   sqlLanguage,
 } from "../src/index.ts";
-import { type Engine, openInfluxdb, run } from "./engines.ts";
+import { isLacking } from "./engines/descriptor.ts";
+import { INFLUXDB, openInfluxdb } from "./engines/influxdb.ts";
+import { type Engine, forEachEngine, run } from "./engines.ts";
 import { DATASOURCE } from "./fixtures.ts";
+import { expectNested } from "./nested-arrays.ts";
 import { between, mulberry32, pick } from "./random.ts";
 
 /**
@@ -111,7 +114,7 @@ function clickedMonth(start: number): StructuredQuery {
   return drill.query;
 }
 
-describe("InfluxDB statements", () => {
+describe("InfluxDB statements", { meta: { engine: "influxdb" } }, () => {
   it("bind every value as a `$n` parameter, never as text", () => {
     const request = compiled(
       rowsWhere([
@@ -267,7 +270,7 @@ describe("InfluxDB statements", () => {
  * strings, names, and regular expressions hide `{{`, and every value is a
  * named parameter.
  */
-describe("InfluxQL", () => {
+describe("InfluxQL", { meta: { engine: "influxdb" } }, () => {
   const tagNames = (text: string) => templateTags(text, influxql.syntax).names;
   const native = (text: string, tags: TemplateTag[]): NativeQuery => ({
     type: "native",
@@ -426,10 +429,13 @@ describe("InfluxQL", () => {
  * in New York: every row a range holds is counted, whatever its
  * nanoseconds below the millisecond.
  */
-describe("InfluxDB `time` on a server", () => {
+describe("InfluxDB `time` on a server", { meta: { engine: "influxdb" } }, () => {
   let engine: Engine | null = null;
+  let lacking = "No InfluxDB server.";
   beforeAll(async () => {
-    engine = await openInfluxdb();
+    const opened = await openInfluxdb();
+    if (isLacking(opened)) lacking = opened.lacking;
+    else engine = opened;
     await engine?.create(
       "cpu",
       [
@@ -464,7 +470,7 @@ describe("InfluxDB `time` on a server", () => {
     count(cpuQuery({ filters, aggregations: [{ name: "count", expr: call("count", []) }] }));
 
   it("counts the last nanosecond of a day in that day", async (context) => {
-    if (engine === null) context.skip();
+    if (engine === null) context.skip(lacking);
     expect(await countWhere([call("=", [col("time"), lit("2026-02-28", "date")])])).toEqual([[2]]);
     expect(await countWhere([call("=", [col("time"), lit("2026-03-01", "date")])])).toEqual([[1]]);
     expect(
@@ -475,7 +481,7 @@ describe("InfluxDB `time` on a server", () => {
   });
 
   it("counts by month, and the rows behind a clicked month are the month's", async (context) => {
-    if (engine === null) context.skip();
+    if (engine === null) context.skip(lacking);
     expect(await count(byMonth)).toEqual([
       [Date.parse("2026-02-01T05:00:00Z"), 2],
       [Date.parse("2026-03-01T05:00:00Z"), 2],
@@ -486,7 +492,7 @@ describe("InfluxDB `time` on a server", () => {
   });
 
   it("says what to do where the filters on time leave no time, which InfluxDB refuses", async (context) => {
-    if (engine === null) context.skip();
+    if (engine === null) context.skip(lacking);
     const refusal = await countWhere([
       call(">=", [col("time"), lit("2026-03-02", "date")]),
       call("<", [col("time"), lit("2026-03-01", "date")]),
@@ -498,7 +504,7 @@ describe("InfluxDB `time` on a server", () => {
   });
 
   it("selects every row a shown time stands for, and none it does not", async (context) => {
-    if (engine === null) context.skip();
+    if (engine === null) context.skip(lacking);
     const shown = lit("2026-03-01T04:59:59.999Z", "datetime");
     const at = (operator: string) => countWhere([call(operator, [col("time"), shown])]);
     expect(await at("=")).toEqual([[2]]);
@@ -526,7 +532,7 @@ describe("InfluxDB `time` on a server", () => {
  * on a time is not read on a zone's clock but UTC's: what is read there is
  * missing, as on MariaDB past its range.
  */
-describe("InfluxDB `time` at the ends of what it stores", () => {
+describe("InfluxDB `time` at the ends of what it stores", { meta: { engine: "influxdb" } }, () => {
   const STORED = [
     "-9223372036854775808",
     "-9223372036854000001",
@@ -560,8 +566,11 @@ describe("InfluxDB `time` at the ends of what it stores", () => {
   const byId = { orderBy: [{ by: col("id"), direction: "asc" as const }] };
 
   let engine: Engine | null = null;
+  let lacking = "No InfluxDB server.";
   beforeAll(async () => {
-    engine = await openInfluxdb();
+    const opened = await openInfluxdb();
+    if (isLacking(opened)) lacking = opened.lacking;
+    else engine = opened;
     await engine?.create(
       "edges",
       [
@@ -609,7 +618,7 @@ describe("InfluxDB `time` at the ends of what it stores", () => {
   });
 
   it("reads each time at its millisecond and puts it in core's bucket of every unit", async (context) => {
-    if (engine === null) context.skip();
+    if (engine === null) context.skip(lacking);
     for (const zone of ZONES) {
       const buckets = TIME_UNITS.map((unit): [string, Expr] => [
         unit,
@@ -631,7 +640,7 @@ describe("InfluxDB `time` at the ends of what it stores", () => {
   });
 
   it("moves each time past either end as core moves it", async (context) => {
-    if (engine === null) context.skip();
+    if (engine === null) context.skip(lacking);
     const moves = TIME_UNITS.flatMap((unit) => [-1, 1].map((amount) => ({ unit, amount })));
     for (const zone of ZONES) {
       const exprs = moves.map(({ unit, amount }, index): [string, Expr] => [
@@ -654,7 +663,7 @@ describe("InfluxDB `time` at the ends of what it stores", () => {
   });
 
   it("compares each time as the millisecond it shows with a constant, past either end too", async (context) => {
-    if (engine === null) context.skip();
+    if (engine === null) context.skip(lacking);
     const count = async (filter: Expr, zone: string) =>
       (
         await rows(
@@ -727,7 +736,7 @@ describe("InfluxDB `time` at the ends of what it stores", () => {
  * zone's clock, a reading is read as on every other (the zone's range,
  * which ends in 2100, applying).
  */
-describe("InfluxDB text read as a time", () => {
+describe("InfluxDB text read as a time", { meta: { engine: "influxdb" } }, () => {
   const TEXTS = [
     "1680-06-15T00:00:00Z",
     "1685-01-01",
@@ -754,8 +763,11 @@ describe("InfluxDB text read as a time", () => {
     ],
   };
   let engine: Engine | null = null;
+  let lacking = "No InfluxDB server.";
   beforeAll(async () => {
-    engine = await openInfluxdb();
+    const opened = await openInfluxdb();
+    if (isLacking(opened)) lacking = opened.lacking;
+    else engine = opened;
     await engine?.create(
       "texts",
       [
@@ -773,7 +785,7 @@ describe("InfluxDB text read as a time", () => {
 
   it("reads each text at core's instant, in UTC and on a zone's clock", async (context) => {
     const server = engine;
-    if (server === null) return context.skip();
+    if (server === null) return context.skip(lacking);
     for (const zone of ["UTC", NY]) {
       const resolved = resolve(
         {
@@ -824,7 +836,7 @@ describe("InfluxDB text read as a time", () => {
  * after the Unicode version of InfluxDB's tables are left out, as for the
  * other engines (`text.test.ts`).
  */
-describe("InfluxDB case and matching that ignores case", () => {
+describe("InfluxDB case and matching that ignores case", { meta: { engine: "influxdb" } }, () => {
   const RECENT = /[ᲉᲊⰯⱟꟀ-ꟿ\u{16ea0}-\u{16edf}]/u;
   const tableMap = (table: { from: string; to: string }) => {
     const to = [...table.to];
@@ -917,8 +929,11 @@ describe("InfluxDB case and matching that ignores case", () => {
   })();
 
   let engine: Engine | null = null;
+  let lacking = "No InfluxDB server.";
   beforeAll(async () => {
-    engine = await openInfluxdb();
+    const opened = await openInfluxdb();
+    if (isLacking(opened)) lacking = opened.lacking;
+    else engine = opened;
     await engine?.create(
       "words",
       [
@@ -935,7 +950,7 @@ describe("InfluxDB case and matching that ignores case", () => {
 
   it("maps case one character to one and matches without case by simple folding, whatever follows a letter", async (context) => {
     const server = engine;
-    if (server === null) return context.skip();
+    if (server === null) return context.skip(lacking);
     const exprs: [string, Expr][] = [
       ["upper", call("upper", [col("t")])],
       ["lower", call("lower", [col("t")])],
@@ -993,11 +1008,14 @@ describe("InfluxDB case and matching that ignores case", () => {
  * written by hand with the value in place. Positions the server itself
  * refuses are refused alike.
  */
-describe("InfluxQL's regular expressions on a server", () => {
+describe("InfluxQL's regular expressions on a server", { meta: { engine: "influxdb" } }, () => {
   let engine: Engine | null = null;
+  let lacking = "No InfluxDB server.";
   let cpu = "";
   beforeAll(async () => {
-    engine = await openInfluxdb();
+    const opened = await openInfluxdb();
+    if (isLacking(opened)) lacking = opened.lacking;
+    else engine = opened;
     await engine?.create(
       "cpu",
       [
@@ -1054,9 +1072,10 @@ describe("InfluxQL's regular expressions on a server", () => {
 
   it("reads each as the language's text, and runs as written by hand", async (context) => {
     const server = engine;
-    if (server?.influxql === undefined) return context.skip();
+    const native = server?.native;
+    if (native === undefined) return context.skip(lacking);
     const answer = (text: string, params: readonly SqlParam[]) =>
-      (server.influxql as NonNullable<Engine["influxql"]>)(text, params).then(
+      native("influxql", text, params).then(
         (body) => body,
         // The server's refusal, but where in the text it stopped, which a parameter moves.
         (error: unknown) =>
@@ -1114,8 +1133,11 @@ describe("InfluxQL's regular expressions on a server", () => {
  * a person reads when a question reaches too many files (filter it to a
  * shorter time) works for it.
  */
-describe("InfluxDB's files and a filter on a bucket at a clock change", () => {
+describe("InfluxDB's files and a filter on a bucket at a clock change", {
+  meta: { engine: "influxdb" },
+}, () => {
   let engine: Engine | null = null;
+  let lacking = "No InfluxDB server.";
   const CHATHAM = "Pacific/Chatham";
   /** One row in the hour that starts 2026-04-05T02:00 in Chatham (12:15 UTC on the 4th), and one on each of five other days. */
   const TIMES = [
@@ -1134,9 +1156,15 @@ describe("InfluxDB's files and a filter on a bucket at a clock change", () => {
   };
 
   beforeAll(async () => {
-    const { url, token } = inject("influxdbFiles");
-    if (url === null || token === null) return;
-    engine = await openInfluxdb({ url, token });
+    const files = inject("influxdbFiles");
+    const { url, token } = files;
+    if (url === null || token === null) {
+      lacking = files.reason ?? lacking;
+      return;
+    }
+    const opened = await openInfluxdb({ url, token });
+    if (isLacking(opened)) lacking = opened.lacking;
+    else engine = opened;
     await engine?.create(
       "cpu",
       [
@@ -1177,7 +1205,7 @@ describe("InfluxDB's files and a filter on a bucket at a clock change", () => {
   };
 
   it("reads the hour from its own file, where all of the table is refused", async (context) => {
-    if (engine === null) return context.skip();
+    if (engine === null) return context.skip(lacking);
     expect(await count([])).toBe("file limit");
     const hour = call("time-bucket", [col("time")], { unit: "hour" });
     expect(await count([call("=", [hour, lit("2026-04-04T12:15:00Z", "datetime")])])).toBe(1);
@@ -1185,3 +1213,14 @@ describe("InfluxDB's files and a filter on a bucket at a clock change", () => {
     expect(await count([call("=", [day, lit("2026-04-04T10:15:00Z", "datetime")])])).toBe(1);
   });
 });
+
+forEachEngine(
+  ({ engines, it }) => {
+    describe("nested arrays", () => {
+      it("answer as the engine answers the text as written, never read as an optional clause", async () => {
+        for (const engine of engines) await expectNested(engine, ["literal", "brackets", "one"]);
+      });
+    });
+  },
+  { of: [INFLUXDB] },
+);

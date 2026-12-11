@@ -8,7 +8,6 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import {
   type Connection,
   type CopyDeclaration,
-  createConnectContext,
   type DriverValue,
   type IntrospectedTable,
   MAX_PARTS,
@@ -22,6 +21,7 @@ import {
 } from "../src/index.ts";
 import { wholeDigitsOf } from "../src/synced/store.ts";
 import { Feed, feedKind } from "./support/feed-kind.ts";
+import { contextFor } from "./support/languages.ts";
 import { closeNetwork } from "./support/no-network.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
@@ -123,7 +123,7 @@ async function open(copy: Published | null = published): Promise<Connection> {
   return syncedDriver(feedKind(feed)).connect(
     { account: "a", token: "right" },
     {
-      ...createConnectContext(),
+      ...contextFor("duckdb"),
       synced: {
         copy: copy === null ? null : { file: copy.file, declaration: copy.declaration },
         service: neverFetch,
@@ -246,7 +246,7 @@ describe("a first sync", () => {
     }
     const wrong = await syncedDriver(feedKind(feed)).connect(
       { account: "a", token: "wrong-token" },
-      { ...createConnectContext(), synced: { copy: null, service: neverFetch } },
+      { ...contextFor("duckdb"), synced: { copy: null, service: neverFetch } },
     );
     await expect(wrong.test()).rejects.toThrow("refused the token");
   });

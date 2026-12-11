@@ -1,14 +1,14 @@
 import { NoviError } from "@novi/core";
 import type pg from "pg";
-import { POSTGRES_LEXER } from "../../sql-lexer.ts";
-import type {
-  Connection,
-  Driver,
-  IntrospectedTable,
-  IntrospectOptions,
-  RunHandle,
-  RunOptions,
-  RunRequest,
+import {
+  type Connection,
+  DEFAULT_STATEMENT_LIMIT,
+  type Driver,
+  type IntrospectedTable,
+  type IntrospectOptions,
+  type RunHandle,
+  type RunOptions,
+  type RunRequest,
 } from "../../types.ts";
 import { readServerSettings, type ServerFormOptions, serverForm } from "../server-settings.ts";
 import {
@@ -37,6 +37,9 @@ export function postgresDriver(): Driver {
     id: "postgres",
     displayName: "PostgreSQL",
     form: serverForm(FORM_OPTIONS),
+    // A server, which every server of an installation shares.
+    defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
+    statementLimitPerServer: false,
     capabilities: {
       structured: true,
       native: true,
@@ -53,7 +56,7 @@ export function postgresDriver(): Driver {
     },
     async connect(config, context) {
       return new PostgresConnection(
-        new WirePool(readServerSettings(config, FORM_OPTIONS), context, POSTGRES),
+        new WirePool(readServerSettings(config, FORM_OPTIONS), context, POSTGRES_WIRE),
       );
     },
   };
@@ -90,9 +93,8 @@ function preamble(timeoutMs: number, label: string): string {
 }
 
 /** What PostgreSQL is to the module the engines of its protocol share. */
-export const POSTGRES: WireEngine = {
+export const POSTGRES_WIRE: WireEngine = {
   displayName: "PostgreSQL",
-  lexer: POSTGRES_LEXER,
   reads: new Set(["SELECT", "VALUES", "TABLE", "SHOW", "EXPLAIN"]),
   parser: postgresTypeParser,
   column: (oid) => ({ databaseType: postgresTypeName(oid), baseType: postgresBaseType(oid) }),

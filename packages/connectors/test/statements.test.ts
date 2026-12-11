@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { checkSqliteStatement } from "../src/drivers/sqlite/statement.ts";
-import { lex, MYSQL_LEXER, POSTGRES_LEXER, SQLITE_LEXER } from "../src/sql-lexer.ts";
+import { createConnectContext } from "../src/index.ts";
+import { lex } from "../src/sql-lexer.ts";
 import { checkStatement } from "../src/statement-gate.ts";
+import { syntaxOf } from "./support/languages.ts";
+import registered from "./support/registered.json" with { type: "json" };
+
+/** SQL as SQLite, PostgreSQL, and MySQL declare it (`NativeSyntax`). */
+const SQLITE = syntaxOf("sqlite");
+const POSTGRES = syntaxOf("postgres");
+const MYSQL = syntaxOf("mysql");
 
 function code(run: () => void): string | null {
   try {
@@ -13,53 +21,82 @@ function code(run: () => void): string | null {
 }
 
 describe("lex", () => {
+  it("reads every language the server registers by its declaration alone", () => {
+    for (const engine of registered) {
+      for (const language of engine.languages) {
+        const syntax = syntaxOf(engine.id, language.id);
+        const text = "SELECT 'a;b' AS x -- c;\n /* ; */ FROM t; SELECT 2";
+        expect({
+          engine: engine.id,
+          language: language.id,
+          n: lex(text, syntax).statements.length,
+        }).toEqual({ engine: engine.id, language: language.id, n: 2 });
+      }
+    }
+  });
+
+  it("reads DuckDB's SQL as DuckDB declares it: brackets make a list, and $$ a string", () => {
+    const duckdb = syntaxOf("duckdb");
+    // A bracket is no quoted name: the second statement is not hidden in a string.
+    expect(lex("SELECT [']', 1]; SELECT '", duckdb).statements).toHaveLength(2);
+    expect(lex("SELECT [']', 1]; SELECT '", SQLITE).statements).toHaveLength(1);
+    expect(lex("SELECT $$a;b$$", duckdb).statements).toHaveLength(1);
+  });
+
+  it("reads double quotes as each language declares them: a name, or a string", () => {
+    const [postgres] = lex('SELECT "a"', POSTGRES).statements;
+    const [mysql] = lex('SELECT "a"', MYSQL).statements;
+    expect(postgres?.tokens[1]?.kind).toBe("name");
+    expect(mysql?.tokens[1]?.kind).toBe("string");
+  });
+
   it("splits statements on semicolons outside strings, names, and comments", () => {
     const text = `SELECT ';' AS a, "x;y", [z;], \`w;\` -- c;\n /* ; */ FROM t; SELECT 2;;`;
-    expect(lex(text, SQLITE_LEXER).statements).toHaveLength(2);
+    expect(lex(text, SQLITE).statements).toHaveLength(2);
   });
 
   it("knows PostgreSQL's dollar quotes, E-strings, and nested comments", () => {
     const text = "SELECT $$a;b$$, $tag$ ; $tag$, E'it\\'s;', 1 /* a /* b; */ c; */ FROM t";
-    const lexed = lex(text, POSTGRES_LEXER);
+    const lexed = lex(text, POSTGRES);
     expect(lexed.statements).toHaveLength(1);
     expect(lexed.unterminated).toBe(false);
   });
 
   it("reads PostgreSQL's positional parameters as parameters, not quotes", () => {
-    const [statement] = lex("SELECT $1, a$b FROM t WHERE x = $2", POSTGRES_LEXER).statements;
+    const [statement] = lex("SELECT $1, a$b FROM t WHERE x = $2", POSTGRES).statements;
     expect(
       statement?.tokens.filter((token) => token.kind === "parameter").map((token) => token.text),
     ).toEqual(["$1", "$2"]);
   });
 
   it("knows MySQL's backslash escapes, hash comments, and that -- needs a space", () => {
-    expect(lex("SELECT 'a\\';b' # x; y\n", MYSQL_LEXER).statements).toHaveLength(1);
-    expect(lex("SELECT 1--1", MYSQL_LEXER).statements[0]?.tokens.map((t) => t.text)).toEqual([
+    expect(lex("SELECT 'a\\';b' # x; y\n", MYSQL).statements).toHaveLength(1);
+    expect(lex("SELECT 1--1", MYSQL).statements[0]?.tokens.map((t) => t.text)).toEqual([
       "SELECT",
       "1",
       "-",
       "-",
       "1",
     ]);
-    expect(lex("SELECT /*! 1; */ 2", MYSQL_LEXER).executableComment).toBe(true);
-    expect(lex("SELECT /*!80000 1; */ 2", MYSQL_LEXER).executableComment).toBe(true);
-    expect(lex("SELECT /*M! 1; */ 2", MYSQL_LEXER).executableComment).toBe(true);
-    expect(lex("SELECT /*M!100100 1; */ 2", MYSQL_LEXER).executableComment).toBe(true);
+    expect(lex("SELECT /*! 1; */ 2", MYSQL).executableComment).toBe(true);
+    expect(lex("SELECT /*!80000 1; */ 2", MYSQL).executableComment).toBe(true);
+    expect(lex("SELECT /*M! 1; */ 2", MYSQL).executableComment).toBe(true);
+    expect(lex("SELECT /*M!100100 1; */ 2", MYSQL).executableComment).toBe(true);
     // An optimizer hint and a plain comment run nothing.
-    expect(lex("SELECT /*+ MAX_EXECUTION_TIME(1) */ 2", MYSQL_LEXER).executableComment).toBe(false);
-    expect(lex("SELECT /* M! */ 2", MYSQL_LEXER).executableComment).toBe(false);
+    expect(lex("SELECT /*+ MAX_EXECUTION_TIME(1) */ 2", MYSQL).executableComment).toBe(false);
+    expect(lex("SELECT /* M! */ 2", MYSQL).executableComment).toBe(false);
     // Elsewhere `/*!` is an ordinary comment.
-    expect(lex("SELECT /*! 1 */ 2", POSTGRES_LEXER).executableComment).toBe(false);
+    expect(lex("SELECT /*! 1 */ 2", POSTGRES).executableComment).toBe(false);
   });
 
   it("reports unterminated strings and comments", () => {
-    expect(lex("SELECT 'abc", SQLITE_LEXER).unterminated).toBe(true);
-    expect(lex("SELECT 1 /* open", SQLITE_LEXER).unterminated).toBe(true);
-    expect(lex("SELECT $q$ open", POSTGRES_LEXER).unterminated).toBe(true);
+    expect(lex("SELECT 'abc", SQLITE).unterminated).toBe(true);
+    expect(lex("SELECT 1 /* open", SQLITE).unterminated).toBe(true);
+    expect(lex("SELECT $q$ open", POSTGRES).unterminated).toBe(true);
   });
 
   it("drops empty statements and comments", () => {
-    expect(lex("  ;; -- nothing\n /* at all */ ;", SQLITE_LEXER).statements).toHaveLength(0);
+    expect(lex("  ;; -- nothing\n /* at all */ ;", SQLITE).statements).toHaveLength(0);
   });
 });
 
@@ -81,7 +118,7 @@ describe("the SQLite gate", () => {
     "SELECT 'DELETE FROM t; DROP TABLE t' AS text",
     'SELECT "insert" FROM t',
   ])("lets through: %s", (text) => {
-    expect(code(() => checkSqliteStatement(text))).toBeNull();
+    expect(code(() => checkSqliteStatement(text, SQLITE))).toBeNull();
   });
 
   it.each([
@@ -112,19 +149,20 @@ describe("the SQLite gate", () => {
     ["-- only a comment", "invalid-query"],
     ["SELECT 'unterminated", "invalid-query"],
   ])("refuses: %s", (text, expected) => {
-    expect(code(() => checkSqliteStatement(text))).toBe(expected);
+    expect(code(() => checkSqliteStatement(text, SQLITE))).toBe(expected);
   });
 
   it("says why it refuses", () => {
-    expect(() => checkSqliteStatement("SELECT 1; SELECT 2")).toThrow(/one statement at a time/);
-    expect(() => checkSqliteStatement("DROP TABLE t")).toThrow(/DROP/);
+    expect(() => checkSqliteStatement("SELECT 1; SELECT 2", SQLITE)).toThrow(
+      /one statement at a time/,
+    );
+    expect(() => checkSqliteStatement("DROP TABLE t", SQLITE)).toThrow(/DROP/);
   });
 });
 
 describe("the PostgreSQL rules", () => {
   const reads = new Set(["SELECT", "VALUES", "TABLE", "SHOW", "EXPLAIN"]);
-  const check = (text: string) =>
-    code(() => checkStatement(text, { lexer: POSTGRES_LEXER, reads }));
+  const check = (text: string) => code(() => checkStatement(text, { syntax: POSTGRES, reads }));
 
   it.each([
     "SELECT $1::int",
@@ -155,7 +193,7 @@ describe("the MySQL rules", () => {
   const reads = new Set(["SELECT", "VALUES", "TABLE", "SHOW", "DESCRIBE", "DESC", "EXPLAIN"]);
   const refusedWords = new Map([["INTO", "no INTO"]]);
   const check = (text: string) =>
-    code(() => checkStatement(text, { lexer: MYSQL_LEXER, reads, refusedWords }));
+    code(() => checkStatement(text, { syntax: MYSQL, reads, refusedWords }));
 
   it.each(["SELECT 1", "SHOW TABLES", "DESCRIBE orders", "SELECT 'a\\'b' # comment"])(
     "lets through: %s",
@@ -178,5 +216,16 @@ describe("the MySQL rules", () => {
     "INSERT INTO t VALUES (1)",
   ])("refuses: %s", (text) => {
     expect(check(text)).toBe("invalid-query");
+  });
+});
+
+describe("a connect context's syntax", () => {
+  it("is what the server gave for each language, and refuses one it gave none for", () => {
+    const context = createConnectContext({ languages: { sql: POSTGRES } });
+    expect(context.syntax("sql")).toBe(POSTGRES);
+    expect(() => context.syntax("influxql")).toThrow(
+      expect.objectContaining({ code: "unsupported" }),
+    );
+    expect(() => createConnectContext().syntax("sql")).toThrow(/was not told how this engine/);
   });
 });

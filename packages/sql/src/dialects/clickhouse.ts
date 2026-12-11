@@ -427,6 +427,13 @@ export const clickhouse: Dialect = {
   // the statement's own; ClickHouse's HTTP interface takes 1,000 such
   // values (`http_max_fields`, a server setting a request cannot raise).
   maxParams: 1_000,
+  // Computes a subquery's columns once: no fence.
+  fence: null,
+  mergesSubqueries: false,
+  aggregateConflict: null,
+  orderByOutputs: "alias",
+  orderByInputs: "select",
+  definite: null,
   maxInList: 1_000,
   // And each field, the statement's text included, of up to 128 KiB
   // (`http_max_field_value_size`).
@@ -499,6 +506,10 @@ export const clickhouse: Dialect = {
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+    // A `DateTime64` of more than three digits; `DateTime` holds seconds.
+    finerThanMilliseconds: (type) => /DateTime64\(\s*[4-9]/.test(type),
+    storedInstant: null,
+    zoneRange: null,
     toLocal: (instant, name) =>
       name === "UTC" ? plain(instant) : sql`fromUTCTimestamp(${plain(instant)}, ${zone(name)})`,
     fromLocal,
@@ -600,9 +611,13 @@ export const clickhouse: Dialect = {
     dashCommentNeedsSpace: false,
     hashComments: true,
     nestedBlockComments: true,
+    executableComments: false,
     placeholders: { question: false, dollarNumber: false, named: [], braces: true },
   },
   defaultTemporalStorage: "instant",
   session: { settings: SETTINGS },
-  nativeTime: () => "instant",
+  // `DateTime` and `DateTime64` hold instants, with their zone or the server's.
+  nativeTimes: [
+    { pattern: /^(?:(?:Nullable|LowCardinality)\()*DateTime(?:64)?\b/, time: "instant" },
+  ],
 };

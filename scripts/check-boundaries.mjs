@@ -43,6 +43,8 @@ for (const [pkg, allowed] of Object.entries(ALLOWED)) {
   } catch {
     continue; // not created yet
   }
+  // A package may import its own entry point by name, as code outside it does.
+  const self = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).name;
   for (const file of files) {
     const text = readFileSync(file, "utf8");
     const inSource = relative(dir, file).startsWith("src");
@@ -51,7 +53,9 @@ for (const [pkg, allowed] of Object.entries(ALLOWED)) {
       const where = `${relative(root, file)}: imports "${specifier}"`;
       if (specifier.startsWith("@novi/")) {
         const name = specifier.split("/").slice(0, 2).join("/");
-        if (!allowed.includes(name)) problems.push(`${where}, which ${pkg} may not use.`);
+        if (!allowed.includes(name) && name !== self) {
+          problems.push(`${where}, which ${pkg} may not use.`);
+        }
       } else if (specifier.startsWith(".")) {
         const target = resolve(dirname(file), specifier);
         if (!target.startsWith(`${dir}/`) && target !== dir) {

@@ -9,7 +9,7 @@ import type {
   RunRequest,
   StopOutcome,
 } from "@novi/connectors";
-import { stoppedError } from "@novi/connectors";
+import { DEFAULT_STATEMENT_LIMIT, stoppedError } from "@novi/connectors";
 
 /**
  * A slow data source that counts the statements it receives: how many,
@@ -92,6 +92,8 @@ export function createCountingDriver(state: CountingState, id = "counting"): Dri
     id,
     displayName: "Counting engine",
     form: { sections: [{ controls: [{ kind: "text", key: "host", label: "Host" }] }] },
+    defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
+    statementLimitPerServer: false,
     capabilities: {
       structured: true,
       native: true,

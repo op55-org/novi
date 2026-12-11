@@ -536,6 +536,11 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     id: product.id,
     displayName: product.displayName,
     maxParams: 65_535,
+    mergesSubqueries: false,
+    maxStatementBytes: null,
+    aggregateConflict: null,
+    orderByInputs: "select",
+    definite: null,
     // A derived table with a LIMIT is never merged into the query around it:
     // it is materialized, as both products do with any they do not merge.
     // MariaDB 10.6 has no hint for one derived table (NO_MERGE arrives in
@@ -628,6 +633,9 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
         }
       },
       ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+      // A `TIMESTAMP` or `DATETIME` of four to six digits of a second.
+      finerThanMilliseconds: (type) => /\(\s*[4-6]\s*\)/.test(type),
+      storedInstant: null,
       // Every server converts to the end of a 32-bit TIMESTAMP; some further.
       zoneRange: {
         surely: ZONED_EVERYWHERE,
@@ -742,11 +750,15 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
       dashCommentNeedsSpace: true,
       hashComments: true,
       nestedBlockComments: false,
+      executableComments: true,
       placeholders: { question: true, dollarNumber: false, named: [] },
     },
     defaultTemporalStorage: "local",
     // A TIMESTAMP holds instants and reads as its UTC reading; a DATETIME holds wall-clock times.
-    nativeTime: (type) => (/^timestamp\b/i.test(type) ? "instant" : "source-local"),
+    nativeTimes: [
+      { pattern: /^timestamp\b/i, time: "instant" },
+      { pattern: /^datetime\b/i, time: "source-local" },
+    ],
     session: {
       settings: {
         time_zone: "+00:00",

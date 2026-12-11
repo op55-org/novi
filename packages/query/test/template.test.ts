@@ -27,6 +27,7 @@ const plain: NativeSyntax = {
   dashCommentNeedsSpace: false,
   hashComments: false,
   nestedBlockComments: false,
+  executableComments: false,
   placeholders: { question: true, dollarNumber: false, named: [] },
 };
 
@@ -254,6 +255,7 @@ describe("text with regular expressions", () => {
     dashCommentNeedsSpace: false,
     hashComments: false,
     nestedBlockComments: false,
+    executableComments: false,
     regexes: {
       afterWords: ["SELECT", "FROM", "WHERE", "BY", "AND", "OR"],
       afterSigns: [

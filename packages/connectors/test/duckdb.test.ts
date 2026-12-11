@@ -1,130 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { DuckDBInstance, DuckDBVarCharVector } from "@duckdb/node-api";
+import { DuckDBVarCharVector } from "@duckdb/node-api";
 import { valueAt } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import {
-  type Connection,
-  collect,
-  createConnectContext,
-  duckdbDriver,
-  type IntrospectedTable,
-} from "../src/index.ts";
-import { describeConformance, type Engine } from "./support/conformance.ts";
+import { type Connection, collect, duckdbDriver, type IntrospectedTable } from "../src/index.ts";
+import { base, context, csv, json, other, parquet, path, root } from "./engines/duckdb.ts";
+import { contextFor } from "./support/languages.ts";
 import { TEST_RUN } from "./support/run-id.ts";
-
-const FIXTURE = `
-CREATE TABLE customers (id INTEGER PRIMARY KEY, name VARCHAR NOT NULL);
-COMMENT ON TABLE customers IS 'People who buy';
-COMMENT ON COLUMN customers.name IS 'Full name';
-CREATE TABLE orders (
-  id INTEGER PRIMARY KEY,
-  customer_id INTEGER REFERENCES customers (id),
-  total DECIMAL(12, 2),
-  created_at TIMESTAMP
-);
-CREATE VIEW big_orders AS SELECT * FROM orders WHERE total > 100;
-CREATE TABLE types_demo (
-  id INTEGER PRIMARY KEY, small_int INTEGER, big_int BIGINT, ratio DOUBLE, amount DECIMAL(12, 2),
-  wide DECIMAL(38, 6), flag BOOLEAN, day DATE, local_ts TIMESTAMP, instant TIMESTAMPTZ, clock TIME,
-  doc VARCHAR, bytes BLOB, label VARCHAR
-);
-INSERT INTO customers VALUES (1, 'Ann Okafor'), (2, 'Bo Lindqvist'), (3, 'O''Brien; DROP TABLE customers');
-INSERT INTO orders VALUES
-  (1, 1, 25.5, '2024-01-02 10:00:00'), (2, 1, 150, '2024-02-03 11:00:00'), (3, 2, 300.25, '2024-03-04 12:00:00');
-INSERT INTO types_demo VALUES
-  (1, 42, 9007199254740993, 1.25, 12345.67, 12345678901234567890.123, true, '2024-03-10',
-   '2024-03-10 12:30:00', '2024-03-10 12:30:00+00', '13:45:30', '{"a":1}', '\\x01\\x02'::BLOB, 'héllo'),
-  (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
-`;
-
-const base = mkdtempSync(join(tmpdir(), "novi-duckdb-"));
-const root = join(base, "data");
-const outside = join(base, "outside");
-mkdirSync(root);
-mkdirSync(outside);
-const path = join(root, "fixture.duckdb");
-const csv = join(root, "sales.csv");
-const parquet = join(root, "events.parquet");
-const json = join(root, "people.json");
-const other = join(root, "other.csv");
-writeFileSync(csv, "region,amount\nNorth,10.5\nSouth,20\n");
-writeFileSync(other, "secret\nhidden\n");
-writeFileSync(join(outside, "elsewhere.csv"), "a\n1\n");
-writeFileSync(join(root, "report.xlsx"), "not really a spreadsheet");
-writeFileSync(
-  join(root, "notes.txt"),
-  "These are notes, not a database, and long enough to have a header.",
-);
-writeFileSync(json, '[{"name": "Ann", "age": 31}, {"name": "Bo", "age": 27}]');
-afterAll(() => rmSync(base, { recursive: true, force: true }));
-
-beforeAll(async () => {
-  const instance = await DuckDBInstance.create(path);
-  const connection = await instance.connect();
-  await connection.run(FIXTURE);
-  await connection.run(
-    `COPY (SELECT range AS id, 'event ' || range AS name FROM range(3)) TO '${parquet}' (FORMAT parquet)`,
-  );
-  connection.closeSync();
-  instance.closeSync();
-});
-
-const context = createConnectContext({ fileRoots: [root] });
-
-describeConformance(
-  "DuckDB",
-  async (): Promise<Engine> => ({
-    driver: duckdbDriver(),
-    config: { path, maxConnections: 1 },
-    context,
-    param: (n) => `$${n}`,
-    slowQuery: "SELECT sum(hash(i)) FROM range(1000000000000) t(i)",
-    manyRows: (count) => `SELECT i + 1 AS x, 'row ' || (i + 1) AS label FROM range(${count}) t(i)`,
-    wideRows: (count, width) =>
-      `SELECT i + 1 AS x, repeat('x', ${width}) AS label FROM range(${count}) t(i)`,
-    denseRows: (count) => `SELECT CAST(i % 2 AS UHUGEINT) AS x FROM range(${count}) t(i)`,
-    schema: "main",
-    comments: true,
-    wideDecimals: true,
-    createdAt: "local",
-    stopWithinMs: 1500,
-    failures: [
-      {
-        name: "a missing file",
-        config: { path: join(root, "missing.duckdb") },
-        code: "datasource-unavailable",
-        message: /no file/,
-      },
-      {
-        name: "a file that is not a database",
-        config: { path: join(root, "notes.txt") },
-        code: "datasource-unavailable",
-        message: /DuckDB/,
-      },
-      {
-        name: "a data file outside the roots",
-        config: { dataFiles: join(outside, "elsewhere.csv") },
-        code: "forbidden",
-        message: /NOVI_FILE_ROOTS/,
-      },
-      {
-        name: "a data file of an unknown kind",
-        config: { dataFiles: join(root, "report.xlsx") },
-        code: "invalid-request",
-        message: /CSV, Parquet, and JSON/,
-      },
-      {
-        name: "nothing to open",
-        config: {},
-        code: "invalid-request",
-        message: /database file, data files, or both/,
-      },
-    ],
-    stop: async () => undefined,
-  }),
-);
 
 describe("DuckDB's reading of large values", { timeout: 30_000 }, () => {
   it("measures text where DuckDB keeps it, and never makes a string of one too large", async () => {
@@ -345,7 +228,7 @@ describe("DuckDB data files and lockdown", { timeout: 30_000 }, () => {
 
 describe("DuckDB's disk for queries that outgrow memory", { timeout: 120_000 }, () => {
   const work = join(base, "work");
-  const spilling = createConnectContext({
+  const spilling = contextFor("duckdb", {
     fileRoots: [root],
     workDirectory: async () => {
       mkdirSync(work, { recursive: true });
@@ -405,7 +288,7 @@ describe("DuckDB's disk for queries that outgrow memory", { timeout: 120_000 }, 
   it("uses no disk when the server gives the source no folder", async () => {
     const connection = await duckdbDriver().connect(
       { path, memoryLimitMb: 128, spill: true },
-      createConnectContext({ fileRoots: [root] }),
+      contextFor("duckdb", { fileRoots: [root] }),
     );
     try {
       const dir = await run(connection, "SELECT current_setting('temp_directory') AS dir");

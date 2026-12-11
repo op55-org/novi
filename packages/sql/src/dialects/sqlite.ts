@@ -149,6 +149,12 @@ export const sqlite: Dialect = {
   id: "sqlite",
   displayName: "SQLite",
   maxParams: 32_766,
+  mergesSubqueries: false,
+  maxStatementBytes: null,
+  aggregateConflict: null,
+  orderByOutputs: "alias",
+  orderByInputs: "select",
+  definite: null,
   // The query flattener leaves a subquery with an OFFSET alone.
   fence: "LIMIT -1 OFFSET 0",
   maxInList: 32_766,
@@ -219,6 +225,10 @@ export const sqlite: Dialect = {
     // Instants and wall-clock times are text in SQLite, which sorts as its
     // time only when every value is written alike; they are converted.
     ordered: new Set(["date", "epoch-seconds", "epoch-ms"]),
+    // No instant is compared as stored (`ordered`).
+    finerThanMilliseconds: null,
+    storedInstant: null,
+    zoneRange: null,
     toLocal: (instant, zone) =>
       zone === "UTC"
         ? clock(sql`${instant} / 1000.0`, raw("'unixepoch'"))
@@ -332,7 +342,11 @@ export const sqlite: Dialect = {
     dashCommentNeedsSpace: false,
     hashComments: false,
     nestedBlockComments: false,
+    executableComments: false,
     placeholders: { question: true, dollarNumber: false, named: [":", "@", "$"] },
   },
   defaultTemporalStorage: "iso-text",
+  // SQLite has no type for times: a column declared DATETIME or TIMESTAMP holds ISO text, read
+  // as a wall-clock time where it names no offset.
+  nativeTimes: [{ pattern: /^(?:DATETIME|TIMESTAMP)\b/i, time: "source-local" }],
 };

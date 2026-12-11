@@ -2,6 +2,7 @@ import type {
   BaseType,
   FormSpec,
   FormValue,
+  NativeSyntax,
   ParamKind,
   SessionNeeds,
   TemporalStorage,
@@ -193,6 +194,15 @@ export interface ConnectContext {
    */
   session: SessionNeeds;
   /**
+   * How a language of the engine (`sql`, or one of its own) writes strings,
+   * quoted names, and comments, as the engine's dialect declares it
+   * (`NativeSyntax`): what the driver's check of a statement reads, so the
+   * check and the template reader read one declaration. Throws a
+   * `NoviError` where the server gave none for the language: a statement
+   * is refused, never read by rules of the driver's own.
+   */
+  syntax(language: string): NativeSyntax;
+  /**
    * A folder of this data source's own under Novi's data directory, for
    * drivers that let an engine write temporary files (DuckDB's spill
    * space). Each call makes it if needed and returns its path; it is
@@ -208,6 +218,9 @@ export interface ConnectContext {
   synced?: SyncedSourceContext | undefined;
 }
 
+/** How many statements a source runs at once where nothing says otherwise (`Driver.defaultStatementLimit`). */
+export const DEFAULT_STATEMENT_LIMIT = 16;
+
 export interface Driver {
   /** Its registry id, stored on each data source (`postgres`, `sqlite`). */
   id: string;
@@ -219,17 +232,17 @@ export interface Driver {
   /**
    * How many statements a data source of this engine runs at once, all of
    * an installation's servers together, unless an administrator sets
-   * another number for the source. 16 when absent; a warehouse with a fixed
-   * number of slots declares fewer.
+   * another number for the source: `DEFAULT_STATEMENT_LIMIT`, or fewer for
+   * a warehouse with a fixed number of slots.
    */
-  defaultStatementLimit?: number;
+  defaultStatementLimit: number;
   /**
    * Whether each server reads its own copy of a source's data (a synced
    * source's copy, on that server's disk), so the statement limit holds on
    * each server instead of being divided among them: nothing they share is
-   * protected by dividing it. Shared when absent.
+   * protected by dividing it. False where the servers read one database.
    */
-  statementLimitPerServer?: boolean;
+  statementLimitPerServer: boolean;
   /**
    * Opens a pool for one data source. `config` is the form's value with
    * secrets in place. It does not have to reach the database yet: `test`

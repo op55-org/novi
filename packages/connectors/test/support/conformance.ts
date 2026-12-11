@@ -8,7 +8,7 @@ import {
   type TemporalStorage,
   valueAt,
 } from "@novi/core";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, type TestContext, it as vitestIt } from "vitest";
 import { BATCH_BYTES, READ_SLACK, valueBytes } from "../../src/batch-bytes.ts";
 import {
   type ConnectContext,
@@ -22,12 +22,66 @@ import {
   type RunRead,
   type StopOutcome,
 } from "../../src/index.ts";
+import { nativeTimesOf } from "./languages.ts";
+
+declare module "vitest" {
+  export interface TaskMeta {
+    /** The engine a case of the conformance suite ran on (`describeConformance`). */
+    engine?: string;
+  }
+}
+
+/** Why something cannot be observed on an engine: said where a check is left out. */
+export interface Lacking {
+  lacking: string;
+}
+
+/** Whether a member says why it is not there. */
+export const isLacking = (value: unknown): value is Lacking =>
+  typeof value === "object" && value !== null && "lacking" in value;
 
 /**
- * The suite every driver passes. Each engine's test file starts the engine
+ * A live engine's part in the drivers' tests: one in a file of its own
+ * (`test/engines/<id>.ts`), registered in `test/engines/index.ts`, and run
+ * through the suite below by `conformance.test.ts`. `registry.test.ts`
+ * holds the registered engines to the server's.
+ */
+export interface ConformanceDescriptor {
+  /** The engine's id, as the server registers it. */
+  id: string;
+  /**
+   * The registered engine whose languages it reads, for an engine the
+   * server does not register (the example, `test/example/`): its syntax and
+   * time types are that engine's. Its own id where absent.
+   */
+  speaks?: string;
+  /**
+   * The engines the suite runs on: one, or several where one engine's
+   * driver is tested against more than one (PGlite and a PostgreSQL
+   * server). Each is a test engine of its own, with cases of its own.
+   */
+  instances: readonly ConformanceInstance[];
+}
+
+/** One engine the suite runs on. */
+export interface ConformanceInstance {
+  /** How the run names it. */
+  name: string;
+  /**
+   * Starts it with the fixture below; `Lacking` where it cannot start on
+   * this machine (no server or cluster here), saying how to give it one.
+   */
+  start(): Promise<Engine | Lacking>;
+}
+
+/**
+ * The suite every driver passes. Each engine's file starts the engine
  * with the fixture below written in its own SQL, and describes how to reach
  * it; the suite checks behaviour that must not differ between engines, and
- * holds each driver to what its `capabilities` claim.
+ * holds each driver to what its `capabilities` claim. Where an engine's
+ * file cannot give the means to observe something (that a stopped
+ * statement stopped, what a statement read), it says why, and the run's
+ * summary lists it for the engine as not observed.
  *
  * The fixture:
  *
@@ -64,15 +118,15 @@ export interface Engine {
   denseRows(count: number): string;
   /**
    * A statement that returns the engine's own time limit for the statement
-   * running it, in milliseconds; absent where the engine has none.
+   * running it, in milliseconds; or why there is none.
    */
-  engineLimit?: string;
+  engineLimit: string | Lacking;
   /** The schema the fixture's tables are in; null where the engine has none. */
   schema: string | null;
-  /** Whether the engine keeps comments on tables and columns. */
-  comments: boolean;
-  /** Whether the engine holds decimals wider than a double (SQLite does not). */
-  wideDecimals: boolean;
+  /** That the engine keeps comments on tables and columns, or why it does not. */
+  comments: true | Lacking;
+  /** That the engine holds decimals wider than a double, or why it does not. */
+  wideDecimals: true | Lacking;
   /** How `orders.created_at` stores its times in this engine. */
   createdAt: TemporalStorage;
   /**
@@ -81,8 +135,8 @@ export interface Engine {
    * reference): they are reported as declared, never as enforced.
    */
   declaresKeys?: boolean;
-  /** Columns of `types_demo` the engine has no type for, left out of its fixture. */
-  lacks?: readonly string[];
+  /** Columns of `types_demo` the engine has no type for, left out of its fixture: each with why. */
+  lacks?: Readonly<Record<string, string>>;
   /**
    * A statement that returns the rows of `types_demo`, run in its place
    * where the engine's tables cannot hold its types but its SQL can make
@@ -110,23 +164,24 @@ export interface Engine {
   /** How long a stopped run may take to come back, in milliseconds. */
   stopWithinMs: number;
   /**
-   * False where the engine the test runs cannot confirm a stop (PGlite
-   * ignores cancel requests): its stops are waited out to the engine's own
-   * time limit, which the suite does not wait for.
+   * That the engine confirms the stops a driver sends it, or why it cannot
+   * (PGlite ignores cancel requests): then its stops are waited out to the
+   * engine's own time limit, which the suite does not wait for.
    */
-  confirmsStops?: false;
+  confirmsStops: true | Lacking;
   /**
    * Where the engine says what a statement read (`RunOptions.reportRead`):
-   * a statement that reads many rows and then fails. Absent where the
-   * engine does not say.
+   * a statement that reads many rows and then fails. Else why it does not
+   * say, and the suite holds the driver to reporting nothing.
    */
-  failsAfterReading?: string;
+  failsAfterReading: string | Lacking;
   /**
-   * The rows the engine says a statement of the run `runId` has read, while
-   * it runs there; null once nothing of it runs. Read from the engine's own
-   * process list, apart from the driver. Absent where the test cannot see it.
+   * How far a statement of the run `runId` has got while it runs in the
+   * engine, as the engine says apart from the driver (its process list):
+   * the rows it has read, or 1 where the engine says only that it runs;
+   * null once nothing of it runs. Else why the test cannot see it.
    */
-  running?: (runId: string) => Promise<number | null>;
+  running: ((runId: string) => Promise<number | null>) | Lacking;
   stop(): Promise<void>;
 }
 
@@ -347,7 +402,7 @@ function fixtureListing(engine: Engine, tables: readonly IntrospectedTable[]): v
   expect(created?.temporalStorage).toBe(engine.createdAt);
   const total = orders?.columns.find((column) => column.name === "total");
   expect(total?.baseType).toBe("decimal");
-  if (engine.comments) {
+  if (!isLacking(engine.comments)) {
     expect(customers?.description).toBe("People who buy");
     expect(customers?.columns[1]?.description).toBe("Full name");
   }
@@ -359,19 +414,56 @@ function fixtureListing(engine: Engine, tables: readonly IntrospectedTable[]): v
   ]);
 }
 
-export function describeConformance(name: string, start: () => Promise<Engine>): void {
-  describe(`${name} conformance`, { timeout: 60_000 }, () => {
+/** A case of the suite: skipped, saying why, where its engine cannot start here. */
+type Case = (name: string, fn: (context: TestContext) => unknown, timeout?: number) => void;
+
+/** Notes on a case what it could not observe on its engine, for the run's summary. */
+async function notObserved(context: TestContext, what: string, why: Lacking): Promise<void> {
+  await context.annotate(`${what}: ${why.lacking}`, "not observed");
+}
+
+/**
+ * The suite on one engine, in a block marked with its name (`meta.engine`)
+ * for the run's summary (`scripts/engine-cases-reporter.mjs`).
+ */
+export function describeConformance(
+  descriptor: ConformanceDescriptor,
+  instance: ConformanceInstance,
+): void {
+  const { name } = instance;
+  describe(`${name} conformance`, { timeout: 60_000, meta: { engine: name } }, () => {
     let engine: Engine;
     let connection: Connection;
+    let unavailable: string | undefined;
+    const it: Case = (title, fn, timeout) =>
+      vitestIt(
+        title,
+        async (context) => {
+          if (unavailable !== undefined) {
+            context.skip(unavailable);
+            return;
+          }
+          await fn(context);
+        },
+        timeout,
+      );
+    /** How far a statement of `id` has got in the engine, where the test can see it. */
+    const seen = (id: string): Promise<number | null> | undefined =>
+      isLacking(engine.running) ? undefined : engine.running(id);
     /**
      * Rows for a statement that is still producing them when the test acts:
      * many where the test can see the engine's work, enough to read past the
      * first batch elsewhere.
      */
-    const endless = () => (engine.running ? 50_000_000 : 50_000);
+    const endless = () => (isLacking(engine.running) ? 50_000 : 50_000_000);
 
     beforeAll(async () => {
-      engine = await start();
+      const started = await instance.start();
+      if (isLacking(started)) {
+        unavailable = started.lacking;
+        return;
+      }
+      engine = started;
       connection = await engine.driver.connect(engine.config, engine.context);
     }, 60_000);
 
@@ -389,7 +481,7 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       expect(version.length).toBeGreaterThan(3);
     });
 
-    it("hands over every base type, and nulls, alike", async () => {
+    it("hands over every base type, and nulls, alike", async (context) => {
       const handle = await run(
         connection,
         engine.typesDemo ?? "SELECT * FROM types_demo ORDER BY id",
@@ -413,9 +505,13 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
         ["bytes", ["binary"], "<2 bytes>"],
         ["label", ["string"], "héllo"],
       ];
-      const lacks = new Set(engine.lacks ?? []);
+      const lacks = engine.lacks ?? {};
       for (const [columnName, baseTypes, value] of expectations) {
-        if (lacks.has(columnName)) continue;
+        const why = lacks[columnName];
+        if (why !== undefined) {
+          await notObserved(context, `the type of ${columnName}`, { lacking: why });
+          continue;
+        }
         const found = column(columnName);
         expect({ columnName, baseType: found.baseType }).toEqual({
           columnName,
@@ -432,16 +528,40 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       expect(JSON.parse(String(at(doc.data, 0)))).toEqual({ a: 1 });
       expect(column("day").encoding).toBe("epoch-ms");
       expect(column("flag").encoding).toBe("bool");
-      if (engine.wideDecimals) {
+      if (isLacking(engine.wideDecimals)) {
+        await notObserved(context, "a decimal wider than a double", engine.wideDecimals);
+      } else {
         const wide = column("wide");
         expect(wide.lossy).toBe(true);
         expect(at(wide.data, 0)).toBe(Number("12345678901234567890.123"));
       }
     });
 
+    it("reports only date-and-time types its dialect classifies (Dialect.nativeTimes)", async () => {
+      const classified = nativeTimesOf(descriptor.speaks ?? descriptor.id);
+      const reported: { name: string; databaseType: string }[] = [];
+      // `orders.created_at` too, where the fixture has the common shape (`Engine.listing`).
+      const asked = [engine.typesDemo ?? "SELECT * FROM types_demo ORDER BY id"];
+      if (engine.listing === undefined) asked.push("SELECT created_at FROM orders");
+      for (const text of asked) {
+        const handle = await run(connection, text);
+        reported.push(...handle.columns.filter((column) => column.baseType === "datetime"));
+        await handle.batches[Symbol.asyncIterator]().return?.();
+      }
+      expect(reported.length).toBeGreaterThan(0);
+      for (const column of reported) {
+        expect({
+          column: column.name,
+          type: column.databaseType,
+          classified: classified.some((pattern) => pattern.test(column.databaseType)),
+        }).toEqual({ column: column.name, type: column.databaseType, classified: true });
+      }
+    });
+
     it("hands over binary values as their length, never their content", async (context) => {
-      if (engine.lacks?.includes("bytes")) {
-        context.skip();
+      const lacks = engine.lacks?.bytes;
+      if (lacks !== undefined) {
+        context.skip(lacks);
         return;
       }
       const handle = await run(
@@ -544,7 +664,9 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
           run(connection, `SELECT ${engine.param(1, "integer")}`, [1], ["integer"]),
         );
         expect(error.code).toBe("unsupported");
-        context.skip();
+        await notObserved(context, "values bound as parameters", {
+          lacking: "the driver binds no values (capabilities.binds), and refuses them",
+        });
         return;
       }
       const text = `SELECT name FROM customers WHERE id = ${engine.param(1, "integer")} OR name = ${engine.param(2, "text")} ORDER BY id`;
@@ -561,7 +683,7 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
 
     it("lists only the schemas it is asked for", async (context) => {
       if (!engine.driver.capabilities.schemas) {
-        context.skip();
+        context.skip("The driver lists no schemas (capabilities.schemas)");
         return;
       }
       const key = (table: IntrospectedTable) => `${table.schema ?? ""}.${table.name}`;
@@ -579,7 +701,7 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
 
     it("goes on after any table it listed, giving exactly the rest", async (context) => {
       if (!engine.driver.capabilities.resumesListing) {
-        context.skip();
+        context.skip("The driver lists every table at once (capabilities.resumesListing)");
         return;
       }
       const key = (table: { schema: string | null; name: string }) =>
@@ -611,7 +733,7 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       expect(rest.slice(-(listed.length - 1))).toEqual(listed.slice(1).map(key));
     });
 
-    it("lists tables and views with columns, keys, and foreign keys", async () => {
+    it("lists tables and views with columns, keys, and foreign keys", async (context) => {
       const tables: IntrospectedTable[] = [];
       for await (const page of connection.introspect()) tables.push(...page);
       // Each schema's tables arrive together, so a listing cut short has covered the schemas it passed.
@@ -646,6 +768,9 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       }
       if (engine.listing !== undefined) engine.listing(tables);
       else fixtureListing(engine, tables);
+      if (isLacking(engine.comments)) {
+        await notObserved(context, "comments on tables and columns", engine.comments);
+      }
       // System catalogs are left out.
       expect(
         tables.every(
@@ -683,16 +808,38 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
     });
 
     /** Every stop a run sent settled, and was confirmed where the driver says it confirms. */
-    const accounted = async (sent: ReturnType<typeof stops>, expected: number) => {
+    const accounted = async (
+      context: TestContext,
+      sent: ReturnType<typeof stops>,
+      expected: number,
+    ) => {
       expect(sent.sent()).toBeGreaterThanOrEqual(expected);
-      if (engine.confirmsStops === false) return;
+      if (isLacking(engine.confirmsStops)) {
+        await notObserved(context, "that the engine confirmed each stop", engine.confirmsStops);
+        return;
+      }
       const outcomes = await sent.settled();
       if (engine.driver.capabilities.cancellation === "confirmed") {
         for (const outcome of outcomes) expect(outcome).toEqual({ confirmed: true });
       }
     };
 
-    it("cancels a slow query before its columns arrive, and stays usable", async () => {
+    /** That nothing of the run `id` runs in the engine any more, where the test can see it. */
+    const ended = async (context: TestContext, id: string) => {
+      if (isLacking(engine.running)) {
+        await notObserved(
+          context,
+          "that a stopped statement stopped in the engine",
+          engine.running,
+        );
+        return;
+      }
+      if (engine.driver.capabilities.cancellation === "confirmed") {
+        expect(await engine.running(id)).toBeNull();
+      }
+    };
+
+    it("cancels a slow query before its columns arrive, and stays usable", async (context) => {
       const controller = new AbortController();
       const id = runId();
       const sent = stops();
@@ -702,11 +849,11 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       );
       started.catch(() => undefined);
       // Stopped while it reads in the engine, where the test can see that.
-      if (engine.running) {
-        const reading = await eventually(async () => ((await engine.running?.(id)) ?? 0) > 0, 5000);
-        expect(reading).toBe(true);
-      } else {
+      if (isLacking(engine.running)) {
         await sleep(200);
+      } else {
+        const reading = await eventually(async () => ((await seen(id)) ?? 0) > 0, 5000);
+        expect(reading).toBe(true);
       }
       const aborted = Date.now();
       controller.abort();
@@ -714,15 +861,13 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       expect(outcome).toMatchObject({ code: "query-cancelled", before: true });
       // The caller is answered at once; the engine's confirmation comes through `lingering`.
       expect(Date.now() - aborted).toBeLessThan(engine.stopWithinMs);
-      await accounted(sent, 1);
-      if (engine.running && engine.driver.capabilities.cancellation === "confirmed") {
-        expect(await engine.running(id)).toBeNull();
-      }
+      await accounted(context, sent, 1);
+      await ended(context, id);
       const after = await rowsOf(await run(connection, "SELECT 1 AS one"));
       expect(at(after.columns[0]?.data, 0)).toBe(1);
     });
 
-    it("cancels a query while its rows arrive", async () => {
+    it("cancels a query while its rows arrive", async (context) => {
       const controller = new AbortController();
       const id = runId();
       const sent = stops();
@@ -739,15 +884,13 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       }
       expect(code).toBe("query-cancelled");
       expect(Date.now() - started).toBeLessThan(engine.stopWithinMs);
-      await accounted(sent, 1);
-      if (engine.running && engine.driver.capabilities.cancellation === "confirmed") {
-        expect(await engine.running(id)).toBeNull();
-      }
+      await accounted(context, sent, 1);
+      await ended(context, id);
       const after = await rowsOf(await run(connection, "SELECT 1 AS one"));
       expect(at(after.columns[0]?.data, 0)).toBe(1);
     });
 
-    it("stops a slow query at its time limit", async () => {
+    it("stops a slow query at its time limit", async (context) => {
       const sent = stops();
       const outcome = await stopped(() =>
         connection.run(
@@ -757,15 +900,15 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       );
       expect(outcome.code).toBe("query-timeout");
       expect(outcome.ms).toBeLessThan(engine.stopWithinMs);
-      await accounted(sent, 0);
+      await accounted(context, sent, 0);
       const after = await rowsOf(await run(connection, "SELECT 2 AS two"));
       expect(at(after.columns[0]?.data, 0)).toBe(2);
     });
 
     it("sets the engine's own time limit a little above the run's, where it has one", async (context) => {
-      expect(engine.engineLimit !== undefined).toBe(engine.driver.capabilities.limits.time);
-      if (engine.engineLimit === undefined) {
-        context.skip();
+      expect(!isLacking(engine.engineLimit)).toBe(engine.driver.capabilities.limits.time);
+      if (isLacking(engine.engineLimit)) {
+        context.skip(engine.engineLimit.lacking);
         return;
       }
       const result = await rowsOf(await run(connection, engine.engineLimit, [], [], 10_000));
@@ -776,7 +919,7 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
 
     it("stops producing rows at the run's row limit, where the engine has one", async (context) => {
       if (!engine.driver.capabilities.limits.rows) {
-        context.skip();
+        context.skip("The driver sets the engine no limit of rows (capabilities.limits.rows)");
         return;
       }
       const handle = await connection.run(
@@ -792,7 +935,9 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
 
     it("refuses to read more than the run may, where the engine enforces it", async (context) => {
       if (!engine.driver.capabilities.limits.read) {
-        context.skip();
+        context.skip(
+          "The driver sets the engine no limit of what it reads (capabilities.limits.read)",
+        );
         return;
       }
       const error = await failure(
@@ -822,7 +967,7 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       expect(error.code).toBe("query-cancelled");
     });
 
-    it("releases the connection, and stops the work, when reading stops early", async () => {
+    it("releases the connection, and stops the work, when reading stops early", async (context) => {
       for (let i = 0; i < 3; i++) {
         const id = runId();
         const sent = stops();
@@ -836,10 +981,8 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
           break;
         }
         // Where stopping early sent the engine a stop, the stop is accounted for.
-        await accounted(sent, 0);
-        if (engine.running && engine.driver.capabilities.cancellation === "confirmed") {
-          expect(await engine.running(id)).toBeNull();
-        }
+        await accounted(context, sent, 0);
+        await ended(context, id);
       }
       // A handle never read at all is released by return() too.
       const unread = await run(connection, engine.manyRows(50_000));
@@ -861,7 +1004,7 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       expect(whole.truncated).toBe(false);
     });
 
-    it("says what the engine calls a run, and what it read however it ends, where the engine says", async () => {
+    it("says what the engine calls a run, and what it read however it ends, where the engine says", async (context) => {
       const sql = (text: string) => ({ kind: "sql", text, params: [], kinds: [] });
       const whole = reads();
       const handle = await connection.run(
@@ -872,8 +1015,10 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       for await (const _ of handle.batches) {
         // Read everything.
       }
-      if (engine.failsAfterReading === undefined) {
+      const failing = engine.failsAfterReading;
+      if (isLacking(failing)) {
         expect(whole.all).toEqual([]);
+        await notObserved(context, "what a statement read, however it ends", failing);
         return;
       }
       const read = await totals(whole);
@@ -884,11 +1029,11 @@ export function describeConformance(name: string, start: () => Promise<Engine>):
       const failed = reads();
       const error = await failure(
         (async () => {
-          const failing = await connection.run(
-            sql(engine.failsAfterReading as string),
+          const reading = await connection.run(
+            sql(failing),
             options({ reportRead: failed.report }),
           );
-          for await (const _ of failing.batches) {
+          for await (const _ of reading.batches) {
             // Read until it fails.
           }
         })(),

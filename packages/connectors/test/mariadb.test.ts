@@ -1,19 +1,22 @@
-import { type FormValue, type SessionNeeds, valueAt } from "@novi/core";
-import mysql from "mysql2/promise";
-import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
-import { GATE_SQL_MODE, PROBES } from "../src/drivers/mysql-family/driver.ts";
+import { type FormValue, valueAt } from "@novi/core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PROBES } from "../src/drivers/mysql-family/driver.ts";
 import {
   type Connection,
   collect,
-  createConnectContext,
-  type Driver,
   type IntrospectedTable,
-  mariadbDriver,
-  mysqlDriver,
-  runLabel,
   type StopOutcome,
 } from "../src/index.ts";
-import { describeConformance, type Engine } from "./support/conformance.ts";
+import {
+  administer,
+  CONFORMANCE,
+  fixture,
+  mariadbTarget,
+  mysqlTarget,
+  running,
+  settings,
+} from "./engines/mysql-family.ts";
+import { contextFor } from "./support/languages.ts";
 
 /**
  * The MariaDB driver against a real server, started for the run
@@ -23,180 +26,6 @@ import { describeConformance, type Engine } from "./support/conformance.ts";
  * reader of its own. Without a server, these tests are skipped and say how
  * to get one.
  */
-
-declare module "vitest" {
-  export interface ProvidedContext {
-    mariadb: {
-      server: {
-        host: string;
-        port: number;
-        user: string;
-        password: string;
-        ca: string | null;
-      } | null;
-      reason: string | null;
-    };
-  }
-}
-
-const PASSWORD = "secret-password";
-
-/** A server of the family the tests reach, and how the product differs. */
-interface Target {
-  name: "MariaDB" | "MySQL";
-  driver: () => Driver;
-  /** The other product's driver, which must refuse this server. */
-  other: () => Driver;
-  admin: mysql.ConnectionOptions;
-  host: string;
-  port: number;
-  /** The authority that signed the server's certificate, where it offers TLS that way. */
-  ca: string | null;
-  /** What the product's dialect asks of each session (`Dialect.session`). */
-  session: SessionNeeds;
-  /** One statement that returns `count` rows of `(number, text of width characters)`. */
-  rows(count: number, width: number | null): string;
-  /** The statement's own time limit in milliseconds. */
-  limit: string;
-}
-
-function mariadbTarget(): Target | string {
-  const provided = inject("mariadb");
-  const server = provided.server;
-  if (server === null) return provided.reason ?? "No MariaDB server.";
-  return {
-    name: "MariaDB",
-    driver: mariadbDriver,
-    other: mysqlDriver,
-    admin: { host: server.host, port: server.port, user: server.user, password: server.password },
-    host: server.host,
-    port: server.port,
-    ca: server.ca,
-    session: {
-      settings: {
-        time_zone: "+00:00",
-        sql_mode: GATE_SQL_MODE,
-        collation_connection: "utf8mb4_nopad_bin",
-      },
-    },
-    // The sequence engine's tables: every whole number from 1 to `count`.
-    rows: (count, width) =>
-      `SELECT seq AS x, ${width === null ? "CONCAT('row ', seq)" : `REPEAT('x', ${width})`} AS label FROM seq_1_to_${count}`,
-    limit: "SELECT @@max_statement_time * 1000 AS ms",
-  };
-}
-
-function mysqlTarget(): Target | string {
-  const url = process.env.NOVI_TEST_MYSQL_URL;
-  if (url === undefined || url === "") {
-    return "MySQL tests skipped: set NOVI_TEST_MYSQL_URL to an administrator's address (mysql://user:password@host:port) on MySQL 8.0.28 or later; docs/running.md says how.";
-  }
-  const parsed = new URL(url);
-  const digits = (letter: string) => `(SELECT d FROM digits) AS ${letter}`;
-  return {
-    name: "MySQL",
-    driver: mysqlDriver,
-    other: mariadbDriver,
-    admin: { uri: url },
-    host: parsed.hostname,
-    port: Number(parsed.port || 3306),
-    ca: null,
-    session: {
-      settings: {
-        time_zone: "+00:00",
-        sql_mode: GATE_SQL_MODE,
-        collation_connection: "utf8mb4_0900_bin",
-      },
-    },
-    // Up to a hundred million numbers from a table of digits.
-    rows: (count, width) =>
-      `SELECT n AS x, ${width === null ? "CONCAT('row ', n)" : `REPEAT('x', ${width})`} AS label FROM (SELECT 1 + a.d + 10 * b.d + 100 * c.d + 1000 * d.d + 10000 * e.d + 100000 * f.d + 1000000 * g.d + 10000000 * h.d AS n FROM ${["a", "b", "c", "d", "e", "f", "g", "h"].map(digits).join(", ")}) AS t WHERE n <= ${count}`,
-    limit: "SELECT @@max_execution_time AS ms",
-  };
-}
-
-/** Runs statements as the server's administrator, apart from the driver. */
-async function administer(target: Target): Promise<mysql.Connection> {
-  const connection = await mysql.createConnection({
-    ...target.admin,
-    multipleStatements: false,
-    dateStrings: true,
-    supportBigNumbers: true,
-    bigNumberStrings: true,
-  });
-  await connection.query("SET time_zone = '+00:00'");
-  return connection;
-}
-
-/** A database and a reader of its own for one part of the tests; dropped by `drop`. */
-async function fixture(
-  target: Target,
-  name: string,
-  statements: (q: (identifier: string) => string) => string[] = () => [],
-): Promise<{
-  database: string;
-  user: string;
-  admin: mysql.Connection;
-  drop(): Promise<void>;
-}> {
-  const admin = await administer(target);
-  const database = `novi_${name}_${process.pid}`;
-  const user = `novi_reader_${name}_${process.pid}`;
-  const q = (identifier: string) => `\`${identifier}\``;
-  const reader = `'${user}'@'%'`;
-  await admin.query(`DROP DATABASE IF EXISTS ${q(database)}`);
-  await admin.query(`CREATE DATABASE ${q(database)} CHARACTER SET utf8mb4`);
-  await admin.query(`DROP USER IF EXISTS ${reader}`);
-  // What docs/running.md asks an administrator to run.
-  await admin.query(`CREATE USER ${reader} IDENTIFIED BY '${PASSWORD}'`);
-  await admin.query(`GRANT SELECT ON ${q(database)}.* TO ${reader}`);
-  await admin.query(`USE ${q(database)}`);
-  for (const statement of statements(q)) await admin.query(statement);
-  return {
-    database,
-    user,
-    admin,
-    async drop() {
-      await admin.query(`DROP DATABASE IF EXISTS ${q(database)}`);
-      await admin.query(`DROP USER IF EXISTS ${reader}`);
-      await admin.end();
-    },
-  };
-}
-
-/** The fixture of the conformance suite (`support/conformance.ts`), in the family's SQL. */
-const CONFORMANCE = () => [
-  `CREATE TABLE customers (id INT PRIMARY KEY, name VARCHAR(100) NOT NULL COMMENT 'Full name')
-     COMMENT 'People who buy'`,
-  `CREATE TABLE orders (id INT PRIMARY KEY, customer_id INT, total DECIMAL(12, 2),
-     created_at DATETIME, FOREIGN KEY (customer_id) REFERENCES customers (id))`,
-  "CREATE VIEW big_orders AS SELECT * FROM orders WHERE total > 100",
-  `CREATE TABLE types_demo (id INT PRIMARY KEY, small_int INT, big_int BIGINT, ratio DOUBLE,
-     amount DECIMAL(12, 2), wide DECIMAL(38, 6), flag BOOLEAN, day DATE, local_ts DATETIME,
-     instant TIMESTAMP NULL, clock TIME, bytes VARBINARY(10), doc JSON, label VARCHAR(50))`,
-  "CREATE TABLE digits (d INT PRIMARY KEY)",
-  "INSERT INTO digits VALUES (0), (1), (2), (3), (4), (5), (6), (7), (8), (9)",
-  `INSERT INTO customers VALUES
-     (1, 'Ann Okafor'), (2, 'Bo Lindqvist'), (3, 'O''Brien; DROP TABLE customers')`,
-  `INSERT INTO orders VALUES
-     (1, 1, 25.5, '2024-01-02 10:00:00'), (2, 1, 150, '2024-02-03 11:00:00'),
-     (3, 2, 300.25, '2024-03-04 12:00:00')`,
-  `INSERT INTO types_demo VALUES
-     (1, 42, 9007199254740993, 1.25, 12345.67, '12345678901234567890.123', TRUE, '2024-03-10',
-      '2024-03-10 12:30:00', '2024-03-10 12:30:00', '13:45:30', X'0102', '{"a": 1}', 'héllo'),
-     (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)`,
-];
-
-const settings = (target: Target, database: string, user: string, extra: FormValue = {}) => ({
-  host: target.host,
-  port: target.port,
-  database,
-  user,
-  password: PASSWORD,
-  tls: "disable",
-  maxConnections: 1,
-  ...extra,
-});
 
 const signal = () => new AbortController().signal;
 let runs = 0;
@@ -221,15 +50,6 @@ async function rowsOf(connection: Connection, text: string, params: (string | nu
   return { handle, result, column };
 }
 
-/** The process list's statements of the run `id`, apart from the asking one. */
-async function running(admin: mysql.Connection, id: string): Promise<number> {
-  const [rows] = await admin.query(
-    "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST WHERE INFO LIKE ? AND ID <> CONNECTION_ID()",
-    [`/* ${runLabel(id)} */%`],
-  );
-  return Number((rows as { n: unknown }[])[0]?.n ?? 0);
-}
-
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 for (const target of [mariadbTarget(), mysqlTarget()]) {
@@ -239,72 +59,7 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
     });
     continue;
   }
-  const context = () => createConnectContext({ session: target.session });
-
-  describeConformance(target.name, async (): Promise<Engine> => {
-    const { database, user, drop } = await fixture(target, "conformance", CONFORMANCE);
-    return {
-      driver: target.driver(),
-      config: settings(target, database, user),
-      context: context(),
-      param: () => "?",
-      // Ten thousand million rows of a join, counted: no row before it ends.
-      slowQuery:
-        "SELECT COUNT(*) FROM digits a, digits b, digits c, digits d, digits e, digits f, digits g, digits h, digits i, digits j WHERE a.d + b.d + c.d + d.d + e.d + f.d + g.d + h.d + i.d + j.d = 95",
-      engineLimit: target.limit,
-      manyRows: (count) => target.rows(count, null),
-      wideRows: (count, width) => target.rows(count, width),
-      // Eight bytes a value on the wire, a few to Novi.
-      denseRows: (count) =>
-        `SELECT CAST(x % 2 AS UNSIGNED) AS x FROM (${target.rows(count, 0)}) AS t`,
-      schema: database,
-      comments: true,
-      wideDecimals: true,
-      createdAt: "local",
-      stopWithinMs: 3000,
-      failures: [
-        {
-          name: "a port nothing listens on",
-          config: settings(target, database, user, { port: 1 }),
-          code: "datasource-unavailable",
-          message: /127\.0\.0\.1:1\b|:1\b/,
-        },
-        {
-          name: "a cloud metadata address",
-          config: settings(target, database, user, { host: "169.254.169.254" }),
-          code: "forbidden",
-          message: /link-local/,
-        },
-        {
-          name: "a host the operator does not allow",
-          config: settings(target, database, user),
-          context: createConnectContext({ allowedHosts: ["db.internal"], session: target.session }),
-          code: "forbidden",
-          message: /NOVI_ALLOWED_HOSTS/,
-        },
-        {
-          name: "a wrong password",
-          config: settings(target, database, user, { password: "not-the-password" }),
-          code: "datasource-unavailable",
-          message: /refused the user name or password/,
-        },
-        {
-          name: "a database that does not exist",
-          config: settings(target, `${database}_missing`, user),
-          code: "datasource-unavailable",
-          message: /no database named|may not use the database/,
-        },
-        {
-          name: "a dialect setting the driver does not know",
-          config: settings(target, database, user),
-          context: createConnectContext({ session: { settings: { autocommit: 0 } } }),
-          code: "unsupported",
-          message: /cannot set autocommit/,
-        },
-      ],
-      stop: drop,
-    };
-  });
+  const context = () => contextFor(target.id, { session: target.session });
 
   describe(`${target.name}: the server's own behaviour`, { timeout: 60_000 }, () => {
     let base: Awaited<ReturnType<typeof fixture>>;
@@ -545,10 +300,16 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
     });
 
     it("holds little while a slow reader takes large rows", async () => {
-      const handle = await connection.run(
-        { kind: "sql", text: target.rows(2000, 64 * 1024), params: [], kinds: [] },
-        { runId: runId(), signal: signal(), timeoutMs: 60_000 },
-      );
+      const text = target.rows(2000, 64 * 1024);
+      const options = () => ({ runId: runId(), signal: signal(), timeoutMs: 60_000 });
+      // The resident size counts what the process took once and keeps: its first read of
+      // large rows grows the heap. Read them once first, so what is measured is what the
+      // driver holds, whatever ran in this process before.
+      const warm = await connection.run({ kind: "sql", text, params: [], kinds: [] }, options());
+      for await (const _ of warm.batches) {
+        // Read everything.
+      }
+      const handle = await connection.run({ kind: "sql", text, params: [], kinds: [] }, options());
       const before = process.memoryUsage().rss;
       let peak = 0;
       let rows = 0;
@@ -715,7 +476,7 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       "encrypts, and verifies the server against an authority",
       async () => {
         // localhost is the server's loopback address, as its certificate says.
-        const loopback = createConnectContext({
+        const loopback = contextFor(target.id, {
           session: target.session,
           lookup: async () => [{ address: "127.0.0.1", family: 4 }],
         });

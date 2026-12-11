@@ -1,4 +1,4 @@
-import { type FormSpec, NoviError, SQLITE_FUNCTIONS } from "@novi/core";
+import { type FormSpec, NoviError, SQL_LANGUAGE, SQLITE_FUNCTIONS } from "@novi/core";
 import { integerSetting, requiredText } from "../../config.ts";
 import { notReadOnly, queryFailed, unavailable } from "../../errors.ts";
 import { ResourcePool } from "../../pool.ts";
@@ -9,18 +9,19 @@ import {
   CONFIRMED,
   RunControl,
 } from "../../run-control.ts";
-import type {
-  ConnectContext,
-  Connection,
-  Driver,
-  DriverValue,
-  IntrospectedTable,
-  IntrospectOptions,
-  RunColumn,
-  RunHandle,
-  RunOptions,
-  RunRequest,
-  SqlParam,
+import {
+  type ConnectContext,
+  type Connection,
+  DEFAULT_STATEMENT_LIMIT,
+  type Driver,
+  type DriverValue,
+  type IntrospectedTable,
+  type IntrospectOptions,
+  type RunColumn,
+  type RunHandle,
+  type RunOptions,
+  type RunRequest,
+  type SqlParam,
 } from "../../types.ts";
 import { SqliteFailure, SqliteWorker, WorkerStopped } from "./pool.ts";
 import { checkSqliteStatement } from "./statement.ts";
@@ -69,6 +70,9 @@ export function sqliteDriver(): Driver {
     id: "sqlite",
     displayName: "SQLite",
     form,
+    // A file each server opens, which may be on storage they share.
+    defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
+    statementLimitPerServer: false,
     capabilities: {
       structured: true,
       native: true,
@@ -164,8 +168,10 @@ export function bindable(
 
 class SqliteConnection implements Connection {
   readonly #pool: ResourcePool<SqliteWorker>;
+  readonly #context: ConnectContext;
 
   constructor(path: string, size: number, context: ConnectContext) {
+    this.#context = context;
     this.#pool = new ResourcePool(size, {
       usable: (worker) => !worker.stopped,
       destroy: (worker) => worker.stop(),
@@ -252,7 +258,7 @@ class SqliteConnection implements Connection {
       request.params as SqlParam[],
       Array.isArray(request.kinds) ? request.kinds : [],
     );
-    checkSqliteStatement(text);
+    checkSqliteStatement(text, this.#context.syntax(SQL_LANGUAGE));
     const control = new RunControl(options);
     let worker: SqliteWorker;
     try {

@@ -418,9 +418,14 @@ export const redshift: Dialect = {
   displayName: "Amazon Redshift",
   // The protocol's count of parameters is a 16-bit number.
   maxParams: 32_767,
+  maxStatementBytes: null,
+  orderByOutputs: "alias",
+  orderByInputs: "select",
+  freeOrder: null,
   maxInList: 10_000,
   // No fence: the only ones Redshift's planner is known to respect (LIMIT,
   // OFFSET) make it gather a subquery's rows in one place.
+  fence: null,
   mergesSubqueries: true,
   joinStrategies: new Set(["left", "inner", "right", "full"]),
   functions,
@@ -514,6 +519,10 @@ export const redshift: Dialect = {
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+    // Every TIMESTAMP and TIMESTAMPTZ holds microseconds.
+    finerThanMilliseconds: () => true,
+    storedInstant: null,
+    zoneRange: null,
     // A TIMESTAMP holding UTC readings is compared with readings, not converted to TIMESTAMPTZ.
     instantAs: (type) =>
       /^timestamp(?:\(\d+\))?(?: without time zone)?$/i.test(type) ? "local" : "instant",
@@ -606,8 +615,13 @@ export const redshift: Dialect = {
     dashCommentNeedsSpace: false,
     hashComments: false,
     nestedBlockComments: true,
+    executableComments: false,
     placeholders: { question: false, dollarNumber: true, named: [] },
   },
   defaultTemporalStorage: "instant",
+  nativeTimes: [
+    { pattern: /^(?:timestamptz|timestamp with time zone)$/i, time: "instant" },
+    { pattern: /^(?:timestamp|timestamp without time zone)$/i, time: "source-local" },
+  ],
   session: { settings: SETTINGS },
 };

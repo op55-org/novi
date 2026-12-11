@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 // Writes what a server with the built-in drivers and sign-in providers
-// offers to the web app's test fixtures, so the web app's tests render the
-// forms that exist without importing the server: the engines, exactly as
+// offers to the test fixtures of what cannot import the server. The web
+// app's tests render the forms that exist: the engines, exactly as
 // `GET /api/v1/engines` lists them, and the kinds of sign-in provider with
 // their settings forms, as `GET /api/v1/sign-in-provider-kinds` lists them
 // (less the address each would be given, which depends on what is saved).
+// The compiler's and the drivers' tests hold the engines they run on to the
+// engines the server registers: each engine's driver, dialect, the
+// languages its questions are written in, with their lexical rules, and
+// how its dialect reads the date-and-time types its driver reports.
 // With `--check`, writes nothing and fails when a fixture is out of date.
 // Run with `pnpm fixtures` and `pnpm fixtures:check`.
 
@@ -16,13 +20,30 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const check = process.argv.includes("--check");
 
-const { builtinEngines, createEngineRegistry } = await import(
+const { builtinEngines, createEngineRegistry, engineLanguages } = await import(
   join(root, "apps/server/src/engines.ts")
 );
 const { listEngines } = await import(join(root, "apps/server/src/datasources/datasources.ts"));
 const { builtinSignInProviders } = await import(join(root, "apps/server/src/identity/builtin.ts"));
 
-const engines = listEngines({ engines: createEngineRegistry(builtinEngines()) });
+const registry = createEngineRegistry(builtinEngines());
+const engines = listEngines({ engines: registry });
+// Each registered engine as the tests of what it is made of read it.
+const registered = registry.list().map((engine) => ({
+  id: engine.driver.id,
+  dialect: engine.dialect?.id ?? null,
+  synced: engine.synced !== undefined,
+  languages: engineLanguages(engine).map((language) => ({
+    id: language.id,
+    syntax: language.syntax,
+  })),
+  // How the dialect reads each date-and-time type its driver reports (`Dialect.nativeTimes`).
+  nativeTimes: (engine.dialect?.nativeTimes ?? []).map((type) => ({
+    pattern: type.pattern.source,
+    flags: type.pattern.flags,
+    time: type.time,
+  })),
+}));
 const kinds = builtinSignInProviders()
   .filter((provider) => provider.shape === "redirect")
   .map((provider) => ({
@@ -35,6 +56,8 @@ let failed = false;
 for (const { file, value, what } of [
   { file: "apps/web/test/admin/engines.json", value: engines, what: "engines" },
   { file: "apps/web/test/admin/sign-in-kinds.json", value: kinds, what: "sign-in provider kinds" },
+  { file: "packages/sql/test/engines/registered.json", value: registered, what: "engines" },
+  { file: "packages/connectors/test/support/registered.json", value: registered, what: "engines" },
 ]) {
   const fixture = join(root, file);
   // Formatted as `pnpm format` would, so the written file passes `pnpm lint`

@@ -10,5 +10,7 @@ export default defineConfig({
       "../../scripts/influxdb-test-server.mjs",
       "../../scripts/postgres-test-server.mjs",
     ],
+    // The usual report, and how many cases ran on each engine, and what each could not observe.
+    reporters: ["default", "../../scripts/engine-cases-reporter.mjs"],
   },
 });

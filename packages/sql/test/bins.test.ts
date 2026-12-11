@@ -10,10 +10,10 @@ import type {
 } from "@novi/core";
 import { binEnd, call, col, lit, metadataFrom } from "@novi/core";
 import { drills, resolve } from "@novi/query";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect } from "vitest";
 import { compile, type SqlParam } from "../src/index.ts";
-import { type Engine, openEngines, run, type Value } from "./engines.ts";
-import { DATASOURCE, type EngineId, SCHEMAS } from "./fixtures.ts";
+import { type Engine, forEachEngine, run, type Value } from "./engines.ts";
+import { DATASOURCE, decimalType, type EngineId, inexactDecimals, schemaOf } from "./fixtures.ts";
 import { between, mulberry32, pick } from "./random.ts";
 
 /**
@@ -159,19 +159,13 @@ function exactLabel(text: string, binning: Binning, scale: number): string {
 
 type Name = "x" | "i" | "d";
 const BASE: Record<Name, BaseType> = { x: "float", i: "integer", d: "decimal" };
-const TYPES: Record<EngineId, Record<Name | "id", string>> = {
-  postgres: { id: "integer", x: "double precision", i: "bigint", d: "numeric(18,2)" },
-  duckdb: { id: "INTEGER", x: "DOUBLE", i: "BIGINT", d: "DECIMAL(18,2)" },
-  sqlite: { id: "INTEGER", x: "REAL", i: "INTEGER", d: "REAL" },
-  clickhouse: { id: "Int32", x: "Float64", i: "Int64", d: "Decimal(18, 2)" },
-  redshift: { id: "integer", x: "double precision", i: "bigint", d: "numeric(18,2)" },
-  mariadb: { id: "int", x: "double", i: "bigint", d: "decimal(18,2)" },
-  mysql: { id: "int", x: "double", i: "bigint", d: "decimal(18,2)" },
-  // InfluxDB has no decimals: its column is a double, and its exact bins are not run.
-  influxdb: { id: "Int64", x: "Float64", i: "Int64", d: "Float64" },
-};
-/** SQLite and InfluxDB have no exact decimals: a decimal is a double there, as their own values are. */
-const SKIP: Partial<Record<EngineId, Name[]>> = { sqlite: ["d"], influxdb: ["d"] };
+/** The engine's type of each column: a decimal is its double where it keeps none exactly. */
+const typesOf = ({ descriptor }: Engine): Record<Name | "id", string> => ({
+  id: descriptor.types.integer,
+  x: descriptor.types.double,
+  i: descriptor.types.bigint,
+  d: decimalType(descriptor, 18, 2),
+});
 
 const random = mulberry32(20261206);
 
@@ -297,12 +291,13 @@ const stored = (name: Name, row: number): number | string =>
 // Running
 // ---------------------------------------------------------------------------
 
-function relation(engine: EngineId): RelationInfo {
+function relation(engine: Engine): RelationInfo {
+  const types = typesOf(engine);
   const column = (name: Name | "id"): ColumnInfo => ({
     name,
     displayName: name,
     baseType: name === "id" ? "integer" : BASE[name],
-    databaseType: TYPES[engine][name],
+    databaseType: types[name],
     semanticType: null,
     temporalStorage: null,
     primaryKey: name === "id",
@@ -312,152 +307,150 @@ function relation(engine: EngineId): RelationInfo {
     fingerprint: null,
   });
   return {
-    schema: SCHEMAS[engine],
+    schema: schemaOf(engine.id),
     name: "binned",
     displayName: "Binned",
     columns: [column("id"), column("x"), column("i"), column("d")],
   };
 }
 
-const metadataOf = (engine: EngineId) => metadataFrom([relation(engine)]);
+const metadataOf = (engine: Engine) => metadataFrom([relation(engine)]);
 
-let engines: Engine[] = [];
-beforeAll(async () => {
-  engines = await openEngines();
-  for (const engine of engines) {
-    const types = TYPES[engine.id];
-    await engine.create(
-      "binned",
-      [
-        ["id", types.id],
-        ["x", types.x],
-        ["i", types.i],
-        ["d", types.d],
-      ],
-      Array.from({ length: ROWS }, (_, row): SqlParam[] => [
-        row + 1,
-        String(stored("x", row)),
-        stored("i", row),
-        stored("d", row),
-      ]),
-    );
-  }
-});
-afterAll(async () => {
-  for (const engine of engines) await engine.close();
-});
-
-const query = (engine: EngineId, ...stages: Stage[]): StructuredQuery => ({
-  type: "structured",
-  version: 1,
-  datasourceId: DATASOURCE,
-  source: { type: "table", schema: SCHEMAS[engine], table: "binned" },
-  stages,
-});
-
-async function rowsOf(engine: Engine, asked: StructuredQuery): Promise<Value[][]> {
-  const resolved = resolve(asked, metadataOf(engine.id));
-  expect(resolved.diagnostics).toEqual([]);
-  const settings = { reportTimeZone: "UTC", sourceTimeZone: "UTC", weekStart: 1 as const };
-  const compiled = compile(resolved, engine.dialect, settings);
-  return run(engine, compiled.request, compiled.decoding, settings);
-}
-
-const byId = { orderBy: [{ by: col("id"), direction: "asc" as const }] };
-
-/** A bin's name as a constant: a double, or digits a double would change. */
-const constant = (label: number | string): Expr =>
-  typeof label === "number"
-    ? lit(label)
-    : Number.isSafeInteger(Number(label)) && canonical(String(Number(label))) === label
-      ? lit(Number(label))
-      : lit(label, "number");
-
-/**
- * Each row's bin, as the engine names it: decimal text for numbers binned
- * exactly (`exact`), a double for numbers binned in doubles.
- */
-async function labelsOn(
-  engine: Engine,
-  name: Name,
-  binning: Binning,
-  exact: boolean,
-): Promise<(number | string | null)[]> {
-  const bin = call("bin", [col(name)], { ...binning });
-  const rows = await rowsOf(
-    engine,
-    query(engine.id, {
-      custom: [
-        { name: "b", expr: bin },
-        { name: "t", expr: call("to-text", [bin]) },
-      ],
-      fields: [col("id"), { type: "custom", name: "b" }, { type: "custom", name: "t" }],
-      ...byId,
-    }),
-  );
-  return rows.map((row) =>
-    row[1] === null ? null : exact ? canonical(String(row[2])) : Number(row[1]),
-  );
-}
-
-describe("bins on every engine", () => {
-  // Doubles in every binning; whole numbers and decimals in whole bins,
-  // exactly; decimals in fractional bins, which are found in doubles.
-  const cases: { name: Name; binning: Binning; exact: boolean }[] = [
-    ...DOUBLE_BINNINGS.map((binning) => ({ name: "x" as const, binning, exact: false })),
-    ...DOUBLE_BINNINGS.filter((binning) => !Number.isInteger(binning.width))
-      .slice(0, 3)
-      .map((binning) => ({ name: "d" as const, binning, exact: false })),
-    ...EXACT_BINNINGS.flatMap((binning) => [
-      { name: "i" as const, binning, exact: true },
-      { name: "d" as const, binning, exact: true },
-    ]),
-  ];
-  /** How many rows the oracle put in a bin, and how many it left to agreement alone. */
-  const seen = { decided: 0, between: 0 };
-
-  it("keep 1e16 in bins of one, and the largest whole number in bins of ten from -10", async () => {
-    const x = call("bin", [col("x")], { width: 1, origin: 0 });
-    const i = call("bin", [col("i")], { width: 10, origin: -10 });
-    const tens = DOUBLES.filter((value) => value === 1e16).length;
+forEachEngine(({ engines, it }) => {
+  beforeAll(async () => {
     for (const engine of engines) {
-      // The bin of 1e16 is 1e16, and its filter a step later selects it.
-      const later = await rowsOf(
-        engine,
-        query(
-          engine.id,
-          {
-            breakouts: [{ name: "b", expr: x }],
-            aggregations: [{ name: "count", expr: call("count", []) }],
-          },
-          { filters: [call("=", [col("b"), lit(1e16)])] },
-        ),
+      const types = typesOf(engine);
+      await engine.create(
+        "binned",
+        [
+          ["id", types.id],
+          ["x", types.x],
+          ["i", types.i],
+          ["d", types.d],
+        ],
+        Array.from({ length: ROWS }, (_, row): SqlParam[] => [
+          row + 1,
+          String(stored("x", row)),
+          stored("i", row),
+          stored("d", row),
+        ]),
       );
-      expect({ engine: engine.name, later }).toEqual({
-        engine: engine.name,
-        later: [[1e16, tens]],
-      });
-      // 9223372036854775807 is in the bin from 9223372036854775800, which the type holds.
-      const whole = await rowsOf(
-        engine,
-        query(engine.id, {
-          custom: [{ name: "t", expr: call("to-text", [i]) }],
-          filters: [call("=", [col("i"), lit(String(INT64_MAX), "number")])],
-          fields: [{ type: "custom", name: "t" }],
-        }),
-      );
-      expect({ engine: engine.name, whole }).toEqual({
-        engine: engine.name,
-        whole: [["9223372036854775800"]],
-      });
     }
   });
 
-  it("put each row in the bin the exact oracle does, and each bin's filters select its rows", async () => {
-    const pickFrom = mulberry32(7);
-    for (const engine of engines) {
-      for (const { name, binning, exact } of cases) {
-        if (SKIP[engine.id]?.includes(name)) continue;
+  const query = (engine: EngineId, ...stages: Stage[]): StructuredQuery => ({
+    type: "structured",
+    version: 1,
+    datasourceId: DATASOURCE,
+    source: { type: "table", schema: schemaOf(engine), table: "binned" },
+    stages,
+  });
+
+  async function rowsOf(engine: Engine, asked: StructuredQuery): Promise<Value[][]> {
+    const resolved = resolve(asked, metadataOf(engine));
+    expect(resolved.diagnostics).toEqual([]);
+    const settings = { reportTimeZone: "UTC", sourceTimeZone: "UTC", weekStart: 1 as const };
+    const compiled = compile(resolved, engine.dialect, settings);
+    return run(engine, compiled.request, compiled.decoding, settings);
+  }
+
+  const byId = { orderBy: [{ by: col("id"), direction: "asc" as const }] };
+
+  /** A bin's name as a constant: a double, or digits a double would change. */
+  const constant = (label: number | string): Expr =>
+    typeof label === "number"
+      ? lit(label)
+      : Number.isSafeInteger(Number(label)) && canonical(String(Number(label))) === label
+        ? lit(Number(label))
+        : lit(label, "number");
+
+  /**
+   * Each row's bin, as the engine names it: decimal text for numbers binned
+   * exactly (`exact`), a double for numbers binned in doubles.
+   */
+  async function labelsOn(
+    engine: Engine,
+    name: Name,
+    binning: Binning,
+    exact: boolean,
+  ): Promise<(number | string | null)[]> {
+    const bin = call("bin", [col(name)], { ...binning });
+    const rows = await rowsOf(
+      engine,
+      query(engine.id, {
+        custom: [
+          { name: "b", expr: bin },
+          { name: "t", expr: call("to-text", [bin]) },
+        ],
+        fields: [col("id"), { type: "custom", name: "b" }, { type: "custom", name: "t" }],
+        ...byId,
+      }),
+    );
+    return rows.map((row) =>
+      row[1] === null ? null : exact ? canonical(String(row[2])) : Number(row[1]),
+    );
+  }
+
+  describe("bins on every engine", () => {
+    // Doubles in every binning; whole numbers and decimals in whole bins,
+    // exactly; decimals in fractional bins, which are found in doubles.
+    const cases: { name: Name; binning: Binning; exact: boolean }[] = [
+      ...DOUBLE_BINNINGS.map((binning) => ({ name: "x" as const, binning, exact: false })),
+      ...DOUBLE_BINNINGS.filter((binning) => !Number.isInteger(binning.width))
+        .slice(0, 3)
+        .map((binning) => ({ name: "d" as const, binning, exact: false })),
+      ...EXACT_BINNINGS.flatMap((binning) => [
+        { name: "i" as const, binning, exact: true },
+        { name: "d" as const, binning, exact: true },
+      ]),
+    ];
+    /** How many rows the oracle put in a bin, and how many it left to agreement alone. */
+    const seen = { decided: 0, between: 0 };
+
+    it("keep 1e16 in bins of one, and the largest whole number in bins of ten from -10", async () => {
+      const x = call("bin", [col("x")], { width: 1, origin: 0 });
+      const i = call("bin", [col("i")], { width: 10, origin: -10 });
+      const tens = DOUBLES.filter((value) => value === 1e16).length;
+      for (const engine of engines) {
+        // The bin of 1e16 is 1e16, and its filter a step later selects it.
+        const later = await rowsOf(
+          engine,
+          query(
+            engine.id,
+            {
+              breakouts: [{ name: "b", expr: x }],
+              aggregations: [{ name: "count", expr: call("count", []) }],
+            },
+            { filters: [call("=", [col("b"), lit(1e16)])] },
+          ),
+        );
+        expect({ engine: engine.name, later }).toEqual({
+          engine: engine.name,
+          later: [[1e16, tens]],
+        });
+        // 9223372036854775807 is in the bin from 9223372036854775800, which the type holds.
+        const whole = await rowsOf(
+          engine,
+          query(engine.id, {
+            custom: [{ name: "t", expr: call("to-text", [i]) }],
+            filters: [call("=", [col("i"), lit(String(INT64_MAX), "number")])],
+            fields: [{ type: "custom", name: "t" }],
+          }),
+        );
+        expect({ engine: engine.name, whole }).toEqual({
+          engine: engine.name,
+          whole: [["9223372036854775800"]],
+        });
+      }
+    });
+
+    /** Each row's bin and each bin's filters on an engine, for `of` the cases. */
+    async function binsAgree(
+      engine: Engine,
+      of: readonly (typeof cases)[number][],
+      pickFrom: () => number,
+    ): Promise<void> {
+      for (const { name, binning, exact } of of) {
         const context = { engine: engine.name, column: name, ...binning };
         const labels = await labelsOn(engine, name, binning, exact);
         // The oracle's bin of each row, where it has one.
@@ -521,7 +514,7 @@ describe("bins on every engine", () => {
             from: label,
             to: binEnd(Number(label), binning),
           };
-          const behind = drills(summary, [clicked], metadataOf(engine.id)).find(
+          const behind = drills(summary, [clicked], metadataOf(engine)).find(
             (drill) => drill.kind === "underlying",
           )?.query;
           expect({ ...each, behind: behind !== undefined }).toEqual({ ...each, behind: true });
@@ -537,8 +530,35 @@ describe("bins on every engine", () => {
         }
       }
     }
-    // The oracle decided most rows, and some were left to agreement alone.
-    expect(seen.decided).toBeGreaterThan(10 * seen.between);
-    expect(seen.between).toBeGreaterThan(0);
-  }, 600_000);
+
+    it("put each row in the bin the exact oracle does, and each bin's filters select its rows: doubles and whole numbers", async () => {
+      const pickFrom = mulberry32(7);
+      for (const engine of engines) {
+        await binsAgree(
+          engine,
+          cases.filter((each) => each.name !== "d"),
+          pickFrom,
+        );
+      }
+      // The oracle decided most rows, and some were left to agreement alone.
+      expect(seen.decided).toBeGreaterThan(10 * seen.between);
+      expect(seen.between).toBeGreaterThan(0);
+    }, 600_000);
+
+    it("put each row in the bin the exact oracle does, and each bin's filters select its rows: decimals", async (context) => {
+      const pickFrom = mulberry32(8);
+      for (const engine of engines) {
+        const inexact = inexactDecimals(engine.descriptor);
+        if (inexact !== undefined) {
+          context.skip(inexact);
+          return;
+        }
+        await binsAgree(
+          engine,
+          cases.filter((each) => each.name === "d"),
+          pickFrom,
+        );
+      }
+    }, 600_000);
+  });
 });

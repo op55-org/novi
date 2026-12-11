@@ -4,7 +4,6 @@ import { join } from "node:path";
 import type { FormValue, Json } from "@novi/core";
 import {
   type CopyDeclaration,
-  createConnectContext,
   type DriverValue,
   type PassEnd,
   type PassOptions,
@@ -14,6 +13,7 @@ import {
   syncedDriver,
   WorkingCopy,
 } from "../../src/index.ts";
+import { contextFor } from "./languages.ts";
 import { TEST_RUN } from "./run-id.ts";
 
 /** A published copy: what the server keeps between syncs. */
@@ -105,7 +105,7 @@ export class CopyHarness {
   async query(text: string): Promise<DriverValue[][]> {
     const copy = this.published;
     const connection = await syncedDriver(this.kind).connect(this.config, {
-      ...createConnectContext(),
+      ...contextFor("duckdb"),
       synced: {
         copy: copy === null ? null : { file: copy.file, declaration: copy.declaration },
         service: this.service,

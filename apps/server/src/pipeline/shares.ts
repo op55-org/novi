@@ -48,7 +48,7 @@ export const noneByClass = (): ByClass => ({ question: 0, download: 0, maintenan
 const total = (counts: ByClass): number => counts.question + counts.download + counts.maintenance;
 
 /** How many statements a source runs at once when neither it nor its engine says. */
-export const DEFAULT_STATEMENT_LIMIT = 16;
+export { DEFAULT_STATEMENT_LIMIT } from "@novi/connectors";
 /** The most an administrator may set. */
 export const MAX_STATEMENT_LIMIT = 1_000;
 

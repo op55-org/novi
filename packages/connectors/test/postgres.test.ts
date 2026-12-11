@@ -1,19 +1,10 @@
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { type FormValue, valueAt } from "@novi/core";
-import pg from "pg";
-import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
-import {
-  type Connection,
-  collect,
-  createConnectContext,
-  postgresDriver,
-  type StopOutcome,
-} from "../src/index.ts";
-import { describeConformance, type Engine } from "./support/conformance.ts";
-import { startPglite } from "./support/pglite.ts";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type Connection, collect, postgresDriver, type StopOutcome } from "../src/index.ts";
+import { type Fixture, pgliteFixture, provided, serverFixture } from "./engines/postgres.ts";
+import { contextFor } from "./support/languages.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
 /**
@@ -30,250 +21,6 @@ import { TEST_RUN } from "./support/run-id.ts";
  *   administrator to make. Without one, its tests are skipped and say how
  *   to get one.
  */
-
-declare module "vitest" {
-  export interface ProvidedContext {
-    /**
-     * The PostgreSQL server of the run (`scripts/postgres-test-server.mjs`):
-     * the one `NOVI_TEST_POSTGRES_URL` names, or one started for the run;
-     * or why there is none.
-     */
-    postgres: {
-      url: string | null;
-      ca: string | null;
-      version: string | null;
-      locale: string | null;
-      reason: string | null;
-    };
-  }
-}
-
-const FIXTURE = `
-CREATE TABLE customers (id integer PRIMARY KEY, name text NOT NULL);
-COMMENT ON TABLE customers IS 'People who buy';
-COMMENT ON COLUMN customers.name IS 'Full name';
-CREATE TABLE orders (
-  id integer PRIMARY KEY,
-  customer_id integer REFERENCES customers (id),
-  total numeric(12, 2),
-  created_at timestamp
-);
-CREATE VIEW big_orders AS SELECT * FROM orders WHERE total > 100;
-CREATE TABLE types_demo (
-  id integer PRIMARY KEY, small_int integer, big_int bigint, ratio double precision,
-  amount numeric(12, 2), wide numeric(38, 6), flag boolean, day date, local_ts timestamp,
-  instant timestamptz, clock time, doc jsonb, bytes bytea, label text
-);
-INSERT INTO customers VALUES (1, 'Ann Okafor'), (2, 'Bo Lindqvist'), (3, 'O''Brien; DROP TABLE customers');
-INSERT INTO orders VALUES
-  (1, 1, 25.5, '2024-01-02 10:00:00'), (2, 1, 150, '2024-02-03 11:00:00'), (3, 2, 300.25, '2024-03-04 12:00:00');
-INSERT INTO types_demo VALUES
-  (1, 42, 9007199254740993, 1.25, 12345.67, 12345678901234567890.123, true, '2024-03-10',
-   '2024-03-10 12:30:00', '2024-03-10 12:30:00+00', '13:45:30', '{"a": 1}', '\\x0102', 'héllo'),
-  (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
-`;
-
-/** A local port with nothing listening on it. */
-function closedPort(): Promise<number> {
-  return new Promise((resolve) => {
-    const server = createServer();
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address !== null ? address.port : 1;
-      server.close(() => resolve(port));
-    });
-  });
-}
-
-const PASSWORD = "secret-password";
-
-const settings = (port: number, extra: FormValue = {}) => ({
-  host: "127.0.0.1",
-  port,
-  database: "postgres",
-  user: "postgres",
-  password: PASSWORD,
-  tls: "disable",
-  maxConnections: 1,
-  ...extra,
-});
-
-/** How a fixture is reached, and how its process or database ends. */
-interface Fixture {
-  /** Settings that reach it, with `extra` over them. */
-  settings(extra?: FormValue): FormValue;
-  /** The authority that signed the server's certificate, where it offers TLS that way. */
-  ca: string | null;
-  stop(): Promise<void>;
-}
-
-/** The fixture on PGlite, over the wire. */
-async function pgliteFixture(): Promise<Fixture> {
-  const { port, child } = await startPglite(FIXTURE);
-  return {
-    settings: (extra) => settings(port, extra),
-    ca: null,
-    async stop() {
-      child.kill("SIGTERM");
-    },
-  };
-}
-
-const provided = inject("postgres");
-
-/**
- * The fixture in a database of its own on the PostgreSQL server of the run,
- * and a role that may only read it; both dropped by `stop`.
- */
-async function serverFixture(url: string): Promise<Fixture> {
-  const admin = new pg.Client({ connectionString: url });
-  await admin.connect();
-  // Letters and digits only; quoted as identifiers all the same.
-  const suffix = `${process.pid}_${randomBytes(4).toString("hex")}`;
-  const database = `novi_fixture_${suffix}`;
-  const user = `novi_reader_${suffix}`;
-  await admin.query(`CREATE DATABASE "${database}"`);
-  await admin.query(`CREATE ROLE "${user}" LOGIN PASSWORD '${PASSWORD}'`);
-  const address = new URL(url);
-  address.pathname = `/${database}`;
-  const owner = new pg.Client({ connectionString: address.toString() });
-  await owner.connect();
-  try {
-    await owner.query(FIXTURE);
-    // What docs/running.md asks an administrator to run.
-    await owner.query(`GRANT CONNECT ON DATABASE "${database}" TO "${user}"`);
-    await owner.query(`GRANT USAGE ON SCHEMA public TO "${user}"`);
-    await owner.query(`GRANT SELECT ON ALL TABLES IN SCHEMA public TO "${user}"`);
-  } finally {
-    await owner.end();
-  }
-  const port = Number(address.port || 5432);
-  return {
-    settings: (extra) => ({
-      ...settings(port, extra),
-      host: address.hostname,
-      database,
-      user,
-      ...extra,
-    }),
-    ca: provided.ca,
-    async stop() {
-      await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
-      await admin.query(`DROP ROLE IF EXISTS "${user}"`);
-      await admin.end();
-    },
-  };
-}
-
-/**
- * The conformance suite on a fixture. `server` says it is a real server: it
- * confirms stops, and refuses a wrong password and a database that does not
- * exist; PGlite does neither.
- */
-async function conformanceOn(fixture: Fixture, server: boolean): Promise<Engine> {
-  const unused = await closedPort();
-  return {
-    driver: postgresDriver(),
-    config: fixture.settings(),
-    context: createConnectContext(),
-    param: (n) => `$${n}`,
-    slowQuery: "SELECT pg_sleep(2)",
-    engineLimit: "SELECT setting::integer AS ms FROM pg_settings WHERE name = 'statement_timeout'",
-    manyRows: (count) =>
-      `SELECT g AS x, 'row ' || g AS label FROM generate_series(1, ${count}) AS g`,
-    wideRows: (count, width) =>
-      `SELECT g AS x, repeat('x', ${width}) AS label FROM generate_series(1, ${count}) AS g`,
-    denseRows: (count) =>
-      `SELECT (g % 2)::numeric(1000, 0) AS x FROM generate_series(1, ${count}) AS g`,
-    schema: "public",
-    comments: true,
-    wideDecimals: true,
-    createdAt: "local",
-    stopWithinMs: 1500,
-    // PGlite ignores cancel requests (see "keeps a stopped run's place" below).
-    ...(server ? {} : { confirmsStops: false as const }),
-    failures: [
-      {
-        name: "a port nothing listens on",
-        config: fixture.settings({ host: "127.0.0.1", port: unused }),
-        code: "datasource-unavailable",
-        message: new RegExp(`127.0.0.1:${unused}`),
-      },
-      {
-        name: "a cloud metadata address",
-        config: fixture.settings({ host: "169.254.169.254", port: 5432 }),
-        code: "forbidden",
-        message: /link-local/,
-      },
-      {
-        name: "a host the operator does not allow",
-        config: fixture.settings(),
-        context: createConnectContext({ allowedHosts: ["db.internal"] }),
-        code: "forbidden",
-        message: /NOVI_ALLOWED_HOSTS/,
-      },
-      ...(fixture.ca === null
-        ? [
-            {
-              name: "encryption a server does not offer",
-              config: fixture.settings({ tls: "require" }),
-              code: "datasource-unavailable",
-              message: /closed|encrypt/,
-            },
-          ]
-        : [
-            {
-              name: "a certificate no authority it trusts signed",
-              config: fixture.settings({ tls: "verify" }),
-              code: "datasource-unavailable",
-              message: /certificate/i,
-            },
-          ]),
-      ...(server
-        ? [
-            {
-              name: "a wrong password",
-              config: fixture.settings({ password: "not-the-password" }),
-              code: "datasource-unavailable",
-              message: /refused the user name or password/,
-            },
-            {
-              name: "a database that does not exist",
-              config: fixture.settings({ database: "novi_no_such_database" }),
-              code: "datasource-unavailable",
-              message: /no database named "novi_no_such_database"/,
-            },
-          ]
-        : []),
-      {
-        name: "a host name that does not exist",
-        config: fixture.settings({ host: "nowhere.invalid" }),
-        code: "datasource-unavailable",
-        message: /could not find the host/,
-      },
-      {
-        name: "no host",
-        config: fixture.settings({ host: "" }),
-        code: "invalid-request",
-        message: /host/,
-      },
-    ],
-    stop: () => fixture.stop(),
-  };
-}
-
-describeConformance("PostgreSQL", async () => conformanceOn(await pgliteFixture(), false));
-
-if (provided.url === null) {
-  describe.skip(`PostgreSQL server (${provided.reason})`, () => {
-    it("is skipped", () => undefined);
-  });
-} else {
-  const url = provided.url;
-  describeConformance("PostgreSQL server", async () =>
-    conformanceOn(await serverFixture(url), true),
-  );
-}
 
 /** Waits until `check` holds, looking every 50 ms, for at most `ms`. */
 async function until(check: () => Promise<boolean>, ms = 20_000): Promise<void> {
@@ -301,7 +48,7 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
 
     beforeAll(async () => {
       fixture = await open();
-      connection = await postgresDriver().connect(fixture.settings(), createConnectContext());
+      connection = await postgresDriver().connect(fixture.settings(), contextFor("postgres"));
     }, 30_000);
     afterAll(async () => {
       await connection?.close();
@@ -441,7 +188,7 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
       "encrypts, and verifies the server against an authority",
       async () => {
         // localhost is the server's loopback address, as its certificate says.
-        const loopback = createConnectContext({
+        const loopback = contextFor("postgres", {
           lookup: async () => [{ address: "127.0.0.1", family: 4 }],
         });
         const encrypted = async (extra: FormValue) => {

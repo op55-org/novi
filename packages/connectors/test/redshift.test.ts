@@ -1,7 +1,6 @@
-import { createServer } from "node:net";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { POSTGRES } from "../src/drivers/postgres/driver.ts";
+import { POSTGRES_WIRE } from "../src/drivers/postgres/driver.ts";
 import { WirePool } from "../src/drivers/postgres/wire.ts";
 import {
   assembleExternal,
@@ -27,14 +26,10 @@ import {
   redshiftTypeParser,
 } from "../src/drivers/redshift/types.ts";
 import { readRecorded, recordedRead } from "../src/drivers/redshift/usage.ts";
-import {
-  collect,
-  createConnectContext,
-  type RunRead,
-  redshiftDriver,
-  runLabel,
-} from "../src/index.ts";
-import { checkCapabilities, describeConformance, type Engine } from "./support/conformance.ts";
+import { collect, type RunRead, redshiftDriver, runLabel } from "../src/index.ts";
+import { DIALECT_SETTINGS } from "./engines/redshift.ts";
+import { checkCapabilities } from "./support/conformance.ts";
+import { contextFor } from "./support/languages.ts";
 import { startPglite } from "./support/pglite.ts";
 
 /**
@@ -54,14 +49,6 @@ const settings = (extra: Record<string, unknown> = {}) => ({
   password: "secret-password",
   ...extra,
 });
-
-/** The settings the Redshift dialect declares (`@novi/sql`'s `redshift.session`). */
-const DIALECT_SETTINGS = {
-  timezone: "UTC",
-  extra_float_digits: 2,
-  enable_numeric_rounding: "on",
-  enable_case_sensitive_identifier: "true",
-};
 
 /** An error as `pg` reports Redshift's `ErrorResponse`: its fields, and `severity`. */
 const serverError = (code: string, message: string) =>
@@ -644,8 +631,8 @@ INSERT INTO sys_query_detail VALUES
   });
 
   it("reaches the run's report once its statement has ended", async () => {
-    const wire = new WirePool({ ...local, port }, createConnectContext(), {
-      ...POSTGRES,
+    const wire = new WirePool({ ...local, port }, contextFor("redshift"), {
+      ...POSTGRES_WIRE,
       recordedRead: readRecorded,
     });
     try {
@@ -678,8 +665,12 @@ INSERT INTO sys_query_detail VALUES
 describe("Redshift's hosts", () => {
   it("connects only where the operator allows", async () => {
     for (const [host, context, message] of [
-      ["169.254.169.254", createConnectContext(), /link-local/],
-      ["127.0.0.1", createConnectContext({ allowedHosts: ["db.internal"] }), /NOVI_ALLOWED_HOSTS/],
+      ["169.254.169.254", contextFor("redshift"), /link-local/],
+      [
+        "127.0.0.1",
+        contextFor("redshift", { allowedHosts: ["db.internal"] }),
+        /NOVI_ALLOWED_HOSTS/,
+      ],
     ] as const) {
       const connection = await redshiftDriver().connect(
         { ...settings({ host }), tls: "disable" },
@@ -696,161 +687,9 @@ describe("Redshift's hosts", () => {
   it("refuses at once what the dialect needs and the driver cannot set", async () => {
     const connection = await redshiftDriver().connect(
       settings(),
-      createConnectContext({ session: { settings: { nonsense: 1 } } }),
+      contextFor("redshift", { session: { settings: { nonsense: 1 } } }),
     );
     await expect(connection.test()).rejects.toMatchObject({ code: "unsupported" });
     await connection.close();
   });
 });
-
-/** A local port with nothing listening on it. */
-function closedPort(): Promise<number> {
-  return new Promise((resolve) => {
-    const server = createServer();
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address !== null ? address.port : 1;
-      server.close(() => resolve(port));
-    });
-  });
-}
-
-const CLUSTER = process.env.NOVI_TEST_REDSHIFT_URL;
-
-if (CLUSTER === undefined) {
-  describe.skip("Redshift conformance: set NOVI_TEST_REDSHIFT_URL to run it on a cluster", () => {
-    it("runs on a cluster", () => undefined);
-  });
-} else {
-  describeConformance("Redshift", () => startCluster(CLUSTER));
-}
-
-/**
- * The whole numbers from 1 to `count`, as `g`, made from the fixture's
- * `digits` table: Redshift runs `GENERATE_SERIES` on the leader node only.
- */
-function numbers(count: number): string {
-  const places = Math.max(1, Math.ceil(Math.log10(count + 1)));
-  const tables = Array.from({ length: places }, (_, place) => `digits p${place}`).join(", ");
-  const value = Array.from({ length: places }, (_, place) => `p${place}.d * ${10 ** place}`);
-  return `(SELECT ${value.join(" + ")} + 1 AS g FROM ${tables}) AS numbers WHERE g <= ${count}`;
-}
-
-/**
- * The conformance fixture on a cluster, in a schema of this process's own:
- * keys are declared (Redshift does not enforce them) and `customers` is
- * sorted by `id`.
- */
-async function startCluster(url: string): Promise<Engine> {
-  const target = new URL(url);
-  const schema = `novi_conformance_${process.pid}`;
-  const admin = new pg.Client({ connectionString: url });
-  await admin.connect();
-  const fixture = `
-DROP SCHEMA IF EXISTS ${schema} CASCADE;
-CREATE SCHEMA ${schema};
-SET search_path TO ${schema};
-CREATE TABLE customers (id integer NOT NULL, name varchar(256) NOT NULL, PRIMARY KEY (id)) SORTKEY (id);
-COMMENT ON TABLE customers IS 'People who buy';
-COMMENT ON COLUMN customers.name IS 'Full name';
-CREATE TABLE orders (
-  id integer NOT NULL PRIMARY KEY,
-  customer_id integer REFERENCES customers (id),
-  total numeric(12, 2),
-  created_at timestamp
-);
-CREATE VIEW big_orders AS SELECT * FROM orders WHERE total > 100;
-CREATE TABLE types_demo (
-  id integer, small_int integer, big_int bigint, ratio double precision,
-  amount numeric(12, 2), wide numeric(38, 6), flag boolean, day date, local_ts timestamp,
-  instant timestamptz, clock time, doc super, bytes varbyte(16), label varchar(64)
-);
-CREATE TABLE digits (d integer);
-INSERT INTO digits VALUES (0), (1), (2), (3), (4), (5), (6), (7), (8), (9);
-INSERT INTO customers VALUES (1, 'Ann Okafor'), (2, 'Bo Lindqvist'), (3, 'O''Brien; DROP TABLE customers');
-INSERT INTO orders VALUES
-  (1, 1, 25.5, '2024-01-02 10:00:00'), (2, 1, 150, '2024-02-03 11:00:00'), (3, 2, 300.25, '2024-03-04 12:00:00');
-INSERT INTO types_demo VALUES
-  (1, 42, 9007199254740993, 1.25, 12345.67, 12345678901234567890.123, true, '2024-03-10',
-   '2024-03-10 12:30:00', '2024-03-10 12:30:00+00', '13:45:30', JSON_PARSE('{"a": 1}'), FROM_HEX('0102'), 'héllo'),
-  (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
-`;
-  await admin.query(fixture);
-  const unused = await closedPort();
-  const config = {
-    host: target.hostname,
-    port: Number(target.port || 5439),
-    database: target.pathname.replace(/^\//, ""),
-    user: decodeURIComponent(target.username),
-    password: decodeURIComponent(target.password),
-    tls: "verify",
-    maxConnections: 1,
-  };
-  // The fixture's schema first, so its tables are found by their names alone.
-  const context = createConnectContext({
-    session: { settings: { ...DIALECT_SETTINGS, search_path: schema } },
-  });
-  // Eight digits a row: 10^9 rows to count, which takes a cluster several seconds.
-  const nine = Array.from({ length: 9 }, (_, index) => `digits d${index}`).join(", ");
-  return {
-    driver: redshiftDriver(),
-    config,
-    context,
-    param: (n) => `$${n}`,
-    slowQuery: `SELECT COUNT(*) FROM ${nine}`,
-    engineLimit:
-      "SELECT CAST(setting AS integer) AS ms FROM pg_settings WHERE name = 'statement_timeout'",
-    manyRows: (count) =>
-      `SELECT g AS x, 'row ' || CAST(g AS VARCHAR(20)) AS label FROM ${numbers(count)} ORDER BY g`,
-    wideRows: (count, width) =>
-      `SELECT g AS x, REPEAT('x', ${width}) AS label FROM ${numbers(count)} ORDER BY g`,
-    denseRows: (count) => `SELECT CAST(g % 2 AS DECIMAL(38, 0)) AS x FROM ${numbers(count)}`,
-    schema,
-    comments: true,
-    wideDecimals: true,
-    createdAt: "local",
-    declaresKeys: true,
-    stopWithinMs: 3000,
-    // Reads the digits, then divides by zero at 500.
-    failsAfterReading:
-      "SELECT 1 / (a.d * 100 + b.d * 10 + c.d - 500) AS x FROM digits a, digits b, digits c",
-    failures: [
-      {
-        name: "a port nothing listens on",
-        config: { ...config, host: "127.0.0.1", port: unused, tls: "disable" },
-        context: createConnectContext({ session: { settings: DIALECT_SETTINGS } }),
-        code: "datasource-unavailable",
-        message: new RegExp(`127.0.0.1:${unused}`),
-      },
-      {
-        name: "a cloud metadata address",
-        config: { ...config, host: "169.254.169.254" },
-        code: "forbidden",
-        message: /link-local/,
-      },
-      {
-        name: "a host the operator does not allow",
-        config,
-        context: createConnectContext({ allowedHosts: ["db.internal"] }),
-        code: "forbidden",
-        message: /NOVI_ALLOWED_HOSTS/,
-      },
-      {
-        name: "a wrong password",
-        config: { ...config, password: "not-the-password" },
-        code: "datasource-unavailable",
-        message: /user name or password/,
-      },
-      {
-        name: "no host",
-        config: { ...config, host: "" },
-        code: "invalid-request",
-        message: /host/,
-      },
-    ],
-    stop: async () => {
-      await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
-      await admin.end();
-    },
-  };
-}

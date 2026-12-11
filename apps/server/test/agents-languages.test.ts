@@ -1,6 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
 import type { Client } from "@modelcontextprotocol/client";
-import type { Connection, Driver, DriverValue, RunHandle } from "@novi/connectors";
+import {
+  type Connection,
+  DEFAULT_STATEMENT_LIMIT,
+  type Driver,
+  type DriverValue,
+  type RunHandle,
+} from "@novi/connectors";
 import {
   AUTO_VISUALIZATION,
   call,
@@ -56,6 +62,8 @@ function toyDriver(
     id,
     displayName: `Toy (${id})`,
     form: { sections: [{ controls: [{ key: "note", kind: "text", label: "Note" }] }] },
+    defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
+    statementLimitPerServer: false,
     capabilities: {
       structured: options.structured,
       native: true,

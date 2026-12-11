@@ -1,11 +1,13 @@
-import type {
-  ConnectContext,
-  Connection,
-  Driver,
-  IntrospectedColumn,
-  IntrospectedTable,
+import {
+  type ConnectContext,
+  type Connection,
+  createConnectContext,
+  DEFAULT_STATEMENT_LIMIT,
+  type Driver,
+  type IntrospectedColumn,
+  type IntrospectedTable,
 } from "@novi/connectors";
-import { type FormValue, NoviError, type SessionNeeds } from "@novi/core";
+import { type FormValue, type NativeSyntax, NoviError, type SessionNeeds } from "@novi/core";
 
 /**
  * A driver over tables held in memory, for server tests. Its form has a
@@ -97,6 +99,8 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
         },
       ],
     },
+    defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
+    statementLimitPerServer: false,
     capabilities: {
       structured: true,
       native: true,
@@ -213,9 +217,12 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
 export const permissiveContext = (options: {
   sourceTimeZone: string;
   session: SessionNeeds;
+  languages: Readonly<Record<string, NativeSyntax>>;
 }): ConnectContext => ({
   resolveHost: async () => ({ address: "127.0.0.1", family: 4 }),
   resolveFile: async (path) => path,
   sourceTimeZone: options.sourceTimeZone,
   session: options.session,
+  // As the server's own: a language it was given no syntax for is refused.
+  syntax: (language) => createConnectContext({ languages: options.languages }).syntax(language),
 });

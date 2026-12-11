@@ -6,6 +6,7 @@ import {
   NoviError,
   type ParamKind,
   type SessionNeeds,
+  SQL_LANGUAGE,
 } from "@novi/core";
 import { ByteMeter } from "../../batch-bytes.ts";
 import {
@@ -42,22 +43,22 @@ import {
   untilStopped,
   waitedOut,
 } from "../../run-control.ts";
-import { POSTGRES_LEXER } from "../../sql-lexer.ts";
 import { checkStatement } from "../../statement-gate.ts";
-import type {
-  ConnectContext,
-  Connection,
-  Driver,
-  DriverValue,
-  IntrospectedTable,
-  IntrospectOptions,
-  RunColumn,
-  RunEnd,
-  RunHandle,
-  RunOptions,
-  RunRequest,
-  SqlParam,
-  StopOutcome,
+import {
+  type ConnectContext,
+  type Connection,
+  DEFAULT_STATEMENT_LIMIT,
+  type Driver,
+  type DriverValue,
+  type IntrospectedTable,
+  type IntrospectOptions,
+  type RunColumn,
+  type RunEnd,
+  type RunHandle,
+  type RunOptions,
+  type RunRequest,
+  type SqlParam,
+  type StopOutcome,
 } from "../../types.ts";
 import {
   exactNumbers,
@@ -323,6 +324,9 @@ export function influxdbDriver(): Driver {
     id: "influxdb",
     displayName: "InfluxDB",
     form: FORM,
+    // A server, which every server of an installation shares.
+    defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
+    statementLimitPerServer: false,
     capabilities: {
       structured: true,
       native: true,
@@ -722,8 +726,9 @@ class InfluxdbConnection implements Connection {
     checkSession(this.#context.session);
     const kinds = Array.isArray(request.kinds) ? (request.kinds as ParamKind[]) : [];
     const params = sentParams(request.params as SqlParam[], kinds, language);
-    if (language === "sql") checkStatement(request.text, { lexer: POSTGRES_LEXER, reads: READS });
-    else checkInfluxql(request.text);
+    if (language === SQL_LANGUAGE) {
+      checkStatement(request.text, { syntax: this.#context.syntax(language), reads: READS });
+    } else checkInfluxql(request.text);
     // A SHOW statement's columns are its answer's, which its plan may not say.
     const answered = language === "influxql" ? showColumns(request.text) : undefined;
     const label = runLabel(options.runId);

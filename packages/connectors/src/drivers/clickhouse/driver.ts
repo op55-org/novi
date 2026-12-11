@@ -8,6 +8,7 @@ import {
   NoviError,
   type ParamKind,
   type SessionNeeds,
+  SQL_LANGUAGE,
 } from "@novi/core";
 import { ByteMeter } from "../../batch-bytes.ts";
 import {
@@ -42,22 +43,22 @@ import {
   untilStopped,
   waitedOut,
 } from "../../run-control.ts";
-import type { LexerDialect } from "../../sql-lexer.ts";
 import { checkStatement } from "../../statement-gate.ts";
-import type {
-  ConnectContext,
-  Connection,
-  Driver,
-  DriverValue,
-  IntrospectedTable,
-  IntrospectOptions,
-  RunColumn,
-  RunEnd,
-  RunHandle,
-  RunOptions,
-  RunRequest,
-  SqlParam,
-  StopOutcome,
+import {
+  type ConnectContext,
+  type Connection,
+  DEFAULT_STATEMENT_LIMIT,
+  type Driver,
+  type DriverValue,
+  type IntrospectedTable,
+  type IntrospectOptions,
+  type RunColumn,
+  type RunEnd,
+  type RunHandle,
+  type RunOptions,
+  type RunRequest,
+  type SqlParam,
+  type StopOutcome,
 } from "../../types.ts";
 import { clickhouseBaseType, clickhouseTemporalStorage, innerType, valueReader } from "./types.ts";
 
@@ -97,21 +98,6 @@ const OLDEST = [24, 3] as const;
 
 const TLS_MODES = ["verify", "require", "disable"] as const;
 type TlsMode = (typeof TLS_MODES)[number];
-
-/**
- * ClickHouse's SQL as the statement gate reads it: backslash escapes in
- * strings and quoted names, `$$` strings, nested comments, and `#` comments.
- */
-const CLICKHOUSE_LEXER: LexerDialect = {
-  backslashEscapes: "always",
-  dollarQuotes: true,
-  nestedComments: true,
-  mysqlComments: false,
-  bracketNames: false,
-  backtickNames: true,
-  backslashInNames: true,
-  hashComments: true,
-};
 
 const READS = new Set(["SELECT", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "EXISTS"]);
 
@@ -297,6 +283,9 @@ export function clickhouseDriver(): Driver {
     id: "clickhouse",
     displayName: "ClickHouse",
     form: FORM,
+    // A server, which every server of an installation shares.
+    defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
+    statementLimitPerServer: false,
     capabilities: {
       structured: true,
       native: true,
@@ -840,7 +829,11 @@ class ClickHouseConnection implements Connection {
     const params = request.params as SqlParam[];
     const kinds = Array.isArray(request.kinds) ? (request.kinds as ParamKind[]) : [];
     checkClauses(
-      checkStatement(text, { lexer: CLICKHOUSE_LEXER, reads: READS, refusedWords: REFUSED }),
+      checkStatement(text, {
+        syntax: this.#context.syntax(SQL_LANGUAGE),
+        reads: READS,
+        refusedWords: REFUSED,
+      }),
     );
     const label = runLabel(options.runId);
     const startedAt = Date.now();

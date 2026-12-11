@@ -1,57 +1,16 @@
+import type { NativeSyntax } from "@novi/core";
+
 /**
- * A small SQL lexer that knows each engine's strings, quoted names, and
- * comments, so that statements can be split and their keywords read without
- * being fooled by a semicolon in a string or a keyword in a comment. It does
- * not parse SQL: drivers use it to refuse text the engine would otherwise
- * accept, and the engine stays the final judge.
+ * A small SQL lexer that reads a language's strings, quoted names, and
+ * comments as the language declares them (`NativeSyntax`: each engine's
+ * dialect declares it for each of its languages, the server gives it to
+ * the driver as `ConnectContext.syntax`, and the template reader of
+ * `@novi/query` reads the same declaration), so that statements can be
+ * split and their keywords read without being fooled by a semicolon in a
+ * string or a keyword in a comment. It does not parse SQL: drivers use it
+ * to refuse text the engine would otherwise accept, and the engine stays
+ * the final judge.
  */
-
-/** How an engine writes strings, names, and comments. */
-export interface LexerDialect {
-  /** Backslash escapes in strings: never (SQLite, DuckDB), only in `E'...'` (PostgreSQL), or always (MySQL). */
-  backslashEscapes: "never" | "e-strings" | "always";
-  /** `$tag$ ... $tag$` strings (PostgreSQL). */
-  dollarQuotes: boolean;
-  /** Block comments nest (PostgreSQL). */
-  nestedComments: boolean;
-  /** `#` starts a comment, and `--` needs a space after it (MySQL). */
-  mysqlComments: boolean;
-  /** `[name]` quotes a name (SQLite). */
-  bracketNames: boolean;
-  /** `` `name` `` quotes a name (SQLite, MySQL). */
-  backtickNames: boolean;
-  /** A backslash escapes the next character in quoted names too (ClickHouse). */
-  backslashInNames?: boolean | undefined;
-  /** `#` starts a comment, and `--` needs no space after it (ClickHouse). */
-  hashComments?: boolean | undefined;
-}
-
-export const SQLITE_LEXER: LexerDialect = {
-  backslashEscapes: "never",
-  dollarQuotes: false,
-  nestedComments: false,
-  mysqlComments: false,
-  bracketNames: true,
-  backtickNames: true,
-};
-
-export const POSTGRES_LEXER: LexerDialect = {
-  backslashEscapes: "e-strings",
-  dollarQuotes: true,
-  nestedComments: true,
-  mysqlComments: false,
-  bracketNames: false,
-  backtickNames: false,
-};
-
-export const MYSQL_LEXER: LexerDialect = {
-  backslashEscapes: "always",
-  dollarQuotes: false,
-  nestedComments: false,
-  mysqlComments: true,
-  bracketNames: false,
-  backtickNames: true,
-};
 
 export type TokenKind =
   /** A bare word: a keyword or an unquoted name. `text` is upper-cased. */
@@ -83,15 +42,15 @@ export interface Lexed {
   statements: Statement[];
   /** A string, quoted name, or comment that never ends. */
   unterminated: boolean;
-  /** A comment whose text the server runs: MySQL's `/*! ... *\/` and MariaDB's `/*M! ... *\/`. */
+  /** A comment whose text the server runs (`NativeSyntax.executableComments`). */
   executableComment: boolean;
 }
 
 const isWordStart = (char: string): boolean => /[A-Za-z_\u0080-￿]/.test(char);
 const isWordPart = (char: string): boolean => /[A-Za-z0-9_$\u0080-￿]/.test(char);
 
-/** Splits `text` into statements of tokens. Empty statements (`;;`) are dropped. */
-export function lex(text: string, dialect: LexerDialect): Lexed {
+/** Splits `text` into statements of tokens as `syntax` reads it. Empty statements (`;;`) are dropped. */
+export function lex(text: string, syntax: NativeSyntax): Lexed {
   const statements: Statement[] = [];
   let tokens: Token[] = [];
   let depth = 0;
@@ -100,6 +59,9 @@ export function lex(text: string, dialect: LexerDialect): Lexed {
   let i = 0;
   const n = text.length;
   const push = (kind: TokenKind, value: string) => tokens.push({ kind, text: value, depth });
+  const stringOf = (quote: string) => syntax.strings.find((each) => each.quote === quote);
+  const names = new Set<string>(syntax.identifiers);
+  const backslashInNames = syntax.identifierBackslash === true;
 
   /** Reads a quoted run ending in `quote`, doubling to escape; returns the index after it. */
   const quoted = (start: number, quote: string, backslash: boolean): number => {
@@ -135,17 +97,17 @@ export function lex(text: string, dialect: LexerDialect): Lexed {
     if (
       (char === "-" &&
         next === "-" &&
-        (!dialect.mysqlComments || /\s|^$/.test(text[i + 2] ?? ""))) ||
-      ((dialect.mysqlComments || dialect.hashComments === true) && char === "#")
+        (!syntax.dashCommentNeedsSpace || /\s|^$/.test(text[i + 2] ?? ""))) ||
+      (syntax.hashComments && char === "#")
     ) {
       const end = text.indexOf("\n", i);
       i = end < 0 ? n : end + 1;
       continue;
     }
-    // Block comments.
+    // Block comments, and comments whose text the server runs.
     if (char === "/" && next === "*") {
       if (
-        dialect.mysqlComments &&
+        syntax.executableComments &&
         (text[i + 2] === "!" || (text[i + 2] === "M" && text[i + 3] === "!"))
       ) {
         executableComment = true;
@@ -156,7 +118,7 @@ export function lex(text: string, dialect: LexerDialect): Lexed {
         if (text[j] === "*" && text[j + 1] === "/") {
           level--;
           j += 2;
-        } else if (dialect.nestedComments && text[j] === "/" && text[j + 1] === "*") {
+        } else if (syntax.nestedBlockComments && text[j] === "/" && text[j + 1] === "*") {
           level++;
           j += 2;
         } else {
@@ -174,37 +136,29 @@ export function lex(text: string, dialect: LexerDialect): Lexed {
       i++;
       continue;
     }
-    // Strings, including PostgreSQL's E'...' and prefixes such as N'...' and X'...'.
-    if (char === "'") {
-      const end = quoted(i, "'", dialect.backslashEscapes === "always");
-      push("string", text.slice(i, end));
-      i = end;
-      continue;
-    }
-    if ((char === "E" || char === "e") && next === "'" && dialect.backslashEscapes !== "never") {
+    // `E'...'` strings, where a backslash escapes.
+    if ((char === "E" || char === "e") && next === "'" && syntax.escapeStrings) {
       const end = quoted(i + 1, "'", true);
       push("string", text.slice(i, end));
       i = end;
       continue;
     }
-    if (char === '"') {
-      const end = quoted(
-        i,
-        '"',
-        dialect.backslashEscapes === "always" || dialect.backslashInNames === true,
-      );
-      // MySQL reads "..." as a string unless ANSI_QUOTES is on; either way it is not a keyword.
-      push(dialect.mysqlComments ? "string" : "name", text.slice(i, end));
+    // Strings; a prefix such as N'...' or X'...' is a word before one.
+    const string = stringOf(char);
+    if (string !== undefined) {
+      const end = quoted(i, char, string.backslash);
+      push("string", text.slice(i, end));
       i = end;
       continue;
     }
-    if (char === "`" && dialect.backtickNames) {
-      const end = quoted(i, "`", dialect.backslashInNames === true);
+    // Quoted names.
+    if ((char === '"' || char === "`") && names.has(char)) {
+      const end = quoted(i, char, backslashInNames);
       push("name", text.slice(i, end));
       i = end;
       continue;
     }
-    if (char === "[" && dialect.bracketNames) {
+    if (char === "[" && names.has("[")) {
       const end = text.indexOf("]", i + 1);
       if (end < 0) unterminated = true;
       const stop = end < 0 ? n : end + 1;
@@ -212,10 +166,9 @@ export function lex(text: string, dialect: LexerDialect): Lexed {
       i = stop;
       continue;
     }
-    if (char === "$" && dialect.dollarQuotes) {
-      const tag = /^\$([A-Za-z_\u0080-￿][A-Za-z0-9_\u0080-￿]*)?\$/.exec(text.slice(i));
-      const before = text[i - 1] ?? "";
-      if (tag && !isWordPart(before)) {
+    if (char === "$") {
+      const tag = /^\$([A-Za-z_\u0080-\uffff][A-Za-z0-9_\u0080-\uffff]*)?\$/.exec(text.slice(i));
+      if (syntax.dollarQuotes && tag && !isWordPart(text[i - 1] ?? "")) {
         const end = text.indexOf(tag[0], i + tag[0].length);
         if (end < 0) unterminated = true;
         const stop = end < 0 ? n : end + tag[0].length;
@@ -224,7 +177,7 @@ export function lex(text: string, dialect: LexerDialect): Lexed {
         continue;
       }
       const positional = /^\$\d+/.exec(text.slice(i));
-      if (positional) {
+      if (positional && (syntax.placeholders.dollarNumber || syntax.dollarQuotes)) {
         push("parameter", positional[0]);
         i += positional[0].length;
         continue;

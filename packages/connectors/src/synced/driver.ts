@@ -1,13 +1,14 @@
 import { NoviError } from "@novi/core";
 import { duckdbDriver } from "../drivers/duckdb/driver.ts";
-import type {
-  Connection,
-  Driver,
-  IntrospectedTable,
-  IntrospectOptions,
-  RunHandle,
-  RunOptions,
-  RunRequest,
+import {
+  type Connection,
+  DEFAULT_STATEMENT_LIMIT,
+  type Driver,
+  type IntrospectedTable,
+  type IntrospectOptions,
+  type RunHandle,
+  type RunOptions,
+  type RunRequest,
 } from "../types.ts";
 import { errorWithoutSecrets, secretsOf, watchService } from "./errors.ts";
 import { checkScope } from "./scope.ts";
@@ -77,6 +78,7 @@ export function syncedDriver(kind: SyncedKind): Driver {
     // The copy's tables live in one schema, which people need not see.
     capabilities: { ...duckdb.capabilities, schemas: false },
     // Each server reads the copy on its own disk.
+    defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
     statementLimitPerServer: true,
     async connect(config, context) {
       const synced = context.synced;

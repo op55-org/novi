@@ -1,13 +1,15 @@
 import type { StructuredQuery, WeekStart } from "@novi/core";
+import { isNoviError } from "@novi/core";
 import { builtinFunctions, resolve } from "@novi/query";
 import { expect } from "vitest";
 import {
   type CompiledQuery,
   type CompileOptions,
   compile,
+  type Dialect,
   supportedFunctions,
 } from "../src/index.ts";
-import { type Engine, run, tidy, type Value } from "./engines.ts";
+import { type Engine, expectAgreed, run, tidy, type Value } from "./engines.ts";
 import { type EngineId, metadataFor } from "./fixtures.ts";
 
 /** Compiling and running fixture queries on every engine. */
@@ -54,18 +56,27 @@ export async function runOn(
   return results;
 }
 
-/** Runs a query on every engine, checks they agree, and returns the rows. */
+/**
+ * Runs a query on each engine, holds the rows the same on every engine
+ * (`expectAgreed`, with the engines of other blocks too), and returns them.
+ */
 export async function everywhere(
   engines: readonly Engine[],
   build: (engine: EngineId) => StructuredQuery,
   options: RunOptions = {},
 ): Promise<Value[][]> {
   const results = await runOn(engines, build, options);
-  const [first, ...rest] = [...results.entries()];
-  for (const [id, rows] of rest) {
-    expect({ engine: id, rows }).toEqual({ engine: id, rows: first?.[1] });
+  const [first, ...rest] = engines;
+  if (first === undefined) return [];
+  const rows = results.get(first.name) ?? [];
+  for (const engine of rest) {
+    expect({ engine: engine.name, rows: results.get(engine.name) }).toEqual({
+      engine: engine.name,
+      rows,
+    });
   }
-  return first?.[1] ?? [];
+  expectAgreed(first, rows);
+  return rows;
 }
 
 /** Whether a dialect can run a function (natively or through its expansion). */
@@ -74,3 +85,30 @@ export function supports(engine: Engine, fn: string): boolean {
 }
 
 export const utc = (text: string): number => Date.parse(text);
+
+/**
+ * Whether a dialect binds an exact number written as `text` (`"bound"`), or
+ * the message it refuses it with: its exact values change no number.
+ */
+export function bindsOrRefuses(dialect: Dialect, text: string): string {
+  try {
+    dialect.bind(1, text, "exact");
+    return "bound";
+  } catch (error) {
+    return isNoviError(error) ? error.message : String(error);
+  }
+}
+
+/**
+ * Holds a dialect's exact numbers to `cases`: each text and `"bound"`, or
+ * what the message refusing it names (its limit).
+ */
+export function expectBinding(dialect: Dialect, cases: readonly [string, string][]): void {
+  for (const [text, expected] of cases) {
+    const outcome = bindsOrRefuses(dialect, text);
+    expect({ text, outcome }).toEqual({
+      text,
+      outcome: expected === "bound" ? "bound" : expect.stringContaining(expected),
+    });
+  }
+}

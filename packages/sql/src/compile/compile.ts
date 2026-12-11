@@ -113,7 +113,7 @@ function compileStatement(
     };
   }
   const bytes = dialect.maxStatementBytes;
-  if (bytes !== undefined && new TextEncoder().encode(rendered.text).length > bytes) {
+  if (bytes !== null && new TextEncoder().encode(rendered.text).length > bytes) {
     return {
       ok: false,
       diagnostics: [

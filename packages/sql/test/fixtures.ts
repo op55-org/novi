@@ -8,6 +8,8 @@ import type {
   TemporalStorage,
 } from "@novi/core";
 import { metadataFrom } from "@novi/core";
+import { type ColumnTypes, type EngineDescriptor, isLacking } from "./engines/descriptor.ts";
+import { DESCRIPTORS } from "./engines/index.ts";
 
 /**
  * The test data source: the same tables and rows in every engine. Column
@@ -16,146 +18,65 @@ import { metadataFrom } from "@novi/core";
  * numbers are 64-bit whole numbers and doubles).
  */
 
-export type EngineId =
-  | "sqlite"
-  | "duckdb"
-  | "postgres"
-  | "clickhouse"
-  | "redshift"
-  | "mariadb"
-  | "mysql"
-  | "influxdb";
+/** An engine's id: its dialect's (`EngineDescriptor.id`). */
+export type EngineId = string;
 
 export const DATASOURCE = "0193a000-0000-7000-8000-000000000001";
 
-/** The schema tables live in, as each engine reports it. */
-export const SCHEMAS: Record<EngineId, string | null> = {
-  sqlite: null,
-  duckdb: "main",
-  postgres: "public",
-  // A database of this test process's own: test files run side by side on one server.
-  clickhouse: `novi_test_${process.pid}`,
-  // A schema of this test process's own, on PostgreSQL with stand-ins or on a real cluster.
-  redshift: `novi_test_${process.pid}`,
-  // Databases of this test process's own, on the servers the tests were given.
-  mariadb: `novi_test_${process.pid}`,
-  mysql: `novi_test_${process.pid}`,
-  // A database of this test process's own; InfluxDB's tables are offered without a schema.
-  influxdb: null,
-};
+/** An engine's descriptor, by its id. */
+export function descriptorOf(engine: EngineId): EngineDescriptor {
+  const found = DESCRIPTORS.find((descriptor) => descriptor.id === engine);
+  if (found === undefined) throw new Error(`No engine ${engine} is registered for tests.`);
+  return found;
+}
+
+/** The schema an engine's test tables live in, as it reports it. */
+export const schemaOf = (engine: EngineId): string | null => descriptorOf(engine).schema;
+
+/** The kind of a fixture column: one of an engine's column types, or money. */
+type ColumnKind = keyof ColumnTypes | "money";
 
 type ColumnSpec = {
   name: string;
   type: BaseType;
-  /** The engine's type in each engine (ClickHouse's is made `Nullable` but for `id`). */
-  sql: Record<EngineId, string>;
-  storage?: Partial<Record<EngineId, TemporalStorage>>;
+  /** Which of the engine's types it has (ClickHouse's is made `Nullable` but for `id`). */
+  kind: ColumnKind;
+  storage?: TemporalStorage;
   info?: Partial<ColumnInfo>;
 };
 
-/** A whole number, in each engine. */
-export const INTEGER = {
-  postgres: "integer",
-  duckdb: "INTEGER",
-  sqlite: "INTEGER",
-  clickhouse: "Int32",
-  redshift: "integer",
-  mariadb: "int",
-  mysql: "int",
-  influxdb: "Int64",
-};
-const INT = INTEGER;
-const BIG = {
-  postgres: "bigint",
-  duckdb: "BIGINT",
-  sqlite: "INTEGER",
-  clickhouse: "Int64",
-  redshift: "bigint",
-  mariadb: "bigint",
-  mysql: "bigint",
-  influxdb: "Int64",
-};
-/** Text, in each engine. Redshift's TEXT is VARCHAR(256), counted in bytes. */
-export const TEXT = {
-  postgres: "text",
-  duckdb: "VARCHAR",
-  sqlite: "TEXT",
-  clickhouse: "String",
-  redshift: "varchar(1024)",
-  mariadb: "varchar(255) character set utf8mb4 collate utf8mb4_unicode_ci",
-  mysql: "varchar(255) character set utf8mb4 collate utf8mb4_unicode_ci",
-  influxdb: "Utf8",
-};
-const MONEY = {
-  postgres: "numeric(10,2)",
-  duckdb: "DECIMAL(10,2)",
-  sqlite: "REAL",
-  clickhouse: "Decimal(10, 2)",
-  redshift: "numeric(10,2)",
-  mariadb: "decimal(10,2)",
-  mysql: "decimal(10,2)",
-  influxdb: "Float64",
-};
-const FLOAT = {
-  postgres: "double precision",
-  duckdb: "DOUBLE",
-  sqlite: "REAL",
-  clickhouse: "Float64",
-  redshift: "double precision",
-  mariadb: "double",
-  mysql: "double",
-  influxdb: "Float64",
-};
-const BOOL = {
-  postgres: "boolean",
-  duckdb: "BOOLEAN",
-  sqlite: "INTEGER",
-  clickhouse: "Bool",
-  redshift: "boolean",
-  mariadb: "tinyint(1)",
-  mysql: "tinyint(1)",
-  influxdb: "Boolean",
-};
-/** A date, in each engine. */
-export const DATE = {
-  postgres: "date",
-  duckdb: "DATE",
-  sqlite: "TEXT",
-  clickhouse: "Date",
-  redshift: "date",
-  mariadb: "date",
-  mysql: "date",
-  influxdb: "Utf8",
-};
-const DATE32 = { ...DATE, clickhouse: "Date32" };
-// ClickHouse: a zone-less column, which the server's own zone (not UTC) would read.
-const INSTANT = {
-  postgres: "timestamptz",
-  duckdb: "TIMESTAMPTZ",
-  sqlite: "TEXT",
-  clickhouse: "DateTime",
-  redshift: "timestamptz",
-  mariadb: "timestamp(3)",
-  mysql: "timestamp(3)",
-  influxdb: "Utf8",
-};
-const LOCAL = {
-  postgres: "timestamp",
-  duckdb: "TIMESTAMP",
-  sqlite: "TEXT",
-  clickhouse: "DateTime64(3, 'UTC')",
-  redshift: "timestamp",
-  mariadb: "datetime(3)",
-  mysql: "datetime(3)",
-  influxdb: "Utf8",
-};
+/** Why an engine keeps no decimals exactly; undefined where it does. */
+export function inexactDecimals(descriptor: EngineDescriptor): string | undefined {
+  const decimals = descriptor.decimals;
+  return isLacking(decimals) ? decimals.lacking : decimals.inexact;
+}
 
-/** Text InfluxDB keeps as a tag, which it reads as a dictionary of text. */
-const TAG = { ...TEXT, influxdb: "Dictionary(Int32, Utf8)" };
+/**
+ * An engine's decimal of `precision` digits, `scale` of them after the
+ * point; its double where it keeps no decimals exactly.
+ */
+export function decimalType(
+  descriptor: EngineDescriptor,
+  precision: number,
+  scale: number,
+): string {
+  const decimals = descriptor.decimals;
+  return isLacking(decimals) || decimals.inexact !== undefined
+    ? descriptor.types.double
+    : decimals.type(precision, scale);
+}
+
+/**
+ * A fixture column's type in an engine: money is its decimal of ten digits
+ * and two places, or a double where it keeps no decimals exactly.
+ */
+export function typeOf(descriptor: EngineDescriptor, kind: ColumnKind): string {
+  return kind === "money" ? decimalType(descriptor, 10, 2) : descriptor.types[kind];
+}
 
 const fk = (table: string) => ({ foreignKey: { schema: "", table, column: "id" } });
 
-interface TableSpec {
+export interface TableSpec {
   name: string;
   displayName: string;
   columns: ColumnSpec[];
@@ -167,9 +88,9 @@ export const TABLES: TableSpec[] = [
     name: "vendors",
     displayName: "Vendors",
     columns: [
-      { name: "id", type: "integer", sql: INT, info: { primaryKey: true } },
-      { name: "name", type: "string", sql: TEXT },
-      { name: "country", type: "string", sql: TAG },
+      { name: "id", type: "integer", kind: "integer", info: { primaryKey: true } },
+      { name: "name", type: "string", kind: "text" },
+      { name: "country", type: "string", kind: "tag" },
     ],
     rows: [
       [1, "Acme", "US"],
@@ -180,11 +101,11 @@ export const TABLES: TableSpec[] = [
     name: "products",
     displayName: "Products",
     columns: [
-      { name: "id", type: "integer", sql: INT, info: { primaryKey: true } },
-      { name: "title", type: "string", sql: TEXT },
-      { name: "category", type: "string", sql: TAG, info: { semanticType: "category" } },
-      { name: "price", type: "float", sql: FLOAT },
-      { name: "vendor_id", type: "integer", sql: INT, info: fk("vendors") },
+      { name: "id", type: "integer", kind: "integer", info: { primaryKey: true } },
+      { name: "title", type: "string", kind: "text" },
+      { name: "category", type: "string", kind: "tag", info: { semanticType: "category" } },
+      { name: "price", type: "float", kind: "double" },
+      { name: "vendor_id", type: "integer", kind: "integer", info: fk("vendors") },
     ],
     rows: [
       [1, "Widget", "Gadgets", 2.5, 1],
@@ -196,25 +117,16 @@ export const TABLES: TableSpec[] = [
     name: "people",
     displayName: "People",
     columns: [
-      { name: "id", type: "integer", sql: INT, info: { primaryKey: true } },
-      { name: "name", type: "string", sql: TEXT },
-      { name: "email", type: "string", sql: TEXT },
+      { name: "id", type: "integer", kind: "integer", info: { primaryKey: true } },
+      { name: "name", type: "string", kind: "text" },
+      { name: "email", type: "string", kind: "text" },
       {
         name: "signed_up",
         type: "date",
-        sql: DATE,
-        storage: {
-          postgres: "date",
-          duckdb: "date",
-          sqlite: "date",
-          clickhouse: "date",
-          redshift: "date",
-          mariadb: "date",
-          mysql: "date",
-          influxdb: "date",
-        },
+        kind: "date",
+        storage: "date",
       },
-      { name: "active", type: "boolean", sql: BOOL },
+      { name: "active", type: "boolean", kind: "boolean" },
     ],
     rows: [
       [1, "Ana", "ana@example.com", "2025-12-31", true],
@@ -226,26 +138,17 @@ export const TABLES: TableSpec[] = [
     name: "orders",
     displayName: "Orders",
     columns: [
-      { name: "id", type: "integer", sql: INT, info: { primaryKey: true } },
-      { name: "product_id", type: "integer", sql: INT, info: fk("products") },
-      { name: "user_id", type: "integer", sql: INT, info: fk("people") },
-      { name: "total", type: "decimal", sql: MONEY, info: { semanticType: "currency" } },
-      { name: "quantity", type: "integer", sql: INT },
-      { name: "status", type: "string", sql: TAG, info: { semanticType: "category" } },
+      { name: "id", type: "integer", kind: "integer", info: { primaryKey: true } },
+      { name: "product_id", type: "integer", kind: "integer", info: fk("products") },
+      { name: "user_id", type: "integer", kind: "integer", info: fk("people") },
+      { name: "total", type: "decimal", kind: "money", info: { semanticType: "currency" } },
+      { name: "quantity", type: "integer", kind: "integer" },
+      { name: "status", type: "string", kind: "tag", info: { semanticType: "category" } },
       {
         name: "created_at",
         type: "datetime",
-        sql: INSTANT,
-        storage: {
-          postgres: "instant",
-          duckdb: "instant",
-          sqlite: "instant",
-          clickhouse: "instant",
-          redshift: "instant",
-          mariadb: "instant",
-          mysql: "instant",
-          influxdb: "instant",
-        },
+        kind: "commonInstant",
+        storage: "instant",
       },
     ],
     rows: [
@@ -263,85 +166,40 @@ export const TABLES: TableSpec[] = [
     name: "events",
     displayName: "Events",
     columns: [
-      { name: "id", type: "integer", sql: INT, info: { primaryKey: true } },
+      { name: "id", type: "integer", kind: "integer", info: { primaryKey: true } },
       {
         name: "at_local",
         type: "datetime",
-        sql: LOCAL,
-        storage: {
-          postgres: "local",
-          duckdb: "local",
-          sqlite: "local",
-          clickhouse: "local",
-          redshift: "local",
-          mariadb: "local",
-          mysql: "local",
-          influxdb: "local",
-        },
+        kind: "local",
+        storage: "local",
       },
       {
         name: "at_text",
         type: "datetime",
-        sql: TEXT,
-        storage: {
-          postgres: "iso-text",
-          duckdb: "iso-text",
-          sqlite: "iso-text",
-          clickhouse: "iso-text",
-          redshift: "iso-text",
-          mariadb: "iso-text",
-          mysql: "iso-text",
-          influxdb: "iso-text",
-        },
+        kind: "text",
+        storage: "iso-text",
       },
       {
         name: "at_seconds",
         type: "datetime",
-        sql: BIG,
-        storage: {
-          postgres: "epoch-seconds",
-          duckdb: "epoch-seconds",
-          sqlite: "epoch-seconds",
-          clickhouse: "epoch-seconds",
-          redshift: "epoch-seconds",
-          mariadb: "epoch-seconds",
-          mysql: "epoch-seconds",
-          influxdb: "epoch-seconds",
-        },
+        kind: "bigint",
+        storage: "epoch-seconds",
       },
       {
         name: "at_ms",
         type: "datetime",
-        sql: BIG,
-        storage: {
-          postgres: "epoch-ms",
-          duckdb: "epoch-ms",
-          sqlite: "epoch-ms",
-          clickhouse: "epoch-ms",
-          redshift: "epoch-ms",
-          mariadb: "epoch-ms",
-          mysql: "epoch-ms",
-          influxdb: "epoch-ms",
-        },
+        kind: "bigint",
+        storage: "epoch-ms",
       },
       {
         name: "day",
         type: "date",
-        sql: DATE32,
-        storage: {
-          postgres: "date",
-          duckdb: "date",
-          sqlite: "date",
-          clickhouse: "date",
-          redshift: "date",
-          mariadb: "date",
-          mysql: "date",
-          influxdb: "date",
-        },
+        kind: "wideDate",
+        storage: "date",
       },
-      { name: "label", type: "string", sql: TEXT },
-      { name: "amount", type: "float", sql: FLOAT },
-      { name: "count", type: "integer", sql: INT },
+      { name: "label", type: "string", kind: "text" },
+      { name: "amount", type: "float", kind: "double" },
+      { name: "count", type: "integer", kind: "integer" },
     ],
     rows: [
       [
@@ -393,9 +251,14 @@ export const TABLES: TableSpec[] = [
   },
 ];
 
+/** A fixture table's columns as `Engine.create` takes them: each name and its type in the engine. */
+export const columnsOf = (table: TableSpec, descriptor: EngineDescriptor): [string, string][] =>
+  table.columns.map((column) => [column.name, typeOf(descriptor, column.kind)]);
+
 /** The metadata of the test tables, as one engine's driver would report it. */
 export function relations(engine: EngineId): RelationInfo[] {
-  const schema = SCHEMAS[engine];
+  const descriptor = descriptorOf(engine);
+  const schema = descriptor.schema;
   return TABLES.map((table) => ({
     schema,
     name: table.name,
@@ -405,9 +268,9 @@ export function relations(engine: EngineId): RelationInfo[] {
         name: spec.name,
         displayName: spec.name.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()),
         baseType: spec.type,
-        databaseType: spec.sql[engine],
+        databaseType: typeOf(descriptor, spec.kind),
         semanticType: null,
-        temporalStorage: spec.storage?.[engine] ?? null,
+        temporalStorage: spec.storage ?? null,
         primaryKey: false,
         foreignKey: null,
         visibility: "visible",
@@ -437,7 +300,7 @@ export function nativeTable(
   engine: { id: EngineId; dialect: { quoteIdentifier(name: string): string } },
   name: string,
 ): string {
-  const schema = SCHEMAS[engine.id];
+  const schema = descriptorOf(engine.id).schema;
   const quote = (part: string) => engine.dialect.quoteIdentifier(part);
   return schema === null ? quote(name) : `${quote(schema)}.${quote(name)}`;
 }
@@ -448,7 +311,7 @@ export function tableQuery(engine: EngineId, table: string, ...stages: Stage[]):
     type: "structured",
     version: 1,
     datasourceId: DATASOURCE,
-    source: { type: "table", schema: SCHEMAS[engine], table },
+    source: { type: "table", schema: descriptorOf(engine).schema, table },
     stages: stages.length > 0 ? stages : [{}],
   };
 }

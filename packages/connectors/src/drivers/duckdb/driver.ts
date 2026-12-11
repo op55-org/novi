@@ -9,7 +9,7 @@ import {
   type DuckDBType,
   StatementType,
 } from "@duckdb/node-api";
-import { type FormSpec, type FormValue, NoviError } from "@novi/core";
+import { type FormSpec, type FormValue, NoviError, SQL_LANGUAGE } from "@novi/core";
 import { ByteMeter } from "../../batch-bytes.ts";
 import { integerSetting, textSetting } from "../../config.ts";
 import {
@@ -29,18 +29,19 @@ import {
   CONFIRMED,
   RunControl,
 } from "../../run-control.ts";
-import { lex, SQLITE_LEXER } from "../../sql-lexer.ts";
-import type {
-  ConnectContext,
-  Connection,
-  Driver,
-  IntrospectedTable,
-  IntrospectOptions,
-  RunHandle,
-  RunOptions,
-  RunRequest,
-  SqlParam,
-  StopOutcome,
+import { lex } from "../../sql-lexer.ts";
+import {
+  type ConnectContext,
+  type Connection,
+  DEFAULT_STATEMENT_LIMIT,
+  type Driver,
+  type IntrospectedTable,
+  type IntrospectOptions,
+  type RunHandle,
+  type RunOptions,
+  type RunRequest,
+  type SqlParam,
+  type StopOutcome,
 } from "../../types.ts";
 import { chunkRows, duckdbColumnType } from "./types.ts";
 
@@ -152,6 +153,9 @@ export function duckdbDriver(options: DuckdbDriverOptions = {}): Driver {
     id: "duckdb",
     displayName: "DuckDB",
     form,
+    // A file each server opens, which may be on storage they share.
+    defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
+    statementLimitPerServer: false,
     capabilities: {
       structured: true,
       native: true,
@@ -485,7 +489,8 @@ class DuckdbSource implements Connection {
     }
     const text = request.text;
     const params = request.params as SqlParam[];
-    if (lex(text, SQLITE_LEXER).statements.length === 0) throw emptyStatement();
+    if (lex(text, this.#context.syntax(SQL_LANGUAGE)).statements.length === 0)
+      throw emptyStatement();
     const control = new RunControl(options);
     let connection: DuckDBConnection;
     try {

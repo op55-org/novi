@@ -1,4 +1,5 @@
-import { createConnectContext, postgresDriver } from "../../src/index.ts";
+import { postgresDriver } from "../../src/index.ts";
+import { contextFor } from "./languages.ts";
 import { TEST_RUN } from "./run-id.ts";
 
 /**
@@ -10,7 +11,7 @@ import { TEST_RUN } from "./run-id.ts";
 
 let input = "";
 for await (const chunk of process.stdin) input += String(chunk);
-const connection = await postgresDriver().connect(JSON.parse(input), createConnectContext());
+const connection = await postgresDriver().connect(JSON.parse(input), contextFor("postgres"));
 const running = connection.run(
   { kind: "sql", text: "SELECT pg_sleep(60) AS novi_dead_client", params: [] },
   { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 120_000 },

@@ -10,11 +10,16 @@ import {
   type SyncedContext,
   type SyncedSourceContext,
 } from "@novi/connectors";
-import { type FormValue, NoviError, type SessionNeeds } from "@novi/core";
+import { type FormValue, type NativeSyntax, NoviError, type SessionNeeds } from "@novi/core";
 import { eq } from "drizzle-orm";
 import type { Database } from "../db/database.ts";
 import { dataSources, syncedCopies } from "../db/schema.ts";
-import { type EngineDefinition, type EngineRegistry, sessionNeeds } from "../engines.ts";
+import {
+  type EngineDefinition,
+  type EngineRegistry,
+  languageSyntax,
+  sessionNeeds,
+} from "../engines.ts";
 import type { Logger } from "../platform/logger.ts";
 import type { SecretBox } from "../platform/secret-box.ts";
 import { copyNotFound } from "./sync-folder.ts";
@@ -68,13 +73,15 @@ export interface PoolLease {
 
 /**
  * Builds what a driver may reach for one data source: the operator's host
- * and file rules from configuration, the source's time zone, and what the
- * engine's dialect needs of its sessions. The connectors package provides
+ * and file rules from configuration, the source's time zone, what the
+ * engine's dialect needs of its sessions, and how its languages are written. The connectors package provides
  * the implementation; the server injects it.
  */
 export type ConnectContextFactory = (options: {
   sourceTimeZone: string;
   session: SessionNeeds;
+  /** Each language's syntax, by its id (`languageSyntax`). */
+  languages: Readonly<Record<string, NativeSyntax>>;
 }) => ConnectContext;
 
 export interface ConnectionManager {
@@ -199,6 +206,7 @@ export function createConnectionManager(deps: {
     const context = deps.connectContext({
       sourceTimeZone: timeZone ?? "UTC",
       session: sessionNeeds(engine),
+      languages: languageSyntax(engine),
     });
     if (folder === null) return context;
     return {
@@ -422,10 +430,13 @@ export function createConnectionManager(deps: {
     },
     service(options = {}) {
       return {
-        fetch: createServiceFetch(deps.connectContext({ sourceTimeZone: "UTC", session: {} }), {
-          loopbackHttp: deps.synced?.loopbackHttp ?? [],
-          ...(options.onRequest ? { onRequest: options.onRequest } : {}),
-        }),
+        fetch: createServiceFetch(
+          deps.connectContext({ sourceTimeZone: "UTC", session: {}, languages: {} }),
+          {
+            loopbackHttp: deps.synced?.loopbackHttp ?? [],
+            ...(options.onRequest ? { onRequest: options.onRequest } : {}),
+          },
+        ),
         serverCredentials: deps.synced?.serverCredentials === true,
       };
     },
