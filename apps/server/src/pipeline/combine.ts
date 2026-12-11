@@ -4,14 +4,13 @@ import {
   collect,
   type Driver,
   type DriverValue,
+  holdRows,
   type Kept,
   type KeptColumn,
   keptInstant,
   type LoadedColumn,
   type RunEnd,
   type RunHandle,
-  stoppedError,
-  valueBytes,
 } from "@novi/connectors";
 import {
   type ColumnDecoding,
@@ -1016,7 +1015,8 @@ export async function executeCombined(
 /**
  * A combined download's answer, combined and held: its rows to write, and
  * how to end it. The database it was combined in is gone and its place to
- * combine given back; what it holds is counted with the server's results.
+ * combine given back; what it holds is counted with the server's results,
+ * as its person's.
  */
 export interface CombinedDownload {
   handle: RunHandle;
@@ -1030,10 +1030,13 @@ export interface CombinedDownload {
  * Prepares a combined question's download: its inputs, then the combining
  * step, run to its end as a result is, before the file's first byte. It is
  * finished within a run's time (`timeoutMs`, within the download's own), and
- * held as a result is held: room for `maxResultBytes` is taken from the
- * server's result memory, and an answer larger than that is refused, never
- * cut. The combining database is closed and its place given back before
- * this returns, so a download read slowly, or not at all, holds neither.
+ * held as an input is kept, a column at a time (`holdRows`): room for
+ * `maxResultBytes` is taken from the server's result memory as the
+ * person's, the answer is counted at what it holds, and one larger than
+ * that is refused, never cut. The combining database is closed and its
+ * place given back before this returns, so a download read slowly, or not
+ * at all, holds neither; what it holds ends with the download, by its
+ * time limit at the latest.
  */
 export async function openCombined(
   context: RunContext,
@@ -1073,38 +1076,29 @@ export async function openCombined(
         turnBy,
       ),
     );
-    const rows: DriverValue[][] = [];
-    let bytes = 0;
-    const batches = combining.handle.batches[Symbol.asyncIterator]();
-    let end: RunEnd;
-    for (;;) {
-      checkWork(context, signal);
-      if (Date.now() >= deadline) throw stoppedError("timeout");
-      const next = await batches.next();
-      if (next.done) {
-        end = next.value;
-        break;
-      }
-      for (const row of next.value) {
-        rows.push(row);
-        for (const value of row) bytes += valueBytes(value);
-      }
-    }
-    if (!end.complete && end.cut === "bytes") throw downloadTooLarge();
-    hold.shrink(bytes);
-    const answer: Combining = combining;
+    checkWork(context, signal);
+    // Held as an input is kept, a column at a time, and counted at what it holds.
+    const answer = await holdRows(combining.handle, {
+      maxRows: run.maxRows,
+      maxBytes: limits.maxResultBytes,
+      signal,
+      deadline,
+    });
+    if (answer.ended === "bytes") throw downloadTooLarge();
+    hold.shrink(answer.bytes);
+    const step: Combining = combining;
     // The answer is held: the database it was combined in, and its place, are not needed.
     combining = null;
-    answer.close();
+    step.close();
     placeBack();
     placeBack = null;
     const held = hold;
     hold = null;
     let closed = false;
     return {
-      handle: { ...answer.handle, batches: replay(rows, end) },
-      statement: answer.statement,
-      sourceZone: answer.sourceZone,
+      handle: { ...step.handle, batches: replay(answer) },
+      statement: step.statement,
+      sourceZone: step.sourceZone,
       close: () => {
         if (closed) return;
         closed = true;
@@ -1129,14 +1123,19 @@ function downloadTooLarge(): NoviError {
   );
 }
 
-/** Held rows handed over as a run's batches, ending as the run ended. */
-async function* replay(
-  rows: readonly DriverValue[][],
-  end: RunEnd,
-): AsyncGenerator<DriverValue[][], RunEnd> {
+/** A held answer handed over as a run's batches, a row at a time from its columns. */
+async function* replay(held: Kept): AsyncGenerator<DriverValue[][], RunEnd> {
   const size = 1_000;
-  for (let at = 0; at < rows.length; at += size) yield rows.slice(at, at + size);
-  return end;
+  for (let at = 0; at < held.rowCount; at += size) {
+    const rows: DriverValue[][] = [];
+    for (let row = at; row < Math.min(at + size, held.rowCount); row++) {
+      rows.push(held.columns.map((column) => column.values[row] ?? null));
+    }
+    yield rows;
+  }
+  return held.ended === "all"
+    ? { complete: true }
+    : { complete: false, cut: held.ended === "bytes" ? "bytes" : "rows" };
 }
 
 /** Each input's statement, under its data source's name, for "View the SQL". */

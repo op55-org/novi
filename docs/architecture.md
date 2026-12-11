@@ -2104,14 +2104,17 @@ is what was on screen.
 - A CSV cell that would start a formula (`=`, `+`, `-`, `@`, a tab, or a
   carriage return) gets a leading `'`, unless it is a plain number.
 - Limits of their own: 1,000,000 rows (`NOVI_DOWNLOAD_MAX_ROWS`), about
-  1 GB read, and 30 minutes (`NOVI_DOWNLOAD_TIMEOUT_SECONDS`), not counting
-  the wait for a place at the source. The file ends at the row
-  or byte limit. A download holds a place of the download class at its
-  data source (and its person's) until its last row is written.
+  1 GB read, and 30 minutes (`NOVI_DOWNLOAD_TIMEOUT_SECONDS`) from its
+  start to its client's reading of its last byte, not counting its waits
+  for a turn. The file ends at the row or byte limit. A download holds a
+  place of the download class at its data source (and its person's) until
+  its last row is written; the file is closed only once nothing of it
+  waits to be read.
 - A refusal before the file starts answers as any route does. After that a
   failure, the time limit, or a client that reads nothing for 30 seconds
-  breaks the stream, so the file is not taken for whole. Closing the
-  connection cancels the statement.
+  breaks the stream, so the file is not taken for whole, and everything
+  the download holds is given back. Closing the connection cancels the
+  statement.
 
 **Errors.** A failed run returns one of Novi's error codes and a message a
 person can act on, with the paths of any resolve problems. The database's
@@ -2581,7 +2584,23 @@ process's heap after keeping against the count:
 | Text of 20 characters past Latin-1 (two bytes each) | 1.36 | 2.0 |
 | Text of 200 characters | 1.02 | 1.2 to 1.3 |
 
-**Cache and shared executions.**
+A combined download's answer is held the same way: each value as the
+combining step sent it (a whole number as its digits, binary as the text
+that stands for it), a column at a time, counted as kept values are.
+Measured for a million rows, the heap after holding against the count:
+
+| Held, a row | Held ÷ counted | The process's peak while holding ÷ counted |
+| --- | --- | --- |
+| One true or false | 1.33 | 4.9 |
+| One whole number | 1.08 | 1.9 |
+| Six short texts (up to 8 characters) | 1.08 | 1.8 |
+| One double | 0.44 | 1.2 |
+| Text of 20 characters | 1.10 | 1.5 |
+| Text of 20 characters past Latin-1 | 1.34 | 1.8 |
+| Text of 200 characters | 1.02 | 1.3 |
+
+The peak for one true or false a row is the batches read while holding,
+beside 8 MB held.
 
 - An input is a statement like any: its key holds its source, the
   source's settings version and metadata generation, its text and bound
@@ -2636,7 +2655,7 @@ input, and every place that asks what a question reads asks it of each:
 | The access a person is shown | Who may see its data: every table of every source, each judged at its own (`access/readers.ts`). |
 | Moving, the trash | As for one source: decided on every table the question reads; a question in the trash that one of another source is built on refuses its run, as one of its own does. Saving a copy is saving a query the person composed. |
 | "View the SQL" | `native` on every source it reads; it shows each input's statement under its source's name, then the combining statement. Anyone else is answered as for one source whose SQL they may not see. |
-| Downloads, drills, previews | Combined, under the cap, as any run: a drill and a step's preview are queries the person composed, so they need `query` on each source; a download's answer is combined whole before its file's first byte, within a run's time (`NOVI_QUERY_TIMEOUT_SECONDS`, within the download's own), and held as a result is held: within the bytes one result may hold (`NOVI_QUERY_MAX_RESULT_MB`), among the server's held results. Past that it is refused, never cut: "This combined question's answer is larger than Novi holds of one answer to download it. Filter or summarize the question, or download each data source's part as a question of its own." The combining database is dropped and its place given back before the file starts, so a download read slowly, or not at all, holds no place to combine. |
+| Downloads, drills, previews | Combined, under the cap, as any run: a drill and a step's preview are queries the person composed, so they need `query` on each source; a download's answer is combined whole before its file's first byte, within a run's time (`NOVI_QUERY_TIMEOUT_SECONDS`, within the download's own), and held as an input is kept, a column at a time, counted at what it costs held: within the bytes one result may hold (`NOVI_QUERY_MAX_RESULT_MB`), among the server's held results as its person's, until its file is read or its time is up. Past that it is refused, never cut: "This combined question's answer is larger than Novi holds of one answer to download it. Filter or summarize the question, or download each data source's part as a question of its own." The combining database is dropped and its place given back before the file starts, so a download read slowly, or not at all, holds no place to combine. |
 | Value lists | A field's values are of one table, never combined. A dashboard filter's choices are listed only for a card the person may run as saved, decided whole first, and are the question cut at the wired column's step, as on one source ([Value lists](#running-a-query)): a cut that reads several sources is a combined run as saved, as the person, under the cap and the list's limits, reading the card's own inputs. A filter applied to the card binds before the question is planned, so it moves into an input where the planning rules allow. Wiring one to a joined column is judged as the save judges any wire: the card's query with the condition, composed, on every source. |
 
 A person who may not read one input is answered exactly as for a question
@@ -4905,7 +4924,7 @@ startup.
 | `NOVI_QUERY_SHARED_CACHE_MB` | `1024` | PostgreSQL mode: cached results kept in the application database for every server, as stored (compressed and sealed); between tidies it may hold about a quarter more per server writing. |
 | `NOVI_STOP_NOT_READY_SECONDS` | `2` in PostgreSQL mode, `0` in embedded mode | How long a stopping server answers not ready, still serving, before it stops. |
 | `NOVI_DOWNLOAD_MAX_ROWS` | `1000000` | The most rows a download writes. |
-| `NOVI_DOWNLOAD_TIMEOUT_SECONDS` | `1800` | How long a download may take. |
+| `NOVI_DOWNLOAD_TIMEOUT_SECONDS` | `1800` | How long a download may take, from its start to its client's reading of its last byte. |
 | `NOVI_VALUES_TIMEOUT_SECONDS` | `10` | How long listing a filter's values may take; past it the list is incomplete and the widget a search box. |
 | `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests; a run executes only when its result limit fits, and one person's take at most half. |
 | `NOVI_COMBINE_MAX_VALUES` | `100000` | The values (rows times columns) all inputs of one question over several data sources may hand to the step that combines them, together; past it the run is refused. At most `5000000`. |

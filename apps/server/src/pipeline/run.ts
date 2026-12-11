@@ -571,12 +571,23 @@ export interface OpenDownload {
   asOf: Date | null;
   /** The zone the run reports times in (the instance's report zone). */
   timeZone: string;
+  /**
+   * When the download's time is up, as `Date.now()` milliseconds: its
+   * file, written to its last byte, ends by then or is broken there.
+   */
+  deadline: number;
   /** Stops the statement. */
   stop(): void;
   /**
+   * Gives back what it holds once every row it writes has been read: its
+   * place at the data source (once the engine's work has ended), and a
+   * combined answer's memory. Once; `finish` does it too.
+   */
+  release(): void;
+  /**
    * Ends the download, once: `error` when it failed or was stopped. Gives
-   * back its place at the data source (once the engine's work has ended)
-   * and records the run with the rows written.
+   * back what it holds (`release`) and records the run with the rows
+   * written.
    */
   finish(rows: number, error?: unknown): Promise<void>;
 }
@@ -671,7 +682,9 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
       asOf: (pool as PoolLease | null)?.asOf ?? null,
       timeZone: need(context.zones, "load").report,
       batches: handle.batches[Symbol.asyncIterator](),
+      deadline: context.deadline,
       stop: () => stopper.abort(),
+      release: giveBack,
       async finish(rows, error) {
         if (finished) return;
         finished = true;
