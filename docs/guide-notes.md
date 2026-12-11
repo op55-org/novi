@@ -291,7 +291,8 @@ sampled yet is sampled after the next sync, if sampling is on.
 - An invitation link lets the person invited choose a password; they then
   sign in with their email and that password.
 - A password reset link sets a new password for one person; their other
-  sessions end when they save it.
+  sessions end when they save it, and their tokens for agents are revoked
+  unless they uncheck it.
 - Someone who forgot their password asks an administrator for a link to
   choose a new one.
 - When Novi's server cannot be reached, check the connection; if it is

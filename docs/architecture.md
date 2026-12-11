@@ -3018,7 +3018,14 @@ too, for scheduled reports.
     a lock on their row; a password change is written only over the one it
     checked. A reset in the middle of either wins.
   - Setting a password (accepting an invitation, a reset, a change) ends
-    every other invitation and reset link the person has.
+    every other invitation and reset link the person has, and revokes the
+    person's tokens for agents unless they uncheck it (`revokeTokens`; the
+    API's default is to revoke). A reset by link, an administrator's or
+    the recovery command's, is the strongest sign an account was lost: its
+    page offers the choice, checked, as a change does, saying how many
+    tokens (`liveTokens` of the link's description: whoever holds the link
+    may set the password, so may know), and the audit event records how
+    many were revoked.
 - **Sessions.** 32 random bytes in an `HttpOnly`, `SameSite=Lax`, host-only
   cookie (`__Host-` and `Secure` when the site URL is HTTPS); only a hash
   is stored. A new token at each sign-in; an idle and an absolute lifetime
@@ -3835,7 +3842,7 @@ logged by its kind alone.
 | Lifetime | 30 days unless the person chooses (at most the administrator's longest, 90 by default). |
 | At most | 50 live tokens per person, counted under a lock on the person; and 100 made by a person a day (`rate_limits`), revoked ones counted, so making and revoking in a loop cannot grow the rows of tokens (kept 30 days once revoked) and their audit events without bound. |
 | Made | Only once the person shows it is them, since a token outlasts the session it is made in: their password again when they may sign in with one (a password, and single sign-on not required), counted with changing it; otherwise a session begun in the last 10 minutes (`RECENT_SIGN_IN_MS`), and the page sends them through their provider and back. |
-| Ends | Revoked by its person or an administrator, at once on every server; expired; revoked with its person's deactivation or with **Disconnect** from a provider, for good; or revoked when the person signs out everywhere or changes their password, unless they uncheck it (`revokeTokens`; the API's default is to revoke). Revoked and expired tokens are deleted 30 days later. |
+| Ends | Revoked by its person or an administrator, at once on every server; expired; revoked with its person's deactivation or with **Disconnect** from a provider, for good; or revoked when the person signs out everywhere, changes their password, or sets one from a link, unless they uncheck it (`revokeTokens`; the API's default is to revoke). Revoked and expired tokens are deleted 30 days later. |
 | Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is on; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
 
 ## Security

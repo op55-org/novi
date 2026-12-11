@@ -695,13 +695,18 @@ export class FakeBrowserNovi {
           email: person.email,
           name: person.name,
           expiresAt: "2026-12-17T12:00:00.000Z",
+          liveTokens: this.liveTokens(person).length,
         });
       }
+      const parsed = authRoutes.completeLink.body?.safeParse(body);
+      if (!parsed?.success) return refuse(400, "invalid-request", "That request is not valid.");
       // Used once: the person has the password and a session, and the link is gone.
-      this.links.delete(String(body.token));
-      const common = this.refuseCommon(String(body.password), "password");
+      this.links.delete(parsed.data.token);
+      const common = this.refuseCommon(parsed.data.password, "password");
       if (common) return common;
-      person.password = String(body.password);
+      person.password = parsed.data.password;
+      // As a change of password does: their tokens go unless they say not to.
+      if (parsed.data.revokeTokens) this.revokeTokens(person);
       this.signedIn = person.id;
       this.signedInRecently = true;
       return ok(this.me(person));

@@ -286,5 +286,44 @@ describe("a link sent to someone", () => {
     await user.click(tab.page().getByRole("button", { name: "Save password and sign in" }));
     expect(await screen.findByText("Password changed")).toBeTruthy();
     expect(screen.getByText("You were signed out everywhere else.")).toBeTruthy();
+    // Bo had no tokens: nothing was offered about them.
+    expect(screen.queryByRole("checkbox", { name: /tokens/ })).toBeNull();
+  });
+
+  it("offers, checked, to revoke the person's tokens, and does what it said", async () => {
+    const { api, bo } = browser();
+    api.addToken(bo, "Claude");
+    api.addToken(bo, "Script");
+    api.links.set(TOKEN, { kind: "password-reset", personId: bo.id });
+    const tab = openTab(api, `/auth/reset-password#token=${TOKEN}`);
+    const user = userEvent.setup();
+    const choice = (await tab
+      .page()
+      .findByRole("checkbox", { name: "Revoke your 2 tokens for agents too" })) as HTMLInputElement;
+    expect(choice.checked).toBe(true);
+    await user.type(tab.page().getByLabelText(/New password/), "a long password");
+    await user.click(tab.page().getByRole("button", { name: "Save password and sign in" }));
+    expect(
+      await screen.findByText("You were signed out everywhere else, and your tokens were revoked."),
+    ).toBeTruthy();
+    expect(api.liveTokens(bo)).toEqual([]);
+    expect(api.wire.calls.find((call) => call.path === "/api/v1/auth/link/complete")?.body).toEqual(
+      { token: TOKEN, password: "a long password", revokeTokens: true },
+    );
+  });
+
+  it("keeps the person's tokens when they uncheck it", async () => {
+    const { api, bo } = browser();
+    api.addToken(bo, "Claude");
+    api.links.set(TOKEN, { kind: "password-reset", personId: bo.id });
+    const tab = openTab(api, `/auth/reset-password#token=${TOKEN}`);
+    const user = userEvent.setup();
+    await user.click(
+      await tab.page().findByRole("checkbox", { name: "Revoke your token for agents too" }),
+    );
+    await user.type(tab.page().getByLabelText(/New password/), "a long password");
+    await user.click(tab.page().getByRole("button", { name: "Save password and sign in" }));
+    expect(await screen.findByText("You were signed out everywhere else.")).toBeTruthy();
+    expect(api.liveTokens(bo).map((token) => token.name)).toEqual(["Claude"]);
   });
 });

@@ -364,7 +364,12 @@ const KINDS: Record<AuditAction, Kind> = {
   },
   "user.recover": {
     label: () => t("Recovered"),
-    sentence: (e) => t("{name} set a password with a recovery link", { name: user(e) }),
+    sentence: (e) =>
+      number(e, "tokensRevoked") > 0
+        ? t("{name} set a password with a recovery link and revoked their tokens", {
+            name: user(e),
+          })
+        : t("{name} set a password with a recovery link", { name: user(e) }),
   },
   "user.recovery-link": {
     label: () => t("Recovery link made"),
@@ -377,7 +382,12 @@ const KINDS: Record<AuditAction, Kind> = {
   },
   "user.reset-password": {
     label: () => t("Password reset"),
-    sentence: (e) => t("{name} set a new password with a reset link", { name: user(e) }),
+    sentence: (e) =>
+      number(e, "tokensRevoked") > 0
+        ? t("{name} set a new password with a reset link and revoked their tokens", {
+            name: user(e),
+          })
+        : t("{name} set a new password with a reset link", { name: user(e) }),
   },
   "user.sign-in-limited": {
     label: () => t("Sign-ins paused"),
