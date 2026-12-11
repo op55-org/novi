@@ -47,6 +47,7 @@ import {
   titleSection,
 } from "../../settings.ts";
 import { statsOf } from "../../stats.ts";
+import type { HercegTable } from "../../table.ts";
 import { chromeColors, paletteColor } from "../../theme.ts";
 
 /**
@@ -239,7 +240,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
     const options: ChartConfig = {
       ...baseOptions(input, settings),
       fields,
-      projection: projectionFor(stats, latitude.name, longitude.name),
+      projection: projectionFor(points, latitude.name, longitude.name),
       legend: legendOption(
         settings.legend,
         series.map((one) => one.label),
@@ -286,25 +287,23 @@ export const implementation: VisualizationImplementation<MapSettings> = {
 };
 
 /**
- * The projection that shows the points: the world in an equal-area
- * projection for points spread over it, else the points' box with a margin,
- * in a conformal one that keeps a country's shape.
+ * The projection that shows the points drawn: the world in an equal-area
+ * projection for points spread over it, else the points' box with a
+ * margin, in a conformal one that keeps a country's shape. Mercator
+ * cannot draw past 85° and stretches the world toward the poles, so it
+ * is chosen only while the box, margin and all, stays within
+ * `MERCATOR_BAND`; points nearer a pole are shown on the world in Equal
+ * Earth, which draws every latitude. Either way every point drawn is in
+ * view, and the box never collapses to nothing.
  */
 function projectionFor(
-  stats: Parameters<typeof statsOf>[0],
+  points: HercegTable,
   latitude: string,
   longitude: string,
 ): NonNullable<ChartConfig["projection"]> {
-  const lat = statsOf(stats, latitude);
-  const lon = statsOf(stats, longitude);
-  if (
-    typeof lat.min !== "number" ||
-    typeof lat.max !== "number" ||
-    typeof lon.min !== "number" ||
-    typeof lon.max !== "number"
-  ) {
-    return { type: "equal-earth", fit: "world" };
-  }
+  const lat = extent(points.numbers(latitude));
+  const lon = extent(points.numbers(longitude));
+  if (lat === undefined || lon === undefined) return { type: "equal-earth", fit: "world" };
   const width = lon.max - lon.min;
   const height = lat.max - lat.min;
   if (width > 90 || height > 50) return { type: "equal-earth", fit: "world" };
@@ -312,13 +311,33 @@ function projectionFor(
   // so points in one country show the country and its neighbors.
   const padX = Math.max(width * 0.2, (12 - width) / 2);
   const padY = Math.max(height * 0.2, (7 - height) / 2);
-  const clampLat = (value: number) => Math.max(-84, Math.min(84, value));
+  const south = lat.min - padY;
+  const north = lat.max + padY;
+  if (south < -MERCATOR_BAND || north > MERCATOR_BAND) {
+    return { type: "equal-earth", fit: "world" };
+  }
   const clampLon = (value: number) => Math.max(-180, Math.min(180, value));
   return {
     type: "mercator",
     fit: [
-      [clampLon(lon.min - padX), clampLat(lat.min - padY)],
-      [clampLon(lon.max + padX), clampLat(lat.max + padY)],
+      [clampLon(lon.min - padX), south],
+      [clampLon(lon.max + padX), north],
     ],
   };
+}
+
+/** The latitudes a Mercator view may reach, margin and all: short of its 85° limit. */
+const MERCATOR_BAND = 80;
+
+/** The least and greatest finite values, or undefined for none. */
+function extent(values: ArrayLike<number>): { min: number; max: number } | undefined {
+  let min = Number.POSITIVE_INFINITY;
+  let max = Number.NEGATIVE_INFINITY;
+  for (let index = 0; index < values.length; index++) {
+    const value = values[index] ?? Number.NaN;
+    if (!Number.isFinite(value)) continue;
+    min = Math.min(min, value);
+    max = Math.max(max, value);
+  }
+  return min <= max ? { min, max } : undefined;
 }
