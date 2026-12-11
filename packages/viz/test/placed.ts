@@ -17,7 +17,7 @@ import {
   type StoredSettings,
 } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
-import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
+import { fieldOf, fieldsOf, heldAs, heldText, type Spec } from "./accounting.ts";
 import { type AxisSide, axisMap, type DrawingRead, type Rect, readDrawing } from "./drawn.ts";
 import { digitsOf, writeDigits } from "./numbers.ts";
 
@@ -53,10 +53,13 @@ export function rowValue(
   return data === undefined ? null : valueAt(data, row);
 }
 
-/** A value as a chart's table keys it: text, digits, `true` or `false`, or the empty group's key. */
+/**
+ * A value as a chart's table keys it: text (`heldAs`), digits, `true` or
+ * `false`, or the empty group's key.
+ */
 export function keyOf(value: string | number | boolean | null): string {
   if (value === null || (typeof value === "number" && Number.isNaN(value))) return EMPTY;
-  return String(value);
+  return heldAs(String(value));
 }
 
 /** Whether a result has a column. */
@@ -131,6 +134,9 @@ export function namingOf(result: ResultSet, stored: StoredSettings): Naming {
       const column = columnNamed(result.columns, field);
       const kind = column === undefined ? "category" : fieldKind(column);
       if (kind === "category") {
+        // A text held with one more private character is written as itself.
+        const text = heldText(key);
+        if (text !== undefined && text !== key) return text;
         return displayOf(rules, { field, kind: "category" }, where).text(key);
       }
       // A number's or a time's empty group: its missing text, as a name.

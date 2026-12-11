@@ -26,7 +26,7 @@ import {
   type VisualizationRegistry,
 } from "../src/index.ts";
 import { ISSUE_MESSAGES } from "../src/issues.ts";
-import { account, PRIVATE_KEY, readText, specOf } from "./accounting.ts";
+import { account, readText, specOf, writesKey } from "./accounting.ts";
 import { crossBases, crossResults } from "./cross.ts";
 import { readDrawing } from "./drawn.ts";
 import { fixtureResults, render, staticContext } from "./helpers.ts";
@@ -723,7 +723,7 @@ export function examine(
     // A chart is drawn once, as `render` draws it, with Herceg's report.
     drawnChart = drawn.drawing.kind === "chart" ? reported(drawn.drawing, SIZE) : undefined;
     markup = drawnChart?.svg ?? render(drawn.drawing, result, drawn.settings);
-    if (PRIVATE_KEY.test(readText(markup))) failures.push("a key is written as text");
+    if (writesKey(readText(markup), result)) failures.push("a key is written as text");
   } catch (error) {
     for (const entry of staleSettings(error) ?? [])
       said.add(entry.reason === "gone" ? GONE : UNFIT);

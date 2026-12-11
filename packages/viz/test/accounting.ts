@@ -474,7 +474,46 @@ export function readText(rendered: string): string {
 }
 
 /** The character that begins the keys of the empty group and the "Other" slice: never text a person reads. */
-export const PRIVATE_KEY = //;
+export const PRIVATE_KEY = /\uE000/;
+
+/**
+ * The suite's account of how a chart's table holds a text: the keys of
+ * Novi's own (the empty group's, "Other", a flow's empty end) begin with
+ * the private character once, and a text that begins with it is held with
+ * one more, so no text reads as one of them.
+ */
+export const heldAs = (text: string): string =>
+  text.startsWith("\uE000") ? `\uE000${text}` : text;
+
+/** The text a chart's key holds (`heldAs` undone), or undefined for a key of Novi's own. */
+export function heldText(key: string): string | undefined {
+  if (key.startsWith("\uE000\uE000")) return key.slice(1);
+  return key.startsWith("\uE000") ? undefined : key;
+}
+
+/** Whether a chart's key is the empty group's, or a key made from it (a flow's empty end). */
+export const emptyHeld = (key: string): boolean => key.startsWith("\uE000(empty)");
+
+/**
+ * Whether a drawing's text writes a key of Novi's own: the private
+ * character of one, outside the texts the result itself holds, which are
+ * written as they are (a database may hold that character too).
+ */
+export function writesKey(shown: string, result: ResultSet): boolean {
+  const own = new Set<string>();
+  result.data.forEach((data) => {
+    const each = Array.isArray(data) ? data : (data?.dictionary ?? []);
+    for (const value of each)
+      if (typeof value === "string" && PRIVATE_KEY.test(value)) own.add(value);
+  });
+  let rest = shown;
+  for (const text of [...own].sort((a, b) => b.length - a.length)) rest = rest.split(text).join("");
+  // A text cut short to fit ("\uE000(e…") is still the text.
+  rest = rest.replace(/\uE000[^\n…]*…/g, (cut) =>
+    [...own].some((text) => text.startsWith(cut.slice(0, -1))) ? "" : cut,
+  );
+  return PRIVATE_KEY.test(rest);
+}
 
 // Results with missing, negative, and zero values: what the accounting runs over.
 

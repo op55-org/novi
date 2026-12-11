@@ -262,7 +262,11 @@ the input:
   "(empty)", `colorScale` gives it a neutral color, `categoryValues` lists
   it last, `valueNames(input.fields, column)` names series values as the
   legend does, and `clickedValues` reports a click on it as a missing
-  value. Never compare a value with `EMPTY` to leave it out.
+  value. Never compare a value with `EMPTY` to leave it out. A text is
+  held as its key (`chartKey`: one beginning with `MARK`, the private
+  character Novi's own keys begin with, takes another), and `input.fields`
+  write it as itself; a key a chart makes of its own (a pie's "Other")
+  begins with `MARK` once, so no text reads as it.
 - What a mark must place (a time, a number on a number axis, coordinates,
   a size, a part's amount) a row can lack. Count what is left out with an
   `IssueList` and `rowsMeeting(table, needs, issues)` (`needs` say what

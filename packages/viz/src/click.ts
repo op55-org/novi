@@ -11,7 +11,7 @@ import { type ChartMark, type ItemTarget, type ProvenanceGroup, referenceOf } fr
 import { columnNamed, isNumber, isTemporal, type VizColumn } from "./columns.ts";
 import type { Drawing, MarkInfo } from "./contracts.ts";
 import { canonicalDigits, carriedAsDigits, exactColumn } from "./exact.ts";
-import { FALSE_LABEL, type HercegTable, isEmptyKey, TRUE_LABEL } from "./table.ts";
+import { FALSE_LABEL, type HercegTable, isEmptyKey, keyText, TRUE_LABEL } from "./table.ts";
 
 /**
  * Reading clicks. A click on a chart's item (a bar, a line's point, a pie
@@ -155,7 +155,7 @@ function itemValues(
     if (column) {
       add(
         "value" in group
-          ? fromValue(column, exactly(result, column, group.value), result.timeZone)
+          ? fromValue(column, exactly(result, column, fromKey(group.value)), result.timeZone)
           : fromGroup(group, column, result.timeZone),
       );
     }
@@ -171,7 +171,7 @@ function itemValues(
         add(
           fromValue(
             column,
-            exactly(result, column, readField(mark.table, name, row)),
+            exactly(result, column, fromKey(readField(mark.table, name, row))),
             result.timeZone,
           ),
         );
@@ -184,7 +184,7 @@ function itemValues(
       add(
         fromValue(
           column,
-          exactly(result, column, readField(mark.table, measure, row)),
+          exactly(result, column, fromKey(readField(mark.table, measure, row))),
           result.timeZone,
         ),
       );
@@ -260,15 +260,24 @@ function exactly(
 }
 
 /**
- * A value as the result holds it: booleans back from their labels, the
- * empty group's key and missing numbers as null, a number carried as
- * digits as its digits.
+ * A value of a chart's table as the result holds it, short of its column:
+ * the empty group's key as null, a text from its key (`keyText`). Values
+ * read from the result itself (a table's or a pivot's cell) are not keys.
+ */
+function fromKey<T extends string | number | boolean | null>(value: T): T | string | null {
+  if (typeof value !== "string") return value;
+  return isEmptyKey(value) ? null : keyText(value);
+}
+
+/**
+ * A value as the result holds it: booleans back from their labels,
+ * missing numbers as null, a number carried as digits as its digits.
  */
 function resultValue(
   column: VizColumn,
   value: string | number | null,
 ): string | number | boolean | null {
-  if (value === null || isEmptyKey(value)) return null;
+  if (value === null) return null;
   if (typeof value === "string" && carriedAsDigits(column)) return canonicalDigits(value) ?? value;
   // A number or time a chart drew as names (`withNames`) is keyed by its digits.
   if (typeof value === "string" && (isNumber(column) || isTemporal(column))) {
@@ -326,7 +335,7 @@ function fromGroup(
       ...(group.closed === true ? { closed: true as const } : {}),
     };
   }
-  return fromValue(column, group.value, timeZone);
+  return fromValue(column, fromKey(group.value), timeZone);
 }
 
 function cellValues(click: CellClick, context: DrawingContext): ClickedValue[] {

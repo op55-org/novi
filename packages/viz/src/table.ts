@@ -1,5 +1,6 @@
 import type { ColumnData, ResultColumn, ResultSet } from "@novi/core";
 import { type ColumnInput, encodedCategory, type Schema, type Table, table, time } from "herceg";
+import type { FieldRule, ValueMapping } from "herceg/fields";
 import { carriedAsDigits, exactColumn } from "./exact.ts";
 
 /**
@@ -20,6 +21,8 @@ import { carriedAsDigits, exactColumn } from "./exact.ts";
  * the key `EMPTY` instead: Herceg leaves a missing category out of a
  * category scale, so a grouping's rows with no value would vanish from a
  * chart, while as a value of its own they are a group drawn like any other.
+ * A chart's table holds each text as its key (`chartKey`), so no text reads
+ * as a key of Novi's own.
  */
 export type HercegTable = Table<Schema>;
 
@@ -28,14 +31,32 @@ export const TRUE_LABEL = "true";
 export const FALSE_LABEL = "false";
 
 /**
+ * The character the keys of Novi's own in a chart's table begin with, once:
+ * one of Unicode's private use area. The keys are the empty group's
+ * (`EMPTY`), a pie's "Other", and a Sankey diagram's empty end.
+ */
+export const MARK = "\uE000";
+
+/**
  * The key of the empty group in a chart's table: the value a text or
  * boolean column takes where the result has none. Field rules write it
  * "(empty)" (or the column's missing text), colors give it a neutral
- * color, and a click on it reports a missing value. It begins with a
- * character of Unicode's private use area, so no value a database returns
- * reads the same: a real "(empty)" stays a group of its own.
+ * color, and a click on it reports a missing value. No text a database
+ * returns is held as it (`chartKey`): a real "(empty)", and a real text
+ * of these very characters, stay groups of their own.
  */
-export const EMPTY = "\uE000(empty)";
+export const EMPTY = `${MARK}(empty)`;
+
+/**
+ * A text as a chart's table holds it: one that begins with `MARK` takes
+ * one more, so it reads as no key of Novi's own (which begin with one) and
+ * as no other text. Per-series settings are keyed by it, as series are.
+ */
+export const chartKey = (text: string): string => (text.startsWith(MARK) ? MARK + text : text);
+
+/** The text a key of a chart's table stands for: `chartKey` undone; a key of Novi's own as it is. */
+export const keyText = (key: string): string =>
+  key.startsWith(MARK + MARK) ? key.slice(MARK.length) : key;
 
 /**
  * Whether a category value is the empty group's key: `EMPTY`, or a key a
@@ -44,6 +65,36 @@ export const EMPTY = "\uE000(empty)";
  */
 export const isEmptyKey = (value: unknown): boolean =>
   typeof value === "string" && value.startsWith(EMPTY);
+
+/**
+ * The rules that write each text a chart's table holds as another key
+ * (`chartKey`) as the text itself: a value mapping per such key, after the
+ * column's own mappings (a later rule's mappings replace earlier ones
+ * whole). A mapping of such a text is not carried to its key: one whose
+ * value begins with `MARK` reads as one of Novi's own keys (the empty
+ * group's is written so). None for a result with no such text.
+ */
+export function keyRules(result: ResultSet, rules: readonly FieldRule[]): FieldRule[] {
+  const out: FieldRule[] = [];
+  result.columns.forEach((column, index) => {
+    if (column.encoding !== "string" && column.encoding !== "dict") return;
+    const data = result.data[index];
+    const texts = new Set<string>();
+    const each = Array.isArray(data) ? data : (data?.dictionary ?? []);
+    for (const value of each) {
+      if (typeof value === "string" && chartKey(value) !== value) texts.add(value);
+    }
+    if (texts.size === 0) return;
+    let own: readonly ValueMapping[] = [];
+    for (const rule of rules) {
+      if (rule.match !== column.name || rule.mappings === undefined) continue;
+      own = rule.mappings === false ? [] : rule.mappings;
+    }
+    const keyed = [...texts].map((text): ValueMapping => ({ value: chartKey(text), text }));
+    out.push({ match: column.name, mappings: [...own, ...keyed] });
+  });
+  return out;
+}
 
 interface Cached {
   /** The result the tables were made from: a run id read again with other data makes others. */
@@ -119,9 +170,10 @@ function makeTable(result: ResultSet, empty: boolean): HercegTable {
 }
 
 /**
- * One result column as a Herceg column input. With `empty`, a text or
- * boolean column's missing values take the key `EMPTY`, last in its
- * dictionary, so the empty group comes after the named ones.
+ * One result column as a Herceg column input. With `empty` (a chart's
+ * table), a text or boolean column's missing values take the key `EMPTY`,
+ * last in its dictionary, so the empty group comes after the named ones,
+ * and its texts are held as their keys (`chartKey`).
  */
 export function fieldOf(
   column: Pick<ResultColumn, "encoding" | "name" | "baseType">,
@@ -145,8 +197,9 @@ export function fieldOf(
           codes[row] = known ? code : -1;
           if (!known) missing = true;
         }
-        if (empty && missing) return withEmpty(codes, [...data.dictionary]);
-        return encodedCategory(codes, data.dictionary);
+        const dictionary = empty ? data.dictionary.map(chartKey) : data.dictionary;
+        if (empty && missing) return withEmpty(codes, [...dictionary]);
+        return encodedCategory(codes, dictionary);
       }
       return labels(data, rowCount, empty);
     }
@@ -177,7 +230,7 @@ function numbers(data: ColumnData | undefined, rowCount: number): Float64Array {
 /**
  * Text and booleans as category labels, with an empty dictionary when there
  * are no rows (Herceg reads an empty array as a number column). With
- * `empty`, missing values take the key `EMPTY`.
+ * `empty`, missing values take the key `EMPTY`, and texts their keys.
  */
 function labels(data: ColumnData | undefined, rowCount: number, empty: boolean): ColumnInput {
   const dictionary: string[] = [];
@@ -188,7 +241,9 @@ function labels(data: ColumnData | undefined, rowCount: number, empty: boolean):
     const value = Array.isArray(data) ? data[row] : undefined;
     const label =
       typeof value === "string"
-        ? value
+        ? empty
+          ? chartKey(value)
+          : value
         : typeof value === "boolean"
           ? value
             ? TRUE_LABEL

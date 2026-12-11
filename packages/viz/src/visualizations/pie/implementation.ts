@@ -45,6 +45,7 @@ import {
   seriesSection,
   titleSection,
 } from "../../settings.ts";
+import { MARK } from "../../table.ts";
 import { chromeColors } from "../../theme.ts";
 import { wordsOf } from "../../words.ts";
 
@@ -73,11 +74,10 @@ export interface PieSettings extends CommonSettings {
 }
 
 /**
- * The key of the slice that gathers small slices, written "Other": a
- * character of Unicode's private use area first, so a real "Other" stays
- * a slice of its own.
+ * The key of the slice that gathers small slices, written "Other": a key
+ * of Novi's own (`MARK` first), so a real "Other" stays a slice of its own.
  */
-export const OTHER = "\uE000Other";
+export const OTHER = `${MARK}Other`;
 
 export const implementation: VisualizationImplementation<PieSettings> = {
   panel: {

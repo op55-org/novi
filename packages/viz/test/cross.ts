@@ -1,5 +1,6 @@
 import type { ResultSet } from "@novi/core";
 import { type ColumnSpec, makeResult, periods } from "../src/fixtures.ts";
+import { EMPTY } from "../src/index.ts";
 
 /**
  * Results made as a cross of what a drawing can get wrong: each kind of
@@ -9,7 +10,10 @@ import { type ColumnSpec, makeResult, periods } from "../src/fixtures.ts";
  * negative and zero values, values of both signs in every stack (each
  * place's series, and each row's measures, alternate in sign), a group on
  * two rows, a row left out (so the series of two groupings do not cover
- * the same positions), a period with no rows, and the rows cut short.
+ * the same positions), a period with no rows, names that read alike (the
+ * empty group's key's own characters, a text beginning with them,
+ * "(empty)", and "null", beside a group of no value), and the rows cut
+ * short.
  */
 
 type Value = string | number | null;
@@ -53,6 +57,16 @@ const GROUPINGS = {
     values: [-10, 0, 10],
   },
 } satisfies Record<string, Grouping>;
+
+/**
+ * The name grouping's values as texts that read alike: the empty group's
+ * key's own characters, a text beginning with them, and "(empty)".
+ */
+const READ_ALIKE: Readonly<Record<string, string>> = {
+  A: EMPTY,
+  B: `${EMPTY}genuine`,
+  C: "(empty)",
+};
 
 const COUNT: ColumnSpec = {
   name: "count",
@@ -211,6 +225,21 @@ export function crossResults(): { name: string; result: ResultSet }[] {
           return first
             ? [...copy, first.map((value, index) => (index < groupings.length ? value : 2))]
             : copy;
+        });
+      }
+      const named = groupings.indexOf(GROUPINGS.name);
+      if (named >= 0) {
+        // Texts that read alike, beside a group of no value: each a group of its own.
+        changed("names that read alike", (copy) => {
+          const alike = copy.map((row) => {
+            const value = row[named];
+            const own = typeof value === "string" ? READ_ALIKE[value] : undefined;
+            return own === undefined ? row : row.map((cell, at) => (at === named ? own : cell));
+          });
+          const first = alike.find((row) => row[named] === READ_ALIKE.A);
+          if (first === undefined) return alike;
+          const as = (value: Value) => first.map((cell, at) => (at === named ? value : cell));
+          return [...alike, as(null), as("null")];
         });
       }
       if (groupings.length > 1) {

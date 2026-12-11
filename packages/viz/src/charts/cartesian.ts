@@ -756,7 +756,8 @@ function repeats(source: HercegTable, field: string): boolean {
 /**
  * The order of categories along their axis by the first measure: by each
  * category's total where the measure adds up, else by its largest value,
- * which needs no adding.
+ * which needs no adding. Ties keep the axis's own order (`categoryValues`:
+ * as rows first hold them, the empty group last).
  */
 function sortedCategories(
   source: HercegTable,
@@ -766,6 +767,7 @@ function sortedCategories(
 ): string[] {
   const { codes, dictionary } = source.categories(x);
   const totals = new Map<string, number>();
+  const place = new Map(categoryValues(source, x).map((label, index) => [label, index]));
   const values = source.numbers(measure.name);
   const adds = isAdditive(measure);
   for (let row = 0; row < source.length; row++) {
@@ -784,7 +786,7 @@ function sortedCategories(
   }
   // Categories with no value at all (−∞) tie, after the others.
   const sorted = [...totals.entries()].sort((a, b) => {
-    if (a[1] === b[1]) return 0;
+    if (a[1] === b[1]) return (place.get(a[0]) ?? 0) - (place.get(b[0]) ?? 0);
     if (a[1] === Number.NEGATIVE_INFINITY) return 1;
     if (b[1] === Number.NEGATIVE_INFINITY) return -1;
     return order === "descending" ? b[1] - a[1] : a[1] - b[1];

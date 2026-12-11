@@ -874,8 +874,9 @@ function barValues(
       ? [`bars ${short(drawnWhole)} long in all are drawn for values of ${short(whole)}`]
       : [];
   }
-  // A box wholly past the plot is not seen.
-  const drawn = boxes.map(length).filter((value) => value > 0);
+  // A box wholly past the plot is not seen, nor one past it but for a
+  // pixel's rounding (a stack's segment ending where the axis starts).
+  const drawn = boxes.map(length).filter((value) => value > unit / 2);
   if (drawn.length < visible.length || drawn.length > visible.length + doubtful) {
     return [`${drawn.length} bars are drawn for ${visible.length} values`];
   }
