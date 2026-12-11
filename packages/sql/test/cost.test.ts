@@ -293,7 +293,83 @@ function relations(engine: EngineId): RelationInfo[] {
       displayName: "Keys",
       columns: [column("k", "integer", types.int), column("w", "float", types.double)],
     },
+    {
+      schema: SCHEMAS[engine],
+      name: "kept",
+      displayName: "Kept",
+      columns: [
+        { ...column("x", "float", types.double), primaryKey: KEPT_BY_KEY.has(engine) },
+        column("i", "integer", types.int),
+      ],
+      sortKey: engine === "clickhouse" ? ["x"] : [],
+    },
   ];
+}
+
+/** Rows of `kept`. */
+const KEPT_ROWS = 200_000;
+/**
+ * The engines that keep `kept` in the order of `x` as its primary key;
+ * ClickHouse's is its sort key. Redshift's key is not enforced and keeps
+ * no index (its stand-in would make one).
+ */
+const KEPT_BY_KEY: ReadonlySet<EngineId> = new Set(["sqlite", "postgres", "mariadb", "mysql"]);
+
+/**
+ * `kept`: `x` a distinct double in each row, and on an engine that stores
+ * them, the infinities and not a number, which are missing and sort last.
+ * Where the engine can keep it, the table is kept in `x`'s order: its key,
+ * or ClickHouse's sort key.
+ */
+async function createKept(engine: Engine): Promise<void> {
+  const types = TYPES[engine.id];
+  const name = table(engine.id, "kept");
+  const unbounded =
+    engine.id === "sqlite"
+      ? ["9e999", "-9e999"]
+      : engine.id === "clickhouse"
+        ? ["inf", "-inf", "nan"]
+        : mysqlFamily(engine.id) || engine.id === "influxdb"
+          ? []
+          : ["Infinity", "-Infinity", "NaN"].map((text) => `CAST('${text}' AS ${types.double})`);
+  if (engine.id === "influxdb" || engine.id === "duckdb") {
+    await engine.create(
+      "kept",
+      [
+        ["x", types.double],
+        ["i", types.int],
+      ],
+      [],
+    );
+  } else if (engine.id === "clickhouse") {
+    await engine.raw(`CREATE TABLE ${name} (x Float64, i Int32) ENGINE = MergeTree ORDER BY x`, []);
+  } else {
+    const q = (part: string) => (mysqlFamily(engine.id) ? `\`${part}\`` : `"${part}"`);
+    const key = KEPT_BY_KEY.has(engine.id) ? " PRIMARY KEY" : "";
+    await engine.raw(
+      `CREATE TABLE ${name} (${q("x")} ${types.double}${key}, ${q("i")} ${types.int})`,
+      [],
+    );
+  }
+  const rows = Array.from({ length: KEPT_ROWS }, (_, n): SqlParam[] => [n * 1.5 + 0.25, n % 100]);
+  if (engine.append !== undefined) {
+    await engine.append("kept", rows);
+    return;
+  }
+  const values = (n: string) => `${n} * 1.5 + 0.25, ${n} % 100`;
+  const insert =
+    engine.id === "sqlite"
+      ? `WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n < ${KEPT_ROWS - 1}) INSERT INTO ${name} SELECT ${values("n")} FROM seq`
+      : engine.id === "duckdb"
+        ? `INSERT INTO ${name} SELECT ${values("range")} FROM range(${KEPT_ROWS})`
+        : engine.id === "clickhouse"
+          ? `INSERT INTO ${name} SELECT ${values("number")} FROM numbers(${KEPT_ROWS})`
+          : mysqlFamily(engine.id)
+            ? `INSERT INTO ${name} SELECT ${values("seq")} FROM \`${SCHEMAS[engine.id]}\`.seq_0_to_${KEPT_ROWS - 1}`
+            : `INSERT INTO ${name} SELECT ${values("n")} FROM generate_series(0, ${KEPT_ROWS - 1}) AS seq(n)`;
+  await engine.raw(insert, []);
+  for (const value of unbounded) await engine.raw(`INSERT INTO ${name} VALUES (${value}, 0)`, []);
+  if (engine.id === "postgres" || engine.id === "redshift") await engine.raw(`ANALYZE ${name}`, []);
 }
 
 interface Question {
@@ -301,12 +377,21 @@ interface Question {
   stage: Stage;
   /** The statement a person would write, with the same bound parameters. */
   plain: (engine: EngineId) => Sql;
+  /** The table it reads first, where not `facts`. */
+  source?: "kept";
   /** The tables it reads; one where not given. */
   tables?: number;
+  /** Where an engine reads more, by design: how many, and why. */
+  tablesOn?: Partial<Record<EngineId, number>>;
   /** The aggregate states the plain statement keeps. */
   states: number;
   /** Where an engine keeps more, by design: how many, and why. */
   statesOn?: Partial<Record<EngineId, number>>;
+  /**
+   * Where an engine's plan checks a value for each row by design: how many
+   * checks it shows, and why.
+   */
+  perRowOn?: Partial<Record<EngineId, { checks: number; why: string }>>;
   /** The zone the question is asked in, where not UTC. */
   zone?: string;
   /**
@@ -539,6 +624,93 @@ const BUDGETED: Question[] = [
     tables: 2,
     states: 1,
   },
+  {
+    // A double the table is kept in order of, which holds infinities and not
+    // a number: its finite values read in the stored order and the others
+    // apart (`storedOrder`), against a sort by the column as stored.
+    name: "first rows by a double kept in order",
+    source: "kept",
+    stage: { fields: [x, i], orderBy: [{ by: x, direction: "asc" }], limit: 100 },
+    plain: (engine) =>
+      sql`SELECT ${X}, ${I} FROM ${named(engine, "kept")} ORDER BY ${X} LIMIT ${raw("100")}`,
+    states: 0,
+    // Where it stores what is not finite, the table is read twice, as two
+    // branches; SQLite reads the missing values as three ranges of its key.
+    tablesOn: { sqlite: 4, postgres: 2, clickhouse: 2 },
+    // The first 100 rows of each branch sorted again, against the first 100
+    // of the key: a few hundredths of a millisecond on SQLite and PGlite.
+    // DuckDB and Redshift keep no order: each sorts every row, by the
+    // double read as finite. ClickHouse reads two branches by the clock.
+    aim: {
+      sqlite: 3.2,
+      postgres: 2,
+      "postgres (server)": 1.7,
+      duckdb: 1.6,
+      redshift: 2,
+      clickhouse: 2.5,
+    },
+    narrows: {
+      column: "x",
+      except: {
+        clickhouse: "its sort key is read in order and stops at the limit, which is no range",
+        mariadb: "it stores nothing that is not finite: its key is read in order, with no range",
+        mysql: "it stores nothing that is not finite: its key is read in order, with no range",
+        duckdb: "no order is kept: every row is sorted, by the plain statement too",
+        redshift: "no order is kept: every row is sorted, by the plain statement too",
+      },
+    },
+  },
+  {
+    // The first groups by the same double: the rows of those groups read
+    // through the key and the missing rows apart (`storedGroups`), where
+    // the double is the table's key.
+    name: "first groups by a double kept in order",
+    source: "kept",
+    stage: {
+      breakouts: [{ name: "x", expr: x }],
+      aggregations: [{ name: "n", expr: call("count", []) }],
+      orderBy: [{ by: { type: "output", name: "x" }, direction: "asc" }],
+      limit: 100,
+    },
+    plain: (engine) =>
+      sql`SELECT ${X}, COUNT(*) FROM ${named(engine, "kept")} GROUP BY ${X} ORDER BY ${X} LIMIT ${raw("100")}`,
+    states: 1,
+    // Where it stores what is not finite: the key read for each end of the
+    // first groups' range, then each branch (SQLite reads the missing
+    // values as three ranges of its key); the least and the greatest of
+    // the first 100 values, found once.
+    tablesOn: { sqlite: 6, postgres: 4 },
+    statesOn: { sqlite: 3, postgres: 3 },
+    perRowOn: {
+      postgres: {
+        checks: 1,
+        why: "a double's groups are its values read as finite, for each row of the first groups and each missing one",
+      },
+      clickhouse: {
+        checks: 1,
+        why: "a double's groups are its values read as finite, for each row: its sort key's groups are not narrowed",
+      },
+      redshift: {
+        checks: 3,
+        why: "a double's groups are its values read as finite, for each row: the stand-in's plan names the read in a sort and two outputs",
+      },
+    },
+    // The first groups' rows and the missing ones grouped and sorted again,
+    // against the first 100 entries of the key: a few hundredths of a
+    // millisecond on SQLite and PGlite.
+    aim: { sqlite: 3.6, postgres: 2.3, "postgres (server)": 2.1 },
+    narrows: {
+      column: "x",
+      except: {
+        clickhouse:
+          "its sort key's values repeat: the first groups' bound would read the whole table",
+        mariadb: "it stores nothing that is not finite: its key is read in order, with no range",
+        mysql: "it stores nothing that is not finite: its key is read in order, with no range",
+        duckdb: "no order is kept: every row is grouped, by the plain statement too",
+        redshift: "no order is kept: every row is grouped, by the plain statement too",
+      },
+    },
+  },
   ...[1, 5].map(
     (steps): Question => ({
       name: `a wall-clock time moved ${steps === 1 ? "a day" : `${steps} times`}`,
@@ -681,6 +853,7 @@ beforeAll(async () => {
       ],
       Array.from({ length: 100 }, (_, index): SqlParam[] => [index + 1, index + 1.5]),
     );
+    await createKept(engine);
   }
 }, 600_000);
 afterAll(async () => {
@@ -688,6 +861,7 @@ afterAll(async () => {
     // An engine whose SQL cannot write drops its tables as it closes.
     if (chosen(engine) && engine.append === undefined) {
       await engine.raw(`DROP TABLE ${table(engine.id, "facts")}`, []);
+      await engine.raw(`DROP TABLE ${table(engine.id, "kept")}`, []);
     }
     await engine.close();
   }
@@ -704,7 +878,7 @@ function compiled(engine: Engine, question: Question) {
     type: "structured",
     version: 1,
     datasourceId: DATASOURCE,
-    source: { type: "table", schema, table: "facts" },
+    source: { type: "table", schema, table: question.source ?? "facts" },
     stages: [joins === undefined ? question.stage : { ...question.stage, joins }],
   };
   const resolved = resolve(query, metadataFrom(relations(engine.id)));
@@ -902,14 +1076,17 @@ describe("what the rules about values ordinary tables do not hold cost", () => {
               ...name,
               scans: shape.scans,
               states: shape.states ?? question.states,
-              perRow: shape.perRow ?? [],
+              perRow:
+                question.perRowOn?.[engine.id] === undefined
+                  ? (shape.perRow ?? [])
+                  : (shape.perRow?.length ?? 0),
               narrowed,
             })
             .toEqual({
               ...name,
-              scans: question.tables ?? 1,
+              scans: question.tablesOn?.[engine.id] ?? question.tables ?? 1,
               states: question.statesOn?.[engine.id] ?? question.states,
-              perRow: [],
+              perRow: question.perRowOn?.[engine.id]?.checks ?? [],
               narrowed: true,
             });
         }

@@ -43,7 +43,7 @@ function shop() {
 async function limitTo(user: User, rows: 10 | 100) {
   await user.click(await screen.findByRole("button", { name: /^(Limit the rows|Row limit)/ }));
   const editor = await screen.findByRole("dialog", { name: "Row limit" });
-  await user.click(within(editor).getByRole("button", { name: `First ${rows} rows` }));
+  await user.click(within(editor).getByRole("button", { name: `${rows} rows` }));
 }
 
 async function signInAs(user: User, who: typeof ANA) {

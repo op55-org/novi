@@ -45,7 +45,7 @@ const asksBeforeUnload = (router: AnyRouter) =>
 async function addLimit(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: /^(Limit the rows|Row limit)/ }));
   const editor = await screen.findByRole("dialog", { name: "Row limit" });
-  await user.click(within(editor).getByRole("button", { name: "First 10 rows" }));
+  await user.click(within(editor).getByRole("button", { name: "10 rows" }));
   await screen.findByRole("button", { name: /^Row limit: .*10/ });
 }
 

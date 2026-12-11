@@ -294,15 +294,18 @@ async function listValues(
   table: { schema: string | null; name: string },
   name: string,
 ): Promise<FilterValue["value"][] | null> {
+  // One more than kept, and no sort: some values, so a list cut short is known to be.
+  const values = distinctValuesQuery(datasourceId, table, col(name), null);
+  const [stage] = values.stages;
+  const query: StructuredQuery = {
+    ...values,
+    stages: stage === undefined ? [] : [{ ...stage, limit: LISTED_VALUES + 1 }],
+  };
   const result = await runQuery(env, {
     kind: "profile",
     origin: "composed",
-    source: {
-      type: "query",
-      query: distinctValuesQuery(datasourceId, table, col(name), null),
-    },
+    source: { type: "query", query },
     rowLimit: LISTED_VALUES,
-    unordered: true,
     timeoutMs: QUERY_TIMEOUT_MS,
   });
   if (result.truncated) return null;

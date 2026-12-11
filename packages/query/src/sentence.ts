@@ -220,17 +220,20 @@ export function sentenceOf(resolved: ResolvedQuery, options: SentenceOptions = {
     }
     if (stage.limit !== undefined) {
       words(",");
-      parts.push(
-        phrase(
-          "limit",
-          stage.limit === 1 ? "first row" : `first ${formatNumber(stage.limit)} rows`,
-          at("limit"),
-          index,
-        ),
-      );
+      parts.push(phrase("limit", limitText(stage.limit, stage.someRows), at("limit"), index));
     }
   });
   return parts.map((part) => withProblems(part, resolved.diagnostics));
+}
+
+/**
+ * A step's limit: "first 10 rows" of a step in an order, "any 10 rows" of
+ * one in none (`ResolvedStage.someRows`), where which rows are taken may
+ * change from one run to the next.
+ */
+function limitText(limit: number, some: boolean): string {
+  if (limit === 1) return some ? "any row" : "first row";
+  return `${some ? "any" : "first"} ${formatNumber(limit)} rows`;
 }
 
 /**

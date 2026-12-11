@@ -528,11 +528,16 @@ export const clickhouse: Dialect = {
   // number a double holds is bound as one.
   storedRead: (column, stored) =>
     stored.baseType === "float"
-      ? finiteRead(column, raw("-inf"), raw("inf"), (constant) =>
-          typeof constant.literal?.value === "number" &&
-          Number.isSafeInteger(constant.literal.value)
-            ? param(constant.literal.value, "number")
-            : constant.sql,
+      ? finiteRead(
+          column,
+          raw("-inf"),
+          raw("inf"),
+          (constant) =>
+            typeof constant.literal?.value === "number" &&
+            Number.isSafeInteger(constant.literal.value)
+              ? param(constant.literal.value, "number")
+              : constant.sql,
+          true,
         )
       : undefined,
   finite: (value) => sql`ifNotFinite(${value}, NULL)`,
@@ -558,6 +563,10 @@ export const clickhouse: Dialect = {
     return value.sql;
   },
   limit: limitClause,
+  // A MergeTree table is read in its sorting key's order, and stops at a
+  // limit, where the order starts with the key (`optimize_read_in_order`,
+  // on by default; "Optimization of Data Reading" under ORDER BY).
+  freeOrder: (table) => table.sortKey ?? [],
   mapError(error) {
     const code = Number(errorField(error, "code") ?? Number.NaN);
     const details = Number.isNaN(code) ? undefined : { code: String(code) };

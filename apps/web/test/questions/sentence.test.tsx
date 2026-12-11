@@ -99,7 +99,7 @@ describe("building a question by clicking words", () => {
 
     await user.click(screen.getByRole("button", { name: "Limit the rows" }));
     popover = await editor("Row limit");
-    await user.click(within(popover).getByRole("button", { name: "First 10 rows" }));
+    await user.click(within(popover).getByRole("button", { name: "10 rows" }));
     await screen.findByRole("button", { name: "Row limit: first 10 rows" });
     expect(words(view.query())).toBe("Orders, sorted by Total, largest first, first 10 rows");
   });

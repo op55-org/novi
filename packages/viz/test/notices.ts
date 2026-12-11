@@ -85,6 +85,27 @@ export const NOTICES: readonly NoticeCase[] = [
     result: () => fixtures.makeResult(byTeam().columns, [["A", 3]], { truncated: true }),
     settings: {},
   },
+  // Rows in no particular order, as the line under the answer says them.
+  {
+    source: "Showing {count} rows, in no particular order.",
+    where: "beside",
+    type: "bar",
+    result: () => ({
+      ...fixtures.makeResult(byTeam().columns, [["A", 3]], { truncated: true }),
+      someRows: { of: 1_200_000_000 },
+    }),
+    settings: {},
+  },
+  {
+    source: "Showing the first {count} rows the database returned.",
+    where: "beside",
+    type: "bar",
+    result: () => ({
+      ...fixtures.makeResult(byTeam().columns, [["A", 3]], { truncated: true }),
+      someRows: { of: null },
+    }),
+    settings: {},
+  },
   {
     source: "{count} rows have a {column} that no place has and are not shown.",
     where: "beside",

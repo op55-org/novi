@@ -109,7 +109,7 @@ describe("a draft in the tab", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Limit the rows" }));
     const editor = await screen.findByRole("dialog", { name: "Row limit" });
-    await user.click(within(editor).getByRole("button", { name: "First 10 rows" }));
+    await user.click(within(editor).getByRole("button", { name: "10 rows" }));
 
     const q = () => (app.router.state.location.search as { q?: string }).q ?? "";
     await waitFor(() => expect(q()).toMatch(/^~/));
@@ -163,7 +163,7 @@ describe("back and forward through edits", () => {
     const limitTo = async (rows: string) => {
       await user.click(await screen.findByRole("button", { name: /^(Limit the rows|Row limit)/ }));
       const editor = await screen.findByRole("dialog", { name: "Row limit" });
-      await user.click(within(editor).getByRole("button", { name: `First ${rows} rows` }));
+      await user.click(within(editor).getByRole("button", { name: `${rows} rows` }));
     };
     const limit = () => screen.queryByRole("button", { name: /^Row limit/ })?.textContent ?? null;
     const q = () => (app.router.state.location.search as { q?: string }).q;

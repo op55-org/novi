@@ -568,6 +568,8 @@ export const redshift: Dialect = {
       ? sql`CAST(${value.sql} AS DOUBLE PRECISION)`
       : plainOutput(redshift, value),
   limit: limitClause,
+  // No order is free: a sort key's order is still a sort of every row
+  // read, where a limit with no order stops the scan.
   mapError(error) {
     const state = String(errorField(error, "code") ?? "");
     const message = String(errorField(error, "message") ?? "");

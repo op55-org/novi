@@ -370,29 +370,60 @@ which languages its questions are written in, by the summary's
 `languages`.
 
 **Defaults the compiler applies.** A stage that groups and has no sort is
-sorted by its groupings. A stage that neither groups nor sorts keeps the
-order of the stage before it, written on the outermost statement; one that
-groups or sorts replaces it. Missing values sort last in both directions on
-every engine. `/` is true division and gives null on division by zero.
+sorted by its groupings, a limit or not: it reads every row anyway, and the
+sort is of its groups, so "count by month, limit 12" is the first twelve
+months each time. Groupings alone (no aggregate) with a limit of their own
+are the exception (below). A stage that neither groups nor sorts
+keeps the order of the stage before it, written on the outermost
+statement; one that groups or sorts replaces it. Missing values sort last
+in both directions on every engine. `/` is true division and gives null on
+division by zero.
 
-**A complete order.** Where a limit cuts rows (a step's own, or the most a
-result holds) and where rows leave the statement, the order is complete, so
-the same question picks and shows the same rows every time. After what
-the person sorted by come, in this order of preference:
-the groupings, in their order; for rows of one table joined only through
-foreign keys, its primary key; otherwise every column that can be sorted
-(not JSON, bytes, or values of unknown type), in their order. Each is
-ascending, missing values last. Rows that differ only in a column that
-cannot be sorted, or in text a case-insensitive collation calls equal, still
-tie. It does not promise the order of text: text is ordered by the engine's
-collation for the column (byte order on SQLite, DuckDB, and ClickHouse by
-default; the database's or column's collation on PostgreSQL, Redshift, and
-MySQL), which Novi does not override. So where text decides the order, two
-engines may show rows in a different order, and a limit may keep different
-rows; numbers, times, and booleans order the same on every engine. A table without a key is sorted by every column to take its first
-rows, which an engine does by reading all of them. Value lists are the one
-exception: they ask for no order (`unordered`), so the engine can stop at
-the limit.
+**Some rows.** A stage left with no order (no sort, none kept from the
+stage before, and no implied sort by its groupings) takes some rows under
+a limit, its own or the most a result holds: "any 10 rows", or, for
+groupings alone with a limit of their own, any 10 of their values. The
+engine may stop reading once it has them. The query library says so (`describe`, `rowsOf`), and
+an answer a limit cut says its rows are some of the table's (`someRows`,
+[Results](#results)). Opening a table, a drill to the rows behind a
+summary, profiling's sample, and value lists are such stages. Where the
+engine reads the table in some order for nothing (`Dialect.freeOrder`,
+from what the driver reports), the stage is written in that order, so a
+table with such a key gives the same rows each time; elsewhere it is
+written with no order, and which rows come is the engine's choice:
+
+| Engine | The order it reads a table in for nothing |
+| --- | --- |
+| SQLite, PostgreSQL | The primary key, where it is one column (SQLite's rowid, or the key's index read in order, which stops at the limit) |
+| MariaDB, MySQL | The primary key, where it is one column (InnoDB keeps rows in its order) |
+| ClickHouse | The table's sort key (`ORDER BY`), read in order |
+| DuckDB, Redshift, InfluxDB | None: every order is a sort of every row read |
+
+Groupings alone with no sort under a limit, as a value list asks, are
+written `SELECT DISTINCT`, which MariaDB, MySQL, DuckDB, and
+ClickHouse stop reading at the limit (their `GROUP BY` reads every row
+first). A person's sort is always written as given. A question that needs
+the same rows each time sorts them.
+
+**A complete order.** Where a sorted stage's limit cuts rows and where rows
+leave the statement, the order is complete, so the same question picks
+and shows the same rows every time. After what the person sorted by come,
+in this order of preference: the groupings, in their order; for rows of
+one table joined only through foreign keys, its primary key; for a stage
+after a summary, the summary's groupings. Each is ascending, missing
+values last, and a column the person's sort already names is not added
+again. Where none exists (a table without a key), rows that tie on the
+person's sort still tie, and a limit among them keeps some of them:
+nothing is sorted by every column, which an engine does by reading all of
+the table. Rows that differ only in a column that cannot be sorted, or in
+text a case-insensitive collation calls equal, still tie. It does not
+promise the order of text: text is ordered by the engine's collation for
+the column (byte order on SQLite, DuckDB, and ClickHouse by default; the
+database's or column's collation on PostgreSQL, Redshift, and MySQL),
+which Novi does not override. So where text decides the order, two
+engines may show rows in a different order, and a limit may keep
+different rows; numbers, times, and booleans order the same on every
+engine.
 
 **Bins.** `bin` puts a number in the bin whose lower edge is the largest
 edge not above it, and names the bin by that edge (`@novi/core`'s
@@ -637,17 +668,35 @@ compare as stored, with one bounded by the infinities beside it, so an
 index serves the join (SQLite looks each key up; PostgreSQL joins on the
 bare columns). A group or a sort by such a column is by the column made
 missing where it is not finite, which merges the infinities with the
-missing: no index order or sort key serves it, so SQLite and PostgreSQL
-sort or hash those rows themselves and ClickHouse does not read in its
-sort key's order. On three million rows with an index on the double,
-PostgreSQL 17 takes 71 to 74 ms for the first or last 100 rows by it and
-596 ms for its first 100 groups, where the plain statement reads the
-index and takes 0.3 ms; with the double as ClickHouse's sort key, the
-first 100 rows or groups take 3.5 times the plain statement's time, and
-all the groups the same. Planned: a limited sort or grouping by such a
-column reads the finite values in the column's stored order (a range the
-index or sort key serves) and the others apart, and a final step puts
-them together as the rule says. Aggregates read the column as stored, so they cost what the
+missing: no index order or sort key serves that, so read in one pass,
+SQLite and PostgreSQL sort or hash every row and ClickHouse does not read
+in its sort key's order. Where the engine keeps the table in the double's
+order for nothing (the first column of `Dialect.freeOrder`: the table's
+key of one column, or ClickHouse's sort key), a sort by it under a limit
+reads in two branches, each limited: the finite values in stored order (a
+range the key serves) and the missing ones apart (`StoredRead.absent`,
+the ranges past the infinities); the stage sorts the two together as the
+rule says, over at most twice the limit (`storedOrder`). A grouping by
+such a double that is the table's key of one column, sorted by it under a
+limit, reads the rows between the least and the greatest of its first
+values in the sort's order, and the missing ones (`storedGroups`). On
+three million rows:
+
+| Engine | First 100 rows by the double, one pass | Two branches | First 100 groups, one pass | Two branches |
+| --- | --- | --- | --- | --- |
+| PostgreSQL 17 | 59 ms | 0.5 ms (103 rows read) | 51 ms | 0.3 ms (303 rows read) |
+| PGlite | 325 ms | 0.4 ms | 1,030 ms | 0.6 ms |
+| SQLite | 78 ms | under 0.1 ms | 606 ms | 0.1 ms |
+| ClickHouse (sort key) | 3 million rows read | 16 thousand rows read, 7 ms to 4 ms | 3 million rows read | Not narrowed |
+
+Not covered: a grouping by ClickHouse's sort key, whose values repeat, so
+finding its first groups' bound reads the whole table (it is left in one
+pass, 1.3 times the plain statement's time on 200,000 rows); a double
+with an index of its own that is not the table's key, which the metadata
+does not report (one pass: PostgreSQL 17 59 ms on three million rows,
+MariaDB 2.8 s and ClickHouse 21 million rows read on twenty million);
+and DuckDB, Redshift, and InfluxDB, which keep no order to read. The cost
+test holds both plans on every engine. Aggregates read the column as stored, so they cost what the
 plain aggregate does: each is missing over such a value, or the answer
 over the finite values, as the table above says. A hand-written question run on its own returns what the database
 holds, and its driver reports a value that is not finite as missing
@@ -1401,8 +1450,12 @@ After a source is added, and on a schedule, Novi:
    [pipeline](#running-a-query) as the system, as maintenance: one
    statement at a time, within what the source's limit does not keep for
    people's questions, and never on a source limited to one statement
-   ([Running a query](#running-a-query)): the first 10,000 rows of each table, at most 200
-   fields, 30 seconds per query.
+   ([Running a query](#running-a-query)): some 10,000 rows of each table
+   ([Some rows](#structured-queries): in the order the engine reads the
+   table in for nothing, or none, so the engine stops there), at most 200
+   fields, 30 seconds per query. The sample is the rows the engine reads
+   first, not rows drawn at random: a table kept in an order (by time,
+   say) is profiled by its first rows in that order.
    - A profile says how many rows its sample read and whether that was the
      whole table (`complete`). Only a complete profile describes the
      table; otherwise its counts and range are a hint. A complete profile
@@ -1771,10 +1824,11 @@ rows it wrote.
 
 **Value lists** (`pipeline/values.ts`) never hold up a filter.
 
-- A list is a statement the engine can stop early: the distinct values of
-  one column, missing ones left out, narrowed by a search (a substring,
-  ignoring case), with a limit (one more than asked, to know whether there
-  are more) and no order. A complete list is sorted on the server; an
+- A list is a statement the engine can stop early: some distinct values
+  of one column (`SELECT DISTINCT`, [Some rows](#structured-queries)),
+  missing ones left out, narrowed by a search (a substring, ignoring
+  case), with a limit (one more than asked, to know whether there are
+  more) and no order. A complete list is sorted on the server; an
   incomplete one (`truncated`) is in no particular order.
 - At most 1,000 values, and 10 seconds for the whole request
   (`NOVI_VALUES_TIMEOUT_SECONDS`), waiting for a place at the source
@@ -1927,7 +1981,8 @@ limit with how many they have running. A person's limit is counted per
 server: counting across servers would cost a database round trip per run,
 and the source's limit already bounds the warehouse.
 
-A result a limit cut carries `truncated`.
+A result a limit cut carries `truncated`, and where its rows come in no
+particular order, `someRows` ([Results](#results)).
 
 **Downloads** (`pipeline/download.ts`) are authorized and filtered exactly
 as running the same question, card, or query is, and written from the
@@ -2181,6 +2236,16 @@ written.
 A result from a [synced source](#synced-sources) says when its copy was
 taken (`asOf`).
 
+A result whose rows come in no particular order (a structured question
+whose last stage has no order: [Some rows](#structured-queries)) carries
+`someRows`, with `of`, the table's estimated rows where the question reads
+one table whole (one stage, no filter, join, or grouping) and no row
+policy narrows it, and null otherwise. Where a limit cut it, the answer's
+footer says "2,000 of about 1.2 billion rows, in no particular order"
+where the estimate is more than the rows shown, and "The first 2,000 rows
+the database returned" where none is known; a drawing's notice says the
+same in its own words, from the same rule (`someRowsOf`).
+
 Downloads do not go through this: they stream the database's own text for
 exact values.
 
@@ -2196,8 +2261,8 @@ bounded.
 
 | Rule | How | Status |
 | --- | --- | --- |
-| Nothing scans a table unasked | Sync reads catalogs and the engine's own statistics, never `COUNT(*)`. Profiling reads a bounded number of rows, within a time budget per statement and per source (the rows are taken in a fixed order, which on a table without a key the engine can use means reading and sorting all of it until the time budget stops it: taking any rows, unordered, is planned), in a class of work that cannot take the slots people's questions need; it can be turned off per source and is off by default where the engine bills by data read (`billsByRead`). A sample is stored as a sample: it never stands for the whole table. | Exists |
-| Value lists never hold up a filter | A filter on a field Novi knows little about, or knows to have many values, is a typed input. A list is offered when the field's profile holds all of its values (answered from the profile, with no statement, for people without a row policy), or from a statement the engine can stop early: distinct values with a limit and no sorting, under its own short time limit. An administrator can point a field's list at another table's column or a fixed list. | Exists, with the filter controls; a field's list from another table's column or a fixed list is planned |
+| Nothing scans a table unasked | Sync reads catalogs and the engine's own statistics, never `COUNT(*)`. Profiling reads some rows, a bounded number, within a time budget per statement and per source: in the order the engine reads the table in for nothing, or none, so the engine stops at them (on twenty million rows without a key, MariaDB reads 20,000 rows where a sort read every one, and ClickHouse 20,000 where it read 20 million), in a class of work that cannot take the slots people's questions need; it can be turned off per source and is off by default where the engine bills by data read (`billsByRead`). A sample is stored as a sample: it never stands for the whole table. | Exists |
+| Value lists never hold up a filter | A filter on a field Novi knows little about, or knows to have many values, is a typed input. A list is offered when the field's profile holds all of its values (answered from the profile, with no statement, for people without a row policy), or from a statement the engine can stop early: some distinct values (`SELECT DISTINCT`) with a limit and no sorting, under its own short time limit. PostgreSQL hashes every row's value before it gives the first, so there a list reads the whole table, within that time limit (80 ms for three million rows). An administrator can point a field's list at another table's column or a fixed list. | Exists, with the filter controls; a field's list from another table's column or a fixed list is planned |
 | Filters reach the storage | A stored column compared with constants (a period, a day, a range, the bucket or bin behind a clicked bar) is written as a range of the column as it is stored, with nothing wrapped around it, so indexes, partitions, sort keys, and zone maps apply. A bucket a clock change sends readings back across the edge of is compared as computed, with a range of the stored column that surely holds it beside it. This holds where the stored order is time order (instants, local date-times, dates, epoch numbers), not for times kept as text in mixed formats; [Time](#time) says which. A double read with its infinities as missing is compared as stored with the infinity beside it as a second bound ([Stored values read as missing](#structured-queries)). | Exists; asserted per storage kind and dialect, and checked in DuckDB's and ClickHouse's plans |
 | The database reduces | Grouping, bucketing, binning, sorting, and limits are always in the statement. No chart is fed raw rows to reduce in the browser beyond the row limit. | Exists |
 | A series fits its chart | A time grouping set to "automatic" takes the unit that gives a chart-sized number of points for the period being shown, decided when the run is prepared, so widening a dashboard's date range coarsens the buckets instead of multiplying the rows. | Planned, first release |
@@ -2312,7 +2377,34 @@ data otherwise:
 - period filters, day filters, and drills read only the partitions and
   blocks that match, by the engine's own account of what it read;
 - sync and profiling of a source with thousands of tables stay within
-  their budgets.
+  their budgets;
+- opening a table, profiling it, and a value list of one of its fields
+  read within a small multiple of the rows they return, by the engine's
+  own account of what it read, on a table with a key and one without.
+
+Measured on generated tables, twenty million rows on ClickHouse and
+MariaDB and three million on the others, with no sort written before
+and with some rows after (the rows read, and the time where the engine
+does not report them):
+
+| Engine | Table | Opened (2,000 rows) | Profiled (10,000 rows) | Value list (100 values) |
+| --- | --- | --- | --- | --- |
+| MariaDB 10.6 | Without a key | 20,000,000 → 2,001 (4.5 s → 1.4 ms) | 20,010,000 → 20,000 (5.6 s → 4 ms) | 20,000,000 → 101 (5 s → 0.1 ms) |
+| MariaDB 10.6 | With a key | 2,001, unchanged | 20,000, unchanged | 20,000,000 → 101 (4.6 s → 0.2 ms) |
+| ClickHouse 26.11 | Without a sort key | 20,000,000 → 4,002 (47 → 5 ms) | 20,000,000 → 20,000 | 20,000,000 → 261,636 |
+| ClickHouse 26.11 | With a sort key | 8,192, unchanged | 24,576, unchanged | 20,000,000 → 261,636 |
+| PostgreSQL 17 | Without a key | 3,000,000 → 2,001 (77 → 1.2 ms) | 3,000,000 → 10,000 (99 → 2.9 ms) | 3,000,000, unchanged (80 ms) |
+| PostgreSQL 17 | With a key | 2,001, unchanged | 10,000, unchanged | 3,000,000, unchanged |
+| PGlite | Without a key | 3,000,000 → 2,001 (426 → 4 ms) | 3,000,000 → 10,000 (452 → 4.2 ms) | 3,000,000, unchanged |
+| DuckDB | Either | 122,880 → 4,049 | 152,880 → 50,240 | 3,000,000 → 24,576 |
+| SQLite | Without a key | 119 → 0.3 ms | 124 → 4.4 ms | 388 → under 0.1 ms |
+| SQLite | With a key | 0.3 ms, unchanged | 4.2 ms, unchanged | 376 → under 0.1 ms |
+
+ClickHouse and DuckDB read in blocks (8,192 rows a granule, 2,048 a
+vector), and ClickHouse's distinct reads blocks until it has the values.
+PostgreSQL's distinct values are a hash of every row, as above. The
+first rows or groups by a stored double are measured in
+[Structured queries](#structured-queries).
 
 ## Visualizations
 

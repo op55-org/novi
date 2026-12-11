@@ -1,4 +1,4 @@
-import { NoviError, type TimeUnit } from "@novi/core";
+import { NoviError, type RelationInfo, type TimeUnit } from "@novi/core";
 import { likePattern } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, StoredRead, TextMatch } from "../dialect.ts";
 import { raw, type Sql, sql, word } from "../sql.ts";
@@ -171,6 +171,18 @@ export function fitsInt64(text: string): boolean {
   return value >= INT64_MIN && value <= INT64_MAX;
 }
 
+/**
+ * A table's primary key, where it is one column, as the order its engine
+ * reads the table in at no cost (`Dialect.freeOrder`): the order it keeps
+ * the rows in, or its key's index, read in order and stopped at a limit.
+ * The metadata does not say the order of a key's columns, which an index
+ * of several is read in, so a key of several gives none.
+ */
+export function singleKeyOrder(table: RelationInfo): string[] {
+  const key = table.columns.filter((column) => column.primaryKey);
+  return key.length === 1 ? key.map((column) => column.name) : [];
+}
+
 /** A checked `LIMIT`. */
 export function limitClause(rows: number): Sql {
   if (!Number.isSafeInteger(rows) || rows < 0)
@@ -289,21 +301,30 @@ export const dateTrunc = (unit: Exclude<TimeUnit, "week">, local: Sql): Sql =>
  * `< +∞` leaves it out. Equality with a constant, which is finite, is
  * equality as stored, and two such columns are equal as stored where one is
  * finite (`present`). `constantAs` writes the constant as the engine
- * compares it with the column best.
+ * compares it with the column best. The values that are missing
+ * (`absent`) are the two ranges past the infinities, which hold not a
+ * number where it sorts above every number; where it compares false
+ * (`nanComparesFalse`), they are what `present` is not, which ClickHouse's
+ * sort key still reads as ranges.
  */
 export function finiteRead(
   column: Sql,
   negative: Sql,
   positive: Sql,
   constantAs: (constant: Compiled) => Sql = (constant) => constant.sql,
+  nanComparesFalse = false,
 ): StoredRead {
+  const present = sql`(${column} > ${negative} AND ${column} < ${positive})`;
   return {
     sql: column,
     column,
     nonFinite: true,
     equalsAsStored: true,
     key: "double",
-    present: sql`(${column} > ${negative} AND ${column} < ${positive})`,
+    present,
+    absent: nanComparesFalse
+      ? sql`(${column} IS NULL OR NOT ${present})`
+      : sql`(${column} IS NULL OR ${column} <= ${negative} OR ${column} >= ${positive})`,
     compare: (operator, constant) => {
       const compared = sql`${column} ${raw(operator)} ${constantAs(constant)}`;
       if (operator === "=") return sql`(${compared})`;

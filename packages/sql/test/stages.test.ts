@@ -103,7 +103,12 @@ function compiled(engine: Engine, stages: Stage[], questions: Record<string, Nes
 
 async function rowsOf(engine: Engine, stages: Stage[]): Promise<Value[][]> {
   const statement = compiled(engine, stages);
-  return tidy(await run(engine, statement.request, statement.decoding, settings));
+  const rows = tidy(await run(engine, statement.request, statement.decoding, settings));
+  // A stage with no sort gives its rows in no particular order: compared as a set.
+  return rows.sort((a, b) => {
+    const [left, right] = [JSON.stringify(a), JSON.stringify(b)];
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
 }
 
 /** The filters a later stage puts on a bin and a day it reads. */

@@ -33,6 +33,7 @@ import {
   quoteWith,
   quotientOf,
   scaleOf,
+  singleKeyOrder,
   spaced,
 } from "./common.ts";
 import { groupArithmetic, rootOfVariance } from "./doubles.ts";
@@ -710,6 +711,9 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     joinText: (parts) => sql`CONCAT(${join(parts, ", ")})`,
     output: (value) => plainOutput(dialect, value),
     limit: limitClause,
+    // InnoDB keeps a table in its primary key's order (its clustered index),
+    // and other engines' keys have an index read in order.
+    freeOrder: singleKeyOrder,
     mapError(error) {
       const errno = Number(errorField(error, "errno") ?? Number.NaN);
       const details = Number.isNaN(errno) ? undefined : { errno: String(errno) };
