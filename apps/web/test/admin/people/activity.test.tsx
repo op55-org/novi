@@ -122,6 +122,48 @@ describe("the sentences", () => {
     expect(said([])).toBe("Ana Novak changed the settings");
   });
 
+  it("says what a change of the agents' settings changed, a budget a part at a time", () => {
+    const actor = { id: ME_ID, name: "Ana Novak" };
+    const said = (changed: Json) =>
+      sentenceOf(event("agents.settings", 0, { actor, details: { changed } }));
+    const budget = { calls: 1000, statements: 200, rows: 20000, bytes: 20000000, bytesRead: null };
+    expect(
+      said([
+        { setting: "enabled", from: false, to: true },
+        { setting: "results", from: "metadata", to: "rows" },
+        { setting: "rowsPerCall", from: 100, to: 2000 },
+        {
+          setting: "tokenBudget",
+          from: budget,
+          to: { ...budget, statements: 300, bytes: 5000000, bytesRead: 1000000000 },
+        },
+        {
+          setting: "requestsPerMinute",
+          from: { token: 60, person: 120 },
+          to: { token: 30, person: 120 },
+        },
+        { setting: "tokenMaxDays", from: 90, to: 1 },
+      ]),
+    ).toBe(
+      "Ana Novak changed the settings for agents (Agents may connect: no to yes; What agents may read: Names and structure to Rows too; Rows per answer: 100 to 2,000; Each token, per day, Queries: 200 to 300; Each token, per day, Data returned: 20 MB to 5 MB; Each token, per day, Data read: no limit to 1,000 MB; Requests a minute, Each token: 60 to 30; Tokens last at most: 90 days to 1 day)",
+    );
+    expect(said([{ setting: "rowsPerCall", secret: true }])).toBe(
+      "Ana Novak changed the settings for agents (Rows per answer: changed)",
+    );
+    // Recorded before the values were, or not as this page knows them: as it was said then.
+    expect(
+      sentenceOf(
+        event("agents.settings", 0, { actor, details: { enabled: true, results: "rows" } }),
+      ),
+    ).toBe("Ana Novak changed the settings for agents");
+    expect(said([{ setting: "tokenBudget", from: budget, to: 3 }])).toBe(
+      "Ana Novak changed the settings for agents",
+    );
+    expect(said([{ setting: "siteName", from: "Novi", to: "Acme" }])).toBe(
+      "Ana Novak changed the settings for agents",
+    );
+  });
+
   it("shows a kind it has no words for by its name", () => {
     expect(sentenceOf(event("report.export", 0))).toBe("report.export");
   });

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { agentScopeSchema, agentSettingsSchema } from "../agents.ts";
+import { type AgentSettings, agentScopeSchema, agentSettingsSchema } from "../agents.ts";
 import { idSchema } from "../ids.ts";
 import { parameterSchema, querySchema } from "../query.ts";
 import { defineRoute } from "../route.ts";
@@ -14,6 +14,7 @@ import {
 } from "./common.ts";
 import { cardSchema, ownedQuestionSchema, tabSchema } from "./dashboards.ts";
 import { visualizationSchema } from "./questions.ts";
+import { settingChangeSchemaOf } from "./settings.ts";
 
 /**
  * Agents as people and administrators manage them: personal access tokens,
@@ -113,6 +114,29 @@ export const tokenRoutes = {
 };
 
 /** The administrator's settings for agents, with the revision a change names. */
+/**
+ * Whether each of the agents' settings holds a secret, as
+ * `INSTANCE_SETTING_SECRETS` declares the instance's: the audit trail
+ * records a secret one as changed and never its value. Every setting is
+ * named here, so one added is declared one or the other.
+ */
+export const AGENT_SETTING_SECRETS: { readonly [K in keyof AgentSettings]: boolean } = {
+  enabled: false,
+  results: false,
+  rowsPerCall: false,
+  tokenBudget: false,
+  personBudget: false,
+  requestsPerMinute: false,
+  tokenDefaultDays: false,
+  tokenMaxDays: false,
+};
+
+/** One of the agents' settings an update changed (the `changed` of an `agents.settings` event). */
+export const agentSettingChangeSchema = settingChangeSchemaOf(
+  Object.keys(AGENT_SETTING_SECRETS) as [keyof AgentSettings, ...(keyof AgentSettings)[]],
+);
+export type AgentSettingChange = z.infer<typeof agentSettingChangeSchema>;
+
 export const agentSettingsReadSchema = z.strictObject({
   settings: agentSettingsSchema,
   revision: z.number().int().min(0),

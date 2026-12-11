@@ -116,7 +116,7 @@ The application database holds:
 | Question | A saved query, its visualization and settings, the columns it returns, and a revision number. It belongs to a collection, or to one dashboard. |
 | Dashboard, tab, card | Layout on a grid; a card shows a question, text, a heading, or a link; parameters and their wiring to cards; a revision number. |
 | Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
-| Setting | Instance settings by key: site name, report time zone, week start, and how many days runs' records and the audit trail are kept. Session lifetimes are the operator's configuration; a choice of language is planned. A change is audited with each setting it changed, from what to what ("Audit trail kept: 730 days to 30 days" on Activity); a setting core declares a secret (`INSTANCE_SETTING_SECRETS`, beside the settings' schema, where every setting is declared one or the other) is recorded as changed, never with a value. |
+| Setting | Instance settings by key: site name, report time zone, week start, and how many days runs' records and the audit trail are kept. Session lifetimes are the operator's configuration; a choice of language is planned. A change is audited with each setting it changed, from what to what ("Audit trail kept: 730 days to 30 days" on Activity); a setting core declares a secret (`INSTANCE_SETTING_SECRETS`, beside the settings' schema, where every setting is declared one or the other) is recorded as changed, never with a value. The agents' settings are recorded by the same rule (`agents.settings`, `AGENT_SETTING_SECRETS`), a budget as one setting written a part at a time. |
 | Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
 | Revision | A snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). A dashboard's snapshot names the questions that belong to it by id and revision; their documents are in their own history. One thing keeps its last 100 snapshots, and none older than a year but its last; jobs prune them, never a save (`content/history.ts`). The age bound reads only snapshots a newer one follows (`superseded`, set by the next save), from where its batch before ended, so its cost follows what it removes; it never removes a question's snapshot that a dashboard's snapshot still there names. |
 | Audit event | Who did what to which entity, when, from where. Its kind is one of core's `AUDIT_ACTIONS` (the server's `audit` takes no other), and administrators read them on Admin → Activity (`GET /api/v1/activity`, decided in `access/activity.ts`): newest first in parts, by person (who did it, or whom it was done to) and by kind, each with the names of what it names as they are now, or as a deletion recorded them. The page has a sentence for every kind, and shows one it does not know by its name. Kept for the days an administrator sets, at least 30 (730 unless changed; or all of it): Activity, its only reader, goes back no further. |
@@ -1854,7 +1854,7 @@ rows it wrote.
 | `POST /api/v1/dashboards/:id/cards/:cardId/download` | Every row of a dashboard card, with the dashboard's filters | A file |
 | `POST /api/v1/queries/download` | Every row of an ad-hoc query | A file |
 | `GET /api/v1/fields/:id/values` | A field's distinct values, with search; needs `query` on its table | JSON |
-| `POST /api/v1/dashboards/:id/parameters/:parameterId/values` | A dashboard filter's values from the cards wired to it that the person may see, within the other filters' values (`parameters`) | JSON |
+| `POST /api/v1/dashboards/:id/parameters/:parameterId/values` | A dashboard filter's values: its own list, nothing for a free-form input, or, for one that lists its columns' values, those of the cards wired to it that the person may see, within the other filters' values (`parameters`) | JSON |
 
 **Value lists** (`pipeline/values.ts`) never hold up a filter.
 
@@ -1875,8 +1875,10 @@ rows it wrote.
 - A field whose profile lists every value of the whole table is answered
   from the profile, searched on the server, with no run, for someone who
   sees every row of the table. Anyone a row policy limits gets a run.
-- A dashboard filter lists each wired column on the cards the person may
-  see, as a run of what the card reads, with the other filters' values
+- A dashboard filter lists what it says it lists, and nothing else: its
+  own list (`list`), nothing for a free-form input (no `values`), and,
+  for `targets`, each wired column on the cards the person may see, as a
+  run of what the card reads, with the other filters' values
   applied through that card's wiring (its own value is left out; filters
   on a later step of the card's question than the column do not narrow
   it). Wired to a SQL question's field filter, it lists that field's
@@ -1993,7 +1995,43 @@ server; it is authorized as any run.
 | Bytes of a result, as sent: each value's JSON text in UTF-8, counted in full (held in memory, at most about twice that) | 64 MB (`NOVI_QUERY_MAX_RESULT_MB`) |
 | Time of a run, from when it starts: loading, resolving, compiling, executing, and reading rows (waiting for a place at the source does not count; it has its own limit) | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
 | Runs at once | 4 per person on each server, so 4 × N with N servers; a data source's statement limit, all servers together (below) |
+| Runs preparing at once | 4 per person on each server: what a run does before it takes a place (below) |
 | Waiting for a turn | Up to 15 seconds for all of a run's own waits together (a place, room in memory, its server current), then `rate-limited` with the reason. Time it waits on another run's execution of its statement does not count, so a run that takes over a statement whose runner stopped has its own time to wait. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 of a source's 50 places in each server's queue. |
+
+**Preparing in turns.** What a run does before it takes a place at its
+data source (loading, judging a draft's card, resolving, authorizing,
+compiling, and looking in the cache) is done in its person's turn
+(`pipeline/turns.ts`, `PrepareTurns`): at most as many of one person's
+runs prepare at once on a server as may hold a place, 4, whatever
+requests they come in. The rest wait in that person's line, in order of
+arrival, and nobody else waits in it.
+
+- The turn is taken in the pipeline's own entry points (`runHeld`,
+  `openDownload`, `compileOnly` in `pipeline/run.ts`) and ends when the
+  run reaches its execution or ends, before it waits for a place. A
+  route that runs through them takes part with nothing of its own: a
+  question, a query, a dashboard's cards, value lists, downloads, and
+  the SQL of a query. A route's own preparing for its runs together
+  (loading a dashboard and its cards, judging a draft's filters, planning
+  a filter's value lists) is done in a turn too, with `inTurn`.
+- A caller that prepares part of one run itself takes the turn with
+  `takeTurn` and passes it on the run's environment
+  (`RunEnvironment.turn`), and the run prepares in it and ends it: a
+  draft's card is judged in the turn its run then prepares in. The checks
+  that judge a card (`authorizeOnly`, `checkOnly`) take no turn, since
+  they are called in one.
+- A turn begins only once the server has seen to what else is waiting
+  (a `setImmediate`). With the application database inside the process
+  (PGlite), whose work never waits on anything outside it, one person's
+  runs would otherwise prepare one after another without letting another
+  request in; so a draft's cards, judged one turn at a time, let others
+  in between them.
+- A run that waits for its turn leaves the line when its request ends
+  (the person stopped waiting) or the server stops. Its wait counts
+  toward its 15 seconds of waiting, and the line holds at most 100 of a
+  person's runs: past either, it is refused (`rate-limited`) with how many
+  they have running and to try again.
+- The system's work and refreshes of kept results take no person's turn.
 
 A data source's **statement limit** is how many statements Novi runs on it
 at once, all servers together: set by an administrator per source
@@ -2922,27 +2960,43 @@ too, for scheduled reports.
   placed, in the one step Undo takes back. A click
   on a value sets the filters wired to that column reached the same way,
   never one wired through another key to the same table; the query
-  library decides what is the same field (`sameField`). Lists of values
-  come from the wired columns, through the query pipeline, with search
-  (see "Value lists").
+  library decides what is the same field (`sameField`). A filter's
+  values are its own list, or come from the wired columns, through the
+  query pipeline, with search, when it lists them (`targets`, as a
+  category or a number is added); a free-form filter lists none (see
+  "Value lists").
 - **Wiring is part of a query.** When a dashboard is saved, each wire that
   is new or changed must be one the builder offers for the card's question as it is now (a column
   of that step, of its joins, one foreign key away, or a custom column; or
   a tag of its SQL) and fit the filter's type. It is authorized as the
   card's question composed with that filter, so it needs `query` on what it
-  reads (`native` for a tag). A refusal names the filter
+  reads (`native` for a tag). A card may wire a filter to several places,
+  each once. A refusal names the filter
   (`details.parameterId`). A wire is new or changed when it is on
   another question or card, to another filter or target, on a question of
   the dashboard's own whose query the save makes or changes, or when its
   filter asks something else of a column: its type, its operator, whether
-  it takes several values, or whether its values are listed from the
-  column (`parameterAsks` in core; its name, its place in the address,
+  it takes several values, or whether it lists the column's values
+  (`targets`; a list of its own and a free-form input ask nothing of the
+  column) (`parameterAsks` in core; its name, its place in the address,
   whether it needs a value, and its default ask nothing). Wires kept as
-  they were are not judged again, and a card whose question the saver may
-  not see keeps its wiring, less its wires to filters the save removes or
-  that now ask something else (those would be made anew, which nobody who
-  may not see the question may do; the save answers alike either way);
-  the document stored is checked whole.
+  they were are not judged again; the document stored is checked whole.
+- **What someone who may not see every card may change.** A card whose
+  question the saver may not see keeps its question, overrides, and
+  wiring whole through their save, moved at most. Its wires to a filter
+  would be made anew if the filter asked something else, which nobody who
+  may not see the question may do, so for a saver who may not see every
+  question card the dashboard stores, a save that changes what a stored
+  filter asks (`parameterAsks`), or leaves a stored filter out, is refused
+  whole, before anything is judged, whether or not a card they may not
+  see is wired to it: "This dashboard has cards you do not have access
+  to, and this filter may apply to them. Ask someone who can see every
+  card to change or remove it; you can add a filter of your own."
+  (`details.parameterId`). Its name, its place in the address, whether it
+  needs a value, and its default stay theirs to change, and a filter they
+  add is theirs. A question in the trash that they may see counts as
+  seen. The run of a draft refuses the same way, by the same function,
+  and so does an agent's draft and its publish.
 - **Wiring that stops fitting.** When a card's question changes so that a
   wire no longer fits (a column, step, or tag it no longer has), the card
   fails while that filter has a value, naming the filter; it never runs
@@ -3008,10 +3062,15 @@ too, for scheduled reports.
   and its draft is held whole to the bounds the save holds a document to
   before anything of it is judged: its size (`MAX_DASHBOARD_BYTES` for
   its cards and filters, each query of it held to a question's bound),
-  its cards' ids, its filters, and its wires to filters it has; one over
-  a bound is refused whole, in the save's words. A wire is judged once in
-  a request, a run's or a save's, for each question or query, filter, and
-  target, however many cards repeat it.
+  its cards' ids, its filters, its wires to filters it has, and no
+  filter wired twice to one place on a card; one over
+  a bound is refused whole, in the save's words. A stored filter changed
+  in what it asks, or left out, by someone who may not see every card is
+  refused whole too, before any card is judged (see "What someone who may
+  not see every card may change"). A wire is judged once in
+  a request, a run's or a save's, for each query judged (a saved
+  question's as read, so two cards that read it at two revisions are
+  judged apart), filter, and target, however many cards repeat it.
   Each card is judged as what it is: a saved question as a run of it as
   saved, a query of the draft as one the person composed. Each wire that
   is not the stored card's own is judged as the save judges it, by the
@@ -3432,8 +3491,9 @@ and by the admin screens to explain):
 | Move something into one's own items (one's personal collection) | What a move needs, and having made it: a question or dashboard (with every question that belongs to the dashboard), or a collection and everything in it at any depth. An administrator moves anything; what is in one's own items already moves within them. Anyone else is refused: "Only the person who made it or an administrator can make this private." Putting a colleague's work in the trash is not limited so: the trash is where others find it. |
 | Rename the root collection | Being an administrator. |
 | Run a dashboard's draft (the editor's cards as it holds them) | What saving it needs: `edit` on the dashboard's collection. Each card then as what it is (a saved question as a run of it as saved, a query of the draft as one composed, with every wire it carries), and each wire not the stored card's own as wiring it needs. A card whose question the person may not see is refused, and no stored wiring is read for it. |
-| Wire a dashboard filter to a card (a new or changed wire) | `edit` on the dashboard's collection, and what composing the card's question with that filter needs: `query` on everything it reads, `native` for a SQL question's tag. Seeing the question is not enough. Changing what a filter asks of a column (its type, operator, several values, or values listed from the column) makes each of its wires new. |
-| Choose values in a saved dashboard's filter | What seeing the wired cards needs; values are fetched with the person's row policies. |
+| Wire a dashboard filter to a card (a new or changed wire) | `edit` on the dashboard's collection, and what composing the card's question with that filter needs: `query` on everything it reads, `native` for a SQL question's tag. Seeing the question is not enough. Changing what a filter asks of a column (its type, operator, several values, or listing the column's values) makes each of its wires new. |
+| Change what a stored filter asks, or remove it | `edit` on the dashboard's collection, and seeing every question card the dashboard stores. Its name, address, need of a value, and default need only `edit`. |
+| Choose values in a saved dashboard's filter | Its own list: seeing the dashboard. Its columns' values (`targets`): what seeing the wired cards needs, with the person's row policies. A free-form filter lists nothing. |
 | List field values while building | `query` on the table. |
 
 - Something a person may not see is, to them, something that does not
@@ -3670,9 +3730,11 @@ checker decides as for the person, then narrows:
 - An agent changes nothing it may not see (`changesOnlyWhatItSees`, also
   decided in the change's transaction): not a question whose data the
   token may not read, nor a dashboard's card whose question it may not
-  read (a card it keeps may move; one it takes off would put the
-  dashboard's own question in the trash). A person may; an agent is told
-  to hand the person the draft's link.
+  read. Such a card's row, as the save would store it, is compared with
+  the stored one: it may move (its tab and box), and anything else (its
+  kind, question, overrides, wiring, or being there: one taken off would
+  put the dashboard's own question in the trash) is refused. A person may
+  take it off; an agent is told to hand the person the draft's link.
 - A person who is an administrator keeps their access to content and
   data through an agent, but an agent is never an administrator for
   administration (`isAdministrator` is false), and no tool offers any.
@@ -3739,11 +3801,22 @@ may hold rows and the person may write SQL) under `data`.
   changed since it was made does not open over the change.
 - A draft is done once a save finishes it, whoever saved it: its token's
   `publish_draft`, or its person's save from its link
-  (`agents/drafts.ts`, `finishDraft`). A done draft is listed no more,
-  opens no more, counts toward no bound, and publishing it answers with
-  what that save saved. A save naming any other draft (someone else's,
-  one expired or done, one of the other kind, or none that was) is saved
-  alike and finishes nothing, so a save tells nothing of others' drafts.
+  (`agents/drafts.ts`, `finishDraft`). It is saved once. A done draft is
+  listed no more, opens no more, and counts toward no bound.
+  - Publishing a done draft again answers with what was saved where the
+    token may see that now (its collection limits included), and
+    otherwise says only who saved it, the token or its person
+    (`publishDraftOutput.published` is absent).
+  - The person's save naming their own draft that another save finished
+    as another thing (the token published it while the page held it) is
+    refused with `conflict`, in words that say it was saved already:
+    `details.draftSaved`, and `details.savedAs` naming what it was saved
+    as where the person may see it. It saves nothing; the dashboard page
+    shows it with a link to that dashboard. Their save of the same thing
+    again (a retry) is taken.
+  - A save naming any other draft (someone else's, one expired, one of
+    the other kind, or none that was) is saved alike and finishes
+    nothing, so a save tells nothing of others' drafts.
   The page names the draft only in the save of the changes it opened
   with; changes discarded, or taken over by someone else's in a
   conflict, leave it waiting.
@@ -3762,8 +3835,9 @@ may hold rows and the person may write SQL) under `data`.
   it, and a wait that ran out or a lost connection is `unavailable`.
 - Publishing is idempotent: the draft is finished inside the
   transaction of the save it makes, so a publish called twice, or twice
-  at once, or at once with the person's save from the page, saves once
-  and answers the same. A new dashboard is made with
+  at once, saves once and answers the same. At once with the person's
+  save from the page, the save that finishes the draft first stands and
+  the other saves nothing. A new dashboard is made with
   its whole document in that one transaction, so a publish refused or
   failed at any point leaves no dashboard, and publishing again makes
   one.

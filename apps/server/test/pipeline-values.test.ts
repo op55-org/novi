@@ -1,11 +1,15 @@
 import {
   call,
   col,
+  collectionRoutes,
   dashboardRoutes,
   type Fingerprint,
+  groupRoutes,
   newId,
+  permissionRoutes,
   type Query,
   questionRoutes,
+  ROOT_COLLECTION_ID,
   runRoutes,
 } from "@novi/core";
 import { and, eq } from "drizzle-orm";
@@ -306,6 +310,128 @@ describe("value lists", () => {
       body: {},
     });
     expect(shop.someFailed).toBe(false);
+  });
+
+  /**
+   * A filter lists what it says it lists, and nothing else: whoever asks,
+   * a free-form input lists nothing, a list of its own lists that list,
+   * and only a filter that lists its columns' values runs anything, for
+   * those who may see the card.
+   *
+   * | Filter | Viewer, builder | Someone who may not see the card |
+   * | --- | --- | --- |
+   * | free-form input | nothing, no statement | nothing, no statement |
+   * | its own list | the list, no statement | the list, no statement |
+   * | the columns' values | the column's values | nothing, no statement |
+   *
+   * Each over a column of the card's table and one through a key.
+   */
+  describe("of a dashboard filter, by what the filter lists", () => {
+    const columns = {
+      "of the card's table": {
+        column: col("status"),
+        values: () => sql("SELECT DISTINCT status AS value FROM orders ORDER BY status"),
+      },
+      "through a key": {
+        column: col("country", { via: ["customer_id"] }),
+        values: () =>
+          sql(
+            "SELECT DISTINCT c.country AS value FROM orders o JOIN customers c ON c.id = o.customer_id ORDER BY c.country",
+          ),
+      },
+    } as const;
+    const lists = {
+      "a free-form input": undefined,
+      "its own list": { source: "list", options: [{ value: "Kept", label: "Its own" }] },
+      "the columns' values": { source: "targets" },
+    } as const;
+    type Column = keyof typeof columns;
+    type Listing = keyof typeof lists;
+    const id = (column: Column, listing: Listing) =>
+      `${Object.keys(columns).indexOf(column)}-${Object.keys(lists).indexOf(listing)}`;
+    let dashboard: string;
+
+    beforeAll(async () => {
+      const parameters = [];
+      const wiring = [];
+      for (const [column, { column: expr }] of Object.entries(columns)) {
+        for (const [listing, values] of Object.entries(lists)) {
+          const parameterId = id(column as Column, listing as Listing);
+          parameters.push({
+            id: parameterId,
+            name: parameterId,
+            slug: parameterId,
+            type: "text",
+            ...(values === undefined ? {} : { values }),
+          });
+          wiring.push({ parameterId, target: { type: "column", stage: 0, column: expr } });
+        }
+      }
+      // The card's question is in a collection Viewers and Builders may see and OrdersOnly may
+      // not; the dashboard is in Shared, which all three may see.
+      const admin = world.clients.admin;
+      const cards = await admin.ok(collectionRoutes.create, {
+        body: { name: "Cards", parentId: ROOT_COLLECTION_ID },
+      });
+      const { groups } = await admin.ok(groupRoutes.list, {});
+      const content = await admin.ok(permissionRoutes.content, {});
+      await admin.ok(permissionRoutes.replaceContent, {
+        body: {
+          revision: content.revision,
+          grants: [
+            ...content.grants,
+            ...groups
+              .filter((group) => group.name === "Viewers" || group.name === "Builders")
+              .map((group) => ({
+                groupId: group.id,
+                collectionId: cards.id,
+                level: "view" as const,
+              })),
+          ],
+        },
+      });
+      const question = await admin.ok(questionRoutes.create, {
+        body: { name: "Orders, for values", collectionId: cards.id, query: world.table("orders") },
+      });
+      dashboard = await dashboardOf(parameters, [{ questionId: question.id, wiring }]);
+    });
+
+    const people = [
+      ["viewer", true],
+      ["builder", true],
+      ["ordersOnly", false],
+    ] as const;
+    const cases = people.flatMap(([person, seesCard]) =>
+      (Object.keys(columns) as Column[]).flatMap((column) =>
+        (Object.keys(lists) as Listing[]).map(
+          (listing) => [person, seesCard, column, listing] as const,
+        ),
+      ),
+    );
+
+    it.each(cases)(
+      "by the %s (sees the card: %s), a column %s, %s",
+      async (person, seesCard, column, listing) => {
+        statements.length = 0;
+        const listed = await world.clients[person].ok(runRoutes.parameterValues, {
+          params: { id: dashboard, parameterId: id(column, listing) },
+          body: {},
+        });
+        const expected =
+          listing === "its own list"
+            ? [{ value: "Kept", label: "Its own" }]
+            : listing === "the columns' values" && seesCard
+              ? columns[column].values()
+              : [];
+        expect(listed).toEqual({
+          values: expected,
+          truncated: false,
+          timedOut: false,
+          someFailed: false,
+        });
+        if (listing !== "the columns' values" || !seesCard) expect(statements).toEqual([]);
+      },
+    );
   });
 });
 

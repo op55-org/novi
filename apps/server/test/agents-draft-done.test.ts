@@ -28,7 +28,12 @@ import { buildSampleWorld, type SampleWorld } from "./support/sample-world.ts";
  * | a new question | the person's question draft | saved; the draft is done |
  * | changes to a question | the person's draft of those changes | saved; the draft is done |
  * | a dashboard made from a draft | the person's dashboard draft | saved; the draft is done |
- * | changes to a question | someone else's draft, an expired one, one done, one of a dashboard, none that was | saved alike; every draft as it was |
+ * | changes to a question | someone else's draft, an expired one, one of a dashboard, none that was | saved alike; every draft as it was |
+ * | changes to a question | the person's draft another save finished as another question | refused as a conflict that says so; nothing saved |
+ * | a new question again | the person's draft it finished itself | saved, as a retry is |
+ *
+ * That a new thing's draft is saved once when its agent publishes it at
+ * the same time is held on PostgreSQL in `agents-draft-once.test.ts`.
  */
 
 let world: SampleWorld;
@@ -212,23 +217,35 @@ describe("a draft saved through the page", () => {
     await draftQuestion(analyst, "One more");
   });
 
-  it("and published by its agent at once: one save finishes it, and the publish answers that one", async () => {
+  it("and published by its agent at once: one save finishes it, and the other saves nothing", async () => {
     const id = await draftQuestion(analyst, "Raced");
     const [page, agent] = await Promise.all([
-      world.clients.analyst.ok(questionRoutes.create, {
+      world.clients.analyst.call(questionRoutes.create, {
         body: { name: "Raced, on the page", collectionId, query: byStatus(), draftId: id },
       }),
       published(id),
     ]);
     const [row] = await world.server.services.db.select().from(drafts).where(eq(drafts.id, id));
     expect(agent.id).toBe(row?.publishedId);
-    expect([page.id, agent.id]).toContain(row?.publishedId);
-    const byAgent = await world.server.services.db
-      .select({ id: questions.id })
-      .from(questions)
-      .where(eq(questions.name, "Raced"));
-    // The agent's save stands only when it was the one that finished the draft.
-    expect(byAgent.map((question) => question.id)).toEqual(agent.id === page.id ? [] : [agent.id]);
+    const named = async (name: string) =>
+      (
+        await world.server.services.db
+          .select({ id: questions.id })
+          .from(questions)
+          .where(eq(questions.name, name))
+      ).map((question) => question.id);
+    if (page.status === 200) {
+      // The page's save finished it: the agent's was undone.
+      expect(await named("Raced")).toEqual([]);
+      expect(await named("Raced, on the page")).toEqual([agent.id]);
+    } else {
+      expect(page).toMatchObject({
+        status: 409,
+        body: { error: { details: { draftSaved: true } } },
+      });
+      expect(await named("Raced, on the page")).toEqual([]);
+      expect(await named("Raced")).toEqual([agent.id]);
+    }
   });
 });
 
@@ -248,10 +265,6 @@ describe("a save through the page naming a draft it does not finish", () => {
       expiresAt: new Date(now.getTime() - 1_000),
     });
     const ofADashboard = await draftDashboard("Not a question");
-    const done = await draftQuestion(analyst, "Done already");
-    const first = await world.clients.analyst.ok(questionRoutes.create, {
-      body: { name: "Done already, saved", collectionId, query: byStatus(), draftId: done },
-    });
     const rows = async () =>
       (await world.server.services.db.select().from(drafts)).sort((a, b) =>
         a.id.localeCompare(b.id),
@@ -259,7 +272,7 @@ describe("a save through the page naming a draft it does not finish", () => {
     const before = await rows();
 
     let revision = question.revision;
-    for (const draftId of [someoneElses, expired, ofADashboard, done, newId()]) {
+    for (const draftId of [someoneElses, expired, ofADashboard, newId()]) {
       const changed = await world.clients.analyst.ok(questionRoutes.update, {
         params: { id: question.id },
         body: { revision, description: `Saved naming ${draftId}`, draftId },
@@ -268,9 +281,64 @@ describe("a save through the page naming a draft it does not finish", () => {
       revision = changed.revision;
     }
     expect(await rows()).toEqual(before);
-    expect(await published(done)).toMatchObject({ id: first.id, revision: 1 });
     expect(
       (await world.clients.admin.ok(draftRoutes.list, {})).drafts.map((draft) => draft.id),
     ).toEqual([someoneElses]);
+  });
+});
+
+describe("a save through the page naming the person's draft another save finished", () => {
+  it("as another thing: refused, saying so and naming it, and saves nothing; the save that finished it, again: taken", async () => {
+    const question = await ownQuestion("Not what the draft was saved as");
+    const done = await draftQuestion(analyst, "Done already");
+    const first = await world.clients.analyst.ok(questionRoutes.create, {
+      body: { name: "Done already, saved", collectionId, query: byStatus(), draftId: done },
+    });
+    const refused = await world.clients.analyst.call(questionRoutes.update, {
+      params: { id: question.id },
+      body: { revision: question.revision, description: "Changed", draftId: done },
+    });
+    expect(refused).toMatchObject({
+      status: 409,
+      body: {
+        error: {
+          code: "conflict",
+          message: "This draft was saved already, as another question, so nothing was saved now.",
+          details: { draftSaved: true, savedAs: { kind: "question", id: first.id } },
+        },
+      },
+    });
+    const unchanged = await world.clients.analyst.ok(questionRoutes.get, {
+      params: { id: question.id },
+    });
+    expect(unchanged).toMatchObject({ revision: question.revision, description: null });
+    // The question it was saved as, saved again naming it: a retry, taken.
+    const again = await world.clients.analyst.ok(questionRoutes.update, {
+      params: { id: first.id },
+      body: { revision: first.revision, description: "Again", draftId: done },
+    });
+    expect(again.revision).toBe(first.revision + 1);
+    expect(await published(done)).toMatchObject({ id: first.id, revision: 1 });
+  });
+
+  it("as another thing it may no longer see: refused alike, without naming it", async () => {
+    const done = await draftQuestion(analyst, "Saved where it cannot be seen");
+    const first = await world.clients.analyst.ok(questionRoutes.create, {
+      body: { name: "Saved, then hidden", collectionId, query: byStatus(), draftId: done },
+    });
+    // Moved where the analyst may not see it: the administrator's own items.
+    const hidden = (await world.clients.admin.me()).user.personalCollectionId;
+    await world.server.services.db
+      .update(questions)
+      .set({ collectionId: hidden })
+      .where(eq(questions.id, first.id));
+    const elsewhere = await world.clients.analyst.call(questionRoutes.create, {
+      body: { name: "Again", collectionId, query: byStatus(), draftId: done },
+    });
+    expect(elsewhere).toMatchObject({
+      status: 409,
+      body: { error: { code: "conflict", details: { draftSaved: true } } },
+    });
+    expect(JSON.stringify(elsewhere.body)).not.toContain(first.id);
   });
 });

@@ -1,7 +1,10 @@
 import {
   type ActivityEvent,
+  type AgentSettings,
   type AuditAction,
+  agentSettingChangeSchema,
   type InstanceSettings,
+  type Json,
   settingChangeSchema,
   withHiddenCharactersAs,
 } from "@novi/core";
@@ -74,13 +77,26 @@ const keptFor = (days: unknown): string | null =>
       : null;
 
 /**
- * Each setting by the name the settings page gives it, and how a value of
- * it is written; null for a value it cannot have.
+ * A setting by the name its page gives it, and how a value of it is
+ * written (null for a value it cannot have); a setting of several parts
+ * (a budget) is written a part at a time, each part by its name.
  */
-const SETTINGS: Record<
-  keyof InstanceSettings,
-  { label: () => string; value: (value: unknown) => string | null }
-> = {
+type SettingWords =
+  | { label: () => string; value: (value: unknown) => string | null }
+  | { label: () => string; parts: Record<string, SettingWords> };
+
+/** A whole number as the page writes it; null for anything else. */
+const wholeNumber = (value: unknown): string | null =>
+  typeof value === "number" && Number.isInteger(value)
+    ? new Intl.NumberFormat(locale()).format(value)
+    : null;
+
+/** Days, as a token's lifetime is written. */
+const days = (value: unknown): string | null =>
+  typeof value === "number" && Number.isInteger(value) ? t("{count} days", { count: value }) : null;
+
+/** Each instance setting, by the name the settings page gives it. */
+const SETTINGS: Record<keyof InstanceSettings, SettingWords> = {
   siteName: {
     label: () => t("Site name"),
     value: (name) => (typeof name === "string" ? t("“{title}”", { title: shownName(name) }) : null),
@@ -103,27 +119,115 @@ const SETTINGS: Record<
   auditKeptDays: { label: () => t("Audit trail kept"), value: keptFor },
 };
 
+/** A budget's parts, by the names the agents' page gives them. */
+const BUDGET: Record<keyof AgentSettings["tokenBudget"], SettingWords> = {
+  calls: { label: () => t("Tool calls"), value: wholeNumber },
+  statements: { label: () => t("Queries"), value: wholeNumber },
+  rows: { label: () => t("Rows"), value: wholeNumber },
+  bytes: {
+    label: () => t("Data returned"),
+    value: (bytes) =>
+      typeof bytes === "number" ? t("{size} MB", { size: bytes / 1_000_000 }) : null,
+  },
+  bytesRead: {
+    label: () => t("Data read"),
+    value: (bytes) =>
+      bytes === null
+        ? t("no limit")
+        : typeof bytes === "number"
+          ? t("{size} MB", { size: bytes / 1_000_000 })
+          : null,
+  },
+};
+
+/** Each of the agents' settings, by the name the agents' page gives it. */
+const AGENT_SETTINGS: Record<keyof AgentSettings, SettingWords> = {
+  enabled: {
+    label: () => t("Agents may connect"),
+    value: (on) => (typeof on === "boolean" ? (on ? t("yes") : t("no")) : null),
+  },
+  results: {
+    label: () => t("What agents may read"),
+    value: (kind) =>
+      kind === "metadata" ? t("Names and structure") : kind === "rows" ? t("Rows too") : null,
+  },
+  rowsPerCall: { label: () => t("Rows per answer"), value: wholeNumber },
+  tokenBudget: { label: () => t("Each token, per day"), parts: BUDGET },
+  personBudget: { label: () => t("Each person, per day"), parts: BUDGET },
+  requestsPerMinute: {
+    label: () => t("Requests a minute"),
+    parts: {
+      token: { label: () => t("Each token"), value: wholeNumber },
+      person: { label: () => t("Each person"), value: wholeNumber },
+    },
+  },
+  tokenDefaultDays: { label: () => t("Tokens last"), value: days },
+  tokenMaxDays: { label: () => t("Tokens last at most"), value: days },
+};
+
 /**
- * What a change of the settings changed, a setting at a time ("Audit trail
- * kept: 730 days to 30 days"; a secret one only as changed); null for an
- * event that does not say, as one recorded before the values were.
+ * What changing one setting from `from` to `to` said, under `label`:
+ * one phrase, or one for each part changed; null for a value it cannot
+ * have.
  */
-function settingsChanged(event: ActivityEvent): string[] | null {
+function changeSaid(words: SettingWords, label: string, from: Json, to: Json): string[] | null {
+  if ("value" in words) {
+    const was = words.value(from);
+    const is = words.value(to);
+    if (was === null || is === null) return null;
+    return [t("{setting}: {from} to {to}", { setting: label, from: was, to: is })];
+  }
+  const part = (value: Json, key: string): Json | undefined =>
+    typeof value === "object" && value !== null && !Array.isArray(value) ? value[key] : undefined;
+  const said: string[] = [];
+  for (const [key, inner] of Object.entries(words.parts)) {
+    const was = part(from, key);
+    const is = part(to, key);
+    if (was === undefined || is === undefined) return null;
+    if (JSON.stringify(was) === JSON.stringify(is)) continue;
+    const phrases = changeSaid(
+      inner,
+      t("{setting}, {part}", { setting: label, part: inner.label() }),
+      was,
+      is,
+    );
+    if (phrases === null) return null;
+    said.push(...phrases);
+  }
+  return said;
+}
+
+/**
+ * What a change of a group of settings changed, a setting at a time
+ * ("Audit trail kept: 730 days to 30 days"; a secret one only as
+ * changed), each change read by `schema` and written by `words`; null for
+ * an event that does not say, as one recorded before the values were.
+ */
+function settingsChanged<K extends string>(
+  event: ActivityEvent,
+  schema: {
+    safeParse(
+      value: unknown,
+    ):
+      | { success: true; data: { setting: K; from: Json; to: Json } | { setting: K; secret: true } }
+      | { success: false };
+  },
+  words: Record<K, SettingWords>,
+): string[] | null {
   const changed = event.details.changed;
   if (!Array.isArray(changed) || changed.length === 0) return null;
   const said: string[] = [];
   for (const recorded of changed) {
-    const change = settingChangeSchema.safeParse(recorded);
+    const change = schema.safeParse(recorded);
     if (!change.success) return null;
-    const setting = SETTINGS[change.data.setting];
+    const setting = words[change.data.setting];
     if ("secret" in change.data) {
       said.push(t("{setting}: changed", { setting: setting.label() }));
       continue;
     }
-    const from = setting.value(change.data.from);
-    const to = setting.value(change.data.to);
-    if (from === null || to === null) return null;
-    said.push(t("{setting}: {from} to {to}", { setting: setting.label(), from, to }));
+    const phrases = changeSaid(setting, setting.label(), change.data.from, change.data.to);
+    if (phrases === null) return null;
+    said.push(...phrases);
   }
   return said;
 }
@@ -159,7 +263,15 @@ const KINDS: Record<AuditAction, Kind> = {
   },
   "agents.settings": {
     label: () => t("Agents’ settings changed"),
-    sentence: (e) => t("{who} changed the settings for agents", { who: who(e) }),
+    sentence: (e) => {
+      const changed = settingsChanged(e, agentSettingChangeSchema, AGENT_SETTINGS);
+      return changed === null
+        ? t("{who} changed the settings for agents", { who: who(e) })
+        : t("{who} changed the settings for agents ({changes})", {
+            who: who(e),
+            changes: changed.join("; "),
+          });
+    },
   },
   "collection.create": {
     label: () => t("Collection made"),
@@ -336,7 +448,7 @@ const KINDS: Record<AuditAction, Kind> = {
   "settings.update": {
     label: () => t("Settings changed"),
     sentence: (e) => {
-      const changed = settingsChanged(e);
+      const changed = settingsChanged(e, settingChangeSchema, SETTINGS);
       return changed === null
         ? t("{who} changed the settings", { who: who(e) })
         : t("{who} changed the settings ({changes})", { who: who(e), changes: changed.join("; ") });

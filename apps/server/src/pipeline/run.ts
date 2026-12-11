@@ -88,6 +88,7 @@ import { holdsNumber, tablePolicy } from "./policies.ts";
 import type { QueryScope } from "./scope.ts";
 import { DEFAULT_STATEMENT_LIMIT, type WorkClass } from "./shares.ts";
 import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
+import type { Turn } from "./turns.ts";
 import { inOwnWords } from "./words.ts";
 
 /**
@@ -105,6 +106,11 @@ import { inOwnWords } from "./words.ts";
  * | execute | Joins the statement's execution on this server or another, or runs it on the driver within a place for the person and the source and the time limit |
  * | normalize | Reads the rows into a result described by `describe()` (or the driver, for SQL) |
  * | record | Writes one `query_executions` row, whatever happened |
+ *
+ * The phases from `load` to `cache` are the run's preparing, done in its
+ * person's turn (`turns.ts`), which ends before it waits for a place:
+ * `runHeld`, `openDownload`, and `compileOnly` take it, so every route that
+ * runs through them takes part.
  *
  * Parameters are bound in `load`, before anything is resolved: a dashboard
  * filter wired through a foreign key reads another table, and authorization
@@ -174,6 +180,13 @@ export interface RunEnvironment {
   now: number;
   /** Told what the run is doing: waiting for a place at its data source, or running. */
   progress?: ((state: RunState) => void) | undefined;
+  /**
+   * The person's turn to prepare one run (`PrepareTurns`), when its caller
+   * took it to do part of that preparing first (judging a draft's card):
+   * the run prepares in it and ends it, instead of taking its own. Set it
+   * on an environment for that one run alone.
+   */
+  turn?: Turn | undefined;
 }
 
 /** The data source a run reads, as the pipeline needs it. */
@@ -374,7 +387,8 @@ export interface HeldResult {
 export async function runHeld(env: RunEnvironment, spec: RunSpec): Promise<HeldResult> {
   const context = newContext(env, spec);
   try {
-    await runPhases(context, "load", "normalize");
+    await prepared(context, "cache");
+    await runPhases(context, "execute", "normalize");
     const release = context.release ?? (() => undefined);
     const questionRevision =
       spec.source.type === "question" ? (context.question?.revision ?? null) : null;
@@ -385,6 +399,41 @@ export async function runHeld(env: RunEnvironment, spec: RunSpec): Promise<HeldR
     throw context.error;
   } finally {
     await record(context);
+  }
+}
+
+/**
+ * Runs the phases a run does before it takes a place at its data source,
+ * from `load` up to `until`, in its person's turn (`PrepareTurns`): the one
+ * its caller took for it (`RunEnvironment.turn`), or its own. The turn
+ * ends with them, whatever happened.
+ */
+async function prepared(context: RunContext, until: PhaseName): Promise<void> {
+  const turn = context.env.turn ?? (await takeTurn(context.env, context.spec.kind, context.turnBy));
+  try {
+    await runPhases(context, "load", until);
+  } finally {
+    turn.end();
+  }
+}
+
+/**
+ * Waits for the turn of the person a run of `kind` is for, to prepare it
+ * (`PrepareTurns`); a run of the system, or a refresh, which does the work
+ * of a run that had its turn, waits for none. The wait ends at `waitUntil`
+ * (`performance.now()`) if sooner than `queueWaitMs` from now.
+ */
+export function takeTurn(env: RunEnvironment, kind: RunKind, waitUntil?: number): Promise<Turn> {
+  return env.services.pipeline.turns.take(personOf(env, kind), env.signal, waitUntil);
+}
+
+/** Does `work`, the preparing of a request's runs that no one run does, in a turn of the person's. */
+export async function inTurn<T>(env: RunEnvironment, work: () => Promise<T>): Promise<T> {
+  const turn = await takeTurn(env, "ad-hoc");
+  try {
+    return await work();
+  } finally {
+    turn.end();
   }
 }
 
@@ -406,6 +455,7 @@ export async function compileOnly(
   spec: RunSpec,
 ): Promise<{ text: string; params: SqlParam[] }> {
   const context = newContext(env, spec);
+  const turn = await takeTurn(env, spec.kind, context.turnBy);
   try {
     await runPhases(context, "load", "load");
     const source = await env.scope.checker.sourceAccess(need(context.datasource, "load").id);
@@ -420,6 +470,8 @@ export async function compileOnly(
     return { text: statement.request.text, params: statement.request.params };
   } catch (error) {
     throw await publicError(context, error);
+  } finally {
+    turn.end();
   }
 }
 
@@ -428,6 +480,7 @@ export async function compileOnly(
  * `compile` (its authorization, row policies, and hooks to `afterCompile`
  * included), so a refusal the compiler makes for the engine is told before
  * anything runs. The statement is not given out, and nothing is recorded.
+ * It takes no turn (`PrepareTurns`): it is called within one.
  */
 export async function checkOnly(env: RunEnvironment, spec: RunSpec): Promise<SourceGraph> {
   const context: RunContext = { ...newContext(env, spec), checking: true };
@@ -503,7 +556,7 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
     else void Promise.allSettled(lingering).then(done);
   };
   try {
-    await runPhases(context, "load", "compile");
+    await prepared(context, "compile");
     const source = need(context.datasource, "load");
     const statement = need(context.statement, "compile");
     const waitStarted = Date.now();
@@ -570,7 +623,8 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
  * Decides whether a query may run as `spec` says, without running it: the
  * load, resolve, and authorize phases, and nothing after (no hooks, no
  * record). Saving a question's query uses it, so saving and running decide
- * alike. Returns the resolved graph.
+ * alike. Returns the resolved graph. It takes no turn (`PrepareTurns`):
+ * judging a draft's card calls it within the card's.
  */
 export async function authorizeOnly(env: RunEnvironment, spec: RunSpec): Promise<SourceGraph> {
   const context = newContext(env, spec);
@@ -990,15 +1044,23 @@ function cacheable(context: RunContext): number {
 
 /** What a run asks of the run gate: its person (none for the system's work), its source, and its class. */
 function admission(context: RunContext) {
-  const { subject } = context.env;
   const source = need(context.datasource, "load");
   const { kind, refreshes } = context.spec;
   return {
-    userId: subject.type === "user" && kind !== "refresh" ? subject.userId : null,
+    userId: personOf(context.env, kind),
     source: { id: source.id, limit: source.statementLimit, perServer: source.limitPerServer },
     // A refresh does the work of the run that found the entry, in its class.
     workClass: workClassOf(kind === "refresh" ? (refreshes ?? "question") : kind),
   };
+}
+
+/**
+ * The person whose place and turn a run of `kind` takes; none for the
+ * system's work, or for a refresh, which does the work of a run that had
+ * them.
+ */
+function personOf(env: RunEnvironment, kind: RunKind): string | null {
+  return env.subject.type === "user" && kind !== "refresh" ? env.subject.userId : null;
 }
 
 /** The class of work a run is: downloads and maintenance are kept from the places questions need. */

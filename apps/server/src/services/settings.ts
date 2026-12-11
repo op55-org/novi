@@ -100,14 +100,33 @@ export function settingChanges(
   before: InstanceSettings,
   changes: Partial<InstanceSettings>,
 ): SettingChange[] {
-  const changed: SettingChange[] = [];
-  for (const setting of Object.keys(KEYS) as (keyof InstanceSettings)[]) {
+  return changedSettings(before, changes, INSTANCE_SETTING_SECRETS);
+}
+
+/**
+ * The rule every group of settings whose changes the audit trail records
+ * follows: each setting `secrets` names that `changes` gives a value
+ * other than the one it had (compared whole, so a budget changed in one
+ * part is changed), with both values, or only its name where `secrets`
+ * says it is one. The values are JSON: settings are stored as JSON.
+ */
+export function changedSettings<S extends { [K in keyof S]: Json }>(
+  before: S,
+  changes: Partial<S>,
+  secrets: { readonly [K in keyof S]: boolean },
+): (
+  | { setting: keyof S & string; from: Json; to: Json }
+  | { setting: keyof S & string; secret: true }
+)[] {
+  const changed: (
+    | { setting: keyof S & string; from: Json; to: Json }
+    | { setting: keyof S & string; secret: true }
+  )[] = [];
+  for (const setting of Object.keys(secrets) as (keyof S & string)[]) {
     const to = changes[setting];
     const from = before[setting];
     if (to === undefined || isDeepStrictEqual(from, to)) continue;
-    changed.push(
-      INSTANCE_SETTING_SECRETS[setting] ? { setting, secret: true } : { setting, from, to },
-    );
+    changed.push(secrets[setting] ? { setting, secret: true } : { setting, from, to });
   }
   return changed;
 }
