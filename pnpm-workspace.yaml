@@ -10,6 +10,7 @@ catalog:
   "@aws-sdk/credential-provider-env": 3.972.87
   "@aws-sdk/credential-provider-http": 3.972.90
   "@aws-sdk/credential-provider-web-identity": 3.972.93
+  "@duckdb/node-api": 2.0.1-r.1
   "@smithy/credential-provider-imds": 4.6.0
   "@herceg/react": file:./vendor/herceg-react-0.1.0.tgz
   herceg: file:./vendor/herceg-0.1.0.tgz
