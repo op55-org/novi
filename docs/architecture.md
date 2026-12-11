@@ -2472,17 +2472,27 @@ says how.
 - **Every series is named where there is room to name it.** On a phone
   and in a small card the legend goes above or below the plot, its names
   wrapped or shortened (`isSmall`); axis titles, a pie's names in place,
-  and a scatter's key of sizes give way first. A legend that would take
-  more than a third of the room it shares with the plot is left out of a
-  card, so the marks keep their room: Herceg measures it as it lays it
-  out, a map's key of sizes included (`maxShare`). A drawing as tall as
-  an expanded card, on a phone too, always has it (`legendOption`). A
-  legend beside the plot wider than a third of the drawing goes below it,
-  by Novi's estimate of its widest entry with Herceg's text estimate.
+  and a scatter's key of sizes give way first. A legend above or below
+  the plot takes at most a third of the room the plot would have without
+  it in a card, and half in a drawing as tall as an expanded card or a
+  page (`legendOption`); one that would take more is left out, so the
+  plot keeps its room at every size, and the drawing says so: "200 series
+  are drawn with no legend, for want of room to name them; point at one
+  to see its name." (a notice of series drawn otherwise; their names stay
+  in tooltips and in a larger drawing). Whether a legend fits is Novi's
+  estimate, made before drawing so it can be said: Herceg's own layout
+  of entries in rows, with Herceg's text estimate, which the suite holds
+  equal to Herceg's static layout; Herceg's `maxShare`, half as large
+  again, keeps the plot in its drawing should a page's fonts lay it out
+  deeper. A legend beside the plot wider than a third of the drawing, or
+  taller than it, goes below. Every series is drawn however many there
+  are: their rows are the answer, and the notice says what is not named.
   Charts that name their parts where they draw them (funnel, treemap,
-  sunburst, Sankey) need no legend. `test/small.test.ts` and
-  `test/sizes.ts` hold it for every visualization, measuring a legend by
-  drawing one.
+  sunburst, Sankey) need no legend. `test/small.test.ts` holds it for
+  every visualization at five sizes, with the fixtures and with 2, 20,
+  and 200 series: each series is named or the notice says it is not, and
+  the plot stands inside the drawing, at least a third of its height and
+  half its width.
 - **An axis may shorten; nothing that names one value does.** A value
   axis of large numbers writes its ticks short ("20K", "1.5M"); a
   tooltip, the keyboard, a value label a person turned on, a table, and a

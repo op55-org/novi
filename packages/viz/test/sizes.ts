@@ -83,12 +83,13 @@ export function smallFaults(
             text === name || (text.endsWith("…") && name.startsWith(text.slice(0, -1).trimEnd())),
         ),
     );
+    const said = (drawing.issues ?? []).some((issue) => issue.reason === "unnamed");
     if (names.length > 1 && unnamed.length > 0 && read.legend.length === 0) {
-      // A legend may be left out where it would take more than its share.
-      const room = legendRoom(drawing, size);
-      if (!tooLarge(room)) {
+      // A legend may be left out where it would take more than its share, and it says so.
+      if (!said) {
+        const room = legendRoom(drawing, size);
         faults.push(
-          `${unnamed.length} of ${names.length} series are named nowhere (${unnamed[0]}), where a legend would take ${Math.round(room.legend)} of ${Math.round(room.room)} pixels`,
+          `${unnamed.length} of ${names.length} series are named nowhere (${unnamed[0]}), and nothing says so, where a legend would take ${Math.round(room.legend)} of ${Math.round(room.room)} pixels`,
         );
       }
     } else if (names.length > 1 && unnamed.length > 0) {
@@ -211,11 +212,6 @@ export function legendRoom(
     legend: top - (none?.y0 ?? 0),
     room: (none?.y1 ?? size.height) - (none?.y0 ?? 0),
   };
-}
-
-/** Whether a legend may be left out: it would take more than a third of the room it shares with the plot. */
-export function tooLarge({ legend, room }: { legend: number; room: number }): boolean {
-  return legend > room / 3;
 }
 
 /** The side a drawing's legend is placed on: above the plot unless it says. */

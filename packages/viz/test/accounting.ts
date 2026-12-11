@@ -1,6 +1,7 @@
 import { type ColumnData, isNoviError, type ResultSet, valueAt } from "@novi/core";
 import type { ChartConfig } from "herceg";
 import { columnNamed, type Drawing, type HercegTable, isAdditive } from "../src/index.ts";
+import { DRAWN_OTHERWISE } from "../src/issues.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { handed } from "./handed.ts";
 
@@ -344,9 +345,7 @@ function rowsHoldingSeveral(
 /** What a drawing shows of its result's rows, and what its issues say it leaves out. */
 export function account(drawing: Drawing, result: ResultSet): Account {
   // Rows cut off at an end a person set, or gathered into one part, are drawn.
-  const issues = (drawing.issues ?? []).filter(
-    (issue) => !["cut-off", "gathered"].includes(issue.reason),
-  );
+  const issues = (drawing.issues ?? []).filter((issue) => !DRAWN_OTHERWISE.has(issue.reason));
   const left = issues.reduce((sum, issue) => sum + issue.rows, 0);
   const rows = result.rowCount;
   switch (drawing.kind) {

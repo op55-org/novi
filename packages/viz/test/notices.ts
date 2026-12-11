@@ -240,6 +240,19 @@ export const NOTICES: readonly NoticeCase[] = [
     result: byTeam,
     settings: { maxSlices: 2 },
   },
+  {
+    source:
+      "{count} series are drawn with no legend, for want of room to name them; point at one to see its name.",
+    where: "beside",
+    type: "bar",
+    // Sixty series: a legend naming them would take most of a card.
+    result: () =>
+      fixtures.makeResult(
+        [TEAM, REGION, COUNT],
+        Array.from({ length: 60 }, (_, index) => ["North", `Region number ${index}`, index + 1]),
+      ),
+    settings: { x: "team", series: "region" },
+  },
   // The settings a drawing could not use as saved.
   {
     source:

@@ -11,6 +11,7 @@ import {
   drawsAsPicture,
   drawWith,
   fieldKind,
+  type Notice,
   noticeTexts,
   offeredColumns,
   type PanelControl,
@@ -24,8 +25,10 @@ import {
   type VisualizationImplementation,
   type VisualizationRegistry,
 } from "../src/index.ts";
+import { ISSUE_MESSAGES } from "../src/issues.ts";
 import { account, PRIVATE_KEY, readText, specOf } from "./accounting.ts";
 import { crossBases, crossResults } from "./cross.ts";
+import { readDrawing } from "./drawn.ts";
 import { fixtureResults, render, staticContext } from "./helpers.ts";
 import { KNOWN, type KnownFault } from "./known.ts";
 import { NOTICES } from "./notices.ts";
@@ -793,14 +796,22 @@ function pictureFaults(
     ];
   }
   const faults: string[] = [];
-  const said = noticeTexts(drawn.notices);
-  const pictured = noticeTexts(picture.notices);
+  // That a legend is left out depends on the size drawn at: the picture
+  // says it where its own drawing leaves it out, and only there.
+  const sized = (notices: readonly Notice[]) =>
+    noticeTexts(notices.filter((notice) => notice.source !== ISSUE_MESSAGES.unnamed));
+  const said = sized(drawn.notices);
+  const pictured = sized(picture.notices);
+  const unnamed = picture.notices.some((notice) => notice.source === ISSUE_MESSAGES.unnamed);
+  if (unnamed && readDrawing(picture.svg).legend.length > 0) {
+    faults.push("its picture says its series are unnamed, and draws a legend");
+  }
   for (const text of said)
     if (!pictured.includes(text)) faults.push(`its picture does not say "${text}"`);
   for (const text of pictured)
     if (!said.includes(text)) faults.push(`its picture says "${text}", which its drawing does not`);
   const written = words(decoded(readText(picture.svg)));
-  for (const text of pictured) {
+  for (const text of noticeTexts(picture.notices)) {
     if (!written.includes(words(text))) faults.push(`its picture does not write "${text}"`);
   }
   return faults;

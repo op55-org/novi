@@ -1329,6 +1329,11 @@ export function buildCartesian(
     settings.legend,
     seriesInfo.map((one) => one.label),
     context,
+    {
+      issues,
+      column: seriesColumn?.name ?? measures[0]?.name ?? x.name,
+      rows: result.rowCount,
+    },
   );
   const options: ChartConfig = {
     ...baseOptions(input, settings),

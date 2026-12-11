@@ -305,6 +305,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
           : settings.legend,
         series.map((one) => one.label),
         context,
+        { issues, column: dimension.name, rows: result.rowCount },
       ),
       marks,
     };

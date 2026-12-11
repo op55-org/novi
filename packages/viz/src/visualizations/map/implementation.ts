@@ -244,6 +244,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
         settings.legend,
         series.map((one) => one.label),
         context,
+        color ? { issues, column: color.name, rows: result.rowCount } : undefined,
       ),
       ...(color ? { scales: { color: scale } } : {}),
       marks: [
