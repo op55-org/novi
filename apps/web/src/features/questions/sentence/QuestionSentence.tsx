@@ -701,17 +701,16 @@ function emptied(
 
 /**
  * Where the prompts go, by the index of the part they follow (-1: before
- * the first): a measure at the start of the first stage, a grouping after
- * its source and groupings, a filter after its filters, another filter on
- * the result after those, and a sort and a limit at the end of the last
- * stage. At compact sizes they fold into Add.
+ * the first): only for the parts that say what a question is, a measure at
+ * the start of the first stage, a grouping after its source and groupings,
+ * a filter after its filters, and another filter on the result after
+ * those. Sorts and the limit are offered in Add alone (docs/design.md, "The
+ * question sentence"). At compact sizes the prompts fold into Add too.
  */
 function promptsFor(query: StructuredQuery, parts: readonly SentencePart[]): Map<number, Prompt[]> {
   const prompts = new Map<number, Prompt[]>();
   const add = (at: number, prompt: Prompt) => prompts.set(at, [...(prompts.get(at) ?? []), prompt]);
   const first = query.stages[0] ?? {};
-  const lastStage = query.stages.length - 1;
-  const last = query.stages[lastStage] ?? {};
   const lastIndex = (test: (part: SentencePart) => boolean) => {
     let found = -1;
     parts.forEach((part, index) => {
@@ -773,30 +772,5 @@ function promptsFor(query: StructuredQuery, parts: readonly SentencePart[]): Map
     );
   }
 
-  const end = parts.length - 1;
-  const hasSorts = (last.orderBy?.length ?? 0) > 0;
-  const sortAt = hasSorts
-    ? lastIndex((part) => part.kind === "sort" && part.stage === lastStage)
-    : end;
-  add(sortAt, {
-    key: "sort",
-    kind: "sort",
-    words: hasSorts ? undefined : t("sort"),
-    label: hasSorts ? t("Add another sort") : t("Add a sort"),
-    title: t("Sort"),
-    editor: SortEditor,
-    stage: lastStage,
-  });
-  if (last.limit === undefined) {
-    add(end, {
-      key: "limit",
-      kind: "limit",
-      words: t("limit"),
-      label: t("Limit the rows"),
-      title: t("Row limit"),
-      editor: LimitEditor,
-      stage: lastStage,
-    });
-  }
   return prompts;
 }

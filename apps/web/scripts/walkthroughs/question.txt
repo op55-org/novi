@@ -201,9 +201,10 @@
 # else's save in between is met as a conflict, not saved over.
 /
   eval=(async () => { const headers = { "Content-Type": "application/json", "X-Novi-Request": "1" }; const me = await (await fetch("/api/v1/me")).json(); const sources = await (await fetch("/api/v1/datasources")).json(); const sample = sources.datasources.find((each) => each.name === "Sample data"); const query = { type: "structured", version: 1, datasourceId: sample.id, source: { type: "table", schema: null, table: "orders" }, stages: [{ aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }] }] }; const made = await (await fetch("/api/v1/questions", { method: "POST", headers, body: JSON.stringify({ name: "Order count", collectionId: me.user.personalCollectionId, query }) })).json(); location.assign(`/question/${made.id}`); })()
-  expect=role=button[name="Limit the rows"]
-  click=role=button[name="Limit the rows"]
-  click=role=dialog[name="Row limit"] >> role=button[name="10 rows"]
+  expect=role=button[name="Add to the question"]
+  click=role=button[name="Add to the question"]
+  click=role=option[name="Row limit"]
+  click=role=dialog[name="Add"] >> role=button[name="10 rows"]
   expect=role=button[name="Save changes"]
   eval=history.back()
   expect-none=role=button[name="Save changes"]
@@ -241,9 +242,10 @@
 # answer, so the save is clicked while the rename is on its way.
 /
   eval=(async () => { const headers = { "Content-Type": "application/json", "X-Novi-Request": "1" }; const me = await (await fetch("/api/v1/me")).json(); const sources = await (await fetch("/api/v1/datasources")).json(); const sample = sources.datasources.find((each) => each.name === "Sample data"); const query = { type: "structured", version: 1, datasourceId: sample.id, source: { type: "table", schema: null, table: "orders" }, stages: [{}] }; const made = await (await fetch("/api/v1/questions", { method: "POST", headers, body: JSON.stringify({ name: "Weekly orders", collectionId: me.user.personalCollectionId, query }) })).json(); location.assign(`/question/${made.id}`); })()
-  expect=role=button[name="Limit the rows"]
-  click=role=button[name="Limit the rows"]
-  click=role=dialog[name="Row limit"] >> role=button[name="10 rows"]
+  expect=role=button[name="Add to the question"]
+  click=role=button[name="Add to the question"]
+  click=role=option[name="Row limit"]
+  click=role=dialog[name="Add"] >> role=button[name="10 rows"]
   expect=role=button[name="Save changes"]
   delay=**/api/v1/questions/*=1500
   fill=role=textbox[name="Question name"]::Weekly orders, first ten
@@ -263,8 +265,9 @@
   click=role=option[name="Orders"]
   expect=css=.viz-grid
   eval=(() => { window.walkthroughSetItem = Storage.prototype.setItem; Storage.prototype.setItem = function () { throw new DOMException("The quota has been exceeded.", "QuotaExceededError"); }; })()
-  click=role=button[name="Limit the rows"]
-  click=role=dialog[name="Row limit"] >> role=button[name="10 rows"]
+  click=role=button[name="Add to the question"]
+  click=role=option[name="Row limit"]
+  click=role=dialog[name="Add"] >> role=button[name="10 rows"]
   expect=text=This browser is not keeping your changes. Save before you close or reload this tab.
   wait=300
   shot=31-not-kept
@@ -279,9 +282,10 @@
 # in again as them goes back to the question with the draft.
 /
   eval=(async () => { const headers = { "Content-Type": "application/json", "X-Novi-Request": "1" }; const me = await (await fetch("/api/v1/me")).json(); const sources = await (await fetch("/api/v1/datasources")).json(); const sample = sources.datasources.find((each) => each.name === "Sample data"); const query = { type: "structured", version: 1, datasourceId: sample.id, source: { type: "table", schema: null, table: "orders" }, stages: [{ aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }] }] }; const made = await (await fetch("/api/v1/questions", { method: "POST", headers, body: JSON.stringify({ name: "Orders while signed in", collectionId: me.user.personalCollectionId, query }) })).json(); location.assign(`/question/${made.id}`); })()
-  expect=role=button[name="Limit the rows"]
-  click=role=button[name="Limit the rows"]
-  click=role=dialog[name="Row limit"] >> role=button[name="10 rows"]
+  expect=role=button[name="Add to the question"]
+  click=role=button[name="Add to the question"]
+  click=role=option[name="Row limit"]
+  click=role=dialog[name="Add"] >> role=button[name="10 rows"]
   expect=role=button[name="Save changes"]
   wait=600
   expect-error=**/api/v1/**

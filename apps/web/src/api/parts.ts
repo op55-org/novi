@@ -1,6 +1,6 @@
 import type { RouteContract, RouteInput, RouteResponse } from "@novi/core";
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { useEffect, useMemo } from "react";
+import { useInfiniteQuery, useQueries, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
 import { call } from "./api.ts";
 import type { CallArgs } from "./client.ts";
 import { apiKey } from "./queries.ts";
@@ -79,4 +79,115 @@ export function useListParts<R extends RouteContract, T>(
     /** The list is being read again from its first part (Retry). */
     refetching: query.isFetching && !isFetchingNextPage,
   };
+}
+
+/**
+ * Several lists of one route, each read a part at a time as `useListParts`
+ * reads one, where how many lists there are changes: the saved questions
+ * of each data source a picker lists, say. Each part is a query of its
+ * own, under its list's key and the cursor it starts at, asked for once the
+ * part before it has said where it starts. A list whose input changes (a
+ * new search) starts again from its first part.
+ */
+export function useListsParts<R extends RouteContract, T>(
+  contract: R,
+  inputs: readonly RouteInput<R>[],
+  itemsOf: (answer: RouteResponse<R>) => T[],
+  options: { enabled?: boolean } = {},
+): ListParts<T>[] {
+  const client = useQueryClient();
+  const enabled = options.enabled ?? true;
+  // How many parts of each list are wanted, by the list's key: one when it is not here.
+  const [wanted, setWanted] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const plans = inputs.map((input) => {
+    const key = [...apiKey(contract, input), "part"];
+    const id = JSON.stringify(key);
+    const cursors: (string | null)[] = [null];
+    const count = wanted.get(id) ?? 1;
+    while (cursors.length < count) {
+      const before = client.getQueryData<{ nextCursor: string | null }>([...key, cursors.at(-1)]);
+      if (!before?.nextCursor) break;
+      cursors.push(before.nextCursor);
+    }
+    return { input, key, id, cursors };
+  });
+  const results = useQueries({
+    queries: plans.flatMap((plan) =>
+      plan.cursors.map((cursor) => ({
+        queryKey: [...plan.key, cursor],
+        queryFn: ({ signal }: { signal: AbortSignal }) => {
+          const query = { ...(plan.input.query ?? {}), ...(cursor === null ? {} : { cursor }) };
+          return call(
+            contract,
+            ...([{ ...plan.input, query }, { signal }] as unknown as CallArgs<R>),
+          ) as Promise<RouteResponse<R>>;
+        },
+        enabled,
+      })),
+    ),
+  });
+  /** Wants `count` parts of the list `id`, forgetting lists no longer read. */
+  const want = (more: ReadonlyMap<string, number>) =>
+    setWanted((current) => {
+      const next = new Map<string, number>();
+      for (const plan of plans) {
+        const count = more.get(plan.id) ?? current.get(plan.id);
+        if (count !== undefined) next.set(plan.id, count);
+      }
+      return next;
+    });
+
+  let offset = 0;
+  const read = plans.map((plan) => {
+    const parts = results.slice(offset, offset + plan.cursors.length);
+    offset += plan.cursors.length;
+    const answers: RouteResponse<R>[] = [];
+    for (const part of parts) {
+      if (part.data === undefined) break;
+      answers.push(part.data);
+    }
+    const last = answers.at(-1);
+    const hasMore =
+      last !== undefined && (last as { nextCursor: string | null }).nextCursor !== null;
+    // The part after the last one read: on its way, failed, or not asked for yet.
+    const next = parts[answers.length];
+    const items = answers.flatMap(itemsOf);
+    const error = parts.find((part) => part.isError)?.error ?? null;
+    const loadingMore = answers.length > 0 && next?.fetchStatus === "fetching";
+    const list: ListParts<T> = {
+      items,
+      hasMore,
+      loadMore: () => {
+        if (!hasMore || loadingMore) return;
+        if (next) {
+          if (next.isError) void next.refetch();
+          return;
+        }
+        want(new Map([[plan.id, answers.length + 1]]));
+      },
+      loadingMore,
+      isPending:
+        parts[0] === undefined ||
+        parts[0].isPending ||
+        (items.length === 0 && hasMore && error === null),
+      error,
+      moreFailed: answers.length > 0 && next?.isError === true,
+      refetch: () => {
+        for (const part of parts) void part.refetch();
+      },
+      refetching: parts.some((part) => part.fetchStatus === "fetching") && !loadingMore,
+    };
+    // A part that held nothing while more remain: the next is read at once.
+    const empty = last !== undefined && itemsOf(last).length === 0;
+    const advance = empty && hasMore && next === undefined ? answers.length + 1 : undefined;
+    return { id: plan.id, list, advance };
+  });
+  const advancing = JSON.stringify(
+    read.flatMap((each) => (each.advance === undefined ? [] : [[each.id, each.advance]])),
+  );
+  useEffect(() => {
+    const counts = JSON.parse(advancing) as [string, number][];
+    if (counts.length > 0) want(new Map(counts));
+  }, [advancing]);
+  return read.map((each) => each.list);
 }

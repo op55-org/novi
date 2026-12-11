@@ -1,4 +1,4 @@
-import type { Join, Source } from "@novi/core";
+import type { Join, Source, StructuredQuery } from "@novi/core";
 import {
   addJoin,
   compatible,
@@ -7,11 +7,12 @@ import {
   type JoinSides,
   joinCondition,
   joinPairs,
-  joinRepeatsRows,
   joinSides,
   pairsCondition,
   partAt,
+  pathWithin,
   replacePart,
+  resolve,
   type ScopeEntry,
   sameExpr,
 } from "@novi/query";
@@ -28,7 +29,7 @@ import {
 } from "../../../ui/index.ts";
 import { DataList, type DataOption } from "../DataList.tsx";
 import { useReadQuestion, withQuestion } from "../sources.ts";
-import { type EditorProps, StepHeader } from "./editors.tsx";
+import { type EditorProps, Problems, StepHeader } from "./editors.tsx";
 import { ColumnIcon, columnId, useSentenceEnvironment } from "./environment.tsx";
 
 /**
@@ -36,8 +37,8 @@ import { ColumnIcon, columnId, useSentenceEnvironment } from "./environment.tsx"
  * source, matched on a pair of columns. Where one foreign key links them,
  * the pair is that key's and is added at once; where none does, the person
  * pairs a column of each, offered by type. Which rows are kept is asked in
- * words, and where a row may match several of the joined data's, a line
- * says what that does to sums and counts.
+ * words. What the query library says of the join (that it repeats rows the
+ * summaries count) is shown as it is given, before it is added too.
  */
 
 type Strategy = Join["strategy"];
@@ -212,16 +213,12 @@ function RowsKept({
 /** The name of what the step reads at a join: its first group, the step's input. */
 const leftName = (sides: JoinSides): string => sides.left[0]?.displayName ?? t("This step");
 
-/** The line said once at a join whose rows may repeat: what it does to sums and counts. */
-function RepeatsLine({ left, joined }: { left: string; joined: string }) {
-  return (
-    <p className="question-join__repeats">
-      {t(
-        "A row of {left} can match several rows of {joined}, so sums and counts of {left} may count it more than once.",
-        { left, joined },
-      )}
-    </p>
-  );
+/** What the query library says of the last join of a step in `query`: its warnings and errors. */
+function lastJoinProblems(query: StructuredQuery, stage: number, context: EditContext) {
+  const resolved = resolve(query, context.metadata, context);
+  const join = resolved.stages[stage]?.joins.at(-1);
+  if (!join) return [];
+  return resolved.diagnostics.filter((diagnostic) => pathWithin(diagnostic.path, join.path));
 }
 
 /** Pairs of columns, a column of each side in each, the right offered by the left's type. */
@@ -358,15 +355,10 @@ function PairNewJoin({
         addJoin(query, stage, { source, strategy, on: () => pairsCondition(done) }, context)
     : undefined;
   const trial = edit?.(env.query);
-  const repeats =
-    trial !== undefined &&
-    trial.refused === undefined &&
-    joinRepeatsRows(
-      trial.query,
-      stage,
-      (trial.query.stages[stage]?.joins?.length ?? 1) - 1,
-      context,
-    );
+  const said =
+    trial !== undefined && trial.refused === undefined
+      ? lastJoinProblems(trial.query, stage, context)
+      : [];
 
   return (
     <form
@@ -401,7 +393,7 @@ function PairNewJoin({
         joined={sides.joined}
         onChange={setStrategy}
       />
-      {repeats ? <RepeatsLine left={leftName(sides)} joined={sides.joined} /> : null}
+      <Problems diagnostics={said} />
       {problem ? (
         <p className="question-filter__error" role="alert">
           {problem}
@@ -457,7 +449,6 @@ function ChangeJoin({ stage, index }: { stage: number; index: number }) {
     env.apply(edit);
   };
   const readable = joinPairs(join.on, join.alias) !== undefined;
-  const repeats = joinRepeatsRows(env.query, stage, index, env.context);
   let body: ReactNode;
   if (!sides) {
     body = null;
@@ -491,7 +482,6 @@ function ChangeJoin({ stage, index }: { stage: number; index: number }) {
         joined={joined}
         onChange={(strategy) => replace({ strategy })}
       />
-      {repeats ? <RepeatsLine left={left} joined={joined} /> : null}
       {problem ? (
         <p className="question-filter__error" role="alert">
           {problem}

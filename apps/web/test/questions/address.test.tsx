@@ -13,7 +13,7 @@ import {
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
-import { DATASOURCE, metadata, ordersQuery } from "./fixtures.tsx";
+import { DATASOURCE, metadata, openLimit, ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
 
 /**
@@ -107,8 +107,7 @@ describe("a draft in the tab", () => {
     const start = `/question/new?${new URLSearchParams(newQuestionSearch(DATASOURCE, { schema: null, name: "orders" }))}`;
     const app = openQuestion(api, start);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Limit the rows" }));
-    const editor = await screen.findByRole("dialog", { name: "Row limit" });
+    const editor = await openLimit(user);
     await user.click(within(editor).getByRole("button", { name: "10 rows" }));
 
     const q = () => (app.router.state.location.search as { q?: string }).q ?? "";
@@ -161,8 +160,7 @@ describe("back and forward through edits", () => {
     const app = openQuestion(api, `/question/${id}`);
     const user = userEvent.setup();
     const limitTo = async (rows: string) => {
-      await user.click(await screen.findByRole("button", { name: /^(Limit the rows|Row limit)/ }));
-      const editor = await screen.findByRole("dialog", { name: "Row limit" });
+      const editor = await openLimit(user);
       await user.click(within(editor).getByRole("button", { name: `${rows} rows` }));
     };
     const limit = () => screen.queryByRole("button", { name: /^Row limit/ })?.textContent ?? null;

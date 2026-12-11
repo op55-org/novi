@@ -193,10 +193,18 @@
   color: var(--ink-3);
 }
 
+/* The choices scroll here, with what reads more of them at their end. */
 .question-choices__list {
   max-height: min(320px, calc(var(--radix-popover-content-available-height, 480px) - 140px));
   margin-top: var(--space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.question-choices__list > .ui-listbox {
+  max-height: none;
   padding: 0;
+  overflow: visible;
 }
 
 .question-choices .ui-item__end {
@@ -308,15 +316,6 @@
   justify-self: start;
 }
 
-/* Said once, where a join may repeat rows: a tint and a line of words. */
-.question-join__repeats {
-  margin: 0;
-  padding: var(--space-2);
-  background: var(--mimosa-wash);
-  border-radius: var(--radius-control);
-  color: var(--ink);
-}
-
 .question-formula-form {
   display: grid;
   gap: var(--space-3);
@@ -408,10 +407,6 @@
 
 .question-formula .question-problems {
   margin: var(--space-2) 0 0;
-}
-
-.question-problems__code {
-  font: var(--text-code);
 }
 
 .question-fields {
@@ -658,6 +653,7 @@
 
 .question-picker__list .question-choices__list {
   max-height: none;
+  overflow: visible;
 }
 
 .question-picker__list .question-choices__search {

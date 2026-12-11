@@ -13,12 +13,11 @@ import type {
  * Joins that repeat rows. "Sum of Price from Products joined with Orders"
  * adds each product's price once for every matching order: that is what SQL
  * says, and almost never what the person meant. The answer is left as it
- * is; a warning on the measure says why it may surprise.
+ * is; one warning on the join says which summaries it changes.
  */
 
 /**
- * Aggregates whose value changes when a row is counted more than once. A
- * minimum, a maximum, and a distinct count do not.
+ * Aggregates whose value changes when a row is counted more than once.
  */
 const REPEAT_SENSITIVE = new Set([
   "count",
@@ -33,57 +32,87 @@ const REPEAT_SENSITIVE = new Set([
   "variance",
 ]);
 
+/** Aggregates a repeated row does not change: a minimum, a maximum, a count of distinct values. */
+const REPEAT_SAFE = new Set(["min", "max", "count-distinct", "approx-distinct"]);
+
 /**
- * Warnings for a stage's measures that read rows an explicit join of the
- * stage may repeat: an aggregation sensitive to repeats that reads a column
- * of the stage's input (or reached from it through foreign keys) or of
- * another join, while a join may match several rows. A join matches at most
- * one row when its condition equates, among other conditions, the joined
- * table's single-column primary key with something; or, for a saved
- * question, its one grouping, or nothing when it returns one row. Joins
- * through foreign keys (`via`) match at most one row.
+ * One warning for each explicit join of a stage that may match several rows
+ * of what the stage reads, at the join, naming the stage's summaries it
+ * changes: those with an aggregate sensitive to repeats that reads no
+ * column (a count of rows) or a column that is not the join's own. A join
+ * that changes none of them is not warned about. A summary whose aggregate
+ * the library cannot place (one a plugin adds) is not named; the warning
+ * says other summaries may be changed too.
+ *
+ * A join matches at most one row when its condition equates, among other
+ * conditions, the joined table's single-column primary key with something;
+ * or, for a saved question, its one grouping, or nothing when it returns
+ * one row. Joins through foreign keys (`via`) match at most one row.
  */
 export function repeatedRows(stage: ResolvedStage, source: ResolvedRelation): Diagnostic[] {
   const repeating = stage.joins.filter((join) => !matchesAtMostOne(join));
-  if (repeating.length === 0) return [];
+  if (repeating.length === 0 || stage.aggregations.length === 0) return [];
+  const memo = new Map<ResolvedExpr, ReadonlySet<ScopeColumn>>();
+  const summaries = stage.aggregations.map((named) => {
+    const calls = aggregateCalls(named.expr);
+    const reads = (keep: (name: string) => boolean) =>
+      calls.filter((call) => keep(call.fn.name)).map((call) => [...columnsRead(call, memo)]);
+    return {
+      name: named.displayName ?? exprText(named.expr),
+      sensitive: reads((name) => REPEAT_SENSITIVE.has(name)),
+      unplaced: reads((name) => !REPEAT_SENSITIVE.has(name) && !REPEAT_SAFE.has(name)),
+    };
+  });
   const warnings: Diagnostic[] = [];
-  for (const named of stage.aggregations) {
-    const seen = new Set<ResolvedExpr>();
-    const read: ScopeColumn[] = [];
-    for (const call of sensitiveCalls(named.expr)) columnsRead(call, seen, read);
-    const found = repeating
-      .map((join) => ({
-        join,
-        column: read.find(
-          (column) => !(column.from.kind === "join" && column.from.alias === join.alias),
-        ),
-      }))
-      .find((candidate) => candidate.column !== undefined);
-    if (!found?.column) continue;
-    const measure = named.displayName ?? exprText(named.expr);
-    const rows = rowsName(found.column, stage, source);
-    const joined = joinName(found.join);
+  for (const join of repeating) {
+    const own = (column: ScopeColumn) =>
+      column.from.kind === "join" && column.from.alias === join.alias;
+    // A call is changed by the join when it counts rows or reads anything but the join's own columns.
+    const changed = (read: ScopeColumn[]) => read.length === 0 || read.some((c) => !own(c));
+    const named: string[] = [];
+    let unsure = false;
+    for (const summary of summaries) {
+      if (summary.sensitive.some(changed)) named.push(summary.name);
+      else if (summary.unplaced.some(changed)) unsure = true;
+    }
+    if (named.length === 0 && !unsure) continue;
     warnings.push({
-      path: named.path,
+      path: join.path,
       code: "join-repeats-rows",
-      message: `${measure} counts each row of ${rows} once for every matching row of ${joined}. To count each row once, join a question that summarizes ${joined} instead.`,
+      message: repeatsMessage(joinName(join), inputName(stage, source), named, unsure),
       severity: "warning",
     });
   }
   return warnings;
 }
 
+/**
+ * "Reviews can match a row of Orders several times, so Sum of Net and Count
+ * count those rows more than once." Followed by what to do about it.
+ */
+function repeatsMessage(joined: string, rows: string, named: string[], unsure: boolean): string {
+  const opening = `${joined} can match a row of ${rows} several times, so`;
+  const remedy = `To count each row once, join a question that summarizes ${joined} instead.`;
+  if (named.length === 0) {
+    return `${opening} some summaries may count those rows more than once. ${remedy}`;
+  }
+  const verb = named.length === 1 ? "counts" : "count";
+  const others = unsure ? ", and other summaries may too" : "";
+  return `${opening} ${andList(named)} ${verb} those rows more than once${others}. ${remedy}`;
+}
+
+/** "A", "A and B", "A, B and C", as the question sentence lists its parts. */
+function andList(items: readonly string[]): string {
+  if (items.length <= 1) return items[0] ?? "";
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
 function joinName(join: ResolvedJoin): string {
   return join.columns[0]?.prefix ?? humanize(join.alias);
 }
 
-/** What the rows a column comes from are called: the input's table, or another join's. */
-function rowsName(column: ScopeColumn, stage: ResolvedStage, source: ResolvedRelation): string {
-  if (column.from.kind === "join") {
-    const alias = column.from.alias;
-    const join = stage.joins.find((candidate) => candidate.alias === alias);
-    return join ? joinName(join) : humanize(alias);
-  }
+/** What the rows a stage reads are called: its table or question, or the previous step. */
+function inputName(stage: ResolvedStage, source: ResolvedRelation): string {
   if (stage.index > 0) return "the previous step";
   if (source.type === "table") return source.relation.displayName;
   if (source.type === "question") return source.name;
@@ -91,11 +120,11 @@ function rowsName(column: ScopeColumn, stage: ResolvedStage, source: ResolvedRel
 }
 
 /**
- * The aggregate calls in an expression that a repeated row changes. Each
- * custom column is walked once, however often it is used, so the walk is
- * linear in the size of the question.
+ * The aggregate calls in an expression, outermost first. Each custom column
+ * is walked once, however often it is used, so the walk is linear in the
+ * size of the question.
  */
-function sensitiveCalls(
+function aggregateCalls(
   expr: ResolvedExpr,
   seen: Set<ResolvedExpr> = new Set(),
   found: ResolvedCall[] = [],
@@ -103,41 +132,42 @@ function sensitiveCalls(
   if (expr.kind === "custom") {
     if (!seen.has(expr.definition)) {
       seen.add(expr.definition);
-      sensitiveCalls(expr.definition, seen, found);
+      aggregateCalls(expr.definition, seen, found);
     }
   } else if (expr.kind === "call") {
-    if (expr.fn.kind === "aggregate") {
-      if (REPEAT_SENSITIVE.has(expr.fn.name)) found.push(expr);
-    } else {
-      for (const arg of expr.args) sensitiveCalls(arg, seen, found);
-    }
+    if (expr.fn.kind === "aggregate") found.push(expr);
+    else for (const arg of expr.args) aggregateCalls(arg, seen, found);
   }
   return found;
 }
 
-/** The columns an expression reads, through the custom columns it uses, each walked once. */
+/**
+ * The columns an expression reads, through the custom columns it uses.
+ * Each custom column's are found once and kept in `memo`, so a chain of
+ * custom columns built on each other is walked in linear time.
+ */
 function columnsRead(
   expr: ResolvedExpr,
-  seen: Set<ResolvedExpr> = new Set(),
-  found: ScopeColumn[] = [],
-): ScopeColumn[] {
+  memo: Map<ResolvedExpr, ReadonlySet<ScopeColumn>>,
+): ReadonlySet<ScopeColumn> {
   switch (expr.kind) {
     case "column":
-      found.push(expr.column);
-      break;
-    case "custom":
-      if (!seen.has(expr.definition)) {
-        seen.add(expr.definition);
-        columnsRead(expr.definition, seen, found);
-      }
-      break;
-    case "call":
-      for (const arg of expr.args) columnsRead(arg, seen, found);
-      break;
+      return new Set([expr.column]);
+    case "custom": {
+      const known = memo.get(expr.definition);
+      if (known) return known;
+      const found = columnsRead(expr.definition, memo);
+      memo.set(expr.definition, found);
+      return found;
+    }
+    case "call": {
+      const found = new Set<ScopeColumn>();
+      for (const arg of expr.args) for (const column of columnsRead(arg, memo)) found.add(column);
+      return found;
+    }
     default:
-      break;
+      return new Set();
   }
-  return found;
 }
 
 /**

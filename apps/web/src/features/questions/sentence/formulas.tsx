@@ -282,7 +282,6 @@ export function FormulaField({
               <span className="question-problems__kind">
                 {problem.severity === "error" ? t("Error:") : t("Warning:")}
               </span>{" "}
-              {snippet(text, problem)}
               {problem.message}
             </li>
           ))}
@@ -291,6 +290,10 @@ export function FormulaField({
     </div>
   );
 }
+
+/** What the query library says of a formula with nothing written, said when one is added so. */
+const unwritten = (env: ReturnType<typeof useSentenceEnvironment>, target: FormulaTarget) =>
+  readFormula(env.query, target, "", env.context).problems[0]?.message;
 
 const hasErrorsIn = (problems: readonly FormulaProblem[]) =>
   problems.some((problem) => problem.severity === "error");
@@ -325,17 +328,6 @@ function marks(text: string, problems: readonly FormulaProblem[]): ReactNode[] {
   });
   out.push(text.slice(at));
   return out;
-}
-
-/** The words a problem is about, quoted before its message, where they are a short part of the formula. */
-function snippet(text: string, problem: FormulaProblem): ReactNode {
-  const words = text.slice(problem.from, problem.to).trim();
-  if (words === "" || words === text.trim() || words.length > 40) return null;
-  return (
-    <>
-      <code className="question-problems__code">{words}</code>{" "}
-    </>
-  );
 }
 
 /** What is said under a formula: its kind of result, when it has no error. */
@@ -394,7 +386,7 @@ export function CustomColumnEditor({ stage, at, close }: EditorProps) {
       return;
     }
     if (!reading?.expr || hasErrorsIn(reading.problems)) {
-      setProblem(reading === undefined ? t("Write a formula.") : undefined);
+      setProblem(reading === undefined ? unwritten(env, target) : undefined);
       return;
     }
     const expr = reading.expr;
@@ -472,7 +464,7 @@ export function MeasureFormula({
     event?.preventDefault();
     const reading = formula.now();
     if (!reading?.expr || hasErrorsIn(reading.problems)) {
-      setProblem(reading === undefined ? t("Write a formula.") : undefined);
+      setProblem(reading === undefined ? unwritten(env, target) : undefined);
       return;
     }
     const expr = reading.expr;

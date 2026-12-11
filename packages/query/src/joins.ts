@@ -1,6 +1,5 @@
 import type { ColumnExpr, Expr, Source, StructuredQuery } from "@novi/core";
 import { addJoin, type EditContext } from "./edits.ts";
-import { matchesAtMostOne } from "./repeats.ts";
 import { resolve } from "./resolve.ts";
 import { type ScopeEntry, type ScopeGroup, scopeOf } from "./scope.ts";
 
@@ -112,19 +111,4 @@ export function joinSides(
     right: right.columns,
     joined: right.displayName,
   };
-}
-
-/**
- * Whether a row the step reads may match several rows of the join at
- * `index`: no key says it matches at most one, so a sum or a count of the
- * step may count it more than once. False when there is no such join.
- */
-export function joinRepeatsRows(
-  query: StructuredQuery,
-  stage: number,
-  index: number,
-  context: EditContext,
-): boolean {
-  const join = resolve(query, context.metadata, context).stages[stage]?.joins[index];
-  return join !== undefined && !matchesAtMostOne(join);
 }

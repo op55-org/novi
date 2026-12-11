@@ -231,13 +231,15 @@ function checkCase(call: CallInfo): string | undefined {
   for (let index = 0; index < pairs; index++) {
     const condition = call.args[index * 2];
     if (condition && condition.type !== "boolean" && condition.type !== "unknown") {
-      return `Argument ${index * 2 + 1} of a case must be a condition.`;
+      return `Value ${index * 2 + 1} of a case is where a condition goes: write a comparison there, such as [Status] = "paid".`;
     }
   }
   let type: BaseType = "unknown";
   for (const index of caseValues(call)) {
     const next = commonType(type, call.args[index]?.type ?? "unknown");
-    if (next === undefined) return "Every value of a case must be of one type.";
+    if (next === undefined) {
+      return "A case gives values of one kind: write a number for each, or text for each, or a time for each.";
+    }
     type = next;
   }
   return undefined;
@@ -299,7 +301,7 @@ export const CAST_FUNCTIONS: FunctionDef[] = [
       const family = familyOf(call.args[0]?.type ?? "unknown");
       return family === "any" || family === "string" || family === "number"
         ? undefined
-        : "As a number reads text or numbers only.";
+        : "As a number reads text or numbers only: give it a column of text or of numbers.";
     },
     format: ([a]) => `${a} as a number`,
   }),

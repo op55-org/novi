@@ -120,6 +120,9 @@ export const attributeExprSchema = z.strictObject({
  */
 export const MAX_EXPR_DEPTH = 64;
 
+/** How many values one call may be given. */
+export const MAX_CALL_ARGS = 1000;
+
 /**
  * How deeply calls nest in a value, counted without recursion so any input
  * can be measured; stops counting past `limit`.
@@ -149,7 +152,7 @@ const exprShape: z.ZodType<Expr> = z.lazy(() =>
     z.strictObject({
       type: z.literal("call"),
       fn: z.string().min(1).max(64),
-      args: z.array(exprShape).max(1000),
+      args: z.array(exprShape).max(MAX_CALL_ARGS),
       options: z.record(z.string(), jsonSchema).optional(),
     }),
   ]),

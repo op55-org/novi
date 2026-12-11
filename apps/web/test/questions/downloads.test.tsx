@@ -6,7 +6,7 @@ import { endRequests } from "../../src/api/index.ts";
 import { downloadRun } from "../../src/features/runs/download.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
-import { ordersQuery } from "./fixtures.tsx";
+import { openLimit, ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
 
 /**
@@ -62,8 +62,7 @@ describe("downloading a question's rows", () => {
     });
 
     // A change makes a draft: its rows are the query's as it stands.
-    await user.click(screen.getByRole("button", { name: "Limit the rows" }));
-    const editor = await screen.findByRole("dialog", { name: "Row limit" });
+    const editor = await openLimit(user);
     await user.click(within(editor).getByRole("button", { name: "10 rows" }));
     await screen.findByRole("button", { name: "Save changes" });
     await waitFor(() => expect(api.runs.at(-1)?.query?.stages[0]?.limit).toBe(10));

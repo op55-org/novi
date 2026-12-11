@@ -10,7 +10,7 @@ import { me } from "../admin/harness.tsx";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { refusingStorage } from "../storage.ts";
 import { useBoxes } from "../visualization/harness.tsx";
-import { DATASOURCE, ordersQuery } from "./fixtures.tsx";
+import { DATASOURCE, openLimit, ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
 
 /**
@@ -43,8 +43,7 @@ const asksBeforeUnload = (router: AnyRouter) =>
     .some((blocker: { enableBeforeUnload?: unknown }) => blocker.enableBeforeUnload !== false);
 
 async function addLimit(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("button", { name: /^(Limit the rows|Row limit)/ }));
-  const editor = await screen.findByRole("dialog", { name: "Row limit" });
+  const editor = await openLimit(user);
   await user.click(within(editor).getByRole("button", { name: "10 rows" }));
   await screen.findByRole("button", { name: /^Row limit: .*10/ });
 }
@@ -57,7 +56,7 @@ describe("a question's draft this browser will not store", () => {
     const api = shop();
     const tab = openQuestion(api, ORDERS);
     const user = userEvent.setup();
-    await screen.findByRole("button", { name: "Limit the rows" });
+    await screen.findByRole("button", { name: "Add to the question" });
     expect(asksBeforeUnload(tab.router)).toBe(false);
     storage.full = true;
     await addLimit(user);

@@ -4,6 +4,7 @@ import { type ReactNode, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import {
   Button,
+  Combobox,
   type Command,
   CommandPalette,
   ConfirmDialog,
@@ -101,6 +102,40 @@ describe("Phrase", () => {
     wrap(<Question />);
     await user.click(screen.getByRole("button", { name: "Add a filter" }));
     expect(await screen.findByRole("dialog", { name: "Add a filter" })).toBeTruthy();
+  });
+});
+
+describe("Combobox", () => {
+  function Pick() {
+    const [value, setValue] = useState<string | null>(null);
+    return (
+      <Combobox
+        aria-label="Column of Orders"
+        searchLabel="Search columns"
+        value={value}
+        onValueChange={setValue}
+        options={[
+          { value: "id", label: "ID" },
+          { value: "customer", label: "Customer ID" },
+        ]}
+      />
+    );
+  }
+
+  it("opens a list named as it is, chooses with the keyboard, and returns focus to it", async () => {
+    wrap(<Pick />);
+    const user = userEvent.setup();
+    await user.tab();
+    const trigger = screen.getByRole("button", { name: "Column of Orders" });
+    expect(document.activeElement).toBe(trigger);
+    await user.keyboard("{ArrowDown}");
+    const list = await screen.findByRole("dialog", { name: "Column of Orders" });
+    expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Search columns" }));
+    expect(list.contains(document.activeElement)).toBe(true);
+    await user.keyboard("cust{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.textContent).toBe("Customer ID");
   });
 });
 

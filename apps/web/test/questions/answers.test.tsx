@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../../src/api/index.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
-import { DATASOURCE, ordersQuery } from "./fixtures.tsx";
+import { DATASOURCE, openLimit, ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
 
 /**
@@ -134,8 +134,7 @@ describe("an answer and the question that produced it", () => {
     await chart();
     // A change: the draft runs as a query of its own, slowly.
     api.runsGate.close();
-    await user.click(screen.getByRole("button", { name: "Limit the rows" }));
-    const editor = await screen.findByRole("dialog", { name: "Row limit" });
+    const editor = await openLimit(user);
     await user.click(within(editor).getByRole("button", { name: "10 rows" }));
     await waitFor(() => expect(api.runs).toHaveLength(2));
     expect(lastRunCancelled(api)).toBe(false);

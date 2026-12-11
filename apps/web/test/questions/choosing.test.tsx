@@ -8,7 +8,7 @@ import { pickCollection } from "../pick.ts";
 import { toastSaying } from "../toast.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { refuse } from "../wire.ts";
-import { ordersQuery } from "./fixtures.tsx";
+import { openLimit, ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, OTHER_COLLECTION_ID, openQuestion, savedQuestion } from "./harness.tsx";
 
 /**
@@ -74,8 +74,7 @@ const MINE = {
   query: {
     words: "what it asks",
     make: async (user: User) => {
-      await user.click(await screen.findByRole("button", { name: "Limit the rows" }));
-      const editor = await screen.findByRole("dialog", { name: "Row limit" });
+      const editor = await openLimit(user);
       await user.click(within(editor).getByRole("button", { name: "10 rows" }));
       await screen.findByRole("button", { name: "Save changes" });
     },
