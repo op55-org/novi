@@ -1,0 +1,620 @@
+{
+  "visualization": "map",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "map", "settings": {} },
+      "account": {
+        "type": "map",
+        "drawing": {
+          "annotations": ["countries"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "points": {
+              "dimensions": ["city", "latitude", "longitude"],
+              "measures": ["count"],
+              "table": {
+                "rows": 12,
+                "fields": {
+                  "city": "category 2e6bc30d",
+                  "count": "number aada3d07",
+                  "count_2": "number 6f75672a",
+                  "latitude": "number 0eac7ce5",
+                  "longitude": "number 73aa0296",
+                  "sum_total": "number f85041e1"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "City", "match": "city" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "city" },
+              {
+                "format": { "maximumFractionDigits": 4 },
+                "label": "Latitude",
+                "match": "latitude"
+              },
+              {
+                "format": { "maximumFractionDigits": 4 },
+                "label": "Longitude",
+                "match": "longitude"
+              },
+              { "label": "Customers", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              { "label": "Orders", "match": "count_2" },
+              { "expectMissing": true, "match": "count_2" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "id": "countries",
+                  "labelField": "name",
+                  "stroke": "#ffffff",
+                  "strokeWidth": 0.6,
+                  "type": "geoshape"
+                },
+                "table": {
+                  "rows": 176,
+                  "fields": { "geometry": "geometry 80988cdb", "name": "category 4817d56b" }
+                }
+              },
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "points",
+                  "labelField": "city",
+                  "latitude": "latitude",
+                  "longitude": "longitude",
+                  "radiusRange": [3, 18],
+                  "size": "count",
+                  "type": "geopoint"
+                },
+                "table": {
+                  "rows": 12,
+                  "fields": {
+                    "city": "category 2e6bc30d",
+                    "count": "number aada3d07",
+                    "count_2": "number 6f75672a",
+                    "latitude": "number 0eac7ce5",
+                    "longitude": "number 73aa0296",
+                    "sum_total": "number f85041e1"
+                  }
+                }
+              }
+            ],
+            "projection": {
+              "fit": [[13.202, 39.143], [25.201999999999998, 46.143]],
+              "type": "mercator"
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"top\"",
+      "stored": { "type": "map", "settings": { "legend": "top" } },
+      "account": {
+        "type": "map",
+        "drawing": {
+          "annotations": ["countries"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "points": {
+              "dimensions": ["city", "latitude", "longitude"],
+              "measures": ["count"],
+              "table": {
+                "rows": 12,
+                "fields": {
+                  "city": "category 2e6bc30d",
+                  "count": "number aada3d07",
+                  "count_2": "number 6f75672a",
+                  "latitude": "number 0eac7ce5",
+                  "longitude": "number 73aa0296",
+                  "sum_total": "number f85041e1"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "City", "match": "city" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "city" },
+              {
+                "format": { "maximumFractionDigits": 4 },
+                "label": "Latitude",
+                "match": "latitude"
+              },
+              {
+                "format": { "maximumFractionDigits": 4 },
+                "label": "Longitude",
+                "match": "longitude"
+              },
+              { "label": "Customers", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              { "label": "Orders", "match": "count_2" },
+              { "expectMissing": true, "match": "count_2" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "id": "countries",
+                  "labelField": "name",
+                  "stroke": "#ffffff",
+                  "strokeWidth": 0.6,
+                  "type": "geoshape"
+                },
+                "table": {
+                  "rows": 176,
+                  "fields": { "geometry": "geometry 80988cdb", "name": "category 4817d56b" }
+                }
+              },
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "points",
+                  "labelField": "city",
+                  "latitude": "latitude",
+                  "longitude": "longitude",
+                  "radiusRange": [3, 18],
+                  "size": "count",
+                  "type": "geopoint"
+                },
+                "table": {
+                  "rows": 12,
+                  "fields": {
+                    "city": "category 2e6bc30d",
+                    "count": "number aada3d07",
+                    "count_2": "number 6f75672a",
+                    "latitude": "number 0eac7ce5",
+                    "longitude": "number 73aa0296",
+                    "sum_total": "number f85041e1"
+                  }
+                }
+              }
+            ],
+            "projection": {
+              "fit": [[13.202, 39.143], [25.201999999999998, 46.143]],
+              "type": "mercator"
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"bottom\"",
+      "stored": { "type": "map", "settings": { "legend": "bottom" } },
+      "account": {
+        "type": "map",
+        "drawing": {
+          "annotations": ["countries"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "points": {
+              "dimensions": ["city", "latitude", "longitude"],
+              "measures": ["count"],
+              "table": {
+                "rows": 12,
+                "fields": {
+                  "city": "category 2e6bc30d",
+                  "count": "number aada3d07",
+                  "count_2": "number 6f75672a",
+                  "latitude": "number 0eac7ce5",
+                  "longitude": "number 73aa0296",
+                  "sum_total": "number f85041e1"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "City", "match": "city" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "city" },
+              {
+                "format": { "maximumFractionDigits": 4 },
+                "label": "Latitude",
+                "match": "latitude"
+              },
+              {
+                "format": { "maximumFractionDigits": 4 },
+                "label": "Longitude",
+                "match": "longitude"
+              },
+              { "label": "Customers", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              { "label": "Orders", "match": "count_2" },
+              { "expectMissing": true, "match": "count_2" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "id": "countries",
+                  "labelField": "name",
+                  "stroke": "#ffffff",
+                  "strokeWidth": 0.6,
+                  "type": "geoshape"
+                },
+                "table": {
+                  "rows": 176,
+                  "fields": { "geometry": "geometry 80988cdb", "name": "category 4817d56b" }
+                }
+              },
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "points",
+                  "labelField": "city",
+                  "latitude": "latitude",
+                  "longitude": "longitude",
+                  "radiusRange": [3, 18],
+                  "size": "count",
+                  "type": "geopoint"
+                },
+                "table": {
+                  "rows": 12,
+                  "fields": {
+                    "city": "category 2e6bc30d",
+                    "count": "number aada3d07",
+                    "count_2": "number 6f75672a",
+                    "latitude": "number 0eac7ce5",
+                    "longitude": "number 73aa0296",
+                    "sum_total": "number f85041e1"
+                  }
+                }
+              }
+            ],
+            "projection": {
+              "fit": [[13.202, 39.143], [25.201999999999998, 46.143]],
+              "type": "mercator"
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"right\"",
+      "stored": { "type": "map", "settings": { "legend": "right" } },
+      "account": {
+        "type": "map",
+        "drawing": {
+          "annotations": ["countries"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "points": {
+              "dimensions": ["city", "latitude", "longitude"],
+              "measures": ["count"],
+              "table": {
+                "rows": 12,
+                "fields": {
+                  "city": "category 2e6bc30d",
+                  "count": "number aada3d07",
+                  "count_2": "number 6f75672a",
+                  "latitude": "number 0eac7ce5",
+                  "longitude": "number 73aa0296",
+                  "sum_total": "number f85041e1"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "City", "match": "city" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "city" },
+              {
+                "format": { "maximumFractionDigits": 4 },
+                "label": "Latitude",
+                "match": "latitude"
+              },
+              {
+                "format": { "maximumFractionDigits": 4 },
+                "label": "Longitude",
+                "match": "longitude"
+              },
+              { "label": "Customers", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              { "label": "Orders", "match": "count_2" },
+              { "expectMissing": true, "match": "count_2" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "id": "countries",
+                  "labelField": "name",
+                  "stroke": "#ffffff",
+                  "strokeWidth": 0.6,
+                  "type": "geoshape"
+                },
+                "table": {
+                  "rows": 176,
+                  "fields": { "geometry": "geometry 80988cdb", "name": "category 4817d56b" }
+                }
+              },
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "points",
+                  "labelField": "city",
+                  "latitude": "latitude",
+                  "longitude": "longitude",
+                  "radiusRange": [3, 18],
+                  "size": "count",
+                  "type": "geopoint"
+                },
+                "table": {
+                  "rows": 12,
+                  "fields": {
+                    "city": "category 2e6bc30d",
+                    "count": "number aada3d07",
+                    "count_2": "number 6f75672a",
+                    "latitude": "number 0eac7ce5",
+                    "longitude": "number 73aa0296",
+                    "sum_total": "number f85041e1"
+                  }
+                }
+              }
+            ],
+            "projection": {
+              "fit": [[13.202, 39.143], [25.201999999999998, 46.143]],
+              "type": "mercator"
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "legend \"none\"",
+      "stored": { "type": "map", "settings": { "legend": "none" } },
+      "account": {
+        "type": "map",
+        "drawing": {
+          "annotations": ["countries"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "points": {
+              "dimensions": ["city", "latitude", "longitude"],
+              "measures": ["count"],
+              "table": {
+                "rows": 12,
+                "fields": {
+                  "city": "category 2e6bc30d",
+                  "count": "number aada3d07",
+                  "count_2": "number 6f75672a",
+                  "latitude": "number 0eac7ce5",
+                  "longitude": "number 73aa0296",
+                  "sum_total": "number f85041e1"
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "City", "match": "city" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "city" },
+              {
+                "format": { "maximumFractionDigits": 4 },
+                "label": "Latitude",
+                "match": "latitude"
+              },
+              {
+                "format": { "maximumFractionDigits": 4 },
+                "label": "Longitude",
+                "match": "longitude"
+              },
+              { "label": "Customers", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              { "label": "Orders", "match": "count_2" },
+              { "expectMissing": true, "match": "count_2" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "id": "countries",
+                  "labelField": "name",
+                  "stroke": "#ffffff",
+                  "strokeWidth": 0.6,
+                  "type": "geoshape"
+                },
+                "table": {
+                  "rows": 176,
+                  "fields": { "geometry": "geometry 80988cdb", "name": "category 4817d56b" }
+                }
+              },
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "points",
+                  "labelField": "city",
+                  "latitude": "latitude",
+                  "longitude": "longitude",
+                  "radiusRange": [3, 18],
+                  "size": "count",
+                  "type": "geopoint"
+                },
+                "table": {
+                  "rows": 12,
+                  "fields": {
+                    "city": "category 2e6bc30d",
+                    "count": "number aada3d07",
+                    "count_2": "number 6f75672a",
+                    "latitude": "number 0eac7ce5",
+                    "longitude": "number 73aa0296",
+                    "sum_total": "number f85041e1"
+                  }
+                }
+              }
+            ],
+            "projection": {
+              "fit": [[13.202, 39.143], [25.201999999999998, 46.143]],
+              "type": "mercator"
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

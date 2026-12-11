@@ -1,0 +1,380 @@
+{
+  "visualization": "table",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "table", "settings": {} },
+      "account": {
+        "type": "table",
+        "drawing": {
+          "columns": [
+            {
+              "bar": false,
+              "colored": false,
+              "column": "id",
+              "hidden": false,
+              "measure": false,
+              "width": 120
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "created_at",
+              "hidden": false,
+              "measure": false,
+              "width": 168
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "status",
+              "hidden": false,
+              "measure": false,
+              "width": 180
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "product__category",
+              "hidden": false,
+              "measure": false,
+              "width": 180
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "quantity",
+              "hidden": false,
+              "measure": true,
+              "width": 120
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "total",
+              "hidden": false,
+              "measure": true,
+              "width": 120
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "discount",
+              "hidden": false,
+              "measure": true,
+              "width": 120
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "first_order",
+              "hidden": false,
+              "measure": false,
+              "width": 96
+            }
+          ],
+          "fields": [
+            {
+              "format": { "maximumFractionDigits": 0, "useGrouping": false },
+              "label": "ID",
+              "match": "id"
+            },
+            { "label": "Created at", "match": "created_at" },
+            { "label": "Status", "match": "status" },
+            { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+            { "label": "Product → Category", "match": "product__category" },
+            {
+              "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+              "match": "product__category"
+            },
+            { "format": { "maximumFractionDigits": 0 }, "label": "Quantity", "match": "quantity" },
+            { "expectMissing": true, "match": "quantity" },
+            {
+              "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+              "label": "Total",
+              "match": "total"
+            },
+            { "expectMissing": true, "match": "total" },
+            {
+              "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+              "label": "Discount",
+              "match": "discount"
+            },
+            { "expectMissing": true, "match": "discount" },
+            {
+              "label": "First order",
+              "mappings": [{ "text": "Yes", "value": "true" }, { "text": "No", "value": "false" }],
+              "match": "first_order"
+            },
+            {
+              "mappings": [
+                { "text": "(empty)", "value": "(empty)" },
+                { "text": "Yes", "value": "true" },
+                { "text": "No", "value": "false" }
+              ],
+              "match": "first_order"
+            }
+          ],
+          "kind": "grid",
+          "locale": "en-US",
+          "rowCount": 40,
+          "timeZone": "UTC",
+          "totals": null,
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "totals true",
+      "stored": { "type": "table", "settings": { "totals": true } },
+      "account": {
+        "type": "table",
+        "drawing": {
+          "columns": [
+            {
+              "bar": false,
+              "colored": false,
+              "column": "id",
+              "hidden": false,
+              "measure": false,
+              "width": 120
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "created_at",
+              "hidden": false,
+              "measure": false,
+              "width": 168
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "status",
+              "hidden": false,
+              "measure": false,
+              "width": 180
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "product__category",
+              "hidden": false,
+              "measure": false,
+              "width": 180
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "quantity",
+              "hidden": false,
+              "measure": true,
+              "width": 120
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "total",
+              "hidden": false,
+              "measure": true,
+              "width": 120
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "discount",
+              "hidden": false,
+              "measure": true,
+              "width": 120
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "first_order",
+              "hidden": false,
+              "measure": false,
+              "width": 96
+            }
+          ],
+          "fields": [
+            {
+              "format": { "maximumFractionDigits": 0, "useGrouping": false },
+              "label": "ID",
+              "match": "id"
+            },
+            { "label": "Created at", "match": "created_at" },
+            { "label": "Status", "match": "status" },
+            { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+            { "label": "Product → Category", "match": "product__category" },
+            {
+              "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+              "match": "product__category"
+            },
+            { "format": { "maximumFractionDigits": 0 }, "label": "Quantity", "match": "quantity" },
+            { "expectMissing": true, "match": "quantity" },
+            {
+              "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+              "label": "Total",
+              "match": "total"
+            },
+            { "expectMissing": true, "match": "total" },
+            {
+              "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+              "label": "Discount",
+              "match": "discount"
+            },
+            { "expectMissing": true, "match": "discount" },
+            {
+              "label": "First order",
+              "mappings": [{ "text": "Yes", "value": "true" }, { "text": "No", "value": "false" }],
+              "match": "first_order"
+            },
+            {
+              "mappings": [
+                { "text": "(empty)", "value": "(empty)" },
+                { "text": "Yes", "value": "true" },
+                { "text": "No", "value": "false" }
+              ],
+              "match": "first_order"
+            }
+          ],
+          "kind": "grid",
+          "locale": "en-US",
+          "rowCount": 40,
+          "timeZone": "UTC",
+          "totals": { "discount": "sum", "quantity": "sum", "total": "sum" },
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "totals false",
+      "stored": { "type": "table", "settings": { "totals": false } },
+      "account": {
+        "type": "table",
+        "drawing": {
+          "columns": [
+            {
+              "bar": false,
+              "colored": false,
+              "column": "id",
+              "hidden": false,
+              "measure": false,
+              "width": 120
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "created_at",
+              "hidden": false,
+              "measure": false,
+              "width": 168
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "status",
+              "hidden": false,
+              "measure": false,
+              "width": 180
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "product__category",
+              "hidden": false,
+              "measure": false,
+              "width": 180
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "quantity",
+              "hidden": false,
+              "measure": true,
+              "width": 120
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "total",
+              "hidden": false,
+              "measure": true,
+              "width": 120
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "discount",
+              "hidden": false,
+              "measure": true,
+              "width": 120
+            },
+            {
+              "bar": false,
+              "colored": false,
+              "column": "first_order",
+              "hidden": false,
+              "measure": false,
+              "width": 96
+            }
+          ],
+          "fields": [
+            {
+              "format": { "maximumFractionDigits": 0, "useGrouping": false },
+              "label": "ID",
+              "match": "id"
+            },
+            { "label": "Created at", "match": "created_at" },
+            { "label": "Status", "match": "status" },
+            { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
+            { "label": "Product → Category", "match": "product__category" },
+            {
+              "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+              "match": "product__category"
+            },
+            { "format": { "maximumFractionDigits": 0 }, "label": "Quantity", "match": "quantity" },
+            { "expectMissing": true, "match": "quantity" },
+            {
+              "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+              "label": "Total",
+              "match": "total"
+            },
+            { "expectMissing": true, "match": "total" },
+            {
+              "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+              "label": "Discount",
+              "match": "discount"
+            },
+            { "expectMissing": true, "match": "discount" },
+            {
+              "label": "First order",
+              "mappings": [{ "text": "Yes", "value": "true" }, { "text": "No", "value": "false" }],
+              "match": "first_order"
+            },
+            {
+              "mappings": [
+                { "text": "(empty)", "value": "(empty)" },
+                { "text": "Yes", "value": "true" },
+                { "text": "No", "value": "false" }
+              ],
+              "match": "first_order"
+            }
+          ],
+          "kind": "grid",
+          "locale": "en-US",
+          "rowCount": 40,
+          "timeZone": "UTC",
+          "totals": null,
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

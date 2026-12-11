@@ -428,6 +428,32 @@ Whose each setting keyed by a value or a name is:
 | A gauge's `bands` | Their ends along the dial | The dial, as its ends are: they stay when its number changes |
 | A map's regions | | Nothing is set for one: the countries are the ground the points stand on |
 
+### What stored settings draw
+
+`packages/viz/test/corpus/` keeps, for each built-in visualization,
+settings as a question stores them (none, its example's, and each option
+of its panel's choices and toggles) and the suite's account of what each
+draws on the visualization's own example: the drawing as data, with each
+table Herceg is handed written as its fields, their kinds, a digest of
+their values, and its rows; the notices in their words; and the settings
+set aside. No pixels.
+
+A change that draws a stored document otherwise fails
+`test/corpus/corpus.test.ts`, naming the document and the first place
+its account parts from the one kept. When the change is meant, either:
+
+- step the visualization's `settingsVersion`, with an upgrade, so that
+  settings stored before still draw as they did; or
+- write the corpus again, and say in the commit which stored settings
+  draw otherwise, and why:
+
+  ```sh
+  pnpm --filter @novi/viz corpus
+  ```
+
+A visualization added gets its corpus the same way; one without a file
+fails until it has one.
+
 ### Tests
 
 Every visualization in a registry is held to one suite without a test of
@@ -442,10 +468,17 @@ share the run.
 - a cross of what goes wrong (`test/cross.ts`): names, times, numbers,
   and bins as groupings, alone and in pairs, two times among them; one or
   two measures, both adding up, one, or neither; a value missing in each
-  column in turn; negative and zero values; both signs in every stack; a
-  group on two rows; a row left out, so series do not cover the same
-  positions; a period with no rows; a result cut short; and places named
-  two ways, with where each lies;
+  column in turn, at the end, and in every row of one series; negative
+  and zero values; 1e-12 beside 1e18; both signs in every stack; a group
+  on two rows; a group of no value beside groups named "(empty)" and
+  "null"; names alike but for case or a trailing space; one row, and
+  none; a row left out, so series do not cover the same positions; a
+  period with no rows; a result cut short; and places named two ways,
+  with where each lies;
+- results hard by their size or their times, each once: 5,000 groups,
+  200 series, a grouping of dates, days and hours across New York's clock
+  change in its own zone, weeks from a Sunday with one missing, and one
+  week;
 - every registered visualization's own `example`, its own drawn with the
   settings the example gives.
 
@@ -574,7 +607,13 @@ values held by what it hands Herceg.
 listed in `test/known.ts` (and `KNOWN_SMALL` in `test/sizes.ts`) with
 why it is left and an example that shows it; `test/known.test.ts` keeps
 each as a skipped test under its name. A listed fault is left out of its
-visualization's failures, and a failure itself once nothing shows it.
+visualization's failures, under the results and settings its `where`
+names if it names any, and is a failure itself once nothing shows it.
+
+**Too small for any screen.** A part a billionth or less of the largest
+its axis or mark draws (a bar of 1e-12 beside one of 1e18) is drawn true
+to its size, short of a pixel at any size: the suite neither looks for
+it nor refuses it where Herceg lists it.
 
 **The checker is tested** by charts made to be wrong
 (`test/mutants.test.ts`), each failing for its own reason: one that
