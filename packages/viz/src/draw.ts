@@ -1,5 +1,5 @@
 import { COLUMN_SETTINGS_KEY, type Json, NoviError, type ResultSet } from "@novi/core";
-import { type MeasureText, renderToSVG } from "herceg";
+import { ChartError, type MeasureText, renderToSVG } from "herceg";
 import { columnNamed } from "./columns.ts";
 import type {
   Drawing,
@@ -351,9 +351,13 @@ export function chartToSVG(
   }
 }
 
-/** Whether Herceg refused a chart's titles, and would write it without. */
+/**
+ * Whether Herceg refused a chart's titles, and would write it without: an
+ * `unsupported` error at the export's `tooltip`. Anything else it says of
+ * that setting (a value it does not know) is a fault of this code, and thrown.
+ */
 function refusesTitles(error: unknown): boolean {
-  return error instanceof Error && error.message.startsWith("renderToSVG tooltip:");
+  return error instanceof ChartError && error.code === "unsupported" && error.path === "tooltip";
 }
 
 /**
