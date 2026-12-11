@@ -1,0 +1,672 @@
+import type {
+  BaseType,
+  Expr,
+  NamedExpr,
+  OrderBy,
+  QueryColumn,
+  RelationInfo,
+  Stage,
+  StructuredQuery,
+  TableView,
+  ViewAggregate,
+  ViewGroupValue,
+  ViewWindow,
+} from "@novi/core";
+import { call, col, identifierSchema, lit, QUERY_VERSION } from "@novi/core";
+import { rowsOf } from "./describe.ts";
+import { valueConstant } from "./drills.ts";
+import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
+
+/**
+ * Views of a question's answer, read a window at a time ("Large tables" in
+ * the architecture): which of the answer's columns a view may sort, group,
+ * and aggregate; the one total order a reading's windows share; places in
+ * that order; and the query a window is, a stage over the question that
+ * the compiler writes like any other.
+ */
+
+/** The id a window's query names the question it reads by (`StatementOptions.questions`). */
+export const VIEW_SOURCE = "view-source";
+
+/** Why a view cannot be read, or a table cannot read on: words for the person, and a code. */
+export interface ViewRefusal {
+  refused: true;
+  /**
+   * - `invalid`: the view names a column the answer does not have, or asks
+   *   of one what its type does not do.
+   * - `no-order`: the rows come in no particular order: sorting reads on.
+   * - `unsortable`: rows have no key, and a column cannot be put in an
+   *   order (or the engine's text order is not total), so ties cannot be
+   *   told apart.
+   * - `limited`: the question keeps only some of its rows, which may differ
+   *   between two windows.
+   */
+  code: "invalid" | "no-order" | "unsortable" | "limited";
+  message: string;
+}
+
+const refuse = (code: ViewRefusal["code"], message: string): ViewRefusal => ({
+  refused: true,
+  code,
+  message,
+});
+
+/** Whether a value is a refusal. */
+export const isViewRefusal = (value: unknown): value is ViewRefusal =>
+  typeof value === "object" && value !== null && (value as { refused?: unknown }).refused === true;
+
+const SORTABLE: ReadonlySet<BaseType> = new Set([
+  "string",
+  "integer",
+  "float",
+  "decimal",
+  "boolean",
+  "date",
+  "datetime",
+]);
+const NUMBERS: ReadonlySet<BaseType> = new Set(["integer", "float", "decimal"]);
+
+/** Whether the database can put a column of the answer in order for a view. */
+export function viewSorts(column: Pick<QueryColumn, "baseType" | "name">): boolean {
+  return SORTABLE.has(column.baseType) && identifierSchema.safeParse(column.name).success;
+}
+
+/**
+ * Whether a view may group by a column's values: one whose values are
+ * shown as they are stored. A time groups only where it is already a
+ * bucket (`unit`): a time's own values can be finer than the millisecond
+ * it is shown to, and its buckets are not in this piece.
+ */
+export function viewGroups(column: Pick<QueryColumn, "baseType" | "name" | "unit">): boolean {
+  if (!viewSorts(column)) return false;
+  return column.baseType !== "datetime" || column.unit !== undefined;
+}
+
+/** Whether an aggregate's function applies to a column of the answer. */
+export function viewAggregates(
+  fn: "count" | "sum" | "avg" | "min" | "max",
+  column: Pick<QueryColumn, "baseType" | "name" | "kind" | "additive">,
+): boolean {
+  if (!identifierSchema.safeParse(column.name).success) return false;
+  switch (fn) {
+    case "count":
+      return true;
+    case "sum":
+      // A question's own measure totals only where its values add up.
+      return (
+        NUMBERS.has(column.baseType) && (column.kind !== "aggregation" || column.additive === true)
+      );
+    case "avg":
+      return NUMBERS.has(column.baseType);
+    case "min":
+    case "max":
+      return (
+        NUMBERS.has(column.baseType) || column.baseType === "date" || column.baseType === "datetime"
+      );
+  }
+}
+
+/** Names a view may not give its aggregates: those of the window's own columns. */
+const OWN = /^__/;
+
+/**
+ * What is wrong with a view of an answer with these columns, if anything:
+ * every column it names must be one of them, of a type that does what the
+ * view asks of it, and its aggregates' names must be its own and unique.
+ */
+export function viewProblem(view: TableView, columns: readonly QueryColumn[]): ViewRefusal | null {
+  const byName = new Map(columns.map((column) => [column.name, column]));
+  const missing = (name: string) =>
+    refuse("invalid", `This table has no column “${name}”. Reload the page to see its columns.`);
+  for (const key of view.sort) {
+    const column = byName.get(key.column);
+    if (!column) return missing(key.column);
+    if (!viewSorts(column))
+      return refuse("invalid", `“${column.displayName}” cannot be sorted in the database.`);
+  }
+  const aggregates = (list: readonly ViewAggregate[]): ViewRefusal | null => {
+    const names = new Set<string>();
+    for (const aggregate of list) {
+      if (OWN.test(aggregate.name) || names.has(aggregate.name))
+        return refuse("invalid", `The total “${aggregate.name}” is named twice or wrongly.`);
+      names.add(aggregate.name);
+      if (aggregate.of.kind === "rows") continue;
+      const column = byName.get(aggregate.of.column);
+      if (!column) return missing(aggregate.of.column);
+      if (!viewAggregates(aggregate.of.function, column))
+        return refuse(
+          "invalid",
+          `“${column.displayName}” cannot be totalled that way (${aggregate.of.function}).`,
+        );
+    }
+    return null;
+  };
+  if (view.groups) {
+    const levels = new Set<string>();
+    for (const grouping of view.groups.by) {
+      const column = byName.get(grouping.column);
+      if (!column) return missing(grouping.column);
+      if (!viewGroups(column))
+        return refuse(
+          "invalid",
+          column.baseType === "datetime"
+            ? `“${column.displayName}” is a time: group it by a period in the question instead.`
+            : `“${column.displayName}” cannot be grouped in the database.`,
+        );
+      if (levels.has(grouping.column))
+        return refuse("invalid", `“${column.displayName}” groups the table twice.`);
+      levels.add(grouping.column);
+    }
+    const problem = aggregates(view.groups.aggregates);
+    if (problem) return problem;
+    const named = new Set(view.groups.aggregates.map((aggregate) => aggregate.name));
+    for (const key of view.groups.sort) {
+      if (key.by.kind === "grouping" && !levels.has(key.by.column)) return missing(key.by.column);
+      if (key.by.kind === "aggregate" && !named.has(key.by.name)) return missing(key.by.name);
+    }
+  }
+  return aggregates(view.totals ?? []);
+}
+
+/** A key of a reading's order: a column of the answer (or of a window of groups), and its direction. */
+export interface ReadingKey {
+  column: string;
+  direction: "asc" | "desc";
+  /** Set where the column holds no missing value (a primary key's). */
+  present?: boolean | undefined;
+}
+
+/** The total order a reading's windows of rows share. */
+export interface ReadingOrder {
+  keys: ReadingKey[];
+  /**
+   * Whether its last keys are a key of the answer, so no two rows tie.
+   * Otherwise rows equal in every key are equal in every column, and a
+   * place counts how many of them came before it.
+   */
+  unique: boolean;
+}
+
+/** What the library needs to know of the engine, from its own files. */
+export interface ViewEngine {
+  /** The columns the engine reads a table in for nothing (`Dialect.freeOrder`). */
+  freeOrder: (table: RelationInfo) => readonly string[];
+  /** Whether its text compares equal only when identical, so text is a total order. */
+  textOrderTotal: boolean;
+}
+
+/**
+ * The columns of the answer that are a key of it: no two of its rows have
+ * the same values in all of them. A summarized question's groupings; the
+ * primary key of the one table an unsummarized stage lists, where nothing
+ * joined may repeat its rows and every column of it is in the answer (a
+ * stage after keeps the key of the stage before where it keeps its
+ * columns). Null where there is none.
+ */
+export function resultKey(resolved: ResolvedQuery): string[] | null {
+  const last = resolved.stages.at(-1);
+  return last === undefined ? null : stageKey(resolved, last);
+}
+
+function stageKey(resolved: ResolvedQuery, stage: ResolvedStage): string[] | null {
+  if (stage.grouped) return stage.breakouts.map((breakout) => breakout.name);
+  if (stage.joins.length > 0) return null;
+  let names: string[];
+  if (stage.index === 0) {
+    const source = resolved.source;
+    if (source.type !== "table") return null;
+    names = source.relation.columns
+      .filter((column) => column.primaryKey)
+      .map((column) => column.name);
+    if (names.length === 0) return null;
+  } else {
+    const before = resolved.stages[stage.index - 1];
+    const key = before === undefined ? null : stageKey(resolved, before);
+    if (key === null) return null;
+    names = key;
+  }
+  const outputs: string[] = [];
+  for (const name of names) {
+    const output = stage.outputs.find((candidate) => readsSource(candidate.expr, name));
+    if (output === undefined) return null;
+    outputs.push(output.name);
+  }
+  return outputs;
+}
+
+/** Whether an expression is the stage input's column `name`, unchanged. */
+function readsSource(expr: ResolvedExpr, name: string): boolean {
+  return expr.kind === "column" && expr.column.from.kind === "source" && expr.column.name === name;
+}
+
+/** The output of the last stage an order key of it is, by name; undefined for one that is not an output. */
+function outputOf(stage: ResolvedStage, expr: ResolvedExpr): string | undefined {
+  if (expr.kind === "output") return expr.name;
+  if (expr.kind === "custom")
+    return stage.outputs.find((output) => output.name === expr.name)?.name;
+  if (expr.kind !== "column") return undefined;
+  const column = expr.column;
+  return stage.outputs.find(
+    (output) =>
+      output.expr.kind === "column" &&
+      output.expr.column.from.kind === column.from.kind &&
+      output.expr.column.name === column.name &&
+      output.expr.column.ref.join === column.ref.join &&
+      JSON.stringify(output.expr.column.ref.via ?? null) === JSON.stringify(column.ref.via ?? null),
+  )?.name;
+}
+
+/** What a reading's order is decided from. */
+export interface ReadingSubject {
+  /** The question's query, resolved; null for a question written in SQL. */
+  resolved: ResolvedQuery | null;
+  /** The answer's columns. */
+  columns: readonly QueryColumn[];
+  /** Whether no row policy narrows what the question reads. */
+  unconditioned: boolean;
+}
+
+/**
+ * The one total order a reading's windows of rows share, or why the table
+ * cannot read on. The order is the view's sort (a header's), else the
+ * question's own, made total by the answer's key; without a key, ties are
+ * broken by every other column of the answer, each of which must sort (and
+ * text only where the engine's order of it is total). A question that asks
+ * for no order reads on only where its statement has no condition at all
+ * and reads one table whole, in the order the engine reads it in for
+ * nothing, or where the view groups its rows (which reads every row
+ * already); nothing else is sorted that was not asked to be.
+ */
+export function readingOrder(
+  subject: ReadingSubject,
+  view: TableView,
+  engine: ViewEngine,
+): ReadingOrder | ViewRefusal {
+  const { resolved, columns } = subject;
+  const byName = new Map(columns.map((column) => [column.name, column]));
+  const last = resolved?.stages.at(-1);
+  const key = resolved === null ? null : resultKey(resolved);
+  if (last !== undefined && last.limit !== undefined && (last.someRows || key === null)) {
+    return refuse(
+      "limited",
+      "This question keeps only some of its rows, which can be different rows each time it runs, so the table cannot read on. Sort the question, or remove its limit.",
+    );
+  }
+  let keys: ReadingKey[] = view.sort.map((sort) => ({
+    column: sort.column,
+    direction: sort.direction,
+  }));
+  if (keys.length === 0 && last !== undefined && !last.someRows) {
+    for (const order of last.orderBy) {
+      const name = outputOf(last, order.expr);
+      if (name === undefined) {
+        keys = [];
+        break;
+      }
+      keys.push({ column: name, direction: order.direction });
+    }
+  }
+  if (keys.length === 0 && resolved !== null && subject.unconditioned) {
+    const rows = rowsOf(resolved);
+    const whole = rows.order === "none" ? rows.whole : undefined;
+    const free = whole === undefined ? [] : engine.freeOrder(whole.relation);
+    const outputs = free.map((name) =>
+      last?.outputs.find((output) => readsSource(output.expr, name)),
+    );
+    if (free.length > 0 && outputs.every((output) => output !== undefined))
+      keys = outputs.map((output) => ({ column: output.name, direction: "asc" }));
+  }
+  // A view that groups reads every row to group them already: a group's rows are listed in the
+  // answer's key's order where nothing else orders them.
+  if (keys.length === 0 && view.groups === undefined) {
+    return refuse(
+      "no-order",
+      "These rows are in no particular order. Sort a column to read on: the database then sorts every row.",
+    );
+  }
+  for (const sortKey of keys) {
+    const column = byName.get(sortKey.column);
+    if (!column || !viewSorts(column))
+      return refuse(
+        "unsortable",
+        `“${column?.displayName ?? sortKey.column}” cannot be sorted in the database.`,
+      );
+  }
+  const taken = new Set(keys.map((sortKey) => sortKey.column));
+  if (key?.every((name) => byName.has(name))) {
+    // A table's primary key is never missing; a grouping may be.
+    const present =
+      resolved?.source.type === "table" && resolved.stages.every((stage) => !stage.grouped);
+    for (const name of key) {
+      if (!taken.has(name))
+        keys.push({ column: name, direction: "asc", ...(present ? { present } : {}) });
+    }
+    return { keys, unique: true };
+  }
+  // No key: rows equal in every column are told apart by none, and need not be.
+  for (const column of columns) {
+    if (!viewSorts(column))
+      return refuse(
+        "unsortable",
+        `This table has no key, and “${column.displayName}” cannot be sorted, so rows that tie cannot be told apart. Filter it, or download it.`,
+      );
+    if (column.baseType === "string" && !engine.textOrderTotal)
+      return refuse(
+        "unsortable",
+        `This table has no key, and this database compares text such as “${column.displayName}” loosely, so rows that tie cannot be told apart. Filter it, or download it.`,
+      );
+    if (!taken.has(column.name)) keys.push({ column: column.name, direction: "asc" });
+  }
+  return { keys, unique: false };
+}
+
+/**
+ * A place in a list of a reading: after the rows (or groups) read so far.
+ * `values` are the shown values of the order's first keys, up to and
+ * including the first that is a time (a time is shown to its millisecond,
+ * and may be stored finer, so the place stops there); `types` their base
+ * types; `equal` how many rows read so far have those values, all at the
+ * end of what was read. The next window reads from the first row whose
+ * keys are at or after `values`, past `equal` rows. The server seals it.
+ */
+export interface Place {
+  values: (string | number | boolean | null)[];
+  types: BaseType[];
+  equal: number;
+}
+
+/** How many of the keys a place holds values of: up to and including the first time. */
+export function placeLength(types: readonly BaseType[]): number {
+  const time = types.indexOf("datetime");
+  return time === -1 ? types.length : time + 1;
+}
+
+/**
+ * The place after a window: the shown values of its last row's first keys
+ * (`placeLength`), and how many rows read so far have them. `rows` are the
+ * window's rows' values of the order's keys, in order; `before` the place
+ * it was read from and `skip` the rows it skipped past it. Null where the
+ * window is empty, or where it was read past rows it skipped and every one
+ * of its rows has the same values, so how many before it did is not known
+ * (a later window then reads from an earlier place).
+ */
+export function placeAfter(
+  rows: readonly (readonly (string | number | boolean | null)[])[],
+  types: readonly BaseType[],
+  before: Place | null,
+  skip: number,
+): Place | null {
+  const lastRow = rows.at(-1);
+  if (lastRow === undefined) return null;
+  const length = placeLength(types);
+  const values = lastRow.slice(0, length);
+  const same = (row: readonly (string | number | boolean | null)[]) =>
+    values.every((value, index) => row[index] === value);
+  let run = 0;
+  for (let index = rows.length - 1; index >= 0 && same(rows[index] ?? []); index--) run++;
+  let equal = run;
+  if (run === rows.length) {
+    if (before !== null && before.values.length === length && same(before.values))
+      equal = before.equal + skip + run;
+    else if (skip > 0) return null;
+  }
+  return { values, types: types.slice(0, length), equal };
+}
+
+/**
+ * The condition of the rows at or after a place's values, in the order of
+ * `keys` (missing values last in either direction): at each key before the
+ * last held, after it, or equal and on to the next; at the last, at or
+ * after it. Undefined where a value is not one of its type.
+ */
+export function placeCondition(keys: readonly ReadingKey[], place: Place): Expr | undefined {
+  // Built from the last key held outwards.
+  let condition: Expr | undefined;
+  for (let index = place.values.length - 1; index >= 0; index--) {
+    const key = keys[index];
+    const value = place.values[index];
+    const type = place.types[index];
+    if (key === undefined || value === undefined || type === undefined) return undefined;
+    const column = col(key.column);
+    const missing: Expr = call("is-null", [column]);
+    if (value === null) {
+      // Missing values come last: at or after a missing value is missing, and none is after it.
+      condition = condition === undefined ? missing : call("and", [missing, condition]);
+      continue;
+    }
+    const constant = valueConstant(value, type);
+    if (constant === undefined) return undefined;
+    const ascending = key.direction === "asc";
+    const orMissing = (compared: Expr): Expr =>
+      key.present === true ? compared : call("or", [compared, missing]);
+    let at: Expr;
+    let after: Expr;
+    if (type === "boolean") {
+      // True and false are not ordered by a comparison: false comes first ascending, true descending.
+      if (typeof value !== "boolean") return undefined;
+      const equal = call("=", [column, constant]);
+      const later = value !== ascending;
+      after = later ? orMissing(call("=", [column, lit(!value)])) : missing;
+      at = later
+        ? orMissing(call("or", [equal, call("=", [column, lit(!value)])]))
+        : orMissing(equal);
+    } else {
+      at = orMissing(call(ascending ? ">=" : "<=", [column, constant]));
+      after = orMissing(call(ascending ? ">" : "<", [column, constant]));
+    }
+    condition =
+      condition === undefined
+        ? at
+        : call("or", [after, call("and", [call("=", [column, constant]), condition])]);
+  }
+  return condition;
+}
+
+/** The condition of the rows of the group at `path`: each level's column equal to its value. */
+export function groupCondition(
+  columns: readonly QueryColumn[],
+  by: readonly string[],
+  path: readonly ViewGroupValue[],
+): Expr[] | undefined {
+  const conditions: Expr[] = [];
+  for (const [index, value] of path.entries()) {
+    const name = by[index];
+    const column = columns.find((candidate) => candidate.name === name);
+    if (name === undefined || column === undefined) return undefined;
+    if (value === null) {
+      conditions.push(call("is-null", [col(name)]));
+      continue;
+    }
+    const constant = valueConstant(value, column.baseType);
+    if (constant === undefined) return undefined;
+    conditions.push(call("=", [col(name), constant]));
+  }
+  return conditions;
+}
+
+/** Names of a window of groups' own columns. */
+export const GROUP_VALUE = "__group";
+export const GROUP_ROWS = "__rows";
+export const GROUP_CHILDREN = "__children";
+const NEXT_VALUE = "__next";
+
+/** What a window reads, as a stage over the question, with what the compiler is told besides. */
+export interface WindowQuery {
+  query: StructuredQuery;
+  /** The order of the list the window is part of: what a place is in. */
+  keys: ReadingKey[];
+  /** Rows the statement skips (`OFFSET`): the place's equal rows and the window's skip. */
+  offset: number;
+}
+
+/** What a window's query is built from. */
+export interface WindowSubject {
+  datasourceId: string;
+  /** The answer's columns. */
+  columns: readonly QueryColumn[];
+  view: TableView;
+  /** The reading's order of rows; unused for totals. */
+  order: ReadingOrder;
+  window: ViewWindow;
+  /** The place the window reads after, as the server unsealed it. */
+  place: Place | null;
+}
+
+const sourceOf = (subject: WindowSubject, stages: Stage[]): StructuredQuery => ({
+  type: "structured",
+  version: QUERY_VERSION,
+  datasourceId: subject.datasourceId,
+  source: { type: "question", questionId: VIEW_SOURCE },
+  stages,
+});
+
+/** An aggregate of a view as the query's expression over a stage's rows. */
+function aggregateExpr(aggregate: ViewAggregate): Expr {
+  if (aggregate.of.kind === "rows") return call("count", []);
+  return call(aggregate.of.function, [col(aggregate.of.column)]);
+}
+
+/**
+ * The query a window is: the view as a stage over the question (`VIEW_SOURCE`,
+ * which the caller supplies), its order, the group it is in, and the place it
+ * reads after. The caller compiles it with the window's limit (and one row
+ * more) and `offset`. Null where the place's values are not of their types.
+ */
+export function windowQuery(subject: WindowSubject): WindowQuery | null {
+  const { view, window, columns } = subject;
+  if (window.part === "totals") {
+    const aggregations: NamedExpr[] = [
+      { name: GROUP_ROWS, expr: call("count", []) },
+      ...(view.totals ?? []).map((aggregate) => ({
+        name: aggregate.name,
+        expr: aggregateExpr(aggregate),
+      })),
+    ];
+    return { query: sourceOf(subject, [{ aggregations }]), keys: [], offset: 0 };
+  }
+  const by = (view.groups?.by ?? []).map((grouping) => grouping.column);
+  const filters = groupCondition(columns, by, window.parent);
+  if (filters === undefined) return null;
+  const offset = (subject.place?.equal ?? 0) + window.skip;
+
+  if (window.part === "rows") {
+    const keys = subject.order.keys;
+    const stage: Stage = {
+      fields: columns.map((column) => col(column.name)),
+      orderBy: keys.map((key) => ({ by: col(key.column), direction: key.direction })),
+    };
+    const where = [...filters];
+    if (subject.place) {
+      const condition = placeCondition(keys, subject.place);
+      if (condition === undefined) return null;
+      where.push(condition);
+    }
+    if (where.length > 0) stage.filters = where;
+    return { query: sourceOf(subject, [stage]), keys, offset };
+  }
+
+  // A level of groups: its value, how many rows each holds and lists, and the view's aggregates.
+  const groups = view.groups;
+  const level = window.parent.length;
+  const column = by[level];
+  if (groups === undefined || column === undefined) return null;
+  const leaf = level === by.length - 1;
+  const stages: Stage[] = [];
+  const aggregates = groups.aggregates;
+  if (leaf) {
+    stages.push({
+      ...(filters.length > 0 ? { filters } : {}),
+      breakouts: [{ name: GROUP_VALUE, expr: col(column) }],
+      aggregations: [
+        { name: GROUP_ROWS, expr: call("count", []) },
+        ...aggregates.map((aggregate) => ({
+          name: aggregate.name,
+          expr: aggregateExpr(aggregate),
+        })),
+      ],
+    });
+  } else {
+    // Its subgroups first, then the level over them: how many rows, how many subgroups.
+    const next = by[level + 1] as string;
+    const partial: NamedExpr[] = [{ name: GROUP_ROWS, expr: call("count", []) }];
+    const merged: NamedExpr[] = [
+      { name: GROUP_ROWS, expr: call("sum", [col(GROUP_ROWS)]) },
+      { name: GROUP_CHILDREN, expr: call("count", []) },
+    ];
+    for (const aggregate of aggregates) {
+      const name = aggregate.name;
+      if (aggregate.of.kind === "rows") {
+        partial.push({ name, expr: call("count", []) });
+        merged.push({ name, expr: call("sum", [col(name)]) });
+        continue;
+      }
+      const of = col(aggregate.of.column);
+      switch (aggregate.of.function) {
+        case "count":
+        case "sum":
+          partial.push({ name, expr: call(aggregate.of.function, [of]) });
+          merged.push({ name, expr: call("sum", [col(name)]) });
+          break;
+        case "min":
+        case "max":
+          partial.push({ name, expr: call(aggregate.of.function, [of]) });
+          merged.push({ name, expr: call(aggregate.of.function, [col(name)]) });
+          break;
+        case "avg":
+          partial.push({ name: `${name}__sum`, expr: call("sum", [of]) });
+          partial.push({ name: `${name}__count`, expr: call("count", [of]) });
+          merged.push({
+            name,
+            expr: call("/", [
+              call("sum", [col(`${name}__sum`)]),
+              call("sum", [col(`${name}__count`)]),
+            ]),
+          });
+          break;
+      }
+    }
+    stages.push({
+      ...(filters.length > 0 ? { filters } : {}),
+      breakouts: [
+        { name: GROUP_VALUE, expr: col(column) },
+        { name: NEXT_VALUE, expr: col(next) },
+      ],
+      aggregations: partial,
+    });
+    stages.push({
+      breakouts: [{ name: GROUP_VALUE, expr: col(GROUP_VALUE) }],
+      aggregations: merged,
+    });
+  }
+  // The order of the level's groups: the view's keys that order it, then the groups' own value.
+  const keys: ReadingKey[] = [];
+  for (const sort of groups.sort) {
+    const name =
+      sort.by.kind === "aggregate"
+        ? sort.by.name
+        : sort.by.column === column
+          ? GROUP_VALUE
+          : undefined;
+    if (name !== undefined && !keys.some((key) => key.column === name))
+      keys.push({ column: name, direction: sort.direction });
+  }
+  if (!keys.some((key) => key.column === GROUP_VALUE))
+    keys.push({ column: GROUP_VALUE, direction: "asc" });
+  const outputs = [
+    GROUP_VALUE,
+    GROUP_ROWS,
+    ...(leaf ? [] : [GROUP_CHILDREN]),
+    ...aggregates.map((aggregate) => aggregate.name),
+  ];
+  const ordered: Stage = {
+    fields: outputs.map((name) => col(name)),
+    orderBy: keys.map((key): OrderBy => ({ by: col(key.column), direction: key.direction })),
+  };
+  if (subject.place) {
+    const condition = placeCondition(keys, subject.place);
+    if (condition === undefined) return null;
+    ordered.filters = [condition];
+  }
+  stages.push(ordered);
+  return { query: sourceOf(subject, stages), keys, offset };
+}

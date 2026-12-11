@@ -32,3 +32,4 @@ export * from "./scope.ts";
 export * from "./sentence.ts";
 export * from "./template.ts";
 export * from "./types.ts";
+export * from "./view.ts";
