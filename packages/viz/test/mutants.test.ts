@@ -403,6 +403,24 @@ describe("the reviewer's charts made to be wrong", () => {
     );
   });
 
+  it("one that hides a row whole under the axis' start unsaid fails: its rows are counted by their values", async () => {
+    // A start at 4 cuts every bar off at its foot, and A's (3) whole: the
+    // plot shows nothing of it, and the rows are counted all the same.
+    const result = byTeam();
+    const bar = await registry.load("bar");
+    expect(faultsOf(bar, "bar", result, { yMin: 4 })).toEqual([]);
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      return {
+        ...drawing,
+        issues: (drawing.issues ?? []).filter((issue) => issue.reason !== "cut-off"),
+      };
+    });
+    expect(faultsOf(mutant, "bar", result, { yMin: 4 })).toEqual(
+      expect.arrayContaining(["its issues say 0 rows are cut off; its ends cut off 3"]),
+    );
+  });
+
   it("one that doubles its values only when the value axis is hidden fails: its bars are read all the same", async () => {
     const result = byTeam();
     const mutant = await changed("bar", (input, build) => {

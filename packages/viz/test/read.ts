@@ -559,6 +559,16 @@ function barFaults(
 ): string[] {
   const faults: string[] = [];
   const boxes = read.boxes.filter((box) => box.x1 - box.x0 > 0.05 && box.y1 - box.y0 > 0.05);
+  // A bar the plot shows nothing of, past an end set for the axis, is drawn
+  // as a line of no length past the plot's edge, in its band (Herceg's
+  // guide, "Marks": a value axis is clamped 1,024 pixels past the plot): it
+  // is read for its band alone.
+  const hidden = read.boxes.filter((box) => {
+    const [across, along] = marks.some(({ spec }) => spec.orient === "y")
+      ? [box.y1 - box.y0, box.x1 - box.x0]
+      : [box.x1 - box.x0, box.y1 - box.y0];
+    return across > 0.05 && along <= 0.05 && beyond(box, box.plot) > 0;
+  });
   // No bar covers another, but along a number or time axis a stack stands
   // in a group at least LEAST_BAR pixels across, so stacks of positions
   // closer than that overlap their neighbours, and only those.
@@ -651,13 +661,17 @@ function barFaults(
   }
   for (const [side, own] of sides) {
     const colors = new Set(own.flatMap((mark) => [...colorsOf(mark, options)]));
-    const mine =
-      sides.size === 1 ? boxes : boxes.filter((box) => colors.has(box.fill.toLowerCase()));
+    const ofSide = (list: readonly Box[]) =>
+      sides.size === 1 ? list : list.filter((box) => colors.has(box.fill.toLowerCase()));
+    const mine = ofSide(boxes);
     const lengths = barValues(read, mine, own, side, options, result);
     faults.push(...lengths);
     // Each row's bar where the axis names its place, once the lengths are the values'.
-    if (lengths.length === 0)
-      faults.push(...barPlaces(read, mine, own, side, options, result, naming));
+    if (lengths.length === 0) {
+      faults.push(
+        ...barPlaces(read, [...mine, ...ofSide(hidden)], own, side, options, result, naming),
+      );
+    }
   }
   return faults;
 }
@@ -665,8 +679,10 @@ function barFaults(
 /**
  * Each row's bar in its band: the band the axis names for its place
  * (`barsByPlace`), reaching from where it starts to where it ends along the
- * value axis (a stack's layers in legend order), in its series' color.
- * Bars too short to see are not looked for.
+ * value axis (a stack's layers in legend order), in its series' color,
+ * each read as far as the plot shows it: one the plot shows nothing of
+ * stands in its band as a line of no length past the plot's edge. Bars too
+ * short by their values to see are not looked for.
  */
 function barPlaces(
   read: DrawingRead,
