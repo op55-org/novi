@@ -1,10 +1,13 @@
 #!/usr/bin/env node
-// Prepares a running Novi for the large tables walkthrough
+// Prepares a running Novi for the large tables walkthroughs
 // (large-tables.steps and large-tables-phone.steps): writes a SQLite file
 // of 300,000 events into the data directory's `files` folder, adds it as
-// the data source "Shop events", and saves "Every event", a question that
-// shows its table whole, in the administrator's own collection. Prints the
-// question as an `export NAME=value` line for the steps.
+// the data source "Shop events", and saves in the administrator's own
+// collection "Every event", a question that shows its table whole; "Events
+// by region and kind", a table of 30 rows grouped by region with a totals
+// row; and "Shop floor", a dashboard with a card of "Every event". Prints
+// the data source, the questions and the dashboard as `export NAME=value`
+// lines for the steps.
 //
 //   NOVI_SCREENSHOT_EMAIL=... NOVI_SCREENSHOT_PASSWORD=... \
 //     node scripts/walkthroughs/large-tables-prepare.mjs --base <url> --data-dir <dir>
@@ -12,7 +15,8 @@
 //   --base <url>       the running app, as the browser opens it
 //   --data-dir <dir>   the server's NOVI_DATA_DIR
 //
-// Running it again keeps the file, the data source and the question.
+// Running it again keeps the file, the data source, the questions and the
+// dashboard, and waits for a sync the walkthrough started to end.
 
 import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -20,6 +24,8 @@ import { DatabaseSync } from "node:sqlite";
 
 const SOURCE = "Shop events";
 const QUESTION = "Every event";
+const SUMMARY = "Events by region and kind";
+const DASHBOARD = "Shop floor";
 const TABLE = "events";
 const ROWS = 300_000;
 /** How long the new data source's first sync may take, in milliseconds. */
@@ -159,27 +165,79 @@ async function main() {
     await admin("GET", `/api/v1/collections/${collectionId}/items`),
     "Listing the collection",
   ).items;
-  const saved = items.find(
-    (item) => item.type === "question" && item.name === QUESTION && !item.archived,
-  );
-  const question =
-    saved ??
+  const find = (type, name) =>
+    items.find((item) => item.type === type && item.name === name && !item.archived);
+  const query = (stage) => ({
+    type: "structured",
+    version: 1,
+    datasourceId: source.id,
+    source: { type: "table", schema: null, table: TABLE },
+    stages: [stage],
+  });
+  const save = async (name, stage, settings) =>
+    find("question", name) ??
     must(
       await admin("POST", "/api/v1/questions", {
-        name: QUESTION,
+        name,
         collectionId,
-        query: {
-          type: "structured",
-          version: 1,
-          datasourceId: source.id,
-          source: { type: "table", schema: null, table: TABLE },
-          stages: [{}],
-        },
-        visualization: { type: "table", settings: {} },
+        query: query(stage),
+        visualization: { type: "table", settings },
       }),
-      `Saving ${QUESTION}`,
+      `Saving ${name}`,
     );
+
+  const question = await save(QUESTION, {}, {});
+  const column = (name) => ({ type: "column", name });
+  const summary = await save(
+    SUMMARY,
+    {
+      breakouts: [
+        { name: "region", expr: column("region") },
+        { name: "kind", expr: column("kind") },
+      ],
+      aggregations: [
+        { name: "count", expr: { type: "call", fn: "count", args: [] } },
+        { name: "sum", expr: { type: "call", fn: "sum", args: [column("amount")] } },
+      ],
+    },
+    { totals: true, groupBy: ["region"] },
+  );
+
+  let dashboard = find("dashboard", DASHBOARD);
+  if (!dashboard) {
+    const made = must(
+      await admin("POST", "/api/v1/dashboards", { name: DASHBOARD, collectionId }),
+      `Making ${DASHBOARD}`,
+    );
+    must(
+      await admin("PUT", `/api/v1/dashboards/${made.id}`, {
+        revision: made.revision,
+        name: made.name,
+        description: null,
+        parameters: [],
+        tabs: [],
+        cards: [
+          {
+            kind: "question",
+            id: crypto.randomUUID(),
+            tabId: null,
+            questionId: question.id,
+            x: 0,
+            y: 0,
+            w: 24,
+            h: 8,
+          },
+        ],
+      }),
+      `Putting ${QUESTION} on ${DASHBOARD}`,
+    );
+    dashboard = made;
+  }
+
+  console.log(`export LARGE_SOURCE=${source.id}`);
   console.log(`export LARGE_QUESTION=${question.id}`);
+  console.log(`export LARGE_SUMMARY=${summary.id}`);
+  console.log(`export LARGE_DASHBOARD=${dashboard.id}`);
 }
 
 main().catch((error) => {

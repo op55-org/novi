@@ -1,8 +1,17 @@
 # "Every event", a table of 300,000 rows (large-tables-prepare.mjs), far
-# more than the 10,000 rows a run keeps: the table reads on from the
-# database a window at a time as it is scrolled, the line under it says
-# about how many rows there are and since when they are read, and a header
-# sorts every row in the database. Prepare the installation first:
+# more than the 10,000 rows a run keeps, at a laptop's width: the table
+# reads on from the database a window at a time as it is scrolled, the line
+# under it says about how many rows there are and since when they are read,
+# and a cell of a row read on takes a click. A window that cannot be read
+# says so and is read again by Retry; a change to the data source ends the
+# reading, which says its rows are out of date until Refresh. A header
+# sorts every row in the database; the settings turn on the totals row and
+# group the rows in the database, and a group opens, reads on, and stays
+# open through Refresh. Then
+# each other place a table reads on: a dashboard's card and the card
+# opened large, Browse data, and the SQL editor; and "Events by region and
+# kind", a table of 30 rows grouped with its totals. Prepare the
+# installation first:
 #
 #   node scripts/walkthroughs/large-tables-prepare.mjs --base <url> --data-dir <dir>
 #   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
@@ -15,15 +24,146 @@
   wait=800
   shot=01-reading
   # Scrolled to the bottom until row 20,000 is in view: twice what a run keeps.
-  eval=(async () => { const scroller = document.querySelector(".viz-reading .hg-scroller"); const deepest = () => Math.max(0, ...[...document.querySelectorAll(".viz-reading .hg-body [role=row][aria-rowindex]")].map((row) => Number(row.getAttribute("aria-rowindex")))); for (let round = 0; round < 600 && deepest() < 20000; round++) { scroller.scrollTop = scroller.scrollHeight; await new Promise((done) => setTimeout(done, 100)); } if (deepest() < 20000) throw new Error(`The table stopped at row ${deepest()}.`); })()
+  eval=(async () => { const scroller = document.querySelector(".viz-reading .hg-scroller"); const deepest = () => Math.max(0, ...[...document.querySelectorAll(".viz-reading .hg-body [role=row][aria-rowindex]")].map((row) => Number(row.getAttribute("aria-rowindex")))); for (let round = 0; round < 600 && deepest() < 20000; round++) { scroller.scrollTop = scroller.scrollHeight; await new Promise((done) => setTimeout(done, 100)); } if (deepest() < 20000) throw new Error("The table stopped at row " + deepest() + "."); })()
   expect-none=css=.viz-reading .hg-body [aria-busy="true"]
   expect=text=/Read since/
   wait=600
   shot=02-deep
+  # A cell of a row read on, past what the run kept, takes a click: what can be asked of its value.
+  eval=(() => { const box = document.querySelector(".viz-reading .hg-scroller").getBoundingClientRect(); const rows = [...document.querySelectorAll(".viz-reading .hg-body [role=row][aria-rowindex]")].filter((row) => { const at = row.getBoundingClientRect(); return Number(row.getAttribute("aria-rowindex")) > 10001 && at.top >= box.top + 48 && at.bottom <= box.bottom - 8; }); if (rows.length === 0) throw new Error("No row read on is in view."); rows[Math.floor(rows.length / 2)].setAttribute("data-walkthrough", "clicked"); })()
+  click=css=.viz-reading [data-walkthrough="clicked"] [role=gridcell] >> nth=3
+  expect=role=menu[name="Explore this value"]
+  wait=400
+  shot=03-clicked
+  press=Escape
+  expect-none=role=menu[name="Explore this value"]
+  # A window that cannot be read: the line says so, alone, and Retry reads it.
+  api-fail=**/api/v1/questions/*/window
+  eval=(async () => { const scroller = document.querySelector(".viz-reading .hg-scroller"); for (let round = 0; round < 50 && !document.body.textContent.includes("Some rows could not be read."); round++) { scroller.scrollTop = scroller.scrollHeight; await new Promise((done) => setTimeout(done, 100)); } })()
+  expect=text=/Some rows could not be read/
+  eval=(() => { const notice = document.querySelector(".viz-reading .hg-status"); if (notice !== null && notice.offsetHeight > 0) throw new Error("A second notice shows beside the line under the table."); })()
+  wait=400
+  shot=04-failed
+  api-reset
+  click=css=.viz-reading >> role=button[name="Retry"]
+  expect-none=text=/Some rows could not be read/
+  expect-none=css=.viz-reading .hg-body [aria-busy="true"]
+  expect=text=/Read since/
+  # Someone changes the data source's connection: the rows read so far no longer stand with rows
+  # read now. The next window says so, and Refresh reads again once the source's sync has ended.
+  eval=(async () => { const path = "/api/v1/datasources/${LARGE_SOURCE}"; const read = await (await fetch(path)).json(); const changed = await fetch(path, { method: "PATCH", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ settingsVersion: read.settingsVersion, settings: read.settings }) }); if (!changed.ok) throw new Error("Changing the data source failed: " + changed.status); })()
+  eval=(() => { const scroller = document.querySelector(".viz-reading .hg-scroller"); scroller.scrollTop = Math.floor(scroller.scrollHeight / 3); })()
+  expect=text=These rows are out of date.
+  eval=(() => { const notice = document.querySelector(".viz-reading .hg-status"); if (notice !== null && notice.offsetHeight > 0) throw new Error("A second notice shows beside the line under the table."); })()
+  wait=400
+  shot=05-out-of-date
+  eval=(async () => { for (let round = 0; round < 300; round++) { const read = await (await fetch("/api/v1/datasources/${LARGE_SOURCE}")).json(); if (read.sync.status === "ok") return; if (read.sync.status === "failed") throw new Error("Its sync failed."); await new Promise((done) => setTimeout(done, 200)); } throw new Error("Its sync did not end."); })()
+  click=css=.viz-reading >> role=button[name="Refresh"]
+  expect-none=text=These rows are out of date.
+  expect=text=/Read since/
+  expect-none=css=.viz-reading .hg-body [aria-busy="true"]
   # The administrator may edit the question: a header sorts it, and every row is sorted again.
+  eval=(() => { document.querySelector(".viz-reading .hg-scroller").scrollTop = 0; })()
   click=css=.viz-reading [role=columnheader]:has-text("Amount")
   expect=css=.viz-reading [role=columnheader][aria-sort="ascending"]:has-text("Amount")
   expect=css=.viz-reading [role=row][aria-rowindex="2"]
   expect-none=css=.viz-reading .hg-body [aria-busy="true"]
   wait=800
-  shot=03-sorted
+  shot=06-sorted
+  # The settings: the totals row, the database's sums of every row.
+  click=role=button[name="Settings"]
+  expect=css=.question-result__panel--settings
+  click=role=switch[name="Totals row"]
+  expect=css=.viz-reading .hg-footer:not([hidden]) .hg-totals
+  expect-none=css=.viz-reading [aria-busy="true"]
+  wait=600
+  shot=07-totals
+  # Grouped by region in the database: each group says its value, its rows, and its totals.
+  click=role=button[name="Columns"]
+  click=role=combobox[name=/^Add a column to Group rows by/]
+  click=role=option[name="Region"]
+  expect=css=.viz-reading [role=treegrid]
+  expect=css=.viz-reading [role=row][aria-expanded="false"]
+  expect-none=css=.viz-reading [aria-busy="true"]
+  wait=600
+  shot=08-grouped
+  click=role=button[name="Close Settings"]
+  # A group opens, and its rows read on as the table does.
+  click=css=.viz-reading [role=row][aria-expanded="false"] .hg-toggle >> nth=0
+  expect=css=.viz-reading [role=row][aria-expanded="true"]
+  expect-none=css=.viz-reading [aria-busy="true"]
+  wait=600
+  shot=09-group-open
+  eval=(async () => { const scroller = document.querySelector(".viz-reading .hg-scroller"); for (let round = 0; round < 40; round++) { scroller.scrollTop += 6000; await new Promise((done) => setTimeout(done, 100)); } })()
+  expect-none=css=.viz-reading [aria-busy="true"]
+  wait=600
+  shot=10-group-deep
+  # Refresh reads again; the group is still there, so it stays open.
+  click=css=.viz-reading >> role=button[name="Refresh"]
+  expect-none=css=.viz-reading [aria-busy="true"]
+  expect=text=/Read since/
+  wait=600
+  shot=10b-group-refreshed
+  eval=(() => { document.querySelector(".viz-reading .hg-scroller").scrollTop = 0; })()
+  expect=css=.viz-reading [role=row][aria-expanded="true"]:has-text("Coast")
+  expect-none=css=.viz-reading [aria-busy="true"]
+
+# The question on a dashboard: its card reads on as it is scrolled.
+/dashboard/${LARGE_DASHBOARD}
+  expect=css=[data-card-id] .viz-reading [role=row][aria-rowindex="2"]
+  expect=css=[data-card-id] >> text=/Read since/
+  eval=(async () => { const scroller = document.querySelector("[data-card-id] .viz-reading .hg-scroller"); const deepest = () => Math.max(0, ...[...document.querySelectorAll("[data-card-id] .viz-reading .hg-body [role=row][aria-rowindex]")].map((row) => Number(row.getAttribute("aria-rowindex")))); for (let round = 0; round < 600 && deepest() < 12000; round++) { scroller.scrollTop = scroller.scrollHeight; await new Promise((done) => setTimeout(done, 100)); } if (deepest() < 12000) throw new Error("The card stopped at row " + deepest() + "."); })()
+  expect-none=css=[data-card-id] .viz-reading .hg-body [aria-busy="true"]
+  wait=600
+  shot=11-card
+  # Opened large: the whole screen, reading on as well.
+  click=role=button[name="Options for Every event"]
+  click=role=menuitem[name="Expand"]
+  expect=role=dialog >> css=.viz-reading [role=row][aria-rowindex="2"]
+  eval=(async () => { const scroller = document.querySelector("[role=dialog] .viz-reading .hg-scroller"); const deepest = () => Math.max(0, ...[...document.querySelectorAll("[role=dialog] .viz-reading .hg-body [role=row][aria-rowindex]")].map((row) => Number(row.getAttribute("aria-rowindex")))); for (let round = 0; round < 600 && deepest() < 12000; round++) { scroller.scrollTop = scroller.scrollHeight; await new Promise((done) => setTimeout(done, 100)); } if (deepest() < 12000) throw new Error("The large card stopped at row " + deepest() + "."); })()
+  expect-none=css=[role=dialog] .viz-reading .hg-body [aria-busy="true"]
+  wait=600
+  shot=12-card-large
+
+# Browse data: a table opened from the list reads on.
+/browse
+  click=role=list[name="Tables in Shop events"] >> role=link[name=/^Events/]
+  expect=css=.viz-reading [role=row][aria-rowindex="2"]
+  eval=(async () => { const scroller = document.querySelector(".viz-reading .hg-scroller"); const deepest = () => Math.max(0, ...[...document.querySelectorAll(".viz-reading .hg-body [role=row][aria-rowindex]")].map((row) => Number(row.getAttribute("aria-rowindex")))); for (let round = 0; round < 600 && deepest() < 12000; round++) { scroller.scrollTop = scroller.scrollHeight; await new Promise((done) => setTimeout(done, 100)); } if (deepest() < 12000) throw new Error("The table stopped at row " + deepest() + "."); })()
+  expect-none=css=.viz-reading .hg-body [aria-busy="true"]
+  expect=text=/Read since/
+  wait=600
+  shot=13-browse
+
+# The SQL editor: a query's rows come in no order, so its answer shows the rows a run keeps until
+# a header sorts it; then it reads on in the database.
+/question/new?mode=sql
+  expect=css=.cm-content
+  click=role=combobox[name="Data source"]
+  click=role=option[name="Shop events"]
+  click=css=.cm-content
+  type=SELECT * FROM events
+  press=Escape
+  click=role=button[name="Run" s]
+  expect=css=.viz-grid [role=row][aria-rowindex="2"]
+  expect=text=/Sort a column to read on/
+  eval=(() => { const said = [...document.querySelectorAll("*")].filter((each) => each.children.length === 0 && each.textContent.includes("Sort a column to read on")); if (said.length === 0) throw new Error("The notice of the cut is not on the page."); said[0].scrollIntoView({ block: "end" }); })()
+  wait=600
+  shot=14-sql-kept
+  click=css=.viz-grid [role=columnheader]:has-text("amount")
+  expect=css=.viz-reading [role=columnheader][aria-sort="ascending"]:has-text("amount")
+  expect=css=.viz-reading [role=row][aria-rowindex="2"]
+  eval=(async () => { const scroller = document.querySelector(".viz-reading .hg-scroller"); const deepest = () => Math.max(0, ...[...document.querySelectorAll(".viz-reading .hg-body [role=row][aria-rowindex]")].map((row) => Number(row.getAttribute("aria-rowindex")))); for (let round = 0; round < 600 && deepest() < 12000; round++) { scroller.scrollTop = scroller.scrollHeight; await new Promise((done) => setTimeout(done, 100)); } if (deepest() < 12000) throw new Error("The answer stopped at row " + deepest() + "."); })()
+  expect-none=css=.viz-reading .hg-body [aria-busy="true"]
+  expect=text=/Read since/
+  wait=600
+  shot=15-sql
+
+# A table of 30 rows, grouped by region with its totals: the same groups, counted and summed here.
+/question/${LARGE_SUMMARY}
+  expect=css=.viz-grid [role=treegrid]
+  expect=css=.viz-grid [role=row][aria-expanded="false"]
+  click=css=.viz-grid [role=row][aria-expanded="false"] .hg-toggle >> nth=1
+  expect=css=.viz-grid [role=row][aria-expanded="true"]
+  wait=600
+  shot=16-groups-here
