@@ -119,7 +119,7 @@
   wait=300
   shot=13b-drafts
   click=role=list[name="Drafts from agents"] >> role=link[name="Net per order by month, from an agent"]
-  expect=role=button[name="Data from another table: Reviews"]
+  expect=role=button[name="Column of your own: Net"]
   goto=/account
   click=css=.account__token:has-text("Net per order by month, from an agent") >> role=button[name="Discard"]
   expect=role=alertdialog[name="Discard “Net per order by month, from an agent”?"]
