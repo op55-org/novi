@@ -2693,18 +2693,18 @@ says how.
   plot, scatter, and candlestick axes take it; an average, a log axis,
   and shares do not. `test/whole.ts` holds every chart to it.
 - **A time axis says its year once, and each bucket reads with it**
-  (`timeAxisFormat`). Minutes, hours, days, months, and years take
-  Herceg's calendar labels: the first written whole, the others to the
-  unit, a boundary as the larger unit ("Feb 2024 · Mar · Apr", "Mar 10,
-  2024, 09:00 · 10:00"), and a lone bucket as it reads ("Jan 2026",
-  "2026"). Quarters ("Q1 2024"), weeks (by their first day), and a
-  format a person chose are written as the column writes them, whole at
-  each tick. Every tick stands at a bucket's start: a calendar unit's
-  go no finer than the unit (`ticks: { finest }`, a person's format too);
-  weeks, which start on the day the data source sets where Herceg's start
-  on Mondays, and quarters, no unit of Herceg's, take ticks Novi chooses
-  (`bucketTicks`): every few buckets counted from the first the chart
-  draws, as few as fit the count Herceg plans for the axis' length.
+  (`timeAxisFormat`). Minutes, hours, days, months, quarters, and years
+  take Herceg's calendar labels: the first written whole, the others to
+  the unit, a boundary as the larger unit ("Feb 2024 · Mar · Apr", "Q1
+  2024 · Q2 · Q3", "Mar 10, 2024, 09:00 · 10:00"), and a lone bucket as
+  it reads ("Jan 2026", "2026"). Weeks (by their first day) and a format
+  a person chose are written as the column writes them, whole at each
+  tick: Herceg's labels of weeks stepping across a year leave the new
+  year unsaid. Every tick stands at a bucket's start, going no finer
+  than the unit (`ticks: { finest }`, a person's format too), weeks too:
+  the chart's weeks start on the weekday its first bucket starts on, in
+  the result's zone (Herceg's `weekStart`, `weekStartOf`), since the
+  result does not say the day the data source or the run sets.
   `test/time-axis.test.ts` holds weeks from three days, at two widths,
   across a clock change, and quarters.
 - **A value written on a mark reads as its tooltip writes it.** Values

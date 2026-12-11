@@ -82,7 +82,8 @@
               }
             },
             "timeZone": "UTC",
-            "x": { "format": { "time": "%b %-d, %Y" }, "ticks": "(a function)" },
+            "weekStart": "mon",
+            "x": { "format": { "time": "%b %-d, %Y" }, "ticks": { "finest": "week" } },
             "y": { "zero": false }
           },
           "series": [],
@@ -173,7 +174,8 @@
               }
             },
             "timeZone": "UTC",
-            "x": { "format": { "time": "%b %-d, %Y" }, "ticks": "(a function)" },
+            "weekStart": "mon",
+            "x": { "format": { "time": "%b %-d, %Y" }, "ticks": { "finest": "week" } },
             "y": { "zero": false }
           },
           "series": [],
@@ -265,7 +267,8 @@
               }
             },
             "timeZone": "UTC",
-            "x": { "format": { "time": "%b %-d, %Y" }, "ticks": "(a function)" },
+            "weekStart": "mon",
+            "x": { "format": { "time": "%b %-d, %Y" }, "ticks": { "finest": "week" } },
             "y": { "zero": false }
           },
           "series": [],

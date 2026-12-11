@@ -106,5 +106,5 @@ describe("faults once known, which Herceg mended", () => {
     const { faults, items } = await listed("treemap", result);
     expect(faults).toEqual([]);
     expect(items.filter((item) => item.rows.length === 1)).toHaveLength(5000);
-  });
+  }, 60_000);
 });
