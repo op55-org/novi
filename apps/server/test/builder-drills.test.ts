@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { PGlite } from "@electric-sql/pglite";
 import {
   type BaseType,
+  type ClickedValue,
   call,
   col,
   custom,
@@ -340,4 +341,110 @@ describe("drills on the builder's question", () => {
       ).toEqual([4]);
     }
   });
+});
+
+/** The summaries of the builder's question: Sum of Net ÷ Count, and the count of rows. */
+const summaries = QUESTION.stages[0]?.aggregations ?? [];
+
+/**
+ * Questions on the builder's stage whose groups a zoom or a split starts
+ * again from, each with what it says of its groups beyond them.
+ */
+const REGROUPED: { name: string; query: StructuredQuery }[] = [
+  {
+    // Over 85, which both months are and February's second week (80) is not.
+    name: "a later filter on the summary",
+    query: {
+      ...QUESTION,
+      stages: [
+        { ...rowsStage, breakouts: [{ name: "month", expr: month }], aggregations: summaries },
+        { filters: [call(">", [col("ratio"), lit(85)])] },
+      ],
+    },
+  },
+  {
+    name: "a sort and a limit in the grouping stage",
+    query: {
+      ...QUESTION,
+      stages: [
+        {
+          ...rowsStage,
+          breakouts: [{ name: "month", expr: month }],
+          aggregations: summaries,
+          orderBy: [{ by: { type: "output", name: "rows" }, direction: "desc" }],
+          limit: 1,
+        },
+      ],
+    },
+  },
+  {
+    name: "a later stage that adds a column",
+    query: {
+      ...QUESTION,
+      stages: [
+        { ...rowsStage, breakouts: [{ name: "month", expr: month }], aggregations: summaries },
+        { custom: [{ name: "twice", expr: call("*", [col("ratio"), lit(2)]) }] },
+      ],
+    },
+  },
+  {
+    name: "two groupings",
+    query: {
+      ...QUESTION,
+      stages: [
+        {
+          ...rowsStage,
+          breakouts: [
+            { name: "month", expr: month },
+            { name: "customer", expr: col("customer") },
+          ],
+          aggregations: summaries,
+        },
+      ],
+    },
+  },
+];
+
+/** The start of the month after the one `start` begins. */
+const nextMonth = (start: number) => {
+  const date = new Date(start);
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+};
+
+describe("a drill that changes the groups, on the builder's stage", () => {
+  for (const { name, query } of REGROUPED) {
+    it(`${name}: a zoom's and every split's groups add up to the clicked group's rows`, async () => {
+      for (const engine of engines) {
+        const answer = await run(engine, query);
+        expect(answer.length, engine.name).toBeGreaterThan(0);
+        for (const row of answer) {
+          // A bar's click: its month as the span it stands for, its other groups, its summary.
+          const clicked: ClickedValue[] = [
+            { column: "month", from: Number(row.month), to: nextMonth(Number(row.month)) },
+            ...("customer" in row ? [{ column: "customer", value: row.customer ?? null }] : []),
+            { column: "ratio", value: row.ratio ?? null },
+          ];
+          const found = drills(query, clicked, metadata);
+          const regroupings = [
+            ...found.filter((drill) => drill.kind === "zoom"),
+            ...(found.find((drill) => drill.kind === "breakout")?.options ?? []),
+          ];
+          expect(
+            found
+              .map((drill) => drill.kind)
+              .filter((kind) => kind === "zoom" || kind === "breakout"),
+            engine.name,
+          ).toEqual(["zoom", "breakout"]);
+          for (const drill of regroupings) {
+            if (!drill.query) throw new Error(`"${drill.label}" has no question`);
+            const groups = await run(engine, drill.query);
+            const held = groups.reduce((total, group) => total + Number(group.rows), 0);
+            expect(held, `${engine.name}, ${drill.label}, at ${JSON.stringify(row)}`).toBe(
+              row.rows,
+            );
+          }
+        }
+      }
+    });
+  }
 });

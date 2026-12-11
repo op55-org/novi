@@ -234,7 +234,7 @@ export function drills(
       });
 
     for (const click of dimensions) {
-      const zoom = zoomDrill(query, grouping, click, timeZone);
+      const zoom = zoomDrill(query, grouping, click, dimensions, timeZone);
       if (zoom?.query && check(zoom.query)) result.push(zoom);
     }
 
@@ -569,7 +569,18 @@ function underlyingRows(
           : undefined;
     if (when) filters.push(when);
   }
-  const rows: Stage = narrowTo(
+  return {
+    ...query,
+    stages: [...query.stages.slice(0, grouping), groupRows(stage, filters, timeZone)],
+  };
+}
+
+/**
+ * The rows a grouping stage summarizes, narrowed to `filters`: its joins,
+ * its own columns, and its filters, and nothing it says of its groups.
+ */
+const groupRows = (stage: Stage, filters: readonly Expr[], timeZone: string): Stage =>
+  narrowTo(
     {
       ...(stage.joins ? { joins: stage.joins } : {}),
       ...(stage.custom ? { custom: stage.custom } : {}),
@@ -578,14 +589,40 @@ function underlyingRows(
     filters,
     timeZone,
   );
-  return { ...query, stages: [...query.stages.slice(0, grouping), rows] };
+
+/**
+ * A drill that changes what the groups are (a zoom, a split): the grouping
+ * stage's rows narrowed to the click, summarized by `breakouts` with the
+ * stage's own summaries. What the question says of its old groups does not
+ * carry over, since it would judge the new ones: the stage's sort and
+ * limit, and every later stage. So the new groups hold exactly the rows of
+ * the clicked group, and their counts add up to its count.
+ */
+function regrouped(
+  query: StructuredQuery,
+  grouping: number,
+  breakouts: NamedExpr[],
+  filters: readonly Expr[],
+  timeZone: string,
+): StructuredQuery {
+  const stage = query.stages[grouping] ?? {};
+  const next: Stage = {
+    ...groupRows(stage, filters, timeZone),
+    breakouts,
+    ...(stage.aggregations ? { aggregations: stage.aggregations } : {}),
+  };
+  return { ...query, stages: [...query.stages.slice(0, grouping), next] };
 }
 
-/** A clicked time bucket or bin shown in finer pieces. */
+/**
+ * A clicked time bucket or bin shown in finer pieces, the stage's other
+ * groupings kept (`regrouped`).
+ */
 function zoomDrill(
   query: StructuredQuery,
   grouping: number,
   click: Click,
+  dimensions: readonly Click[],
   timeZone: string,
 ): Drill | undefined {
   if (click.origin.kind !== "breakout") return undefined;
@@ -611,19 +648,16 @@ function zoomDrill(
     };
     label = "See this bin in smaller bins";
   } else return undefined;
-  const filter = condition(query, click, timeZone);
-  if (!filter) return undefined;
+  // Narrowed to every grouping the click names, so the finer groups split the clicked one alone.
+  const filters = conditions(query, dimensions, timeZone);
+  if (!filters) return undefined;
   const replaced: NamedExpr = { ...named, expr: finer };
   if (replaced.displayName !== undefined) delete replaced.displayName;
-  const next: Stage = narrowTo(
-    { ...stage, breakouts: breakouts.map((part, index) => (index === position ? replaced : part)) },
-    [filter],
-    timeZone,
-  );
-  return { kind: "zoom", label, query: withStage(query, grouping, next) };
+  const next = breakouts.map((part, index) => (index === position ? replaced : part));
+  return { kind: "zoom", label, query: regrouped(query, grouping, next, filters, timeZone) };
 }
 
-/** The summary of the clicked group broken down by another column instead. */
+/** The summary of the clicked group broken down by another column instead (`regrouped`). */
 function breakoutChoices(
   query: StructuredQuery,
   resolved: ResolvedQuery,
@@ -653,20 +687,9 @@ function breakoutChoices(
         : column.ref;
       const aggregations = stage.aggregations ?? [];
       const name = uniqueName(suggestName(expr), outputNames({ aggregations }));
-      const next: Stage = narrowTo(
-        {
-          ...(stage.joins ? { joins: stage.joins } : {}),
-          ...(stage.custom ? { custom: stage.custom } : {}),
-          ...(stage.filters ? { filters: stage.filters } : {}),
-          breakouts: [{ name, expr }],
-          ...(stage.aggregations ? { aggregations: stage.aggregations } : {}),
-        },
-        filters,
-        timeZone,
-      );
       choices.push({
         label: column.label,
-        query: { ...query, stages: [...query.stages.slice(0, grouping), next] },
+        query: regrouped(query, grouping, [{ name, expr }], filters, timeZone),
       });
     }
   }
