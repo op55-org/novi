@@ -2626,15 +2626,18 @@ input, and every place that asks what a question reads asks it of each:
 A person who may not read one input is answered exactly as for a question
 of one source whose table they may not read.
 
-**Agents.** `check_query` and `run_query` take a combined question as
-they take any, as the person and within the token's data sources: a
-token not given one of its sources is answered as for a table it may not
-see. A call takes a statement of the day's budget for each input, counted as
-a run of one source is (one for an input the cache answers, as for a run
-the cache answers), all taken before any runs, and the bytes every input
-read. Planned: `draft_question` and the descriptions saying so;
-`describe_table` saying a table may be joined with tables of other data
-sources the person may query.
+**Agents.** `check_query`, `run_query`, and `draft_question` take a
+combined question as they take any, as the person and within the token's
+data sources: a token not given one of its sources is answered as for a
+table it may not see, and nothing is drafted. A `run_query` call takes a
+statement of the day's budget for each input, counted as a run of one
+source is (one for an input the cache answers, as for a run the cache
+answers), all taken before any runs, and the bytes every input read.
+`check_query`'s sentence names the other data source as the builder's
+does. The descriptions say how a join names another data source, that a
+query is read in parts (at most 16) under the cap and refused over it,
+what a call costs, and (`describe_table`) that a table the person may
+query may be joined from a question of another source.
 
 **Not in this piece.**
 

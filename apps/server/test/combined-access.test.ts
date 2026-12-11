@@ -4,6 +4,7 @@ import {
   call,
   col,
   collectionRoutes,
+  draftRoutes,
   EVERYONE_GROUP_ID,
   metadataRoutes,
   permissionRoutes,
@@ -15,7 +16,7 @@ import {
   type StructuredQuery,
   searchRoutes,
 } from "@novi/core";
-import { tooManyInputs } from "@novi/query";
+import { MAX_INPUTS, tooManyInputs } from "@novi/query";
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { accessFor } from "../src/access/checker.ts";
@@ -541,6 +542,73 @@ describe("an agent's tools on a question over several data sources", () => {
     };
     const checked = await tool(unlimited, "check_query", { query });
     expect(JSON.stringify(checked)).toContain(tooManyInputs(17));
+  });
+
+  it("checks one in a sentence that names the data source it joins", async () => {
+    const checked = await tool(unlimited, "check_query", { query: composed() });
+    expect(checked).toMatchObject({
+      ok: true,
+      data: { sentence: "Count from Orders with matching Accounts from Ledger" },
+    });
+  });
+
+  it("drafts one for the person, and refuses it to a token given one of its data sources", async () => {
+    const scopes: AgentScope[] = ["content:read", "drafts:write"];
+    const everywhere = await connect(
+      world.server,
+      (await makeToken(world.clients.builder, scopes)).secret,
+    );
+    const shopAlone = await connect(
+      world.server,
+      (await makeToken(world.clients.builder, scopes, { dataSourceIds: [world.ids.shop] })).secret,
+    );
+    try {
+      const drafted = await tool(everywhere, "draft_question", {
+        name: "Orders with accounts",
+        query: composed(),
+      });
+      expect(drafted).toMatchObject({
+        data: { sentence: expect.stringContaining("Accounts from Ledger") },
+      });
+      const { id } = (drafted as { draft: { id: string } }).draft;
+      expect(await world.clients.builder.ok(draftRoutes.get, { params: { id } })).toMatchObject({
+        kind: "question",
+        query: composed(),
+      });
+      // Ledger's table is not there for the token, as a table of the question's own source it
+      // may not see; nothing is saved.
+      const before = (await world.clients.builder.ok(draftRoutes.list, {})).drafts.length;
+      expect(
+        await tool(shopAlone, "draft_question", {
+          name: "Orders with accounts",
+          query: composed(),
+        }),
+      ).toBe("invalid-query");
+      expect((await world.clients.builder.ok(draftRoutes.list, {})).drafts).toHaveLength(before);
+    } finally {
+      await everywhere.close();
+      await shopAlone.close();
+    }
+  });
+
+  it("says in its tools' descriptions how a query joins another data source, and what it costs", async () => {
+    const scopes: AgentScope[] = ["content:read", "data:read", "drafts:write"];
+    const client = await connect(
+      world.server,
+      (await makeToken(world.clients.builder, scopes)).secret,
+    );
+    try {
+      const { tools } = await client.listTools();
+      const said = (name: string) => tools.find((listed) => listed.name === name)?.description;
+      expect(said("check_query")).toContain(`"datasourceId":"<that data source's id>"`);
+      expect(said("check_query")).toContain(`at most ${MAX_INPUTS} parts`);
+      expect(said("check_query")).toContain("refused, never cut");
+      expect(said("run_query")).toContain("a statement of the day's budget for each part");
+      expect(said("draft_question")).toContain("other data sources the person may run queries on");
+      expect(said("describe_table")).toContain("a query of another data source may join it");
+    } finally {
+      await client.close();
+    }
   });
 
   it("refuses one reading a source the token is not given", async () => {
