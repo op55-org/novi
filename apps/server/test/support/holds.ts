@@ -35,9 +35,11 @@ export interface Seen {
   /** Statements that reached an engine, combining steps' included. */
   started: number;
   /**
-   * Statements stopped: while held, by their run's signal while their rows
-   * were read, or ended before their last row (read no further, or failed
-   * at the engine, as a time limit fails them). Each counted once.
+   * Statements stopped: while held, on their way from a hold to their
+   * engine (refused there, their run having ended), by their run's signal
+   * while their rows were read, or ended before their last row (read no
+   * further, or failed at the engine, as a time limit fails them). Each
+   * counted once.
    */
   stopped: number;
   /** Combining databases opened, and closed. */
@@ -91,6 +93,23 @@ export function createHolds(): Holds {
         else resolve();
       });
     });
+  };
+
+  /**
+   * A statement on its way to its engine. One refused there because its run
+   * ended meanwhile (another of the run's statements ran out of time first)
+   * is counted stopped: it has no handle to watch.
+   */
+  const started = async (
+    run: () => Promise<RunHandle>,
+    signal: AbortSignal,
+  ): Promise<RunHandle> => {
+    try {
+      return await run();
+    } catch (error) {
+      if (signal.aborted) seen.stopped++;
+      throw error;
+    }
   };
 
   /**
@@ -173,7 +192,7 @@ export function createHolds(): Holds {
           return wrap<Connection>(connection, {
             async run(request, options) {
               await arrive("statement", String(request.text), options.signal);
-              const handle = await connection.run(request, options);
+              const handle = await started(() => connection.run(request, options), options.signal);
               return watched(handle, String(request.text), options.signal);
             },
           });
@@ -193,7 +212,10 @@ export function createHolds(): Holds {
             },
             async run(request, runOptions) {
               await arrive("combine", String(request.text), runOptions.signal);
-              const handle = await database.run(request, runOptions);
+              const handle = await started(
+                () => database.run(request, runOptions),
+                runOptions.signal,
+              );
               return watched(handle, String(request.text), runOptions.signal);
             },
             close() {
