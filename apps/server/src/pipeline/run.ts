@@ -1284,7 +1284,14 @@ async function readStored(
   control: ExecutionControl,
 ): Promise<Executed> {
   const { cache, memory } = context.env.services.pipeline;
-  const hold = await own(memory.reserve(entry.resultBytes, control.signal, context.turnBy));
+  const hold = await own(
+    memory.reserve(
+      personOf(context.env, context.spec.kind),
+      entry.resultBytes,
+      control.signal,
+      context.turnBy,
+    ),
+  );
   try {
     const result = await cache.read(entry);
     if (result === null) throw new StoredGone();
@@ -1352,7 +1359,14 @@ async function readHanded(
   control: ExecutionControl,
 ): Promise<Executed | null> {
   const { cache, memory } = context.env.services.pipeline;
-  const hold = await own(memory.reserve(entry.resultBytes, control.signal, context.turnBy));
+  const hold = await own(
+    memory.reserve(
+      personOf(context.env, context.spec.kind),
+      entry.resultBytes,
+      control.signal,
+      context.turnBy,
+    ),
+  );
   try {
     const result = await cache.read(entry);
     if (result === null) {
@@ -1645,7 +1659,14 @@ async function executeStatement(
   try {
     // The claim's deadline moves with the run's.
     await claim?.running(context.deadline);
-    hold = await own(memory.reserve(limits.maxResultBytes, signal, context.turnBy));
+    hold = await own(
+      memory.reserve(
+        personOf(context.env, context.spec.kind),
+        limits.maxResultBytes,
+        signal,
+        context.turnBy,
+      ),
+    );
     const started = performance.now();
     const handle = await reach(async () => {
       pool = await services.connections.lease(source.id);

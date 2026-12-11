@@ -972,7 +972,14 @@ export async function executeCombined(
       deadline: context.deadline,
     });
     // Room for the answer, asked once the inputs' values are given back.
-    hold = await waited(memory.reserve(limits.maxResultBytes, control.signal, turnBy));
+    hold = await waited(
+      memory.reserve(
+        personOf(context.env, context.spec.kind),
+        limits.maxResultBytes,
+        control.signal,
+        turnBy,
+      ),
+    );
     const statement = combining.statement;
     const collected: Collected = await collect(combining.handle, {
       maxRows: statement.maxRows,
@@ -1058,7 +1065,14 @@ export async function openCombined(
       maxBytes: limits.maxResultBytes,
       deadline,
     });
-    hold = await waited(memory.reserve(limits.maxResultBytes, signal, turnBy));
+    hold = await waited(
+      memory.reserve(
+        personOf(context.env, context.spec.kind),
+        limits.maxResultBytes,
+        signal,
+        turnBy,
+      ),
+    );
     const rows: DriverValue[][] = [];
     let bytes = 0;
     const batches = combining.handle.batches[Symbol.asyncIterator]();
