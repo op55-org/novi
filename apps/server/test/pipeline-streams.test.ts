@@ -338,14 +338,14 @@ describe("a fresh run", () => {
         params: { id: world.ids.questions.byStatus },
         body: fresh === undefined ? {} : { fresh },
       });
-    expect((await run()).cachedAt).toBeNull();
+    expect((await run()).fromCache).toBe(false);
     const cached = await run();
-    expect(cached.cachedAt).not.toBeNull();
+    expect(cached.fromCache).toBe(true);
     world.server.clock.advance(60_000);
-    expect((await run(true)).cachedAt).toBeNull();
+    expect((await run(true)).fromCache).toBe(false);
     const replaced = await run();
-    expect(replaced.cachedAt).not.toBeNull();
-    expect(Date.parse(replaced.cachedAt ?? "")).toBeGreaterThan(Date.parse(cached.cachedAt ?? ""));
+    expect(replaced.fromCache).toBe(true);
+    expect(Date.parse(replaced.computedAt)).toBeGreaterThan(Date.parse(cached.computedAt));
     const refused = await runError(world.clients.nobody, runRoutes.question, {
       params: { id: world.ids.questions.byStatus },
       body: { fresh: true },

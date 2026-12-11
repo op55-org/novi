@@ -265,6 +265,8 @@ export interface RunContext {
   release: (() => void) | null;
   /** Whether the rows came from the cache or from an identical statement already executing. */
   cacheHit: boolean;
+  /** Whether the rows were kept from an earlier execution (the cache), not read now. */
+  fromCache: boolean;
   result: ResultSet | null;
   /** For a download: the rows written. */
   downloaded: number | null;
@@ -332,6 +334,7 @@ function newContext(env: RunEnvironment, spec: RunSpec): RunContext {
     executed: null,
     release: null,
     cacheHit: false,
+    fromCache: false,
     result: null,
     downloaded: null,
     read: null,
@@ -974,6 +977,7 @@ async function lookUpCache(context: RunContext): Promise<void> {
   if (hit) {
     context.executed = hit;
     context.cacheHit = true;
+    context.fromCache = true;
   }
 }
 
@@ -1040,6 +1044,7 @@ async function execute(context: RunContext): Promise<void> {
       context.executed = joined.result;
       context.release = joined.release;
       context.cacheHit = true;
+      context.fromCache = true;
       return;
     } catch (error) {
       if (!(error instanceof StoredGone)) throw error;
@@ -1054,6 +1059,7 @@ async function execute(context: RunContext): Promise<void> {
   context.executed = joined.result;
   context.release = joined.release;
   context.cacheHit = joined.joined || joined.fromCache;
+  context.fromCache = joined.fromCache;
 }
 
 /** Reads a kept result into memory, once room for it is reserved; `StoredGone` when it is gone. */
@@ -1336,6 +1342,7 @@ function refreshAhead(context: RunContext, entry: StoredEntry): void {
     executed: null,
     release: null,
     cacheHit: false,
+    fromCache: false,
     result: null,
     downloaded: null,
     read: null,
@@ -1563,7 +1570,8 @@ async function normalize(context: RunContext): Promise<void> {
     truncated: collected.truncated,
     ...(statement.someRows === undefined ? {} : { someRows: statement.someRows }),
     durationMs: executed.durationMs,
-    cachedAt: context.cacheHit ? new Date(executed.computedAt).toISOString() : null,
+    computedAt: new Date(executed.computedAt).toISOString(),
+    fromCache: context.fromCache,
     ...(executed.asOf === undefined ? {} : { asOf: new Date(executed.asOf).toISOString() }),
   };
 }

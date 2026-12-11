@@ -122,6 +122,11 @@ describe("with the server's own limits", () => {
         .from(queryExecutions)
         .where(inArray(queryExecutions.id, runIds));
       expect(rows.map((row) => row.cacheHit).sort()).toEqual([false, true]);
+      // Both say the one instant their data is of, and neither came from the cache.
+      const results = events.flatMap((event) => (event.type === "result" ? [event.result] : []));
+      expect(results.map((result) => result.fromCache)).toEqual([false, false]);
+      expect(results[0]?.computedAt).toBe(world.server.clock.now().toISOString());
+      expect(results[1]?.computedAt).toBe(results[0]?.computedAt);
     });
 
     it("apply filters through each card's wiring, including through a foreign key", async () => {
@@ -778,31 +783,35 @@ describe("the cache", () => {
 
   it("is shared by people whose statements are the same", async () => {
     const first = await run("builder");
+    world.server.clock.advance(5_000);
     const second = await run("analyst");
-    expect(first.cachedAt).toBeNull();
-    expect(second.cachedAt).not.toBeNull();
+    expect(first.fromCache).toBe(false);
+    expect(second.fromCache).toBe(true);
     expect(resultRows(second)).toEqual(resultRows(first));
+    // A kept result says when its source answered, not when it was read again.
+    expect(second.computedAt).toBe(first.computedAt);
+    expect(Date.parse(second.computedAt)).toBe(world.server.clock.now().getTime() - 5_000);
   });
 
   it("is never shared by people whose attributes differ", async () => {
     const regional = await run("regional");
     const union = await run("regionalUnion");
-    expect(regional.cachedAt).toBeNull();
-    expect(union.cachedAt).toBeNull();
+    expect(regional.fromCache).toBe(false);
+    expect(union.fromCache).toBe(false);
     expect(resultRows(union)).not.toEqual(resultRows(regional));
-    expect((await run("regional")).cachedAt).not.toBeNull();
+    expect((await run("regional")).fromCache).toBe(true);
     // Nor with those the policy does not limit.
     expect(resultRows(await run("regional"))).not.toEqual(resultRows(await run("builder")));
   });
 
   it("expires after the source's lifetime", async () => {
-    expect((await run("builder")).cachedAt).not.toBeNull();
+    expect((await run("builder")).fromCache).toBe(true);
     world.server.clock.advance(61_000);
-    expect((await run("builder")).cachedAt).toBeNull();
+    expect((await run("builder")).fromCache).toBe(false);
   });
 
   it("is read only after authorization, so a change of access applies at once", async () => {
-    expect((await run("viewer")).cachedAt).not.toBeNull();
+    expect((await run("viewer")).fromCache).toBe(true);
     const data = await world.clients.admin.ok(permissionRoutes.data, {
       params: { id: world.ids.source },
     });
@@ -826,7 +835,7 @@ describe("the cache", () => {
     const run = () =>
       runResult(world.clients.analyst, runRoutes.adHoc, { body: { query: products } });
     const before = await run();
-    expect((await run()).cachedAt).not.toBeNull();
+    expect((await run()).fromCache).toBe(true);
     const writer = new DatabaseSync(world.samplePath);
     try {
       writer.exec("ALTER TABLE products ADD COLUMN shelf TEXT DEFAULT 'A'");
@@ -836,18 +845,18 @@ describe("the cache", () => {
     await queueSync(world.server.services, world.server.services.db, world.ids.source);
     await world.server.services.jobs.runDue();
     const after = await run();
-    expect(after.cachedAt).toBeNull();
+    expect(after.fromCache).toBe(false);
     expect(after.columns.map((column) => column.name)).toEqual([
       ...before.columns.map((column) => column.name),
       "shelf",
     ]);
-    expect((await run()).cachedAt).not.toBeNull();
+    expect((await run()).fromCache).toBe(true);
     // An administrator's edit of a field changes the generation too.
     await world.clients.admin.ok(metadataRoutes.updateField, {
       params: { id: world.ids.fields["products.category"] as string },
       body: { displayName: "Kind" },
     });
-    expect((await run()).cachedAt).toBeNull();
+    expect((await run()).fromCache).toBe(false);
   });
 });
 

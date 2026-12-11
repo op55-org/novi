@@ -294,6 +294,10 @@ describe("the endpoint", () => {
       expect(structured(result)).toMatchObject({
         rowCount: 3,
         truncated: true,
+        // When its data source answered, and that it was read now.
+        computedAt: world.server.clock.now().toISOString(),
+        fromCache: false,
+        asOf: null,
         note: expect.stringMatching(/in no particular order: they are not the top or the first/),
       });
       const sorted = await client.callTool({

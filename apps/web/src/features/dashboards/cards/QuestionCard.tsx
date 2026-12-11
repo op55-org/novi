@@ -334,7 +334,7 @@ export const QuestionCard = memo(function QuestionCard({
     );
   }
 
-  const cached = result?.cachedAt ?? null;
+  const cached = result?.fromCache ? result.computedAt : null;
   const headerActions =
     !editing && cached ? (
       <IconButton

@@ -198,13 +198,11 @@ describe("a run on the question page", () => {
   });
 
   it("asks past the cache on Refresh", async () => {
-    const api = shop(
-      resultOf(
-        [column("count", "Count", "aggregation", "integer")],
-        [[42]],
-        "2026-12-05T10:00:00.000Z",
-      ),
-    );
+    const api = shop({
+      ...resultOf([column("count", "Count", "aggregation", "integer")], [[42]]),
+      computedAt: "2026-12-05T10:00:00.000Z",
+      fromCache: true,
+    });
     openQuestion(api, `/question/${ID}`);
     await screen.findByText("42");
     const user = userEvent.setup();

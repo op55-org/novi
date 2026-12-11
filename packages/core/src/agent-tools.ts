@@ -477,6 +477,19 @@ export const runQueryOutput = z.strictObject({
     .describe(
       "Whether rows were left out. Where they were left out of rows in no particular order (a query with no sort), `note` says so: the rows given are not the top or the first of anything.",
     ),
+  computedAt: holds(
+    "structure",
+    z
+      .string()
+      .describe(
+        "When the data source answered (ISO 8601): the instant the rows are of. For an answer from Novi's cache, when it was computed.",
+      ),
+  ),
+  fromCache: z
+    .boolean()
+    .describe(
+      "Whether the rows were kept from an earlier run (Novi's cache) rather than read now.",
+    ),
   asOf: holds(
     "structure",
     z

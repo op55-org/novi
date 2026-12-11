@@ -242,8 +242,8 @@ describe("PostgreSQL mode", () => {
       const response = await admin.call(runRoutes.adHoc, { body: { query } });
       return String(response.body);
     };
-    expect(await run()).toContain('"cachedAt":null');
-    expect(await run()).not.toContain('"cachedAt":null');
+    expect(await run()).toContain('"fromCache":false');
+    expect(await run()).not.toContain('"fromCache":false');
     expect(counting.received).toHaveLength(1);
     expect(await count("stored_results")).toBe(1);
     expect(await count("stored_result_chunks")).toBe(1);

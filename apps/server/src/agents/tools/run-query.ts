@@ -69,6 +69,8 @@ export const runQuery = defineTool({
         data: { columns: result.columns.map(toolColumn), rows },
         rowCount: rows.length,
         truncated,
+        computedAt: result.computedAt,
+        fromCache: result.fromCache,
         asOf: result.asOf ?? null,
         note: truncated
           ? `${rows.length} row${rows.length === 1 ? "" : "s"}; more were left out: an answer here holds at most ${rowLimit} rows and ${ROW_BYTES_PER_CALL / 1024} KB.${some} Narrow the query (filters, a grouping, a limit) to get what matters.`

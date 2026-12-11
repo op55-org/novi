@@ -78,7 +78,8 @@ export function makeResult(
     rowCount: rows.length,
     truncated: options.truncated ?? false,
     durationMs: 12,
-    cachedAt: null,
+    computedAt: "2026-03-02T09:00:00.000Z",
+    fromCache: false,
   };
 }
 

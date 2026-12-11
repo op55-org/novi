@@ -103,7 +103,7 @@ describe("a refresh in the background", () => {
     membership.whenCurrent = original;
     elsewhere.open();
     const answers = await Promise.all([pressed, refreshThere]);
-    expect(served.result?.cachedAt).not.toBeNull();
+    expect(served.result?.fromCache).toBe(true);
     for (const answered of answers) expect(answered.error).toBeNull();
     const logged = on.servers[0]?.logs.lines.filter((line) => line.level === "error");
     expect(logged).toEqual([]);
@@ -179,7 +179,7 @@ describe("a claim won after a lookup that missed", () => {
     membership.whenCurrent = original;
     const answered = await second;
     expect(answered.error).toBeNull();
-    expect(answered.result?.cachedAt).not.toBeNull();
+    expect(answered.result?.fromCache).toBe(true);
     expect(on.source.received).toHaveLength(1);
   });
 });
@@ -230,7 +230,7 @@ describe("a claim whose lease lapses while its server is up", () => {
     expect(await kept()).toEqual(before);
     // A third server reads the newer result.
     const third = await run(on, 2, "analyst", query);
-    expect(third.result?.cachedAt).not.toBeNull();
+    expect(third.result?.fromCache).toBe(true);
     expect(on.source.received).toHaveLength(2);
     renewals?.release();
   });

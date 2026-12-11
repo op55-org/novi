@@ -257,6 +257,34 @@ describe("an answer and the question that produced it", () => {
     expect(await within(again).findByText(/^Took 2\.4/)).toBeDefined();
   });
 
+  it("says when its data source answered, and that it came from the cache where it did", async () => {
+    const answeredAt = (computedAt: string, fromCache: boolean) => {
+      const api = shop();
+      const answered = api.answer;
+      api.answer = (run) => {
+        const result = answered(run);
+        return "code" in result ? result : { ...result, computedAt, fromCache };
+      };
+      return api;
+    };
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    // Shared with another run's execution, it was not read now: it says when it was.
+    const tab = openQuestion(answeredAt(minutesAgo(3), false), `/question/${ID}`);
+    await chart();
+    const answer = screen.getByRole("region", { name: "Answer" });
+    expect(await within(answer).findByText("Ran 3 minutes ago")).toBeDefined();
+    expect(within(answer).queryByRole("button", { name: "Refresh" })).toBeNull();
+    tab.unmount();
+
+    openQuestion(answeredAt(minutesAgo(10), true), `/question/${ID}`);
+    await chart();
+    const cached = screen.getByRole("region", { name: "Answer" });
+    expect(
+      await within(cached).findByText("From the cache, computed 10 minutes ago"),
+    ).toBeDefined();
+    expect(within(cached).getByRole("button", { name: "Refresh" })).toBeDefined();
+  });
+
   it("says how old a copy's data is in the zone of the answer's times", async () => {
     const api = shop();
     const answered = api.answer;

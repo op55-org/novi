@@ -25,7 +25,8 @@ const result = (runId: string): ResultSet => ({
   rowCount: 1,
   truncated: false,
   durationMs: 3,
-  cachedAt: null,
+  computedAt: "2026-03-02T09:00:00.000Z",
+  fromCache: false,
 });
 
 /**

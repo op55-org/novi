@@ -60,11 +60,7 @@ export function column(
 }
 
 /** A result of rows, column by column as the server sends it. */
-export function resultOf(
-  columns: ResultColumn[],
-  rows: (string | number)[][],
-  cachedAt: string | null = null,
-): ResultSet {
+export function resultOf(columns: ResultColumn[], rows: (string | number)[][]): ResultSet {
   return {
     version: 1,
     runId: `run-${Math.random()}`,
@@ -74,7 +70,8 @@ export function resultOf(
     rowCount: rows.length,
     truncated: false,
     durationMs: 3,
-    cachedAt,
+    computedAt: "2026-03-02T09:00:00.000Z",
+    fromCache: false,
   };
 }
 

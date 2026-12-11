@@ -2234,8 +2234,19 @@ whether its values add up (sums and counts do, averages do not; only such
 columns get totals), the field it came from, and how its values are
 written.
 
-A result from a [synced source](#synced-sources) says when its copy was
-taken (`asOf`).
+Every result says when its data source answered (`computedAt`): for one
+from the cache, when it was computed; for one that shared another run's
+execution, when that execution's source answered. `fromCache` says
+whether its rows were kept from an earlier execution. Each reader says it
+from these two: the question page's footer ("Ran 3 minutes ago", or
+"From the cache, computed 10 minutes ago" with Refresh), a dashboard
+card's Refresh beside an answer from the cache, a chart written as a
+picture (its last line, "Data as of …", in the result's zone), the
+agents' `run_query`, and a field's profile (when it was sampled). A result
+from a [synced source](#synced-sources) also says when its copy was taken
+(`asOf`), which a picture says in place of `computedAt`, and a download
+in its file's name; a download reads its source anew and says no other
+time.
 
 A result whose rows come in no particular order (a structured question
 whose last stage has no order: [Some rows](#structured-queries)) carries

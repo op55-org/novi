@@ -17,13 +17,7 @@ import {
   runRoutes,
   type CardQuestion as ShownQuestion,
 } from "@novi/core";
-import {
-  applyParameters,
-  canDrill,
-  type Drill,
-  drills,
-  type ParameterWiring,
-} from "@novi/query";
+import { applyParameters, canDrill, type Drill, drills, type ParameterWiring } from "@novi/query";
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
