@@ -6,13 +6,13 @@ import {
   type Drawing,
   type Drawn,
   family,
-  isAdditive,
   isBinned,
   type SettingsPanel,
   type StoredSettings,
   type VizColumn,
 } from "../src/index.ts";
 import { fieldOf, fieldsOf, type Spec, specOf } from "./accounting.ts";
+import { addsUp } from "./adds.ts";
 import { handed } from "./handed.ts";
 
 /**
@@ -54,7 +54,7 @@ export function offers(control: ColumnControl, column: VizColumn): boolean {
     role: column.role,
     family: family(column),
     semanticType: column.semanticType,
-    additive: isAdditive(column),
+    additive: addsUp(column),
     binned: isBinned(column),
   });
 }

@@ -1,8 +1,9 @@
 import { type ColumnData, isNoviError, type ResultSet, valueAt } from "@novi/core";
 import type { ChartConfig } from "herceg";
-import { columnNamed, type Drawing, type HercegTable, isAdditive } from "../src/index.ts";
+import { columnNamed, type Drawing, type HercegTable } from "../src/index.ts";
 import { DRAWN_OTHERWISE } from "../src/issues.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
+import { addsUp } from "./adds.ts";
 import { handed } from "./handed.ts";
 
 /**
@@ -367,7 +368,7 @@ export function account(drawing: Drawing, result: ResultSet): Account {
                 issue.column === column || !drawing.measures.some((m) => m.column === issue.column),
             )
             .reduce((sum, issue) => sum + issue.rows, 0);
-          const adds = found !== undefined && isAdditive(found);
+          const adds = found !== undefined && addsUp(found);
           const shared = adds
             ? 0
             : rowsHoldingSeveral(result, [drawing.rows, drawing.pivot], column);

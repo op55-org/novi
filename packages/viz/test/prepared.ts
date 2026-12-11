@@ -1,7 +1,8 @@
 import { type ResultSet, valueAt } from "@novi/core";
-import { type ChartDrawing, type HercegTable, isAdditive } from "../src/index.ts";
+import type { ChartDrawing, HercegTable } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { emptyHeld, fieldOf, heldText, type Spec, specOf } from "./accounting.ts";
+import { addsUp } from "./adds.ts";
 import { handed } from "./handed.ts";
 
 /**
@@ -203,7 +204,7 @@ function reduceFaults(spec: Spec, table: HercegTable, result: ResultSet): string
     (field): field is string => field !== undefined && has(table, field),
   );
   const column = result.columns.find((one) => one.name === value);
-  if (column === undefined || !isAdditive(column)) return [];
+  if (column === undefined || !addsUp(column)) return [];
   const seen = new Set<string>();
   let shared = 0;
   for (let row = 0; row < table.length; row++) {

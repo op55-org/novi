@@ -1,15 +1,11 @@
-import { type Json, type ResultSet, valueAt } from "@novi/core";
+import { type Json, type ResultSet, typeFamily, valueAt } from "@novi/core";
 import type { ChartConfig } from "herceg";
-import { displayOf } from "herceg/fields";
-import { formatOf, missingText } from "../src/fields.ts";
 import {
   type ChartDrawing,
   type ColumnSettings,
   chartToSVG,
   columnNamed,
   EMPTY,
-  fieldKind,
-  fieldRules,
   type HercegTable,
   type MarkInfo,
   pairKey,
@@ -20,6 +16,7 @@ import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { fieldOf, fieldsOf, heldAs, heldText, type Spec } from "./accounting.ts";
 import { type AxisSide, axisMap, type DrawingRead, type Rect, readDrawing } from "./drawn.ts";
 import { digitsOf, writeDigits } from "./numbers.ts";
+import { type Declared, declared, writeInstant, writeNumber } from "./written.ts";
 
 /**
  * Where a chart's marks stand, by the rows they stand for. The suite
@@ -124,24 +121,41 @@ export interface Naming {
 
 export function namingOf(result: ResultSet, stored: StoredSettings): Naming {
   const columns = storedColumns(stored);
-  const rules = fieldRules(result.columns, columns);
   const where = { locale: "en-US", timeZone: result.timeZone ?? "UTC" };
+  // Each column's display as the suite declares it (`written.ts`), never production's rules.
+  const own = new Map<string, Declared>();
+  const declaredOf = (field: string): Declared => {
+    const known = own.get(field);
+    if (known !== undefined) return known;
+    const column = columnNamed(result.columns, field);
+    const made: Declared = column
+      ? declared(column, stored)
+      : { format: undefined, missing: undefined, mappings: new Map() };
+    own.set(field, made);
+    return made;
+  };
+  const kindOf = (field: string) => {
+    const column = columnNamed(result.columns, field);
+    const family = column === undefined ? "text" : typeFamily(column.baseType);
+    return family === "number" ? "number" : family === "temporal" ? "time" : "category";
+  };
   return {
     value(field, key, series = false) {
       const titled = series ? seriesTitle(stored, key) : undefined;
       if (titled !== undefined) return titled;
       if (key === OTHER) return "Other";
-      const column = columnNamed(result.columns, field);
-      const kind = column === undefined ? "category" : fieldKind(column);
+      const display = declaredOf(field);
+      // The empty group: the column's missing text, or "(empty)".
+      if (key === EMPTY) return display.missing ?? "(empty)";
+      const kind = kindOf(field);
       if (kind === "category") {
         // A text held with one more private character is written as itself.
         const text = heldText(key);
         if (text !== undefined && text !== key) return text;
-        return displayOf(rules, { field, kind: "category" }, where).text(key);
+        return display.mappings.get(key) ?? key;
       }
-      // A number's or a time's empty group: its missing text, as a name.
-      if (key === EMPTY) return missingText(rules, field) ?? "(empty)";
-      return displayOf(rules, { field, kind }, where).text(Number(key));
+      if (kind === "time") return writeInstant(Number(key), display.format, where.timeZone);
+      return writeNumber(Number(key), display.format, where.locale);
     },
     measure(name, series = true) {
       const title = columns[name]?.title?.trim();
@@ -161,15 +175,13 @@ export function namingOf(result: ResultSet, stored: StoredSettings): Naming {
     written(field, value) {
       // A number carried as digits is written as its digits.
       const digits = digitsOf(result, field, value);
-      if (digits !== undefined) return writeDigits(digits, formatOf(rules, field), where.locale);
+      if (digits !== undefined) return writeDigits(digits, declaredOf(field).format, where.locale);
       return this.amount(field, value);
     },
     amount(field, value) {
-      const column = columnNamed(result.columns, field);
-      const kind = column === undefined ? "number" : fieldKind(column);
-      return displayOf(rules, { field, kind: kind === "time" ? "time" : "number" }, where).text(
-        value,
-      );
+      const { format } = declaredOf(field);
+      if (kindOf(field) === "time") return writeInstant(value, format, where.timeZone);
+      return writeNumber(value, format, where.locale);
     },
   };
 }
@@ -834,7 +846,8 @@ export function waterfallRoles(
   const measure = fieldOf(spec, "measure");
   const closing = typeof stored.closing === "string" ? stored.closing : "added";
   const column = x === undefined ? undefined : columnNamed(result.columns, x);
-  const named = column === undefined || fieldKind(column) === "category";
+  const family = column === undefined ? "text" : typeFamily(column.baseType);
+  const named = family !== "number" && family !== "temporal";
   const steps: number[] = [];
   for (let row = 0; row < result.rowCount; row++) {
     if (named || (x !== undefined && rowValue(result, x, row) !== null)) steps.push(row);

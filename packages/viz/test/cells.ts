@@ -1,6 +1,7 @@
 import type { ResultSet } from "@novi/core";
-import { columnNamed, EMPTY, isAdditive } from "../src/index.ts";
+import { columnNamed, EMPTY } from "../src/index.ts";
 import { fieldOf } from "./accounting.ts";
+import { addsUp } from "./adds.ts";
 import type { DrawingRead, Ramp, Rect } from "./drawn.ts";
 import { type DataMark, keyOf, type Naming, rowValue } from "./placed.ts";
 import { keysInOrder, says, ticksOf, writtenNumber } from "./texts.ts";
@@ -93,7 +94,7 @@ export function cellFaults(
     // Each cell's rows: a place on each axis and a value. A cell of a measure
     // that adds up shows its rows' sum; of any other, its last row.
     const column = columnNamed(result.columns, color);
-    const summed = column !== undefined && isAdditive(column);
+    const summed = column !== undefined && addsUp(column);
     const cells = new Map<string, { x: string; y: string; value: number }>();
     for (let row = 0; row < result.rowCount; row++) {
       const value = rowValue(result, color, row);

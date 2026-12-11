@@ -1,15 +1,10 @@
 import type { ResultSet } from "@novi/core";
 import { type ChartConfig, renderToSVG } from "herceg";
-import {
-  type ChartDrawing,
-  columnNamed,
-  EMPTY,
-  isAdditive,
-  type StoredSettings,
-} from "../src/index.ts";
+import { type ChartDrawing, columnNamed, EMPTY, type StoredSettings } from "../src/index.ts";
 import type { HercegTable } from "../src/table.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
+import { addsUp } from "./adds.ts";
 import type { DrawingRead, Writing } from "./drawn.ts";
 import { decoded } from "./omissions.ts";
 import {
@@ -165,7 +160,7 @@ function keysByValue(
   falling: boolean,
 ): string[] {
   const column = columnNamed(result.columns, measure);
-  const adds = column !== undefined && isAdditive(column);
+  const adds = column !== undefined && addsUp(column);
   const totals = new Map<string, number>();
   for (const key of keysInOrder(result, field)) totals.set(key, Number.NEGATIVE_INFINITY);
   for (let row = 0; row < result.rowCount; row++) {

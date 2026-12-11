@@ -1,154 +1,186 @@
-import { bar, renderToSVG, table } from "herceg";
+import { renderToSVG } from "herceg";
 import { describe, expect, it } from "vitest";
-import { random, revenueByCategory } from "../src/fixtures.ts";
-import {
-  chosenColor,
-  colorScale,
-  PALETTE_SIZE,
-  paletteColor,
-  SERIES_PALETTE,
-  seriesColors,
-  seriesSlots,
-} from "../src/index.ts";
-import { draw, interactiveContext } from "./helpers.ts";
+import * as fixtures from "../src/fixtures.ts";
+import { type ChartDrawing, SERIES_PALETTE, type StoredSettings } from "../src/index.ts";
+import { readDrawing } from "./drawn.ts";
+import { draw, staticContext } from "./helpers.ts";
 
-const NAMES = [
-  "Kitchen",
-  "Outdoor",
-  "Books",
-  "Toys",
-  "Garden",
-  "Delivered",
-  "Shipped",
-  "Paid",
-  "Pending",
-  "Cancelled",
-  "Refunded",
-  "Search",
-  "Social",
-  "Email",
-  "Direct",
-  "North",
-  "South",
-];
+/**
+ * Colors as a person relies on them, read from what is drawn (legend
+ * swatches beside their names, each bar's fill beside the item Herceg
+ * lists there), never from the drawing's own scale: one series is one
+ * color in every chart of a dashboard that shows the same series, and at
+ * every size, two series are two colors, and a color a person stored is
+ * the color drawn.
+ */
 
-/** Some of `values`, chosen by `next`. */
-function someOf(values: readonly string[], next: () => number, most: number): string[] {
-  const shuffled = [...values].sort(() => next() - 0.5);
-  return shuffled.slice(0, 1 + Math.floor(next() * most));
+/**
+ * The colors of the series present, by the suite's own account of the
+ * documented rule (docs/architecture.md, "Series colors are assigned by
+ * value"): each value's FNV-1a hash picks a palette color; values that
+ * land on a taken one, in the order of their names, take the next free.
+ * The palette is the theme's, its definition.
+ */
+function expectedColors(values: readonly string[]): Map<string, string> {
+  const palette = SERIES_PALETTE.light;
+  const taken = new Set<number>();
+  const out = new Map<string, string>();
+  for (const value of [...new Set(values)].sort()) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < value.length; i++) h = Math.imul(h ^ value.charCodeAt(i), 0x01000193);
+    let slot = (h >>> 0) % palette.length;
+    while (taken.size < palette.length && taken.has(slot)) slot = (slot + 1) % palette.length;
+    taken.add(slot);
+    out.set(value, (palette[slot] ?? "").toLowerCase());
+  }
+  return out;
 }
 
-describe("series colors", () => {
-  it("are a function of the values present, not of their order", () => {
-    const a = seriesColors(["Kitchen", "Books", "Toys"], "light");
-    const b = seriesColors(["Toys", "Kitchen", "Books"], "light");
-    expect(a).toEqual(b);
-  });
+const SIZES = [
+  [240, 160],
+  [640, 360],
+  [1200, 800],
+] as const;
 
-  it("differ for every series present, up to the palette's size", () => {
-    const next = random(3);
-    for (let trial = 0; trial < 200; trial++) {
-      const present = someOf(NAMES, next, PALETTE_SIZE);
-      const slots = seriesSlots(present);
-      expect(new Set(slots.values()).size).toBe(present.length);
-    }
-  });
+/** The colors a drawing draws each series value in: its legend's, and its bars'. */
+async function colorsDrawn(
+  type: string,
+  result: ReturnType<typeof fixtures.makeResult>,
+  settings: StoredSettings,
+  [width, height]: readonly [number, number],
+): Promise<Map<string, Set<string>>> {
+  const drawing = (await draw(type, result, settings, { ...staticContext(), width, height }))
+    .drawing as ChartDrawing;
+  const { output, items } = renderToSVG({ ...drawing.options, width, height }, { report: "items" });
+  const read = readDrawing(output);
+  const colors = new Map<string, Set<string>>();
+  const add = (name: string, fill: string) =>
+    colors.set(name, (colors.get(name) ?? new Set()).add(fill.toLowerCase()));
+  for (const entry of read.legend) add(entry.text, entry.fill);
+  // A bar's or a slice's fill, where Herceg lists the item of a series or a part standing there.
+  for (const item of items) {
+    if (item.box === undefined) continue;
+    // Herceg keys a series by its mark and its value; a part is its grouping's value.
+    const info = item.markId === undefined ? undefined : drawing.marks[item.markId];
+    const grouping = info?.dimensions[0];
+    const row = item.row ?? item.rows?.[0];
+    const key = Array.isArray(item.seriesKey)
+      ? item.seriesKey.at(-1)
+      : (item.seriesKey ??
+        (grouping !== undefined && row !== undefined
+          ? info?.table.value(grouping, row)
+          : undefined));
+    if (key === undefined || key === null) continue;
+    const x = item.box.x + item.box.width / 2;
+    const y = item.box.y + item.box.height / 2;
+    const box = read.boxes.find(
+      (one) =>
+        one.opacity >= 0.5 &&
+        x >= one.x0 - 0.5 &&
+        x <= one.x1 + 0.5 &&
+        y >= one.y0 - 0.5 &&
+        y <= one.y1 + 0.5,
+    );
+    const sector = read.sectors.find((one) => {
+      // Degrees clockwise from the top, as the reader gives a sector's.
+      const turn = ((Math.atan2(x - one.cx, one.cy - y) * 180) / Math.PI + 360) % 360;
+      return Math.hypot(x - one.cx, y - one.cy) <= one.r && turn >= one.from && turn <= one.to;
+    });
+    const fill = box?.fill ?? sector?.fill;
+    if (fill !== undefined) add(String(key), fill);
+  }
+  return colors;
+}
 
-  it("stay the same for the series left when others are removed", () => {
-    // A series keeps its color whatever else is filtered out, unless it
-    // had stepped aside for another that took its slot first.
-    const next = random(9);
-    for (let trial = 0; trial < 300; trial++) {
-      const all = someOf(NAMES, next, PALETTE_SIZE);
-      const full = seriesSlots(all);
-      const left = all.filter(() => next() < 0.6);
-      const after = seriesSlots(left);
-      for (const name of left) {
-        const alone = seriesSlots([name]).get(name);
-        if (full.get(name) === alone) expect(after.get(name), name).toBe(alone);
+const CATEGORY = { name: "category", displayName: "Category", baseType: "string" } as const;
+const REVENUE = {
+  name: "revenue",
+  displayName: "Revenue",
+  baseType: "float",
+  kind: "aggregation",
+  additive: true,
+} as const;
+const NAMES = ["Kitchen", "Outdoor", "Books"];
+
+/** Revenue by month and category: three months of three categories, few enough to list at every size. */
+const byMonth = () =>
+  fixtures.makeResult(
+    [
+      { name: "month", displayName: "Month", baseType: "datetime", unit: "month" },
+      CATEGORY,
+      REVENUE,
+    ],
+    [0, 1, 2].flatMap((month) =>
+      NAMES.map((name, index) => [Date.UTC(2026, month, 1), name, 10 + month * 3 + index]),
+    ),
+  );
+
+/** Revenue by category: the same three, or some of them (a card filtered to fewer). */
+const byCategory = (names: readonly string[] = NAMES) =>
+  fixtures.makeResult(
+    [CATEGORY, REVENUE],
+    names.map((name, index) => [name, 30 + index * 7]),
+  );
+
+describe("colors as drawn", () => {
+  it("one category is one color in every chart of a dashboard, at every size, and two are two", async () => {
+    const charts: [string, ReturnType<typeof fixtures.makeResult>][] = [
+      ["bar", byMonth()],
+      ["line", byMonth()],
+      ["area", byMonth()],
+      ["pie", byCategory()],
+      ["treemap", byCategory()],
+    ];
+    const everywhere = new Map<string, Set<string>>();
+    for (const [type, result] of charts) {
+      for (const size of SIZES) {
+        const drawn = await colorsDrawn(type, result, {}, size);
+        // Within one drawing: one color a category, and no two categories alike.
+        const own = [...drawn].filter(([name]) => NAMES.includes(name));
+        for (const [name, fills] of own) {
+          expect([type, size, name, fills.size]).toEqual([type, size, name, 1]);
+        }
+        const firsts = own.map(([, fills]) => [...fills][0]);
+        expect([type, size, new Set(firsts).size]).toEqual([type, size, firsts.length]);
+        for (const [name, fills] of own) {
+          for (const fill of fills)
+            everywhere.set(name, (everywhere.get(name) ?? new Set()).add(fill));
+        }
       }
     }
+    expect([...everywhere.keys()].sort()).toEqual([...NAMES].sort());
+    // Each the color its value takes among the three, by the suite's account.
+    const expected = expectedColors(NAMES);
+    for (const [name, fills] of everywhere)
+      expect([name, [...fills]]).toEqual([name, [expected.get(name)]]);
+    for (const [name, fills] of everywhere)
+      expect([name, [...fills]]).toEqual([name, [...fills].slice(0, 1)]);
   });
 
-  it("keep the colors of the shop's categories when a filter removes any one of them", () => {
-    const categories = ["Kitchen", "Books", "Garden"];
-    const all = seriesColors(categories, "light");
-    for (const removed of categories) {
-      const left = categories.filter((name) => name !== removed);
-      const after = seriesColors(left, "light");
-      for (const name of left) expect(after[name], name).toBe(all[name]);
+  it("a card of fewer categories draws two in two colors", async () => {
+    // Where a category had stepped aside for one this card leaves out, it
+    // takes its own color here (docs/architecture.md, "Series colors are
+    // assigned by value"): only the cards of the same categories agree.
+    for (const size of SIZES) {
+      const drawn = await colorsDrawn("pie", byCategory(["Outdoor", "Books"]), {}, size);
+      const fills = ["Outdoor", "Books"].map((name) => [...(drawn.get(name) ?? [])]);
+      for (const own of fills) expect([size, own.length]).toEqual([size, 1]);
+      expect([size, new Set(fills.flat()).size]).toEqual([size, 2]);
+      const expected = expectedColors(["Outdoor", "Books"]);
+      expect([size, fills.flat()]).toEqual([
+        size,
+        ["Outdoor", "Books"].map((name) => expected.get(name)),
+      ]);
     }
   });
 
-  it("follow a person's choice over the palette", () => {
-    const colors = seriesColors(["Kitchen", "Books"], "dark", { Books: "#ff0000" });
-    expect(colors.Books).toBe("#ff0000");
-    expect(Object.values(SERIES_PALETTE.dark)).toContain(colors.Kitchen);
-  });
-
-  it("keep a chosen palette color's hue in light and dark", () => {
-    const cobalt = SERIES_PALETTE.light[0] ?? "";
-    const choice = { Books: cobalt };
-    expect(seriesColors(["Books"], "dark", choice).Books).toBe(SERIES_PALETTE.dark[0]);
-    expect(seriesColors(["Books"], "light", choice).Books).toBe(cobalt);
-    expect(seriesColors(["Books"], "auto", choice).Books).toBe(paletteColor(0, "auto"));
-    // Chosen in the dark shade, or in capitals, it is the same color.
-    expect(chosenColor((SERIES_PALETTE.dark[3] ?? "").toUpperCase(), "light")).toBe(
-      SERIES_PALETTE.light[3],
-    );
-  });
-
-  it("draw a single series in its chosen color, in the page's shade of it", async () => {
-    const result = revenueByCategory();
-    const drawn = await draw(
-      "bar",
-      result,
-      { seriesSettings: { sum_total: { color: SERIES_PALETTE.light[2] ?? "" } } },
-      interactiveContext(),
-    );
-    expect(drawn.drawing.kind === "chart" && drawn.drawing.series[0]?.color).toBe(
-      paletteColor(2, "auto"),
-    );
-  });
-
-  it("follow the page's light or dark colors in the web app", () => {
-    const slot = seriesSlots(["Books"]).get("Books") ?? 0;
-    expect(seriesColors(["Books"], "auto").Books).toBe(
-      `light-dark(${SERIES_PALETTE.light[slot]}, ${SERIES_PALETTE.dark[slot]})`,
-    );
-    expect(paletteColor(slot, "light")).toBe(SERIES_PALETTE.light[slot]);
-  });
-
-  it("make a scale with the drawn order as its domain", () => {
-    const scale = colorScale(["Toys", "Books", "Toys"], "light");
-    expect(scale.domain).toEqual(["Toys", "Books"]);
-    expect(Object.keys(scale.map).sort()).toEqual(["Books", "Toys"]);
-  });
-});
-
-describe("the palette", () => {
-  it.each(["light", "dark"] as const)("is Herceg's own %s palette, in its order", (theme) => {
-    const names = Array.from({ length: PALETTE_SIZE }, (_, index) => `series ${index}`);
-    const svg = renderToSVG({
-      width: 400,
-      height: 200,
-      theme,
-      animation: false,
-      marks: [
-        bar(table({ name: names, value: new Float64Array(names.map(() => 1)) }), {
-          x: "name",
-          y: "value",
-          series: "name",
-        }),
-      ],
-    });
-    const drawn = [...svg.matchAll(/fill="(#[0-9a-fA-F]{6})"/g)].map((match) =>
-      (match[1] ?? "").toLowerCase(),
-    );
-    const order = SERIES_PALETTE[theme].filter((color) => drawn.includes(color));
-    expect(order).toEqual(SERIES_PALETTE[theme]);
-    // Herceg draws them in palette order, first series first.
-    const firsts = SERIES_PALETTE[theme].map((color) => drawn.indexOf(color));
-    expect([...firsts].sort((a, b) => a - b)).toEqual(firsts);
+  it("a color a person stored is the color drawn, in the legend and on every bar, at every size", async () => {
+    const result = byMonth();
+    const stored = { seriesSettings: { Kitchen: { color: "#7a3fb2" } } };
+    for (const size of SIZES) {
+      const drawn = await colorsDrawn("bar", result, stored, size);
+      expect([size, [...(drawn.get("Kitchen") ?? [])]]).toEqual([size, ["#7a3fb2"]]);
+      expect([size, drawn.get("Outdoor")?.has("#7a3fb2")]).toEqual([size, false]);
+    }
   });
 });

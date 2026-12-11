@@ -850,7 +850,16 @@ function valueFieldsOf(spec: Spec): string[] {
   }
 }
 
-/** A value of a column as a click names it: a range for a time bucket or a bin. */
+/**
+ * A value of a column as a click names it: a range for a time bucket or a
+ * bin. A bucket's and a bin's extent are core's (`bucketEnd`, `binRange`),
+ * which the suite takes as their definition rather than restate: the
+ * query library's filters and the compiler read the same, core's own tests
+ * hold them against the engines, and the server's click oracle
+ * (`apps/server/test/chart-clicks.test.ts`) follows each click to the rows
+ * its SQL selects by an arithmetic of its own. Here the suite holds the
+ * click to the bucket or bin its row is in.
+ */
 function clickedOf(
   column: ResultColumn,
   value: string | number | boolean | null,

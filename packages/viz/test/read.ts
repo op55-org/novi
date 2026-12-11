@@ -1,16 +1,13 @@
 import { type ResultSet, valueAt } from "@novi/core";
 import type { ChartConfig } from "herceg";
 import { renderToSVG, rule } from "herceg";
-import { displayOf, type FieldRule } from "herceg/fields";
 import { createGridModel } from "herceg/grid/model";
 import { createPivotGridModel } from "herceg/grid/pivot";
 import {
   columnNamed,
   type Drawing,
   type DrawingIssue,
-  fieldKind,
   gridModelOptions,
-  isAdditive,
   pairKey,
   pivotModelOptions,
   type StoredSettings,
@@ -18,6 +15,7 @@ import {
 } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { fieldOf, fieldsOf, type Spec, specOf } from "./accounting.ts";
+import { addsUp } from "./adds.ts";
 import { cellFaults } from "./cells.ts";
 import { chartClickFaults, gridClickFaults, pivotClickFaults, tileClickFaults } from "./clicks.ts";
 import {
@@ -34,7 +32,7 @@ import {
   SYMBOLS,
 } from "./drawn.ts";
 import { handed } from "./handed.ts";
-import { placedResult } from "./numbers.ts";
+import { digitsOf, placedResult, writeDigits } from "./numbers.ts";
 import { omissionFaults, reported } from "./omissions.ts";
 import {
   barsByPlace,
@@ -72,6 +70,7 @@ import {
   writtenNumber,
 } from "./texts.ts";
 import { wholeTickFaults } from "./whole.ts";
+import { declared, writeCell } from "./written.ts";
 
 /**
  * What a drawing shows, read from what Herceg draws (a chart's SVG, a
@@ -333,9 +332,9 @@ export function drawingFaults(
     case "tile":
       return [...tileFaults(drawing, result), ...tileClickFaults(drawing, result)];
     case "grid":
-      return [...gridFaults(drawing, result), ...gridClickFaults(drawing, result)];
+      return [...gridFaults(drawing, result, stored), ...gridClickFaults(drawing, result)];
     case "pivot":
-      return [...pivotFaults(drawing, result), ...pivotClickFaults(drawing, result)];
+      return [...pivotFaults(drawing, result, stored), ...pivotClickFaults(drawing, result)];
     case "element":
       return [];
   }
@@ -1983,7 +1982,11 @@ function tileFaults(drawing: Extract<Drawing, { kind: "tile" }>, result: ResultS
   return faults;
 }
 
-function gridFaults(drawing: Extract<Drawing, { kind: "grid" }>, result: ResultSet): string[] {
+function gridFaults(
+  drawing: Extract<Drawing, { kind: "grid" }>,
+  result: ResultSet,
+  stored: StoredSettings,
+): string[] {
   const model = createGridModel(gridModelOptions(drawing, toHercegTable(result)));
   if (model.rowCount !== result.rowCount) {
     return [`the table shows ${model.rowCount} rows of ${result.rowCount}`];
@@ -1995,17 +1998,19 @@ function gridFaults(drawing: Extract<Drawing, { kind: "grid" }>, result: ResultS
     if (typeof field !== "string") return;
     const found = columnNamed(result.columns, field);
     if (found === undefined || found.encoding !== "f64") return;
-    const display = displayOf(
-      drawing.fields as FieldRule[],
-      { field, kind: "number" },
-      { locale: drawing.locale, timeZone: drawing.timeZone },
-    );
+    const display = declared(found, stored);
+    const where = { locale: drawing.locale ?? "en-US", timeZone: drawing.timeZone ?? "UTC" };
     const values = numbersOf(result, field);
     for (let row = 0; row < model.rowCount; row++) {
       const value = values[model.rowAt(row)] ?? Number.NaN;
       // A missing value is written as the grid writes them all.
       if (!Number.isFinite(value)) continue;
-      const written = display.text(value);
+      // A number carried as digits is written as its digits.
+      const digits = digitsOf(result, field, value);
+      const written =
+        digits !== undefined
+          ? writeDigits(digits, display.format, where.locale)
+          : writeCell(found, display, value, where);
       const shown = model.cellAt(row, index).text;
       if (shown !== written) {
         faults.push(`the table writes ${shown} for ${written} in ${field}`);
@@ -2016,7 +2021,11 @@ function gridFaults(drawing: Extract<Drawing, { kind: "grid" }>, result: ResultS
   return faults;
 }
 
-function pivotFaults(drawing: Extract<Drawing, { kind: "pivot" }>, result: ResultSet): string[] {
+function pivotFaults(
+  drawing: Extract<Drawing, { kind: "pivot" }>,
+  result: ResultSet,
+  stored: StoredSettings,
+): string[] {
   const options = pivotModelOptions(drawing, toHercegTable(result));
   const model = createPivotGridModel(options);
   const faults: string[] = [];
@@ -2033,15 +2042,15 @@ function pivotFaults(drawing: Extract<Drawing, { kind: "pivot" }>, result: Resul
   for (const { column: measure } of drawing.measures) {
     const found = columnNamed(result.columns, measure);
     if (found === undefined) continue;
-    const adds = isAdditive(found);
+    const adds = addsUp(found);
     const values = numbersOf(result, measure);
     // A pivot writes a missing value as the field's missing text, or nothing.
-    const kind = fieldKind(found);
-    const display = displayOf(
-      options.fields as FieldRule[],
-      { field: measure, kind },
-      { locale: drawing.locale, timeZone: drawing.timeZone, missing: "" },
-    );
+    const declaredOwn = declared(found, stored);
+    const where = { locale: drawing.locale ?? "en-US", timeZone: drawing.timeZone ?? "UTC" };
+    const display = {
+      text: (value: string | number | null) => writeCell(found, declaredOwn, value, where),
+      format: (value: number) => writeCell(found, declaredOwn, value, where),
+    };
     const data = result.data[result.columns.indexOf(found)];
     // A value a cell holds, as its field keys it (a boolean as its label); none for missing.
     const heldAt = (row: number): string | number | undefined => {
