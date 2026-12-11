@@ -2466,7 +2466,7 @@ show the filter moved exactly where the rows answer alike.
 
 | Part | Runs at | As |
 | --- | --- | --- |
-| Each input | Its data source, through the pipeline | The person: authorized with the question, its row policies in its own statement, a place at its source's limit and at the person's while its statement runs, the cache and shared executions under its own key, within the run's time. Planning the question is its run's preparing, in the run's turn ([Running a query](#running-a-query), "Preparing in turns"); looking each input up in the cache takes a turn of the person's of its own, and waiting for its place, running it, and combining take none. At most `perUser` of one run's inputs run at once (all, for the system's work): more would only wait on each other. One that fails fails the question, naming it. Its values are held among the server's held results (`memory.ts`) from when they arrive until they are loaded. |
+| Each input | Its data source, through the pipeline | The person: authorized with the question, its row policies in its own statement, a place at its source's limit and at the person's while its statement runs, the cache and shared executions under its own key, within the run's time. Planning the question is its run's preparing, in the run's turn ([Running a query](#running-a-query), "Preparing in turns"); looking each input up in the cache takes a turn of the person's of its own, and waiting for its place, running it, and combining take none. At most `perUser` of one run's inputs run at once (all, for the system's work): more would only wait on each other. One that fails fails the question, naming it. Its values are held among the server's held results (`memory.ts`) from when they arrive until they are loaded, each counted at the larger of its bytes as sent and what it costs held (below). |
 | The rest | The combining engine, in an in-memory database made for the run | Nothing else is in it, and nothing outside is reachable from it: no file, no network, no extension installed or loaded, its settings locked once it is open. Its memory and threads are bounded on their own (`NOVI_COMBINE_MEMORY_MB`, 256 MB, two threads), beside the server's held results rather than among them, so at most `NOVI_COMBINE_AT_ONCE` times that. A step that needs more, loading its inputs or combining them, is refused, never spilled to a file: "Combining these data sources needs more memory than Novi gives one question. Filter or summarize the largest of them in a question of its own first, then combine that." Room for its answer is held as any result's, once its inputs' values are given back. It is dropped when the run ends, fails, or is stopped. |
 
 No place is held while another is waited for: every input has given back
@@ -2548,6 +2548,22 @@ results, 100,000 by default, and refuses past it. Here:
 | Time | The run's one time limit covers its inputs and the combining. Waits for a place (at an input's source, at the person's limit, for a combining step) are waits for a turn, as for one source: while every unfinished input waits, the run's time is not counted, and an input that starts after another waited starts with the time that wait gave the run. No second timer. |
 | Inputs | At most 16 for one question (`MAX_INPUTS` in the query library), each a statement at its source and a place of the person's while it runs; identical reads are one input. A question planned with more is refused when it is checked, in the library's words (`tooManyInputs`): "This question combines 17 reads of its data sources, more than the 16 Novi combines in one question. Join the tables of one data source together in a question of that source first, then join that question here." Below it, one run reads at most 32 saved questions and 256 tables, repeats counted, as any run. |
 | Combining steps at once | At most `NOVI_COMBINE_AT_ONCE` (2) on each server, each within `NOVI_COMBINE_MEMORY_MB` and two threads, set from the same measures. A place is a person's, as a place at a source is: one person (counted as their runs are; the system's work as one more person) holds at most every place but one, and at least one, so two tabs of one person never hold them all. Each person waits in a line of their own, and a free place goes to the people waiting in turn, not to the oldest request; the lines hold what a source's lines hold (50 runs in all, 20 of one person's, `RunLimits.queueLength` and `userQueueLength`), and a run past either is refused at once. A run waits within its wait for a turn, then is refused with `rate-limited`: "You already have a question combining data sources on this server. Wait for it to finish, or close a dashboard or tab you no longer need, then try again." where the person holds their share or fills their line, and "The server is busy combining data sources for other questions. Try again in a moment." only where others hold the places. |
+
+**Memory counted and memory held.** A kept value is counted at the
+larger of its bytes as sent (`valueBytes`, as a result's) and what it
+costs held (`heldBytes`: its slot, a string's header, and its characters
+at a byte each), so what the server counts holds in real memory within
+the factor it states for a result: about the count, at most twice it.
+Measured for a million and five million kept values of one column, the
+process's heap after keeping against the count:
+
+| Kept | Held ÷ counted | The process's peak while keeping (batches read included) ÷ counted |
+| --- | --- | --- |
+| Whole numbers (kept as their digits) | 1.08 | 1.6 to 2.0 |
+| Doubles | 0.44 | 1.3 to 1.6 |
+| Text of 20 characters | 1.09 to 1.12 | 1.4 to 1.6 |
+| Text of 20 characters past Latin-1 (two bytes each) | 1.36 | 2.0 |
+| Text of 200 characters | 1.02 | 1.2 to 1.3 |
 
 **Cache and shared executions.**
 

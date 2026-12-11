@@ -6,6 +6,7 @@ import {
   type DriverValue,
   duckdbCombiner,
   duckdbDriver,
+  heldBytes,
   type KeepOptions,
   type KeptColumn,
   keep,
@@ -224,6 +225,24 @@ describe("keeping an input", () => {
     expect(days.values).toEqual(["2024-02-29", "2023-02-28", "2024-12-31"]);
     const times = await keptOf({ baseType: "time" }, ["24:00:00", "23:59:59.999999"]);
     expect(times.values).toEqual(["24:00:00.000000", "23:59:59.999999"]);
+  });
+
+  it("counts each value at the larger of its bytes as sent and what it costs held", async () => {
+    const count = async (decoding: ColumnDecoding, values: DriverValue[]) => {
+      const { handle } = handleOf([["c0", "t"]], [values.map((value) => [value])]);
+      return (await keep(handle, options([decoding]))).bytes;
+    };
+    // Digits held as text: a slot, a header, and 8 bytes of characters, past the 24 a number is sent as.
+    expect(await count({ baseType: "integer" }, [1_234_567, 7n])).toBe(2 * 32);
+    // Text of 20 characters: held in 48 bytes, sent in 23.
+    expect(await count({ baseType: "string" }, ["x".repeat(20)])).toBe(48);
+    // Text of 200: held in 224, sent in 203.
+    expect(await count({ baseType: "string" }, ["x".repeat(200)])).toBe(224);
+    // A double: sent as 24, held in no more.
+    expect(await count({ baseType: "float" }, [0.25])).toBe(24);
+    // Text that JSON escapes: sent in more than it holds.
+    expect(await count({ baseType: "string" }, ["\u0001".repeat(10)])).toBe(63);
+    expect(heldBytes(null)).toBe(8);
   });
 
   it("keeps text as it came, blanks and all, and binary as results show it", async () => {
