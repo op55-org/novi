@@ -5,9 +5,9 @@ import {
   type TableMetadata,
   type TableSummary,
 } from "@novi/core";
-import { type QueryClient, useQueries, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { apiKey, apiQuery, call } from "../../../api/index.ts";
+import { addressOf, apiQuery, fetchTables, useTables } from "../../../api/index.ts";
 import { useDatasources } from "../metadata.ts";
 import { languagesOf } from "./syntax.ts";
 
@@ -103,23 +103,9 @@ function sqlCatalog(queryClient: QueryClient, datasourceId: string): SqlCatalog 
       return matching.length === 1 || name.schema !== null ? matching[0] : undefined;
     },
     async fields(table) {
-      const answer = await queryClient.fetchQuery(tableFieldsQuery(datasourceId, table.id));
-      return activeFields(answer.tables.find((each) => each.id === table.id));
+      const [read] = await fetchTables(queryClient, [addressOf(table)]);
+      return activeFields(read ?? undefined);
     },
-  };
-}
-
-/**
- * One table's fields, read with the route that reads several (its key
- * names the table, which the route's own key, without a body, does not).
- */
-export function tableFieldsQuery(datasourceId: string, tableId: string) {
-  const params = { id: datasourceId };
-  return {
-    queryKey: [...apiKey(metadataRoutes.tableFields), params, tableId],
-    queryFn: ({ signal }: { signal: AbortSignal }) =>
-      call(metadataRoutes.tableFields, { params, body: { tableIds: [tableId] } }, { signal }),
-    staleTime: STALE_MS,
   };
 }
 
@@ -145,35 +131,15 @@ export interface FoundField {
 
 /**
  * The fields that field filters name, as the person may see them, in the
- * order named. Each table is found by a search of its name, and only its
- * own fields are read.
+ * order named: each table read by its name through the page's cache.
  */
 export function useNamedFields(datasourceId: string, named: readonly NamedField[]): FoundField[] {
-  const searches = useQueries({
-    queries: named.map((each) => ({
-      ...apiQuery(metadataRoutes.tableList, {
-        params: { id: datasourceId },
-        query: { q: each.table, limit: TABLES_PER_SEARCH },
-      }),
-      staleTime: STALE_MS,
-    })),
-  });
-  const tables = named.map((each, index) =>
-    searches[index]?.data?.tables.find(
-      (table) => table.name === each.table && table.schema === each.schema,
-    ),
+  const read = useTables(
+    named.map((each) => ({ datasourceId, schema: each.schema, table: each.table })),
   );
-  const fields = useQueries({
-    queries: tables.map((table) => ({
-      ...tableFieldsQuery(datasourceId, table?.id ?? ""),
-      enabled: table !== undefined,
-    })),
-  });
   return named.map((each, index) => {
-    const table = tables[index];
-    const field = activeFields(
-      fields[index]?.data?.tables.find((candidate) => candidate.id === table?.id),
-    ).find((candidate) => candidate.name === each.column);
+    const table = read[index]?.data ?? undefined;
+    const field = activeFields(table).find((candidate) => candidate.name === each.column);
     return { table, field };
   });
 }

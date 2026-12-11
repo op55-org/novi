@@ -283,6 +283,21 @@
   width: 420px;
 }
 
+.question-data__working {
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
+/* The end of a source's tables: placeholders while a part comes, or where the next is asked for. */
+.question-data__part-end {
+  display: grid;
+  gap: var(--space-1);
+  min-height: 1px;
+  padding: 0 var(--space-2);
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
 .question-data__state {
   display: flex;
   align-items: center;
@@ -656,6 +671,8 @@
 .question-picker__list .question-choices__list {
   max-height: none;
   overflow: visible;
+  /* The page scrolls here, and the browser keeps the person's place as parts arrive above it. */
+  overflow-anchor: auto;
 }
 
 .question-picker__list .question-choices__search {
