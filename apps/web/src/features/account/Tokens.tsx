@@ -3,13 +3,15 @@ import {
   type AgentScope,
   datasourceRoutes,
   isNoviError,
+  SIGN_IN_AGAIN,
   type TokenPolicy,
   tokenRoutes,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, KeyRound } from "lucide-react";
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Copy, KeyRound, LogIn } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
-import { apiKey, apiQuery, call } from "../../api/index.ts";
+import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { formatDate, formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
@@ -26,13 +28,56 @@ import {
   Field,
   FieldSet,
   Loading,
+  PasswordField,
   Select,
   SkeletonText,
   serverFieldErrors,
   TextField,
   useToast,
 } from "../../ui/index.ts";
+import { useStartProvider } from "../auth/startProvider.ts";
 import { CollectionPicker } from "../collections/CollectionPicker.tsx";
+
+/**
+ * Where a person sent to sign in again before making a token comes back
+ * to: the account page, which opens the New token dialog.
+ */
+const BACK_TO_NEW_TOKEN = "/account?token=new";
+
+/** Whether a token still lets an agent in: neither revoked nor expired. */
+function isLive(token: AccessToken): boolean {
+  return token.revokedAt === null && new Date(token.expiresAt).getTime() > Date.now();
+}
+
+/** How many of the person's tokens still let an agent in; null until that is known. */
+export function useLiveTokens(): number | null {
+  const list = useQuery(apiQuery(tokenRoutes.list));
+  return list.data ? list.data.tokens.filter(isLive).length : null;
+}
+
+/**
+ * The choice, checked at first, to revoke the person's tokens with what
+ * they are doing (signing out everywhere, changing their password), saying
+ * how many there are once that is known. Not offered when they have none.
+ */
+export function RevokeTokensChoice({
+  count,
+  checked,
+  onCheckedChange,
+}: {
+  count: number | null;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+}) {
+  if (count === 0) return null;
+  return (
+    <Checkbox checked={checked} onCheckedChange={onCheckedChange}>
+      {count === null
+        ? t("Revoke your tokens for agents too")
+        : t("Revoke your {count} tokens for agents too", { count })}
+    </Checkbox>
+  );
+}
 
 /**
  * The person's personal access tokens, which agents connect with: each
@@ -46,6 +91,15 @@ export function Tokens() {
   const [revoking, setRevoking] = useState<AccessToken | null>(null);
   const queryClient = useQueryClient();
   const refresh = () => queryClient.invalidateQueries({ queryKey: apiKey(tokenRoutes.list) });
+  // Back from signing in again to make a token: the dialog opens, and the address forgets it.
+  const search: { token?: "new" | undefined } = useSearch({ strict: false });
+  const navigate = useNavigate();
+  const enabled = list.data?.policy.enabled ?? false;
+  useEffect(() => {
+    if (search.token !== "new" || !list.data) return;
+    if (enabled) setMaking(true);
+    void navigate({ to: "/account", search: {}, replace: true });
+  }, [search.token, list.data, enabled]);
 
   if (list.isPending) {
     return (
@@ -157,11 +211,11 @@ export function lastUseOf(token: AccessToken): string {
 }
 
 function TokenRow({ token, onRevoke }: { token: AccessToken; onRevoke: () => void }) {
-  const expired = new Date(token.expiresAt).getTime() <= Date.now();
-  const live = token.revokedAt === null && !expired;
+  const live = isLive(token);
   const facts = [
     ...abilitiesOf(token.scopes),
     ...limitsOf(token),
+    t("Made {date}", { date: formatDate(token.createdAt) }),
     lastUseOf(token),
     ...(live ? [t("Expires {date}", { date: formatDate(token.expiresAt) })] : []),
   ];
@@ -182,6 +236,13 @@ function TokenRow({ token, onRevoke }: { token: AccessToken; onRevoke: () => voi
   );
 }
 
+/** One text value of a refusal's details, by name. */
+function detail(details: unknown, name: string): string | undefined {
+  if (typeof details !== "object" || details === null) return undefined;
+  const value: unknown = (details as Record<string, unknown>)[name];
+  return typeof value === "string" ? value : undefined;
+}
+
 /** The lifetimes offered, in days, up to the longest the administrator allows. */
 function lifetimes(policy: TokenPolicy): number[] {
   const days = [1, 7, 30, 90, 180, 365, policy.tokenDefaultDays, policy.tokenMaxDays];
@@ -198,9 +259,13 @@ const CHOSEN: { scope: AgentScope; label: () => string; needs?: AgentScope; rows
 
 /**
  * Makes a token: a name, what it may do, and, behind Advanced options,
- * what it is limited to and how long it lives. Once made, it is shown
- * once, with Copy and the address agents connect to. While it is being
- * made the dialog holds, so the token is not lost to a closed dialog.
+ * what it is limited to and how long it lives. A token outlasts the
+ * session it is made in, so the person shows it is them: their password,
+ * when they may sign in with one; otherwise the server asks for a recent
+ * sign-in, and the dialog offers to sign in again through their provider,
+ * which brings them back to it. Once made, it is shown once, with Copy and
+ * the address agents connect to. While it is being made the dialog holds,
+ * so the token is not lost to a closed dialog.
  */
 function NewTokenDialog({
   open,
@@ -214,8 +279,13 @@ function NewTokenDialog({
   onMade: () => void;
 }) {
   const toast = useToast();
+  const me = useMe();
   const make = useSubmit();
+  const start = useStartProvider(BACK_TO_NEW_TOKEN);
+  const needsPassword = me.signIn.password;
+  const provider = me.signIn.sessionProvider ?? me.signIn.providers[0] ?? null;
   const [name, setName] = useState("");
+  const [password, setPassword] = useState("");
   const [scopes, setScopes] = useState<ReadonlySet<AgentScope>>(new Set());
   const [sourceId, setSourceId] = useState<string>("");
   const [oneCollection, setOneCollection] = useState(false);
@@ -228,6 +298,7 @@ function NewTokenDialog({
   useEffect(() => {
     if (!open) return;
     setName("");
+    setPassword("");
     setScopes(new Set());
     setSourceId("");
     setOneCollection(false);
@@ -260,6 +331,15 @@ function NewTokenDialog({
       ? serverFieldErrors(make.error.details, "body")
       : {};
   const nameError = tried && name.trim() === "" ? t("A name is needed.") : server.name;
+  const refusal = isNoviError(make.error) && make.error.code === "forbidden" ? make.error : null;
+  const wrongPassword = refusal !== null && detail(refusal.details, "field") === "password";
+  const signInAgain = refusal !== null && detail(refusal.details, "reason") === SIGN_IN_AGAIN;
+  const passwordError =
+    tried && needsPassword && password === ""
+      ? t("Enter your password.")
+      : wrongPassword
+        ? refusal.message
+        : server.password;
   const collectionError =
     tried && oneCollection && collectionId === null ? t("Choose a collection.") : undefined;
 
@@ -267,12 +347,14 @@ function NewTokenDialog({
     event.preventDefault();
     setTried(true);
     if (name.trim() === "" || (oneCollection && collectionId === null)) return;
+    if (needsPassword && password === "") return;
     const body = {
       name: name.trim(),
       scopes: CHOSEN.map((each) => each.scope).filter((scope) => scopes.has(scope)),
       dataSourceIds: sourceId === "" ? null : [sourceId],
       collectionIds: oneCollection && collectionId !== null ? [collectionId] : null,
       expiresInDays: days,
+      ...(needsPassword ? { password } : {}),
     };
     void make.run(() => call(tokenRoutes.create, { body }), {
       done: (answer) => {
@@ -401,7 +483,39 @@ function NewTokenDialog({
               />
             </Field>
           </AdvancedOptions>
-          <DialogError error={make.error && !nameError && !server.scopes ? make.error : null} />
+          {needsPassword ? (
+            <>
+              <input type="email" autoComplete="username" value={me.user.email} readOnly hidden />
+              <Field label={t("Your password")} error={passwordError}>
+                <PasswordField
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                />
+              </Field>
+            </>
+          ) : null}
+          {signInAgain ? (
+            <div className="account__sign-in-again" role="alert">
+              <p>{refusal.message}</p>
+              {provider ? (
+                <Button
+                  icon={<LogIn />}
+                  loading={start.going === provider.id}
+                  onClick={() => start.go(provider.id)}
+                >
+                  {t("Continue with {name}", { name: provider.name })}
+                </Button>
+              ) : null}
+              <DialogError error={start.error} />
+            </div>
+          ) : (
+            <DialogError
+              error={
+                make.error && !nameError && !server.scopes && !passwordError ? make.error : null
+              }
+            />
+          )}
           <DialogFooter>
             <Button onClick={close}>{t("Cancel")}</Button>
             <Button type="submit" variant="primary" loading={make.busy}>

@@ -29,15 +29,16 @@ import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import { readSignInRequired, writeInstanceSettings } from "../services/settings.ts";
 import type { RequestInfo, Services } from "../services.ts";
-import { administratorsWhoCanSignIn } from "./administrators.ts";
+import { revokePersonTokens } from "./access-tokens.ts";
+import { ADMIN_LOCK, administratorsWhoCanSignIn } from "./administrators.ts";
+import { assertUncommonPassword } from "./common-passwords/index.ts";
 import { consumeLink, findPersonLink, isLiveLink, issueLink, revokePersonLinks } from "./links.ts";
-import { ADMIN_LOCK } from "./people.ts";
 import { passwordProvider } from "./providers.ts";
 import {
   type Attempt,
   addressKey,
   firstInWindow,
-  PASSWORD_CHANGE_PER_ACCOUNT,
+  PASSWORD_CHECK_PER_ACCOUNT,
   type RateLimit,
   SETUP_PER_ADDRESS,
   SIGN_IN_PER_ACCOUNT,
@@ -59,6 +60,8 @@ export interface SignedIn {
   userId: string;
   token: string;
   session: SessionInfo;
+  /** How long the session lasts from its start, for the cookie. */
+  lifetimeMs: number;
 }
 
 /** The refusal of a password, or a link that sets one, while single sign-on is required. */
@@ -176,6 +179,7 @@ export async function completeSetup(
 ): Promise<SignedIn> {
   // Counted, and the link itself checked, before the (deliberately slow) hashing,
   // so a stranger cannot make the server hash for free.
+  assertUncommonPassword(input.password, "password");
   await takeAttempt(services, SETUP_PER_ADDRESS, addressKey(request.ipAddress));
   if (await hasUsers(services.db)) {
     throw new NoviError("conflict", "Novi is already set up. Sign in instead.");
@@ -192,7 +196,7 @@ export async function completeSetup(
     if (await hasUsers(tx)) {
       throw new NoviError("conflict", "Novi is already set up. Sign in instead.");
     }
-    await consumeLink(services, tx, input.token, ["setup"]);
+    await consumeLink(tx, input.token, ["setup"]);
     await tx.delete(userTokens).where(eq(userTokens.kind, "setup"));
     const { userId } = await insertUser(services, tx, {
       email: input.email,
@@ -358,6 +362,7 @@ export async function completePersonLink(
   input: { token: string; password: string },
   request: RequestInfo,
 ): Promise<SignedIn> {
+  assertUncommonPassword(input.password, "password");
   const link = await findPersonLink(services, input.token);
   // While single sign-on is required, only the recovery command's links set a password.
   if (link.kind !== "recovery" && (await readSignInRequired(services.db))) throw ssoRequired();
@@ -369,11 +374,7 @@ export async function completePersonLink(
   }
   const passwordHash = await services.passwords.hash(input.password);
   return transaction(services.db, async (tx) => {
-    const used = await consumeLink(services, tx, input.token, [
-      "invitation",
-      "password-reset",
-      "recovery",
-    ]);
+    const used = await consumeLink(tx, input.token, ["invitation", "password-reset", "recovery"]);
     if (used.kind !== "recovery" && (await readSignInRequired(tx))) throw ssoRequired();
     const userId = used.userId;
     if (userId === null) throw new NoviError("not-found", "This link has no person.");
@@ -411,9 +412,10 @@ export async function completePersonLink(
 export async function changePassword(
   services: Services,
   subject: UserSubject,
-  input: { currentPassword: string; newPassword: string },
+  input: { currentPassword: string; newPassword: string; revokeTokens: boolean },
   request: RequestInfo,
 ): Promise<SignedIn> {
+  assertUncommonPassword(input.newPassword, "newPassword");
   const [user] = await services.db
     .select({ passwordHash: users.passwordHash })
     .from(users)
@@ -426,7 +428,7 @@ export async function changePassword(
   }
   if (await readSignInRequired(services.db)) throw ssoRequired();
   // Counted before the slow check, as sign-in is; a change that goes through gives it back.
-  const attempt = await takeAttempt(services, PASSWORD_CHANGE_PER_ACCOUNT, subject.userId);
+  const attempt = await takeAttempt(services, PASSWORD_CHECK_PER_ACCOUNT, subject.userId);
   const check = await services.passwords.verify(input.currentPassword, user.passwordHash);
   if (!check.ok) {
     throw new NoviError("forbidden", "Your current password is not right.", {
@@ -452,6 +454,10 @@ export async function changePassword(
     }
     await revokePersonLinks(tx, subject.userId);
     await endUserSessions(tx, subject.userId);
+    // As signing out everywhere does: what a taken session could have made ends too, unless they say not to.
+    const tokensRevoked = input.revokeTokens
+      ? await revokePersonTokens(tx, subject.userId, subject.userId, services.clock.now())
+      : 0;
     const started = await createSession(services, tx, subject.userId, passwordProvider.id, request);
     await audit(
       services,
@@ -461,6 +467,7 @@ export async function changePassword(
         action: "user.change-password",
         entityType: "user",
         entityId: subject.userId,
+        details: { tokensRevoked },
       },
     );
     return { userId: subject.userId, ...started };
@@ -523,7 +530,7 @@ export async function recoveryLink(
       .limit(1);
     const madeAdministrator =
       already === undefined &&
-      (await administratorsWhoCanSignIn(tx, null)) === 0 &&
+      (await administratorsWhoCanSignIn(tx, null)).length === 0 &&
       (
         await tx
           .insert(memberships)

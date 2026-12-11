@@ -77,7 +77,10 @@ export const userDetailSchema = z.strictObject({
   personalCollectionId: idSchema,
   createdAt: instantSchema,
   lastSignInAt: instantSchema.nullable(),
-  /** False for the last active administrator, who cannot be deactivated. */
+  /**
+   * False when deactivating them would leave no active administrator who
+   * can sign in: they are the last one.
+   */
   canDeactivate: z.boolean(),
   /** The providers they sign in through, each with when they last did. */
   identities: z.array(
@@ -133,7 +136,7 @@ export const groupMemberSchema = z.strictObject({
   /**
    * Whether an administrator can remove them: false when no administrator
    * added them (a provider's claims did: change those instead), and when
-   * removing them would leave no active administrator.
+   * removing them would leave no active administrator who can sign in.
    */
   canRemove: z.boolean(),
 });
@@ -352,6 +355,6 @@ export const groupRoutes = {
     params: memberParams,
     response: okSchema,
     summary:
-      "Removes the membership an administrator gave; one a sign-in provider gives stays. The last active administrator cannot leave Administrators.",
+      "Removes the membership an administrator gave; one a sign-in provider gives stays. The last administrator who can sign in cannot leave Administrators.",
   }),
 };

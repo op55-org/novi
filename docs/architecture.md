@@ -119,7 +119,7 @@ The application database holds:
 | Setting | Instance settings by key: site name, report time zone, week start. Session lifetimes are the operator's configuration; a choice of language is planned. |
 | Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
 | Revision | A snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). A dashboard's snapshot names the questions that belong to it by id and revision; their documents are in their own history. One thing keeps its last 100 snapshots, and none older than a year but its last; jobs prune them, never a save (`content/history.ts`). The age bound reads only snapshots a newer one follows (`superseded`, set by the next save), from where its batch before ended, so its cost follows what it removes; it never removes a question's snapshot that a dashboard's snapshot still there names. |
-| Audit event | Who did what to which entity, when, from where. |
+| Audit event | Who did what to which entity, when, from where. Its kind is one of core's `AUDIT_ACTIONS` (the server's `audit` takes no other), and administrators read them on Admin → Activity (`GET /api/v1/activity`, decided in `access/activity.ts`): newest first in parts, by person (who did it, or whom it was done to) and by kind, each with the names of what it names as they are now, or as a deletion recorded them. The page has a sentence for every kind, and shows one it does not know by its name. |
 | Query execution | One row per run: who, what, duration, row count, cache hit, error code, and the rows and bytes the engine read (and billed) where it says. |
 | Server, share, claim, stored result | What servers on one database share of query work: each server that is up, its part of each source's statement limit, the statements claimed to run once, and results kept for every server ([Several servers](#several-servers)). |
 
@@ -201,8 +201,10 @@ The application database holds:
   filters and cards; settings; snapshots) are checked by their schemas
   when read, and one of a version this release does not know is refused,
   never guessed at. The refusal fails only what reads that one thing
-  (`content/unreadable.ts`): listings leave it out and log its kind and
-  id once; opening it, running it, or a card showing it says "This
+  (`content/unreadable.ts`): listings leave it out (a query of another
+  version in their statement, reading nothing of it; a document they read
+  and cannot parse with its kind and id logged once); opening it, running
+  it, or a card showing it says "This
   question was saved by a newer version of Novi. Update Novi to open it."
   to whoever may see where it is, and answers as a thing that does not
   exist to anyone else; moving it, trashing it, and restoring it read
@@ -2842,6 +2844,20 @@ too, for scheduled reports.
   person's session at their provider. A session records how it began:
   `password` (a password or a one-time link), or the id of the provider it
   came through.
+  - Sessions, one-time links, sign-in attempts through a provider, the
+    sign-in limits' windows, and a person's last sign-in and the end of
+    their sessions are timed on the database's clock (`db/now.ts`):
+    written and compared with its `now()`, which every server shares, so a
+    server whose own clock is wrong neither lengthens nor shortens them.
+    The session cookie lasts the session's lifetime counted from when it
+    is set, so the browser's clock decides when it goes, and `/me`'s
+    `sessionExpiresAt` is the database's.
+  - A person holds at most 100 sessions (`MAX_SESSIONS_PER_PERSON`); a
+    sign-in past them ends their oldest, and says so nowhere. Signing in
+    four times a day on three devices, never signing out, holds at most 84
+    within the idle lifetime. The count is taken under the lock on the
+    person's row that every sign-in holds, so sign-ins at once on several
+    servers cannot pass it together.
   - A session begun through a provider also ends at the provider's own
     lifetime ("Sign in again after", a week by default), when the provider
     is turned off or deleted, and when the person is disconnected from it.
@@ -3010,7 +3026,7 @@ already open, a password's included, go on until they end.
 | --- | --- |
 | Turning a provider off | The sessions begun through it; their people's tokens until they sign in again, and while they have no other way in. |
 | Deleting a provider | Its identities, attempts, and sessions, the memberships it gave (each audited as one removed by hand is), and the attributes it gave; the tokens of the people it signs out until they sign in again, and of anyone left with no way in. |
-| Disconnecting a person from a provider (their page) | Their identity there, with the memberships, attributes, and sessions it gave them, and their tokens until they sign in again (a wrong join may have made them); their next sign-in through it is treated as their first, and the provider's rules of who gets in decide again. Audited. |
+| Disconnecting a person from a provider (their page) | Their identity there, with the memberships, attributes, and sessions it gave them; their tokens are revoked for good, since whoever the identity was may have made them and Novi cannot tell which (audited with how many); their next sign-in through it is treated as their first, and the provider's rules of who gets in decide again. Audited. |
 | Mapping nothing to Administrators from a provider | Nothing at once; the Administrators it gave go at each person's next sign-in. |
 
 Each asks first, saying what it does now
@@ -3026,6 +3042,29 @@ provider. The refusal says what to do first. If Novi ends up without one
 anyway (a database restored without a provider), the recovery command
 makes its person an administrator ([Running Novi](running.md#locked-out)).
 
+The same rule, one function (`identity/administrators.ts`), judges every
+change that can take away an administrator, a way in, or a membership of
+Administrators, each describing what it takes away:
+
+| Change | What the rule counts without |
+| --- | --- |
+| Deactivating someone | Them |
+| Taking someone out of Administrators (their page, or the group's) | The membership an administrator gave; another origin keeps them in |
+| Requiring single sign-on | Every password |
+| A provider turned off, deleted, mapping nothing to Administrators, or someone disconnected from it | What it ends there (the table above) |
+| A sign-in whose claims no longer give the last one Administrators | That membership: they keep it instead |
+
+It is asked under the administrators' lock, after the rows the change
+holds, so of two changes at once that would each be allowed alone (each
+taking the other out, say), the one judged second sees the first and is
+refused (409). Someone no longer an administrator when they ask is
+refused by the access check (403). Where no administrator can sign in
+already, nothing more is refused, and the recovery command is the way
+back. Administrators itself cannot be deleted, and no route removes a
+password. The people pages offer neither deactivating nor taking out of
+Administrators where the rule would refuse it (`canDeactivate`,
+`canRemove`).
+
 ### Limits
 
 Every limit is kept in the application database (one statement counts
@@ -3040,7 +3079,7 @@ block one subscriber is given.
 | Password sign-in, one account from one address | 10 failures | Before the password is hashed; a success gives its attempt back. |
 | Password sign-in, one account from anywhere | 100 failures | As above. Its tripping is audited (`user.sign-in-limited`, with the address) once per window. |
 | Password sign-in, one address | 50 failures | As above. |
-| Changing a password, one account | 10 wrong current passwords | Before the check; a change that goes through gives it back. |
+| Checking a person's own password, one account (changing it; making a token) | 10 wrong passwords | Before the check; a right one gives it back. |
 | Sign-ins through a provider begun, one address | 200 that did not end in a sign-in | At the start; given back when the callback signs someone in. |
 | Callbacks from a provider, one address | 50 that did not sign anyone in | Only once the binding cookie matched a live attempt: a page elsewhere can make its visitors' browsers send callbacks, and none of them is counted. |
 | Setup, one address | 20 | Before the link is checked. |
@@ -3051,8 +3090,15 @@ account's own ceiling bounds guessing spread over many addresses: 100 in
 characters at least; 8 lowercase letters alone are 26^8, about 2×10^11
 passwords, which at that ceiling take some 60,000 years to try, and 600
 years for 1% of them. The ceiling does not protect a password people
-commonly choose: Novi takes any password of 8 characters or more, and a
-guess at "password1" is among the first anyone makes. Someone guessing
+commonly choose, which is among the first anyone guesses, so a password
+among the 10,000 most used is refused wherever one is set (setup, an
+invitation or reset link, a change), compared as it is hashed (normalized
+to NFC, otherwise exactly), before anything is counted, as an error of its
+field. The list ships with the server as data
+(`identity/common-passwords/`: Mark Burnett's public-domain list of ten
+million passwords as SecLists carries it, under SecLists' MIT licence; its
+README says how it was cut); checking asks nothing of the network.
+Passwords set before are not checked when someone signs in. Someone guessing
 from 10 addresses or more can keep an owner out for 15 minutes at a
 time; the audit event says from where.
 
@@ -3256,10 +3302,13 @@ answered to that).
   built on, so a question that follows a key keeps what its tables were
   worked out from (`reads_basis`: the source's metadata generation, the
   revision of each question read in working them out, and whether the
-  query resolved). A sync or an administrator's edit, or a change to one
-  of those questions, leaves the row stale until a job works it out again
-  (`question-reads`, `content/reads.ts`), queued by the change, and every
-  five minutes for any source with a stale row a change did not queue.
+  query resolved). A sync, an administrator's edit, a synced copy
+  published or started over, or a change to one of those questions leaves
+  the row stale until a job works it out again (`question-reads`,
+  `content/reads.ts`). Raising a source's metadata generation queues the
+  job in the same transaction, whatever raises it; a question's change
+  queues it for the questions built on it; and it runs every five minutes
+  for any source with a stale row nothing queued.
 - **A row that does not tell what a question reads** (stale, or not
   written), or one built on such a question, hides the question from
   everyone but its own person: who made it, or whose own items hold it.
@@ -3595,8 +3644,9 @@ logged by its kind alone.
 | Belongs to | A person and a client: personal tokens to the one built-in `personal` client, so tokens a registered client is issued later fit the same rows. |
 | Lifetime | 30 days unless the person chooses (at most the administrator's longest, 90 by default). |
 | At most | 50 live tokens per person, counted under a lock on the person; and 100 made by a person a day (`rate_limits`), revoked ones counted, so making and revoking in a loop cannot grow the rows of tokens (kept 30 days once revoked) and their audit events without bound. |
-| Ends | Revoked by its person or an administrator, at once on every server; expired; or revoked with its person's deactivation, for good. Revoked and expired tokens are deleted 30 days later. |
-| Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is on; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, **Disconnect**, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
+| Made | Only once the person shows it is them, since a token outlasts the session it is made in: their password again when they may sign in with one (a password, and single sign-on not required), counted with changing it; otherwise a session begun in the last 10 minutes (`RECENT_SIGN_IN_MS`), and the page sends them through their provider and back. |
+| Ends | Revoked by its person or an administrator, at once on every server; expired; revoked with its person's deactivation or with **Disconnect** from a provider, for good; or revoked when the person signs out everywhere or changes their password, unless they uncheck it (`revokeTokens`; the API's default is to revoke). Revoked and expired tokens are deleted 30 days later. |
+| Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is on; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
 
 ## Security
 

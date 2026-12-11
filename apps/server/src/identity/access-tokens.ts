@@ -20,6 +20,7 @@ import { hashToken } from "../platform/tokens.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import type { Invocation } from "./invocation.ts";
+import { confirmPerson } from "./presence.ts";
 import { type Attempt, type RateLimit, takeAttempt } from "./rate-limit.ts";
 import { loadUserSubject, type UserSubject } from "./subject.ts";
 
@@ -88,13 +89,15 @@ const DAY_MS = 24 * 60 * 60_000;
 /**
  * Makes a personal access token for the acting person and returns its text,
  * which is not kept. Refused while agents are off, past the longest
- * lifetime, for scopes whose needs are not chosen, and past the most tokens
- * one person may hold. Whether the person may use what it is limited to is
+ * lifetime, for scopes whose needs are not chosen, past the most tokens
+ * one person may hold, and unless the person shows it is them
+ * (`confirmPerson`): a token outlasts the session it is made in, so a
+ * session someone took must not be able to make one. Whether the person may use what it is limited to is
  * not decided here: a limit only ever narrows, and each call is decided as
  * the person is then.
  */
 export async function createAccessToken(
-  services: Pick<Services, "db" | "clock">,
+  services: Pick<Services, "db" | "clock" | "passwords">,
   actor: Actor & { subject: UserSubject },
   policy: TokenPolicy,
   input: {
@@ -103,6 +106,7 @@ export async function createAccessToken(
     dataSourceIds?: readonly string[] | null | undefined;
     collectionIds?: readonly string[] | null | undefined;
     expiresInDays?: number | undefined;
+    password?: string | undefined;
   },
 ): Promise<{ row: TokenRow; secret: string }> {
   if (actor.subject.invocation !== null) {
@@ -130,6 +134,7 @@ export async function createAccessToken(
       { details: { issues: [{ path: "body.scopes", message: "A scope needs another." }] } },
     );
   }
+  await confirmPerson(services, actor.subject, input.password, "make a token");
   const made = await takeTokenMade(services, actor.subject.userId);
   const now = services.clock.now();
   const secret = newPersonalToken();
@@ -358,20 +363,24 @@ async function mayActThroughToken(executor: Executor, userId: string): Promise<b
 }
 
 /**
- * Revokes every live token of a person, as by `by` (an administrator, or
- * null for Novi itself). For deactivation: a token dies with its person's
- * ability to sign in, and stays dead if they are reactivated.
+ * Revokes every token of a person not yet revoked, as by `by` (the person,
+ * an administrator, or null for Novi itself), and returns how many. For
+ * deactivation (a token dies with its person's ability to sign in, and
+ * stays dead if they are reactivated), and for the person's own answer to
+ * a session someone took: signing out everywhere, changing their password.
  */
 export async function revokePersonTokens(
   executor: Executor,
   userId: string,
   by: string | null,
   at: Date,
-): Promise<void> {
-  await executor
+): Promise<number> {
+  const revoked = await executor
     .update(accessTokens)
     .set({ revokedAt: at, revokedBy: by })
-    .where(and(eq(accessTokens.userId, userId), isNull(accessTokens.revokedAt)));
+    .where(and(eq(accessTokens.userId, userId), isNull(accessTokens.revokedAt)))
+    .returning({ id: accessTokens.id });
+  return revoked.length;
 }
 
 /** The invocation a token gives, between calls. */

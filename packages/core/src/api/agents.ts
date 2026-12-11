@@ -44,6 +44,19 @@ export const accessTokenSchema = z.strictObject({
 });
 export type AccessToken = z.infer<typeof accessTokenSchema>;
 
+/**
+ * How recent a sign-in must be for someone without a password they may use
+ * to make a token: proof that whoever asks is the person, not someone
+ * holding a session they took.
+ */
+export const RECENT_SIGN_IN_MS = 10 * 60_000;
+
+/**
+ * Why making a token was refused when the person must sign in again first:
+ * `details.reason` of the `forbidden` refusal.
+ */
+export const SIGN_IN_AGAIN = "sign-in-again";
+
 /** The most tokens one person may hold that are neither revoked nor expired. */
 export const MAX_TOKENS_PER_PERSON = 50;
 
@@ -74,6 +87,12 @@ export const tokenRoutes = {
       collectionIds: z.array(idSchema).min(1).max(100).nullable().optional(),
       /** Days until it expires; the administrator's usual lifetime when left out. */
       expiresInDays: z.number().int().min(1).max(365).optional(),
+      /**
+       * The person's password, again: needed from someone who may sign in
+       * with one. Anyone else must have signed in within the last ten
+       * minutes (`RECENT_SIGN_IN_MS`).
+       */
+      password: z.string().min(1).max(256).optional(),
     }),
     response: z.strictObject({
       token: accessTokenSchema,
@@ -81,7 +100,7 @@ export const tokenRoutes = {
       secret: z.string(),
     }),
     summary:
-      "Makes a personal access token. Refused while agents are turned off. Its text is in this answer and nowhere else.",
+      "Makes a personal access token, after the person shows it is them (their password, or a sign-in in the last ten minutes). Refused while agents are turned off. Its text is in this answer and nowhere else.",
   }),
   revoke: defineRoute({
     method: "POST",

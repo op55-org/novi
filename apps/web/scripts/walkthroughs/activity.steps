@@ -1,0 +1,34 @@
+# Activity, on an installation activity-prepare.mjs prepared: what was done,
+# newest first, a sentence each; one kind of it; one person's; and, on the
+# account page, a password among the most used refused where it is typed.
+
+/admin/activity
+  expect=role=heading[name="Activity"]
+  expect=text=${ACTIVITY_PERSON} signed out
+  expect=text=${ACTIVITY_PERSON} accepted their invitation
+  shot=01-activity
+  click=role=button[name="Kind"]
+  click=role=option[name="Signed in"]
+  expect-none=text=${ACTIVITY_PERSON} signed out
+  expect=text=${ACTIVITY_PERSON} signed in
+  shot=02-one-kind
+  click=role=button[name="Kind"]
+  click=role=option[name="Every kind"]
+  expect=text=${ACTIVITY_PERSON} signed out
+  click=role=button[name="Person: Everyone"]
+  expect=role=dialog[name="Whose activity"]
+  fill=role=dialog >> role=searchbox[name="Search people"]::Petra
+  click=role=dialog >> role=button[name=/Petra/]
+  expect-none=role=dialog
+  expect=role=button[name="Person: ${ACTIVITY_PERSON}"]
+  expect=text=to Reviewers
+  shot=03-one-person
+
+/account
+  expect=role=textbox[name="Name"]
+  fill=css=input[autocomplete="current-password"]::${NOVI_SCREENSHOT_PASSWORD}
+  fill=css=input[autocomplete="new-password"]::baseball
+  expect-error=**/api/v1/me/password
+  click=role=button[name="Change password"]
+  expect=text=This password is one of the most used, so it is among the first anyone would try.
+  shot=04-common-password

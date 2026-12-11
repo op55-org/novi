@@ -54,7 +54,12 @@ export async function makeToken(
   more: Partial<TokenInput> = {},
 ): Promise<{ secret: string; id: string }> {
   const made = await person.ok(tokenRoutes.create, {
-    body: { name: `Token ${scopes.join(" ")}`, scopes, ...more },
+    body: {
+      name: `Token ${scopes.join(" ")}`,
+      scopes,
+      ...(person.password === null ? {} : { password: person.password }),
+      ...more,
+    },
   });
   return { secret: made.secret, id: made.token.id };
 }

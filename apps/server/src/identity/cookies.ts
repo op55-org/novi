@@ -14,19 +14,23 @@ import { sessionCookieName } from "./sessions.ts";
  * on a loopback address, they have no prefix, which browsers would refuse.
  */
 
+/**
+ * The session cookie of a session just started, lasting as long as the
+ * session: counted from now, so the browser's clock and no server's decide
+ * when it goes.
+ */
 export function setSessionCookie(
   c: Context<AppEnv>,
-  services: Pick<Services, "config" | "clock">,
+  services: Pick<Services, "config">,
   signedIn: SignedIn,
 ): void {
   const secure = services.config.site.secure;
-  const remainingMs = signedIn.session.expiresAt.getTime() - services.clock.now().getTime();
   setCookie(c, sessionCookieName(secure), signedIn.token, {
     path: "/",
     httpOnly: true,
     sameSite: "Lax",
     secure,
-    maxAge: Math.max(0, Math.floor(remainingMs / 1000)),
+    maxAge: Math.max(0, Math.floor(signedIn.lifetimeMs / 1000)),
   });
 }
 

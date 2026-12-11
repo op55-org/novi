@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   Bot,
   Database,
+  History,
   KeyRound,
   LogIn,
   Settings,
@@ -64,6 +65,12 @@ export function adminAreas(me: ReturnType<typeof useMe>) {
       to: "/admin/agents",
       label: t("Agents"),
       icon: <Bot aria-hidden />,
+      shown: me.isAdmin,
+    },
+    {
+      to: "/admin/activity",
+      label: t("Activity"),
+      icon: <History aria-hidden />,
       shown: me.isAdmin,
     },
   ] as const;

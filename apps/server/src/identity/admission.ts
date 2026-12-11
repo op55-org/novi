@@ -263,10 +263,7 @@ async function keepsAdministrator(
   const otherwise = held.some((row) => row.origin !== providerId);
   if (!fromProvider || otherwise) return false;
   return wouldStrandAdministrators(executor, {
-    providerId,
-    userId,
-    signIn: false,
-    memberships: true,
+    provider: { providerId, userId, signIn: false, memberships: true },
   });
 }
 

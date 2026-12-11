@@ -25,13 +25,19 @@ export function useRememberMe(): (me: Me) => void {
 }
 
 /**
- * Signs out of this browser, or everywhere. The page then drops everything
- * it held, every tab of this browser with it, and goes to sign in.
+ * Signs out of this browser, or everywhere, which revokes the person's
+ * tokens for agents too unless `revokeTokens` is false. The page then
+ * drops everything it held, every tab of this browser with it, and goes to
+ * sign in.
  */
-export function useSignOut(): (options?: { everywhere?: boolean }) => Promise<void> {
+export function useSignOut(): (options?: {
+  everywhere?: boolean;
+  revokeTokens?: boolean;
+}) => Promise<void> {
   const session = useSession();
-  return async ({ everywhere = false } = {}) => {
-    await call(everywhere ? authRoutes.signOutEverywhere : authRoutes.signOut);
+  return async ({ everywhere = false, revokeTokens = true } = {}) => {
+    if (everywhere) await call(authRoutes.signOutEverywhere, { body: { revokeTokens } });
+    else await call(authRoutes.signOut);
     await session.signedOut();
   };
 }

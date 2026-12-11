@@ -19,6 +19,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { syncDatasource } from "../src/datasources/sync.ts";
 import { rowsOf } from "../src/db/database.ts";
 import { auditEvents, fields, jobs, queryExecutions, tables } from "../src/db/schema.ts";
+import { ADMIN_LOCK } from "../src/identity/administrators.ts";
 import type { FakeTable } from "./support/fake-driver.ts";
 import {
   type FreshDatabase,
@@ -373,21 +374,41 @@ describe.skipIf(!hasPostgres)(`data sources and people ${ON_REAL_SESSIONS}`, () 
   }
 
   it("never leaves no administrator when two take each other out of Administrators at once", async () => {
+    // How many sessions of this database wait for an advisory lock.
+    const waitingForTheLock = async () => {
+      const [row] = await session.query(
+        "select count(*)::int as n from pg_locks l join pg_database d on d.oid = l.database where d.datname = current_database() and l.locktype = 'advisory' and not l.granted",
+      );
+      return Number(row?.n ?? 0);
+    };
     const left: number[] = [];
-    for (let round = 0; round < 15; round++) {
+    for (let round = 0; round < 5; round++) {
       await bothAdministrators();
-      const answers = await Promise.all([
+      // Both pass their access checks and wait at the administrators' lock, held here: the one
+      // judged second sees the first's change, and is refused for what it would leave.
+      await session.query("begin");
+      await session.query("select pg_advisory_xact_lock($1)", [ADMIN_LOCK]);
+      const answers = Promise.all([
         ada.call(groupRoutes.removeMember, { params: { id: ADMIN_GROUP_ID, userId: beaId } }),
         bea.call(groupRoutes.removeMember, { params: { id: ADMIN_GROUP_ID, userId: adaId } }),
       ]);
+      while ((await waitingForTheLock()) < 2) await new Promise((done) => setTimeout(done, 5));
+      await session.query("commit");
       expect(
-        answers
+        (await answers)
           .map((answer) => answer.status)
           .sort()
           .join("+"),
       ).toBe("200+409");
       left.push(await activeAdministrators());
     }
+    // Asked after the other's change, the access check refuses it: no longer an administrator.
+    await bothAdministrators();
+    await ada.ok(groupRoutes.removeMember, { params: { id: ADMIN_GROUP_ID, userId: beaId } });
+    const late = await bea.call(groupRoutes.removeMember, {
+      params: { id: ADMIN_GROUP_ID, userId: adaId },
+    });
+    expect(late.status).toBe(403);
     await bothAdministrators();
     expect([...new Set(left)]).toEqual([1]);
   });

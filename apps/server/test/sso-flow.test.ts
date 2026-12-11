@@ -13,6 +13,7 @@ import { Browser } from "./support/browser.ts";
 import type { Misbehaviour, TestPerson } from "./support/oidc-provider.ts";
 import { ORIGIN } from "./support/server.ts";
 import { person, type SsoWorld, ssoWorld } from "./support/sso.ts";
+import { elapse } from "./support/time.ts";
 
 /**
  * Signing in through an OpenID Connect provider, against the test
@@ -283,7 +284,7 @@ describe("refusing", () => {
       name: "an attempt that has expired",
       failure: "expired",
       run: async (callback, browser) => {
-        world.server.clock.advance(11 * 60_000);
+        await elapse(world.server, 11 * 60_000);
         return enter(browser, callback);
       },
     },

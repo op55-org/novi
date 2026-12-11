@@ -1,13 +1,14 @@
 import { authRoutes, meRoutes, userRoutes } from "@novi/core";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditEvents, rateLimits, users } from "../src/db/schema.ts";
 import { ensureSetupLink } from "../src/identity/accounts.ts";
-import { PASSWORD_CHANGE_PER_ACCOUNT } from "../src/identity/rate-limit.ts";
+import { PASSWORD_CHECK_PER_ACCOUNT } from "../src/identity/rate-limit.ts";
 import { countSessions } from "../src/identity/sessions.ts";
 import { createPasswordHasher, type PasswordHasher } from "../src/platform/passwords.ts";
 import { hashToken } from "../src/platform/tokens.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
+import { elapse } from "./support/time.ts";
 
 /**
  * Sign-in and passwords under concurrency: a check of a password is acted on
@@ -188,9 +189,7 @@ describe("sign-in limits", () => {
     const left = (refused.body as { error: { details: { retryAfterSeconds: number } } }).error
       .details.retryAfterSeconds;
     expect(left).toBeGreaterThan(14 * 60);
-    await server.services.db.execute(
-      sql`update rate_limits set window_start = window_start - interval '15 minutes'`,
-    );
+    await elapse(server, 15 * 60_000);
     expect((await signIn(email, "a good password", "192.0.2.67")).status).toBe(200);
   });
 
@@ -254,7 +253,7 @@ describe("sign-in limits", () => {
     const [counted] = await server.services.db
       .select({ count: rateLimits.count })
       .from(rateLimits)
-      .where(eq(rateLimits.key, `${PASSWORD_CHANGE_PER_ACCOUNT.name}:${hashToken(id)}`));
+      .where(eq(rateLimits.key, `${PASSWORD_CHECK_PER_ACCOUNT.name}:${hashToken(id)}`));
     expect(counted?.count).toBe(10);
   });
 });

@@ -802,7 +802,7 @@ async function syncHeld(
           .update(dataSources)
           .set({ syncProgress: null, lastSyncError: null })
           .where(eq(dataSources.id, datasourceId));
-        await advanceMetadataGeneration(tx, datasourceId);
+        await advanceMetadataGeneration(services, tx, datasourceId);
         return true;
       })) === true;
   } catch (error) {
@@ -1274,7 +1274,7 @@ export async function startCopyOver(
         lastSyncError: null,
       })
       .where(eq(dataSources.id, datasourceId));
-    await advanceMetadataGeneration(tx, datasourceId);
+    await advanceMetadataGeneration(services, tx, datasourceId);
   });
   await services.connections.invalidate(datasourceId);
   services.logger.info("A synced source's copy was started over.", { datasourceId });

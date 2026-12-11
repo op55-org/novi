@@ -17,6 +17,7 @@ import type { AppEnv, Router } from "../http/router.ts";
 import { audit } from "../services/audit.ts";
 import { readInstanceSettings, readSignInRequired } from "../services/settings.ts";
 import type { Services } from "../services.ts";
+import { revokePersonTokens } from "./access-tokens.ts";
 import {
   changePassword,
   completePersonLink,
@@ -169,13 +170,18 @@ export function registerIdentityRoutes(router: Router, services: Services): void
     return { ok: true as const };
   });
 
-  router.route(authRoutes.signOutEverywhere, async ({ subject, actor, c }) => {
+  router.route(authRoutes.signOutEverywhere, async ({ subject, actor, body, c }) => {
     await transaction(services.db, async (tx) => {
       await endUserSessions(tx, subject.userId);
+      // A person who thinks their session was taken ends what it could have made too, unless they say not to.
+      const tokensRevoked = body.revokeTokens
+        ? await revokePersonTokens(tx, subject.userId, subject.userId, services.clock.now())
+        : 0;
       await audit(services, tx, actor, {
         action: "user.sign-out-everywhere",
         entityType: "user",
         entityId: subject.userId,
+        details: { tokensRevoked },
       });
     });
     clearSessionCookie(c, services.config);

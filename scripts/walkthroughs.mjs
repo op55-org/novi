@@ -207,6 +207,13 @@ const WALKTHROUGHS = [
     prepare: { script: "agents-prepare.mjs" },
   },
   {
+    name: "activity",
+    script: "activity.steps",
+    sizes: "desktop,phone",
+    viewportOnly: true,
+    prepare: { script: "activity-prepare.mjs" },
+  },
+  {
     name: "sign-in",
     script: "sign-in.steps",
     sizes: "desktop",
