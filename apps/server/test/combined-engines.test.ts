@@ -100,6 +100,27 @@ const PRODUCTS: [
   [null, "nobody's", "4", "4", 2, 0],
 ];
 
+/** A table whose name would end a statement and start another, keyed by `c0` as the combining step names columns. */
+const HOSTILE = 'we"ird\\ ta;ble\n"; DROP TABLE orders; --';
+/** Its columns beside `c0`: each name hostile to one dialect's quoting or another's. */
+const HOSTILE_COLUMNS = [
+  'say "hi"',
+  "it's",
+  "back\\slash\\",
+  "semi;colon; DROP TABLE orders",
+  "new\nline",
+  "back`tick",
+  "i1",
+];
+/** Its rows: a key two orders have, one no order has, and missing values. */
+const HOSTILE_ROWS: [number, string | null][] = [
+  [2, "of 2"],
+  [6, "of 6"],
+  [98, null],
+];
+const hostileValue = (column: string, text: string | null) =>
+  text === null ? null : `${column} ${text}`;
+
 /** The UTC wall clock of a wall-clock time in `zone`, to the millisecond. */
 function utcWallOf(wall: string, zone: string): string {
   const naive = Date.parse(`${wall.replace(" ", "T")}Z`);
@@ -184,6 +205,20 @@ const PAIRS: Pair[] = [
               .join(", ")})`,
         ).join(", ")}`,
       );
+      // Backticks, in which ClickHouse reads backslash escapes as in its strings.
+      const name = (identifier: string) =>
+        `\`${identifier.replace(/[\\`]/g, (char) => `\\${char}`)}\``;
+      const text = (value: string | null) =>
+        value === null ? "NULL" : `'${value.replace(/[\\']/g, (char) => `\\${char}`)}'`;
+      await clickhouseAdmin(`CREATE TABLE ${DATABASE}.${name(HOSTILE)} (
+          c0 Int32, ${HOSTILE_COLUMNS.map((column) => `${name(column)} Nullable(String)`).join(", ")}
+        ) ENGINE = MergeTree ORDER BY c0`);
+      await clickhouseAdmin(
+        `INSERT INTO ${DATABASE}.${name(HOSTILE)} VALUES ${HOSTILE_ROWS.map(
+          ([key, of]) =>
+            `(${key}, ${HOSTILE_COLUMNS.map((column) => text(hostileValue(column, of))).join(", ")})`,
+        ).join(", ")}`,
+      );
       const url = new URL(clickhouse.url ?? "");
       return {
         host: url.hostname,
@@ -232,6 +267,15 @@ const PAIRS: Pair[] = [
             time === null ? null : (TIMES[time] ?? null),
           ]),
         );
+        const name = (identifier: string) => `\`${identifier.replaceAll("`", "``")}\``;
+        await connection.query(`CREATE TABLE ${DATABASE}.${name(HOSTILE)} (
+            c0 INT NOT NULL, ${HOSTILE_COLUMNS.map((column) => `${name(column)} TEXT NULL`).join(", ")})`);
+        for (const [key, of] of HOSTILE_ROWS) {
+          await connection.query(
+            `INSERT INTO ${DATABASE}.${name(HOSTILE)} VALUES (?, ${HOSTILE_COLUMNS.map(() => "?").join(", ")})`,
+            [key, ...HOSTILE_COLUMNS.map((column) => hostileValue(column, of))],
+          );
+        }
       } finally {
         await connection.end();
       }
@@ -280,7 +324,19 @@ beforeAll(async () => {
     for (const row of ORDERS) {
       await client.query("insert into orders values ($1, $2, $3, $4, $5)", [...row]);
     }
+    const name = (identifier: string) => `"${identifier.replaceAll('"', '""')}"`;
     for (const pair of PAIRS) {
+      // The hostile table's copy, under its own name, in a schema of the pair's.
+      const schema = `copy_${pair.name.toLowerCase()}`;
+      await client.query(`create schema ${schema}`);
+      await client.query(`create table ${schema}.${name(HOSTILE)} (
+        c0 int not null, ${HOSTILE_COLUMNS.map((column) => `${name(column)} text`).join(", ")})`);
+      for (const [key, of] of HOSTILE_ROWS) {
+        await client.query(
+          `insert into ${schema}.${name(HOSTILE)} values ($1, ${HOSTILE_COLUMNS.map((_, at) => `$${at + 2}`).join(", ")})`,
+          [key, ...HOSTILE_COLUMNS.map((column) => hostileValue(column, of))],
+        );
+      }
       const table = `products_${pair.name.toLowerCase()}`;
       await client.query(`create table ${table} (
         id int, title text, price numeric(38, 10), big bigint, ratio double precision,
@@ -491,6 +547,53 @@ for (const pair of PAIRS) {
         expect(sorted(combined)).toEqual(sorted(one));
         expect(combined).toHaveLength(rows);
       });
+      it("names hostile to each dialect's quoting, joined from the other source: the same answer under the same names", async () => {
+        const hostile = (datasourceId?: string): Join => ({
+          alias: "h",
+          strategy: "left",
+          source: {
+            type: "table",
+            ...(datasourceId ? { datasourceId } : {}),
+            schema: datasourceId ? DATABASE : `copy_${pair.name.toLowerCase()}`,
+            table: HOSTILE,
+          },
+          on: call("=", [col("product_id"), col("c0", { join: "h" })]),
+        });
+        const query = (join: Join): StructuredQuery => ({
+          type: "structured",
+          version: 1,
+          datasourceId: ids.postgres ?? "",
+          source: { type: "table", schema: "public", table: "orders" },
+          stages: [
+            {
+              joins: [join],
+              fields: [
+                col("id"),
+                col("c0", { join: "h" }),
+                ...HOSTILE_COLUMNS.map((column) => col(column, { join: "h" })),
+              ],
+              orderBy: [{ by: col("id"), direction: "asc" }],
+            },
+          ],
+        });
+        const combined = await runResult(admin, runRoutes.adHoc, {
+          body: { query: query(hostile(ids[pair.name])) },
+        });
+        const one = await runResult(admin, runRoutes.adHoc, { body: { query: query(hostile()) } });
+        expect(rowsOf(combined)).toEqual(rowsOf(one));
+        expect(rowsOf(combined).find((row) => row[0] === 2)).toEqual([
+          2,
+          2,
+          ...HOSTILE_COLUMNS.map((column) => `${column} of 2`),
+        ]);
+        const named = (result: ResultSet) =>
+          result.columns.map((column) => [column.name, column.displayName]);
+        expect(named(combined)).toEqual(named(one));
+        for (const column of HOSTILE_COLUMNS) {
+          expect(combined.columns.map((each) => each.name)).toContain(`h__${column}`);
+        }
+      });
+
       it.each(filters)(
         "filtered %s: the same rows, whether or not the filter moves to its source",
         async (_, filter) => {
