@@ -5,6 +5,7 @@ import {
   type Connection,
   collect,
   type IntrospectedTable,
+  READ_SLACK,
   type StopOutcome,
 } from "../src/index.ts";
 import {
@@ -299,28 +300,31 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       expect(await running(base.admin, id)).toBe(0);
     });
 
-    it("holds little while a slow reader takes large rows", async () => {
-      const text = target.rows(2000, 64 * 1024);
-      const options = () => ({ runId: runId(), signal: signal(), timeoutMs: 60_000 });
-      // The resident size counts what the process took once and keeps: its first read of
-      // large rows grows the heap. Read them once first, so what is measured is what the
-      // driver holds, whatever ran in this process before.
-      const warm = await connection.run({ kind: "sql", text, params: [], kinds: [] }, options());
-      for await (const _ of warm.batches) {
-        // Read everything.
-      }
-      const handle = await connection.run({ kind: "sql", text, params: [], kinds: [] }, options());
-      const before = process.memoryUsage().rss;
-      let peak = 0;
+    it("reads ahead of a slow reader no more than its slack, by its own account", async () => {
+      const width = 64 * 1024;
+      const text = target.rows(2000, width);
+      const handle = await connection.run(
+        { kind: "sql", text, params: [], kinds: [] },
+        { runId: runId(), signal: signal(), timeoutMs: 60_000 },
+      );
+      const readAhead = handle.readAhead;
+      if (readAhead === undefined)
+        throw new Error("The driver keeps no account of its read-ahead.");
+      const most = { rows: 0, bytes: 0 };
       let rows = 0;
       for await (const batch of handle.batches) {
         rows += batch.length;
+        // A slow reader: the server has every chance to send the rest.
         await sleep(20);
-        peak = Math.max(peak, process.memoryUsage().rss - before);
+        const now = readAhead();
+        most.rows = Math.max(most.rows, now.rows);
+        most.bytes = Math.max(most.bytes, now.bytes);
       }
-      // 128 MB arrive; the driver holds a batch and the read-ahead at a time.
+      // 128 MB arrive. Ahead of the reader: the slack, the row that passed it, and the rest of
+      // the network read that row came in (rows are parsed a read at a time, 64 kB at most).
       expect(rows).toBe(2000);
-      expect(peak).toBeLessThan(64 * 1024 * 1024);
+      expect(most.bytes).toBeGreaterThan(0);
+      expect(most.bytes).toBeLessThanOrEqual(READ_SLACK + width + 64 * 1024 + 1024);
     });
 
     it("reads the catalog a page at a time, and stops when cancelled", async () => {

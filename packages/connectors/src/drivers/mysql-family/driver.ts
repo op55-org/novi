@@ -775,7 +775,12 @@ class MysqlFamilyConnection implements Connection {
       },
       translate: this.#translate,
     };
-    return { columns, batches: new BatchStream(source, control, first), engineId: label };
+    return {
+      columns,
+      batches: new BatchStream(source, control, first),
+      engineId: label,
+      readAhead: () => ({ rows: rows.length, bytes: rows.bytes }),
+    };
   }
 
   async close(): Promise<void> {

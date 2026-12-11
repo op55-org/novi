@@ -515,6 +515,17 @@ export interface RunHandle {
    * the label it shows); null where it names none.
    */
   engineId: string | null;
+  /**
+   * What the driver holds now of rows it has read from the engine and not
+   * yet handed over, by its own account; absent where it keeps none.
+   */
+  readAhead?: (() => ReadAhead) | undefined;
+}
+
+/** Rows a driver has read ahead of its reader: how many, and their bytes as `valueBytes` counts them. */
+export interface ReadAhead {
+  rows: number;
+  bytes: number;
 }
 
 /**
