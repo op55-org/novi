@@ -6,6 +6,7 @@ import { listActivity } from "./activity.ts";
 import { accessFor } from "./checker.ts";
 import {
   explainAccess,
+  listDataSchemas,
   readContentPermissions,
   readDataPermissions,
   replaceContentGrants,
@@ -19,11 +20,14 @@ export function registerAccessRoutes(router: Router, services: Services): void {
   router.route(permissionRoutes.replaceContent, async ({ body, actor }) =>
     replaceContentGrants(services, actor, body),
   );
-  router.route(permissionRoutes.data, async ({ params }) =>
-    readDataPermissions(services.db, params.id),
+  router.route(permissionRoutes.data, async ({ subject, params }) =>
+    readDataPermissions(services.db, accessFor(services, subject), params.id),
   );
-  router.route(permissionRoutes.replaceData, async ({ params, body, actor }) =>
-    replaceDataGrants(services, actor, params.id, body),
+  router.route(permissionRoutes.dataSchemas, async ({ subject, params, query }) =>
+    listDataSchemas(services, accessFor(services, subject), params.id, query),
+  );
+  router.route(permissionRoutes.replaceData, async ({ subject, params, body, actor }) =>
+    replaceDataGrants(services, accessFor(services, subject), actor, params.id, body),
   );
   router.route(permissionRoutes.explain, async ({ params }) =>
     explainAccess(services.db, params.id, params.userId, (datasourceId, limited, attributes) =>

@@ -18,6 +18,7 @@ import {
   turnOnAgents,
 } from "./support/agents.ts";
 import { buildSampleWorld, type SampleWorld } from "./support/sample-world.ts";
+import { listedTables } from "./support/tables.ts";
 
 /**
  * What results hold. With metadata only (the default), no rows leave
@@ -77,8 +78,9 @@ beforeAll(async () => {
   await world.server.services.jobs.runDue();
   await turnOnAgents(admin);
 
-  const { tables } = await admin.ok(metadataRoutes.tables, { params: { id: world.ids.source } });
-  const orders = tables.find((table) => table.name === "orders");
+  const orders = (await listedTables(admin, world.ids.source)).find(
+    (table) => table.name === "orders",
+  );
   if (!orders) throw new Error("The sample has no orders.");
   await admin.ok(metadataRoutes.updateTable, {
     params: { id: orders.id },

@@ -3,7 +3,14 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useBoxes } from "../visualization/harness.tsx";
 import { dashboard, questionCard } from "./fixtures.ts";
-import { FakeDashboardApi, openDashboard, QUESTIONS, shownOf } from "./harness.tsx";
+import {
+  FakeDashboardApi,
+  openDashboard,
+  QUESTIONS,
+  READ_IN_ROUNDS,
+  shownOf,
+  tableReads,
+} from "./harness.tsx";
 
 /**
  * A dashboard made and filled on a phone: an empty one offers its next act
@@ -135,9 +142,7 @@ describe("a dashboard on a phone", () => {
     await screen.findByRole("region", { name: "Orders" });
     await user.click(screen.getByRole("button", { name: "Edit" }));
     // Wired once each card's question is read with its fields.
-    await waitFor(() =>
-      expect(api.callsTo("GET", /^\/api\/v1\/datasources\/[^/]+\/tables$/)).toHaveLength(1),
-    );
+    await waitFor(() => expect(tableReads(api)).toEqual(READ_IN_ROUNDS));
     await user.click(await screen.findByRole("button", { name: "Add a filter" }));
     await user.click(screen.getByRole("menuitem", { name: "Date range" }));
     const drawer = await screen.findByRole("dialog", { name: "Created at" });

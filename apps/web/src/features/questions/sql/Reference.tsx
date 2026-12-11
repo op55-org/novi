@@ -1,8 +1,7 @@
 import { type Field, metadataRoutes, type TableSummary } from "@novi/core";
-import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Search } from "lucide-react";
 import { useEffect, useId, useState } from "react";
-import { useListParts } from "../../../api/index.ts";
+import { addressOf, useListParts, useTables } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   ErrorState,
@@ -12,7 +11,7 @@ import {
   SkeletonText,
   TextField,
 } from "../../../ui/index.ts";
-import { activeFields, tableFieldsQuery } from "./source.ts";
+import { activeFields } from "./source.ts";
 
 /**
  * A data source's tables, searched and read a part at a time, each opening
@@ -79,7 +78,6 @@ export function TableList({ datasourceId, onTable, onField, label, fieldFilter }
             {tables.items.map((table) => (
               <TableEntry
                 key={table.id}
-                datasourceId={datasourceId}
                 table={table}
                 onTable={onTable}
                 onField={onField}
@@ -100,13 +98,11 @@ export function TableList({ datasourceId, onTable, onField, label, fieldFilter }
 }
 
 function TableEntry({
-  datasourceId,
   table,
   onTable,
   onField,
   fieldFilter,
 }: {
-  datasourceId: string;
   table: TableSummary;
   onTable: TableListProps["onTable"];
   onField: TableListProps["onField"];
@@ -114,8 +110,8 @@ function TableEntry({
 }) {
   const [open, setOpen] = useState(false);
   const fieldsId = useId();
-  const fields = useQuery({ ...tableFieldsQuery(datasourceId, table.id), enabled: open });
-  const shown = activeFields(fields.data?.tables.find((each) => each.id === table.id)).filter(
+  const [fields] = useTables([addressOf(table)], { enabled: open });
+  const shown = activeFields(fields?.data ?? undefined).filter(
     (field) => fieldFilter?.(field) ?? true,
   );
   const where = table.schema ? `${table.schema}.${table.name}` : table.name;
@@ -149,7 +145,7 @@ function TableEntry({
       </div>
       {open ? (
         <div id={fieldsId}>
-          {fields.isPending ? (
+          {fields === undefined || fields.isPending ? (
             <Loading label={t("Loading fields")}>
               <Skeleton height={20} />
             </Loading>

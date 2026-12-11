@@ -185,6 +185,18 @@
   color: var(--ink);
 }
 
+/* A row policy whose table is on its way holds a line of the policy's height. */
+.perm-policy.ui-skeleton {
+  display: block;
+  margin-block: 4px;
+}
+
+.perm-add__failed {
+  padding: var(--space-1) var(--space-2);
+  color: var(--ink-2);
+  font: var(--text-small);
+}
+
 .perm-lifted.ui-notice {
   padding: var(--space-1) var(--space-3);
   font: var(--text-small);

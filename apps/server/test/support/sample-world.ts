@@ -14,7 +14,6 @@ import {
   type ErrorBody,
   EVERYONE_GROUP_ID,
   lit,
-  metadataRoutes,
   newId,
   permissionRoutes,
   type Query,
@@ -42,6 +41,7 @@ import {
   type TestClient,
   type TestServer,
 } from "./server.ts";
+import { tablesWithFields } from "./tables.ts";
 
 /**
  * An organization over the real SQLite driver and the sample database, for
@@ -143,7 +143,7 @@ export async function buildSampleWorld(
     body: { name: "Shop", engine: "sqlite", settings: { path }, access: "none" },
   });
   await server.services.jobs.runDue();
-  const { tables } = await admin.ok(metadataRoutes.tables, { params: { id: source.id } });
+  const tables = await tablesWithFields(admin, source.id);
   const tableId = (name: string) => {
     const found = tables.find((table) => table.name === name);
     if (!found) throw new Error(`The sample has no table ${name}.`);

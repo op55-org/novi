@@ -1,6 +1,9 @@
 import "./dataModel.css";
-import { useQuery } from "@tanstack/react-query";
+import { metadataRoutes } from "@novi/core";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
+import { useState } from "react";
+import { addressOf, tableByIdQuery, useListParts, useTables } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   ButtonLink,
@@ -24,9 +27,9 @@ import {
   isForbidden,
   isNotFound,
   SyncSummary,
-  tablesQuery,
   useSyncEnd,
 } from "../datasources/index.ts";
+import { useSettled } from "../people/data.ts";
 import { ModelSavesProvider } from "./saves.tsx";
 import { TableDetail } from "./TableDetail.tsx";
 import { TableList } from "./TableList.tsx";
@@ -107,15 +110,36 @@ export function DataModelSource() {
   );
 }
 
+/** How many tables a part of the list holds. */
+const TABLES_PART = 100;
+
 /** One source's tables, and the chosen table beside them. */
 export function DataModelPage() {
   const { datasourceId = "", tableId }: { datasourceId?: string; tableId?: string } = useParams({
     strict: false,
   });
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const source = useQuery(datasourceQuery(datasourceId));
   const sources = useQuery(datasourcesQuery());
-  const tables = useQuery(tablesQuery(datasourceId));
+  // The tables a part at a time, searched on the server for what is typed.
+  const [search, setSearch] = useState("");
+  const words = useSettled(search.trim().slice(0, 200));
+  const tables = useListParts(
+    metadataRoutes.tableList,
+    {
+      params: { id: datasourceId },
+      query: { limit: TABLES_PART, ...(words === "" ? {} : { q: words }) },
+    },
+    (answer) => answer.tables,
+  );
+  // The table chosen, read by its id into its entry, and shown from there as saves change it.
+  const opened = useQuery({
+    ...tableByIdQuery(queryClient, tableId ?? ""),
+    enabled: tableId !== undefined,
+  });
+  const [entry] = useTables(opened.data ? [addressOf(opened.data)] : []);
+  const table = tableId === undefined ? undefined : (entry?.data ?? undefined);
   useSyncEnd(datasourceId, source.data?.sync);
 
   const name = source.data?.name ?? t("Data source");
@@ -125,7 +149,9 @@ export function DataModelPage() {
     </Link>,
     name,
   ];
-  const error = source.error ?? tables.error;
+  // A list that fails once a search is typed says so in its own place, with the page around it.
+  const firstRead = words === "" && tables.items.length === 0;
+  const error = source.error ?? (firstRead && !tables.isPending ? tables.error : null);
 
   const header = (
     <PageHeader
@@ -170,9 +196,9 @@ export function DataModelPage() {
             error={error}
             onRetry={() => {
               void source.refetch();
-              void tables.refetch();
+              tables.refetch();
             }}
-            retrying={source.isRefetching || tables.isRefetching}
+            retrying={source.isRefetching || tables.refetching}
             headingLevel={1}
           />
         )}
@@ -180,7 +206,7 @@ export function DataModelPage() {
     );
   }
 
-  if (source.data === undefined || tables.data === undefined) {
+  if (source.data === undefined || (firstRead && tables.isPending)) {
     return (
       <AdminDataPage title={name} crumbs={crumbs} width="full">
         <Loading label={t("Loading tables")}>
@@ -204,11 +230,14 @@ export function DataModelPage() {
   }
 
   const detail = source.data;
-  const list = tables.data.tables;
   const grouped =
-    detail.capabilities?.schemas === true || list.some((table) => table.schema !== null);
-  const table =
-    tableId === undefined ? undefined : list.find((candidate) => candidate.id === tableId);
+    detail.capabilities?.schemas === true || tables.items.some((each) => each.schema !== null);
+  // Not there: the link names no table of this source, or the table is gone since.
+  const missing =
+    tableId !== undefined &&
+    ((opened.isError && isNotFound(opened.error)) ||
+      (opened.data !== undefined && opened.data.datasourceId !== datasourceId) ||
+      entry?.data === null);
 
   return (
     <AdminDataPage
@@ -217,7 +246,7 @@ export function DataModelPage() {
       width="full"
     >
       {header}
-      {list.length === 0 ? (
+      {firstRead && !tables.hasMore ? (
         <EmptyState
           title={isFollowing(detail.sync) ? t("Sync is reading the tables") : t("No tables yet")}
           description={
@@ -240,19 +269,37 @@ export function DataModelPage() {
           <TableList
             datasourceId={datasourceId}
             schemas={detail.schemas}
-            tables={list}
+            tableCount={detail.tableCount}
+            list={tables}
+            search={search}
+            searching={words !== "" || search.trim() !== ""}
+            onSearch={setSearch}
             grouped={grouped}
             selectedId={tableId}
           />
           <div className="dm-detail">
-            {table ? (
-              <TableDetail key={table.id} datasourceId={datasourceId} table={table} tables={list} />
-            ) : tableId !== undefined ? (
+            {table && !missing ? (
+              <TableDetail key={table.id} datasourceId={datasourceId} table={table} />
+            ) : missing ? (
               <EmptyState
                 size="compact"
                 title={t("This table is not here")}
                 description={t("It may have been removed from the database since the last sync.")}
               />
+            ) : tableId !== undefined && opened.isError ? (
+              <ErrorState
+                size="compact"
+                title={t("Novi could not load this table")}
+                error={opened.error}
+                onRetry={() => void opened.refetch()}
+                retrying={opened.isRefetching}
+              />
+            ) : tableId !== undefined ? (
+              <Loading label={t("Loading the table")}>
+                <Skeleton width={280} height={28} />
+                <div className="ds-gap" />
+                <SkeletonText lines={8} />
+              </Loading>
             ) : (
               <EmptyState size="compact" title={t("Choose a table")} />
             )}

@@ -376,8 +376,10 @@ function sameAccessFor(
  * most permissive of their groups', so a member also in another group is
  * unaffected when that group alone with this one gives them the same
  * before and after; their other groups, whose grants do not change, add
- * the same either way. `tables` are the source's tables; `overlap` is the
- * group's, from the server (Everyone holds every group's members).
+ * the same either way. `tables` are the source's tables, or the ones
+ * `decidingTables` gives for the grants before and after together;
+ * `overlap` is the group's, from the server (Everyone holds every group's
+ * members).
  */
 export function grantChangeEffect(
   before: readonly DataGrant[],
@@ -400,6 +402,65 @@ export function grantChangeEffect(
     (other) => other !== groupId && same([groupId, other]),
   );
   return some.length > 0 ? { kind: "some", groupIds: some } : { kind: "changes" };
+}
+
+/**
+ * What a data source holds, as far as its grants tell its tables apart:
+ * the tables they name, how many tables each schema they name holds, and
+ * how many it holds in all. The permissions screens read this instead of
+ * every table.
+ */
+export interface GrantedPlaces {
+  /** The schema of each table a grant names that is there, by id. */
+  tables: ReadonlyMap<string, string | null>;
+  /** How many tables each schema a grant names holds. One left out is taken to hold some. */
+  schemas: ReadonlyMap<string, number>;
+  /** How many tables the source holds. */
+  tableCount: number;
+}
+
+/**
+ * Tables on which `grants` decide the same as on all of a source's tables:
+ * each table a grant names, and in place of the others, one standing for
+ * those of each schema a grant names and one for the rest, when there are
+ * any. A table no grant names gets what its schema's grant gives, or else
+ * the source's, so those of one schema are decided alike. A stand-in's id
+ * is no table's. For `grantChangeEffect`, with the grants before and after
+ * a change together; where a count is not known, the stand-in is kept, so
+ * a change is never said to change nothing for want of one.
+ */
+export function decidingTables(
+  grants: readonly DataGrant[],
+  datasourceId: string,
+  places: GrantedPlaces,
+): { tableId: string; schema: string | null }[] {
+  const named = new Map<string, string | null>();
+  const schemas = new Set<string>();
+  for (const grant of grants) {
+    if (grant.datasourceId !== datasourceId) continue;
+    if (grant.scope.kind === "schema") schemas.add(grant.scope.schema);
+    if (grant.scope.kind !== "table") continue;
+    const schema = places.tables.get(grant.scope.tableId);
+    // A table that is gone is decided for nobody.
+    if (schema !== undefined) named.set(grant.scope.tableId, schema);
+  }
+  const deciding = [...named].map(([tableId, schema]) => ({ tableId, schema }));
+  let rest: number | undefined = places.tableCount;
+  for (const schema of schemas) {
+    const count = places.schemas.get(schema);
+    const own = [...named.values()].filter((each) => each === schema).length;
+    if (count === undefined || count > own) {
+      deciding.push({ tableId: `\u0000schema\u0000${schema}`, schema });
+    }
+    rest = count === undefined || rest === undefined ? undefined : rest - count;
+  }
+  if (rest !== undefined) {
+    for (const schema of named.values()) {
+      if (schema === null || !schemas.has(schema)) rest -= 1;
+    }
+  }
+  if (rest === undefined || rest > 0) deciding.push({ tableId: "\u0000rest", schema: null });
+  return deciding;
 }
 
 /** A person's access to one table, and which of their groups make it so. */

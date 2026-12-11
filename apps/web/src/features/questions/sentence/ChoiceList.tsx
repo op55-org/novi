@@ -1,5 +1,13 @@
 import { Check, Search } from "lucide-react";
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { t } from "../../../i18n/index.ts";
 import { cx, matches, useListNavigation } from "../../../ui/index.ts";
 
@@ -19,8 +27,28 @@ export interface Choice {
   selected?: boolean | undefined;
 }
 
+/** A group of choices, in the order the list shows them, and what ends it. */
+export interface ChoiceGroup {
+  group: string | undefined;
+  /**
+   * After its choices: placeholders while more of it is on its way, and the
+   * place that asks for them. Hidden from assistive technology, which hears
+   * the list's state from its footer. A group with an end is shown even
+   * while none of its choices are.
+   */
+  end?: ReactNode;
+}
+
 export interface ChoiceListProps {
   choices: readonly Choice[];
+  /**
+   * The groups in their order, for a list whose groups grow apart (each
+   * source's tables, read a part at a time). Groups not named follow, in
+   * the order their choices first appear.
+   */
+  groups?: readonly ChoiceGroup[] | undefined;
+  /** A choice is being made: the list says it is busy. */
+  busy?: boolean | undefined;
   onChoose: (choice: Choice) => void;
   /** Names the list for assistive technology: "Columns". */
   label: string;
@@ -49,6 +77,8 @@ export interface ChoiceListProps {
  */
 export function ChoiceList({
   choices,
+  groups: ordered,
+  busy = false,
   onChoose,
   label,
   searchLabel,
@@ -72,11 +102,62 @@ export function ChoiceList({
           ),
         )
       : choices;
-    return grouped(found).flatMap((group) => group.choices);
-  }, [choices, search]);
+    return grouped(found, ordered).flatMap((group) => group.choices);
+  }, [choices, search, ordered]);
 
   const optionId = (index: number) => `${listId}-${index}`;
   const nav = useListNavigation({ items: visible, onChoose, optionId });
+
+  // Choices that arrive (a part read in) never move the person's place: the active choice stays
+  // the same choice, and the choice they were looking at stays where it was on screen. A new
+  // search starts the list afresh.
+  const scroller = useRef<HTMLDivElement>(null);
+  const shown = useRef({ visible, search, activeId: visible[nav.active]?.id });
+  const anchor = useRef<{ id: string; top: number } | null>(null);
+  const remember = () => {
+    const box = scroller.current;
+    if (!box) return;
+    const edge = box.getBoundingClientRect();
+    const options = [...box.querySelectorAll<HTMLElement>("[data-choice-id]")];
+    const inView = (element: HTMLElement) => {
+      const rect = element.getBoundingClientRect();
+      return rect.bottom > edge.top && rect.top < edge.bottom;
+    };
+    const active = options.find((element) => element.dataset.active === "true");
+    const held = active && inView(active) ? active : options.find(inView);
+    anchor.current = held?.dataset.choiceId
+      ? { id: held.dataset.choiceId, top: held.getBoundingClientRect().top - edge.top }
+      : null;
+  };
+  useLayoutEffect(() => {
+    const before = shown.current;
+    let activeId = visible[nav.active]?.id;
+    let moving = false;
+    if (before.visible !== visible && before.search === search) {
+      const box = scroller.current;
+      const held = anchor.current;
+      const element = held
+        ? [...(box?.querySelectorAll<HTMLElement>("[data-choice-id]") ?? [])].find(
+            (option) => option.dataset.choiceId === held.id,
+          )
+        : undefined;
+      if (box && held && element) {
+        const moved = element.getBoundingClientRect().top - box.getBoundingClientRect().top;
+        box.scrollTop += moved - held.top;
+      }
+      const index =
+        before.activeId === undefined ? -1 : visible.findIndex((c) => c.id === before.activeId);
+      if (index >= 0) {
+        activeId = before.activeId;
+        // Drawn again at once, before anything is painted.
+        moving = index !== nav.active;
+        if (moving) nav.setActive(index);
+      }
+    }
+    shown.current = { visible, search, activeId };
+    // Once the active choice is drawn where it now is, the place is remembered from there.
+    if (!moving) remember();
+  });
 
   // Start on the given or selected choice, once.
   const startId = initialId ?? choices.find((choice) => choice.selected)?.id;
@@ -115,15 +196,16 @@ export function ChoiceList({
           {emptyText ?? t("Nothing matches “{search}”.", { search })}
         </p>
       ) : null}
-      <div className="question-choices__list">
+      <div className="question-choices__list" ref={scroller} onScroll={remember}>
         <div
           className="ui-listbox"
           role="listbox"
           id={listId}
           aria-label={label}
-          hidden={visible.length === 0}
+          aria-busy={busy || undefined}
+          hidden={visible.length === 0 && !ordered?.some((group) => group.end)}
         >
-          {grouped(visible).map((group, groupIndex) => {
+          {grouped(visible, ordered).map((group, groupIndex) => {
             const items = group.choices.map((choice) => {
               index += 1;
               const at = index;
@@ -132,6 +214,7 @@ export function ChoiceList({
                 <div
                   key={choice.id}
                   id={optionId(at)}
+                  data-choice-id={choice.id}
                   role="option"
                   className="ui-item"
                   aria-selected={choice.selected === true}
@@ -158,7 +241,15 @@ export function ChoiceList({
                 </div>
               );
             });
-            if (group.group === undefined) return <div key="">{items}</div>;
+            const end = group.end ?? null;
+            if (group.group === undefined) {
+              return (
+                <div key="">
+                  {items}
+                  {end}
+                </div>
+              );
+            }
             const labelId = `${listId}-group-${groupIndex}`;
             return (
               // biome-ignore lint/a11y/useSemanticElements: a group of options in a listbox, not of form controls.
@@ -172,6 +263,7 @@ export function ChoiceList({
                   {group.group}
                 </div>
                 {items}
+                {end}
               </div>
             );
           })}
@@ -183,8 +275,17 @@ export function ChoiceList({
   );
 }
 
-function grouped(choices: readonly Choice[]): { group: string | undefined; choices: Choice[] }[] {
-  const groups: { group: string | undefined; choices: Choice[] }[] = [];
+/**
+ * Choices by group: the groups `ordered` names first, in its order (those
+ * with an end even without choices), then the others as they first appear.
+ */
+function grouped(
+  choices: readonly Choice[],
+  ordered: readonly ChoiceGroup[] = [],
+): { group: string | undefined; choices: Choice[]; end?: ReactNode }[] {
+  const groups: { group: string | undefined; choices: Choice[]; end?: ReactNode }[] = ordered.map(
+    (group) => ({ group: group.group, choices: [], end: group.end }),
+  );
   for (const choice of choices) {
     let entry = groups.find((candidate) => candidate.group === choice.group);
     if (!entry) {
@@ -193,5 +294,5 @@ function grouped(choices: readonly Choice[]): { group: string | undefined; choic
     }
     entry.choices.push(choice);
   }
-  return groups;
+  return groups.filter((group) => group.choices.length > 0 || Boolean(group.end));
 }

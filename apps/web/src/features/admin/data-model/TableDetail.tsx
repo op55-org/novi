@@ -13,7 +13,6 @@ export interface TableDetailProps {
   datasourceId: string;
   /** The table as last read; what is not saved yet comes from the source's saves. */
   table: TableMetadata;
-  tables: readonly TableMetadata[];
 }
 
 /** What a kind of table is called. */
@@ -34,7 +33,7 @@ function kindLabel(kind: TableMetadata["kind"]): string {
  * One table: its name and description edited in place, whether people see
  * it, and its fields in the database's order.
  */
-export function TableDetail({ datasourceId, table, tables }: TableDetailProps) {
+export function TableDetail({ datasourceId, table }: TableDetailProps) {
   const saves = useModelSaves();
   const thing = `table:${table.id}`;
   const name = usePendingSave(thing, "displayName");
@@ -167,7 +166,12 @@ export function TableDetail({ datasourceId, table, tables }: TableDetailProps) {
         ) : (
           <ul className="dm-fields__list">
             {fields.map((field) => (
-              <FieldItem key={field.id} field={field} tableId={table.id} tables={tables} />
+              <FieldItem
+                key={field.id}
+                field={field}
+                tableId={table.id}
+                datasourceId={datasourceId}
+              />
             ))}
           </ul>
         )}

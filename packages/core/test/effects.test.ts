@@ -4,8 +4,10 @@ import {
   call,
   col,
   type DataGrant,
+  decidingTables,
   EVERYONE_GROUP_ID,
   type GrantChangeEffect,
+  type GrantedPlaces,
   type GroupOverlap,
   grantChangeEffect,
   groupGrantAt,
@@ -179,5 +181,175 @@ describe("what a change to a group's grants does", () => {
     expect(groupGrantAt(grants, EVERYONE_GROUP_ID, source, onOrders, "public")).toEqual(grants[1]);
     expect(groupGrantAt(grants, EVERYONE_GROUP_ID, source, wholeSource, null)).toEqual(grants[0]);
     expect(groupGrantAt(grants, wide, source, onOrders, "public")).toBeUndefined();
+  });
+});
+
+describe("the tables that decide a change, without every table", () => {
+  /**
+   * A source whose schemas hold one table, two, and none, with a table in
+   * no schema: so a schema's every table can be named by grants, a schema
+   * can hold nothing, and every table can be in a schema a grant names.
+   */
+  const catalog = [
+    { tableId: "t-a1", schema: "a" },
+    { tableId: "t-b1", schema: "b" },
+    { tableId: "t-b2", schema: "b" },
+    { tableId: "t-x", schema: null },
+  ];
+  const schemaNames = ["a", "b", "c"];
+  const groups = [sales, wide, "g-other", EVERYONE_GROUP_ID];
+  const levels: DataGrant["level"][] = ["none", "view", "query"];
+  const overlap: GroupOverlap = { groupId: sales, within: [wide], sharing: ["g-other"] };
+
+  /** A small seeded generator, so a failure names grants that can be read again. */
+  function random(seed: number) {
+    let state = seed;
+    return (n: number) => {
+      state = (state * 1103515245 + 12345) % 2147483648;
+      return state % n;
+    };
+  }
+
+  function grantsFrom(pick: (n: number) => number): DataGrant[] {
+    const scopes: DataGrant["scope"][] = [
+      wholeSource,
+      ...schemaNames.map((schema) => ({ kind: "schema" as const, schema })),
+      ...catalog.map((table) => ({ kind: "table" as const, tableId: table.tableId })),
+      { kind: "table", tableId: "t-gone" },
+    ];
+    const out: DataGrant[] = [];
+    for (const groupId of groups) {
+      for (const scope of scopes) {
+        if (pick(3) !== 0) continue;
+        const level = levels[pick(3)] ?? "none";
+        const extra: Partial<DataGrant> =
+          scope.kind === "table" && level !== "none" && pick(3) === 0
+            ? { rowPolicy: policy }
+            : scope.kind === "source" && level === "query" && pick(2) === 0
+              ? { native: true }
+              : {};
+        out.push(grant(groupId, scope, level, extra));
+      }
+    }
+    return out;
+  }
+
+  function placesOf(tables: typeof catalog, counts: Map<string, number>): GrantedPlaces {
+    return {
+      tables: new Map(tables.map((table) => [table.tableId, table.schema])),
+      schemas: counts,
+      tableCount: catalog.length,
+    };
+  }
+
+  const counts = new Map(
+    schemaNames.map((schema) => [
+      schema,
+      catalog.filter((table) => table.schema === schema).length,
+    ]),
+  );
+
+  it("decides as every table does, over many changes", () => {
+    const pick = random(7);
+    let compared = 0;
+    for (let round = 0; round < 2000; round += 1) {
+      const others = grantsFrom(pick).filter((each) => each.groupId !== sales);
+      const before = [...others, ...grantsFrom(pick).filter((each) => each.groupId === sales)];
+      const after = [...others, ...grantsFrom(pick).filter((each) => each.groupId === sales)];
+      const named = [...before, ...after].flatMap((each) =>
+        each.scope.kind === "table" ? [each.scope.tableId] : [],
+      );
+      const places = placesOf(
+        catalog.filter((table) => named.includes(table.tableId)),
+        counts,
+      );
+      const deciding = decidingTables([...before, ...after], source, places);
+      expect(
+        grantChangeEffect(before, after, sales, source, deciding, overlap),
+        JSON.stringify({ before, after }),
+      ).toEqual(grantChangeEffect(before, after, sales, source, catalog, overlap));
+      compared += 1;
+    }
+    expect(compared).toBe(2000);
+  });
+
+  /** Changes each stand-in decides: what they do shows only on tables no grant names. */
+  const DECIDED_BY_STAND_INS: { kind: string; before: DataGrant[]; after: DataGrant[] }[] = [
+    {
+      // The source's level stays none: the exception on t-a1 lowers it before and after.
+      kind: "the rest of the tables, through the source's grant",
+      before: [
+        grant(sales, wholeSource, "query"),
+        grant(sales, { kind: "table", tableId: "t-a1" }, "none"),
+      ],
+      after: [
+        grant(sales, wholeSource, "view"),
+        grant(sales, { kind: "table", tableId: "t-a1" }, "none"),
+      ],
+    },
+    {
+      kind: "a schema's tables no grant names, through its grant",
+      before: [
+        grant(sales, wholeSource, "query"),
+        grant(sales, { kind: "schema", schema: "b" }, "query"),
+        grant(sales, { kind: "table", tableId: "t-a1" }, "none"),
+      ],
+      after: [
+        grant(sales, wholeSource, "query"),
+        grant(sales, { kind: "schema", schema: "b" }, "view"),
+        grant(sales, { kind: "table", tableId: "t-a1" }, "none"),
+      ],
+    },
+  ];
+
+  for (const change of DECIDED_BY_STAND_INS) {
+    it(`decides a change to ${change.kind} as every table does`, () => {
+      const all = [...change.before, ...change.after];
+      const places = placesOf(
+        catalog.filter((table) =>
+          all.some((each) => each.scope.kind === "table" && each.scope.tableId === table.tableId),
+        ),
+        counts,
+      );
+      const effect = grantChangeEffect(
+        change.before,
+        change.after,
+        sales,
+        source,
+        catalog,
+        overlap,
+      );
+      expect(effect).toEqual({ kind: "changes" });
+      expect(
+        grantChangeEffect(
+          change.before,
+          change.after,
+          sales,
+          source,
+          decidingTables(all, source, places),
+          overlap,
+        ),
+      ).toEqual(effect);
+    });
+  }
+
+  it("stands in for a schema only while it holds a table no grant names", () => {
+    const onA1 = grant(sales, { kind: "table", tableId: "t-a1" }, "view");
+    const onA = grant(sales, { kind: "schema", schema: "a" }, "query");
+    const onC = grant(sales, { kind: "schema", schema: "c" }, "query");
+    const places = placesOf([catalog[0] as (typeof catalog)[number]], counts);
+    expect(decidingTables([onA1, onA, onC], source, places).map((each) => each.tableId)).toEqual([
+      "t-a1",
+      "\u0000rest",
+    ]);
+  });
+
+  it("keeps a stand-in where a schema's count is not known", () => {
+    const onD = grant(sales, { kind: "schema", schema: "d" }, "query");
+    const deciding = decidingTables([onD], source, placesOf([], counts));
+    expect(deciding).toEqual([
+      { tableId: "\u0000schema\u0000d", schema: "d" },
+      { tableId: "\u0000rest", schema: null },
+    ]);
   });
 });

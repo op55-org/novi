@@ -16,6 +16,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
 import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
+import { tableFieldsAnswer, tableListAnswer } from "../tables.ts";
 import { type Answer, type Call, ok, refuse, Wire } from "../wire.ts";
 import { ENGINES } from "./engines.ts";
 
@@ -129,7 +130,9 @@ export class FakeNovi {
   /** What sync found, by table or field id, for putting values back. */
   private found = new Map<string, TableMetadata | Field>();
   /** The network to the fake: holds answers, fails requests, records calls (see `wire.ts`). */
-  readonly wire = new Wire((call) => this.answer(call.method, call.path, call.body ?? {}));
+  readonly wire = new Wire(
+    (call) => this.tableAnswer(call) ?? this.answer(call.method, call.path, call.body ?? {}),
+  );
   readonly fetch = this.wire.fetch;
   /** Answers a connection test; a passing one by default. */
   test: (body: Record<string, unknown>) => Answer = () => ok({ version: "Engine 1.0" });
@@ -160,6 +163,32 @@ export class FakeNovi {
   /** The calls to one route, by method and path pattern. */
   callsTo(method: string, path: RegExp): Call[] {
     return this.wire.callsTo(method, path);
+  }
+
+  /**
+   * A source's tables as the server lists and reads them (see `tables.ts`),
+   * and one table read by its id; undefined for any other route.
+   */
+  private tableAnswer(call: Call): Answer | undefined {
+    const listed = /^\/api\/v1\/datasources\/([^/]+)\/table-list$/.exec(call.path)?.[1];
+    const read = /^\/api\/v1\/datasources\/([^/]+)\/tables\/fields$/.exec(call.path)?.[1];
+    const byId = /^\/api\/v1\/tables\/([^/]+)$/.exec(call.path)?.[1];
+    if (call.method === "GET" && listed) {
+      if (!this.sources.has(listed))
+        return refuse(404, "not-found", "There is no such data source.");
+      return tableListAnswer(this.tables.get(listed) ?? [], call);
+    }
+    if (call.method === "POST" && read) {
+      if (!this.sources.has(read)) return refuse(404, "not-found", "There is no such data source.");
+      return tableFieldsAnswer(this.tables.get(read) ?? [], call.body);
+    }
+    if (call.method === "GET" && byId) {
+      const table = this.findTable(byId);
+      return table && table.access.level !== "none"
+        ? ok(table)
+        : refuse(404, "not-found", "There is no such table, or you do not have access to it.");
+    }
+    return undefined;
   }
 
   /** Another administrator's save of a source, as the server would take it. */
@@ -258,10 +287,8 @@ export class FakeNovi {
       const id = source[1];
       const detail = this.sources.get(id);
       if (!detail) return refuse(404, "not-found", "There is no such data source.");
-      if (!this.isAdmin && source[2] !== "/tables") return adminOnly();
+      if (!this.isAdmin) return adminOnly();
       if (method === "GET" && source[2] === undefined) return ok(this.advanceSync(detail));
-      if (method === "GET" && source[2] === "/tables")
-        return ok({ datasourceId: id, tables: this.tables.get(id) ?? [] });
       if (method === "PATCH") return this.change(detail, body);
       if (method === "DELETE") {
         this.sources.delete(id);

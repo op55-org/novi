@@ -14,6 +14,7 @@ import type { FakeTable } from "./support/fake-driver.ts";
 import { openGatedDatabase } from "./support/gate.ts";
 import { runError } from "./support/sample-world.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
+import { tablesWithFields } from "./support/tables.ts";
 
 const PASSWORD = "s3cr3t-pässword";
 
@@ -71,10 +72,11 @@ beforeAll(async () => {
 });
 afterAll(() => server.stop());
 
+/** The tables the client may see, with their fields, as the list and its reads answer them. */
 const tablesOf = async (client: TestClient) => {
-  const answer = await client.ok(metadataRoutes.tables, { params: { id: sourceId } });
-  answers.push(answer);
-  return answer.tables;
+  const tables = await tablesWithFields(client, sourceId);
+  answers.push(tables);
+  return tables;
 };
 const byName = (tables: TableMetadata[], name: string) => {
   const table = tables.find((candidate) => candidate.name === name);
@@ -748,8 +750,17 @@ describe("what people see", () => {
       (await member.ok(datasourceRoutes.list, {})).datasources.map((source) => source.id),
     ).toEqual([sourceId]);
     expect((await admin.ok(datasourceRoutes.list, {})).datasources).toHaveLength(2);
-    // A source they may not use answers as one that is not there.
-    await member.fails(metadataRoutes.tables, { params: { id: hidden.id } }, "not-found");
+    // A source they may not use answers as one that is not there, on each route of its tables.
+    await member.fails(
+      metadataRoutes.tableList,
+      { params: { id: hidden.id }, query: {} },
+      "not-found",
+    );
+    await member.fails(
+      metadataRoutes.tableFields,
+      { params: { id: hidden.id }, body: { tables: [{ schema: "public", name: "orders" }] } },
+      "not-found",
+    );
   });
 
   it("limits metadata to the tables a person's grants allow", async () => {
@@ -779,6 +790,13 @@ describe("what people see", () => {
     });
     const limited = await tablesOf(member);
     expect(limited.map((table) => table.name).sort()).toEqual(["customers", "orders"]);
+    // Asked for by id or by name, the table they may no longer see is left out.
+    const asked = await member.ok(metadataRoutes.tableFields, {
+      params: { id: sourceId },
+      body: { tableIds: [salaries.id], tables: [{ schema: "hr", name: "salaries" }] },
+    });
+    expect(asked.tables).toEqual([]);
+    await member.fails(metadataRoutes.table, { params: { id: salaries.id } }, "not-found");
     expect(
       limited.every((table) => table.access.level === "query" && !table.access.rowsLimited),
     ).toBe(true);

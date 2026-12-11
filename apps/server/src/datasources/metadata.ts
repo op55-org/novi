@@ -9,6 +9,7 @@ import {
   NoviError,
   type TableEdit,
   type TableMetadata,
+  type TableName,
   type TableSummary,
   type TemporalStorage,
   tableEditSchema,
@@ -125,34 +126,6 @@ async function fieldsOf(executor: Executor, tableIds: string[]): Promise<Map<str
 /** The one answer for a table that does not exist and for one the subject may not see. */
 const unseenTable = () => new NoviError("not-found", "There is no such table.");
 
-/** The tables of a source the subject may see, with their fields and the subject's access. */
-export async function sourceMetadata(
-  services: Pick<Services, "db">,
-  checker: AccessChecker,
-  datasourceId: string,
-): Promise<TableMetadata[]> {
-  await requireSource(services, checker, datasourceId);
-  const tableRows = await services.db
-    .select()
-    .from(tables)
-    .where(and(eq(tables.datasourceId, datasourceId), eq(tables.active, true)))
-    .orderBy(asc(tables.schema), asc(tables.name));
-  const visible: { row: TableRow; access: TableMetadata["access"] }[] = [];
-  for (const row of tableRows) {
-    const access = await checker.tableAccess(datasourceId, { tableId: row.id, schema: row.schema });
-    if (!dataAllows(access.level, "view")) continue;
-    visible.push({ row, access: { level: access.level, rowsLimited: access.rows !== "all" } });
-  }
-  const byTable = await fieldsOf(
-    services.db,
-    visible.map((entry) => entry.row.id),
-  );
-  const seen = new Set(visible.map(({ row }) => JSON.stringify([row.schema, row.name])));
-  return visible.map(({ row, access }) =>
-    shownTo(describeTable(row, byTable.get(row.id) ?? [], access, checker.isAdmin), seen),
-  );
-}
-
 /**
  * Refuses a source that does not exist, or one the subject has no data
  * access to, alike (`unseenSource`): access is decided before the source is
@@ -187,14 +160,22 @@ async function seenAccess(
 /**
  * The active tables of a source the subject may see, without their fields,
  * a part at a time by schema and name: those they may not see are left out
- * in the statement, so a part reads what it gives.
+ * in the statement, so a part reads what it gives. With `buildable`, so are
+ * those hidden in the data model and those they may not build on: a
+ * picker's part is never emptied after it is read.
  */
 export async function tableList(
   services: Pick<Services, "db" | "secrets">,
   checker: AccessChecker,
   datasourceId: string,
-  input: { q?: string | undefined; cursor?: string | undefined; limit?: number | undefined },
+  input: {
+    q?: string | undefined;
+    buildable?: "true" | undefined;
+    cursor?: string | undefined;
+    limit?: number | undefined;
+  },
 ): Promise<{ tables: TableSummary[]; nextCursor: string | null }> {
+  const buildable = input.buildable === "true";
   await requireSource(services, checker, datasourceId);
   const parts: KeyPart[] = [
     { expr: sql`coalesce(${tables.schema}, '') collate "C"`, kind: "text", direction: "asc" },
@@ -202,11 +183,12 @@ export async function tableList(
     { expr: sql`${tables.id}`, kind: "text", direction: "asc" },
   ];
   const pattern = input.q === undefined ? undefined : `%${likeLiteral(input.q)}%`;
-  // Tables the person may not see are not read.
+  // Tables the person may not see (or, for a picker, not build on) are not read.
   const where = and(
     eq(tables.datasourceId, datasourceId),
     eq(tables.active, true),
-    tableAllows(await checker.dataReach("view"), {
+    buildable ? eq(tables.visible, true) : undefined,
+    tableAllows(await checker.dataReach(buildable ? "query" : "view"), {
       id: sql`${tables.id}`,
       datasourceId: sql`${tables.datasourceId}`,
       schema: sql`${tables.schema}`,
@@ -231,12 +213,16 @@ export async function tableList(
     ],
     cursor: input.cursor,
     limit: input.limit ?? 50,
-    seal: cursorSeal(services.secrets, checker.subject, `tables:${datasourceId}`),
+    seal: cursorSeal(
+      services.secrets,
+      checker.subject,
+      `tables:${datasourceId}${buildable ? ":buildable" : ""}`,
+    ),
     judge: async (rows) => {
       return Promise.all(
         rows.map(async (row) => {
           const access = await seenAccess(checker, row);
-          if (!access) return null;
+          if (!access || (buildable && access.level !== "query")) return null;
           const { fields: _fields, ...summary } = describeTable(row, [], access, checker.isAdmin);
           return summary;
         }),
@@ -247,17 +233,59 @@ export async function tableList(
 }
 
 /**
+ * Tables of a source by id, without their fields, as `checker` lets them be
+ * seen: those of `ids` that are there and that they may see, by schema and
+ * name. Read through `executor`, so a caller reading in one snapshot has
+ * them as of that moment.
+ */
+export async function tableSummaries(
+  executor: Executor,
+  checker: AccessChecker,
+  datasourceId: string,
+  ids: readonly string[],
+): Promise<TableSummary[]> {
+  if (ids.length === 0) return [];
+  const rows = await executor
+    .select()
+    .from(tables)
+    .where(
+      and(eq(tables.datasourceId, datasourceId), eq(tables.active, true), inIds(tables.id, ids)),
+    )
+    .orderBy(asc(tables.schema), asc(tables.name));
+  const out: TableSummary[] = [];
+  for (const row of rows) {
+    const access = await seenAccess(checker, row);
+    if (!access) continue;
+    const { fields: _fields, ...summary } = describeTable(row, [], access, checker.isAdmin);
+    out.push(summary);
+  }
+  return out;
+}
+
+/** Tables asked for by id, and by schema and name as questions name them. */
+export interface TablesAsked {
+  ids?: readonly string[] | undefined;
+  names?: readonly TableName[] | undefined;
+}
+
+/**
  * Tables of a source with their fields, as the subject may see them: those
- * of `ids` that are active and visible to them, in the order asked. A
- * foreign key to a table they may not see is left out.
+ * asked for that are active and visible to them, hidden in the data model
+ * or not (a question may read one), in the order asked, ids first. One
+ * that is not there and one they may not see are left out alike. A foreign
+ * key to a table they may not see is left out.
  */
 export async function tablesWithFields(
   services: Pick<Services, "db">,
   checker: AccessChecker,
   datasourceId: string,
-  ids: readonly string[],
+  asked: TablesAsked,
 ): Promise<TableMetadata[]> {
   await requireSource(services, checker, datasourceId);
+  const ids = asked.ids ?? [];
+  const names = asked.names ?? [];
+  // Nothing asked reads nothing (an empty condition would read every table).
+  if (ids.length === 0 && names.length === 0) return [];
   const rows = await services.db
     .select()
     .from(tables)
@@ -265,7 +293,10 @@ export async function tablesWithFields(
       and(
         eq(tables.datasourceId, datasourceId),
         eq(tables.active, true),
-        inIds(tables.id, [...ids]),
+        or(
+          ids.length > 0 ? inIds(tables.id, [...ids]) : undefined,
+          names.length > 0 ? namedIn(names) : undefined,
+        ),
       ),
     );
   const visible: { row: TableRow; access: TableMetadata["access"] }[] = [];
@@ -306,12 +337,32 @@ export async function tablesWithFields(
     const key = JSON.stringify([row.schema, row.name]);
     if (targets.has(key) && (await seenAccess(checker, row))) seen.add(key);
   }
-  const order = new Map(ids.map((id, index) => [id, index]));
+  const order = new Map<string, number>(ids.map((id, index) => [id, index]));
+  names.forEach((name, index) => {
+    const key = JSON.stringify([name.schema, name.name]);
+    if (!order.has(key)) order.set(key, ids.length + index);
+  });
+  const place = (row: TableRow) =>
+    order.get(row.id) ?? order.get(JSON.stringify([row.schema, row.name])) ?? 0;
   return visible
-    .sort((a, b) => (order.get(a.row.id) ?? 0) - (order.get(b.row.id) ?? 0))
+    .sort((a, b) => place(a.row) - place(b.row))
     .map(({ row, access }) =>
       shownTo(describeTable(row, byTable.get(row.id) ?? [], access, checker.isAdmin), seen),
     );
+}
+
+/**
+ * A table is one of `names`, by schema and name exactly: a null schema
+ * names a table of an engine without schemas, and no other. The names are
+ * two bound arrays, whatever how many.
+ */
+function namedIn(names: readonly TableName[]) {
+  const schemas = names.map((name) => name.schema);
+  const tableNames = names.map((name) => name.name);
+  return and(
+    inTexts(tables.name, tableNames),
+    sql`exists (select 1 from unnest(${sql.param(schemas)}::text[], ${sql.param(tableNames)}::text[]) as asked(schema, name) where asked.name = ${tables.name} and asked.schema is not distinct from ${tables.schema})`,
+  );
 }
 
 /** One active table the subject may see, with its fields. */
@@ -327,7 +378,7 @@ export async function tableWithFields(
   // A table of a source the person may not use, or one they may not see, is refused as one that
   // does not exist.
   if (!row || !(await checker.hasAnyDataAccess(row.datasourceId))) throw unseenTable();
-  const [table] = await tablesWithFields(services, checker, row.datasourceId, [tableId]);
+  const [table] = await tablesWithFields(services, checker, row.datasourceId, { ids: [tableId] });
   if (!table) throw unseenTable();
   return table;
 }

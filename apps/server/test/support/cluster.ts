@@ -7,7 +7,6 @@ import {
   col,
   datasourceRoutes,
   EVERYONE_GROUP_ID,
-  metadataRoutes,
   permissionRoutes,
   type Query,
   type StructuredQuery,
@@ -39,6 +38,7 @@ import { type CountingState, countingState, createCountingDriver } from "./count
 import { permissiveContext } from "./fake-driver.ts";
 import { changePerson, makeGroup, ORIGIN, TEST_KEY, TestClient } from "./server.ts";
 import { AdvisoryLocks, ServerStage, type Stage } from "./stage.ts";
+import { tableIdOf } from "./tables.ts";
 
 /**
  * Several Novi servers on one application database, in one process, all
@@ -548,8 +548,7 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
     },
   });
   await first.novi.services.jobs.runDue();
-  const { tables } = await admin.ok(metadataRoutes.tables, { params: { id: created.id } });
-  const orders = tables.find((table) => table.name === "orders")?.id as string;
+  const orders = await tableIdOf(admin, created.id, "orders");
 
   const analysts = await makeGroup(admin, "Analysts");
   const regional = await makeGroup(admin, "Regional");

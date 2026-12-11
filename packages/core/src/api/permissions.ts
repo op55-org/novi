@@ -3,6 +3,8 @@ import { contentGrantSchema, dataGrantSchema, dataLevelSchema } from "../access.
 import { idSchema } from "../ids.ts";
 import { defineRoute } from "../route.ts";
 import { groupSummarySchema } from "./auth.ts";
+import { partQueryShape, partShape } from "./common.ts";
+import { tableSummarySchema } from "./metadata.ts";
 
 /**
  * Grants, for the permissions screens: read and replace each kind, and
@@ -53,11 +55,32 @@ export const groupOverlapSchema = z.strictObject({
   sharing: z.array(idSchema),
 });
 
+/** A schema of a data source, and how many of its tables are there. */
+export const sourceSchemaSchema = z.strictObject({
+  name: z.string(),
+  tableCount: z.number().int().min(0),
+});
+export type SourceSchema = z.infer<typeof sourceSchemaSchema>;
+
 export const dataPermissionsSchema = z.strictObject({
   datasourceId: idSchema,
   revision: z.number().int().min(0),
   groups: z.array(groupSummarySchema),
   grants: z.array(dataGrantSchema),
+  /**
+   * The tables the grants name that are there, without their fields (read
+   * them as any table's): at most one for each grant, whatever the source
+   * holds. A grant on a table that is gone names none.
+   */
+  tables: z.array(tableSummarySchema),
+  /** The schemas the grants name, each with how many tables it holds; none for a schema gone. */
+  schemas: z.array(sourceSchemaSchema),
+  /**
+   * How many tables the source holds, and in how many schemas: with the
+   * above, what core's `decidingTables` needs to say what a change does.
+   */
+  tableCount: z.number().int().min(0),
+  schemaCount: z.number().int().min(0),
   /** Row policies that other groups' grants lift, to show beside each policy. */
   liftedPolicies: z.array(liftedPolicySchema),
   /**
@@ -147,6 +170,20 @@ export const permissionRoutes = {
     params: z.strictObject({ id: idSchema }),
     response: dataPermissionsSchema,
     summary: "The data grants on one data source, and which row policies other grants lift.",
+  }),
+  dataSchemas: defineRoute({
+    method: "GET",
+    path: "/api/v1/permissions/data/:id/schemas",
+    access: "admin",
+    params: z.strictObject({ id: idSchema }),
+    query: z.strictObject({
+      /** Words to find in a schema's name, ignoring case. */
+      q: z.string().trim().min(1).max(200).optional(),
+      ...partQueryShape,
+    }),
+    response: z.strictObject({ schemas: z.array(sourceSchemaSchema), ...partShape }),
+    summary:
+      "The schemas of a data source's tables that are there, by name, a part at a time, each with how many tables it holds.",
   }),
   replaceData: defineRoute({
     method: "PUT",

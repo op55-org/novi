@@ -145,10 +145,18 @@ async function main() {
     "Listing data sources",
   ).datasources.find((each) => each.name === "Sample data");
   if (!source) throw new Error("The sample data source is missing.");
-  const tables = must(
-    await admin("GET", `/api/v1/datasources/${source.id}/tables`),
-    "Listing tables",
-  ).tables;
+  // Its tables by name, read a part at a time as the app lists them.
+  const tables = [];
+  for (let cursor = null; ; ) {
+    const after = cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`;
+    const part = must(
+      await admin("GET", `/api/v1/datasources/${source.id}/table-list?limit=100${after}`),
+      "Listing tables",
+    );
+    tables.push(...part.tables);
+    if (part.nextCursor === null) break;
+    cursor = part.nextCursor;
+  }
   const table = (name) => tables.find((each) => each.name === name)?.id;
   const current = must(
     await admin("GET", `/api/v1/permissions/data/${source.id}`),

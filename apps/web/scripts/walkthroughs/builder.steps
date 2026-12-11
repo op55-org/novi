@@ -1,5 +1,6 @@
-# The rest of the question builder on the sample data, from the sentence's
-# Add: Reviews joined to Orders by customer, with no key between them; a
+# The rest of the question builder on the sample data: a table searched
+# for; then from the sentence's Add, Reviews, searched for and joined to
+# Orders by customer, with no key between them; a
 # column of one's own, written with completion and checked as it is typed,
 # then filtered on and summarized; a summary by formula; a filter on the
 # result; the question kept, and a new question built on it; and the
@@ -9,6 +10,13 @@
 #     --sizes desktop --script scripts/walkthroughs/builder.steps
 
 /question/new
+  # The tables come from the server a part at a time; a search asks it.
+  fill=role=combobox[name="Search tables and saved questions"]::rev
+  expect=role=option[name="Reviews"]
+  expect-none=role=option[name="Orders"]
+  expect-none=text=Looking for tables and saved questions…
+  shot=00-search
+  fill=role=combobox[name="Search tables and saved questions"]::ord
   click=role=option[name="Orders"]
   expect=css=.viz-grid
   # Add, at the end of the sentence: every kind of part.
@@ -18,6 +26,12 @@
   # Reviews: no key from Orders, so a column of each. Nothing is summarized
   # yet, so nothing is said of rows that repeat.
   click=role=option[name="Data from another table"]
+  # The table to join is searched for as a question's first one is.
+  fill=role=combobox[name="Search tables and saved questions"]::rev
+  expect=role=option[name="Reviews"]
+  expect-none=role=option[name="Customers"]
+  expect-none=text=Looking for tables and saved questions…
+  shot=01b-join-search
   click=role=option[name="Reviews"]
   click=role=combobox[name="Column of Orders"]
   click=role=option[name="Customer ID"]
@@ -111,6 +125,13 @@
 
 # The columns to show: chosen and ordered.
 /question/new
+  # The tables come from the server a part at a time; a search asks it.
+  fill=role=combobox[name="Search tables and saved questions"]::rev
+  expect=role=option[name="Reviews"]
+  expect-none=role=option[name="Orders"]
+  expect-none=text=Looking for tables and saved questions…
+  shot=00-search
+  fill=role=combobox[name="Search tables and saved questions"]::ord
   click=role=option[name="Orders"]
   expect=css=.viz-grid
   click=role=button[name="Add to the question"]

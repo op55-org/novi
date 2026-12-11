@@ -1,5 +1,7 @@
 import type { Expr, MetadataProvider, Query, Source, Stage } from "@novi/core";
 import { walkExpr } from "@novi/core";
+import { type ResolveOptions, resolve } from "./resolve.ts";
+import { followedKeys } from "./scope.ts";
 
 /** A table of the query's data source. */
 export interface TableRef {
@@ -52,6 +54,44 @@ export function requiredMetadata(query: Query, metadata?: MetadataProvider): Req
     }
   }
   return { tables: [...tables.values()], questions: [...questions] };
+}
+
+/**
+ * The tables a question's editor reads that `known` does not cover yet:
+ * those the question reads (`requiredMetadata`, `via` included), and those
+ * one foreign key away that its scope offers (`followedKeys`, the scope's
+ * own rule), with, for a column a saved question returns, the table its
+ * values come from, which says whether it is a key. `known` is true of a
+ * table held and of one known not to be there for the person.
+ *
+ * What is named depends on what `metadata` holds: a key is followed once
+ * the table it is a column of is there. A caller reads what is named, adds
+ * it to its metadata, and asks again until nothing is named. Each round
+ * goes one key further, and the query model bounds how far: a `via` path
+ * is at most four keys long, so a question takes at most five rounds, and
+ * two where it follows none (its tables, then the tables one key away).
+ * Saved questions it reads are not named here: `requiredMetadata` lists
+ * them, and their columns must be in `metadata` for their keys to be.
+ */
+export function tablesToRead(
+  query: Query,
+  metadata: MetadataProvider,
+  known: (table: TableRef) => boolean,
+  options?: ResolveOptions,
+): TableRef[] {
+  const wanted = new Map<string, TableRef>();
+  const want = (table: TableRef) => {
+    if (!known(table)) wanted.set(`${table.schema ?? ""}\u0000${table.table}`, table);
+  };
+  for (const table of requiredMetadata(query, metadata).tables) want(table);
+  if (query.type === "structured") {
+    const first = resolve(query, metadata, options).stages[0];
+    for (const key of first ? followedKeys(first, metadata) : []) {
+      if (key.origin) want(key.origin);
+      if (key.target) want({ schema: key.target.schema, table: key.target.table });
+    }
+  }
+  return [...wanted.values()];
 }
 
 /**

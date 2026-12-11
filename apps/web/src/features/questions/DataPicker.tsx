@@ -1,21 +1,18 @@
-import type { TableMetadata } from "@novi/core";
-import { useQueries } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Table2 } from "lucide-react";
 import { useMemo } from "react";
-import { useMe } from "../../api/index.ts";
+import { useMe, useTables } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import { ButtonLink, EmptyState, ErrorState, Loading, SkeletonText } from "../../ui/index.ts";
-import { DataList, type DataSourceTables, dataOptionId } from "./DataList.tsx";
-import { tablesQuery, useDatasources } from "./metadata.ts";
+import { DataList, type DataOption } from "./DataList.tsx";
+import { useDatasources } from "./metadata.ts";
 import { recentTables, rememberTable } from "./recent.ts";
-import type { Choice } from "./sentence/ChoiceList.tsx";
 import { buildsQuestions, newQuestionSearch, queryableTables } from "./start.ts";
 
 /**
  * "New question" asks one thing: what data? Every data source's tables the
- * person may build on, searchable, the ones they used recently first, each
- * with its description, then the saved questions they may build on.
+ * person may build on, searchable, the ones they used recently first (each
+ * checked against what the server says of it now), each with its
+ * description, then the saved questions they may build on.
  * `forDashboard` is the dashboard the question is built for, kept in the
  * address of the question that follows.
  */
@@ -27,45 +24,35 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
     () => (datasources.data?.datasources ?? []).filter(buildsQuestions),
     [datasources.data],
   );
-  const tables = useQueries({ queries: usable.map((source) => tablesQuery(source.id)) });
-  const loaded = tables.every((entry) => entry.data !== undefined || entry.isError);
-
-  const sources = useMemo<DataSourceTables[]>(
-    () =>
-      usable.map((source, index) => ({
-        id: source.id,
-        name: source.name,
-        tables: tables[index]?.data?.tables ?? [],
-      })),
-    // Each table list's answer is read through `loaded` and the lists themselves.
-    [usable, tables, loaded],
+  const sources = useMemo(
+    () => usable.map((source) => ({ id: source.id, name: source.name })),
+    [usable],
   );
-  const recent = useMemo(() => {
-    const listed = new Map<string, TableMetadata>();
-    for (const source of sources) {
-      for (const table of queryableTables(source.tables)) {
-        listed.set(dataOptionId({ kind: "table", datasourceId: source.id, table }), table);
-      }
-    }
-    const choices: Choice[] = [];
-    for (const entry of recentTables()) {
-      const id = JSON.stringify([entry.datasourceId, entry.schema, entry.table]);
-      const table = listed.get(id);
-      if (!table) continue;
-      choices.push({
-        id: `recent:${id}`,
-        label: table.displayName,
-        description: table.description ?? undefined,
-        group: t("Recently used"),
-        keywords: `${table.name} ${table.schema ?? ""}`,
-        icon: <Table2 aria-hidden />,
-      });
-    }
-    return choices;
-  }, [sources]);
-  const anyTable = sources.some((source) => queryableTables(source.tables).length > 0);
+  // What the browser remembers, on the sources still listed, read by name.
+  const remembered = useMemo(() => {
+    const listed = new Set(usable.map((source) => source.id));
+    return recentTables()
+      .filter((entry) => listed.has(entry.datasourceId))
+      .map((entry) => ({
+        datasourceId: entry.datasourceId,
+        schema: entry.schema,
+        table: entry.table,
+      }));
+  }, [usable]);
+  const checked = useTables(remembered);
+  const checkedKey = checked.map((entry) => entry.dataUpdatedAt).join(",");
+  const recent = useMemo<DataOption[]>(
+    () =>
+      remembered.flatMap((address, index) => {
+        const table = checked[index]?.data;
+        return table && queryableTables([table]).length > 0
+          ? [{ kind: "table" as const, datasourceId: address.datasourceId, table }]
+          : [];
+      }),
+    [remembered, checkedKey],
+  );
 
-  if (datasources.isPending || !loaded) {
+  if (datasources.isPending) {
     return (
       <Loading label={t("Loading your data")}>
         <SkeletonText lines={6} />
@@ -81,21 +68,20 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
       />
     );
   }
-  if (!anyTable) {
-    return (
-      <EmptyState
-        title={t("No data to ask about yet")}
-        description={me.isAdmin ? undefined : t("An administrator can give you access to data.")}
-        action={
-          me.isAdmin ? (
-            <ButtonLink to="/admin/datasources" variant="primary">
-              {t("Add a data source")}
-            </ButtonLink>
-          ) : null
-        }
-      />
-    );
-  }
+  const nothing = (
+    <EmptyState
+      title={t("No data to ask about yet")}
+      description={me.isAdmin ? undefined : t("An administrator can give you access to data.")}
+      action={
+        me.isAdmin ? (
+          <ButtonLink to="/admin/datasources" variant="primary">
+            {t("Add a data source")}
+          </ButtonLink>
+        ) : null
+      }
+    />
+  );
+  if (usable.length === 0) return nothing;
 
   return (
     <div className="question-picker">
@@ -105,6 +91,7 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
         headed
         leading={recent}
         emptyText={t("No table or saved question matches.")}
+        empty={nothing}
         onChoose={(option) => {
           if (option.kind === "question") {
             // SQL whose columns are not known yet is opened, to be run first.
