@@ -2363,7 +2363,7 @@ bounded.
 | Cost is visible | Where an engine bills by data read: the bytes each run read and was billed for, and, where the engine can enforce one, a limit on what a statement may read. | Planned |
 | Lists are read in parts | Search, a collection's items, the collection tree, the trash, people, and a data source's tables come a part at a time (`cursor` and `limit` in, `nextCursor` out), from where the part before ended in a total order (keyset paging, `db/pages.ts`), each order served by an index that the part's read starts at. Names are ordered as people read them, the same on every database: a name's sort key (`core`'s `nameSortKey`, stored beside the name) sets case and accents aside and compares runs of digits by their value ("Report 9" before "Report 10"), as [Names in order](#names-in-order) describes; ties go by the name itself, then the id. What a part holds and where it stops depend only on what the person may see: it holds the next `limit` things they may see, and its `nextCursor` says that another follows. Lists decide access in their statements, from what the access module gives them (`access/statements.ts`): for a person, each collection that carries a grant of their groups with whether they have the level there (a collection's level is that of the nearest such collection on its stored path, `collections.path`), their own tree, and each data source, schema, and table their data grants name; and every table each question reads, so a question on data the person may not see, at any depth of what it is built on, is not read either ([Lists](#lists) under Access says how). What is read is judged again with the access module, read in batches until the part is full and one more visible thing is found, or candidates run out. Search with words matches part of a name or description, which no index serves in either database without an extension an administrator would install, so it reads each kind's rows not in the trash for each part: at 70,000 collections and 200,000 questions on PostgreSQL, a part took about 0.04 s for an administrator and 0.13 s for others. A list that comes in more than one order is ordered by the server: a collection's items take `sort` (`name`, collections first; `type`; `updated`) and `direction` (`asc`, `desc`), and the web app starts the list again when the order changes. A cursor is sealed with the installation's key, padded to one length whatever it holds, and bound to its list, its order, and the person it was given to: it holds the key of the last candidate judged, which can be something the person may not see, so nobody can read it, and it goes on in no other list or order and for nobody else. Nothing that comes in parts is sorted in the browser, and a part arriving never moves what the person is looking at or where their focus is: a list scrolls only when the keyboard moves its choice. A listing reads only the columns it shows and judges access on, never a dashboard's documents or a question's drawing. A data source's tables are listed without their fields; one table, or a batch of them, comes with its fields. The collection tree comes a level at a time: its tops (the root, each collection whose parent the person may not see, and their own personal collection), then what a collection holds, in parts, each node saying whether it holds one the person may see; the sidebar and the collection picker open it so. Other people's personal collections, and what is in them, are never a list's candidates: search, the trash, and the tree leave them out in the database's own reading, and an administrator opens one by going to it. A list of ids goes to the database as one array, never one parameter each, whatever its length. | Exists |
 | Documents are bounded | A name holds only characters that are shown, in the direction they are written: no control characters (line breaks, tabs), line or paragraph separators, characters that change the direction of text (embeddings, overrides, isolates, marks), or other format characters (a zero-width space, a soft hyphen), except the joiners scripts and emoji need (U+200C, U+200D) and a subdivision flag's tags; one rule in `core` (`names.ts`) for every name, whose refusal names each character to remove. The rule holds names written inside documents too: a filter's label, a tab's name, a card's title, a heading, a column's or a series' name in a chart, a table's and a field's name, and the refusal says which of these it is. Names saved before the rule are kept, run, and shown as text; saving one again asks for it to be changed. A name's sort key is at most 512 bytes, so a cursor always fits. A question's query and drawing may take up to 256 KB as JSON (someone who may change a question but not see its data is held to the chart settings they send alone, so with its query it may take twice that), a dashboard's document 1 MB (its own questions held to the question's limit), and collections nest at most 30 deep; past a limit, a save is refused saying what the limit is. History is bounded too: a hundred snapshots of one thing, none older than a year but its last, and a dashboard's snapshot holds its own questions by id and revision, so a save of its layout writes about a kilobyte. | Exists |
-| Tables read on in the database | A table the row limit cut reads on as a person scrolls, a window at a time, each window a run through the pipeline; it sorts, groups, and totals in the database, never counts unasked, and bounds how far one window skips ([Large tables](#large-tables)). | In progress, first release |
+| Tables read on in the database | A table the row limit cut reads on as a person scrolls, a window at a time, each window a run through the pipeline; it sorts and totals in the database, never counts unasked, and bounds how far one window skips ([Large tables](#large-tables)). Groups are read in the database too, and wait for a control to choose them. | Exists |
 | Repeated answers are prepared | [Summary tables](#summary-tables) and scheduled refresh of dashboards, spread out so that refreshes do not arrive together. | Planned, after the first release |
 
 ### Names in order
@@ -2433,91 +2433,108 @@ before it answers (`apps/server/src/db/sort-keys.ts`).
 
 ### Large tables
 
-In progress, for the first release. A table whose answer the row limit
-cut reads on from the database as a person scrolls, and sorts, groups,
-and totals there, through Herceg's remote grid (`herceg/grid/remote`).
-The page holds the rows in view; the database does the work.
+Exists, for the first release, but for grouping, which waits for a
+control (below). A table whose answer the row limit cut reads on from the
+database as a person scrolls, and sorts and totals there, through
+Herceg's remote grid (`herceg/grid/remote`). The page holds the rows in
+view; the database does the work.
 
 **What a person can do**
 
-- Scroll a table of a billion rows: rows arrive as they come into view, a
-  row not yet read says it is loading, and the place and the focus never
+- Scroll a table of any size: rows arrive as they come into view, a row
+  not yet read says it is loading, and the place and the focus never
   move.
-- Sort by a header, and the database sorts every row. Group by a column,
-  open a group, and read its rows. Turn on totals and read them over every
-  row.
-- See in the footer what they are looking at: how many rows where that is
-  known ("1,204,332 rows"), the engine's estimate where it is not ("About
-  1.2 billion rows"), or how far the reading has gone ("More than 4,000
-  rows"); when the reading began ("Read at 3:04 PM", or "Data as of 3:04
-  PM" for a synced source); and Refresh.
-- Nothing new to learn: a table whose answer holds every row is drawn from
-  that answer, with everything the table does today.
+- Sort by a header, and the database sorts every row. Where the page
+  edits the question (a structured question, a person who may compose),
+  the header writes the question's sort and the question runs again, as
+  for any table; elsewhere (a person who may only see the question, a
+  dashboard's card, a question in SQL) the header sorts the table alone.
+- Turn on the table's totals row, and the database totals every row.
+- Read in one line under the table what it shows: how many rows once the
+  last was read ("300,000 rows"), else the engine's estimate where the
+  question reads one table whole ("About 300 thousand rows"), else no
+  number; since when a database is read ("Read since 5:41 PM"), or when a
+  synced source's copy was taken ("Data as of 5:41 PM"); and Refresh,
+  which reads again past the cache. A reading that ended says "These rows
+  are out of date." with Refresh; a part that could not be read says
+  "Some rows could not be read." and why, with Retry; where a list cannot
+  be read on past a row, the line says why, and the rows read stay.
+- Do so on the question page, a dashboard's card and the card opened
+  large, Browse data, and the SQL editor. A table whose answer holds every
+  row is drawn from that answer, with everything the table does.
 
 **Which tables read on**
 
+A run's answer says whether its table may read on (`ResultSet.readsOn`:
+`true`, or a code and words for the person), decided from the question as
+it ran (`readsOnOf`, from the query library's `readingOrder`).
+
 | A table | Is drawn |
 | --- | --- |
-| Whose answer holds every row | From the answer, as today. |
-| Cut by the row limit, whose rows have a total order (below), on an engine that declares windows | By the remote grid, reading on. |
-| Cut, whose rows have no total order | Bounded, as today. A header's sort runs the question again with that sort, so the rows shown are the database's first by it; the footer says in one line how to see others: sort, filter, or download. |
-| Of a combined question over several data sources, of a dashboard draft's card, or in a hand-written language with no offset (InfluxQL) | Bounded, as today. |
+| Whose answer holds every row | From the answer. |
+| Cut by the row limit, in an order (below) | By the remote grid, reading on. |
+| Cut, in no particular order (`no-order`) | From the answer; the notice of the cut says that sorting a column reads on, and a header's sort does. |
+| Cut, whose rows cannot be put in one order (`unsortable`), of which a limit keeps some (`limited`), or written in a language other than SQL (`language`) | From the answer; the notice of the cut says why it does not read on. |
+| A dashboard's card being edited, or out of date with its question | From the answer. |
+| Of a combined question, a public link, or a signed embed, when they are built | From the answer: none has a window route. |
 
-An engine says it can read windows in its own files: its dialect writes
-an offset (`Dialect.offset`). Shared code names no engine.
+An engine says what it can do in its own files: it writes an offset
+(`Dialect.offset`), it reads a table in its key's order at no cost
+(`Dialect.freeOrder`), its order of text is total
+(`Dialect.textOrderTotal`). Shared code names no engine.
 
 **The view and the window**
 
-The contract is `core`'s `view.ts`.
+The contract is `core`'s `view.ts` and `reading.ts`.
 
 | Part | Holds |
 | --- | --- |
 | View (`TableView`, `version` 1) | `sort`: columns of the result, each ascending or descending, missing values last. `groups`: levels (`by`), each a grouping with a kind (`value`, a column's values as shown; a time's `bucket` and a number's `bin` are to come, in the words of `time.ts` and `bins.ts`), aggregates by name, and the groups' order. `totals`: aggregates by name. An aggregate is how many rows, or `count`, `sum`, `avg`, `min`, or `max` of a column; an aggregation of the question's own by its name (an average, a distinct count, recomputed from the rows it was made of) is to come. |
 | Window (`ViewWindow`) | `rows` or `groups`, of the whole answer or of an open group (`parent`, its groupings' values), from the top or `after` a place the server gave, skipping `skip`, at most `limit` (10,000, and the run's own limits); or `totals`. |
-| Reading (`ViewReading`) | The windows of one view of one answer, read one after another: a token the server seals, when the reading began, when a synced source's copy was taken, and the engine's estimate of the rows. |
-| Answer (`ViewWindowAnswer`) | The window's rows as a result set (for groups, the grouping and the aggregates; for totals, one row), whether more follow, the place the next window starts after, and for groups each group's rows and how many rows or groups opening it lists. |
+| Reading (`ViewReading`) | The windows of one answer, read one after another: a token the server seals, when the reading began, when a synced source's copy was taken, and the engine's estimate of the rows. |
+| Answer | The window's rows as a result set (for groups, the grouping and the aggregates; for totals, one row), then where it leaves its list (`ViewWindowEnd`): whether more follow (`more`), the place the next window starts after (`next`), why the list cannot be read on past it (`stop`), and for groups each group's rows and how many rows or groups opening it lists. |
 
-Each run route has a window route beside it, streamed as a run is
-(`started`, heartbeats, the rows' values, then the answer); closing the
-request stops the statement.
+Each run route has a window route beside it, streamed as a run is:
+`started`, heartbeats, the window's rows as a `result`, then a `window`
+event with where it leaves its list (or an `error`). Closing the request
+stops the statement.
 
 | Route | Takes | Needs |
 | --- | --- | --- |
 | `POST /api/v1/questions/:id/window` | `revision`, the question's parameters, view, window, reading | What running the question as saved needs; `conflict` at another revision |
 | `POST /api/v1/dashboards/:id/cards/:cardId/window` | `revision`, `questionRevision`, the filters' values, view, window, reading | What running the card needs; `conflict` at other revisions |
-| `POST /api/v1/queries/window` | The query (structured or SQL), its parameters, view, window, reading | What running the query needs |
+| `POST /api/v1/queries/window` | The query (structured or SQL), its parameters, view, window, reading; for SQL, its columns as its run described them (`columns`) | What running the query needs |
 
 **The order**
 
-A window is stable only under a total order, so every window sorts by the
-view's sort (or, with none, the question's own order, where each of its
-keys is a column of the result), then by the result's key. The query
-library finds the key:
+A window is stable only under a total order, and a reading's order is
+always one that was asked for (`readingOrder`):
 
-- a summarized question's groupings;
-- the primary key of the one table whose rows the last stage lists, not
-  summarized and joined to nothing that may repeat them, when every column
-  of the key is in the result. Only a key the engine enforces
+- The view's sort (a header's), else the question's own sort, each key a
+  column of the answer.
+- Made total by the answer's key: a summarized question's groupings, or
+  the primary key of the one table whose rows the last stage lists, not
+  summarized and joined to nothing that may repeat them, when every
+  column of the key is in the answer. Only a key the engine enforces
   (`primaryKey`) is trusted to be unique, as for joins.
-
-A result with no key has no total order, and its table stays bounded:
-Novi never sorts a table by every column to make one. ClickHouse,
-Redshift, and InfluxDB report no key a table enforces (a sort key is not
-unique), so there a table reads on where its question summarizes, and a
-question in SQL never does.
-
-A table that may read on opens in its reading's order, so the rows on
-screen do not change when it begins to: some rows of a table are already
-taken in its key's order where the engine reads them so at no cost
-(`Dialect.freeOrder`); elsewhere the first run sorts by the key (on
-DuckDB, 2.2 ms for the first rows of a table stored in key order, 39 ms
-of one stored shuffled).
+- Without a key, by every other column of the answer, ascending. Each
+  must sort, and text only where the engine's order of text is total;
+  otherwise the table does not read on (`unsortable`), and says so. Rows
+  equal in every column are told apart by how many of them a place has
+  passed. So ClickHouse, Redshift, InfluxDB, a join, and a question in
+  SQL read on.
+- No sort is added to a run that asked for none, but for one case: a
+  statement with no condition at all (no filter, no row policy) reading
+  one table whole, on an engine whose files say it reads that table in
+  its key's order at no cost (`Dialect.freeOrder`). Elsewhere a sort by
+  the key could cost the first rows their speed: `WHERE created_at > …
+  ORDER BY id LIMIT n` walks the key's index past every row the filter
+  refuses where the matches lie at one end. So a question that asks for
+  no order is `no-order`, at the cost it had, until a header sorts it.
 
 Text sorts as the engine collates it, and missing values come last in
 both directions, as every sort in Novi; a double's infinities are
-missing. Two of Herceg's conformance fixtures expect another order (text
-by UTF-16 code units, infinities as values), and Novi's tests name them
-as not applying, with that reason.
+missing.
 
 **Where the view goes in the query**
 
@@ -2531,7 +2548,10 @@ as not applying, with that reason.
 - The question inside keeps a limit of its own and drops the run's row
   limit; the window's limit bounds the statement.
 - A question in SQL is the stage's source, as it is for a question built
-  on it; its columns are those its run described, carried in the reading.
+  on it. Its columns are those its run described: a saved question's as
+  saved, a composed query's as the browser sends them with each window.
+  The reading holds a digest of those its first window took, and a window
+  with others is refused as expired.
 - A place is compiled as the order's keys compared with its values, key by
   key, each in its key's direction with missing values last (`k1 > v1 OR
   (k1 = v1 AND k2 > v2)`, and so on), every value bound.
@@ -2547,17 +2567,26 @@ after a place. On a sort no index serves, every window sorts the whole
 table again, and an offset adds to it (PostgreSQL 6.8 to 8 s, against 1.5
 to 2.1 s after a place). So:
 
-- A window after another is read from where the last ended, by key
-  (`after`), not by counting from the top. The answer's `next` is that
-  place: the keys of its last row exactly as stored (a time to its finest
-  digit, a decimal's digits), sealed, bound to the reading, its list, and
-  its order.
+- A window after another is read from where the last ended (`after`), not
+  by counting from the top. The answer's `next` is that place: the values
+  of its last row's first keys as the answer shows them, up to and
+  including the first time (a time is shown to its millisecond and may be
+  stored finer, so the place stops there), and how many rows read so far
+  have those values. The next window reads from the first row at or after
+  them, past that many. A place is sealed, and bound to its reading and its
+  list (the part, the open group, the order).
+- A place's values take at most 2,900 bytes as JSON. Where a row's are
+  longer, or a number the place would hold has more digits than the
+  answer carries exactly, the list stops there with `stop`, and the table
+  says why and what to do (sort by another column, or filter).
 - The table's source in the browser keeps each place by the offset it
-  stands at, and reads a window from the nearest place before it, skipping
-  the difference. While a list's length is not known, the remote grid
-  shows as far as it has read and a block more, so scrolling reads on a
-  window at a time and skips nothing; reading on so has no depth bound,
-  since each window costs what the one before did.
+  stands at, and reads a window from the nearest place before it,
+  skipping the difference. While a list's length is not known, the
+  remote grid shows as far as it has read and a block more, so scrolling
+  reads on a window at a time and skips nothing; reading on so has no
+  depth bound, since each window costs what the one before did. The
+  engine's estimate is not the list's length, and Herceg takes none, so
+  the scrollbar grows as rows are read.
 - A list whose length is known (its last window was read, or it is a
   group, whose rows its window of groups counted) can be jumped into, and
   a window then skips from the nearest place. A window skips at most
@@ -2565,39 +2594,68 @@ to 2.1 s after a place). So:
   10,000,000). Past it the window is refused, and the table says so in
   words with what to do: scroll to the rows, sort the other way, or
   filter. Never a wrong row, never a silent stop.
+- A window asked from past a list's end, which skipped and found no rows,
+  reads on from the last place to where the list ends, so the grid is
+  told the list's length, never the offset it asked from.
+
+**Window size**
+
+The table asks 512 rows a window (Herceg's `blockSize`). A window costs
+about what its sort costs, and a larger one costs little more until the
+rows sent do: on a table of 100 columns and a million rows with no key,
+sorted by one column, then (as the order above makes it total) by every
+other, the median of five runs on this machine:
+
+| Rows a window | DuckDB, first / after a place deep in | ClickHouse, first / after a place deep in |
+| --- | --- | --- |
+| 128 | 32 / 37 ms | 85 / 207 ms |
+| 512 | 35 / 41 ms | 92 / 211 ms |
+| 2,000 | 52 / 56 ms | 126 / 256 ms |
+| 10,000 | 157 / 137 ms | 239 / 342 ms |
+
+So 512 costs within a few milliseconds of 128, and a screen scrolled fast
+is one statement where 128 would be four. Sorted by the one column alone,
+the same windows took 29 / 24 to 129 / 114 ms on DuckDB and 35 / 35 to
+209 / 197 ms on ClickHouse: the columns breaking ties add little on
+DuckDB, and on ClickHouse cost most deep in, where every column of every
+row is read. That place held 82 values, 1,479 bytes as JSON.
 
 **Counting**
 
-- No `COUNT(*)` runs unasked. The footer's number is the engine's estimate
-  of a table read whole ("About 1.2 billion rows", by the rule of
-  `someRowsOf`), the exact number once the last window was read, or how
-  far the reading has gone.
+- No `COUNT(*)` runs unasked. The line's number is the exact number once
+  the last window was read, else the engine's estimate of a table read
+  whole ("About 300 thousand rows", where no row policy narrows it), else
+  none.
 - A window reads one row more than it holds, to know whether more follow.
   The last window says its list's length, the only length the remote grid
   is given. A window of groups counts each group's rows and children in
   its own statement.
-- Totals are a statement of their own, run while totals are on and stopped
-  when they are turned off or the person leaves. Their count of rows is
-  shown in the totals row and the footer, never given to the grid as a
-  list's length: on a live source it can differ from what the windows find.
+- Totals are a statement of their own, a window of the same reading, run
+  while totals are on and stopped when they are turned off or the person
+  leaves. Their count of rows is never given to the grid as a list's
+  length: on a live source it can differ from what the windows find.
 
 **What a snapshot is**
 
 Herceg's contract speaks of a snapshot: rows that do not shift between
 windows. A reading is Novi's, and it claims only what Novi holds.
 
-| Source | A reading's rows are | It expires when | The footer says |
+| Source | A reading's rows are | It expires when | The line says |
 | --- | --- | --- | --- |
-| Synced | The copy it read, exactly | A sync replaces the copy | "Data as of 3:04 PM" |
-| A database with a cache lifetime | Each window as it was read, the same while its cache entry lives (a window read again is the same statement) | The lifetime has passed since the reading began, or the source's settings or metadata change | "Read at 3:04 PM", and Refresh |
-| A database without one | Each window as the database was when it was read | The source's settings or metadata change | "Read at 3:04 PM", and Refresh |
+| Synced | The copy it read, exactly | A sync replaces the copy | "Data as of 5:41 PM" |
+| A database with a cache lifetime | Each window as it was read, the same while its cache entry lives (a window read again is the same statement) | The lifetime has passed since the reading began, or the source's settings or metadata change | "Read since 5:41 PM", and Refresh |
+| A database without one | Each window as the database was when it was read | The source's settings or metadata change | "Read since 5:41 PM", and Refresh |
 
-A reading fixes the instant its relative periods are computed from, so
-"the previous 30 days" does not move between windows. Read after a place,
-a row that stays where it is never comes twice and is never skipped;
-rows added or removed meanwhile may be seen or not. A window of an
-expired reading is refused (`conflict`); the grid is told its snapshot
-expired, and Refresh starts a new reading.
+A live database is read over the minutes a person scrolls, so the line
+says since when, never one instant for every row. A reading also expires
+when the row policies its first window applied change (a grant's policy,
+a person's attribute), so no table shows rows read under two. A reading
+fixes the instant its relative periods are computed from, so "the
+previous 30 days" does not move between windows. Read after a place, a
+row that stays where it is never comes twice and is never skipped; rows
+added or removed meanwhile may be seen or not. A window of an expired
+reading is refused (`conflict`); the grid is told its snapshot expired,
+and Refresh starts a new reading.
 
 **Values**
 
@@ -2618,19 +2676,20 @@ rounded.
   and their other tabs get the turns left; other people are not slowed.
 - Every window and totals statement writes its `query_executions` row and
   is counted at its source as any run is. The rows of one reading carry
-  its id (`reading_id`), so a person's record shows a reading as one line.
+  its id (`reading_id`, indexed), so a record of a person's runs can show
+  a reading as one line; no screen shows that record yet.
 
 **Where each part runs**
 
 | Part | Does |
 | --- | --- |
-| `core` (`view.ts`) | The view, the window, the reading, the answer. |
-| `packages/query` | Which columns sort, group, and aggregate, by type; the result's key; the query a question with a view is. |
+| `core` (`view.ts`, `reading.ts`) | The view, the window, the reading, the answer; `ResultSet.readsOn`. |
+| `packages/query` | Which columns sort, group, and aggregate, by type; the reading's order; the query a question with a view is; places. |
 | `packages/sql` | A window in every dialect (the place, the offset, the limit), groups with their counts, totals. |
-| A dialect | Whether it writes an offset (`Dialect.offset`). |
+| A dialect | Whether it writes an offset, reads a table in its key's order at no cost, and orders text totally. |
 | The server | The window routes; access; the reading's token and places, sealed; the skip bound; the record. |
-| `packages/viz` | The table over a source of windows: the remote grid, its fields from the result's columns. |
-| The web app | The source that asks the server, the footer, loading, failure with Retry, expiry with Refresh, on the question page, a dashboard's card, Browse data, and the SQL editor. |
+| `packages/viz` (`remote.ts`) | The table's source of windows for the remote grid, over any function that reads a window; the grid's options from the table's drawing; a fake server of windows for tests (`windows-fixture.ts`). |
+| The web app | The function that asks the window routes; the line under the table; loading, failure with Retry, expiry with Refresh; on the question page, a dashboard's card, Browse data, and the SQL editor. |
 
 **What access asks**
 
@@ -2644,20 +2703,45 @@ rounded.
   the whole run would not.
 - A view names only columns of the result as the person gets it; a column
   hidden from them is not there to name, and naming it is refused.
-- The reading's token and its places are sealed with the installation's
-  key and bound to the person, what is read, and the view, and a place to
-  its list and order. A place can hold a value more exactly than it is
-  shown, so nobody reads it, and it works nowhere else.
+- The reading's token is sealed with the installation's key for the person
+  and for what is read (the question at its revision with its values, the
+  card at its revisions under its filters, the query with its values), and
+  opened only once the window is authorized. A token that does not open
+  is refused as expired, and nothing says why. It holds a digest of the
+  row policies its first window applied, with the person's attributes,
+  and for SQL a digest of the columns.
+- A place is sealed for its reading and its list. It holds values as the
+  answer shows them, which the person read; nobody reads it, and it works
+  nowhere else.
 - Every value, a place's included, is a bound parameter; every identifier
   is quoted by the dialect.
 
+**Herceg's conformance**
+
+`apps/server/test/windows-conformance.test.ts` runs Herceg's fixtures for
+a remote source (`herceg/grid/conformance`) against the table's source in
+`packages/viz`, reading through the query window route of a test server
+on SQLite. Of their 46 steps, 17 apply, and they pass. The others:
+
+| Fixture or steps | Why they do not apply |
+| --- | --- |
+| String order | Herceg orders text by UTF-16 code units; Novi as the engine collates it. |
+| Missing values and NaN, and groups of a column holding an infinity | Herceg sorts and groups infinities as values; Novi reads a double's infinities as missing. |
+| Steps that insert rows | They expect a snapshot to hide rows added after it; a reading of a live database claims no such thing (What a snapshot is, above). |
+| Steps that filter | A table is filtered by the page's filters; the source refuses a filter of the grid's (`unsupported-query`). |
+
 **Not in this piece**
 
+- A control to group a table. The server reads groups level by level
+  with their counts, the table's source asks for them, and their tests
+  read them; the table has no grouping setting yet.
 - Pivots, and groups by a time's bucket or a number's bin, in the
   database. The view leaves room for both (grouping kinds, aggregates by
   name, a version). Herceg's remote grid has buckets and bins in its
   checkout, not in the build Novi vendors; its pivot is designed.
-- A combined question over several data sources: its table stays bounded.
+- A click on a row read on: drills act on the rows an answer holds.
+- A combined question over several data sources, public links, and signed
+  embeds: their tables stay bounded.
 - Filtering in a table's headers, beyond the page's filters and drills.
 - Agents' tools: `run_query` takes no window.
 

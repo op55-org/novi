@@ -16,7 +16,7 @@ layers finished one at a time.
 | 4. SQL | Write SQL with parameters, chart it, and use it on dashboards. |
 | 5. Share safely | Invite people, make groups, grant content and data access, write row policies, and turn on OpenID Connect. |
 | 6. Breadth | The rest of the chart types; MySQL; joins, custom columns, and questions built on questions in the builder; drill-through and cross-filtering; time ranges and auto-refresh. |
-| 7. Warehouses | Connect ClickHouse, Amazon Redshift, and InfluxDB, and work on tables of billions of rows: the first-release rules of [Large data](architecture.md#large-data), proved as it describes, and a table that reads on past its row limit, sorted, grouped, and totalled in the database ([Large tables](architecture.md#large-tables), in progress). |
+| 7. Warehouses | Connect ClickHouse, Amazon Redshift, and InfluxDB, and work on tables of billions of rows: the first-release rules of [Large data](architecture.md#large-data), proved as it describes, and a table that reads on past its row limit, sorted and totalled in the database, and grouped there once the table has a control to choose the groups ([Large tables](architecture.md#large-tables)). |
 | 8. Run it | Docker image, compose file, AWS templates, backup and restore, the data model and settings screens. |
 
 ## After the first release
@@ -28,7 +28,7 @@ layers finished one at a time.
 | Large data | Summary tables that answer covered questions without reading the table, first those a warehouse already keeps; scheduled refresh of dashboards; the bytes a run read and a limit on them, where an engine bills by data read. |
 | Agents | Novi as its own authorization server for MCP clients (discovery, authorization code with PKCE, registered clients); an assistant in the app whose model each person connects (signing in with ChatGPT, or a key an administrator sets), with what results may hold chosen per model provider. The tools, drafts, personal tokens, and the endpoint exist. See [Agents](architecture.md#agents). |
 | Semantic layer | Models (curated tables built from questions) and metrics (named aggregations) reusable in the builder. |
-| Large tables | Pivots, and groups by a time's bucket or a number's bin, in the database through Herceg's remote grid; reading on in a combined question's table; filtering in a table's headers. |
+| Large tables | Pivots, and groups by a time's bucket or a number's bin, in the database through Herceg's remote grid; drills on rows read on; reading on in a combined question's table, a public link, and a signed embed; filtering in a table's headers. |
 | Sharing | Public links; signed embedding in other sites; PDF and PNG export of dashboards. |
 | Subscriptions and alerts | Dashboards by email or Slack on a schedule; alerts when a question's result crosses a threshold. |
 | Identity | SAML, LDAP, proxy-header sign-in, SCIM provisioning, API keys. |
