@@ -2909,7 +2909,7 @@ settings, by the registry alone (`drawPicture`, `Visualization`'s
 | Size | 960 by 540 CSS pixels, a 16:9 slide's size in points, so on a whole slide its text reads at the size it has on screen; taller where its words need room. PNG at twice that (1920 by 1080). |
 | Theme | The mode on screen, in literal colors on Novi's card surface. |
 | Title | The settings' title, else the question's or card's name; the settings' description under it. Novi's text over the drawing, as a card's or a question page's title is the page's own on screen, not Herceg's title in the chart. Wrapped to the width, three lines at most, measured as Herceg measures: in a page, the page's fonts (`measurer(document)`), and Herceg's estimate without one; the chart in it lays out its words with the same measure. |
-| Drawing | Drawn again at the room left, with no title of its own: a chart's Herceg static SVG (its legend among it), a tile written by Novi, or a self-drawn visualization's `toSVG`. Its values are not written as titles a browser shows on hover (Herceg's `tooltip: "title"`): they would make the file two to four times as large (a line of 175 points from 6 KB to 27 KB, a scatter of 400 from 19 KB to 78 KB) for a hover only a browser opening the SVG gives, and past 5,000 items Herceg writes none. |
+| Drawing | Drawn again at the room left, with no title of its own: a chart's Herceg static SVG (its legend among it), a tile written by Novi, or a self-drawn visualization's `toSVG`. Each item of a chart carries its tooltip as a title (Herceg's `tooltip: "title"`), which a viewer shows under the pointer; a chart Herceg titles none of (more than 5,000 items, or more candles than the plot is wide) is drawn without them. |
 | Notices | Every notice the drawing says of itself (`Drawn.notices`), under it in its words, wrapped, in the quieter ink, which holds 4.5:1 on the surface in both modes. Herceg's own caption of what it left out (`omissionCaption`) is not drawn: Novi's notices say more. |
 | File | `<name>.svg` or `<name>.png`, the question's name without what file systems refuse. |
 
@@ -2928,9 +2928,7 @@ like the whole; their rows are downloaded as files instead. A
 self-drawn visualization without `toSVG` offers none either.
 
 In Node, Herceg writes charts as SVG and PDF; `drawPicture` runs there
-too, for scheduled reports. A chart written as SVG carries each item's
-tooltip as a title, which viewers show under the pointer, where Herceg
-titles its marks: every chart but a map, and none past 5,000 items.
+too, for scheduled reports, and titles a chart's items the same way.
 
 ## Dashboards
 
