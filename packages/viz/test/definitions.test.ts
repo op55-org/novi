@@ -79,7 +79,7 @@ describe("defaults people would choose", () => {
     expect(JSON.stringify(pie.options.marks[0]?.spec)).toContain('"labels":false');
   });
 
-  it("drops the right axis' title and a scatter's key of sizes, not of colors, on a small card too", async () => {
+  it("drops the right axis' title and a key of sizes, not of colors, on a small card too", async () => {
     const card = { ...interactiveContext(), width: 240, height: 160 };
     const page = { ...interactiveContext(), width: 960, height: 480 };
     const combo = { y: ["sum_total", "count"] };
@@ -96,9 +96,27 @@ describe("defaults people would choose", () => {
     const onCard = chart((await draw("scatter", cities, sized, phone)).drawing);
     const onPage = chart((await draw("scatter", cities, sized, page)).drawing);
     expect(onCard.options.legend).toMatchObject({
-      include: [{ mark: "points", channel: "series" }],
+      exclude: [{ mark: "points", channel: "size" }],
     });
-    expect(onPage.options.legend).not.toHaveProperty("include");
+    expect(onPage.options.legend).not.toHaveProperty("exclude");
+    // A map on a phone keeps its colors' names and leaves its key of sizes out alone.
+    const placed = { color: "city", size: "count" };
+    const onPhone = chart((await draw("map", cities, placed, phone)).drawing);
+    expect(onPhone.options.legend).toMatchObject({
+      exclude: [{ mark: "points", channel: "size" }],
+    });
+    // Sizes with no colors are named by their key on a page, and by none on a small card.
+    const sizes = { size: "count" };
+    expect(chart((await draw("map", cities, sizes, page)).drawing).options.legend).toMatchObject({
+      place: { side: "top" },
+    });
+    expect(chart((await draw("map", cities, sizes, phone)).drawing).options.legend).toBe(false);
+    expect(
+      chart(
+        (await draw("scatter", cities, { x: "count", y: "sum_total", size: "count_2" }, page))
+          .drawing,
+      ).options.legend,
+    ).toMatchObject({ place: { side: "top" } });
   });
 
   it("ticks an axis of a few whole numbers at whole numbers", async () => {

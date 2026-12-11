@@ -11,6 +11,7 @@ import {
   rule,
   table,
   text,
+  treemap,
   waterfall,
 } from "herceg";
 import type { FieldRule } from "herceg/fields";
@@ -400,6 +401,24 @@ describe("the reviewer's charts made to be wrong", () => {
         expect.stringContaining("its issues say 1 row is cut off; its ends cut off 0"),
         expect.stringContaining("have no bar of their length"),
       ]),
+    );
+  });
+
+  it("one that hides a row whole under the axis' start unsaid fails: its rows are counted by their values", async () => {
+    // A start at 4 cuts every bar off at its foot, and A's (3) whole: the
+    // plot shows nothing of it, and the rows are counted all the same.
+    const result = byTeam();
+    const bar = await registry.load("bar");
+    expect(faultsOf(bar, "bar", result, { yMin: 4 })).toEqual([]);
+    const mutant = await changed("bar", (input, build) => {
+      const drawing = chart(build(input));
+      return {
+        ...drawing,
+        issues: (drawing.issues ?? []).filter((issue) => issue.reason !== "cut-off"),
+      };
+    });
+    expect(faultsOf(mutant, "bar", result, { yMin: 4 })).toEqual(
+      expect.arrayContaining(["its issues say 0 rows are cut off; its ends cut off 3"]),
     );
   });
 
@@ -1300,6 +1319,31 @@ describe("a waterfall made to be wrong", () => {
   });
 });
 
+describe("tooltips made to say what no row says", () => {
+  it("a treemap whose titles write a number of no row's fails: its titles are read for their numbers", async () => {
+    const { revenueByCategoryAndProduct } = fixtures as unknown as Record<string, () => ResultSet>;
+    const made =
+      (await registry.get("treemap")?.example?.())?.result ?? revenueByCategoryAndProduct?.();
+    if (made === undefined) throw new Error("no treemap to draw");
+    const result = made;
+    expect(faultsOf(await registry.load("treemap"), "treemap", result, {})).toEqual([]);
+    const mutant = await changed("treemap", (input, build) => {
+      const drawing = chart(build(input));
+      const own = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.treemap;
+      if (own === undefined || info === undefined) throw new Error("no treemap mark");
+      const mark = treemap(info.table, {
+        ...optionsOf<Parameters<typeof treemap>[1]>(own),
+        tooltip: { content: [{ series: true }, " 999,999"] },
+      });
+      return { ...drawing, options: { ...drawing.options, marks: [mark] } };
+    });
+    expect(faultsOf(mutant, "treemap", result, {})).toContainEqual(
+      expect.stringMatching(/^\d+ tooltips write what no row says/),
+    );
+  });
+});
+
 describe("values written on marks made to read otherwise than their tooltips", () => {
   /** Two series stacked to 100% at one place, values on: shares of a third and two thirds. */
   const shares = () =>
@@ -1378,7 +1422,7 @@ describe("values written on marks made to read otherwise than their tooltips", (
     });
     expect(faultsOf(mutant, "waterfall", result, settings)).toContainEqual(
       expect.stringMatching(
-        /^it writes \+48,210 on its marks where its tooltip writes €48,210\.00$/,
+        /^it writes \+48,210 on its marks where its tooltip writes \+€48,210\.00$/,
       ),
     );
   });
@@ -1394,9 +1438,10 @@ describe("a waterfall whose steps start at zero", () => {
       const info = drawing.marks.waterfall;
       if (spec === undefined || info === undefined) throw new Error("no waterfall mark");
       const measure = String(spec.measure);
-      // Every step a reset: each drawn from zero to its own amount.
+      // Every step a reset: each drawn from zero to its own amount; the
+      // table's other fields (its steps' words) as they are.
       const columns: Record<string, ColumnInput> = {};
-      for (const name of [String(spec.x), String(spec.y)]) {
+      for (const name of info.table.fields().filter((field) => field !== measure)) {
         columns[name] =
           info.table.kind(name) === "category"
             ? encodedCategory(Int32Array.from(info.table.categories(name).codes), [

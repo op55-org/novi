@@ -184,6 +184,11 @@ const decoded = (text: string): string =>
     .replaceAll("&#34;", '"')
     .replaceAll("&quot;", '"')
     .replaceAll("&#39;", "'")
+    // Any other character written by its number ("&#60;0.001%").
+    .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, code: string) =>
+      String.fromCodePoint(Number.parseInt(code, 16)),
+    )
     .replaceAll("&amp;", "&");
 
 /**

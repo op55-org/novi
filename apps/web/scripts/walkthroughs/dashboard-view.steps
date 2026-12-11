@@ -72,6 +72,9 @@
   wait=500
   focus=css=.viz-chart [role=figure]
   press=ArrowRight
+  # Its bar takes a click: the keyboard's cursor says Enter acts on it.
+  wait=300
+  eval=(() => { const said = [...document.querySelectorAll(".viz-chart [aria-live]")].map((one) => one.textContent).join(" "); if (!said.includes("Press Enter to activate.")) throw new Error(`The card's bar does not say Enter acts on it: ${said}`); })()
   press=Enter
   expect=role=menu[name="Explore this value"] >> text=Loading the choices
   expect-none=role=menuitem[name="See these Orders"]

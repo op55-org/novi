@@ -5,6 +5,7 @@ import {
   requireColumn,
   timeAxisFormat,
   valueAxisFormat,
+  weekStartOf,
   wholeTicks,
 } from "../../charts/common.ts";
 import { isDimension, isNumber, isTemporal } from "../../columns.ts";
@@ -172,7 +173,8 @@ export const implementation: VisualizationImplementation<CandlestickSettings> = 
           ...(settings.style === "bars" ? { variant: "ohlc" as const } : {}),
         }),
       ],
-      x: timeAxisFormat(input.fields, x, firstTime(input.table, x.name), input.result.timeZone),
+      ...weekStartOf(x, firstTime(input.table, x.name), input.result.timeZone),
+      x: timeAxisFormat(input.fields, x),
       y: { zero: false, ...(format ? { format } : {}), ...wholeTicks(prices) },
     };
     return {

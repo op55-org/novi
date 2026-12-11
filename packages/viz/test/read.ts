@@ -433,7 +433,7 @@ function chartFaults(
   faults.push(
     ...labelTooltipFaults(read, marks, result, naming, stored, tooltips, annotationWords(drawing)),
   );
-  faults.push(...tooltipFaults(marks, result, naming, tooltips));
+  faults.push(...tooltipFaults(marks, result, naming, tooltips, stored));
   faults.push(...descriptionFaults(read, marks, result, naming));
   faults.push(...axisTitleFaults(read, marks, naming, stored));
   faults.push(
@@ -559,6 +559,16 @@ function barFaults(
 ): string[] {
   const faults: string[] = [];
   const boxes = read.boxes.filter((box) => box.x1 - box.x0 > 0.05 && box.y1 - box.y0 > 0.05);
+  // A bar the plot shows nothing of, past an end set for the axis, is drawn
+  // as a line of no length past the plot's edge, in its band (Herceg's
+  // guide, "Marks": a value axis is clamped 1,024 pixels past the plot): it
+  // is read for its band alone.
+  const hidden = read.boxes.filter((box) => {
+    const [across, along] = marks.some(({ spec }) => spec.orient === "y")
+      ? [box.y1 - box.y0, box.x1 - box.x0]
+      : [box.x1 - box.x0, box.y1 - box.y0];
+    return across > 0.05 && along <= 0.05 && beyond(box, box.plot) > 0;
+  });
   // No bar covers another, but along a number or time axis a stack stands
   // in a group at least LEAST_BAR pixels across, so stacks of positions
   // closer than that overlap their neighbours, and only those.
@@ -651,13 +661,17 @@ function barFaults(
   }
   for (const [side, own] of sides) {
     const colors = new Set(own.flatMap((mark) => [...colorsOf(mark, options)]));
-    const mine =
-      sides.size === 1 ? boxes : boxes.filter((box) => colors.has(box.fill.toLowerCase()));
+    const ofSide = (list: readonly Box[]) =>
+      sides.size === 1 ? list : list.filter((box) => colors.has(box.fill.toLowerCase()));
+    const mine = ofSide(boxes);
     const lengths = barValues(read, mine, own, side, options, result);
     faults.push(...lengths);
     // Each row's bar where the axis names its place, once the lengths are the values'.
-    if (lengths.length === 0)
-      faults.push(...barPlaces(read, mine, own, side, options, result, naming));
+    if (lengths.length === 0) {
+      faults.push(
+        ...barPlaces(read, [...mine, ...ofSide(hidden)], own, side, options, result, naming),
+      );
+    }
   }
   return faults;
 }
@@ -665,8 +679,10 @@ function barFaults(
 /**
  * Each row's bar in its band: the band the axis names for its place
  * (`barsByPlace`), reaching from where it starts to where it ends along the
- * value axis (a stack's layers in legend order), in its series' color.
- * Bars too short to see are not looked for.
+ * value axis (a stack's layers in legend order), in its series' color,
+ * each read as far as the plot shows it: one the plot shows nothing of
+ * stands in its band as a line of no length past the plot's edge. Bars too
+ * short by their values to see are not looked for.
  */
 function barPlaces(
   read: DrawingRead,
@@ -1784,16 +1800,20 @@ function funnelFaults(read: DrawingRead, marks: readonly DataMark[], result: Res
   // A stage is a box; the bands between stages are drawn faint, as
   // polygons, or as boxes between stages as wide as each other.
   const stages = read.boxes.filter((box) => box.x1 - box.x0 > 0.5 && box.opacity >= 0.5);
-  if (stages.length !== amounts.length) {
+  const widest = Math.max(0, ...stages.map((box) => box.x1 - box.x0));
+  const largest = Math.max(...amounts);
+  // A stage under a pixel wide against the widest (30 of 100,000) is drawn
+  // true to its size, and may be read or not; every other is read.
+  const seen = amounts.filter((amount) => (amount / largest) * widest >= 1);
+  if (stages.length < seen.length || stages.length > amounts.length) {
     return [`${stages.length} stages are drawn for ${amounts.length} amounts`];
   }
-  const widest = Math.max(...stages.map((box) => box.x1 - box.x0));
-  const largest = Math.max(...amounts);
-  const { expected: missing } = unmatched(
+  const { expected: unread } = unmatched(
     stages.map((box) => (box.x1 - box.x0) / widest),
     amounts.map((amount) => amount / largest),
     () => 2 / widest + 0.005,
   );
+  const missing = unread.filter((share) => share * widest >= 1);
   return missing.length > 0
     ? [`${missing.length} stages are not as wide as their amounts against the largest`]
     : [];
@@ -2016,12 +2036,13 @@ function tileFaults(drawing: Extract<Drawing, { kind: "tile" }>, result: ResultS
   faults.push(...tileTextFaults(tile.text, expected, "the tile"));
   if (tile.type === "progress") {
     faults.push(...tileTextFaults(tile.goalText, tile.goal, "the tile's goal"));
-    // How far along: never reached, written as reached, nor none, as none.
+    // How far along: never reached, written as reached, nor none, as none
+    // (a hair past the goal has reached it, and reads 100%).
     if (expected !== null && tile.goal !== 0 && Number.isFinite(expected / tile.goal)) {
       const share = expected / tile.goal;
       faults.push(...tileTextFaults(tile.shareText, share, "the tile's share of its goal"));
       const read = writtenNumber(tile.shareText);
-      if (share !== 1 && read !== undefined && read.value === 1) {
+      if (share < 1 && read !== undefined && read.value === 1) {
         faults.push(`the tile writes ${tile.shareText} for a share of ${share}`);
       }
     }
