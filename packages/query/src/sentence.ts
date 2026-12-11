@@ -86,8 +86,7 @@ export function sentence(
 /** `sentence` for a query already resolved. */
 export function sentenceOf(resolved: ResolvedQuery, options: SentenceOptions = {}): SentencePart[] {
   const timeZone = options.timeZone ?? "UTC";
-  const parts: SentencePart[] = [];
-  const words = (text: string) => parts.push({ kind: "text", text, diagnostics: [] });
+  const written: SentencePart[] = [];
   const phrase = (
     kind: Exclude<SentencePartKind, "text">,
     text: string,
@@ -101,7 +100,9 @@ export function sentenceOf(resolved: ResolvedQuery, options: SentenceOptions = {
     // "…, keeping months where Sum of Total is more than 1,000". Any other step starts afresh.
     const before = resolved.stages[index - 1];
     const keeps = before?.grouped === true && onlyNarrows(stage, resolved.query.stages[index]);
-    if (index > 0 && !keeps) words(", then");
+    // The stage is written apart, then joined to what came before (`separated`).
+    const parts: SentencePart[] = [];
+    const words = (text: string) => parts.push({ kind: "text", text, diagnostics: [] });
     const at = (...segments: (string | number)[]) => formatPath(["stages", index, ...segments]);
     const ref = (clause: Clause, i: number): PartRef => ({ stage: index, clause, index: i });
     // A list of columns of one's own ends with a comma when more of the step follows it.
@@ -222,8 +223,25 @@ export function sentenceOf(resolved: ResolvedQuery, options: SentenceOptions = {
       words(",");
       parts.push(phrase("limit", limitText(stage.limit, stage.someRows), at("limit"), index));
     }
+    written.push(...separated(parts, index > 0 && !keeps));
   });
-  return parts.map((part) => withProblems(part, resolved.diagnostics));
+  return written.map((part) => withProblems(part, resolved.diagnostics));
+}
+
+/**
+ * A stage's parts as they follow the stages before it. Words between parts
+ * separate parts that say something: a stage that says nothing writes no
+ * ", then", and the comma that opens a stage's first clause (", adding",
+ * ", sorted by") is not written after ", then", which already separates it.
+ */
+function separated(parts: SentencePart[], afresh: boolean): SentencePart[] {
+  if (!parts.some((part) => part.kind !== "text")) return [];
+  if (!afresh) return parts;
+  const [first, ...rest] = parts;
+  const opening = first?.kind === "text" ? first.text.replace(/^,\s*/, "") : undefined;
+  const then: SentencePart = { kind: "text", text: ", then", diagnostics: [] };
+  if (first === undefined || opening === undefined) return [then, ...parts];
+  return opening === "" ? [then, ...rest] : [then, { ...first, text: opening }, ...rest];
 }
 
 /**
