@@ -2,6 +2,7 @@ import { type AgentBudget, type AgentSettings, NoviError } from "@novi/core";
 import { and, eq, inArray, lt, sql } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { agentUsage } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import { firstInWindow } from "../identity/rate-limit.ts";
 import type { Services } from "../services.ts";
 
@@ -264,19 +265,17 @@ export async function takeCall(
         [keys.token, settings.tokenBudget, "This token's"],
         [keys.person, settings.personBudget, "Your"],
       ] as const;
-      const refused = await services.db
-        .transaction(async (tx) => {
-          for (const [key, budget, whose] of budgets) {
-            if (await takeStatementsOf(tx, key, budget.statements, count)) continue;
-            // Gives back what the token's took, with the transaction.
-            throw new TooFew(key, whose, budget.statements);
-          }
-          return null;
-        })
-        .catch((error: unknown) => {
-          if (error instanceof TooFew) return error;
-          throw error;
-        });
+      const refused = await transaction(services.db, async (tx) => {
+        for (const [key, budget, whose] of budgets) {
+          if (await takeStatementsOf(tx, key, budget.statements, count)) continue;
+          // Gives back what the token's took, with the transaction.
+          throw new TooFew(key, whose, budget.statements);
+        }
+        return null;
+      }).catch((error: unknown) => {
+        if (error instanceof TooFew) return error;
+        throw error;
+      });
       if (!refused) return;
       // Said with when its day ends and what is left, as the counter is now.
       const now = (await readCounters(services, [refused.key])).get(refused.key);

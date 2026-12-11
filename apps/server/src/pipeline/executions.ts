@@ -19,9 +19,9 @@ import type { MemoryHold } from "./memory.ts";
  *   its result, a place to combine, a turn of an input): the execution
  *   stops every waiter's time for the wait (`ExecutionControl.pause`), a
  *   run that joins meanwhile starts stopped, and when the wait ends each
- *   time limit is armed again with what it had left. Leaving, by the
- *   client, the stop route, or the server stopping, ends a wait at once,
- *   as the wait's own limit does. The execution is cancelled when its
+ *   time limit is armed again with what it had left. Leaving (the client
+ *   closing its request, as a page's Stop does) or the server stopping
+ *   ends a wait at once, as the wait's own limit does. The execution is cancelled when its
  *   last waiter leaves, unless it said what to do instead (`whenIdle`:
  *   runs on other servers may be waiting on it). A run arriving once it
  *   was cancelled starts another. It runs within the time of the run that

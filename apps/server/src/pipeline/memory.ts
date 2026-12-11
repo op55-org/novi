@@ -13,8 +13,9 @@ import { NoviError } from "@novi/core";
  *   system's own work counted as one more person. Their count is of bytes
  *   whose size is known: a reservation made at a known size (a kept result
  *   read back, another server's result) from the start, and one made at a
- *   worst case (`reserveWorstCase`: an executing run, a combined
- *   download's answer being held) once `shrink` gives the result's size.
+ *   worst case (`reserveWorstCase`: an executing run, a combined answer
+ *   being combined) once `shrink` gives the result's size, so a combined
+ *   download's answer is theirs while it is held.
  *   Until then a worst case counts against the server's bytes only, so the
  *   share never lowers how many statements one person runs at once.
  * - **One person keeps at most half.** A reservation is admitted when its
