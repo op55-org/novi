@@ -73,7 +73,7 @@ import {
 import { isShared, reaches } from "../collections/audience.ts";
 import { invalidateContent } from "../collections/dialogs.tsx";
 import { type MovedAlong, ShareDialog } from "../collections/ShareDialog.tsx";
-import { DrillMenu } from "../drills/index.ts";
+import { DrillMenu, type MenuReturn, menuReturn } from "../drills/index.ts";
 import { fieldValuesSource, useReportZone, type ValuesSource } from "../filters/index.ts";
 import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
 import { downloadRun, tableReads } from "../runs/index.ts";
@@ -191,7 +191,7 @@ interface MenuState {
   event: VisualizationClickEvent;
   /** The answer clicked: the menu closes when the card shows another. */
   run: CardRunState["run"];
-  returnTo: HTMLElement | null;
+  returnTo: MenuReturn | null;
 }
 
 /**
@@ -1164,10 +1164,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       setValue(brushed.parameter, brushed.value);
       return;
     }
-    const returnTo =
-      event.cause === "keyboard" && document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+    const returnTo = menuReturn(event.cause);
     setMenu({ cardId, event, run: runner.snapshot(cardId).run, returnTo });
   };
   const menuRun = useCardRun(runner, menu?.cardId ?? null);

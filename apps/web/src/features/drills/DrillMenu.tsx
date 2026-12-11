@@ -8,6 +8,24 @@ import { t } from "../../i18n/index.ts";
 import { useFloatingContainer, useItemsLoading } from "../../ui/index.ts";
 import type { ScreenRect } from "../visualization/index.ts";
 
+/**
+ * Where focus goes back to when a click's menu closes: what had it when the
+ * click came, and whether the click came from the keyboard.
+ */
+export interface MenuReturn {
+  element: HTMLElement;
+  /** From the keyboard, focus goes back however the menu closes; from the pointer, on Escape. */
+  keyboard: boolean;
+}
+
+/** What has focus now, for a menu a click of `cause` opens to give it back to (`MenuReturn`). */
+export function menuReturn(cause: "pointer" | "keyboard"): MenuReturn | null {
+  const element = document.activeElement;
+  return element instanceof HTMLElement && element !== document.body
+    ? { element, keyboard: cause === "keyboard" }
+    : null;
+}
+
 /** An action a page offers for a click before the drills: "Filter this dashboard by Category is Toys". */
 export interface ClickAction {
   label: string;
@@ -25,8 +43,8 @@ export interface DrillMenuProps {
   /** Opens the question a drill leads to. */
   onDrill: (query: StructuredQuery) => void;
   onClose: () => void;
-  /** Where focus goes back to: what had it when the click came from the keyboard. */
-  returnTo: HTMLElement | null;
+  /** Where focus goes back to when the menu closes (`menuReturn`). */
+  returnTo: MenuReturn | null;
   /**
    * What the click allows is not known yet: the page waits for what it
    * builds it from (a reading of the question the answer is for). The
@@ -47,8 +65,10 @@ const ICONS: Record<Drill["kind"], ReactNode> = {
 /**
  * The menu a click on a result opens, at the place clicked: the page's own
  * actions, then filter by the value, see the rows, zoom in, split by
- * another column. Escape closes it and returns focus to the chart or table
- * when the click came from the keyboard.
+ * another column. Escape closes it and gives the focus back to what had it
+ * when the click came (the table's cell, the chart), as any close does
+ * after a click from the keyboard; a click elsewhere leaves the focus where
+ * it lands.
  */
 export function DrillMenu({
   drills,
@@ -64,6 +84,11 @@ export function DrillMenu({
   const own = actions ?? [];
   const container = useFloatingContainer();
   const content = useRef<HTMLDivElement>(null);
+  const escaped = useRef(false);
+  // The page clears what it passed as the menu closes, before the menu is asked where the focus
+  // goes: the last one given stands until then.
+  const giveBack = useRef(returnTo);
+  if (returnTo !== null) giveBack.current = returnTo;
   useItemsLoading(content, waiting);
   return (
     <DropdownMenu.Root
@@ -101,9 +126,16 @@ export function DrillMenu({
           // Named by its label, not by the hidden anchor Radix would name it by.
           aria-labelledby={undefined}
           aria-busy={waiting || undefined}
+          onEscapeKeyDown={() => {
+            escaped.current = true;
+          }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            if (returnTo?.isConnected) returnTo.focus({ preventScroll: true });
+            const to = giveBack.current;
+            const back = to !== null && (to.keyboard || escaped.current);
+            escaped.current = false;
+            giveBack.current = null;
+            if (back && to.element.isConnected) to.element.focus({ preventScroll: true });
           }}
         >
           {waiting ? (

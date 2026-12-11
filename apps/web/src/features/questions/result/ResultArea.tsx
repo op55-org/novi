@@ -33,7 +33,7 @@ import {
   SegmentedControl,
   useToast,
 } from "../../../ui/index.ts";
-import { DrillMenu } from "../../drills/index.ts";
+import { DrillMenu, type MenuReturn, menuReturn } from "../../drills/index.ts";
 import {
   formatDuration,
   queryTarget,
@@ -100,7 +100,7 @@ export interface ResultAreaProps {
 interface MenuState {
   drills: Drill[];
   anchor: VisualizationClickEvent["anchor"];
-  returnTo: HTMLElement | null;
+  returnTo: MenuReturn | null;
 }
 
 /**
@@ -165,10 +165,7 @@ export function ResultArea({
     if (!drill || !known || asked?.type !== "structured") return;
     // A bucket is filtered as the zone the answer was cut in reads it.
     const found = drills(asked, event.values, known.provider, { timeZone: zone });
-    const returnTo =
-      event.cause === "keyboard" && document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+    const returnTo = menuReturn(event.cause);
     setMenu({ drills: found, anchor: event.anchor, returnTo });
   }, []);
   // A target the question offers no drill for takes no click (`canDrill`, asked of a kind of target).
