@@ -5,6 +5,7 @@ import {
   type ResultSet,
   TABLE_VIEW_VERSION,
   type TableView,
+  VIEW_WINDOW_MAX_ROWS,
   type ViewAggregate,
   type ViewGroupSort,
   type ViewGroupValue,
@@ -255,6 +256,48 @@ export function tableSource(options: TableSourceOptions): TableSource {
     return answer;
   };
 
+  /**
+   * Where a list ends, read on from a place (`from` rows in, `after`) in
+   * the largest windows there are, keeping the places they give. For a
+   * window asked past the end of a list whose end was not read yet.
+   */
+  const endOf = async (
+    reading: Reading,
+    view: TableView,
+    at: {
+      part: "rows" | "groups";
+      parent: ViewGroupValue[];
+      list: List;
+      from: number;
+      after: string | null;
+    },
+    signal: AbortSignal,
+  ): Promise<number> => {
+    let { from, after } = at;
+    let skip = 0;
+    for (;;) {
+      const answer = await ask(
+        reading,
+        view,
+        { part: at.part, parent: at.parent, after, skip, limit: VIEW_WINDOW_MAX_ROWS },
+        signal,
+      );
+      const count = answer.result.rowCount;
+      const end = from + skip + count;
+      if (!answer.more || answer.stop !== undefined) return end;
+      if (count === 0) {
+        throw refuse("invalid-response", "The server answered a window with no rows and more.");
+      }
+      if (answer.next === null) skip += count;
+      else {
+        at.list.places.set(end, answer.next);
+        from = end;
+        after = answer.next;
+        skip = 0;
+      }
+    }
+  };
+
   return {
     schema,
     freshen() {
@@ -284,7 +327,8 @@ export function tableSource(options: TableSourceOptions): TableSource {
       const groups: { rows: number[]; children: number[] } = { rows: [], children: [] };
       let got = 0;
       let total = list.total;
-      while (got < request.limit) {
+      // Past an end already read, there is nothing to ask.
+      while (got < request.limit && !(total !== null && request.offset >= total)) {
         const answer = await ask(
           reading,
           view,
@@ -298,8 +342,13 @@ export function tableSource(options: TableSourceOptions): TableSource {
         got += count;
         const end = from + skip + count;
         if (!answer.more || answer.stop !== undefined) {
-          // The list ends here, or cannot be read past here, which the page says.
-          total = end;
+          // The list ends here, or cannot be read past here, which the page says. A window that
+          // skipped past the end found none: where the list ends is read on from the last place,
+          // as scrolling there would read it.
+          total =
+            count === 0 && skip > 0 && answer.stop === undefined
+              ? await endOf(reading, view, { part, parent, list, from, after }, signal)
+              : end;
           break;
         }
         if (answer.next === null) {

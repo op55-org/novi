@@ -301,6 +301,35 @@ describe("a table's source", () => {
     expect(states.length).toBe(server.asked.length);
   });
 
+  it("says where a list ends when asked past it, read on from the last place or known already", async () => {
+    const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
+    const source = tableSource({ columns: COLUMNS, read: server.read });
+    const first = await source.rows(request({ limit: 10 }), signal());
+    // Past the end, not read yet: the window skipped past it finds nothing, and the rows from
+    // the last place are read on to where they end.
+    const past = await source.rows(
+      request({ snapshot: first.snapshot, offset: 70, limit: 5 }),
+      signal(),
+    );
+    expect(past.length).toBe(0);
+    expect(past.total).toBe(50);
+    const asked = server.asked.length;
+    // Past the end once it is known: nothing is asked.
+    const again = await source.rows(
+      request({ snapshot: first.snapshot, offset: 60, limit: 5 }),
+      signal(),
+    );
+    expect(again).toMatchObject({ length: 0, total: 50 });
+    expect(server.asked.length).toBe(asked);
+    // Rows inside it still read, from the places that reading on gave.
+    const inside = await source.rows(
+      request({ snapshot: first.snapshot, offset: 45, limit: 10 }),
+      signal(),
+    );
+    expect(values(inside, "id")).toEqual(ROWS.slice(45).map((row) => row.id));
+    expect(inside.total).toBe(50);
+  });
+
   it("asks for no sort of its own where the headers show the question's order", async () => {
     const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
     const sorted = [{ field: "amount", order: "descending" as const }];
