@@ -343,6 +343,10 @@ const column = (
   lossy: false,
 });
 
+/** The refusal of a step, loading or combining, past the memory it is given. */
+const OUT_OF_MEMORY =
+  "Combining these data sources needs more memory than Novi gives one question. Filter or summarize the largest of them in a question of its own first, then combine that.";
+
 /** Opens a combining database, gives it to `body`, and always closes it. */
 async function withDatabase<T>(
   body: (database: CombiningDatabase) => Promise<T>,
@@ -567,8 +571,22 @@ describe("combining in DuckDB", { timeout: 30_000 }, () => {
             "SELECT count(DISTINCT range::VARCHAR || 'padding-padding') FROM range(3000000)",
           ),
         );
-        expect(refused.code).toBe("query-too-large");
-        expect(refused.message).toMatch(/^Combining these data sources needed more memory/);
+        expect(refused).toEqual({ code: "query-too-large", message: OUT_OF_MEMORY });
+      },
+      16 * 1024 * 1024,
+    );
+  });
+
+  it("fails loading an input past the memory it is given, in the same words", async () => {
+    await withDatabase(
+      async (database) => {
+        const wide = Array.from({ length: 4_000 }, (_, at) => `${"x".repeat(10_000)}${at}`);
+        const refused = await failure(
+          database.load("i1", [{ column: column("string", wide), label: "Body of Wide" }], 4_000, {
+            position: false,
+          }),
+        );
+        expect(refused).toEqual({ code: "query-too-large", message: OUT_OF_MEMORY });
       },
       16 * 1024 * 1024,
     );

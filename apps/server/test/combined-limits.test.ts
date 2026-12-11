@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join as joinPath } from "node:path";
 import {
   call,
   col,
@@ -521,5 +523,76 @@ describe("a combined download", () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     expect(memory.held).toBe(0);
+  });
+});
+
+describe("the memory one combining step may use", () => {
+  let world: CombinedWorld;
+  beforeAll(async () => {
+    world = await buildCombinedWorld({
+      numbers: 5_000,
+      // 4,000 rows of text of 5,000 characters: 20 MB, within what one input may hold.
+      shopSql: `CREATE TABLE wide (id INTEGER PRIMARY KEY, customer_id INTEGER, body TEXT);
+        INSERT INTO wide
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4000)
+        SELECT i, i % 7 + 1, replace(hex(zeroblob(5000)), '00', 'x') || i FROM n`,
+      runLimits: { combineMemoryBytes: 16 * 1024 * 1024 },
+    });
+  }, 120_000);
+  afterAll(() => world?.stop());
+
+  const OUT_OF_MEMORY =
+    "Combining these data sources needs more memory than Novi gives one question. Filter or summarize the largest of them in a question of its own first, then combine that.";
+
+  /** What is left of a refused run: places to combine, and result memory once its inputs end. */
+  async function left() {
+    const { memory, combining } = world.server.services.pipeline;
+    for (let round = 0; round < 500 && memory.held > 0; round++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    return { combining: combining.taken + combining.waiting, memory: memory.held };
+  }
+
+  it.each([
+    [
+      "an input of wide text",
+      (): StructuredQuery => ({
+        ...world.table("shop", "wide"),
+        stages: [
+          {
+            joins: [join(world, "c", "copy", "customers", ["customer_id", "id"])],
+            fields: [col("id"), col("body"), col("name", { join: "c" })],
+          },
+        ],
+      }),
+    ],
+    [
+      "a join that multiplies rows",
+      (): StructuredQuery => ({
+        ...world.table("shop", "numbers"),
+        stages: [
+          {
+            joins: [join(world, "o", "copy", "numbers", ["customer_id", "customer_id"])],
+            breakouts: [
+              { name: "mine", expr: col("label") },
+              { name: "theirs", expr: col("label", { join: "o" }) },
+            ],
+            aggregations: [{ name: "n", expr: call("count", []) }],
+          },
+        ],
+      }),
+    ],
+  ])("refuses %s past it in words a person can act on, and writes no file", async (_, query) => {
+    const spill = joinPath(process.cwd(), ".tmp");
+    const before = existsSync(spill);
+    const error = await runError(world.clients.builder, runRoutes.adHoc, {
+      body: { query: query() },
+    });
+    expect({ code: error.code, message: error.message }).toEqual({
+      code: "query-too-large",
+      message: OUT_OF_MEMORY,
+    });
+    expect(existsSync(spill)).toBe(before);
+    expect(await left()).toEqual({ combining: 0, memory: 0 });
   });
 });

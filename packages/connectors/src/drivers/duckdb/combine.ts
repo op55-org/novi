@@ -158,16 +158,25 @@ function columnLoad(column: KeptColumn, label: string): ColumnLoad {
   }
 }
 
+/**
+ * A step past the memory it is given, loading or combining: refused in
+ * words a person can act on. It never spills: the database has no
+ * directory to write to.
+ */
+function outOfMemory(error: unknown): NoviError | null {
+  // A statement's words, and an appender's ("Failed to append: could not allocate block …").
+  return /^Out of Memory Error|could not allocate block/i.test(messageOf(error))
+    ? new NoviError(
+        "query-too-large",
+        "Combining these data sources needs more memory than Novi gives one question. Filter or summarize the largest of them in a question of its own first, then combine that.",
+      )
+    : null;
+}
+
 /** Failures of the statement that combines, in words about combining. */
 function combiningError(error: unknown): unknown {
   if (error instanceof NoviError) return error;
-  if (/^Out of Memory Error/i.test(messageOf(error))) {
-    return new NoviError(
-      "query-too-large",
-      "Combining these data sources needed more memory than Novi gives one question. Filter the question to fewer rows, or group it.",
-    );
-  }
-  return translate(error);
+  return outOfMemory(error) ?? translate(error);
 }
 
 class CombiningDuckdb implements CombiningDatabase {
@@ -258,6 +267,8 @@ class CombiningDuckdb implements CombiningDatabase {
       appender.flushSync();
     } catch (error) {
       if (error instanceof NoviError) throw error;
+      const tooLarge = outOfMemory(error);
+      if (tooLarge !== null) throw tooLarge;
       const label = columns[at]?.label;
       throw new NoviError(
         "query-failed",
