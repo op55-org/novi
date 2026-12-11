@@ -15,7 +15,7 @@ import type {
   StructuredQuery,
   TableMetadata,
 } from "@novi/core";
-import { nativeQuerySchema, querySchema } from "@novi/core";
+import { idSchema, nativeQuerySchema, querySchema } from "@novi/core";
 import {
   extraStatement,
   hasErrors,
@@ -602,9 +602,9 @@ export class FakeQuestionApi {
     // As the server's contracts: a change takes only what it names, and refuses anything else.
     const known =
       route === "POST /api/v1/questions"
-        ? ["name", "description", "collectionId", "dashboardId", "query", "visualization"]
+        ? ["name", "description", "collectionId", "dashboardId", "query", "visualization", "draftId"]
         : /^PATCH \/api\/v1\/questions\/[^/]+$/.test(route)
-          ? ["revision", "name", "description", "query", "visualization"]
+          ? ["revision", "name", "description", "query", "visualization", "draftId"]
           : null;
     const unknown =
       known === null ? undefined : Object.keys(body).find((key) => !known.includes(key));
@@ -614,6 +614,9 @@ export class FakeQuestionApi {
         "invalid-request",
         `The request is not valid: unknown field "${unknown}".`,
       );
+    }
+    if (known !== null && body.draftId !== undefined && !idSchema.safeParse(body.draftId).success) {
+      return refuse(400, "invalid-request", "The request is not valid: draftId (body).");
     }
     if (route === "POST /api/v1/questions") return this.create(body);
     const dependents = /^GET \/api\/v1\/questions\/([^/]+)\/dependents$/.exec(route);
@@ -668,7 +671,8 @@ export class FakeQuestionApi {
       if (body.revision !== found.revision) {
         return refuse(409, "conflict", "Someone saved this question after you read it.");
       }
-      const { revision: _revision, ...changes } = body;
+      // The agent's draft it names is finished, not kept on the question.
+      const { revision: _revision, draftId: _draftId, ...changes } = body;
       const next = { ...found, ...changes, revision: found.revision + 1 } as Question;
       this.questions.set(next.id, next);
       return ok(next);

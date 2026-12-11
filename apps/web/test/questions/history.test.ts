@@ -232,6 +232,18 @@ describe("an unsaved question kept in the tab", () => {
       ).toHaveProperty("error");
     }
   });
+
+  it("keeps the agent's draft it was opened from, apart from what it asks, and refuses one that is not an id", () => {
+    const fromDraft = "0193b000-0000-7000-8000-0000000a9003";
+    const draft: QuestionDraft = { ...draftOf(ordersQuery()), fromDraft };
+    const store = keep();
+    const read = readDraftAddress(store, draftAddress(store, draft));
+    expect(read.kind === "draft" && read.draft.fromDraft).toBe(fromDraft);
+    expect(sameContent(draft, draftOf(ordersQuery()))).toBe(true);
+    expect(
+      readDraftDocument({ version: 1, ...draftOf(ordersQuery()), fromDraft: "not an id" }),
+    ).toHaveProperty("error");
+  });
 });
 
 describe("a draft and its revision", () => {

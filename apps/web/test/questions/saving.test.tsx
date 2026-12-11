@@ -545,3 +545,47 @@ describe("a rename and Save changes of one question", () => {
     expect(api.questions.get(ID)).toMatchObject({ collectionId: OTHER_COLLECTION_ID, revision: 3 });
   });
 });
+
+describe("a question an agent drafted", () => {
+  useBoxes(1200, 800);
+  const DRAFT = "0193b000-0000-7000-8000-0000000a9002";
+
+  it("names the draft in the save of its changes, and in no save after", async () => {
+    const { api, counted } = shop();
+    const drafted = { ...counted, stages: [{ ...counted.stages[0], limit: 10 }] };
+    openQuestion(
+      api,
+      withDraft(`/question/${ID}`, { ...draftOf(drafted), revision: 1, fromDraft: DRAFT }),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.updates).toHaveLength(1));
+    expect(api.updates[0]).toMatchObject({ revision: 1, draftId: DRAFT });
+    expect(await screen.findByText(toastSaying("Saved"))).toBeDefined();
+
+    const editor = await openLimit(user);
+    await user.click(within(editor).getByRole("button", { name: "100 rows" }));
+    await user.click(await screen.findByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.updates).toHaveLength(2));
+    expect(api.updates[1]).toMatchObject({ revision: 2 });
+    expect(api.updates[1]).not.toHaveProperty("draftId");
+  });
+
+  it("names the draft in the save of it as a new question", async () => {
+    const { api } = shop();
+    openQuestion(
+      api,
+      withDraft("/question/new", {
+        ...draftOf(ordersQuery()),
+        proposed: { name: "Orders, as drafted", collectionId: null },
+        fromDraft: DRAFT,
+      }),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save question" });
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]).toMatchObject({ name: "Orders, as drafted", draftId: DRAFT });
+  });
+});

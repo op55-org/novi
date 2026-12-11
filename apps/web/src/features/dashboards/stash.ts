@@ -3,6 +3,7 @@ import {
   cardQuestionSchema,
   cardWiringSchema,
   dashboardDocumentSchema,
+  idSchema,
   type OwnedQuestion,
   ownedQuestionSchema,
   type QueryColumn,
@@ -37,6 +38,8 @@ export interface StashedEdit {
    * for the person's choice (`asked`): kept until it is saved or chosen.
    */
   saving?: "sent" | "asked" | undefined;
+  /** The agent's draft the changes were opened from (`EditorState.fromDraft`). */
+  fromDraft?: string | undefined;
   at: number;
 }
 
@@ -74,12 +77,15 @@ export function peekStashedEdit(keep: KeptWork, dashboardId: string): StashedEdi
   const base = readDraft(kept.base);
   const draft = readDraft(kept.draft);
   if (!base || !draft) return null;
+  const fromDraft = kept.fromDraft;
+  if (fromDraft !== undefined && !idSchema.safeParse(fromDraft).success) return null;
   return {
     revision: kept.revision,
     at: kept.at,
     tabId: kept.tabId,
     forSignIn,
     ...(saving ? { saving } : {}),
+    ...(typeof fromDraft === "string" ? { fromDraft } : {}),
     base,
     draft,
   };

@@ -46,6 +46,11 @@ export interface QuestionDraft {
    * what it asks.
    */
   proposed?: { name: string; collectionId: string | null } | undefined;
+  /**
+   * The agent's draft it was opened from, which saving it finishes (the
+   * save's `draftId`). Not part of what it asks.
+   */
+  fromDraft?: string | undefined;
 }
 
 /** The version of the kept draft documents this release writes. */
@@ -83,6 +88,7 @@ function documentOf(draft: QuestionDraft): Record<string, unknown> {
     visualization: draft.visualization,
     ...(draft.revision === undefined ? {} : { revision: draft.revision }),
     ...(draft.proposed === undefined ? {} : { proposed: draft.proposed }),
+    ...(draft.fromDraft === undefined ? {} : { fromDraft: draft.fromDraft }),
   };
 }
 
@@ -111,11 +117,14 @@ export function readDraftDocument(json: unknown): QuestionDraft | { error: strin
   }
   const proposed = record.proposed === undefined ? undefined : readProposed(record.proposed);
   if (proposed === null) return broken;
+  const fromDraft = record.fromDraft;
+  if (fromDraft !== undefined && !idSchema.safeParse(fromDraft).success) return broken;
   return {
     query: query.data,
     visualization: visualization.data,
     ...(typeof revision === "number" ? { revision } : {}),
     ...(proposed === undefined ? {} : { proposed }),
+    ...(typeof fromDraft === "string" ? { fromDraft } : {}),
   };
 }
 

@@ -27,8 +27,9 @@ const route = getRouteApi("/app/drafts/$id");
  * `/drafts/:id`, where an agent's draft opens: the page the person knows
  * takes it as unsaved changes. A question's opens on the question page; a
  * dashboard's in its editor, a new dashboard's once the person has made
- * it. Nothing is saved until they save it. A draft that is not theirs, has
- * expired, or was saved already does not open.
+ * it. Nothing is saved until they save it, and saving it finishes the
+ * draft (the save names it). A draft that is not theirs, has expired, or
+ * was saved already does not open.
  */
 export function DraftPage() {
   const { id } = route.useParams();
@@ -82,6 +83,7 @@ function OpenQuestion({ draft }: { draft: QuestionDraft }) {
         query: draft.query,
         visualization: draft.visualization,
         revision: draft.replaces.revision,
+        fromDraft: draft.id,
       });
       void navigate({
         to: "/question/$id",
@@ -95,6 +97,7 @@ function OpenQuestion({ draft }: { draft: QuestionDraft }) {
       query: draft.query,
       visualization: draft.visualization,
       proposed: { name: draft.name, collectionId: draft.collectionId },
+      fromDraft: draft.id,
     });
     void navigate({ to: "/question/new", search: { q }, replace: true });
   }, [draft.id]);
@@ -115,6 +118,7 @@ function keepForEditor(keep: KeptWork, dashboard: Dashboard, draft: DashboardDra
       base: draftOf(dashboard),
       draft: draftOf(draft),
       tabId: null,
+      fromDraft: draft.id,
     }) !== null
   );
 }
