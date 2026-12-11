@@ -1262,6 +1262,9 @@ export async function own<T>(work: Promise<T>): Promise<T> {
   }
 }
 
+/** How much sooner than asked a timer may fire, by its rounding to whole milliseconds. */
+const TIMER_ROUNDING_MS = 2;
+
 /**
  * Room for a result as its rows arrive (`ResultRoom`): `hold` grows to what
  * the rows taken in come to, waiting while the server has no room for them
@@ -1283,10 +1286,21 @@ export function growing(
   let left = context.env.services.pipeline.limits.queueWaitMs;
   const grow = async (bytes: number) => {
     const from = performance.now();
+    // The wait ends by what is left of the result's waits, or by its time, whichever is sooner.
+    const untilDeadline = deadline() - Date.now();
+    const limit = Math.min(left, untilDeadline);
     try {
-      await hold.grow(bytes, signal, Math.min(from + left, from + (deadline() - Date.now())));
+      await hold.grow(bytes, signal, from + limit);
     } catch (error) {
-      if (isNoviError(error) && error.code === "rate-limited" && Date.now() >= deadline()) {
+      // Its time ended the wait: a refusal once the time it was given has passed (a timer
+      // fires no sooner than asked, give or take its rounding), where its time was the sooner.
+      const waitedOut = performance.now() - from >= limit - TIMER_ROUNDING_MS;
+      if (
+        isNoviError(error) &&
+        error.code === "rate-limited" &&
+        untilDeadline <= left &&
+        waitedOut
+      ) {
         throw stoppedError("timeout");
       }
       if (options.own && isNoviError(error) && OWN_REFUSALS.has(error.code)) {
