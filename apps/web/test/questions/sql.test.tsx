@@ -579,7 +579,12 @@ describe("a built question", () => {
       text: 'SELECT "i1"."id", "i2"."name" FROM "i1" LEFT JOIN "i2" ON "i1"."c1" = "i2"."c0"',
       params: [],
       inputs: [
-        { source: "Shop", name: "Orders", text: 'SELECT "id", "customer_id" FROM "orders"', params: [] },
+        {
+          source: "Shop",
+          name: "Orders",
+          text: 'SELECT "id", "customer_id" FROM "orders"',
+          params: [],
+        },
         {
           source: "CRM",
           name: "Customers",
