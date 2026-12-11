@@ -339,7 +339,21 @@ export function chartToSVG(
     throw new NoviError("unsupported", `A ${drawing.kind} is drawn as a page, not as an image.`);
   }
   const options = { ...drawing.options, width: size.width, height: size.height };
-  return measureText === undefined ? renderToSVG(options) : renderToSVG(options, { measureText });
+  const settings = measureText === undefined ? {} : { measureText };
+  // Each item carries its tooltip as a title, which viewers show under the
+  // pointer; Herceg refuses titles for a map, a custom mark, and more items
+  // than it titles, and such a chart is written without them.
+  try {
+    return renderToSVG(options, { ...settings, tooltip: "title" });
+  } catch (error) {
+    if (!refusesTitles(error)) throw error;
+    return renderToSVG(options, settings);
+  }
+}
+
+/** Whether Herceg refused a chart's titles, and would write it without. */
+function refusesTitles(error: unknown): boolean {
+  return error instanceof Error && error.message.startsWith("renderToSVG tooltip:");
 }
 
 /**

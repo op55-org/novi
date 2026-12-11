@@ -2922,7 +2922,9 @@ like the whole; their rows are downloaded as files instead. A
 self-drawn visualization without `toSVG` offers none either.
 
 In Node, Herceg writes charts as SVG and PDF; `drawPicture` runs there
-too, for scheduled reports.
+too, for scheduled reports. A chart written as SVG carries each item's
+tooltip as a title, which viewers show under the pointer, where Herceg
+titles its marks: every chart but a map, and none past 5,000 items.
 
 ## Dashboards
 

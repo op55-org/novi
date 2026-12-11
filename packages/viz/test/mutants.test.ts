@@ -11,6 +11,7 @@ import {
   rule,
   table,
   text,
+  treemap,
   waterfall,
 } from "herceg";
 import type { FieldRule } from "herceg/fields";
@@ -1314,6 +1315,31 @@ describe("a waterfall made to be wrong", () => {
     });
     expect(faultsOf(mutant, "waterfall", result, settings)).toContainEqual(
       expect.stringMatching(/steps do not reach from the total before them/),
+    );
+  });
+});
+
+describe("tooltips made to say what no row says", () => {
+  it("a treemap whose titles write a number of no row's fails: its titles are read for their numbers", async () => {
+    const { revenueByCategoryAndProduct } = fixtures as unknown as Record<string, () => ResultSet>;
+    const made =
+      (await registry.get("treemap")?.example?.())?.result ?? revenueByCategoryAndProduct?.();
+    if (made === undefined) throw new Error("no treemap to draw");
+    const result = made;
+    expect(faultsOf(await registry.load("treemap"), "treemap", result, {})).toEqual([]);
+    const mutant = await changed("treemap", (input, build) => {
+      const drawing = chart(build(input));
+      const own = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.treemap;
+      if (own === undefined || info === undefined) throw new Error("no treemap mark");
+      const mark = treemap(info.table, {
+        ...optionsOf<Parameters<typeof treemap>[1]>(own),
+        tooltip: { content: [{ series: true }, " 999,999"] },
+      });
+      return { ...drawing, options: { ...drawing.options, marks: [mark] } };
+    });
+    expect(faultsOf(mutant, "treemap", result, {})).toContainEqual(
+      expect.stringMatching(/^\d+ tooltips write what no row says/),
     );
   });
 });

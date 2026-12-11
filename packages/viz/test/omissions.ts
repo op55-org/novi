@@ -55,16 +55,17 @@ export function reported(
   const options = { ...drawing.options, width: size.width, height: size.height };
   // Charts of these are drawn once with their titles; any other's titled
   // marks are drawn apart for them (`tooltipsOf`).
-  const titled = drawing.options.marks.every((mark) =>
-    DRAWN_TITLED.has(String(specOf(mark)?.type)),
-  );
+  const titled = drawing.options.marks.every((mark) => !UNTITLED.has(String(specOf(mark)?.type)));
+  // Titles Herceg puts on the shapes it paints (a box plot's, a candle's)
+  // are read, and the drawing is read again without them.
+  let titles: string[] | undefined;
   if (titled)
     try {
       const { output, reports, items, unlisted } = renderToSVG(options, {
         report: "items",
         tooltip: "title",
       });
-      const titles = [...output.matchAll(/<title>([^<]*)<\/title>/g)].map((match) =>
+      titles = [...output.matchAll(/<title>([^<]*)<\/title>/g)].map((match) =>
         decoded(match[1] ?? ""),
       );
       const svg = output.replace(HIT_TARGET, "");
@@ -77,21 +78,21 @@ export function reported(
     }
   try {
     const { output, reports, items, unlisted } = renderToSVG(options, { report: "items" });
-    return { svg: output, report: reports[0], titles: undefined, listed: { items, unlisted } };
+    return { svg: output, report: reports[0], titles, listed: { items, unlisted } };
   } catch (error) {
     // Past its budget, Herceg refuses the list whole; the drawing is read without it.
     if (!(error instanceof Error) || !error.message.includes('"items" lists at most')) throw error;
     const { output, reports } = renderToSVG(options, { report: true });
-    return { svg: output, report: reports[0], titles: undefined, listed: undefined };
+    return { svg: output, report: reports[0], titles, listed: undefined };
   }
 }
 
 /**
- * The marks a chart is drawn once with its titles for: bars, lines,
- * points, and waterfalls, and the rules and text that export beside titled
- * marks with none (Herceg's guide, "Export", Native titles).
+ * The marks Herceg refuses titles for in SVG (its guide, "Export", Native
+ * titles): a chart of any of them is drawn without; every other is drawn
+ * once with its titles, its rules and text beside them with none.
  */
-const DRAWN_TITLED = new Set(["bar", "line", "point", "waterfall", "rule", "text"]);
+const UNTITLED = new Set(["geopoint", "geoshape"]);
 
 /** A tooltip's hit target: an unfilled shape that takes the pointer and holds only its title. */
 const HIT_TARGET = /<([a-z]+)\b[^>]*pointer-events="all"[^>]*><title>[^<]*<\/title><\/\1>/g;

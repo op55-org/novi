@@ -544,10 +544,13 @@ over each variation; one still left fails, naming it.
 - writes what its rows are (`test/texts.ts`): value labels, the names
   along a category axis and their order (the result's, rising, or
   falling, as set), legend entries, a pie's and a funnel's labels, a
-  tile's number, and every tooltip Herceg writes for bars, lines,
-  points, areas, heatmap cells, sectors, and funnel stages (up to the
-  5,000 Herceg writes in one SVG), each held to the result through the
-  column's display; its text alternative writes a bar's, a line's, an
+  tile's number, and every tooltip Herceg writes as a title (up to the
+  5,000 it writes in one SVG): those of bars, lines, points, areas,
+  heatmap cells, sectors, funnel stages, and waterfall steps word for
+  word, each held to the result through the column's display, and any
+  other chart's for the numbers they write, each one its rows say (a
+  value, a group's total, a share, a scale's ends that hold what is
+  drawn, or what Herceg reckons of rows within their extent); its text alternative writes a bar's, a line's, an
   area's, or a point's values as their columns do, and where a value
   axis writes its ticks short ("48.2K") no tooltip or text alternative
   does;
