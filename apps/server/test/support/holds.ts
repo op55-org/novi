@@ -10,13 +10,14 @@ import {
  * Points a run can be held at between two of its steps, for tests that
  * act while it is there: a data source's statement before it reaches the
  * engine, and the combining step's loading of an input and its statement.
- * A hold catches the next arrival at its point that matches; a stop while
+ * A hold catches the next arrival at its point that matches (a statement's
+ * text, where it gives one); a stop while
  * held ends that arrival as the engine would (`cancelled`), and is counted.
  */
 export type HoldPoint =
   | { at: "statement"; text?: RegExp | undefined }
   | { at: "load" }
-  | { at: "combine" };
+  | { at: "combine"; text?: RegExp | undefined };
 
 export interface Held {
   /** Resolves when an arrival reaches the point, and waits there. */
@@ -55,7 +56,7 @@ export function createHolds(): Holds {
   const pending: Pending[] = [];
   const seen: Seen = { started: 0, stopped: 0, opened: 0, closed: 0 };
   const matches = (point: HoldPoint, at: HoldPoint["at"], text: string) =>
-    point.at === at && (point.at !== "statement" || (point.text?.test(text) ?? true));
+    point.at === at && (point.at === "load" || (point.text?.test(text) ?? true));
 
   /** Waits where a hold catches this arrival; a stop meanwhile ends it. */
   const arrive = async (at: HoldPoint["at"], text: string, signal: AbortSignal | undefined) => {

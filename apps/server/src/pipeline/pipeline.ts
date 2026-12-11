@@ -164,7 +164,7 @@ export function createPipeline(
     claims,
     stops: new Stops(),
     memory: new ResultMemory(resolved.heldResultBytes, resolved.queueWaitMs),
-    combining: new CombiningPlaces(resolved.combineAtOnce),
+    combining: new CombiningPlaces(resolved),
     cache,
     lifetime: lifetime.signal,
     refreshing: new Set(),

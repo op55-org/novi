@@ -55,6 +55,7 @@ import {
   lookUpCache,
   need,
   own,
+  personOf,
   publicError,
   type RunContext,
   type RunDatasource,
@@ -957,7 +958,9 @@ export async function executeCombined(
       control.setState("running");
       return got;
     };
-    placeBack = await waited(places.enter(control.signal, turnBy));
+    placeBack = await waited(
+      places.enter(personOf(context.env, context.spec.kind), control.signal, turnBy),
+    );
     combining = await startCombining(context, read, times, control.signal, {
       maxRows: need(context.statement, "compile").maxRows + 1,
       maxBytes: limits.maxResultBytes,
@@ -1041,7 +1044,9 @@ export async function openCombined(
       context.deadline += Date.now() - from;
       return got;
     };
-    placeBack = await waited(places.enter(signal, turnBy));
+    placeBack = await waited(
+      places.enter(personOf(context.env, context.spec.kind), signal, turnBy),
+    );
     const deadline = Math.min(context.deadline, Date.now() + limits.timeoutMs);
     combining = await startCombining(context, read, times, signal, {
       maxRows: run.maxRows,

@@ -200,7 +200,11 @@ describe("the run an execution runs as leaving", () => {
     const { executions, combining } = world.server.services.pipeline;
     const never = new AbortController().signal;
     const far = performance.now() + 60_000;
-    const taken = [await combining.enter(never, far), await combining.enter(never, far)];
+    // Both places are other people's.
+    const taken = [
+      await combining.enter("someone", never, far),
+      await combining.enter("someone else", never, far),
+    ];
     const leaving = new AbortController();
     const first = start(world.clients.builder, combinedCount(), leaving.signal);
     await waitFor(() => combining.waiting === 1, "the run to wait for a place to combine");
@@ -234,6 +238,51 @@ describe("the time of a question over several data sources", () => {
     } finally {
       vi.useRealTimers();
     }
+    expect(await held()).toEqual(NOTHING);
+  });
+});
+
+describe("places to combine, a person's", () => {
+  it("leave another person's combined run served while one person runs twenty at once", async () => {
+    const { combining } = world.server.services.pipeline;
+    const builder = (await world.clients.builder.me()).user.id;
+    // Two of the builder's combining steps are held, should they hold both places.
+    const counted = /count\(/i;
+    const holdsOfTheirs = [
+      holds.hold({ at: "combine", text: counted }),
+      holds.hold({ at: "combine", text: counted }),
+    ];
+    const twenty = Array.from({ length: 20 }, (_, at) =>
+      start(world.clients.builder, {
+        ...combinedCount(),
+        stages: [
+          {
+            ...combinedCount().stages[0],
+            filters: [call(">", [col("id"), { type: "literal", value: -at }])],
+          },
+        ],
+      }),
+    );
+    await holdsOfTheirs[0]?.reached;
+    await waitFor(
+      () => combining.waitingFor(builder) >= 1,
+      "another of the builder's runs to wait for a place to combine",
+    );
+    expect(combining.holding(builder)).toBe(1);
+    // Another person's question over several sources, counting nothing, is combined at once.
+    const theirs = await start(other, {
+      ...world.table("shop", "orders"),
+      stages: [
+        {
+          ...combinedCount().stages[0],
+          aggregations: undefined,
+          fields: [col("id"), col("name", { join: "c" })],
+        },
+      ],
+    });
+    expect(theirs).toBe("answered");
+    for (const each of holdsOfTheirs) each.release();
+    expect(await Promise.all(twenty)).toEqual(Array.from({ length: 20 }, () => "answered"));
     expect(await held()).toEqual(NOTHING);
   });
 });

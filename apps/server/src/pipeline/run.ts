@@ -1184,7 +1184,7 @@ function admission(context: RunContext) {
  * system's work, or for a refresh, which does the work of a run that had
  * them.
  */
-function personOf(env: RunEnvironment, kind: RunKind): string | null {
+export function personOf(env: RunEnvironment, kind: RunKind): string | null {
   return env.subject.type === "user" && kind !== "refresh" ? env.subject.userId : null;
 }
 
