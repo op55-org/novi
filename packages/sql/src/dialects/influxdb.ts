@@ -274,6 +274,9 @@ function truncateTime(local: Sql, unit: Exclude<TimeUnit, "week">): Sql {
       return milliseconds(sql`make_date(${part("year")}, (${part("month")} - 1) / 3 * 3 + 1, 1)`);
     case "year":
       return milliseconds(sql`make_date(${part("year")}, 1, 1)`);
+    default:
+      // A unit outside the closed set is a programming error, never text (`word`).
+      throw new Error(`There is no SQL word for "${String(unit)}".`);
   }
 }
 
