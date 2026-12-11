@@ -108,6 +108,21 @@ describe("a table's groups", () => {
     expect(grid(none.drawing).groupBy).toBeUndefined();
   });
 
+  it("draws the grouping columns first, where a group's row names its group", async () => {
+    const result = fixtures.rawOrders(20);
+    const names = result.columns.map((column) => column.name);
+    const order = (drawing: Drawing) => grid(drawing).columns.map((column) => column.column);
+    // The order a person chose stands until the rows are grouped, and comes back after.
+    expect(order((await draw("table", result)).drawing)).toEqual(names);
+    const grouped = await draw("table", result, { groupBy: ["product__category", "status"] });
+    expect(order(grouped.drawing)).toEqual([
+      "product__category",
+      "status",
+      ...names.filter((name) => name !== "product__category" && name !== "status"),
+    ]);
+    expect(grouped.settings).toMatchObject({ order: names });
+  });
+
   it("says on a group's row its value, how many rows it holds, and their totals", async () => {
     const result = fixtures.revenueByCategoryAndStatus();
     const drawing = grid(

@@ -2695,7 +2695,11 @@ version. A question and each card keep their own.
   `groupRows`); a table that reads on groups in the database, level by
   level (the view's `groups`, with the totals' aggregates).
 - A group's row says its value and how many rows it holds, and where the
-  totals row is on, its rows' totals in the same columns.
+  totals row is on, its rows' totals in the same columns. Herceg writes a
+  group's name in the first column, so while the rows are grouped the
+  grouping columns are drawn first, outermost first: the name stands in
+  its own column, as wide as its values. The stored order is kept, and
+  comes back when the grouping is taken off.
 - A group opens and closes by its toggle, or by Enter (or Right and Left
   Arrow) on its row. A large group's rows read on as the table's do.
 - What is open stays open as windows arrive, through Refresh, through a

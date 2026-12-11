@@ -11,7 +11,8 @@ import { wordsOf } from "../../words.ts";
  * so they can be shown again, conditional colors from a column's display
  * thresholds, a totals row of the columns that add up, and the rows
  * grouped by the columns a person chose, each group's row with its value,
- * how many rows it holds, and its totals.
+ * how many rows it holds, and its totals. While the rows are grouped, the
+ * grouping columns are drawn first.
  */
 export interface TableSettings extends CommonSettings {
   /** Every column, in the order shown. */
@@ -140,7 +141,12 @@ export const implementation: VisualizationImplementation<TableSettings> = {
   },
 
   build({ result, fields, settings, context }): GridDrawing {
-    const columns: GridColumnDescription[] = settings.order.flatMap((name) => {
+    // A group's row names its group and counts its rows in the first column: the grouping
+    // columns lead, outermost first, so the name stands in its own column, as wide as its
+    // values are, and not in whatever column the order puts first (an id too narrow for it).
+    const grouping = settings.groupBy;
+    const order = [...grouping, ...settings.order.filter((name) => !grouping.includes(name))];
+    const columns: GridColumnDescription[] = order.flatMap((name) => {
       const column = columnNamed(result.columns, name);
       if (!column) return [];
       return [
