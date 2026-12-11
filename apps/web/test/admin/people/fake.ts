@@ -8,6 +8,7 @@ import {
   compareSortKeys,
   type DataGrant,
   type DatasourceSummary,
+  DEFAULT_INSTANCE_SETTINGS,
   EVERYONE_GROUP_ID,
   explainTableAccess,
   type InstanceSettings,
@@ -17,6 +18,7 @@ import {
   ROOT_COLLECTION_ID,
   resolveContentLevel,
   resolveSourceAccess,
+  settingsRoutes,
   type TableMetadata,
 } from "@novi/core";
 import { vi } from "vitest";
@@ -74,6 +76,8 @@ interface Group {
   id: string;
   name: string;
   kind: "everyone" | "administrators" | "custom";
+  /** Raised by every change of its name, as the server does. */
+  revision: number;
 }
 
 interface MembershipRow {
@@ -85,8 +89,11 @@ interface MembershipRow {
 export class FakePeopleNovi {
   people = new Map<string, Person>();
   groups = new Map<string, Group>([
-    [EVERYONE_GROUP_ID, { id: EVERYONE_GROUP_ID, name: "Everyone", kind: "everyone" }],
-    [ADMIN_GROUP_ID, { id: ADMIN_GROUP_ID, name: "Administrators", kind: "administrators" }],
+    [EVERYONE_GROUP_ID, { id: EVERYONE_GROUP_ID, name: "Everyone", kind: "everyone", revision: 1 }],
+    [
+      ADMIN_GROUP_ID,
+      { id: ADMIN_GROUP_ID, name: "Administrators", kind: "administrators", revision: 1 },
+    ],
   ]);
   memberships: MembershipRow[] = [];
   /** The groups each question of what an invitation gives was asked for, in order. */
@@ -108,7 +115,7 @@ export class FakePeopleNovi {
       audience: { kind: "everyone" },
     },
   ];
-  settings: InstanceSettings = { siteName: "Novi", reportTimeZone: "UTC", weekStart: 1 };
+  settings: InstanceSettings = { ...DEFAULT_INSTANCE_SETTINGS };
   settingsRevision = 0;
   /** One-time links made so far. */
   links = 0;
@@ -167,7 +174,7 @@ export class FakePeopleNovi {
   /** A group by name, made when missing. */
   group(name: string): Group {
     for (const group of this.groups.values()) if (group.name === name) return group;
-    const made: Group = { id: newId(), name, kind: "custom" };
+    const made: Group = { id: newId(), name, kind: "custom", revision: 1 };
     this.groups.set(made.id, made);
     return made;
   }
@@ -378,6 +385,7 @@ export class FakePeopleNovi {
       canEdit: group.kind === "custom",
       canDelete: group.kind === "custom",
       canManageMembers: group.kind !== "everyone",
+      revision: group.revision,
     };
   }
 
@@ -663,9 +671,17 @@ export class FakePeopleNovi {
       if (!found) return refuse(404, "not-found", "There is no such group.");
       if (method === "GET" && group[2]) return this.members(found);
       if (method === "PATCH") {
+        if (body.revision !== found.revision) {
+          return refuse(
+            409,
+            "conflict",
+            `Someone changed ${found.name} while you were editing. Reload it and make your changes again.`,
+          );
+        }
         if (found.kind !== "custom")
           return refuse(403, "forbidden", "Built-in groups keep their names.");
         found.name = String(body.name ?? found.name);
+        found.revision++;
         return ok(this.groupDetail(found));
       }
       if (method === "DELETE") {
@@ -741,7 +757,17 @@ export class FakePeopleNovi {
       return ok({ ...this.settings, revision: this.settingsRevision, limits: LIMITS });
     }
     if (route === "PATCH /api/v1/settings") {
-      const { revision, ...changes } = body;
+      // As the server does: what the contract refuses is refused before the revision is read.
+      const parsed = settingsRoutes.update.body?.safeParse(body);
+      if (!parsed?.success) {
+        return refuse(400, "invalid-request", "The request is not valid.", {
+          issues: parsed?.error.issues.map((issue) => ({
+            path: ["body", ...issue.path].join("."),
+            message: issue.message,
+          })),
+        });
+      }
+      const { revision, ...changes } = parsed.data;
       if (revision !== this.settingsRevision) {
         return refuse(
           409,

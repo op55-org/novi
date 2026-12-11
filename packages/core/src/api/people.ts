@@ -115,6 +115,8 @@ export const groupDetailSchema = z.strictObject({
   canDelete: z.boolean(),
   /** Whether members can be added and removed (not for Everyone). */
   canManageMembers: z.boolean(),
+  /** Raised by every change of its name or description. A change names the revision it read. */
+  revision: z.number().int().min(1),
 });
 export type GroupDetail = z.infer<typeof groupDetailSchema>;
 
@@ -317,11 +319,14 @@ export const groupRoutes = {
     access: "admin",
     params: idParamsSchema,
     body: z.strictObject({
+      /** The revision read; refused with `conflict` when someone changed the group since. */
+      revision: z.number().int().min(1),
       name: entityNameSchema.optional(),
       description: descriptionSchema.optional(),
     }),
     response: groupDetailSchema,
-    summary: "Renames a group or changes its description. Built-in groups keep their names.",
+    summary:
+      "Renames a group or changes its description. Refused with `conflict` when someone changed it since `revision`. Built-in groups keep their names.",
   }),
   delete: defineRoute({
     method: "DELETE",

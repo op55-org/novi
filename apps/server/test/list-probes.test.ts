@@ -80,9 +80,9 @@ describe.each(DATABASES)("a part that stopped where hidden names are, on %s", (d
     ];
     await db.execute(sql`
       insert into questions (id, collection_id, name, sort_key, datasource_id, query_type, query,
-        read_tables, reads_basis, built_on, visualization, result_columns, revision, created_at, updated_at)
+        read_tables, reads_basis, built_on, depth, visualization, result_columns, revision, created_at, updated_at)
       select gen_random_uuid(), ${box}::uuid, n.name, n.key, q.datasource_id, q.query_type, q.query,
-        q.read_tables, q.reads_basis, q.built_on, q.visualization, q.result_columns, 1, now(), now()
+        q.read_tables, q.reads_basis, q.built_on, q.depth, q.visualization, q.result_columns, 1, now(), now()
       from questions q, unnest(${sql.param(questionNames)}::text[],
         ${sql.param(questionNames.map((name) => nameSortKey(name)))}::text[]) as n(name, key)
       where q.id = ${world.ids.salariesQuestion}::uuid`);

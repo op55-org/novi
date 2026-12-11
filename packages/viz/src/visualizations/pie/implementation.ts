@@ -1,3 +1,4 @@
+import { SERIES_SETTINGS_KEY } from "@novi/core";
 import {
   type ChartConfig,
   type ChartMark,
@@ -92,7 +93,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
             accepts: { role: "dimension", families: ["string", "boolean"] },
             min: 1,
             max: 1,
-            owns: ["seriesSettings"],
+            owns: [SERIES_SETTINGS_KEY],
           },
           {
             kind: "column",

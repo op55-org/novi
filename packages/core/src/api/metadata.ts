@@ -16,10 +16,10 @@ import { defineRoute } from "../route.ts";
 import { fieldDisplaySchema, semanticTypeSchema } from "../types.ts";
 import {
   descriptionSchema,
-  entityNameSchema,
   idParamsSchema,
   partQueryShape,
   partShape,
+  placeNameSchema,
 } from "./common.ts";
 
 /**
@@ -162,7 +162,7 @@ export const metadataRoutes = {
     access: "admin",
     params: idParamsSchema,
     body: z.strictObject({
-      displayName: entityNameSchema.optional(),
+      displayName: placeNameSchema("The table's name").optional(),
       description: descriptionSchema.optional(),
       visible: z.boolean().optional(),
       /**
@@ -182,7 +182,7 @@ export const metadataRoutes = {
     access: "admin",
     params: idParamsSchema,
     body: z.strictObject({
-      displayName: entityNameSchema.optional(),
+      displayName: placeNameSchema("The field's name").optional(),
       description: descriptionSchema.optional(),
       semanticType: semanticTypeSchema.nullable().optional(),
       visibility: fieldVisibilitySchema.optional(),

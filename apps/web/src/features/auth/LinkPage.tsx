@@ -18,6 +18,7 @@ import {
   SkeletonText,
   serverFieldErrors,
 } from "../../ui/index.ts";
+import { RevokeTokensChoice } from "../account/Tokens.tsx";
 import { AuthAlert, AuthFrame } from "./AuthLayout.tsx";
 import { linkToken } from "./next.ts";
 import { useSession } from "./session.ts";
@@ -25,7 +26,9 @@ import { useSession } from "./session.ts";
 /**
  * An invitation or password reset link (`/auth/invitation#token=...`,
  * `/auth/reset-password#token=...`): says what it is for and whom, takes a
- * new password, and signs the person in.
+ * new password, and signs the person in. Where the person has tokens for
+ * agents, it offers, checked at first, to revoke them too, as a change of
+ * password does: a reset is the strongest sign the account was lost.
  */
 export function LinkPage({ kind }: { kind: "invitation" | "password-reset" }) {
   useDocumentTitle(kind === "invitation" ? t("Accept invitation") : t("Choose a new password"));
@@ -91,6 +94,7 @@ export function LinkPage({ kind }: { kind: "invitation" | "password-reset" }) {
       name={info.data.name}
       email={info.data.email}
       expiresAt={info.data.expiresAt}
+      liveTokens={info.data.liveTokens}
     />
   );
 }
@@ -101,22 +105,27 @@ function ChoosePassword({
   name,
   email,
   expiresAt,
+  liveTokens,
 }: {
   token: string;
   kind: "invitation" | "password-reset";
   name: string;
   email: string;
   expiresAt: string;
+  liveTokens: number;
 }) {
   const session = useSession();
   const [password, setPassword] = useState("");
+  const [revokeTokens, setRevokeTokens] = useState(true);
   const [tried, setTried] = useState(false);
 
   const complete = useMutation({
-    mutationFn: () => call(authRoutes.completeLink, { body: { token, password } }),
+    mutationFn: (sent: { password: string; revokeTokens: boolean }) =>
+      call(authRoutes.completeLink, { body: { token, ...sent } }),
     // The page starts clean at home, in place of the used link and its token. A new password
-    // is said, with what it did elsewhere; an accepted invitation is the home page itself.
-    onSuccess: (me) =>
+    // is said, with what it did elsewhere, as it was sent; an accepted invitation is the home
+    // page itself.
+    onSuccess: (me, sent) =>
       session.signedIn(
         me,
         "/",
@@ -125,7 +134,10 @@ function ChoosePassword({
           : {
               tone: "success",
               title: t("Password changed"),
-              description: t("You were signed out everywhere else."),
+              description:
+                sent.revokeTokens && liveTokens > 0
+                  ? t("You were signed out everywhere else, and your tokens were revoked.")
+                  : t("You were signed out everywhere else."),
             },
       ),
   });
@@ -141,7 +153,7 @@ function ChoosePassword({
     event.preventDefault();
     setTried(true);
     if (password.length < 8) return;
-    complete.mutate();
+    complete.mutate({ password, revokeTokens });
   };
 
   return (
@@ -167,6 +179,11 @@ function ChoosePassword({
             autoFocus
           />
         </Field>
+        <RevokeTokensChoice
+          count={liveTokens}
+          checked={revokeTokens}
+          onCheckedChange={setRevokeTokens}
+        />
         {/* The email, for password managers to file the new password under. */}
         <input type="email" autoComplete="username" value={email} readOnly hidden />
         {complete.error && !passwordError ? <AuthAlert>{complete.error.message}</AuthAlert> : null}

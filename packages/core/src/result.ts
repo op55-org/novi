@@ -133,8 +133,15 @@ export const resultSetSchema = z.object({
   someRows: z.object({ of: z.number().nullable() }).optional(),
   /** How long the data source took, in milliseconds. */
   durationMs: z.number().min(0),
-  /** When the result was computed, if it came from the cache (an ISO 8601 instant). */
-  cachedAt: z.string().nullable(),
+  /**
+   * When the data source answered: the instant the rows are of (an ISO
+   * 8601 instant). For a result from the cache, when it was computed; for
+   * one shared with another run's execution, when that execution's source
+   * answered.
+   */
+  computedAt: z.string(),
+  /** Whether the rows were kept from an earlier execution (the cache) rather than read now. */
+  fromCache: z.boolean(),
   /**
    * For a data source Novi copies from a service and queries in a store of
    * its own: when the copy the statement read was taken (an ISO 8601

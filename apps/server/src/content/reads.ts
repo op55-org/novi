@@ -2,7 +2,15 @@ import { isNoviError, type Query, querySchema } from "@novi/core";
 import { and, asc, eq, gt, sql } from "drizzle-orm";
 import { accessFor } from "../access/checker.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
-import { namedReads, type QuestionReads, type ReadsBasis, readsDue } from "../db/question-reads.ts";
+import {
+  depthOutOfStep,
+  MAX_DEPTH,
+  namedReads,
+  type QuestionReads,
+  type ReadsBasis,
+  readsDue,
+  repairDepths,
+} from "../db/question-reads.ts";
 import { dataSources, questions } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { systemSubject } from "../identity/subject.ts";
@@ -163,8 +171,8 @@ export async function queueReadsIfDue(
   if (row) await queueReads(services, tx, String(row.datasource_id));
 }
 
-/** How far up a change of a question is followed to those built on it (the pipeline's depth, and one). */
-const DEPENDENTS_DEPTH = 9;
+/** How far up a change of a question is followed to those built on it: past it, one is too deep to read. */
+const DEPENDENTS_DEPTH = MAX_DEPTH + 1;
 
 /**
  * Queues the job of each data source with a question that follows keys and
@@ -194,14 +202,16 @@ export async function queueReadsOfDependents(
 /**
  * Queues the job of every data source with a question that is due: what a
  * change queued nothing for (one made where no job could be queued, or
- * while its source's job was already running past it), and what a
- * migration left to work out.
+ * while its source's job was already running past it), what a migration
+ * left to work out, and a depth two saves at once left out of step.
  */
 export async function queueDueReads(services: Pick<Services, "db" | "jobs">): Promise<void> {
   const rows = rowsOf(
     await services.db.execute(sql`
       select distinct q.datasource_id::text as datasource_id from questions q
-      where q.reads_basis is not null and q.datasource_id is not null and ${dueOf("q")}`),
+      where q.datasource_id is not null and (
+        (q.reads_basis is not null and ${dueOf("q")})
+        or (q.built_on is not null and ${depthOutOfStep({ depth: sql`q.depth`, builtOn: sql`q.built_on`, readTables: sql`q.read_tables` })}))`),
   );
   for (const row of rows) await queueReads(services, services.db, String(row.datasource_id));
 }
@@ -210,14 +220,16 @@ export async function queueDueReads(services: Pick<Services, "db" | "jobs">): Pr
  * Works out again the tables read of a data source's questions that are
  * due, a batch per transaction, each written only at the revision read.
  * Goes over the source again while a pass leaves some due (a save or a
- * change of metadata meanwhile), up to `MAX_PASSES`. Returns how many it
- * wrote.
+ * change of metadata meanwhile), up to `MAX_PASSES`. Puts right first any
+ * depth of the source out of step (`repairDepths`). Returns how many rows'
+ * tables read it wrote.
  */
 export async function refreshQuestionReads(
   services: Pick<Services, "db" | "logger">,
   datasourceId: string,
   signal?: AbortSignal,
 ): Promise<number> {
+  await repairDepths(services.db, datasourceId);
   let written = 0;
   for (let pass = 0; pass < MAX_PASSES; pass++) {
     let after = "00000000-0000-0000-0000-000000000000";

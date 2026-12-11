@@ -17,7 +17,7 @@ import type { AppEnv, Router } from "../http/router.ts";
 import { audit } from "../services/audit.ts";
 import { readInstanceSettings, readSignInRequired } from "../services/settings.ts";
 import type { Services } from "../services.ts";
-import { revokePersonTokens } from "./access-tokens.ts";
+import { liveTokenCount, revokePersonTokens } from "./access-tokens.ts";
 import {
   changePassword,
   completePersonLink,
@@ -197,6 +197,8 @@ export function registerIdentityRoutes(router: Router, services: Services): void
       email: link.email,
       name: link.name,
       expiresAt: link.expiresAt.toISOString(),
+      // The link is the account: whoever holds it may set its password, and may know this.
+      liveTokens: await liveTokenCount(services.db, link.userId, services.clock.now()),
     };
   });
 

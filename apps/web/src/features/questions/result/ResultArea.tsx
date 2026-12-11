@@ -404,7 +404,6 @@ export function ResultArea({
         current ? (
           <ResultFooter
             result={result}
-            finishedAt={snapshot.finishedAt}
             onRefresh={snapshot.busy ? undefined : () => runner.retry(true)}
           />
         ) : stale && snapshot.cancelled && request ? (
@@ -492,21 +491,19 @@ const WORTH_SAYING_MS = 1000;
 /**
  * What the run of the answer shown came to: its rows (unless cut short,
  * which the drawing says), how long it took when that was a second or
- * more, and when it ran; and Refresh
+ * more, and when its data source answered (`computedAt`); and Refresh
  * for an answer from the cache. Shown only under an answer to the question
  * as it stands: one that is out of date says nothing of its own run.
  */
 function ResultFooter({
   result,
-  finishedAt,
   onRefresh,
 }: {
   result: ResultSet;
-  finishedAt: number | null;
   onRefresh: (() => void) | undefined;
 }) {
-  const cached = result.cachedAt;
-  const when = cached ?? (finishedAt === null ? null : new Date(finishedAt).toISOString());
+  const cached = result.fromCache;
+  const when = result.computedAt;
   const someRows = someRowsText(result);
   return (
     <p className="question-result__footer">
@@ -523,13 +520,11 @@ function ResultFooter({
       ) : null}
       {/* A source Novi copies: how old its copy is, in the zone the result's times are in. */}
       {result.asOf ? <span>{dataAsOf(result)}</span> : null}
-      {when ? (
-        <span>
-          {cached
-            ? t("From the cache, computed {when}", { when: formatRelative(when) })
-            : t("Ran {when}", { when: formatRelative(when) })}
-        </span>
-      ) : null}
+      <span>
+        {cached
+          ? t("From the cache, computed {when}", { when: formatRelative(when) })
+          : t("Ran {when}", { when: formatRelative(when) })}
+      </span>
       {cached && onRefresh ? <LinkButton onClick={onRefresh}>{t("Refresh")}</LinkButton> : null}
     </p>
   );

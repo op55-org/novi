@@ -320,6 +320,7 @@ export async function readsAllow(checker: AccessChecker, need: "view" | "query")
       readTables: sql`${questions.readTables}`,
       readsBasis: sql`${questions.readsBasis}`,
       builtOn: sql`${questions.builtOn}`,
+      depth: sql`${questions.depth}`,
       createdBy: sql`${questions.createdBy}`,
       collectionId: sql`${questions.collectionId}`,
     },

@@ -185,10 +185,10 @@ describe("lists read a part at a time", () => {
     const names = Array.from({ length: 20_000 }, (_, index) => `Old report ${index + 1}`);
     await world.server.services.db.execute(sql`
       insert into questions (id, collection_id, name, sort_key, datasource_id, query_type, query,
-        read_tables, reads_basis, built_on, visualization, result_columns, revision, created_at, updated_at,
+        read_tables, reads_basis, built_on, depth, visualization, result_columns, revision, created_at, updated_at,
         archived_at)
       select gen_random_uuid(), q.collection_id, n.name, n.key, q.datasource_id, q.query_type,
-        q.query, q.read_tables, q.reads_basis, q.built_on, q.visualization, q.result_columns, 1, now(), now(),
+        q.query, q.read_tables, q.reads_basis, q.built_on, q.depth, q.visualization, q.result_columns, 1, now(), now(),
         now() - (n.ordinality || ' seconds')::interval
       from questions q, unnest(${sql.param(names)}::text[],
         ${sql.param(names.map((name) => nameSortKey(name)))}::text[]) with ordinality as n(name, key, ordinality)

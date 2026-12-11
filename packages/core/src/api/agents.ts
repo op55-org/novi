@@ -7,6 +7,7 @@ import {
   entityNameSchema,
   idParamsSchema,
   instantSchema,
+  okSchema,
   partQueryShape,
   partShape,
   personSummarySchema,
@@ -160,8 +161,8 @@ const replacesSchema = z.strictObject({ id: idSchema, revision: z.number().int()
 
 /**
  * A draft an agent saved, as its owner's page opens it: a question, or a
- * dashboard with the questions that belong to it. It is the person's alone
- * and is shown nowhere but the page its link opens.
+ * dashboard with the questions that belong to it. It is the person's alone,
+ * listed to them alone (`draftRoutes.list`), and opened by its link.
  */
 export const draftSchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -192,7 +193,39 @@ export const draftSchema = z.discriminatedUnion("kind", [
 ]);
 export type Draft = z.infer<typeof draftSchema>;
 
+/**
+ * A draft as its person's list shows it: what it is, what it would replace
+ * (named as the person may still see it, null when not), and when it was
+ * made and expires.
+ */
+export const draftSummarySchema = z.strictObject({
+  id: idSchema,
+  kind: z.enum(["question", "dashboard"]),
+  name: z.string(),
+  /** Null for a new question or dashboard. */
+  replaces: z.strictObject({ id: idSchema, name: z.string().nullable() }).nullable(),
+  createdAt: instantSchema,
+  expiresAt: instantSchema,
+});
+export type DraftSummary = z.infer<typeof draftSummarySchema>;
+
 export const draftRoutes = {
+  list: defineRoute({
+    method: "GET",
+    path: "/api/v1/drafts",
+    query: z.strictObject(partQueryShape),
+    response: z.strictObject({ drafts: z.array(draftSummarySchema), ...partShape }),
+    summary:
+      "The person's own drafts from agents that are neither saved nor expired, newest first, a part at a time. Nobody, an administrator included, lists another person's.",
+  }),
+  discard: defineRoute({
+    method: "DELETE",
+    path: "/api/v1/drafts/:id",
+    params: idParamsSchema,
+    response: okSchema,
+    summary:
+      "Discards one of the person's drafts. Anyone else's, one past its expiry, and one already saved do not exist.",
+  }),
   get: defineRoute({
     method: "GET",
     path: "/api/v1/drafts/:id",

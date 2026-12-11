@@ -277,24 +277,24 @@ describe("the shared result store", () => {
     const patch = async (cacheTtlSeconds: number | null) => {
       await changeSource(admin, on.datasourceId, { cacheTtlSeconds });
     };
-    expect((await run(on, 0, "analyst", query)).result?.cachedAt).toBeNull();
-    expect((await run(on, 1, "analyst", query)).result?.cachedAt).not.toBeNull();
+    expect((await run(on, 0, "analyst", query)).result?.fromCache).toBe(false);
+    expect((await run(on, 1, "analyst", query)).result?.fromCache).toBe(true);
     expect(on.source.received).toHaveLength(1);
     // Lowered from a day to a second: what was kept for a day is not served.
     await patch(1);
     await sleep(1_200);
-    expect((await run(on, 1, "analyst", query)).result?.cachedAt).toBeNull();
+    expect((await run(on, 1, "analyst", query)).result?.fromCache).toBe(false);
     expect(on.source.received).toHaveLength(2);
     // Turned off: nothing is kept or served.
     await patch(null);
-    expect((await run(on, 0, "analyst", query)).result?.cachedAt).toBeNull();
-    expect((await run(on, 1, "analyst", query)).result?.cachedAt).toBeNull();
+    expect((await run(on, 0, "analyst", query)).result?.fromCache).toBe(false);
+    expect((await run(on, 1, "analyst", query)).result?.fromCache).toBe(false);
     expect(on.source.received).toHaveLength(4);
     expect(await count(on, sql`kind = 'cache'`)).toBe(0);
     // Turned on again: computed afresh, then served.
     await patch(60);
-    expect((await run(on, 0, "analyst", query)).result?.cachedAt).toBeNull();
-    expect((await run(on, 1, "analyst", query)).result?.cachedAt).not.toBeNull();
+    expect((await run(on, 0, "analyst", query)).result?.fromCache).toBe(false);
+    expect((await run(on, 1, "analyst", query)).result?.fromCache).toBe(true);
     expect(on.source.received).toHaveLength(5);
   });
 
@@ -405,12 +405,12 @@ describe("the shared result store", () => {
       return String(response.body);
     };
     // The same text and the same value: a date the second time, not text.
-    expect(await ask("text")).toContain('"cachedAt":null');
-    expect(await ask("date")).toContain('"cachedAt":null');
+    expect(await ask("text")).toContain('"fromCache":false');
+    expect(await ask("date")).toContain('"fromCache":false');
     expect(on.source.received).toHaveLength(2);
     expect(on.source.received[0]?.text).toBe(on.source.received[1]?.text);
     expect(on.source.received[0]?.params).toEqual(on.source.received[1]?.params);
-    expect(await ask("date")).not.toContain('"cachedAt":null');
+    expect(await ask("date")).not.toContain('"fromCache":false');
     expect(on.source.received).toHaveLength(2);
   });
 });

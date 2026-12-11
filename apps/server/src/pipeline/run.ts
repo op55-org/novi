@@ -265,6 +265,8 @@ export interface RunContext {
   release: (() => void) | null;
   /** Whether the rows came from the cache or from an identical statement already executing. */
   cacheHit: boolean;
+  /** Whether the rows were kept from an earlier execution (the cache), not read now. */
+  fromCache: boolean;
   result: ResultSet | null;
   /** For a download: the rows written. */
   downloaded: number | null;
@@ -332,6 +334,7 @@ function newContext(env: RunEnvironment, spec: RunSpec): RunContext {
     executed: null,
     release: null,
     cacheHit: false,
+    fromCache: false,
     result: null,
     downloaded: null,
     read: null,
@@ -974,6 +977,7 @@ async function lookUpCache(context: RunContext): Promise<void> {
   if (hit) {
     context.executed = hit;
     context.cacheHit = true;
+    context.fromCache = true;
   }
 }
 
@@ -1030,7 +1034,15 @@ async function execute(context: RunContext): Promise<void> {
   const key = need(context.cacheKey, "cache");
   const { env } = context;
   const { executions } = env.services.pipeline;
-  const waiter = { signal: env.signal, deadline: context.deadline, onState: env.progress };
+  const waiter = {
+    signal: env.signal,
+    deadline: context.deadline,
+    onState: env.progress,
+    // The execution it shares waited for a place while it waited on it: that is not its time.
+    onMoved: (ms: number) => {
+      context.deadline += ms;
+    },
+  };
   const stored = context.stored;
   if (stored !== null) {
     try {
@@ -1040,6 +1052,7 @@ async function execute(context: RunContext): Promise<void> {
       context.executed = joined.result;
       context.release = joined.release;
       context.cacheHit = true;
+      context.fromCache = true;
       return;
     } catch (error) {
       if (!(error instanceof StoredGone)) throw error;
@@ -1054,6 +1067,7 @@ async function execute(context: RunContext): Promise<void> {
   context.executed = joined.result;
   context.release = joined.release;
   context.cacheHit = joined.joined || joined.fromCache;
+  context.fromCache = joined.fromCache;
 }
 
 /** Reads a kept result into memory, once room for it is reserved; `StoredGone` when it is gone. */
@@ -1336,6 +1350,7 @@ function refreshAhead(context: RunContext, entry: StoredEntry): void {
     executed: null,
     release: null,
     cacheHit: false,
+    fromCache: false,
     result: null,
     downloaded: null,
     read: null,
@@ -1399,7 +1414,8 @@ async function executeStatement(
   const source = need(context.datasource, "load");
   const statement = need(context.statement, "compile");
   const zones = need(context.zones, "load");
-  // Waiting for a place has its own limit, so the wait does not count against the run's.
+  // Waiting for a place has its own limit, so the wait counts against neither the run's time nor
+  // that of any run waiting on its execution.
   const waitStarted = Date.now();
   const release = await own(
     gate.enter(admission(context), {
@@ -1408,7 +1424,9 @@ async function executeStatement(
       waitUntil: context.turnBy,
     }),
   );
-  context.deadline += Date.now() - waitStarted;
+  const waitEnded = Date.now();
+  context.deadline += waitEnded - waitStarted;
+  control.waitedForPlace(waitStarted, waitEnded);
   control.setState("running");
   // Work a stopped statement leaves running in the engine; the run keeps its place until it ends.
   const lingering: Promise<unknown>[] = [];
@@ -1563,7 +1581,8 @@ async function normalize(context: RunContext): Promise<void> {
     truncated: collected.truncated,
     ...(statement.someRows === undefined ? {} : { someRows: statement.someRows }),
     durationMs: executed.durationMs,
-    cachedAt: context.cacheHit ? new Date(executed.computedAt).toISOString() : null,
+    computedAt: new Date(executed.computedAt).toISOString(),
+    fromCache: context.fromCache,
     ...(executed.asOf === undefined ? {} : { asOf: new Date(executed.asOf).toISOString() }),
   };
 }

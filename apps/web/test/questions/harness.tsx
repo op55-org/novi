@@ -551,6 +551,8 @@ export class FakeQuestionApi {
         siteName: "Novi",
         reportTimeZone: "UTC",
         weekStart: 1,
+        runsKeptDays: 90,
+        auditKeptDays: 730,
         revision: 0,
         limits: { downloadRows: this.downloadRows },
       });

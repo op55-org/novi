@@ -367,7 +367,8 @@ async function mayActThroughToken(executor: Executor, userId: string): Promise<b
  * an administrator, or null for Novi itself), and returns how many. For
  * deactivation (a token dies with its person's ability to sign in, and
  * stays dead if they are reactivated), and for the person's own answer to
- * a session someone took: signing out everywhere, changing their password.
+ * a session someone took: signing out everywhere, changing their password,
+ * setting a new one from a link.
  */
 export async function revokePersonTokens(
   executor: Executor,
@@ -381,6 +382,25 @@ export async function revokePersonTokens(
     .where(and(eq(accessTokens.userId, userId), isNull(accessTokens.revokedAt)))
     .returning({ id: accessTokens.id });
   return revoked.length;
+}
+
+/** How many of a person's tokens still let an agent in: neither revoked nor expired. */
+export async function liveTokenCount(
+  executor: Executor,
+  userId: string,
+  now: Date,
+): Promise<number> {
+  const [row] = await executor
+    .select({ n: sql<number>`count(*)::int` })
+    .from(accessTokens)
+    .where(
+      and(
+        eq(accessTokens.userId, userId),
+        isNull(accessTokens.revokedAt),
+        gt(accessTokens.expiresAt, now),
+      ),
+    );
+  return Number(row?.n ?? 0);
 }
 
 /** The invocation a token gives, between calls. */

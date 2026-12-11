@@ -74,6 +74,14 @@ export interface ExecutionControl {
    * if a run joins again before it has.
    */
   whenIdle(handler: (idle: { cancel(): void; rejoined: AbortSignal }) => void): void;
+  /**
+   * Says it waited for a place at its data source from `from` to `to`
+   * (`Date.now()` milliseconds). That wait counts against no run's time:
+   * each run waiting on it has its deadline moved by the part of the wait
+   * it was here for. The run it runs as moves its own deadline; its time
+   * limit here moves with it.
+   */
+  waitedForPlace(from: number, to: number): void;
 }
 
 /** A run waiting on an execution. */
@@ -84,6 +92,8 @@ export interface Waiter {
   deadline: number;
   /** Told what the execution is doing, at once and on each change. */
   onState?: ((state: RunState) => void) | undefined;
+  /** Told that its deadline moved later by `ms` (`ExecutionControl.waitedForPlace`). */
+  onMoved?: ((ms: number) => void) | undefined;
 }
 
 interface Entry {
@@ -106,6 +116,11 @@ interface Registered {
   joined: boolean;
   /** How this run would start the execution as itself. */
   start: (control: ExecutionControl) => Promise<Executed>;
+  /** When it joined, as `Date.now()` milliseconds. */
+  joinedAt: number;
+  /** Moves its time limit here later by `ms`. */
+  postpone(ms: number): void;
+  onMoved?: ((ms: number) => void) | undefined;
   cleanup(): void;
 }
 
@@ -169,12 +184,27 @@ export class Executions {
     const current = entry;
     return new Promise<Joined>((resolve, reject) => {
       let timer: NodeJS.Timeout | undefined;
+      let deadline = waiter.deadline;
+      const limit = () => {
+        clearTimeout(timer);
+        timer = setTimeout(
+          () => leave(stoppedError("timeout")),
+          Math.max(0, deadline - Date.now()),
+        );
+        timer.unref?.();
+      };
       const registered: Registered = {
         onState: waiter.onState,
         resolve,
         reject,
         joined: !starts,
         start,
+        joinedAt: Date.now(),
+        postpone: (ms) => {
+          deadline += ms;
+          limit();
+        },
+        onMoved: waiter.onMoved,
         cleanup: () => {
           clearTimeout(timer);
           waiter.signal.removeEventListener("abort", onAbort);
@@ -193,11 +223,7 @@ export class Executions {
       };
       const onAbort = () => leave(stoppedError("cancelled"));
       waiter.signal.addEventListener("abort", onAbort, { once: true });
-      timer = setTimeout(
-        () => leave(stoppedError("timeout")),
-        Math.max(0, waiter.deadline - Date.now()),
-      );
-      timer.unref?.();
+      limit();
       current.waiters.add(registered);
       current.rejoin?.abort();
       current.rejoin = undefined;
@@ -230,6 +256,14 @@ export class Executions {
       },
       whenIdle: (handler) => {
         entry.idle = handler;
+      },
+      waitedForPlace: (from, to) => {
+        for (const waiter of entry.waiters) {
+          const ms = to - Math.max(from, waiter.joinedAt);
+          if (ms <= 0) continue;
+          waiter.postpone(ms);
+          if (waiter !== entry.starter) waiter.onMoved?.(ms);
+        }
       },
     };
     const forget = () => {

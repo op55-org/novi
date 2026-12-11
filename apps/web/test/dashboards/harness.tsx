@@ -6,11 +6,13 @@ import {
   col,
   type Dashboard,
   type DashboardDocument,
+  type DashboardDraftRun,
   type DataAudience,
   type FieldOrigin,
   type FilterValues,
   type Me,
   type OwnedQuestion,
+  type Parameter,
   type ParameterValues,
   type Query,
   type Question,
@@ -58,11 +60,7 @@ export function column(
 }
 
 /** A result of rows, column by column as the server sends it. */
-export function resultOf(
-  columns: ResultColumn[],
-  rows: (string | number)[][],
-  cachedAt: string | null = null,
-): ResultSet {
+export function resultOf(columns: ResultColumn[], rows: (string | number)[][]): ResultSet {
   return {
     version: 1,
     runId: `run-${Math.random()}`,
@@ -72,7 +70,8 @@ export function resultOf(
     rowCount: rows.length,
     truncated: false,
     durationMs: 3,
-    cachedAt,
+    computedAt: "2026-03-02T09:00:00.000Z",
+    fromCache: false,
   };
 }
 
@@ -201,6 +200,8 @@ export interface RunCall {
   cardIds: string[];
   parameters: ParameterValues;
   fresh: boolean;
+  /** The draft it carried: the editor's cards as the draft holds them, with its filters. */
+  draft?: DashboardDraftRun;
 }
 
 /** Something the fake holds back until the test lets it go. */
@@ -287,6 +288,8 @@ export class FakeDashboardApi {
     questionId: string,
     parameters: ParameterValues,
     card?: Extract<Card, { kind: "question" }>,
+    /** The filters the run is with: the dashboard's as saved, or the draft's. */
+    filters?: readonly Parameter[],
   ) => ResultSet | { code: string; message: string } = (questionId) => {
     const found = Object.values(QUESTIONS).find((entry) => entry.question.id === questionId);
     return found
@@ -325,6 +328,12 @@ export class FakeDashboardApi {
   questionRuns: string[] = [];
   /** The queries run as composed: a card whose question the dashboard's draft made or changed. */
   queryRuns: Query[] = [];
+  /**
+   * The filters (by id) the person may not wire anew: a draft's run fails
+   * a card with a wire to one that is not the saved card's own, naming
+   * the filter, as the server refuses a wire the person may not make.
+   */
+  unwirable = new Set<string>();
   /** What a composed query answers. */
   answerQuery: (query: Query) => ResultSet = () => QUESTIONS.orders.answer(1);
   saves: DashboardDocument[] = [];
@@ -389,8 +398,9 @@ export class FakeDashboardApi {
     key: string | undefined,
     parameters: ParameterValues,
     card?: Extract<Card, { kind: "question" }>,
+    filters: readonly Parameter[] = this.board.parameters,
   ): RunEvent {
-    const answered = this.answer(questionId, parameters, card);
+    const answered = this.answer(questionId, parameters, card, filters);
     if ("code" in answered) return { type: "error", ...(key ? { key } : {}), error: answered };
     // A saved question's answer says which revision of it ran, as the server's does.
     const revision = this.questions.get(questionId)?.revision;
@@ -405,9 +415,16 @@ export class FakeDashboardApi {
   private streamCards(body: Record<string, unknown>, signal: AbortSignal | null): Response {
     const cardIds = Array.isArray(body.cardIds) ? body.cardIds.map(String) : [];
     const parameters = (body.parameters ?? {}) as ParameterValues;
-    this.runs.push({ cardIds, parameters, fresh: body.fresh === true });
+    const draft = body.draft as DashboardDraftRun | undefined;
+    this.runs.push({
+      cardIds,
+      parameters,
+      fresh: body.fresh === true,
+      ...(draft ? { draft } : {}),
+    });
     if (this.runsFail === "unreachable") throw new TypeError("Failed to fetch");
     if (this.runsFail === "ends early") return stream(() => [], this.runsGate, signal);
+    if (draft) return this.streamDraft(cardIds, parameters, draft, signal);
     // The cards are answered as the board is when the answer is written.
     const events = (): RunEvent[] => {
       const list: RunEvent[] = [];
@@ -422,6 +439,103 @@ export class FakeDashboardApi {
           continue;
         }
         list.push(this.event(card.questionId, id, parameters, card));
+      }
+      list.push({ type: "done" });
+      return list;
+    };
+    return stream(events, this.runsGate, signal, [{ type: "heartbeat", state: "running" }]);
+  }
+
+  /**
+   * A run of the editor's draft, refused as the server refuses it: whole,
+   * for someone who may not save the dashboard or a value for a filter
+   * the draft does not have; a card alone, for a wire to a filter the
+   * draft does not have, or a wire that is not the saved card's own to a
+   * filter in `unwirable`. A card runs its question, or the draft's query
+   * of it (recorded in `queryRuns`).
+   */
+  private streamDraft(
+    cardIds: string[],
+    values: ParameterValues,
+    draft: DashboardDraftRun,
+    signal: AbortSignal | null,
+  ): Response {
+    const whole = (code: string, message: string): RunEvent[] => [
+      { type: "error", error: { code, message } },
+      { type: "done" },
+    ];
+    const filters = new Map(draft.parameters.map((each) => [each.id, each]));
+    for (const id of cardIds) {
+      const query = draft.cards.find((each) => each.id === id)?.query;
+      if (query) this.queryRuns.push(query);
+    }
+    const events = (): RunEvent[] => {
+      if (!this.board.actions.edit) {
+        return whole(
+          "forbidden",
+          "You can see this dashboard but not change it. Ask an administrator for edit access.",
+        );
+      }
+      const unknown = Object.keys(values).find((id) => !filters.has(id));
+      if (unknown !== undefined) {
+        return whole("invalid-request", `This dashboard has no filter "${unknown}".`);
+      }
+      const list: RunEvent[] = [];
+      for (const id of cardIds) {
+        const card = draft.cards.find((each) => each.id === id);
+        if (!card) {
+          list.push({
+            type: "error",
+            key: id,
+            error: {
+              code: "not-found",
+              message: "There is no such question card on this dashboard.",
+            },
+          });
+          continue;
+        }
+        const saved = this.board.cards.find((each) => each.id === id);
+        const own = (wire: (typeof card.wiring)[number]) =>
+          saved?.kind === "question" &&
+          saved.questionId === card.questionId &&
+          saved.wiring.some(
+            (each) =>
+              each.parameterId === wire.parameterId &&
+              JSON.stringify(each.target) === JSON.stringify(wire.target),
+          ) &&
+          this.board.parameters.find((each) => each.id === wire.parameterId)?.type ===
+            filters.get(wire.parameterId)?.type;
+        const stray = card.wiring.find((wire) => !filters.has(wire.parameterId));
+        const refused = card.wiring.find(
+          (wire) => this.unwirable.has(wire.parameterId) && !own(wire),
+        );
+        if (stray || refused) {
+          const name = filters.get(refused?.parameterId ?? "")?.name ?? "";
+          list.push({
+            type: "error",
+            key: id,
+            error: stray
+              ? {
+                  code: "invalid-request",
+                  message: "A card is wired to a filter the dashboard does not have.",
+                }
+              : {
+                  code: "forbidden",
+                  message: `You may not filter this card by “${name}”: that needs permission to query what its question reads. Ask an administrator for it.`,
+                  details: { parameterId: refused?.parameterId ?? "" },
+                },
+          });
+          continue;
+        }
+        if (card.query) {
+          list.push({ type: "result", key: id, result: this.answerQuery(card.query) });
+          continue;
+        }
+        const shown: Extract<Card, { kind: "question" }> | undefined =
+          saved?.kind === "question"
+            ? { ...saved, questionId: card.questionId, wiring: card.wiring }
+            : undefined;
+        list.push(this.event(card.questionId, id, values, shown, draft.parameters));
       }
       list.push({ type: "done" });
       return list;
@@ -525,6 +639,8 @@ export class FakeDashboardApi {
         siteName: "Novi",
         reportTimeZone: "UTC",
         weekStart: 1,
+        runsKeptDays: 90,
+        auditKeptDays: 730,
         revision: 0,
         limits: { downloadRows: 1_000_000 },
       });

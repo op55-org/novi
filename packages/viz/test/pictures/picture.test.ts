@@ -141,6 +141,23 @@ describe("the words of a picture", () => {
     );
   });
 
+  it("says last the instant its data is of, in the result's zone: the copy's for a source Novi copies", () => {
+    const at = { ...example.result, computedAt: "2026-03-02T09:05:00.000Z", fromCache: true };
+    const live = outerTexts(
+      picture(implementation, "bar", { ...at, timeZone: "Europe/Stockholm" }, {}).svg,
+    );
+    expect(live.at(-1)).toBe("Data as of Mar 2, 2026, 10:05 AM GMT+1");
+    const copied = picture(
+      implementation,
+      "bar",
+      { ...at, timeZone: "UTC", asOf: "2026-03-01T23:00:00.000Z" },
+      {},
+    );
+    expect(outerTexts(copied.svg).at(-1)).toBe("Data as of Mar 1, 2026, 11:00 PM UTC");
+    expect(copied.svg).toContain("<desc>");
+    expect(copied.svg).toMatch(/<desc>[^<]*Data as of Mar 1, 2026, 11:00 PM UTC<\/desc>/);
+  });
+
   it("takes the title and the description the settings give over the page's name", () => {
     const written = picture(implementation, "bar", example.result, {
       title: "Orders this year",

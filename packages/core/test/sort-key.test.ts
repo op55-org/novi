@@ -354,8 +354,15 @@ describe("a name", () => {
       cards: [],
     });
     expect(saved?.success).toBe(false);
+    // Named as the place it is in.
     expect(saved?.error?.issues[0]?.message).toBe(
-      `${RULE} Remove the right-to-left override (U+202E).`,
+      `${RULE.replace("A name", "The tab's name")} Remove the right-to-left override (U+202E).`,
+    );
+  });
+
+  it("names the place a name inside a document is refused in", () => {
+    expect(nameCharacterProblem("North‮", "The filter's label")).toBe(
+      `${RULE.replace("A name", "The filter's label")} Remove the right-to-left override (U+202E).`,
     );
   });
 

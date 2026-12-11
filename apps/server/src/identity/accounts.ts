@@ -355,11 +355,13 @@ export async function signInWithPassword(
 
 /**
  * Sets a password from an invitation or reset link, ends the person's other
- * sessions, and signs them in.
+ * sessions, and signs them in. A reset is the strongest sign the account was
+ * lost, so, as a change of password does, it revokes the person's tokens
+ * for agents unless told not to.
  */
 export async function completePersonLink(
   services: Services,
-  input: { token: string; password: string },
+  input: { token: string; password: string; revokeTokens: boolean },
   request: RequestInfo,
 ): Promise<SignedIn> {
   assertUncommonPassword(input.password, "password");
@@ -393,6 +395,9 @@ export async function completePersonLink(
     await tx.update(users).set({ passwordHash, updatedAt: now }).where(eq(users.id, userId));
     await revokePersonLinks(tx, userId);
     await endUserSessions(tx, userId);
+    const tokensRevoked = input.revokeTokens
+      ? await revokePersonTokens(tx, userId, userId, now)
+      : 0;
     const started = await createSession(services, tx, userId, passwordProvider.id, request);
     await audit(services, tx, userActor(userId, request), {
       action:
@@ -403,6 +408,7 @@ export async function completePersonLink(
             : "user.reset-password",
       entityType: "user",
       entityId: userId,
+      details: { tokensRevoked },
     });
     return { userId, ...started };
   });

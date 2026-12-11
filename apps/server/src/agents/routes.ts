@@ -16,7 +16,7 @@ import {
 import { audit } from "../services/audit.ts";
 import type { Services } from "../services.ts";
 import { pruneUsage } from "./budgets.ts";
-import { pruneDrafts, readDraft } from "./drafts.ts";
+import { discardDraft, listDrafts, pruneDrafts, readDraft } from "./drafts.ts";
 import { readAgentSettings, readAgentSettingsAt, writeAgentSettings } from "./settings.ts";
 
 /**
@@ -193,6 +193,16 @@ export function registerAgents(router: Router, services: Services): void {
       .from(users)
       .where(eq(users.id, row.userId));
     return describeToken(row, await namesOf(services, [row], null), owner);
+  });
+
+  router.route(draftRoutes.list, async ({ subject, query }) => {
+    const part = await listDrafts(services, subject, query);
+    return { drafts: part.items, nextCursor: part.nextCursor };
+  });
+
+  router.route(draftRoutes.discard, async ({ subject, params }) => {
+    await discardDraft(services, subject, params.id);
+    return { ok: true as const };
   });
 
   router.route(draftRoutes.get, async ({ subject, params }) =>

@@ -380,7 +380,8 @@ function columnar(
     rowCount,
     truncated: false,
     durationMs: 0,
-    cachedAt: null,
+    computedAt: "2026-03-02T09:00:00.000Z",
+    fromCache: false,
   };
 }
 

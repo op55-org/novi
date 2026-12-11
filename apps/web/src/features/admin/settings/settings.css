@@ -5,6 +5,17 @@
   max-width: 420px;
 }
 
+/* Days kept, with "Keep everything" beside them. */
+.settings-form__kept {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.settings-form__kept > .ui-input {
+  width: 8rem;
+}
+
 .settings-form__actions {
   display: flex;
   gap: var(--space-2);

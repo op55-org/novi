@@ -196,7 +196,7 @@ async function profileTable(
   let count = 0;
   for (let start = 0; start < chosen.length; start += COLUMNS_PER_QUERY) {
     const chunk = chosen.slice(start, start + COLUMNS_PER_QUERY);
-    const fingerprints = await sample(services, env, datasourceId, table, chunk);
+    const fingerprints = await sample(env, datasourceId, table, chunk);
     for (const [fieldId, fingerprint] of fingerprints) {
       await services.db.update(fields).set({ fingerprint }).where(eq(fields.id, fieldId));
       count++;
@@ -207,7 +207,6 @@ async function profileTable(
 
 /** Fingerprints of some fields of one table, from one sample query. */
 async function sample(
-  services: Services,
   env: RunEnvironment,
   datasourceId: string,
   table: { schema: string | null; name: string },
@@ -245,7 +244,7 @@ async function sample(
   });
   const rows = exact(result, "rows") ?? 0;
   const complete = rows < SAMPLE_ROWS;
-  const sampledAt = result.cachedAt ?? services.clock.now().toISOString();
+  const sampledAt = result.computedAt;
   const out = new Map<string, Fingerprint>();
   for (const [index, field] of chunk.entries()) {
     const present = exact(result, `present_${index}`);

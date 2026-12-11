@@ -1,6 +1,6 @@
 import { QUERY_VERSION } from "@novi/core";
 import { type SQL, sql } from "drizzle-orm";
-import { readsCurrent } from "../db/question-reads.ts";
+import { MAX_DEPTH, readsCurrent } from "../db/question-reads.ts";
 
 /**
  * The access module's decisions as conditions a list's statement holds, so
@@ -145,6 +145,8 @@ export interface QuestionColumns {
   readTables: SQL;
   readsBasis: SQL;
   builtOn: SQL;
+  /** The longest chain of questions under it (`questions.depth`). */
+  depth: SQL;
   /** Who made it (`questions.created_by`). */
   createdBy: SQL;
   /** The collection it is in (`questions.collection_id`); null for a dashboard's own. */
@@ -163,9 +165,9 @@ function readsAllowed(reach: DataReach, q: QuestionColumns): SQL {
   return sql`(case when ${q.queryType} = 'native' then ${nativeAllows(reach, q.datasourceId)} else ${read} end)`;
 }
 
-/** Whether a question's row tells what it reads: written, and current. Never null. */
+/** Whether a question's row tells what it reads: written, its depth too, and current. Never null. */
 function readsKnown(q: QuestionColumns): SQL {
-  return sql`(${q.readTables} is not null and ${readsCurrent(q)})`;
+  return sql`(${q.readTables} is not null and ${q.depth} is not null and ${readsCurrent(q)})`;
 }
 
 /**
@@ -190,8 +192,8 @@ export function queryReadable(query: SQL): SQL {
   return sql`coalesce((${query} ->> 'version') = ${String(QUERY_VERSION)}, false)`;
 }
 
-/** How deep a list follows the questions one is built on; deeper ones are judged after reading. */
-const BUILT_ON_DEPTH = 9;
+/** How far up a list follows the questions built on one: past it, one is too deep to be read. */
+const BUILT_ON_DEPTH = MAX_DEPTH + 1;
 
 /**
  * The questions built, up to `BUILT_ON_DEPTH` steps down, on one the
@@ -227,6 +229,7 @@ export function builtOnUnreadStatement(data: DataReach, content: ContentReach): 
     readTables: sql`x.read_tables`,
     readsBasis: sql`x.reads_basis`,
     builtOn: sql`x.built_on`,
+    depth: sql`x.depth`,
     createdBy: sql`x.created_by`,
     collectionId: sql`x.collection_id`,
   };
@@ -261,11 +264,14 @@ export function builtOnUnreadStatement(data: DataReach, content: ContentReach): 
 
 /**
  * Whether the subject has the level of `data` on what a question reads:
- * every table it reads (its whole source, for SQL), and that it is built
- * on none they may not read (`builtOn`, `builtOnUnreadStatement`'s
- * answer). Where the row does not tell what the question reads, or it is
- * built on one whose row does not, it is let through for `owner`'s own
- * work, to be judged after reading, and hidden from everyone else.
+ * every table it reads (its whole source, for SQL), that it is built on
+ * none they may not read (`builtOn`, `builtOnUnreadStatement`'s answer),
+ * and that it is not built on questions deeper than a run reads
+ * (`MAX_DEPTH`). Where the row does not tell what the question reads, or
+ * it is built on one whose row does not, it is let through for `owner`'s
+ * own work, to be judged after reading, and hidden from everyone else; so
+ * is one too deep, whose depth two saves at once may have left out of
+ * step until the job of its source puts it right.
  */
 export function questionDataAllows(
   data: DataReach,
@@ -284,6 +290,7 @@ export function questionDataAllows(
     sql`(${q.builtOn} is null or not (${q.id} = any(${uuids(ids)})))`;
   return sql`(case when ${readsKnown(q)} then (
       ${reachable} and ${readsAllowed(data, q)} and ${builtOnNone(builtOn.unread)}
-      and (${builtOnNone(builtOn.uncertain)} or ${own}))
+      and (${builtOnNone(builtOn.uncertain)} or ${own})
+      and (${q.depth} <= ${MAX_DEPTH} or ${own}))
     else ${own} end)`;
 }

@@ -48,11 +48,12 @@ function shop() {
     questionId,
     values: ParameterValues,
     card?: Extract<Card, { kind: "question" }>,
+    filters = api.board.parameters,
   ) => {
     if (questionId === large.id) return QUESTIONS.orders.answer(card ? 75 : 76);
     if (questionId !== QUESTIONS.orders.question.id) return plain(questionId, values);
     const wire = card?.wiring.find((each) => each.parameterId === status.id);
-    const filter = api.board.parameters.find((each) => each.id === status.id);
+    const filter = filters.find((each) => each.id === status.id);
     if (!wire || values[status.id] === undefined) return QUESTIONS.orders.answer(100);
     const column = wire.target.type === "column" ? wire.target.column.name : "";
     if (column !== "status") return QUESTIONS.orders.answer(7);

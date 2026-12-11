@@ -73,6 +73,52 @@ describe("groups", () => {
     expect(screen.getByText("1 person")).toBeTruthy();
   });
 
+  it("renames a group from the read it was opened on, refusing one someone changed meanwhile", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const support = api.group("Support");
+    openApp(`/admin/groups/${support.id}`, api);
+    await screen.findByRole("heading", { name: "Support", level: 1 });
+
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    let dialog = await screen.findByRole("dialog", { name: "Rename “Support”" });
+    const field = within(dialog).getByRole("textbox", { name: "Name" });
+    await user.clear(field);
+    await user.type(field, "Help desk");
+    // Someone else renames it meanwhile; the draft keeps the read it was opened on.
+    support.name = "Service";
+    support.revision++;
+    await user.click(within(dialog).getByRole("button", { name: "Rename" }));
+    expect(
+      await within(dialog).findByText(
+        "Someone changed Service while you were editing. Reload it and make your changes again.",
+      ),
+    ).toBeTruthy();
+    expect(within(dialog).getByRole("textbox", { name: "Name" })).toHaveProperty(
+      "value",
+      "Help desk",
+    );
+    expect(api.callsTo("PATCH", /\/groups\//).map((call) => call.body)).toEqual([
+      { revision: 1, name: "Help desk" },
+    ]);
+
+    // Opened again, it starts from the newer read, and the rename is made.
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await screen.findByRole("heading", { name: "Service", level: 1 });
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    dialog = await screen.findByRole("dialog", { name: "Rename “Service”" });
+    await user.clear(within(dialog).getByRole("textbox", { name: "Name" }));
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Help desk");
+    await user.click(within(dialog).getByRole("button", { name: "Rename" }));
+    expect(await screen.findByRole("heading", { name: "Help desk", level: 1 })).toBeTruthy();
+    expect(api.callsTo("PATCH", /\/groups\//).at(-1)?.body).toEqual({
+      revision: 2,
+      name: "Help desk",
+    });
+  });
+
   it("says a name another group has beside the name", async () => {
     const user = userEvent.setup();
     const api = new FakePeopleNovi();

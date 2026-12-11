@@ -9,6 +9,7 @@ import {
   compareSortKeys,
   type Dashboard,
   type DataAudience,
+  type DraftSummary,
   type Item,
   type Me,
   meRoutes,
@@ -141,6 +142,8 @@ export class FakeBrowserNovi {
   signInWays = new Map<string, Me["signIn"]>();
   /** Every person's tokens for agents, oldest first, with whose each is. */
   tokens: { ownerId: string; token: AccessToken }[] = [];
+  /** Every person's drafts from agents that may still be opened, oldest first, with whose each is. */
+  drafts: { ownerId: string; draft: DraftSummary }[] = [];
   /** What the administrator chose for tokens. */
   tokenPolicy: TokenPolicy = {
     enabled: true,
@@ -197,6 +200,21 @@ export class FakeBrowserNovi {
     };
     this.tokens.push({ ownerId: person.id, token });
     return token;
+  }
+
+  /** Adds a draft an agent saved for `person`, made after every one before. */
+  addDraft(person: Person, name: string, replaces: DraftSummary["replaces"] = null): DraftSummary {
+    const made = Date.parse("2026-12-01T09:00:00.000Z") + this.drafts.length * 60_000;
+    const draft: DraftSummary = {
+      id: newId(),
+      kind: "question",
+      name,
+      replaces,
+      createdAt: new Date(made).toISOString(),
+      expiresAt: new Date(made + 30 * 24 * 60 * 60_000).toISOString(),
+    };
+    this.drafts.push({ ownerId: person.id, draft });
+    return draft;
   }
 
   /** `person`'s tokens that still let an agent in. */
@@ -677,13 +695,18 @@ export class FakeBrowserNovi {
           email: person.email,
           name: person.name,
           expiresAt: "2026-12-17T12:00:00.000Z",
+          liveTokens: this.liveTokens(person).length,
         });
       }
+      const parsed = authRoutes.completeLink.body?.safeParse(body);
+      if (!parsed?.success) return refuse(400, "invalid-request", "That request is not valid.");
       // Used once: the person has the password and a session, and the link is gone.
-      this.links.delete(String(body.token));
-      const common = this.refuseCommon(String(body.password), "password");
+      this.links.delete(parsed.data.token);
+      const common = this.refuseCommon(parsed.data.password, "password");
       if (common) return common;
-      person.password = String(body.password);
+      person.password = parsed.data.password;
+      // As a change of password does: their tokens go unless they say not to.
+      if (parsed.data.revokeTokens) this.revokeTokens(person);
       this.signedIn = person.id;
       this.signedInRecently = true;
       return ok(this.me(person));
@@ -738,6 +761,23 @@ export class FakeBrowserNovi {
       if (!own) return refuse(404, "not-found", "There is no such token.");
       own.token = { ...own.token, revokedAt: own.token.revokedAt ?? NOW };
       return ok(own.token);
+    }
+    if (route === "GET /api/v1/drafts") {
+      // As the server does: the person's own alone, newest first, a part at a time.
+      const own = this.drafts.filter((each) => each.ownerId === who).map((each) => each.draft);
+      const part = partOf(own.reverse(), query);
+      if (!part) return refuse(400, "invalid-request", "This list cannot go on from there.");
+      return ok({ drafts: part.items, nextCursor: part.nextCursor });
+    }
+    const draft = /^\/api\/v1\/drafts\/([^/]+)$/.exec(path);
+    if (method === "DELETE" && draft) {
+      // Anyone else's does not exist.
+      const at = this.drafts.findIndex(
+        (each) => each.ownerId === who && each.draft.id === draft[1],
+      );
+      if (at < 0) return refuse(404, "not-found", "There is no such draft, or it has expired.");
+      this.drafts.splice(at, 1);
+      return ok({ ok: true });
     }
     if (route === "GET /api/v1/me") return ok(this.me(person));
     if (route === "PATCH /api/v1/me") {

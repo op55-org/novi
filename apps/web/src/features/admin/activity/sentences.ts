@@ -71,7 +71,10 @@ const KINDS: Record<AuditAction, Kind> = {
   "agent.call": {
     label: () => t("Agent used a tool"),
     sentence: (e) => {
-      const tool = shownName(e.agent?.tool ?? t("a tool"));
+      // By its title; one no longer registered by its name.
+      const title = e.agent?.toolTitle ?? null;
+      const tool =
+        title !== null ? t("“{title}”", { title }) : shownName(e.agent?.tool ?? t("a tool"));
       return e.details.outcome === "ok"
         ? t("{who}’s agent used {tool}", { who: who(e), tool })
         : t("{who}’s agent was refused {tool}", { who: who(e), tool });
@@ -364,7 +367,12 @@ const KINDS: Record<AuditAction, Kind> = {
   },
   "user.recover": {
     label: () => t("Recovered"),
-    sentence: (e) => t("{name} set a password with a recovery link", { name: user(e) }),
+    sentence: (e) =>
+      number(e, "tokensRevoked") > 0
+        ? t("{name} set a password with a recovery link and revoked their tokens", {
+            name: user(e),
+          })
+        : t("{name} set a password with a recovery link", { name: user(e) }),
   },
   "user.recovery-link": {
     label: () => t("Recovery link made"),
@@ -377,7 +385,12 @@ const KINDS: Record<AuditAction, Kind> = {
   },
   "user.reset-password": {
     label: () => t("Password reset"),
-    sentence: (e) => t("{name} set a new password with a reset link", { name: user(e) }),
+    sentence: (e) =>
+      number(e, "tokensRevoked") > 0
+        ? t("{name} set a new password with a reset link and revoked their tokens", {
+            name: user(e),
+          })
+        : t("{name} set a new password with a reset link", { name: user(e) }),
   },
   "user.sign-in-limited": {
     label: () => t("Sign-ins paused"),

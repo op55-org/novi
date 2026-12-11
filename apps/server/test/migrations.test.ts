@@ -551,18 +551,21 @@ describe("collections, questions, and history saved before lists decided access 
       [deep]: [ROOT_COLLECTION_ID, shared, deep],
     });
     const reads = await query(
-      "SELECT id, read_tables, reads_basis, built_on::text[] AS built_on FROM questions ORDER BY id",
+      "SELECT id, read_tables, reads_basis, built_on::text[] AS built_on, depth FROM questions ORDER BY id",
     );
     expect(
       Object.fromEntries(
-        reads.rows.map((row) => [row.id, [row.read_tables, row.reads_basis, row.built_on]]),
+        reads.rows.map((row) => [
+          row.id,
+          [row.read_tables, row.reads_basis, row.built_on, row.depth],
+        ]),
       ),
     ).toEqual({
-      [base]: [[{ schema: "public", table: "orders" }], null, null],
-      [built]: [[], null, [base]],
-      [native]: [[], null, null],
+      [base]: [[{ schema: "public", table: "orders" }], null, null, 0],
+      [built]: [[], null, [base], 1],
+      [native]: [[], null, null, 0],
       // A query this release cannot read is hidden by lists from all but its own person.
-      [newer]: [null, null, null],
+      [newer]: [null, null, null, null],
     });
     const history = await query(
       "SELECT entity_id, revision, superseded FROM revisions ORDER BY entity_id, revision",

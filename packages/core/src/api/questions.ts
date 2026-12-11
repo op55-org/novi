@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { idSchema } from "../ids.ts";
+import { nameCharacterProblem } from "../names.ts";
 import { querySchema } from "../query.ts";
 import { queryColumnSchema } from "../result.ts";
 import { defineRoute } from "../route.ts";
@@ -42,6 +43,44 @@ export const visualizationSchema = z.strictObject({
   version: z.number().int().min(1).max(1_000_000).optional(),
 });
 export type Visualization = z.infer<typeof visualizationSchema>;
+
+/** Where a chart's settings keep the names a person gives columns: `settings.columns[column].title`. */
+export const COLUMN_SETTINGS_KEY = "columns";
+/** Where they keep the names a person gives series: `settings.seriesSettings[series].title`. */
+export const SERIES_SETTINGS_KEY = "seriesSettings";
+
+/** The names a person gives inside a chart's settings, by where they are kept. */
+const OWN_NAMES: readonly { key: string; what: string }[] = [
+  { key: COLUMN_SETTINGS_KEY, what: "A column's name" },
+  { key: SERIES_SETTINGS_KEY, what: "A series' name" },
+];
+
+/**
+ * A visualization as a save sends it: the names a person gives columns and
+ * series in its settings held to the rule for names. Read as it is stored
+ * (`visualizationSchema`), whatever they hold.
+ */
+export const visualizationInputSchema = visualizationSchema.superRefine(
+  (visualization, context) => {
+    for (const { key, what } of OWN_NAMES) {
+      const entries = visualization.settings[key];
+      if (entries === null || typeof entries !== "object" || Array.isArray(entries)) continue;
+      for (const [name, entry] of Object.entries(entries)) {
+        if (entry === null || typeof entry !== "object" || Array.isArray(entry)) continue;
+        const title = entry.title;
+        if (typeof title !== "string") continue;
+        const problem = nameCharacterProblem(title, what);
+        if (problem !== null) {
+          context.addIssue({
+            code: "custom",
+            message: problem,
+            path: ["settings", key, name, "title"],
+          });
+        }
+      }
+    }
+  },
+);
 
 export const AUTO_VISUALIZATION: Visualization = { type: "auto", settings: {} };
 
@@ -151,7 +190,7 @@ export const questionRoutes = {
         collectionId: idSchema.optional(),
         dashboardId: idSchema.optional(),
         query: querySchema,
-        visualization: visualizationSchema.optional(),
+        visualization: visualizationInputSchema.optional(),
       })
       .refine((body) => (body.collectionId === undefined) !== (body.dashboardId === undefined), {
         message: "A question goes in a collection or on a dashboard: give one of the two.",
@@ -178,7 +217,7 @@ export const questionRoutes = {
       name: entityNameSchema.optional(),
       description: descriptionSchema.optional(),
       query: querySchema.optional(),
-      visualization: visualizationSchema.optional(),
+      visualization: visualizationInputSchema.optional(),
     }),
     response: changedQuestionSchema,
     summary:
