@@ -172,6 +172,9 @@ export function fieldRulesWithIssues(
       rules.push({ match: column.name, label: own.title });
     }
     if (kind === "category") rules.push(emptyRule(rules, column.name, words.empty));
+    // A measure's missing value is an empty place by Novi's rules, said
+    // in its notices where a chart leaves the row out: Herceg counts none.
+    else if (column.role === "measure") rules.push({ match: column.name, expectMissing: true });
   }
   return { rules, issues };
 }

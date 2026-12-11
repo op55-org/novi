@@ -1,5 +1,5 @@
 import type { ResultSet } from "@novi/core";
-import { type OmissionReport, renderToSVG } from "herceg";
+import { type DrawnItem, type OmissionReport, renderToSVG, type UnlistedMark } from "herceg";
 import type { ChartDrawing } from "../src/index.ts";
 import { fieldOf, fieldsOf, specOf } from "./accounting.ts";
 import { valueFields } from "./placed.ts";
@@ -23,17 +23,34 @@ import { specFields } from "./roles.ts";
  */
 
 /**
+ * What Herceg lists of the items an SVG drew (`report: "items"`, its guide
+ * "What an SVG export drew"): each with its key, series, rows, and box,
+ * and the marks it cannot list and why. Undefined where it refuses to
+ * list a chart whole, past its budget of items or rows.
+ */
+export interface ItemList {
+  items: readonly DrawnItem[];
+  unlisted: readonly UnlistedMark[];
+}
+
+/**
  * A chart drawn as SVG at a size, with Herceg's report of what its marks
- * left out and, where Herceg writes them for every mark of the chart, the
- * tooltips of its bars, lines' points, and points. Each tooltip rides on
- * a hit target of its own (an unfilled shape that takes the pointer); the
- * SVG returned is the drawing without them, the same as one drawn with no
- * tooltips, so one drawing serves both readings.
+ * left out, its list of the items drawn, and, where Herceg writes them
+ * for every mark of the chart, the tooltips of its bars, lines' points,
+ * and points. Each tooltip rides on a hit target of its own (an unfilled
+ * shape that takes the pointer); the SVG returned is the drawing without
+ * them, the same as one drawn with no tooltips, so one drawing serves
+ * every reading.
  */
 export function reported(
   drawing: ChartDrawing,
   size: { width: number; height: number },
-): { svg: string; report: OmissionReport | undefined; titles: string[] | undefined } {
+): {
+  svg: string;
+  report: OmissionReport | undefined;
+  titles: string[] | undefined;
+  listed: ItemList | undefined;
+} {
   const options = { ...drawing.options, width: size.width, height: size.height };
   // Herceg writes tooltips as titles for charts of bars, lines, points, and rules only.
   const titled = drawing.options.marks.every((mark) =>
@@ -41,18 +58,30 @@ export function reported(
   );
   if (titled)
     try {
-      const { output, reports } = renderToSVG(options, { report: true, tooltip: "title" });
+      const { output, reports, items, unlisted } = renderToSVG(options, {
+        report: "items",
+        tooltip: "title",
+      });
       const titles = [...output.matchAll(/<title>([^<]*)<\/title>/g)].map((match) =>
         decoded(match[1] ?? ""),
       );
       const svg = output.replace(HIT_TARGET, "");
-      if (!svg.includes("<title>")) return { svg, report: reports[0], titles };
+      if (!svg.includes("<title>")) {
+        return { svg, report: reports[0], titles, listed: { items, unlisted } };
+      }
     } catch {
       // Herceg writes tooltips as titles for charts of bars, lines, and
       // points only; any other chart is drawn without them.
     }
-  const { output, reports } = renderToSVG(options, { report: true });
-  return { svg: output, report: reports[0], titles: undefined };
+  try {
+    const { output, reports, items, unlisted } = renderToSVG(options, { report: "items" });
+    return { svg: output, report: reports[0], titles: undefined, listed: { items, unlisted } };
+  } catch (error) {
+    // Past its budget, Herceg refuses the list whole; the drawing is read without it.
+    if (!(error instanceof Error) || !error.message.includes('"items" lists at most')) throw error;
+    const { output, reports } = renderToSVG(options, { report: true });
+    return { svg: output, report: reports[0], titles: undefined, listed: undefined };
+  }
 }
 
 /** A tooltip's hit target: an unfilled shape that takes the pointer and holds only its title. */

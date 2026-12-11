@@ -57,6 +57,8 @@
   shot=12-as-table
   click=role=radio[name="Chart"]
   expect=css=.viz-chart
+  # A click on the chart leads somewhere: a pointer shows over its points.
+  pointer=css=.viz-chart::shows
   # Click the chart: from the keyboard, a point's menu.
   focus=css=.viz-chart [role=figure]
   press=ArrowRight

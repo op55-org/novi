@@ -1,11 +1,11 @@
 import { NoviError } from "@novi/core";
 import { type ChartConfig, type ChartMark, type ColumnInput, histogram, table } from "herceg";
 import {
-  axisFormats,
   axisTitle,
   baseOptions,
   requireColumn,
   valueAxisFormat,
+  wholeTicks,
 } from "../../charts/common.ts";
 import { columnNamed, isBinned, isDimension, isNumber, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
@@ -188,17 +188,18 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
         fillOpacity: 0.9,
       });
     }
-    const xFormats = axisFormats(valueAxisFormat([x], settings.columns, stats), [x], input.fields);
+    const xFormat = valueAxisFormat([x], settings.columns, stats);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
-      fields: [...input.fields, ...xFormats.fields],
+      fields: input.fields,
       marks: [mark],
       legend: false,
       x: {
         ...axisTitle(settings.xTitle, context),
-        ...xFormats.axis,
+        ...(xFormat ? { format: xFormat } : {}),
       },
-      y: axisTitle(settings.yTitle, context),
+      // Counts of rows, or sums of a measure in each bin.
+      y: { ...axisTitle(settings.yTitle, context), ...wholeTicks([value ?? "rows"]) },
     };
     return {
       kind: "chart",

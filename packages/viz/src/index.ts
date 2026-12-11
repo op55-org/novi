@@ -158,6 +158,7 @@ export {
   accepts,
   apartKeys,
   columnPickers,
+  holdersOf,
   offeredColumns,
   orderedSections,
   SECTION_ORDER,

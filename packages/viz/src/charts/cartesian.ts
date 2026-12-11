@@ -7,9 +7,7 @@ import {
   type ChartMark,
   type ColumnInput,
   category,
-  col,
   derive,
-  type Expr,
   encodedCategory,
   type Format,
   line,
@@ -76,7 +74,6 @@ import { PALETTE_SIZE, paletteColor } from "../theme.ts";
 import { endsToTry, firstMeasure, spanOf } from "../variations.ts";
 import { boundedDomain, passes, usableBounds } from "./bounds.ts";
 import {
-  axisFormats,
   axisTitle,
   baseOptions,
   categoryValues,
@@ -86,6 +83,7 @@ import {
   timeAxisFormat,
   valueAxisFormat,
   valueNames,
+  wholeTicks,
   withMeasureTitles,
   withNames,
   withSeriesTitles,
@@ -238,19 +236,29 @@ export function resolveCartesian(
     stack = "stacked";
   }
 
+  const ownSeries = readSeriesSettings(reader);
+  const defaulted = seriesDefaults
+    ? seriesDefaults(yDrawn, ownSeries, reader.issues, xColumn)
+    : ownSeries;
+  // Measures on two axes where their sizes differ, unless split by a
+  // grouping (pairs share one axis) or on a logarithmic axis, which shows
+  // sizes far apart by itself.
+  const seriesSettings =
+    (kind === "combo" || kind === "line") && series === null
+      ? withAxes(yDrawn, defaulted, ownSeries, stats, stored.yScale !== "log")
+      : defaulted;
+  // An axis holding one measure is named by it, on either side; one
+  // holding several by none, and the legend names them.
+  const onLeft = yDrawn.filter((name) => seriesSettings[name]?.axis !== "right");
   const yTitle =
-    yDrawn.length === 1 && yDrawn[0] !== undefined
-      ? columnTitle(columns, common.columns, yDrawn[0])
+    onLeft.length === 1 && onLeft[0] !== undefined
+      ? columnTitle(columns, common.columns, onLeft[0])
       : "";
   const xTitle = xColumn && !timeX ? columnTitle(columns, common.columns, x) : "";
   const axes =
     kind === "row"
       ? readAxes(reader, { xTitle: yTitle, yTitle: "" })
       : readAxes(reader, { xTitle, yTitle });
-  const ownSeries = readSeriesSettings(reader);
-  const seriesSettings = seriesDefaults
-    ? seriesDefaults(yDrawn, ownSeries, reader.issues, xColumn)
-    : ownSeries;
   if (axes.yScale === "log") {
     // The log axis is the left one; a measure on the right is drawn on a linear axis.
     const onLog = yDrawn.filter((name) => seriesSettings[name]?.axis !== "right");
@@ -314,10 +322,8 @@ export function resolveCartesian(
     (kind === "bar" || kind === "row") && !several && bars > 0 && bars <= 12 && stack === "none";
 
   // Values are written at their own height, which in a stack is not where
-  // the layer is: a stacked area writes none. A combined chart writes none
-  // either: a bar's values and a line's do not keep off one another, so
-  // they would be written over each other where a line meets its bars.
-  let labels = kind === "combo" ? false : reader.boolean("labels", labelsDefault);
+  // the layer is: a stacked area writes none.
+  let labels = reader.boolean("labels", labelsDefault);
   if (labels && kind === "area" && stack !== "none") {
     reader.issues.push({ key: "labels", message: "Values are not written on stacked areas." });
     labels = false;
@@ -494,13 +500,13 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
       ],
     });
   }
-  if (kind !== "combo") display.push({ kind: "toggle", key: "labels", label: "Show values" });
+  display.push({ kind: "toggle", key: "labels", label: "Show values" });
   display.push(legendControl(), ...goalControls());
   const sections: PanelSection[] = [
     { title: "Data", controls: data },
     { title: "Display", controls: display },
     axesSection({ yScale: kind === "line" || kind === "combo" }),
-    seriesSection({ combo: kind === "combo" }),
+    seriesSection({ combo: kind === "combo", axis: kind === "line" }),
     titleSection(),
     columnsSection(),
   ];
@@ -1033,14 +1039,14 @@ export function buildCartesian(
   const yNames = measures.map((column) => column.name);
   const yField = yNames.length === 1 ? (yNames[0] ?? "") : yNames;
 
-  // Axes. The value axis (the left one, of a combo) spans what is drawn
-  // along it; an end a person set is kept, and rows drawn past it counted.
-  const left =
-    kind === "combo"
-      ? measures.filter(
-          (column) => (settings.seriesSettings[column.name]?.axis ?? "left") === "left",
-        )
-      : measures;
+  // Axes. The value axis (the left one, of a combo or of lines on two)
+  // spans what is drawn along it; an end a person set is kept, and rows
+  // drawn past it counted. Lines split by a grouping share one axis.
+  const sided = kind === "combo" || (kind === "line" && seriesColumn === undefined);
+  const right = sided
+    ? measures.filter((column) => settings.seriesSettings[column.name]?.axis === "right")
+    : [];
+  const left = measures.filter((column) => !right.includes(column));
   const extents = valueExtents(
     kind,
     settings,
@@ -1069,7 +1075,28 @@ export function buildCartesian(
     ...(filled && table === data ? { filled } : {}),
   });
 
-  if (kind === "line") {
+  if (kind === "line" && right.length > 0) {
+    // Lines on two axes: those on the right a mark of their own, each
+    // measure a series in its own color. A side with no measure has no mark.
+    for (const [id, side, names] of [
+      ["line", "left", left.map((column) => column.name)],
+      ["line-right", "right", right.map((column) => column.name)],
+    ] as const) {
+      if (names.length === 0) continue;
+      drawn.marks.push(
+        line(data, {
+          id,
+          x: x.name,
+          y: names,
+          ...(side === "right" ? { axis: "right" as const } : {}),
+          curve,
+          markers: settings.markers,
+          ...(continuity ? { continuity } : {}),
+        }),
+      );
+      drawn.info[id] = markInfo(data, names);
+    }
+  } else if (kind === "line") {
     drawn.marks.push(
       line(data, {
         id: "line",
@@ -1079,7 +1106,7 @@ export function buildCartesian(
         ...singleColor,
         curve,
         markers: settings.markers,
-        ...continuityOf(continuity, yField),
+        ...(continuity ? { continuity } : {}),
       }),
     );
     drawn.info.line = markInfo(data, yNames);
@@ -1108,13 +1135,7 @@ export function buildCartesian(
         curve,
         markers: settings.markers,
         ...(stack !== undefined ? { stack } : {}),
-        // A stack holds a value at every position (`stackTable`): its own
-        // missing values add nothing, and are no gap.
-        ...(stack === undefined
-          ? continuityOf(continuity, yField)
-          : continuity
-            ? { continuity }
-            : {}),
+        ...(continuity ? { continuity } : {}),
       }),
     );
     drawn.info.area = markInfo(data, yNames);
@@ -1168,14 +1189,27 @@ export function buildCartesian(
     if (filled) for (const info of Object.values(drawn.info)) info.filled = filled;
   }
 
-  // Values written on lines and areas: text at each point.
+  // Values written on lines and areas, a combo's too: text at each point,
+  // on the measure's own axis. A combo's bars write theirs where they
+  // stand, and a line's keep off them (one group of labels, VALUES).
   // The empty group's values are written at its band's index: Herceg's
   // text alternative names a text's band placed by index through the
   // field's text, and one placed by its key by the key. The bands are then
   // the axis' domain, so the index is the band's.
   const emptyBand = categoryX ? bands.indexOf(EMPTY) : -1;
   let labelBands = false;
-  if (settings.labels && (kind === "line" || kind === "area") && !isSmall(context)) {
+  const valued =
+    kind === "line" || kind === "area"
+      ? yNames.map((name) => ({
+          name,
+          axis: right.some((column) => column.name === name)
+            ? ("right" as const)
+            : ("left" as const),
+        }))
+      : kind === "combo"
+        ? comboLines(measures, settings)
+        : [];
+  if (settings.labels && valued.length > 0 && !isSmall(context)) {
     const fields = [...dimensions, ...yNames];
     const groups: { rows: HercegTable; at: string | { data: number }; id: string }[] = [];
     if (filled) {
@@ -1209,17 +1243,18 @@ export function buildCartesian(
     } else {
       groups.push({ rows: data, at: x.name, id: "" });
     }
-    for (const name of yNames) {
+    for (const { name, axis: side } of valued) {
       for (const group of groups) {
         drawn.marks.push(
           text(group.rows, {
             id: `values-${name}${group.id}`,
             x: group.at,
             y: { field: name, offset: -10 },
-            label: {
-              field: name,
-              overlap: "hide",
-            },
+            ...(side === "right" ? { axis: "right" as const } : {}),
+            label:
+              kind === "combo"
+                ? { field: name, overlap: "move", overlapGroup: VALUES }
+                : { field: name, overlap: "hide" },
             pick: false,
             inspect: false,
           }),
@@ -1229,10 +1264,10 @@ export function buildCartesian(
   }
 
   if (settings.goal !== null) {
-    // A small drawing whose bars write their values draws the line alone:
-    // Herceg keeps a rule's label off no bar's label, and there the goal's
-    // name stands among them.
-    const goal = settings.labels && isSmall(context) ? "" : settings.goalLabel.trim();
+    // The goal's name keeps off the values written beside it (the panel's
+    // labels, bars' among them), moved to the nearest free place or left
+    // out where there is none, as a small card's bars may leave it.
+    const goal = settings.goalLabel.trim();
     const along = kind === "row" ? { x: settings.goal } : { y: settings.goal };
     drawn.marks.push(
       rule({
@@ -1241,7 +1276,16 @@ export function buildCartesian(
         dash: "--",
         contributeDomain: true,
         pick: false,
-        ...(goal !== "" ? { label: { text: goal, place: { attachment: "start" as const } } } : {}),
+        ...(goal !== ""
+          ? {
+              label: {
+                text: goal,
+                place: { attachment: "start" as const },
+                overlap: "move" as const,
+                ...(kind === "combo" ? { overlapGroup: VALUES } : {}),
+              },
+            }
+          : {}),
       }),
     );
   }
@@ -1257,18 +1301,21 @@ export function buildCartesian(
     domain = set;
     issues.add("cut-off", left[0]?.name ?? x.name, rowsCut(extents, set, filled));
   }
-  const leftFormats = axisFormats(valueFormat, left, fields);
   const valueAxis: AxisOptions = {
     show: kind === "row" ? settings.showXAxis : settings.showYAxis,
     ...axisTitle(kind === "row" ? settings.xTitle : settings.yTitle, context),
-    ...leftFormats.axis,
+    ...(valueFormat ? { format: valueFormat } : {}),
     ...(settings.yScale === "log" ? { type: "log" as const } : {}),
+    ...wholeTicks(left, {
+      log: settings.yScale === "log",
+      shares: settings.stack === "normalized",
+    }),
     ...(domain ? { domain } : {}),
   };
   const groupAxis: AxisOptions = {
     show: kind === "row" ? settings.showYAxis : settings.showXAxis,
     ...axisTitle(kind === "row" ? settings.yTitle : settings.xTitle, context),
-    ...timeAxisFormat(input.fields, x, stats),
+    ...timeAxisFormat(input.fields, x),
   };
   if (categoryX && settings.sort !== "data" && (kind === "bar" || kind === "row") && measures[0]) {
     groupAxis.domain = sortedCategories(data, x.name, measures[0], settings.sort);
@@ -1276,12 +1323,8 @@ export function buildCartesian(
     groupAxis.domain = bands;
   }
 
-  // A combo's measures on the right axis: their own format, and theirs in full.
-  const right =
-    kind === "combo"
-      ? measures.filter((column) => settings.seriesSettings[column.name]?.axis === "right")
-      : [];
-  const rightFormats = axisFormats(valueAxisFormat(right, settings.columns, stats), right, fields);
+  // The measures on the right axis, with their own format.
+  const rightFormat = valueAxisFormat(right, settings.columns, stats);
   const legend = legendOption(
     settings.legend,
     seriesInfo.map((one) => one.label),
@@ -1289,7 +1332,7 @@ export function buildCartesian(
   );
   const options: ChartConfig = {
     ...baseOptions(input, settings),
-    fields: [...fields, ...leftFormats.fields, ...rightFormats.fields],
+    fields,
     marks: drawn.marks,
     scales: {
       color:
@@ -1320,7 +1363,11 @@ export function buildCartesian(
   if (right.length > 0) {
     const rightTitle =
       right.length === 1 && right[0] ? columnTitle(columns, settings.columns, right[0].name) : "";
-    options.yRight = { ...axisTitle(rightTitle, context), ...rightFormats.axis };
+    options.yRight = {
+      ...axisTitle(rightTitle, context),
+      ...(rightFormat ? { format: rightFormat } : {}),
+      ...wholeTicks(right),
+    };
   }
   return {
     kind: "chart",
@@ -1493,6 +1540,7 @@ function drawCombo(
           y: bars.length === 1 ? (bars[0]?.name ?? "") : bars.map((column) => column.name),
           axis: side,
           ...(both ? { dodge: true } : {}),
+          ...(settings.labels ? { labels: { overlapGroup: VALUES } } : {}),
           ...(bars.length === 1 ? { color: colors[bars[0]?.name ?? ""] ?? "" } : {}),
         }),
       );
@@ -1509,7 +1557,7 @@ function drawCombo(
       y: column.name,
       axis: axisOf(column),
       color: colors[column.name] ?? "",
-      ...continuityOf(continuity, column.name),
+      ...(continuity ? { continuity } : {}),
     };
     drawn.marks.push(
       display === "area"
@@ -1520,35 +1568,83 @@ function drawCombo(
   });
 }
 
-/** Where a line or an area breaks: across periods missing, and where a value is. */
-type Continuity = { maxGap?: { milliseconds: number }; defined?: Expr<"boolean"> };
-
 /**
- * A line's or an area's continuity, with a gap where its one measure has
- * no value: Novi's rule, a gap and no row left out, which Herceg then
- * neither draws nor counts (its `continuity.defined`). A mark of several
- * measures cannot say which one a row misses: Herceg counts those.
+ * The overlap group of the values a combined chart writes: its bars' and
+ * its lines', which keep off one another (Herceg's `overlapGroup`).
  */
-function continuityOf(
-  continuity: Continuity | undefined,
-  y: string | readonly string[],
-): { continuity?: Continuity } {
-  if (typeof y !== "string") return continuity ? { continuity } : {};
-  return { continuity: { ...continuity, defined: col(y).isMissing().not() } };
+const VALUES = "values";
+
+/** A combined chart's measures drawn as lines or areas, each with its axis. */
+function comboLines(
+  measures: readonly VizColumn[],
+  settings: CartesianSettings,
+): { name: string; axis: "left" | "right" }[] {
+  return measures.flatMap((column, index) =>
+    (settings.seriesSettings[column.name]?.display ?? (index === 0 ? "bar" : "line")) === "bar"
+      ? []
+      : [{ name: column.name, axis: settings.seriesSettings[column.name]?.axis ?? "left" }],
+  );
 }
 
-/** Whether a measure's values are far larger or smaller than another's: worth a second axis. */
-export function differentScale(stats: ResultStats, a: string, b: string): boolean {
-  const peak = (name: string) => {
-    const { min, max } = statsOf(stats, name);
-    return Math.max(
-      Math.abs(typeof min === "number" ? min : 0),
-      Math.abs(typeof max === "number" ? max : 0),
-    );
-  };
-  const first = peak(a);
-  const second = peak(b);
-  if (first === 0 || second === 0) return false;
-  const ratio = first / second;
-  return ratio > 5 || ratio < 0.2;
+/**
+ * Where a line or an area breaks across periods missing. A missing value
+ * is a gap Herceg draws by itself, and counts as left out of none: each
+ * measure's field expects its missing values (`fieldRules`).
+ */
+type Continuity = { maxGap?: { milliseconds: number } };
+
+/**
+ * How many times larger one group of measures must be than the other for
+ * the smaller to be drawn on an axis of its own (the right one).
+ */
+export const SECOND_AXIS = 10;
+
+/**
+ * Which axis each measure is drawn on: as stored where a person set an
+ * axis for any measure (the others on the left), else on the left (all of
+ * them where the choice is not to be made, `choose`), but
+ * where the measures fall into two groups whose largest values differ by
+ * `SECOND_AXIS` times or more, the smaller group on the right. Measures
+ * fall into two groups where, ranked by their largest value, exactly one
+ * step between neighbours is that large; with none, or more than one, all
+ * share one axis.
+ */
+export function withAxes(
+  measures: readonly string[],
+  settings: Readonly<Record<string, SeriesSettings>>,
+  own: Readonly<Record<string, SeriesSettings>>,
+  stats: ResultStats,
+  choose = true,
+): Record<string, SeriesSettings> {
+  const chosen = !choose || measures.some((name) => own[name]?.axis !== undefined);
+  const right = chosen ? new Set<string>() : smallerGroup(measures, stats);
+  const sided: Record<string, SeriesSettings> = { ...settings };
+  for (const name of measures) {
+    sided[name] = {
+      ...settings[name],
+      axis: own[name]?.axis ?? (right.has(name) ? "right" : "left"),
+    };
+  }
+  return sided;
+}
+
+/** The measures of the smaller of two groups of sizes (see `withAxes`); none where they are not two. */
+function smallerGroup(measures: readonly string[], stats: ResultStats): Set<string> {
+  const peaks = measures
+    .map((name) => {
+      const { min, max } = statsOf(stats, name);
+      const peak = Math.max(
+        Math.abs(typeof min === "number" ? min : 0),
+        Math.abs(typeof max === "number" ? max : 0),
+      );
+      return { name, peak };
+    })
+    .sort((a, b) => a.peak - b.peak);
+  if (peaks.length < 2 || peaks.some(({ peak }) => !(peak > 0))) return new Set();
+  const steps = peaks
+    .slice(1)
+    .map((next, index) => ({ at: index + 1, ratio: next.peak / (peaks[index]?.peak ?? 1) }))
+    .filter(({ ratio }) => ratio >= SECOND_AXIS);
+  if (steps.length !== 1) return new Set();
+  return new Set(peaks.slice(0, steps[0]?.at ?? 0).map(({ name }) => name));
 }

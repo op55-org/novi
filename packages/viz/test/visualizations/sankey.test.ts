@@ -1,9 +1,11 @@
+import { renderToSVG } from "herceg";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
+import { clickedValues } from "../../src/index.ts";
 import { sankey } from "../../src/visualizations/sankey/definition.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
 import { readDrawing } from "../drawn.ts";
-import { draw, render } from "../helpers.ts";
+import { draw, itemClick, render } from "../helpers.ts";
 
 describeVisualization(sankey, {
   fits: fixtures.ordersByChannelAndCategory,
@@ -54,5 +56,63 @@ describe("a Sankey diagram's nodes", () => {
         .labels.map((label) => label.text)
         .join(" "),
     ).toContain("Store");
+  });
+});
+
+describe("a click on a Sankey diagram", () => {
+  const FROM = { name: "channel", displayName: "Channel", baseType: "string" } as const;
+  const TO = { name: "team", displayName: "Team", baseType: "string" } as const;
+  const COUNT = {
+    name: "count",
+    displayName: "Count",
+    baseType: "integer",
+    kind: "aggregation",
+    additive: true,
+  } as const;
+  // "North" has one flow in: its node's rows are that flow's row alone.
+  const flows = () =>
+    fixtures.makeResult(
+      [FROM, TO, COUNT],
+      [
+        ["Email", "North", 4],
+        ["Search", "South", 6],
+        ["Email", "South", 2],
+      ],
+    );
+
+  it("names nothing for a node, even one of a single flow, and a flow's two ends for a flow", async () => {
+    const result = flows();
+    const drawn = await draw("sankey", result);
+    if (drawn.drawing.kind !== "chart") throw new Error("not a chart");
+    const info = drawn.drawing.marks.sankey;
+    if (info === undefined) throw new Error("no flows");
+    const { items } = renderToSVG(
+      { ...drawn.drawing.options, width: 640, height: 360 },
+      { report: "items" },
+    );
+    const node = items.find((item) => item.kind === "node" && item.key?.includes('"North"'));
+    if (node === undefined) throw new Error("no North node");
+    expect(node.rows).toHaveLength(1);
+    // Herceg gives a node no groups.
+    const nodeClick = itemClick(info.table, {
+      markId: "sankey",
+      groups: [],
+      positions: [...node.rows],
+    });
+    expect(clickedValues(nodeClick, { result, drawing: drawn.drawing })).toEqual([]);
+    const [row] = node.rows;
+    const flowClick = itemClick(info.table, {
+      markId: "sankey",
+      groups: [
+        { field: "channel", value: "Email" },
+        { field: "team", value: "North" },
+      ],
+      positions: row === undefined ? [] : [row],
+    });
+    expect(clickedValues(flowClick, { result, drawing: drawn.drawing })).toEqual([
+      { column: "channel", value: "Email" },
+      { column: "team", value: "North" },
+      { column: "count", value: 4 },
+    ]);
   });
 });

@@ -1,7 +1,6 @@
 import { type ChartConfig, type ChartMark, point, rule } from "herceg";
 import { boundedDomain, passes, usableBounds } from "../../charts/bounds.ts";
 import {
-  axisFormats,
   axisTitle,
   baseOptions,
   categoryValues,
@@ -233,11 +232,23 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
     const y = requireColumn(result.columns, settings.y, "a number for the y axis");
     const size = columnNamed(result.columns, settings.size);
     const color = columnNamed(result.columns, settings.color);
-    // The groupings that name each point: a summary's breakouts.
+    // The groupings that name each point: a summary's breakouts. One names
+    // the points as items only where each point has a name of its own:
+    // Herceg takes the points sharing an item's key for one, in a click's
+    // rows and in what a hover marks.
     const names = result.columns.filter(
       (column) => column.kind === "breakout" && column.name !== x.name && column.name !== y.name,
     );
-    const itemKey = names.length === 1 ? names[0]?.name : undefined;
+    const [naming] = names;
+    const own = naming === undefined ? undefined : statsOf(stats, naming.name);
+    const itemKey =
+      names.length === 1 &&
+      own !== undefined &&
+      !own.distinctCapped &&
+      own.distinct === stats.rowCount &&
+      own.missing === 0
+        ? naming?.name
+        : undefined;
 
     const keys = color ? categoryValues(table, color.name) : [y.name];
     const overrides: Record<string, string> = {};
@@ -336,11 +347,11 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       }
       issues.add("cut-off", y.name, cut);
     }
-    const xFormats = axisFormats(valueAxisFormat([x], settings.columns, stats), [x], fields);
-    const yFormats = axisFormats(valueAxisFormat([y], settings.columns, stats), [y], fields);
+    const xFormat = valueAxisFormat([x], settings.columns, stats);
+    const yFormat = valueAxisFormat([y], settings.columns, stats);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
-      fields: [...fields, ...xFormats.fields, ...yFormats.fields],
+      fields,
       marks,
       scales: { color: scale },
       legend: smallKey(
@@ -356,15 +367,15 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
         show: settings.showXAxis,
         zero: false,
         ...axisTitle(settings.xTitle, context),
-        ...(settings.xScale === "log" ? { type: "log" as const } : wholeTicks(x, stats)),
-        ...xFormats.axis,
+        ...(settings.xScale === "log" ? { type: "log" as const } : wholeTicks([x])),
+        ...(xFormat ? { format: xFormat } : {}),
       },
       y: {
         show: settings.showYAxis,
         zero: false,
         ...axisTitle(settings.yTitle, context),
-        ...(settings.yScale === "log" ? { type: "log" as const } : wholeTicks(y, stats)),
-        ...yFormats.axis,
+        ...(settings.yScale === "log" ? { type: "log" as const } : wholeTicks([y])),
+        ...(yFormat ? { format: yFormat } : {}),
         ...(yDomain ? { domain: yDomain } : {}),
       },
     };

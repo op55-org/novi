@@ -4,6 +4,7 @@ import {
   type ColumnControl,
   type ColumnFilter,
   family,
+  holdersOf,
   isAdditive,
   offeredColumns,
   PALETTE_SIZE,
@@ -13,7 +14,7 @@ import {
 } from "@novi/viz";
 import { ArrowDown, ArrowUp, Check, Plus, RotateCcw, X } from "lucide-react";
 import { useId } from "react";
-import { t } from "../../../i18n/index.ts";
+import { locale, t } from "../../../i18n/index.ts";
 import {
   Button,
   Combobox,
@@ -247,11 +248,14 @@ export function ColumnSetting({ control, path, current, context }: ControlProps<
   const choose = (value: string) => context.set(path, value === NONE ? null : value);
   const value = chosen === null ? (control.min === 0 ? NONE : null) : chosen;
   return (
-    <SettingRow {...rowProps(control, path, context)}>
+    <SettingRow
+      {...rowProps(control, path, context)}
+      need={needOf(control, current, columns.length, context)}
+    >
       {(ids) =>
         options.length > SEARCH_FROM ? (
           <Combobox
-            id={ids.id}
+            {...ids}
             value={value}
             onValueChange={choose}
             options={options}
@@ -259,7 +263,7 @@ export function ColumnSetting({ control, path, current, context }: ControlProps<
           />
         ) : (
           <Select
-            id={ids.id}
+            {...ids}
             value={value}
             onValueChange={choose}
             options={options}
@@ -269,6 +273,36 @@ export function ColumnSetting({ control, path, current, context }: ControlProps<
       }
     </SettingRow>
   );
+}
+
+/**
+ * What a picker that must hold a column and holds none says under itself
+ * (its chart cannot be drawn until it does): to choose one there, or,
+ * where it offers none because pickers apart from it hold every column it
+ * takes (a choice there moved its automatic one off), to choose another
+ * column for one of those, named as the panel names them.
+ */
+function needOf(
+  control: ColumnControl,
+  current: unknown,
+  offered: number,
+  context: PanelContext,
+): string | undefined {
+  if (control.min === 0) return undefined;
+  const holds = typeof current === "string" || (Array.isArray(current) && current.length > 0);
+  if (holds) return undefined;
+  if (offered > 0) return t("Choose a column here to draw the chart.");
+  const holders = holdersOf(control, panelState(context)).map((picker) => t(picker.label));
+  const [only] = holders;
+  if (only === undefined) return t("No column of these results fits here.");
+  if (holders.length === 1) {
+    return t("{setting} holds what fits here: choose another column for {setting}.", {
+      setting: only,
+    });
+  }
+  return t("{settings} hold what fits here: choose another column for one of them.", {
+    settings: new Intl.ListFormat(locale(), { type: "conjunction" }).format(holders),
+  });
 }
 
 /**
@@ -299,7 +333,7 @@ export function ColumnListSetting({
   };
   const row = rowProps(control, path, context);
   return (
-    <SettingRow {...row} labelAs="group">
+    <SettingRow {...row} need={needOf(control, current, columns.length, context)} labelAs="group">
       {() => (
         <div className="viz-columns">
           {chosen.length > 0 ? (

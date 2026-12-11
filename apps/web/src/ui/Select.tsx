@@ -38,6 +38,8 @@ export interface SelectProps {
   name?: string;
   className?: string;
   "aria-label"?: string;
+  /** Ids of text that describes it, besides what its `Field` gives. */
+  "aria-describedby"?: string | undefined;
 }
 
 /**
@@ -58,8 +60,9 @@ export function Select({
   name,
   className,
   "aria-label": ariaLabel,
+  "aria-describedby": describedBy,
 }: SelectProps) {
-  const field = useFieldControl({ id, invalid, required });
+  const field = useFieldControl({ id, "aria-describedby": describedBy, invalid, required });
   const container = useFloatingContainer();
   return (
     <Primitive.Root

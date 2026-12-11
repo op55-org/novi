@@ -102,7 +102,9 @@ export function baseOptions(
 /**
  * The format a value axis writes ticks in: the measures' own where a
  * person or the field's metadata chose one, else large numbers short
- * ("20K", "1.5M") so ticks stay narrow; tooltips keep the full value.
+ * ("20K", "1.5M") so ticks stay narrow. It writes the ticks alone: a
+ * tooltip, the keyboard, and a value label write each value as its field
+ * does (Herceg's guide, "How inspected values are written").
  */
 export function valueAxisFormat(
   measures: readonly VizColumn[],
@@ -129,40 +131,6 @@ export function valueAxisFormat(
   if (measures.some((column) => column.semanticType === "currency"))
     return { maximumFractionDigits: 2 };
   return undefined;
-}
-
-/**
- * How Herceg writes a number with no format of its own ("as charts write
- * numbers"): two digits past the point, or three significant ones where
- * that says more. `test/formats.test.ts` holds it to Herceg's own writing.
- */
-export const WRITTEN_IN_FULL = {
-  maximumFractionDigits: 2,
-  maximumSignificantDigits: 3,
-  roundingPriority: "morePrecision",
-} as const satisfies Intl.NumberFormatOptions;
-
-/**
- * A value axis' format (`valueAxisFormat`), and the field rules that keep
- * every value its measures write in full where Novi shortens the ticks
- * ("48.2K", a share): a tooltip, the keyboard, and a value label write a
- * measure's value by its field's format before its axis' (Herceg's guide,
- * "Fields"), so each measure with no format of its own is given the one
- * Herceg writes it in anyway. An axis may shorten; nothing that names one
- * value does. A measure with a format of its own keeps it.
- */
-export function axisFormats(
-  format: Format | undefined,
-  measures: readonly VizColumn[],
-  rules: readonly FieldRule[],
-): { axis: { format?: Format }; fields: FieldRule[] } {
-  if (format === undefined) return { axis: {}, fields: [] };
-  return {
-    axis: { format },
-    fields: measures
-      .filter((column) => formatOf(rules, column.name) === undefined)
-      .map((column) => ({ match: column.name, format: WRITTEN_IN_FULL })),
-  };
 }
 
 /** Rules that name series values (a person's titles for them), kept with the column's own mappings. */
@@ -199,32 +167,34 @@ export const isTimeAxis = (column: VizColumn): boolean => family(column) === "te
 
 /**
  * Units whose buckets Herceg's calendar labels name as their own column
- * does: a tick of each is the start of its bucket, written to the unit,
- * and a lone one as finely as its value needs. A year's lone tick would
- * read as its January ("Jan 2026"), so years keep their own "2026".
+ * does, and whose starts it ticks (`ticks: { finest }`): a tick of each
+ * is the start of its bucket, written to the unit. Quarters are no unit of
+ * Herceg's, and its weeks start on Mondays where Novi's start on the day
+ * the data source sets, so neither is one.
  */
-const CALENDAR_UNITS: ReadonlySet<string> = new Set(["minute", "hour", "day", "month"]);
+const CALENDAR_UNITS = ["minute", "hour", "day", "month", "year"] as const;
+type CalendarUnit = (typeof CALENDAR_UNITS)[number];
+const isCalendarUnit = (unit: string): unit is CalendarUnit =>
+  (CALENDAR_UNITS as readonly string[]).includes(unit);
 
 /**
  * How a time axis writes its ticks. Buckets of a calendar unit (a minute,
- * an hour, a day, a month) and instants of none take Herceg's calendar
- * labels: the first written whole, with its year and a time's day, the
- * others to the unit, a boundary as the larger unit ("Feb 2024 · Mar ·
- * Apr", "Mar 10, 2024, 09:00 · 10:00"), and a lone tick as finely as it
- * needs ("Jan 2026", not "2026"). So the year is said once, and again
- * where a year starts, never on every tick. Their ticks are asked for by
- * the buckets' count, so Herceg steps no finer than the unit (left to
- * itself it ticks four months by their weeks), and fewer where labels
- * would meet. Years ("2026"), quarters and weeks, which no calendar label
- * names ("Q1 2024", a week by its first day), and a format a person chose,
- * are written as the column writes them, whole at each tick, which Herceg
- * thins to fit.
+ * an hour, a day, a month, a year) and instants of none take Herceg's
+ * calendar labels: the first written whole, with its year and a time's
+ * day, the others to the unit, a boundary as the larger unit ("Feb 2024 ·
+ * Mar · Apr", "Mar 10, 2024, 09:00 · 10:00"), and a lone tick as its
+ * bucket reads ("Jan 2026", "2026"). So the year is said once, and again
+ * where a year starts, never on every tick. Their ticks go no finer than
+ * the unit (`finest`; left to itself Herceg ticks four months by their
+ * weeks), and step by larger ones where labels would meet. Quarters and
+ * weeks, which no calendar label names ("Q1 2024", a week by its first
+ * day), and a format a person chose, are written as the column writes
+ * them, whole at each tick, which Herceg thins to fit.
  */
 export function timeAxisFormat(
   rules: readonly FieldRule[],
   column: VizColumn,
-  stats: ResultStats,
-): { format?: Format; ticks?: { count: number } } {
+): { format?: Format; ticks?: { finest: CalendarUnit } } {
   if (!isTimeAxis(column)) return {};
   const format = formatOf(rules, column.name);
   if (format === undefined) return {};
@@ -236,9 +206,8 @@ export function timeAxisFormat(
     "time" in format &&
     format.time === own &&
     Object.keys(format).length === 1;
-  if (!byUnit || unit === undefined || !CALENDAR_UNITS.has(unit)) return { format };
-  const { distinct, distinctCapped } = statsOf(stats, column.name);
-  return distinctCapped ? {} : { ticks: { count: Math.max(1, distinct) } };
+  if (!byUnit || unit === undefined || !isCalendarUnit(unit)) return { format };
+  return { ticks: { finest: unit } };
 }
 
 /**
@@ -260,19 +229,33 @@ export function axisTitle(
 }
 
 /**
- * Ticks at whole numbers for an axis of whole numbers spanning a dozen or
- * fewer (quantities 1 to 5), as many as their labels fit: left to itself
- * the axis would tick at halves, which an integer format writes as the
- * whole numbers beside them. Herceg takes no "whole numbers only"; asking
- * for no more ticks than the span has whole numbers keeps every round step
- * it chooses (1, 2, 5, ...) whole, and it still asks for fewer where their
- * labels would meet (its guide, "Axes": automatic ticks).
+ * Whether a measure holds whole numbers alone, as its base type says: a
+ * count, a distinct count, and a sum, least, or greatest of whole numbers
+ * are integers by the query library's rules (`describe`), and so is a
+ * whole-number column itself. An average of whole numbers is not.
  */
-export function wholeTicks(column: VizColumn, stats: ResultStats): { ticks?: { count: number } } {
-  if (column.baseType !== "integer" || family(column) !== "number" || column.binning) return {};
-  const { min, max } = statsOf(stats, column.name);
-  if (typeof min !== "number" || typeof max !== "number" || max - min > 12) return {};
-  return { ticks: { count: Math.max(1, max - min) } };
+export function isWhole(column: Pick<VizColumn, "baseType" | "binning">): boolean {
+  if (column.baseType !== "integer") return false;
+  const bins = column.binning;
+  return bins === undefined || (Number.isInteger(bins.width) && Number.isInteger(bins.origin));
+}
+
+/**
+ * A value axis' ticks where every measure on it is whole: none between
+ * whole numbers (Herceg's `finest: 1`, which still steps by 2, 5, 10, ...
+ * where labels would meet), over the axis' own span, zero included where
+ * it starts at zero. `"rows"` stands for a count of rows a mark makes
+ * itself (a histogram's). None on a logarithmic axis, whose ticks are
+ * powers of ten, nor on one of shares.
+ */
+export function wholeTicks(
+  measures: readonly (Pick<VizColumn, "baseType" | "binning"> | "rows")[],
+  axis: { log?: boolean; shares?: boolean } = {},
+): { ticks?: { finest: number } } {
+  if (axis.log || axis.shares || measures.length === 0) return {};
+  return measures.every((measure) => measure === "rows" || isWhole(measure))
+    ? { ticks: { finest: 1 } }
+    : {};
 }
 
 /** A round number at or above `value`: 1, 2, 2.5, 5 times a power of ten. */
@@ -296,7 +279,8 @@ export { formatOf };
 
 /**
  * The most of a drawing a legend takes: of its height above or below the
- * plot, of its width beside it. Past it the legend is left out, so the
+ * plot (Herceg's `maxShare`, which leaves out a legend that would take
+ * more), of its width beside it (past which it goes below the plot). The
  * marks keep their room.
  */
 export const LEGEND_SHARE = 1 / 3;
@@ -312,53 +296,35 @@ export const ALWAYS_A_LEGEND = 400;
  * The legend for a placement, naming `names` (one entry each): none for
  * one series. On a small card or a phone a legend beside the plot goes
  * below it, where Herceg wraps its entries; one beside the plot wider than
- * its share goes below it too. A legend that would take more than its
- * share of the drawing (`LEGEND_SHARE`) is left out, but in a drawing as
- * tall as an expanded card (`ALWAYS_A_LEGEND`).
+ * its share goes below it too. Below a drawing as tall as an expanded card
+ * (`ALWAYS_A_LEGEND`), Herceg leaves out a legend that would take more
+ * than its share of the drawing (`LEGEND_SHARE`), measured as it lays the
+ * legend out.
  */
 export function legendOption(
   place: "top" | "bottom" | "right" | "none",
   names: readonly string[],
   context: Pick<VizContext, "width" | "height">,
-): false | { place: { side: "top" | "bottom" | "right" } } {
+): false | { place: { side: "top" | "bottom" | "right" }; maxShare?: number } {
   if (place === "none" || names.length < 2) return false;
   let side = isSmall(context) && place === "right" ? "bottom" : place;
   if (side === "right" && legendWidth(names) > context.width * LEGEND_SHARE) side = "bottom";
-  if (side === "right") return { place: { side } };
-  return context.height < ALWAYS_A_LEGEND &&
-    legendHeight(names, context.width) > context.height * LEGEND_SHARE
-    ? false
+  return context.height < ALWAYS_A_LEGEND
+    ? { place: { side }, maxShare: LEGEND_SHARE }
     : { place: { side } };
 }
 
 /*
- * A legend's room, estimated as Herceg lays its entries out: a 10 px
- * swatch and 6 px before each name, written at 12 px; 16 px between
- * entries of a row, which wraps at the drawing's width less its edges;
- * rows 4 px apart, 8 px from the plot. Herceg exports no measure of a
- * legend, so the estimate is Novi's, with Herceg's text estimate.
+ * The width a legend beside the plot takes, estimated as Herceg lays an
+ * entry out: a 10 px swatch and 6 px before its name, written at 12 px,
+ * and 8 px from the plot. Its widest entry decides it. Herceg exports no
+ * measure of a legend, and leaving one out (`maxShare`) is not moving it
+ * below, so the side is Novi's estimate, with Herceg's text estimate.
  */
 const LEGEND_FONT = "12px sans-serif";
-const entryWidth = (name: string) => 10 + 6 + estimateText(name, LEGEND_FONT);
 
-/** The width a legend beside the plot takes: its widest entry and its gap. */
 function legendWidth(names: readonly string[]): number {
-  return Math.max(...names.map(entryWidth)) + 8;
-}
-
-/** The height a legend above or below the plot takes, wrapped at `width`. */
-function legendHeight(names: readonly string[], width: number): number {
-  const wrap = width - 16;
-  let rows = 0;
-  let row = Number.POSITIVE_INFINITY;
-  for (const name of names) {
-    const own = entryWidth(name);
-    if (row + 16 + own > wrap) {
-      rows++;
-      row = own;
-    } else row += 16 + own;
-  }
-  return rows * 15 + (rows - 1) * 4 + 8;
+  return Math.max(...names.map((name) => 10 + 6 + estimateText(name, LEGEND_FONT))) + 8;
 }
 
 /**

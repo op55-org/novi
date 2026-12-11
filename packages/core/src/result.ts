@@ -146,9 +146,11 @@ export type ResultSet = z.infer<typeof resultSetSchema>;
 
 /**
  * What a click on a chart or table stands for in one column of its result:
- * the column's value (times as epoch milliseconds), or a half-open range
- * from `from` (included) to `to` (not included) for a time bucket or a bin.
- * `@novi/viz` reads clicks into these; `@novi/query` turns them into drills.
+ * the column's value (times as epoch milliseconds), or a range from `from`
+ * (included) to `to` (not included, unless `closed`: the last bin of a
+ * chart's own binning, which holds its largest value) for a time bucket
+ * or a bin. `@novi/viz` reads clicks into these; `@novi/query` turns them
+ * into drills.
  */
 export const clickedValueSchema = z.union([
   z.object({
@@ -159,6 +161,7 @@ export const clickedValueSchema = z.union([
     column: z.string(),
     from: z.union([z.string(), z.number()]),
     to: z.union([z.string(), z.number()]),
+    closed: z.literal(true).optional(),
   }),
 ]);
 export type ClickedValue = z.infer<typeof clickedValueSchema>;

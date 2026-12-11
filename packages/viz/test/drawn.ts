@@ -751,7 +751,7 @@ export function tickValue(text: string): number | undefined {
 export type AxisSide = "x" | "left" | "right";
 
 /** The numeric ticks of a value axis: their values and where they stand, in pixels along it. */
-function ticksOf(read: DrawingRead, side: AxisSide): { value: number; at: number }[] {
+export function valueTicks(read: DrawingRead, side: AxisSide): { value: number; at: number }[] {
   const plot = read.plots[0];
   if (!plot) return [];
   return read.labels.flatMap((label) => {
@@ -782,7 +782,7 @@ export function axisMap(
 ): ((pixel: number) => number) | undefined {
   const hidden = read.hidden?.(side, log);
   if (hidden !== undefined) return hidden;
-  const ticks = ticksOf(read, side)
+  const ticks = valueTicks(read, side)
     .filter((tick) => !log || tick.value > 0)
     .sort((a, b) => a.at - b.at);
   const first = ticks[0];

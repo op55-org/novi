@@ -95,7 +95,8 @@ const isItem = (target: { readonly kind: string } | undefined): target is ItemTa
  *
  * | Click | Stands for |
  * | --- | --- |
- * | A chart's item | Its groupings (a range for a time bucket or a bin; null for the empty group), and its measure where it is one row's |
+ * | A chart's item | Its groupings (a range for a time bucket or a bin, the last of a chart's own bins closed at its end; null for the empty group), and its measure where it is one row's |
+ * | A Sankey node | Nothing: no grouping says the flows in and out of it |
  * | A table's cell | Its value, after its row's groupings in a summary |
  * | A tile | The cell it shows, as a table's cell |
  * | A brush across a time axis | The range of the periods it touches |
@@ -275,7 +276,13 @@ function fromGroup(
     if (column.binning !== undefined) {
       return { column: column.name, from: group.from, to: binEnd(group.from, column.binning) };
     }
-    return { column: column.name, from: group.from, to: group.to };
+    // Herceg's last bin holds its end, the largest value.
+    return {
+      column: column.name,
+      from: group.from,
+      to: group.to,
+      ...(group.closed === true ? { closed: true as const } : {}),
+    };
   }
   return fromValue(column, group.value, timeZone);
 }

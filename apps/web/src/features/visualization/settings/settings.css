@@ -166,6 +166,14 @@
   font: var(--text-small);
 }
 
+/* What the chart needs chosen here: marked where attention is (mimosa). */
+.viz-setting__need {
+  padding-left: var(--space-2);
+  border-left: 3px solid var(--mimosa);
+  color: var(--ink);
+  font: var(--text-small);
+}
+
 .viz-setting__segments {
   width: 100%;
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { chartToSVG, drawWith, resultStats } from "../src/index.ts";
 import { readDrawing } from "./drawn.ts";
 import { fixtureResults, registry, staticContext } from "./helpers.ts";
-import { legendRoom } from "./sizes.ts";
+import { legendRoom, tooLarge } from "./sizes.ts";
 
 /**
  * A chart of several series names them: in a card on a phone and in the
@@ -63,7 +63,7 @@ describe("a chart of several series, small", () => {
           const unnamed = drawing.series.filter(
             (series) => !entries.some((entry) => names(entry, series.label)),
           );
-          if (unnamed.length > 0 && (size.always || legendRoom(drawing, size) <= size.height / 3)) {
+          if (unnamed.length > 0 && (size.always || !tooLarge(legendRoom(drawing, size)))) {
             faults.push(
               `${name} on ${size.name}: ${unnamed.map((series) => series.label).join(", ")} unnamed`,
             );

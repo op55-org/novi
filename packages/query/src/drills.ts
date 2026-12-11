@@ -4,6 +4,7 @@ import type {
   Expr,
   MetadataProvider,
   NamedExpr,
+  Query,
   QueryColumn,
   Stage,
   StructuredQuery,
@@ -82,6 +83,17 @@ const FINER: Partial<Record<TimeUnit, TimeUnit>> = {
   day: "hour",
   hour: "minute",
 };
+
+/**
+ * Whether anything of a question's result can be drilled: a filter by a
+ * clicked value, the rows behind a summary, a zoom, a breakdown. Only a
+ * structured question's can, as Novi reads what each of its columns comes
+ * from; a native one's cannot, whatever is clicked. A structured result
+ * may still offer nothing for one item; `drills` says so, given it.
+ */
+export function canDrill(query: Pick<Query, "type">): boolean {
+  return query.type === "structured";
+}
 
 /**
  * The follow-up questions a click on a result of `query` allows. Only drills
@@ -325,7 +337,11 @@ function condition(query: StructuredQuery, click: Click, timeZone: string): Expr
       ? call("and", [call(">=", [inner, from]), call("<", [inner, to])])
       : undefined;
   }
-  return call("and", [call(">=", [inner, lit(entry.from)]), call("<", [inner, lit(entry.to)])]);
+  // A closed range (a chart's last bin) holds its end too.
+  return call("and", [
+    call(">=", [inner, lit(entry.from)]),
+    call(entry.closed === true ? "<=" : "<", [inner, lit(entry.to)]),
+  ]);
 }
 
 /** The conditions of several clicks; undefined when one of them has none, so no drill widens the click. */

@@ -3,34 +3,31 @@ import {
   type CartesianSettings,
   cartesianPanel,
   cartesianVariations,
-  differentScale,
   resolveCartesian,
 } from "../../charts/cartesian.ts";
+import { isTemporal } from "../../columns.ts";
 import type { VisualizationImplementation } from "../../contracts.ts";
 
 /**
- * Bars and lines on one or two value axes: the first measure as bars, the
- * others as lines, each on the right axis where its values are of another
- * size than the first's (more than five times larger or smaller). Bars
+ * Bars and lines on one or two value axes: the first measure as bars (as
+ * a line along single times, where a bar is too thin to see), the others
+ * as lines, the smaller of two groups of sizes on the right axis
+ * (`withAxes`). Bars
  * stand side by side at each place, those on the left axis beside those on
  * the right, along names, times, and numbers alike.
  */
 export const implementation: VisualizationImplementation<CartesianSettings> = {
   panel: cartesianPanel("combo"),
   resolve(columns, stats, stored) {
-    return resolveCartesian("combo", columns, stats, stored, (y, own) => {
+    return resolveCartesian("combo", columns, stats, stored, (y, own, _issues, x) => {
+      // Along single times a bar would be too thin to see: lines alone.
+      const single = x !== undefined && isTemporal(x) && x.unit === undefined;
       const settings = { ...own };
-      const first = y[0];
       y.forEach((name, index) => {
         const set = own[name] ?? {};
         settings[name] = {
           ...set,
-          display: set.display ?? (index === 0 ? "bar" : "line"),
-          axis:
-            set.axis ??
-            (index > 0 && first !== undefined && differentScale(stats, first, name)
-              ? "right"
-              : "left"),
+          display: set.display ?? (index === 0 && !single ? "bar" : "line"),
         };
       });
       return settings;

@@ -54,7 +54,11 @@
 //            it: an .svg is one SVG document that runs and loads nothing, a
 //            .png a PNG image, anything else not empty),
 //          download-has=<text> (the last file downloaded holds the text: an
-//            SVG's text, as a reader sees it)
+//            SVG's text, as a reader sees it),
+//          pointer=<selector>::<shows|none> (moves the mouse across it, a
+//            grid of places, and fails unless the pointer cursor shows at
+//            one of them, or, with none, if it shows at any: a chart whose
+//            click can do something, and one whose click cannot)
 //
 // A script file holds routes and steps for long walkthroughs. A line that is
 // not indented starts a route (and may carry steps after `|`); the indented
@@ -328,7 +332,39 @@ async function runSteps(page, steps, { base, shoot, expected, out }) {
       const target = page.locator(value).first();
       if (await target.isVisible()) await target.click();
     } else if (name === "hover") await page.locator(value).first().hover();
-    else if (name === "focus") await page.locator(value).first().focus();
+    else if (name === "pointer") {
+      const [selector = "", want = ""] = value.split("::");
+      if (want !== "shows" && want !== "none")
+        throw new Error(`pointer= takes shows or none, not ${want}.`);
+      const target = page.locator(selector).first();
+      await target.scrollIntoViewIfNeeded();
+      const box = await target.boundingBox();
+      if (!box) throw new Error(`Nothing matches ${selector} to move the pointer across.`);
+      let shown = false;
+      for (let row = 1; row < 8 && !shown; row++) {
+        for (let column = 1; column < 16 && !shown; column++) {
+          const x = box.x + (box.width * column) / 16;
+          const y = box.y + (box.height * row) / 8;
+          await page.mouse.move(x, y);
+          // The cursor a chart sets as the pointer moves: its own element's,
+          // which those under the pointer take, two frames on.
+          shown = await page.evaluate(
+            ([x, y]) =>
+              new Promise((done) =>
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() => {
+                    const at = document.elementFromPoint(x, y);
+                    done(at !== null && getComputedStyle(at).cursor === "pointer");
+                  }),
+                ),
+              ),
+            [x, y],
+          );
+        }
+      }
+      if (want === "shows" && !shown) throw new Error(`No pointer shows over ${selector}.`);
+      if (want === "none" && shown) throw new Error(`A pointer shows over ${selector}.`);
+    } else if (name === "focus") await page.locator(value).first().focus();
     else if (name === "scroll") await page.locator(value).first().scrollIntoViewIfNeeded();
     else if (name === "press") await page.keyboard.press(value);
     else if (name === "type") await page.keyboard.type(value);
