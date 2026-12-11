@@ -2983,7 +2983,14 @@ too, for scheduled reports.
   each card's question, or the draft's query of a question of the
   dashboard's own that it made or changed, with the card's wiring), so a
   filter added or rewired, or a card added or changed, filters before the
-  save. Such a run needs what the save needs (`edit` on the dashboard).
+  save. Such a run needs what the save needs (`edit` on the dashboard),
+  and its draft is held whole to the bounds the save holds a document to
+  before anything of it is judged: its size (`MAX_DASHBOARD_BYTES` for
+  its cards and filters, each query of it held to a question's bound),
+  its cards' ids, its filters, and its wires to filters it has; one over
+  a bound is refused whole, in the save's words. A wire is judged once in
+  a request, a run's or a save's, for each question or query, filter, and
+  target, however many cards repeat it.
   Each card is judged as what it is: a saved question as a run of it as
   saved, a query of the draft as one the person composed. Each wire that
   is not the stored card's own is judged as the save judges it, by the

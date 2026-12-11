@@ -731,7 +731,7 @@ describe("each card is judged as what it is", () => {
     expect(unseen).toEqual(nothing);
   });
 
-  it("refuses a value for a filter the draft does not have, and a wire to one", async () => {
+  it("refuses a value for a filter the draft does not have, and a wire to one, whole", async () => {
     const analyst = world.clients.analyst;
     const cardId = world.ids.cards.byStatus;
     const events = await draftRun(
@@ -742,14 +742,20 @@ describe("each card is judged as what it is", () => {
       { nowhere: "x" },
     );
     expect(wholeRefusal(events)).toMatchObject({ code: "invalid-request" });
+    // A wire to one is a draft the save would refuse whole, and the run refuses it so, before
+    // any card is judged or run.
     const wired = [{ id: cardId, questionId: world.ids.questions.byStatus, wiring: [createdWire] }];
-    const refused = outcome(
-      await draftRun(analyst, world.ids.dashboard, [text("status", "Status")], wired),
-      cardId,
+    const wiredEvents = await draftRun(
+      analyst,
+      world.ids.dashboard,
+      [text("status", "Status")],
+      wired,
     );
-    expect(refused).toMatchObject({ error: { code: "invalid-request" } });
+    const refused = wholeRefusal(wiredEvents);
+    expect(refused).toMatchObject({ code: "invalid-request" });
+    expect(wiredEvents.some((event) => event.type === "started")).toBe(false);
     expect(await save(analyst, world.ids.dashboard, [text("status", "Status")], wired)).toEqual(
-      refused.error,
+      refused,
     );
   });
 });

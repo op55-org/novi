@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   type Card,
   type CardInput,
@@ -7,6 +8,7 @@ import {
   type CollectionAudience,
   type Dashboard,
   type DashboardDocument,
+  type DashboardDraftRun,
   type DraftRunCard,
   MAX_DASHBOARD_BYTES,
   NoviError,
@@ -612,16 +614,10 @@ export async function createDashboardWith(
 function checkDocument(document: DashboardDocument): void {
   const invalid = (message: string) => new NoviError("invalid-request", message);
   const { questions: _questions, ...own } = document;
-  const bytes = Buffer.byteLength(JSON.stringify(own), "utf8");
-  if (bytes > MAX_DASHBOARD_BYTES) {
-    throw invalid(
-      `This dashboard is too large to save: its cards, tabs, and filters take ${kilobytes(bytes)}, and a dashboard can take up to ${kilobytes(MAX_DASHBOARD_BYTES)}. Split it, or remove some cards.`,
-    );
-  }
+  checkDashboardBytes(own);
   const tabIds = new Set(document.tabs.map((tab) => tab.id));
   if (tabIds.size !== document.tabs.length) throw invalid("Two tabs have the same id.");
-  const cardIds = new Set(document.cards.map((card) => card.id));
-  if (cardIds.size !== document.cards.length) throw invalid("Two cards have the same id.");
+  const cardIds = checkCardIds(document.cards);
   for (const id of cardIds) if (tabIds.has(id)) throw invalid("A card and a tab have the same id.");
   for (const card of document.cards) {
     if (card.x + card.w > 24) throw invalid("A card reaches past the 24th column.");
@@ -642,6 +638,53 @@ function checkDocument(document: DashboardDocument): void {
   checkWires(
     parameterIds,
     document.cards.flatMap((card) => (card.kind === "question" ? [card.wiring ?? []] : [])),
+  );
+}
+
+/**
+ * Refuses a dashboard whose own parts (its cards, tabs, and filters: the
+ * questions of its own are held to their own bound) take more than
+ * `MAX_DASHBOARD_BYTES` as JSON.
+ */
+function checkDashboardBytes(own: unknown): void {
+  const bytes = Buffer.byteLength(JSON.stringify(own), "utf8");
+  if (bytes <= MAX_DASHBOARD_BYTES) return;
+  throw new NoviError(
+    "invalid-request",
+    `This dashboard is too large to save: its cards, tabs, and filters take ${kilobytes(bytes)}, and a dashboard can take up to ${kilobytes(MAX_DASHBOARD_BYTES)}. Split it, or remove some cards.`,
+  );
+}
+
+/** Refuses cards that share an id; their ids. */
+function checkCardIds(cards: readonly { id: string }[]): Set<string> {
+  const ids = new Set(cards.map((card) => card.id));
+  if (ids.size !== cards.length) {
+    throw new NoviError("invalid-request", "Two cards have the same id.");
+  }
+  return ids;
+}
+
+/**
+ * Holds a dashboard's draft, as a run takes it, to the bounds a save holds
+ * its document to, by the save's own checks and in its words, before
+ * anything of it is judged or run: its size (the cards and filters, each
+ * query of the draft held to a question's bound apart, as the save holds
+ * the questions of the dashboard's own), its cards' ids, its filters, and
+ * its wires to filters it has.
+ */
+function checkDraft(draft: DashboardDraftRun): void {
+  checkDashboardBytes({
+    parameters: draft.parameters,
+    cards: draft.cards.map(({ query: _query, ...card }) => card),
+  });
+  for (const card of draft.cards) {
+    if (card.query !== undefined) checkQuestionSize(null, { query: card.query });
+  }
+  checkCardIds(draft.cards);
+  checkFilters(draft.parameters);
+  checkWires(
+    new Set(draft.parameters.map((parameter) => parameter.id)),
+    draft.cards.map((card) => card.wiring),
   );
 }
 
@@ -686,6 +729,7 @@ async function checkWiring(
   const composed = new Set(
     owned.flatMap((change) => (change.queryChanged ? [change.input.id] : [])),
   );
+  const judged: Judged = new Map();
   for (const card of rows) {
     if (card.kind !== "question" || card.questionId === null || card.questionId === undefined)
       continue;
@@ -700,9 +744,14 @@ async function checkWiring(
     await authorizeCardWires(
       services,
       checker,
-      { query: question.row.query, wiring: card.wiring ?? [] },
+      {
+        query: question.row.query,
+        runs: runsKey({ questionId: card.questionId }),
+        wiring: card.wiring ?? [],
+      },
       compared,
       filters,
+      judged,
     );
   }
 }
@@ -730,6 +779,24 @@ function wiredFilters(
 }
 
 /**
+ * The wires judged in one request (a save, or a run of a draft), each
+ * judged once for each question or query it is on, filter, and target:
+ * a document that repeats a wire on many cards costs one judgment of it.
+ * Keyed by `wireKey`; a refusal is kept and given again.
+ */
+type Judged = Map<string, Promise<void>>;
+
+/**
+ * What a card's wires are judged on, as a key: a saved question by its id
+ * (one request reads one query for it), a query a person composed by what
+ * it is.
+ */
+function runsKey(card: { questionId: string; query?: Query | undefined }): string {
+  if (card.query === undefined) return `question:${card.questionId}`;
+  return `query:${createHash("sha256").update(JSON.stringify(card.query)).digest("base64url")}`;
+}
+
+/**
  * Refuses a question card's wires that are not the stored card's own and
  * that the subject may not make: the one rule a save holds each card it
  * saves to, and a run of a draft each card it runs. A wire is the stored
@@ -743,15 +810,22 @@ function wiredFilters(
 async function authorizeCardWires(
   services: Services,
   checker: AccessChecker,
-  card: { query: Query; wiring: readonly CardWiring[] },
+  card: { query: Query; runs: string; wiring: readonly CardWiring[] },
   compared: CardRow | undefined,
   filters: WiredFilters,
+  judged: Judged,
 ): Promise<void> {
   const own = storedOwn(compared, filters);
   for (const wire of card.wiring) {
     const parameter = filters.parameters.get(wire.parameterId);
     if (!parameter || own(wire)) continue;
-    await authorizeWire(services, checker, card.query, parameter, wire.target);
+    const key = JSON.stringify([card.runs, wire.parameterId, targetKey(wire.target)]);
+    let judging = judged.get(key);
+    if (judging === undefined) {
+      judging = authorizeWire(services, checker, card.query, parameter, wire.target);
+      judged.set(key, judging);
+    }
+    await judging;
   }
 }
 
@@ -819,8 +893,10 @@ export interface DraftRunJudge {
 /**
  * Begins a run of a dashboard's draft (`runRoutes.dashboard` with
  * `draft`): the person must be able to save the dashboard (`edit` on it,
- * refused as the save refuses), and each card is then judged by the rules
- * the save holds it to, read against the dashboard as it is stored now.
+ * refused as the save refuses), the draft is held whole to the bounds the
+ * save holds a document to (`checkDraft`), and each card is then judged by
+ * the rules the save holds it to, read against the dashboard as it is
+ * stored now, each wire once in the run.
  * A dashboard that does not exist, or that the person may not see, is one
  * that does not exist, as for the save: a draft of a dashboard not saved
  * yet has none of its own to run against.
@@ -829,23 +905,22 @@ export async function draftRunJudge(
   services: Services,
   checker: AccessChecker,
   id: string,
-  parameters: readonly Parameter[],
+  draft: DashboardDraftRun,
 ): Promise<DraftRunJudge> {
   const current = await loadDashboard(services.db, checker, id);
   await requireCurrent(checker, current, null, "edit");
-  checkFilters(parameters);
+  checkDraft(draft);
   const storedCards = await services.db
     .select()
     .from(dashboardCards)
     .where(eq(dashboardCards.dashboardId, id));
   const storedById = new Map(storedCards.map((card) => [card.id, card]));
   const shown = new Set(storedCards.flatMap((card) => (card.questionId ? [card.questionId] : [])));
-  const filters = wiredFilters(current, parameters);
-  const parameterIds = new Set(filters.parameters.keys());
+  const filters = wiredFilters(current, draft.parameters);
+  const judged: Judged = new Map();
   return {
     shows: (questionId) => shown.has(questionId),
     async card(card) {
-      checkWires(parameterIds, [card.wiring]);
       const composed = card.query !== undefined;
       const query = card.query ?? (await seenQuery(services, checker, card.questionId));
       if (query === undefined) return [];
@@ -857,9 +932,10 @@ export async function draftRunJudge(
       await authorizeCardWires(
         services,
         checker,
-        { query, wiring: card.wiring },
+        { query, runs: runsKey(card), wiring: card.wiring },
         compared,
         filters,
+        judged,
       );
       return card.wiring;
     },
