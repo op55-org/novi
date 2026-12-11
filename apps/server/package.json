@@ -38,6 +38,7 @@
     "@types/pg": "catalog:",
     "drizzle-kit": "^0.31.11",
     "herceg": "catalog:",
+    "mysql2": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

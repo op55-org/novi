@@ -308,6 +308,9 @@ importers:
       herceg:
         specifier: file:../../vendor/herceg-0.1.0.tgz
         version: file:vendor/herceg-0.1.0.tgz
+      mysql2:
+        specifier: 'catalog:'
+        version: 3.26.1(@types/node@22.20.7)
       typescript:
         specifier: 'catalog:'
         version: 7.0.2

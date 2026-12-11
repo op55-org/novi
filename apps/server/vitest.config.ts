@@ -1,4 +1,7 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
+
+/** The tests that also read ClickHouse and MariaDB servers: those start only when one of them runs. */
+const ENGINES = ["test/combined-engines.test.ts"];
 
 export default defineConfig({
   test: {
@@ -12,5 +15,23 @@ export default defineConfig({
     ],
     testTimeout: 30_000,
     hookTimeout: 60_000,
+    projects: [
+      {
+        extends: true,
+        test: { name: "server", exclude: [...configDefaults.exclude, ...ENGINES] },
+      },
+      {
+        extends: true,
+        // A ClickHouse and a MariaDB server, for questions over several data sources on them.
+        test: {
+          name: "engines",
+          include: ENGINES,
+          globalSetup: [
+            "../../scripts/clickhouse-test-server.mjs",
+            "../../scripts/mariadb-test-server.mjs",
+          ],
+        },
+      },
+    ],
   },
 });

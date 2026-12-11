@@ -4960,6 +4960,13 @@ packages named in configuration is on the [roadmap](roadmap.md).
   held between a server's steps, and on a PostgreSQL server, each with
   pools of their own; `pnpm several-servers` runs real server processes on
   one PostgreSQL, stopped, killed, and suspended.
+  A question over several data sources is answered combined and as one
+  source answers it, value for value: on SQLite with DuckDB, and on
+  PostgreSQL with ClickHouse and with MariaDB servers the tests start
+  (numbers at their limits, missing values on each side of each join kind,
+  times of two zones, text with blanks and case). It is stopped and runs
+  out of time at each point it waits or works at, and each statement it
+  ran is seen stopped at its source.
 - `viz`: every visualization runs the conformance tests from its own test
   file (it fits and misfits, resolves, keeps and drops settings, and draws
   as Herceg or its renderer accepts); a visualization defined in a test
