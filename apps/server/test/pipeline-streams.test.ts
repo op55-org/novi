@@ -322,16 +322,56 @@ describe("the bound on results the server holds", () => {
   });
 
   /**
-   * One person's holds together take at most half of what the server holds
-   * (50 of 100 here); a person who holds nothing may always take one; the
-   * system's own work (null) is one more person.
+   * What one person keeps (sizes known) takes at most half of what the
+   * server holds (50 of 100 here) with what they ask; a person who keeps
+   * nothing may always take one; the system's own work (null) is one more
+   * person. A running statement's worst case (`running`) is the server's
+   * alone until its result is read (a number: read to that size).
    */
+  type Kind = "known" | "running" | number;
   const SHARES: {
     case: string;
-    holds: [string | null, number][];
-    asks: [string | null, number];
+    holds: [string | null, number, Kind?][];
+    asks: [string | null, number, Kind?];
     answer: "held" | "their own share" | "the server is busy";
   }[] = [
+    {
+      case: "four running statements of one person, as many as they may run",
+      holds: [
+        ["ada", 25, "running"],
+        ["ada", 25, "running"],
+        ["ada", 25, "running"],
+      ],
+      asks: ["ada", 25, "running"],
+      answer: "held",
+    },
+    {
+      case: "a running statement beside little kept",
+      holds: [["ada", 10]],
+      asks: ["ada", 40, "running"],
+      answer: "held",
+    },
+    {
+      case: "a running statement beside what they keep",
+      holds: [["ada", 40]],
+      asks: ["ada", 20, "running"],
+      answer: "their own share",
+    },
+    {
+      case: "a result read to its size, then more",
+      holds: [["ada", 60, 45]],
+      asks: ["ada", 10],
+      answer: "their own share",
+    },
+    {
+      case: "running statements, then what is kept",
+      holds: [
+        ["ada", 40, "running"],
+        ["ada", 40, "running"],
+      ],
+      asks: ["ada", 15],
+      answer: "held",
+    },
     { case: "a first reservation past half", holds: [], asks: ["ada", 80], answer: "held" },
     { case: "up to half", holds: [["ada", 30]], asks: ["ada", 20], answer: "held" },
     {
@@ -381,9 +421,16 @@ describe("the bound on results the server holds", () => {
   it.each(SHARES)("for $case: $answer", async ({ holds, asks, answer }) => {
     const memory = new ResultMemory(100, 1_000);
     const signal = new AbortController().signal;
-    for (const [person, bytes] of holds) await memory.reserve(person, bytes, signal);
+    const reserve = (person: string | null, bytes: number, kind: Kind, until?: number) =>
+      kind === "known"
+        ? memory.reserve(person, bytes, signal, until)
+        : memory.reserveWorstCase(person, bytes, signal, until);
+    for (const [person, bytes, kind = "known"] of holds) {
+      const hold = await reserve(person, bytes, kind);
+      if (typeof kind === "number") hold.shrink(kind);
+    }
     // Waiting no longer than now: the answer is what it would be after any wait.
-    const got = await memory.reserve(asks[0], asks[1], signal, performance.now()).then(
+    const got = await reserve(asks[0], asks[1], asks[2] ?? "known", performance.now()).then(
       () => "held" as const,
       (error: NoviError) =>
         /as one person may/.test(error.message)

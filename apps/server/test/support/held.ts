@@ -4,6 +4,8 @@ import type { TestServer } from "./server.ts";
 export interface Held {
   /** Executions running. */
   executions: number;
+  /** Runs waiting on executions. */
+  waiters: number;
   /** Places to combine taken, and runs waiting for one. */
   combining: number;
   /** Bytes of the server's result memory reserved. */
@@ -12,13 +14,27 @@ export interface Held {
   memoryWaiting: number;
   /** Places of `people`, taken or waited for. */
   places: number;
+  /** Turns to prepare of `people`, taken or waited for. */
+  turns: number;
 }
 
-/** What `server` holds for runs now, `people`'s places among it. */
+/** What a server holds for runs once they have all ended. */
+export const NOTHING: Held = {
+  executions: 0,
+  waiters: 0,
+  combining: 0,
+  memory: 0,
+  memoryWaiting: 0,
+  places: 0,
+  turns: 0,
+};
+
+/** What `server` holds for runs now, `people`'s places and turns among it. */
 export function heldNow(server: TestServer, people: readonly string[]): Held {
-  const { executions, combining, memory, gate } = server.services.pipeline;
+  const { executions, combining, memory, gate, turns } = server.services.pipeline;
   return {
     executions: executions.size,
+    waiters: executions.waiters,
     combining: combining.taken + combining.waiting,
     memory: memory.held,
     memoryWaiting: memory.waiting,
@@ -26,6 +42,7 @@ export function heldNow(server: TestServer, people: readonly string[]): Held {
       (sum, id) => sum + gate.running(`user:${id}`) + gate.waiting(`user:${id}`),
       0,
     ),
+    turns: people.reduce((sum, id) => sum + turns.holding(id) + turns.waiting(id), 0),
   };
 }
 

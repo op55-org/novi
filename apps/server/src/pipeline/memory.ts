@@ -8,14 +8,20 @@ import { NoviError } from "@novi/core";
  * until the last run that shares the result has written it to its client;
  * a combined download's answer, until its file is read or its time is up.
  *
- * - **Each reservation is a person's**, as places and turns are: the
- *   person of the run that makes it (`personOf`), the system's own work
- *   counted as one more person. One person's holds together take at most
- *   half of the server's bytes; a person who holds nothing may always take
- *   one reservation, so a limit set below two results never shuts anyone
- *   out. Past their share a reservation waits, as one waiting for room
- *   does, and is then refused in words that say it is their own open
- *   results and downloads that are in the way.
+ * - **What a person keeps is counted as theirs**, as places and turns
+ *   are: the person of the run that makes a reservation (`personOf`), the
+ *   system's own work counted as one more person. Their count is of bytes
+ *   whose size is known: a reservation made at a known size (a kept result
+ *   read back, another server's result) from the start, and one made at a
+ *   worst case (`reserveWorstCase`: an executing run, a combined
+ *   download's answer being held) once `shrink` gives the result's size.
+ *   Until then a worst case counts against the server's bytes only, so the
+ *   share never lowers how many statements one person runs at once.
+ * - **One person keeps at most half.** A reservation is admitted when its
+ *   person keeps nothing, or keeps no more than half of the server's bytes
+ *   with what it asks (its worst case, for an executing run). Past that it
+ *   waits, as one waiting for room does, and is then refused in words that
+ *   say it is their own open results and downloads that are in the way.
  * - **Who goes first.** Reservations waiting for room are admitted oldest
  *   first while they fit, and a large one is not passed by later small
  *   ones. One waiting for its person's share holds nobody else up; within
@@ -42,6 +48,8 @@ export type MemoryPerson = string | null;
 interface Waiter {
   person: MemoryPerson;
   bytes: number;
+  /** Whether its size is known, so it counts as its person's from the start. */
+  known: boolean;
   resolve(hold: MemoryHold): void;
   reject(error: unknown): void;
   timer: NodeJS.Timeout;
@@ -69,7 +77,7 @@ export class ResultMemory {
     return this.#held;
   }
 
-  /** The bytes `person`'s reservations hold now. */
+  /** The bytes `person` keeps now: their reservations whose size is known. */
   heldBy(person: MemoryPerson): number {
     return this.#heldBy.get(person) ?? 0;
   }
@@ -80,23 +88,47 @@ export class ResultMemory {
   }
 
   /**
-   * Reserves `bytes` (at most the whole limit) as `person`'s, waiting while
-   * there is no room or their share is taken. Aborting `signal` while
-   * waiting gives up with `query-cancelled`; waiting too long, with
-   * `rate-limited`, in words of their share where that is what stood in the
-   * way. `waitUntil` (as `performance.now()`) ends the wait sooner, for a
-   * run that already waited for its turn.
+   * Reserves `bytes` (at most the whole limit) of a known size as
+   * `person`'s, waiting while there is no room or their share is taken.
+   * Aborting `signal` while waiting gives up with `query-cancelled`;
+   * waiting too long, with `rate-limited`, in words of their share where
+   * that is what stood in the way. `waitUntil` (as `performance.now()`)
+   * ends the wait sooner, for a run that already waited for its turn.
    */
-  async reserve(
+  reserve(
     person: MemoryPerson,
     bytes: number,
     signal: AbortSignal,
     waitUntil?: number,
   ): Promise<MemoryHold> {
+    return this.#reserve(person, bytes, true, signal, waitUntil);
+  }
+
+  /**
+   * Reserves a worst case of `bytes`, as `reserve` does, for a result whose
+   * size is not known yet: it counts against the server's bytes alone, and
+   * as `person`'s once `shrink` gives the size.
+   */
+  reserveWorstCase(
+    person: MemoryPerson,
+    bytes: number,
+    signal: AbortSignal,
+    waitUntil?: number,
+  ): Promise<MemoryHold> {
+    return this.#reserve(person, bytes, false, signal, waitUntil);
+  }
+
+  async #reserve(
+    person: MemoryPerson,
+    bytes: number,
+    known: boolean,
+    signal: AbortSignal,
+    waitUntil: number | undefined,
+  ): Promise<MemoryHold> {
     if (signal.aborted) throw new NoviError("query-cancelled", "The query was cancelled.");
     const wanted = Math.max(0, Math.min(bytes, this.#limit));
     if (this.#withinShare(person, wanted) && this.#roomNow(wanted)) {
-      return this.#hold(person, wanted);
+      return this.#hold(person, wanted, known);
     }
     const waitMs = Math.min(
       this.#waitMs,
@@ -107,6 +139,7 @@ export class ResultMemory {
       const waiter: Waiter = {
         person,
         bytes: wanted,
+        known,
         resolve,
         reject,
         signal,
@@ -120,10 +153,10 @@ export class ResultMemory {
     });
   }
 
-  /** Whether `person` may hold `bytes` more: within half the limit, or their first. */
+  /** Whether `person` may reserve `bytes` more: they keep nothing, or keep half the limit at most with them. */
   #withinShare(person: MemoryPerson, bytes: number): boolean {
-    const held = this.heldBy(person);
-    return held === 0 || held + bytes <= this.#share;
+    const kept = this.heldBy(person);
+    return kept === 0 || kept + bytes <= this.#share;
   }
 
   /** Whether `bytes` fit now, with no earlier reservation waiting for room ahead of them. */
@@ -146,17 +179,18 @@ export class ResultMemory {
     return this.#withinShare(person, bytes) ? busy(this.#waitMs) : ownShare(this.#waitMs);
   }
 
-  #hold(person: MemoryPerson, bytes: number): MemoryHold {
+  #hold(person: MemoryPerson, bytes: number, known: boolean): MemoryHold {
     this.#held += bytes;
-    this.#heldBy.set(person, this.heldBy(person) + bytes);
     let current = bytes;
+    // Whether `current` is counted as the person's.
+    let counted = known;
     let released = false;
-    const give = (amount: number) => {
-      this.#held -= amount;
-      const left = this.heldBy(person) - amount;
-      if (left <= 0) this.#heldBy.delete(person);
-      else this.#heldBy.set(person, left);
+    const count = (amount: number) => {
+      const kept = this.heldBy(person) + amount;
+      if (kept <= 0) this.#heldBy.delete(person);
+      else this.#heldBy.set(person, kept);
     };
+    if (counted) count(bytes);
     return {
       get bytes() {
         return current;
@@ -164,14 +198,19 @@ export class ResultMemory {
       shrink: (next) => {
         if (released) return;
         const kept = Math.max(0, Math.min(current, next));
-        give(current - kept);
+        this.#held -= current - kept;
+        // The size is known now: it is the person's.
+        if (counted) count(kept - current);
+        else count(kept);
+        counted = true;
         current = kept;
         this.#admit();
       },
       release: () => {
         if (released) return;
         released = true;
-        give(current);
+        this.#held -= current;
+        if (counted) count(-current);
         current = 0;
         this.#admit();
       },
@@ -195,7 +234,7 @@ export class ResultMemory {
       if (this.#held + next.bytes > this.#limit) return;
       this.#waiting.splice(index, 1);
       this.#settle(next);
-      next.resolve(this.#hold(next.person, next.bytes));
+      next.resolve(this.#hold(next.person, next.bytes, next.known));
     }
   }
 

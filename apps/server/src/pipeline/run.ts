@@ -1673,7 +1673,7 @@ async function executeStatement(
     // The claim's deadline moves with the run's.
     await claim?.running(context.deadline);
     hold = await own(
-      memory.reserve(
+      memory.reserveWorstCase(
         personOf(context.env, context.spec.kind),
         limits.maxResultBytes,
         signal,

@@ -1949,17 +1949,22 @@ limit) fits, and a run that reads a kept result or another server's only
 once that result's size fits; it keeps what its result uses until every
 run sharing it has written it, and gives back the rest as soon as the
 rows are read. A run that finds no room waits like a run that finds no
-place, then is refused with `rate-limited`. Each reservation is a
-person's, as places are (the system's own work is one more person): one
-person's together take at most half of `NOVI_QUERY_HELD_RESULTS_MB`, and a
-person who holds nothing may always take one. Past their share a run of
-theirs waits and is then refused in words of their own: "Your open
-results and downloads already hold as much of this server's memory as
-one person may. Let a download finish or cancel it, or close a dashboard
-or tab you no longer need, then try again." A reservation waiting for its
-person's share holds nobody else's up. With the default limits one
-person's statements hold their worst case two at a time: a third waits
-for one of theirs to be read.
+place, then is refused with `rate-limited`. What a person keeps is
+counted as theirs, as places are (the system's own work is one more
+person): the share is of what they keep, not of what their running
+questions might return. A result read back or handed over from another
+server counts as theirs at once; a running statement's worst case counts
+against the server alone, and becomes theirs at its size once its rows
+are read, so the share never lowers how many questions one person runs
+at once. A reservation is admitted when its person keeps nothing, or
+keeps at most half of `NOVI_QUERY_HELD_RESULTS_MB` with what it asks.
+Past that a run of theirs waits and is then refused in words of their
+own: "Your open results and downloads already hold as much of this
+server's memory as one person may. Let a download finish or cancel it,
+or close a dashboard or tab you no longer need, then try again." A
+reservation waiting for its person's share holds nobody else's up; a run
+of someone else that shares its execution waits on it, as it does on
+any wait of the run that started it.
 
 **Cache.** Off for a data source unless an administrator sets its cache
 lifetime (`cacheTtlSeconds`). Authorization always comes before a lookup,
@@ -4926,7 +4931,7 @@ startup.
 | `NOVI_DOWNLOAD_MAX_ROWS` | `1000000` | The most rows a download writes. |
 | `NOVI_DOWNLOAD_TIMEOUT_SECONDS` | `1800` | How long a download may take, from its start to its client's reading of its last byte. |
 | `NOVI_VALUES_TIMEOUT_SECONDS` | `10` | How long listing a filter's values may take; past it the list is incomplete and the widget a search box. |
-| `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests; a run executes only when its result limit fits, and one person's take at most half. |
+| `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests; a run executes only when its result limit fits, and what one person keeps takes at most half. |
 | `NOVI_COMBINE_MAX_VALUES` | `100000` | The values (rows times columns) all inputs of one question over several data sources may hand to the step that combines them, together; past it the run is refused. At most `5000000`. |
 | `NOVI_COMBINE_AT_ONCE` | `2` | Combining steps each server runs at once. |
 | `NOVI_COMBINE_MEMORY_MB` | `256` | The memory one combining step may use, held among the results the server holds. |

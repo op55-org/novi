@@ -972,7 +972,7 @@ export async function executeCombined(
     });
     // Room for the answer, asked once the inputs' values are given back.
     hold = await waited(
-      memory.reserve(
+      memory.reserveWorstCase(
         personOf(context.env, context.spec.kind),
         limits.maxResultBytes,
         control.signal,
@@ -1069,7 +1069,7 @@ export async function openCombined(
       deadline,
     });
     hold = await waited(
-      memory.reserve(
+      memory.reserveWorstCase(
         personOf(context.env, context.spec.kind),
         limits.maxResultBytes,
         signal,
