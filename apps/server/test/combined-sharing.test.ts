@@ -1,15 +1,16 @@
 import { call, col, type StructuredQuery } from "@novi/core";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world.ts";
 import { createHolds, type Holds } from "./support/holds.ts";
 import { ORIGIN, type TestClient } from "./support/server.ts";
 
 /**
- * Runs sharing one execution: the run it runs as leaving ends nothing of
- * the others'. For a question of one data source and for one over several,
- * the person who started it leaves at each point it waits or works at, and
- * another person waiting on the same execution gets the answer, with
- * nothing left held.
+ * Runs sharing one execution, and inputs sharing one run's time. The run
+ * an execution runs as leaving ends nothing of the others': for a question
+ * of one data source and for one over several, the person who started it
+ * leaves at each point it waits or works at, and another person waiting on
+ * the same execution gets the answer, with nothing left held. And an input
+ * that waited for its place leaves the run that time for its later inputs.
  */
 
 let world: CombinedWorld;
@@ -210,6 +211,29 @@ describe("the run an execution runs as leaving", () => {
     for (const giveBack of taken) giveBack();
     expect(await second).toBe("answered");
     expect(await first).toBe("left");
+    expect(await held()).toEqual(NOTHING);
+  });
+});
+
+describe("the time of a question over several data sources", () => {
+  it("is not charged to a later input for an earlier one's wait for its place", async () => {
+    const { gate } = world.server.services.pipeline;
+    const builder = (await world.clients.builder.me()).user.id;
+    // The builder's one place is taken; the question's first input waits for it.
+    const theirs = holds.hold({ at: "statement", text: /"customers"/ });
+    const occupying = start(world.clients.builder, customersCount());
+    await theirs.reached;
+    const question = start(world.clients.builder, combinedCount());
+    await waitFor(() => gate.waiting(`user:${builder}`) === 1, "the first input to wait");
+    // The wait outlasts the run's whole time limit (five minutes) on the clock deadlines read.
+    vi.setSystemTime(Date.now() + 10 * 60_000);
+    try {
+      theirs.release();
+      expect(await question).toBe("answered");
+      await occupying;
+    } finally {
+      vi.useRealTimers();
+    }
     expect(await held()).toEqual(NOTHING);
   });
 });

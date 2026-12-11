@@ -684,6 +684,9 @@ async function readInputs(
       if (child.input !== null) {
         child.input.durationMs = Math.round(performance.now() - child.began);
       }
+      // The run's time does not count its inputs' waits for their turn: it has the latest of
+      // theirs, and an input started later starts with it.
+      context.deadline = Math.max(context.deadline, child.deadline);
       states.delete(at);
     }
   };
@@ -701,8 +704,6 @@ async function readInputs(
 
   const started = children.filter((child): child is RunContext => child !== undefined);
   context.inputs = started;
-  // The run's time does not count its inputs' waits for their turn: it has the latest of theirs.
-  for (const child of started) context.deadline = Math.max(context.deadline, child.deadline);
   const release = () => {
     for (const child of started) {
       child.release?.();
