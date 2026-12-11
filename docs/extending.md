@@ -513,12 +513,20 @@ over each variation; one still left fails, naming it.
   does;
 - ticks a value axis whose measures are whole at whole numbers, each
   where it stands (`test/whole.ts`);
-- stands for its rows when clicked (`test/clicks.ts`): every item each
-  data mark draws is clicked as Herceg's guide says a clicked item is
-  made (its groups, its row, its rows), and read as the page reads it;
-  the values a click names select, among the rows the mark draws, exactly
-  the item's rows, and name a measure only of its one row. A table's
-  cells, a pivot's, and a tile are clicked too;
+- draws the items Herceg lists of it, and stands for their rows when
+  clicked (`test/clicks.ts`): Herceg's list of what a static render drew
+  (`renderToSVG(options, { report: "items" })`: each item's key, series,
+  rows, and box) is held to the suite's own working-out of each mark's
+  items (each listed item's rows are an expected item's, inside the
+  plot; an expected item not listed fails unless rows were cut off; a
+  bin Herceg made holds the rows its interval does, the last closed),
+  and each is clicked with Herceg's key, series, and rows, and read as
+  the page reads it: the values a click names select, among the rows the
+  mark draws, exactly the item's rows, and name a measure only of its one
+  row; a Sankey node names nothing. Only a mark Herceg names unlisted is
+  clicked through items of the suite's own making;
+  `test/items.test.ts` records which marks those are, and why. A
+  table's cells, a pivot's, and a tile are clicked too;
 - says what a set end cuts off, counted by the suite's own arithmetic,
   and is read the same with its value axis hidden;
 - says each of its notices in its export and in its picture

@@ -380,7 +380,7 @@ function chartFaults(
   faults.push(...preparedFaults(drawing, result));
   faults.push(...cutFaults(drawing, marks, result));
   // Drawn once, with Herceg's own account of what each mark left out.
-  const { svg, report, titles } = drawn ?? reported(drawing, SIZE);
+  const { svg, report, titles, listed } = drawn ?? reported(drawing, SIZE);
   faults.push(...omissionFaults(drawing, report, result));
   const read = withHiddenAxesRead(drawing, readDrawing(svg), SIZE);
   const naming = namingOf(result, stored);
@@ -394,7 +394,7 @@ function chartFaults(
   faults.push(
     ...shortenedFaults(drawing.options, marks, result, naming, read.description, titles, SIZE),
   );
-  faults.push(...chartClickFaults(drawing, marks, result));
+  faults.push(...chartClickFaults(drawing, marks, result, listed, read.plots[0]));
   faults.push(...wholeTickFaults(read, marks, drawing.options, result));
   for (const issue of drawing.issues ?? []) {
     if (!read.description.includes(issue.message)) {
