@@ -18,9 +18,15 @@ import { buildWorld, type World } from "./support/world.ts";
  * contracts, answers the current revision and a stale one alike to a person
  * who may not see the thing, and refuses them: one in a collection they may
  * not open, a question whose data they may not see, a dashboard card's
- * question they may not see. A route that streams refuses in its stream, as
- * a run does. A route added later is found the same way, and the walk
- * refuses to pass until it knows how to ask it.
+ * question they may not see. A route added later is found the same way,
+ * and the walk refuses to pass until it knows how to ask it.
+ *
+ * A route that streams its answer as a run does (the windows of a table)
+ * has sent its status, 200, before it knows the answer: it refuses in its
+ * stream. So a refusal here is an error status, or a 200 whose stream
+ * ends in an `error` event and holds no `result` or `window` event before
+ * it; and the two revisions are answered alike when the streams are the
+ * same but for the run's id, which differs between any two runs.
  *
  * Someone who may change a question but not see its data is told its
  * revision: every change they may make answers with its outline, which
@@ -207,19 +213,27 @@ function told(body: unknown): string {
 
 /**
  * Whether an answer refused: an error status, or, for a route that streams
- * its answer as a run does, a stream that ends in an `error` event.
+ * its answer as a run does, a stream that ends in an `error` event with no
+ * answer (`result`, `window`) before it.
  */
 function refused(answer: { status: number; body: string }): boolean {
   if (answer.status !== 200) return true;
   const text: unknown = JSON.parse(answer.body);
   if (typeof text !== "string") return false;
-  const last = text.trim().split("\n").at(-1) ?? "";
-  try {
-    const event: unknown = JSON.parse(last);
-    return typeof event === "object" && event !== null && "type" in event && event.type === "error";
-  } catch {
-    return false;
-  }
+  const types = text
+    .trim()
+    .split("\n")
+    .map((line): unknown => {
+      try {
+        const event: unknown = JSON.parse(line);
+        return typeof event === "object" && event !== null && "type" in event
+          ? event.type
+          : undefined;
+      } catch {
+        return undefined;
+      }
+    });
+  return types.at(-1) === "error" && !types.includes("result") && !types.includes("window");
 }
 
 /** Every route contract the API has. */
