@@ -1,0 +1,265 @@
+import { newId, settingsRoutes } from "@novi/core";
+import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import type { Database } from "../src/db/database.ts";
+import { auditEvents, queryExecutions } from "../src/db/schema.ts";
+import { pruneKeptRecords } from "../src/jobs/retention.ts";
+import { CLUSTER_DATABASES, type Cluster, ON_POSTGRES, startCluster } from "./support/cluster.ts";
+import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
+
+/**
+ * Runs' records and the audit trail are kept for as many days as an
+ * administrator says, or all of it: the hourly prune removes what is older,
+ * oldest first, in bounded statements, and servers pruning at once neither
+ * wait for nor undo each other.
+ */
+
+const DAY = 24 * 60 * 60_000;
+/** What the rows seeded here are recorded as, so the server's own stay out of the counts. */
+const SEEDED_RUN = "retention-seed";
+const SEEDED_EVENT = "retention.seed";
+
+/** Records one run per age, in days before `now`; answers their ids in the same order. */
+async function seedRuns(db: Database, now: Date, ages: readonly number[]): Promise<string[]> {
+  const rows = ages.map((age) => ({
+    id: newId(),
+    startedAt: new Date(now.getTime() - age * DAY),
+    context: SEEDED_RUN,
+  }));
+  if (rows.length > 0) await db.insert(queryExecutions).values(rows);
+  return rows.map((row) => row.id);
+}
+
+/** Records one audit event per age, in days before `now`. */
+async function seedEvents(db: Database, now: Date, ages: readonly number[]): Promise<string[]> {
+  const rows = ages.map((age) => ({
+    id: newId(),
+    at: new Date(now.getTime() - age * DAY),
+    actorType: "system",
+    action: SEEDED_EVENT,
+    entityType: "settings",
+    details: {},
+  }));
+  if (rows.length > 0) await db.insert(auditEvents).values(rows);
+  return rows.map((row) => row.id);
+}
+
+/** The ages, in whole days before `now`, of the seeded runs still recorded, oldest first. */
+async function runAges(db: Database, now: Date): Promise<number[]> {
+  const rows = await db
+    .select({ at: queryExecutions.startedAt })
+    .from(queryExecutions)
+    .where(eq(queryExecutions.context, SEEDED_RUN))
+    .orderBy(asc(queryExecutions.startedAt));
+  return rows.map((row) => Math.round((now.getTime() - row.at.getTime()) / DAY));
+}
+
+async function eventAges(db: Database, now: Date): Promise<number[]> {
+  const rows = await db
+    .select({ at: auditEvents.at })
+    .from(auditEvents)
+    .where(eq(auditEvents.action, SEEDED_EVENT))
+    .orderBy(asc(auditEvents.at));
+  return rows.map((row) => Math.round((now.getTime() - row.at.getTime()) / DAY));
+}
+
+async function clearSeeds(db: Database): Promise<void> {
+  await db.delete(queryExecutions).where(eq(queryExecutions.context, SEEDED_RUN));
+  await db.delete(auditEvents).where(eq(auditEvents.action, SEEDED_EVENT));
+}
+
+describe("how long runs and the audit trail are kept", () => {
+  let server: TestServer;
+  let admin: TestClient;
+  let viewer: TestClient;
+  beforeAll(async () => {
+    server = await createTestServer();
+    admin = await server.setupAdmin();
+    viewer = await server.addUser(admin, { email: "viewer@example.com", name: "Viewer" });
+  });
+  afterAll(() => server.stop());
+  afterEach(() => clearSeeds(server.services.db));
+
+  /** Sets the two settings as an administrator. */
+  const keep = async (runsKeptDays: number | null, auditKeptDays: number | null) => {
+    const { revision } = await admin.ok(settingsRoutes.get, {});
+    await admin.ok(settingsRoutes.update, { body: { revision, runsKeptDays, auditKeptDays } });
+  };
+
+  /** Runs the hourly prune as the queue runs it. */
+  const prune = async () => {
+    await server.services.jobs.enqueue(server.services.db, {
+      kind: "prune",
+      dedupeKey: "prune",
+      maxAttempts: 1,
+    });
+    while (await server.services.jobs.runNext()) {}
+  };
+
+  it("keeps 90 days of runs and two years of the audit trail until an administrator says otherwise", async () => {
+    const settings = await viewer.ok(settingsRoutes.get, {});
+    expect(settings).toMatchObject({ runsKeptDays: 90, auditKeptDays: 730 });
+    const now = server.clock.now();
+    await seedRuns(server.services.db, now, [400, 91, 89, 10, 0]);
+    await seedEvents(server.services.db, now, [1000, 731, 729, 10]);
+    await prune();
+    expect(await runAges(server.services.db, now)).toEqual([89, 10, 0]);
+    expect(await eventAges(server.services.db, now)).toEqual([729, 10]);
+  });
+
+  it("removes what is older than the settings say as the clock moves on, and nothing when told to keep everything", async () => {
+    await keep(30, null);
+    const start = server.clock.now();
+    await seedRuns(server.services.db, start, [31, 29, 1]);
+    await seedEvents(server.services.db, start, [5000, 31, 1]);
+    await prune();
+    expect(await runAges(server.services.db, start)).toEqual([29, 1]);
+    expect(await eventAges(server.services.db, start)).toEqual([5000, 31, 1]);
+    // Two days later the run of 29 days is 31 days old.
+    server.clock.advance(2 * DAY);
+    await prune();
+    expect(await runAges(server.services.db, start)).toEqual([1]);
+    await keep(null, 30);
+    await seedRuns(server.services.db, start, [5000]);
+    await prune();
+    expect(await runAges(server.services.db, start)).toEqual([5000, 1]);
+    // 31 and 1 days old at the start are 33 and 3 now.
+    expect(await eventAges(server.services.db, start)).toEqual([1]);
+    await keep(90, 730);
+  });
+
+  it("removes the oldest first, at most a batch in one statement", async () => {
+    const now = server.clock.now();
+    // Inserted out of order, so the order removed is the times', not the rows'.
+    const ages = Array.from({ length: 25 }, (_, index) => 100 + ((index * 7) % 25));
+    await seedRuns(server.services.db, now, [...ages, 5]);
+    const first = await pruneKeptRecords(server.services.db, now, { batch: 10, batches: 1 });
+    expect(first.runs).toBe(10);
+    // The ten oldest are gone: 124 down to 115.
+    expect(await runAges(server.services.db, now)).toEqual([
+      114, 113, 112, 111, 110, 109, 108, 107, 106, 105, 104, 103, 102, 101, 100, 5,
+    ]);
+    const rest = await pruneKeptRecords(server.services.db, now, { batch: 10 });
+    expect(rest.runs).toBe(15);
+    expect(await runAges(server.services.db, now)).toEqual([5]);
+  });
+
+  it("lets only administrators change them, the audit trail to no fewer than 30 days, and records the change", async () => {
+    const read = await admin.ok(settingsRoutes.get, {});
+    await viewer.fails(
+      settingsRoutes.update,
+      { body: { revision: read.revision, runsKeptDays: 1 } },
+      "forbidden",
+    );
+    for (const body of [
+      { auditKeptDays: 29 },
+      { runsKeptDays: 0 },
+      { runsKeptDays: 1.5 },
+      { auditKeptDays: 36_501 },
+    ]) {
+      await admin.fails(
+        settingsRoutes.update,
+        { body: { revision: read.revision, ...body } },
+        "invalid-request",
+      );
+    }
+    const changed = await admin.ok(settingsRoutes.update, {
+      body: { revision: read.revision, runsKeptDays: 1, auditKeptDays: null },
+    });
+    expect(changed).toMatchObject({
+      runsKeptDays: 1,
+      auditKeptDays: null,
+      revision: read.revision + 1,
+    });
+    // Read again as stored, not as the update answered.
+    expect(await viewer.ok(settingsRoutes.get, {})).toMatchObject({
+      runsKeptDays: 1,
+      auditKeptDays: null,
+    });
+    const [event] = await server.services.db
+      .select({ details: auditEvents.details })
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "settings.update"))
+      .orderBy(sql`${auditEvents.at} desc`)
+      .limit(1);
+    expect(event?.details).toEqual({ changed: ["runsKeptDays", "auditKeptDays"] });
+    await keep(90, 730);
+  });
+});
+
+describe.each(CLUSTER_DATABASES)("two servers pruning at once, on %s", (kind) => {
+  let cluster: Cluster | null = null;
+  afterEach(async () => {
+    await cluster?.stop();
+    cluster = null;
+  });
+
+  it("remove each old row once, and none of the newer", { timeout: 60_000 }, async () => {
+    cluster = await startCluster({ servers: 2, statementLimit: 1, database: kind });
+    const now = new Date();
+    const old = Array.from({ length: 1200 }, (_, index) => 91 + (index % 300));
+    await seedRuns(cluster.db, now, [...old, 89, 1]);
+    await seedEvents(cluster.db, now, [...old.map((age) => age + 700), 729]);
+    const [one, two] = await Promise.all(
+      cluster.servers.map((server) => pruneKeptRecords(server.database.db, now, { batch: 50 })),
+    );
+    expect((one?.runs ?? 0) + (two?.runs ?? 0)).toBe(1200);
+    expect((one?.audit ?? 0) + (two?.audit ?? 0)).toBe(1200);
+    expect(await runAges(cluster.db, now)).toEqual([89, 1]);
+    expect(await eventAges(cluster.db, now)).toEqual([729]);
+  });
+});
+
+describe(ON_POSTGRES, () => {
+  let cluster: Cluster | null = null;
+  afterEach(async () => {
+    await cluster?.stop();
+    cluster = null;
+  });
+
+  it.skipIf(!CLUSTER_DATABASES.includes("postgres"))(
+    "a sweep passes over rows another server's sweep holds, never waiting for them",
+    { timeout: 60_000 },
+    async () => {
+      cluster = await startCluster({ servers: 1, statementLimit: 1, database: "postgres" });
+      const on = cluster;
+      const now = new Date();
+      const ids = await seedRuns(on.db, now, [200, 199, 198, 197, 196, 195, 1]);
+      const held = ids.slice(0, 2);
+      // Another sweep has taken the two oldest and not yet ended.
+      let release = () => {};
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let taken = () => {};
+      const isTaken = new Promise<void>((resolve) => {
+        taken = resolve;
+      });
+      const holding = on.db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select id from query_executions where id in (${sql.join(
+            held.map((id) => sql`${id}::uuid`),
+            sql`, `,
+          )}) for update`,
+        );
+        taken();
+        await released;
+      });
+      await isTaken;
+      const db = on.servers[0]?.database.db;
+      if (!db) throw new Error("No server.");
+      const swept = await pruneKeptRecords(db, now, { batch: 2 });
+      // Every old row but the two held, while they are still held.
+      expect(swept.runs).toBe(4);
+      const left = await on.db
+        .select({ value: count() })
+        .from(queryExecutions)
+        .where(and(eq(queryExecutions.context, SEEDED_RUN), inArray(queryExecutions.id, held)));
+      expect(left[0]?.value).toBe(2);
+      release();
+      await holding;
+      expect((await pruneKeptRecords(on.db, now, { batch: 2 })).runs).toBe(2);
+      expect(await runAges(on.db, now)).toEqual([1]);
+    },
+  );
+});

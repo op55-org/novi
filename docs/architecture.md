@@ -116,13 +116,18 @@ The application database holds:
 | Question | A saved query, its visualization and settings, the columns it returns, and a revision number. It belongs to a collection, or to one dashboard. |
 | Dashboard, tab, card | Layout on a grid; a card shows a question, text, a heading, or a link; parameters and their wiring to cards; a revision number. |
 | Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
-| Setting | Instance settings by key: site name, report time zone, week start. Session lifetimes are the operator's configuration; a choice of language is planned. |
+| Setting | Instance settings by key: site name, report time zone, week start, and how many days runs' records and the audit trail are kept. Session lifetimes are the operator's configuration; a choice of language is planned. |
 | Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
 | Revision | A snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). A dashboard's snapshot names the questions that belong to it by id and revision; their documents are in their own history. One thing keeps its last 100 snapshots, and none older than a year but its last; jobs prune them, never a save (`content/history.ts`). The age bound reads only snapshots a newer one follows (`superseded`, set by the next save), from where its batch before ended, so its cost follows what it removes; it never removes a question's snapshot that a dashboard's snapshot still there names. |
-| Audit event | Who did what to which entity, when, from where. Its kind is one of core's `AUDIT_ACTIONS` (the server's `audit` takes no other), and administrators read them on Admin → Activity (`GET /api/v1/activity`, decided in `access/activity.ts`): newest first in parts, by person (who did it, or whom it was done to) and by kind, each with the names of what it names as they are now, or as a deletion recorded them. The page has a sentence for every kind, and shows one it does not know by its name. |
-| Query execution | One row per run: who, what, duration, row count, cache hit, error code, and the rows and bytes the engine read (and billed) where it says. |
+| Audit event | Who did what to which entity, when, from where. Its kind is one of core's `AUDIT_ACTIONS` (the server's `audit` takes no other), and administrators read them on Admin → Activity (`GET /api/v1/activity`, decided in `access/activity.ts`): newest first in parts, by person (who did it, or whom it was done to) and by kind, each with the names of what it names as they are now, or as a deletion recorded them. The page has a sentence for every kind, and shows one it does not know by its name. Kept for the days an administrator sets, at least 30 (730 unless changed; or all of it): Activity, its only reader, goes back no further. |
+| Query execution | One row per run: who, what, duration, row count, cache hit, error code, and the rows and bytes the engine read (and billed) where it says. Kept for the days an administrator sets (90 unless changed; or all of them). Only the run that wrote one reads it back (an agent's `run_query`, for what was read and billed): nothing on a page lists runs, and agents' budgets are counted apart (`agent_usage`), so a shorter time removes only what an operator could query in the database. |
 | Server, share, claim, stored result | What servers on one database share of query work: each server that is up, its part of each source's statement limit, the statements claimed to run once, and results kept for every server ([Several servers](#several-servers)). |
 
+- Runs' records and audit events older than their settings keep are
+  removed by the hourly `prune` job, oldest first, in statements of at most
+  1,000 rows found through the index on their time, each its own
+  transaction; a row another server's sweep holds is skipped, not waited
+  for (`jobs/retention.ts`).
 - Ids are UUIDv7 made by the server.
 - Queries, visualization settings, and parameters are JSON columns checked
   by `core`'s schemas. Queries and revision snapshots carry a `version`; a

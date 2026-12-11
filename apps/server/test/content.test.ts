@@ -786,6 +786,8 @@ describe("settings and audit", () => {
       siteName: "Novi",
       reportTimeZone: "UTC",
       weekStart: 1,
+      runsKeptDays: 90,
+      auditKeptDays: 730,
       revision: 0,
       limits,
     });
@@ -803,7 +805,15 @@ describe("settings and audit", () => {
       await world.admin.ok(settingsRoutes.update, {
         body: { revision: 0, siteName: "Acme BI", weekStart: 0 },
       }),
-    ).toEqual({ siteName: "Acme BI", reportTimeZone: "UTC", weekStart: 0, revision: 1, limits });
+    ).toEqual({
+      siteName: "Acme BI",
+      reportTimeZone: "UTC",
+      weekStart: 0,
+      runsKeptDays: 90,
+      auditKeptDays: 730,
+      revision: 1,
+      limits,
+    });
   });
 
   it("says the download limit the server holds downloads to", async () => {

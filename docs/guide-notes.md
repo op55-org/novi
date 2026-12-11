@@ -465,6 +465,10 @@ sampled yet is sampled after the next sync, if sampling is on.
   question nor its data source names one.
 - **Weeks start on**: the first day of a week, when questions group by
   week.
+- **Runs kept (days)**: how long the record of each run of a question is
+  kept, 90 days unless changed; **Keep everything** keeps them all.
+- **Audit trail kept (days)**: how far back Activity goes, at least 30
+  days and 730 unless changed; **Keep everything** keeps all of it.
 - If someone else changed the settings since the page was opened, saving
   is refused and asks, as a person's page does.
 

@@ -21,6 +21,8 @@ const KEYS: Record<keyof InstanceSettings, string> = {
   siteName: "site-name",
   reportTimeZone: "report-time-zone",
   weekStart: "week-start",
+  runsKeptDays: "runs-kept-days",
+  auditKeptDays: "audit-kept-days",
 };
 
 /** Bumped each time the content grants are replaced (see the permissions screens). */
@@ -85,9 +87,11 @@ export async function writeInstanceSettings(
   changes: Partial<InstanceSettings>,
   by: { userId: string | null; at: Date },
 ): Promise<void> {
-  for (const [name, value] of Object.entries(changes)) {
-    if (value === undefined) continue;
+  for (const [name, given] of Object.entries(changes)) {
+    if (given === undefined) continue;
     const key = KEYS[name as keyof InstanceSettings];
+    // A setting's null ("keep everything") is JSON's null; a parameter of null would be SQL's.
+    const value = given === null ? sql`'null'::jsonb` : given;
     await executor
       .insert(settings)
       .values({ key, value, updatedAt: by.at, updatedBy: by.userId })

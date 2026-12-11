@@ -8,6 +8,7 @@ import {
   compareSortKeys,
   type DataGrant,
   type DatasourceSummary,
+  DEFAULT_INSTANCE_SETTINGS,
   EVERYONE_GROUP_ID,
   explainTableAccess,
   type InstanceSettings,
@@ -17,6 +18,7 @@ import {
   ROOT_COLLECTION_ID,
   resolveContentLevel,
   resolveSourceAccess,
+  settingsRoutes,
   type TableMetadata,
 } from "@novi/core";
 import { vi } from "vitest";
@@ -108,7 +110,7 @@ export class FakePeopleNovi {
       audience: { kind: "everyone" },
     },
   ];
-  settings: InstanceSettings = { siteName: "Novi", reportTimeZone: "UTC", weekStart: 1 };
+  settings: InstanceSettings = { ...DEFAULT_INSTANCE_SETTINGS };
   settingsRevision = 0;
   /** One-time links made so far. */
   links = 0;
@@ -741,7 +743,17 @@ export class FakePeopleNovi {
       return ok({ ...this.settings, revision: this.settingsRevision, limits: LIMITS });
     }
     if (route === "PATCH /api/v1/settings") {
-      const { revision, ...changes } = body;
+      // As the server does: what the contract refuses is refused before the revision is read.
+      const parsed = settingsRoutes.update.body?.safeParse(body);
+      if (!parsed?.success) {
+        return refuse(400, "invalid-request", "The request is not valid.", {
+          issues: parsed?.error.issues.map((issue) => ({
+            path: ["body", ...issue.path].join("."),
+            message: issue.message,
+          })),
+        });
+      }
+      const { revision, ...changes } = parsed.data;
       if (revision !== this.settingsRevision) {
         return refuse(
           409,
