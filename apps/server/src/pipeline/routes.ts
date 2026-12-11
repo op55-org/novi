@@ -16,6 +16,7 @@ import type { RunEnvironment } from "./run.ts";
 import { scopeFor } from "./scope.ts";
 import { eventStream } from "./stream.ts";
 import { fieldValues, parameterValues } from "./values.ts";
+import { cardWindow, queryWindow, questionWindow, type WindowRequest } from "./windows.ts";
 
 /**
  * The run routes and the profiling job. Streaming runs answer with
@@ -79,6 +80,54 @@ export function registerPipeline(router: Router, services: Services): void {
       runAdHoc(environment(subject, signal), writer, body.query, body.parameters ?? {}, {
         fresh: body.fresh,
       }),
+    ),
+  );
+  /** What a window route's body asks, beside what is read. */
+  const windowRequest = (body: {
+    view: WindowRequest["view"];
+    window: WindowRequest["window"];
+    reading: string | null;
+    fresh?: boolean | undefined;
+    parameters?: WindowRequest["values"] | undefined;
+  }): WindowRequest => ({
+    view: body.view,
+    window: body.window,
+    reading: body.reading,
+    fresh: body.fresh,
+    values: body.parameters ?? {},
+  });
+  router.streamRoute(runRoutes.questionWindow, async ({ subject, params, body, c }) =>
+    stream(c.req.raw.signal, (writer, signal) =>
+      questionWindow(
+        environment(subject, signal),
+        writer,
+        params.id,
+        body.revision,
+        windowRequest(body),
+      ),
+    ),
+  );
+  router.streamRoute(runRoutes.cardWindow, async ({ subject, params, body, c }) =>
+    stream(c.req.raw.signal, (writer, signal) =>
+      cardWindow(
+        environment(subject, signal),
+        writer,
+        params.id,
+        params.cardId,
+        { dashboard: body.revision, question: body.questionRevision },
+        windowRequest(body),
+      ),
+    ),
+  );
+  router.streamRoute(runRoutes.queryWindow, async ({ subject, body, c }) =>
+    stream(c.req.raw.signal, (writer, signal) =>
+      queryWindow(
+        environment(subject, signal),
+        writer,
+        body.query,
+        body.columns,
+        windowRequest(body),
+      ),
     ),
   );
   router.streamRoute(runRoutes.downloadQuestion, async ({ subject, params, body, c }) =>

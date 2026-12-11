@@ -1,0 +1,422 @@
+import { createHash } from "node:crypto";
+import {
+  BASE_TYPES,
+  type BaseType,
+  NoviError,
+  type QueryColumn,
+  type ResultSet,
+  type TableView,
+  type ViewReading,
+  type ViewWindow,
+  type ViewWindowEnd,
+  valueAt,
+} from "@novi/core";
+import {
+  GROUP_CHILDREN,
+  GROUP_ROWS,
+  GROUP_VALUE,
+  isViewRefusal,
+  type Place,
+  placeAfter,
+  type ReadingOrder,
+  type ResolvedQuery,
+  readingOrder,
+  type ViewEngine,
+  type WindowQuery,
+} from "@novi/query";
+import type { SecretBox } from "../platform/secret-box.ts";
+
+/**
+ * Readings of a table and their places ("Large tables" in the
+ * architecture): what the server seals into a reading's token and a
+ * place, what it checks when they come back, and a window's answer made
+ * from its result. A window runs through the pipeline as any run
+ * (`run.ts`); this is what is particular to it.
+ *
+ * - A reading's token is sealed with the installation's key and bound to
+ *   the person and to what is read: a question at a revision with its
+ *   values, a card under its filters at its revisions, or a query with its
+ *   values. It holds the instant the answer's relative periods are computed
+ *   from, and what the rows are of, so a reading expires when they change.
+ * - A place is sealed and bound to its reading and its list: the part (rows
+ *   or groups), the open group, and the order. Anywhere else it does not
+ *   open.
+ */
+
+/** A reading as its token holds it. */
+export interface Reading {
+  id: string;
+  /** When its first window was read, in epoch milliseconds. */
+  startedAt: number;
+  /** The instant its relative periods are computed from, in epoch milliseconds. */
+  now: number;
+  /** The source's settings and metadata as they were: a change expires it. */
+  settingsVersion: number;
+  metadataGeneration: number;
+  /** For a synced source, when the copy read was taken; a newer copy expires it. */
+  asOf: number | null;
+  /** The engine's estimate of the answer's rows; null where it has none. */
+  estimate: number | null;
+  /** For a query written in SQL: a digest of its columns as its first window took them. */
+  columns: string | null;
+  /**
+   * A digest of the row policies its first window applied, with the
+   * person's attributes: a change to them (a grant's policy, an attribute)
+   * expires it, so no table shows rows read under two policies.
+   */
+  policies: string;
+}
+
+/** What a window run reads, beside what the run reads. */
+export interface WindowRun {
+  view: TableView;
+  window: ViewWindow;
+  /**
+   * The token of the reading the window belongs to, as the client sent it;
+   * null for a reading's first window. The run opens it once authorized.
+   */
+  token: string | null;
+  /** For a question written in SQL: its columns, as the client sent them; null when not sent. */
+  columns: QueryColumn[] | null;
+  /** What the reading is bound to: its token is sealed for it. */
+  binding: ReadingBinding;
+}
+
+/**
+ * What a reading is for: the person (`reader`) and what is read (`target`,
+ * made by `readingTarget`). A token opens only for the same.
+ */
+export interface ReadingBinding {
+  reader: string;
+  target: string;
+}
+
+const READING_VERSION = 1;
+/**
+ * Bytes a place's values may take as JSON. Sealed, a place stays within
+ * the 4,096 characters the contract allows it.
+ */
+const PLACE_BYTES = 2_900;
+
+/** JSON with every object's keys in order, so the same value is the same text. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value)
+      .filter(([, each]) => each !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([key, each]) => `${JSON.stringify(key)}:${canonical(each)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/** A digest of values, the same for the same values whatever the order of their keys. */
+export function digestOf(...values: unknown[]): string {
+  return createHash("sha256").update(canonical(values)).digest("hex");
+}
+
+/** What a reading of a saved question, a card, or a composed query is bound to. */
+export function readingTarget(
+  target:
+    | { type: "question"; questionId: string; revision: number; values: unknown }
+    | {
+        type: "card";
+        dashboardId: string;
+        cardId: string;
+        revision: number;
+        questionRevision: number;
+        values: unknown;
+      }
+    | { type: "query"; query: unknown; values: unknown },
+): string {
+  switch (target.type) {
+    case "question":
+      return `question:${target.questionId}:${target.revision}:${digestOf(target.values)}`;
+    case "card":
+      return `card:${target.dashboardId}:${target.cardId}:${target.revision}:${target.questionRevision}:${digestOf(target.values)}`;
+    case "query":
+      return `query:${digestOf(target.query, target.values)}`;
+  }
+}
+
+const readingSeal = (binding: ReadingBinding) => ({
+  entity: "table-reading",
+  id: binding.reader,
+  field: binding.target,
+});
+
+/** The refusal of a window of a reading that no longer stands: the table reads again. */
+export function expired(): NoviError {
+  return new NoviError(
+    "conflict",
+    "The data this table reads changed since it was read. Refresh the table to read it again.",
+    { details: { reading: "expired" } },
+  );
+}
+
+/** A reading as its token, for the person and target it is bound to. */
+export function sealReading(
+  secrets: Pick<SecretBox, "seal">,
+  binding: ReadingBinding,
+  reading: Reading,
+): string {
+  return secrets.seal(JSON.stringify({ v: READING_VERSION, ...reading }), readingSeal(binding));
+}
+
+/**
+ * The reading a token holds. A token that does not open for this person
+ * and target, or that holds what this release does not read, is refused as
+ * expired: the table reads again, and nothing says why it did not open.
+ */
+export function openReading(
+  secrets: Pick<SecretBox, "open">,
+  binding: ReadingBinding,
+  token: string,
+): Reading {
+  let held: unknown;
+  try {
+    held = JSON.parse(secrets.open(token, readingSeal(binding)));
+  } catch {
+    throw expired();
+  }
+  if (typeof held !== "object" || held === null) throw expired();
+  const record = held as Record<string, unknown>;
+  const whole = (key: string) => {
+    const value = record[key];
+    if (typeof value !== "number" || !Number.isSafeInteger(value)) throw expired();
+    return value;
+  };
+  const maybe = (key: string): number | null => (record[key] === null ? null : whole(key));
+  if (record.v !== READING_VERSION || typeof record.id !== "string") throw expired();
+  const { columns, policies } = record;
+  if (columns !== null && typeof columns !== "string") throw expired();
+  if (typeof policies !== "string") throw expired();
+  return {
+    id: record.id,
+    startedAt: whole("startedAt"),
+    now: whole("now"),
+    settingsVersion: whole("settingsVersion"),
+    metadataGeneration: whole("metadataGeneration"),
+    asOf: maybe("asOf"),
+    estimate: maybe("estimate"),
+    columns,
+    policies,
+  };
+}
+
+/**
+ * Whether a reading no longer stands for its source as it is: its
+ * settings or metadata changed, or its cache lifetime (seconds; null or 0
+ * when the source keeps nothing) has passed since the reading began.
+ */
+export function readingExpired(
+  reading: Reading,
+  source: { settingsVersion: number; metadataGeneration: number; cacheTtlSeconds: number | null },
+  now: number,
+): boolean {
+  if (reading.settingsVersion !== source.settingsVersion) return true;
+  if (reading.metadataGeneration !== source.metadataGeneration) return true;
+  const ttl = source.cacheTtlSeconds ?? 0;
+  return ttl > 0 && now - reading.startedAt > ttl * 1000;
+}
+
+/** A reading as an answer carries it. */
+export function readingOf(token: string, reading: Reading): ViewReading {
+  return {
+    token,
+    startedAt: new Date(reading.startedAt).toISOString(),
+    ...(reading.asOf === null ? {} : { asOf: new Date(reading.asOf).toISOString() }),
+    estimate: reading.estimate,
+  };
+}
+
+/**
+ * The list a window is part of, as its places are bound to it: the part,
+ * the open group, and everything its order depends on (the reading's keys
+ * for rows; the view's groups for groups).
+ */
+export function listOf(view: TableView, window: ViewWindow, order: ReadingOrder): string {
+  if (window.part === "totals") return "totals";
+  const by = window.part === "rows" ? order.keys : (view.groups ?? null);
+  return `${window.part}:${digestOf(window.parent, by)}`;
+}
+
+const placeSeal = (readingId: string, list: string) => ({
+  entity: "table-place",
+  id: readingId,
+  field: list,
+});
+
+/** A place as the client is given it; null where its values are too long to hold. */
+export function sealPlace(
+  secrets: Pick<SecretBox, "seal">,
+  readingId: string,
+  list: string,
+  place: Place,
+): string | null {
+  const text = JSON.stringify(place);
+  if (Buffer.byteLength(text, "utf8") > PLACE_BYTES) return null;
+  return secrets.seal(text, placeSeal(readingId, list));
+}
+
+const KNOWN_TYPES: ReadonlySet<string> = new Set(BASE_TYPES);
+
+/** The place a window starts after; refused where it is not one this reading gave for this list. */
+export function openPlace(
+  secrets: Pick<SecretBox, "open">,
+  readingId: string,
+  list: string,
+  sealed: string,
+): Place {
+  const refused = () =>
+    new NoviError(
+      "invalid-request",
+      "This table cannot go on from there: its sort, groups, or reading changed. Refresh the table.",
+    );
+  let held: unknown;
+  try {
+    held = JSON.parse(secrets.open(sealed, placeSeal(readingId, list)));
+  } catch {
+    throw refused();
+  }
+  if (typeof held !== "object" || held === null) throw refused();
+  const { values, types, equal } = held as Record<string, unknown>;
+  if (!Array.isArray(values) || !Array.isArray(types) || values.length !== types.length)
+    throw refused();
+  if (typeof equal !== "number" || !Number.isSafeInteger(equal) || equal < 0) throw refused();
+  const known = (type: unknown): type is BaseType =>
+    typeof type === "string" && KNOWN_TYPES.has(type);
+  const value = (each: unknown): each is string | number | boolean | null =>
+    each === null || ["string", "number", "boolean"].includes(typeof each);
+  if (!types.every(known) || !values.every(value)) throw refused();
+  return { values, types, equal };
+}
+
+/** The refusal of a window that would skip more rows than the server's setting allows. */
+export function tooFar(maxSkipRows: number): NoviError {
+  return new NoviError(
+    "invalid-request",
+    `This table can jump at most ${maxSkipRows.toLocaleString("en-US")} rows past the last rows it read. Scroll down to these rows, sort the other way, or filter the table.`,
+    { details: { reading: "too-far" } },
+  );
+}
+
+/**
+ * The order a window's list is read in, or why a table cannot read on. A
+ * window of groups or totals needs no order of rows: only a question whose
+ * rows a limit of its own picks in no particular order refuses those.
+ */
+export function windowOrder(
+  run: WindowRun,
+  subject: {
+    resolved: ResolvedQuery | null;
+    columns: readonly QueryColumn[];
+    unconditioned: boolean;
+  },
+  engine: ViewEngine,
+): ReadingOrder {
+  const order = readingOrder(subject, run.view, engine);
+  if (!isViewRefusal(order)) return order;
+  if (run.window.part !== "rows" && order.code !== "limited") return { keys: [], unique: true };
+  throw new NoviError("unsupported", order.message, { details: { reading: order.code } });
+}
+
+/**
+ * The engine's estimate of a question's rows, where it reads one table
+ * whole, one step with no filter, join, summary, or limit, and no row
+ * policy narrows it; else null.
+ */
+export function wholeTableEstimate(resolved: ResolvedQuery, unconditioned: boolean): number | null {
+  const stage = resolved.stages[0];
+  if (!unconditioned || resolved.stages.length !== 1 || stage === undefined) return null;
+  if (stage.filters.length > 0 || stage.joins.length > 0 || stage.grouped) return null;
+  if (stage.limit !== undefined || resolved.source.type !== "table") return null;
+  return resolved.source.relation.rowEstimate ?? null;
+}
+
+/** What `windowAnswer` needs of a window's run. */
+export interface WindowAnswerInput {
+  run: WindowRun;
+  built: WindowQuery;
+  /** The columns of the question the view is of. */
+  columns: readonly QueryColumn[];
+  list: string;
+  readingId: string;
+  place: Place | null;
+  secrets: Pick<SecretBox, "seal">;
+}
+
+/**
+ * A window's result as its answer carries it, and where it leaves its
+ * list: whether more follow, the place after it (sealed), and for a window
+ * of groups, each group's counts, taken out of the result.
+ */
+export function windowAnswer(
+  input: WindowAnswerInput,
+  result: ResultSet,
+): { result: ResultSet; end: Omit<ViewWindowEnd, "reading"> } {
+  const { run, built } = input;
+  const window = run.window;
+  if (window.part === "totals") return { result, end: { more: false, next: null } };
+  const more = result.truncated;
+  let next: string | null = null;
+  let stop: string | undefined;
+  if (more && result.rowCount > 0) {
+    const at = built.keys.map((key) =>
+      result.columns.findIndex((column) => column.name === key.column),
+    );
+    const lossy = at.some((index) => result.columns[index]?.lossy === true);
+    if (lossy || at.some((index) => index < 0)) {
+      stop =
+        "This table cannot read on past these rows: a number it is sorted by has more digits than Novi can compare exactly. Sort by another column, or filter the table.";
+    } else {
+      const types = at.map((index) => result.columns[index]?.baseType ?? "unknown");
+      const rows = Array.from({ length: result.rowCount }, (_, row) =>
+        at.map((index) => valueAt(result.data[index] ?? [], row)),
+      );
+      const place = placeAfter(rows, types, input.place, window.skip);
+      if (place !== null) {
+        next = sealPlace(input.secrets, input.readingId, input.list, place);
+        if (next === null)
+          stop =
+            "This table cannot read on past these rows: the values it is sorted by are too long to mark where it stopped. Sort by another column, or filter the table.";
+      }
+    }
+  }
+  const end = { more, next, ...(stop === undefined ? {} : { stop }) };
+  if (window.part === "rows") return { result, end };
+
+  // A level of groups: its counts go to the answer, and its value under the grouping's name.
+  const index = (name: string) => result.columns.findIndex((column) => column.name === name);
+  const rowsAt = index(GROUP_ROWS);
+  const childrenAt = index(GROUP_CHILDREN);
+  const counts = (at: number) =>
+    Array.from({ length: result.rowCount }, (_, row) => {
+      const value = valueAt(result.data[at] ?? [], row);
+      return typeof value === "number" ? value : Number(value ?? 0);
+    });
+  const rows = rowsAt < 0 ? [] : counts(rowsAt);
+  const children = childrenAt < 0 ? rows : counts(childrenAt);
+  const grouping = run.view.groups?.by[window.parent.length]?.column;
+  const described = input.columns.find((column) => column.name === grouping);
+  const kept = result.columns.flatMap((column, at) =>
+    at === rowsAt || at === childrenAt ? [] : [{ column, data: result.data[at] ?? [] }],
+  );
+  return {
+    result: {
+      ...result,
+      columns: kept.map(({ column }) =>
+        column.name === GROUP_VALUE && described !== undefined
+          ? {
+              ...described,
+              encoding: column.encoding,
+              ...(column.lossy ? { lossy: true } : {}),
+              ...(column.nonFinite ? { nonFinite: true } : {}),
+            }
+          : column,
+      ),
+      data: kept.map(({ data }) => data),
+    },
+    end: { ...end, groups: { rows, children } },
+  };
+}

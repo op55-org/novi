@@ -16,6 +16,7 @@ import {
   type Expr,
   isNoviError,
   type Json,
+  metadataFrom,
   NoviError,
   newId,
   type ParameterValues,
@@ -29,14 +30,23 @@ import {
   SQL_LANGUAGE,
   type StructuredQuery,
   type TemplateTag,
+  type ViewWindowEnd,
   type WeekStart,
 } from "@novi/core";
 import {
+  outputColumns,
   type ParameterWiring,
+  type Place,
+  type ResolvedQuery,
   type ResolveOptions,
   rawRole,
+  resolve,
   resolveRelativeTimes,
   rowsOf,
+  VIEW_SOURCE,
+  viewProblem,
+  type WindowQuery,
+  windowQuery,
 } from "@novi/query";
 import {
   compile,
@@ -85,6 +95,22 @@ import { type QuestionColumns, tableKey } from "./metadata.ts";
 import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
 import type { HookPoint } from "./pipeline.ts";
 import { holdsNumber, tablePolicy } from "./policies.ts";
+import {
+  digestOf,
+  expired,
+  listOf,
+  openPlace,
+  openReading,
+  type Reading,
+  readingExpired,
+  readingOf,
+  sealReading,
+  tooFar,
+  type WindowRun,
+  wholeTableEstimate,
+  windowAnswer,
+  windowOrder,
+} from "./readings.ts";
 import type { QueryScope } from "./scope.ts";
 import { DEFAULT_STATEMENT_LIMIT, type WorkClass } from "./shares.ts";
 import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
@@ -167,6 +193,11 @@ export interface RunSpec {
   fresh?: boolean | undefined;
   /** For a refresh: what kind of run found the entry, whose class of work it takes. */
   refreshes?: RunKind | undefined;
+  /**
+   * A window of a table's reading (`readings.ts`): the run reads the window
+   * of the answer the view lists, not the answer.
+   */
+  window?: WindowRun | undefined;
 }
 
 /** What a run shares with the request it belongs to. */
@@ -293,6 +324,21 @@ export interface RunContext {
   error: NoviError | null;
   /** A check (`checkOnly`): it compiles its statement and runs nothing. */
   checking?: boolean;
+  /** For a window: what its statement reads, as `compile` built it. */
+  window: WindowStatement | null;
+  /** For a window: the reading it belongs to, opened or begun; its id is in the run's record. */
+  reading: Reading | null;
+  /** For a window: where it leaves its list, made in `normalize`. */
+  windowEnd: ViewWindowEnd | null;
+}
+
+/** A window's statement, beside the run's: what its answer is made from. */
+interface WindowStatement {
+  built: WindowQuery;
+  /** The columns of the question the view is of. */
+  columns: QueryColumn[];
+  list: string;
+  place: Place | null;
 }
 
 type PhaseName =
@@ -353,6 +399,9 @@ function newContext(env: RunEnvironment, spec: RunSpec): RunContext {
     read: null,
     recorded: false,
     error: null,
+    window: null,
+    reading: null,
+    windowEnd: null,
   };
 }
 
@@ -374,6 +423,8 @@ export interface HeldResult {
   result: ResultSet;
   /** The revision of the saved question that ran; null for a query the client composed. */
   questionRevision: number | null;
+  /** For a window: its reading, and where it leaves its list. Null for a run of the whole answer. */
+  window: ViewWindowEnd | null;
   /** Gives the memory back; call it once the result has been written (or dropped). */
   release(): void;
 }
@@ -392,7 +443,12 @@ export async function runHeld(env: RunEnvironment, spec: RunSpec): Promise<HeldR
     const release = context.release ?? (() => undefined);
     const questionRevision =
       spec.source.type === "question" ? (context.question?.revision ?? null) : null;
-    return { result: need(context.result, "normalize"), questionRevision, release };
+    return {
+      result: need(context.result, "normalize"),
+      questionRevision,
+      window: context.windowEnd,
+      release,
+    };
   } catch (error) {
     context.release?.();
     context.error = await publicError(context, error);
@@ -827,6 +883,15 @@ function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
   );
 }
 
+/**
+ * The instant a run's relative periods are computed from: its request's,
+ * or for a window of a reading, the reading's, so they stay where its
+ * first window put them.
+ */
+function runNow(context: RunContext): number {
+  return context.reading?.now ?? context.env.now;
+}
+
 async function prepare(context: RunContext): Promise<void> {
   const { env, spec } = context;
   // Everything prepared here is run, but for a check, which compiles and runs nothing: an agent
@@ -840,6 +905,17 @@ async function prepare(context: RunContext): Promise<void> {
   const zones = need(context.zones, "load");
   const options = resolveOptions(context);
 
+  // A window of a reading goes on from it, opened only once the run is authorized: a person
+  // refused is refused as the whole run refuses them, whatever token they send.
+  const window = spec.window;
+  if (window !== undefined && window.token !== null) {
+    const reading = openReading(env.services.secrets, window.binding, window.token);
+    const source = need(context.datasource, "load");
+    if (readingExpired(reading, source, env.services.clock.now().getTime())) throw expired();
+    context.reading = reading;
+  }
+  const now = runNow(context);
+
   const attributes = env.subject.type === "user" ? env.subject.attributes : {};
   const policies = new Map<string, Expr | undefined>();
   const holds = holdsNumber(context.dialect ?? undefined);
@@ -848,7 +924,7 @@ async function prepare(context: RunContext): Promise<void> {
 
   // One "now" for the whole request; the function truncates it to each unit.
   const relative = (query: StructuredQuery) =>
-    resolveRelativeTimes(query, env.now, zones.report, zones.weekStart);
+    resolveRelativeTimes(query, now, zones.report, zones.weekStart);
   const nested = new Map<string, StructuredQuery>();
   for (const [id, node] of graph.questions) {
     if (node.row.query.type === "structured") nested.set(id, relative(node.row.query));
@@ -862,6 +938,9 @@ async function prepare(context: RunContext): Promise<void> {
     if (last && !last.grouped && last.limit === undefined) maxRows = limits.defaultRows;
   }
   if (spec.rowLimit !== undefined) maxRows = Math.max(1, Math.min(maxRows, spec.rowLimit));
+  // A window holds what it asks for, within the server's limit; totals are one row.
+  if (window !== undefined)
+    maxRows = window.window.part === "totals" ? 1 : Math.min(limits.maxRows, window.window.limit);
 
   context.prepared = {
     root: bound.query.type === "structured" ? relative(bound.query) : bound.query,
@@ -878,7 +957,7 @@ async function compileStatement(context: RunContext): Promise<void> {
   const zones = need(context.zones, "load");
   const bound = need(context.bound, "load");
   const options = resolveOptions(context);
-  const now = context.env.now;
+  const now = runNow(context);
   const times = {
     reportTimeZone: zones.report,
     sourceTimeZone: zones.source,
@@ -892,7 +971,7 @@ async function compileStatement(context: RunContext): Promise<void> {
       .get({ schema: field.schema, table: field.table })
       ?.relation.columns.find((column) => column.name === field.column);
 
-  if (prepared.root.type === "native") {
+  if (prepared.root.type === "native" && context.spec.window === undefined) {
     const root = prepared.root;
     const language = need(context.language, "load");
     const rendered = (() => {
@@ -946,6 +1025,29 @@ async function compileStatement(context: RunContext): Promise<void> {
     }
   }
   const scope = context.spec.origin === "saved" ? "all" : "visible";
+  const rowPolicy = (table: { schema: string | null; table: string }) => {
+    const key = tableKey(table);
+    if (!access.tables.has(key)) {
+      throw new NoviError(
+        "forbidden",
+        "This query reads a table that was not authorized for this run, so it was not run.",
+      );
+    }
+    return prepared.policies.get(key);
+  };
+  if (context.spec.window !== undefined) {
+    const root = prepared.root;
+    const own: NestedQuestion =
+      root.type === "native"
+        ? nativeOfWindow(context, root)
+        : {
+            type: "structured",
+            resolved: await graph.metadata.resolve(root, columns, scope, options),
+          };
+    compileWindow(context, own, nested, { ...times, now, field, rowPolicy });
+    return;
+  }
+  if (prepared.root.type !== "structured") throw new Error("A native query is compiled above.");
   const resolved = await graph.metadata.resolve(prepared.root, columns, scope, options);
   const compiled = compile(resolved, dialect, {
     ...times,
@@ -954,16 +1056,7 @@ async function compileStatement(context: RunContext): Promise<void> {
     now,
     field,
     questions: nested,
-    rowPolicy: (table) => {
-      const key = tableKey(table);
-      if (!access.tables.has(key)) {
-        throw new NoviError(
-          "forbidden",
-          "This query reads a table that was not authorized for this run, so it was not run.",
-        );
-      }
-      return prepared.policies.get(key);
-    },
+    rowPolicy,
   });
   // Rows in no particular order are some rows of a table read whole, whose
   // count stands for what they are some of where no row policy narrows it.
@@ -981,6 +1074,145 @@ async function compileStatement(context: RunContext): Promise<void> {
     decoding: compiled.decoding,
     maxRows: prepared.maxRows,
     ...(someRows === undefined ? {} : { someRows }),
+  };
+}
+
+/**
+ * A question written by hand, as the question a window's view is of: SQL
+ * only, as for a question built on it. Its columns are the saved
+ * question's, or those the client sent where the question is not saved or
+ * has none remembered; a reading keeps the first window's, and a window
+ * with others is refused.
+ */
+function nativeOfWindow(
+  context: RunContext,
+  root: Extract<Query, { type: "native" }>,
+): Extract<NestedQuestion, { type: "native" }> {
+  if (root.language !== SQL_LANGUAGE) {
+    throw new NoviError(
+      "unsupported",
+      "Only a table of a question written in SQL reads on in the database; this one shows its first rows.",
+      { details: { reading: "language" } },
+    );
+  }
+  return { type: "native", query: root, values: need(context.bound, "load").tagValues };
+}
+
+/** The columns of a question written in SQL that a window reads, checked against its reading. */
+function writtenColumns(context: RunContext): QueryColumn[] {
+  const window = context.spec.window as WindowRun;
+  const saved = context.question?.resultColumns ?? null;
+  const columns = saved !== null && saved.length > 0 ? saved : window.columns;
+  if (columns === null || columns.length === 0) {
+    throw new NoviError(
+      "invalid-request",
+      "Run this SQL once before its table reads on, so Novi knows its columns.",
+    );
+  }
+  const digest = digestOf(columns);
+  const reading = context.reading;
+  if (reading !== null && reading.columns !== digest) throw expired();
+  return columns;
+}
+
+/**
+ * Compiles a window: the view as a stage over the question (`windowQuery`),
+ * from its place, in the order its list is read in, skipping what it skips
+ * within the server's bound, at most its limit and one row more.
+ */
+function compileWindow(
+  context: RunContext,
+  own: NestedQuestion,
+  nested: Record<string, NestedQuestion>,
+  options: Omit<Parameters<typeof compile>[2], "maxRows" | "offset" | "questions">,
+): void {
+  const { services } = context.env;
+  const run = context.spec.window as WindowRun;
+  const dialect = need(context.dialect, "load");
+  const prepared = need(context.prepared, "prepare");
+  const source = need(context.datasource, "load");
+  const resolvedRoot: ResolvedQuery | null = own.type === "structured" ? own.resolved : null;
+  const columns = resolvedRoot === null ? writtenColumns(context) : outputColumns(resolvedRoot);
+  const problem = viewProblem(run.view, columns);
+  if (problem !== null) throw new NoviError("invalid-request", problem.message);
+  const unconditioned = [...prepared.policies.values()].every((policy) => policy === undefined);
+  const order = windowOrder(
+    run,
+    { resolved: resolvedRoot, columns, unconditioned },
+    {
+      freeOrder: dialect.freeOrder ?? (() => []),
+      textOrderTotal: dialect.textOrderTotal,
+    },
+  );
+  const policies = digestOf(
+    Object.fromEntries([...prepared.policies].map(([key, policy]) => [key, policy ?? null])),
+  );
+  // The reading the window belongs to: its first window begins it.
+  const now = services.clock.now().getTime();
+  if (context.reading !== null && context.reading.policies !== policies) throw expired();
+  context.reading ??= {
+    id: newId(now),
+    startedAt: now,
+    now: context.env.now,
+    settingsVersion: source.settingsVersion,
+    metadataGeneration: source.metadataGeneration,
+    asOf: null,
+    estimate: resolvedRoot === null ? null : wholeTableEstimate(resolvedRoot, unconditioned),
+    columns: resolvedRoot === null ? digestOf(columns) : null,
+    policies,
+  };
+  const reading = context.reading;
+  const window = run.window;
+  const list = listOf(run.view, window, order);
+  let place: Place | null = null;
+  if (window.part !== "totals") {
+    if (window.after !== null) {
+      if (run.token === null) throw expired();
+      place = openPlace(services.secrets, reading.id, list, window.after);
+    }
+    const skipped = (place?.equal ?? 0) + window.skip;
+    if (skipped > services.pipeline.limits.maxSkipRows)
+      throw tooFar(services.pipeline.limits.maxSkipRows);
+  }
+  const built = windowQuery({
+    datasourceId: source.id,
+    columns,
+    view: run.view,
+    order,
+    window,
+    place,
+  });
+  if (built === null) {
+    throw new NoviError(
+      "invalid-request",
+      "This table cannot go on from there: its groups changed. Refresh the table.",
+    );
+  }
+  const name = context.question?.name ?? "Query";
+  const resolved = resolve(
+    built.query,
+    metadataFrom([], { [VIEW_SOURCE]: { name, columns } }),
+    resolveOptions(context),
+  );
+  if (resolved.diagnostics.some((diagnostic) => diagnostic.severity === "error")) {
+    throw new NoviError(
+      "invalid-request",
+      resolved.diagnostics[0]?.message ?? "This table cannot be read so.",
+    );
+  }
+  const compiled = compile(resolved, dialect, {
+    ...options,
+    // One more than kept, so a window with more after it is known to have them.
+    maxRows: prepared.maxRows + 1,
+    offset: built.offset,
+    questions: { ...nested, [VIEW_SOURCE]: own },
+  });
+  context.window = { built, columns, list, place };
+  context.statement = {
+    request: compiled.request,
+    columns: compiled.columns,
+    decoding: compiled.decoding,
+    maxRows: prepared.maxRows,
   };
 }
 
@@ -1647,6 +1879,39 @@ async function normalize(context: RunContext): Promise<void> {
     fromCache: context.fromCache,
     ...(executed.asOf === undefined ? {} : { asOf: new Date(executed.asOf).toISOString() }),
   };
+  if (context.window !== null) answerWindow(context, executed.asOf ?? null);
+}
+
+/**
+ * A window's answer: its result as the answer carries it, and where it
+ * leaves its list, with its reading's token. A synced source's copy taken
+ * since the reading began expires it; its first window says which copy it
+ * read.
+ */
+function answerWindow(context: RunContext, asOf: number | null): void {
+  const statement = need(context.window, "compile");
+  const reading = need(context.reading, "compile");
+  const run = context.spec.window as WindowRun;
+  if (run.token === null) reading.asOf = asOf;
+  else if (reading.asOf !== asOf) throw expired();
+  const { secrets } = context.env.services;
+  const answered = windowAnswer(
+    {
+      run,
+      built: statement.built,
+      columns: statement.columns,
+      list: statement.list,
+      readingId: reading.id,
+      place: statement.place,
+      secrets,
+    },
+    need(context.result, "normalize"),
+  );
+  context.result = answered.result;
+  context.windowEnd = {
+    ...answered.end,
+    reading: readingOf(sealReading(secrets, run.binding, reading), reading),
+  };
 }
 
 function withEncoding(column: QueryColumn, collected: CollectedColumn): ResultColumn {
@@ -1708,6 +1973,7 @@ async function record(context: RunContext): Promise<void> {
       rowCount: context.result?.rowCount ?? context.downloaded,
       cacheHit: context.cacheHit,
       errorCode: context.error?.code ?? null,
+      readingId: context.reading?.id ?? null,
       ...readTotals(read),
       ...invocationRecord(subject.type === "user" ? subject.invocation : null),
     });
@@ -1887,7 +2153,7 @@ async function rememberColumns(context: RunContext): Promise<void> {
   const question = context.question;
   const result = context.result;
   if (!question || !result || context.error) return;
-  if (context.spec.source.type !== "question") return;
+  if (context.spec.source.type !== "question" || context.spec.window !== undefined) return;
   if (Object.keys(context.bound?.tagValues ?? {}).length > 0) return;
   const columns = result.columns.map(
     ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
@@ -1905,6 +2171,7 @@ const PUBLIC_DETAILS = new Set([
   "issues",
   "parameterId",
   "questionId",
+  "reading",
   "retryAfterSeconds",
   "tag",
 ]);

@@ -2,9 +2,8 @@ import { binaryText, type DriverValue } from "@novi/connectors";
 import { type DownloadFormat, NoviError, type ParameterValues, type Query } from "@novi/core";
 import type { ParameterWiring } from "@novi/query";
 import { and, eq } from "drizzle-orm";
-import { canSeeQuestion } from "../content/questions.ts";
 import { dashboardCards } from "../db/schema.ts";
-import { visibleDashboard } from "./operations.ts";
+import { requireQuestionAt, visibleDashboard } from "./operations.ts";
 import {
   type DownloadColumn,
   type OpenDownload,
@@ -294,26 +293,6 @@ export function wallClock(instant: Date, timeZone: string): string {
 async function questionName(env: RunEnvironment, questionId: string): Promise<string> {
   const question = await env.scope.question(questionId);
   return question && (await env.scope.canViewQuestion(question)) ? question.name : "Question";
-}
-
-/**
- * Refuses a download for a revision of a question that is not its current
- * one, to someone who may see it: its collection and its data
- * (`canSeeQuestion`). Anyone else is refused by the run, as for a question
- * that does not exist or whose data they may not see, whatever revision
- * they sent, so a revision tells them nothing. The run reads the question
- * through the same scope, so it reads the revision checked here.
- */
-async function requireQuestionAt(
-  env: RunEnvironment,
-  questionId: string,
-  revision: number,
-  message: string,
-): Promise<void> {
-  const question = await env.scope.question(questionId);
-  if (!question) return;
-  if (!(await canSeeQuestion(env.services, env.scope.checker, question))) return;
-  if (question.revision !== revision) throw new NoviError("conflict", message);
 }
 
 /** Downloads a saved question as saved, at `revision`, with values for its own tags. */
