@@ -15,7 +15,8 @@ import { keysInOrder, says, ticksOf, writtenNumber } from "./texts.ts";
  * sum of the rows sharing it where its measure adds up, else the last: in the bands the axes name for its two
  * places, a band wide and high, in the color its value takes on the color
  * scale the legend draws, whose ends are the lowest and highest values
- * drawn. A grid of more cells is one image, and only its rows are
+ * drawn: along it by the value, or by its logarithm where the mark's
+ * colors are logarithmic (`colorType: "log"`). A grid of more cells is one image, and only its rows are
  * accounted for.
  */
 
@@ -127,6 +128,7 @@ export function cellFaults(
     const values = [...cells.values()].map((cell) => cell.value);
     const lowest = Math.min(...values);
     const highest = Math.max(...values);
+    const log = spec.colorType === "log";
     const ramp = read.ramps[0];
     if (ramp === undefined) {
       faults.push("its cells' colors are drawn with no scale to read them by");
@@ -181,7 +183,11 @@ export function cellFaults(
       }
       seen.add(key);
       if (!near(box, width, height)) sized++;
-      const share = highest === lowest ? undefined : (cell.value - lowest) / (highest - lowest);
+      const place = (value: number) => (log ? Math.log(value) : value);
+      const share =
+        highest === lowest
+          ? undefined
+          : (place(cell.value) - place(lowest)) / (place(highest) - place(lowest));
       const expected = share === undefined ? undefined : rampAt(ramp, share);
       const drawn = rgb(box.fill);
       if (expected !== undefined && (drawn === undefined || apart(drawn, expected) > COLOR_SLACK)) {

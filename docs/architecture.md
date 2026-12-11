@@ -2617,6 +2617,13 @@ or none; values at each step, the running total, or both; lines between
 steps; and colors for increase, decrease, and total, the theme's unless
 chosen. A click on a step stands for its row.
 
+**A heatmap's colors** run evenly from its lowest value to its highest,
+or, where a person chooses "Color scale: Logarithmic", by the values'
+logarithms (Herceg's `colorType: "log"`), for counts or amounts spanning
+several orders. It is never chosen automatically, and it is refused and
+said where any value is zero or below. A map of points is colored by a
+grouping only, so it has no ramp to make logarithmic.
+
 **A chart as a picture.** "Download" on a question's answer, on a
 dashboard card, and on a card's expanded view offers the drawing on
 screen as SVG and PNG beside its rows, made in the browser from the same implementation, result, and

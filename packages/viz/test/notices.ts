@@ -342,6 +342,24 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: { totals: true },
   },
   {
+    source: "Logarithmic colors need values above zero; the colors are linear.",
+    where: "beside",
+    type: "heatmap",
+    result: () =>
+      fixtures.makeResult(
+        [
+          { name: "team", displayName: "Team", baseType: "string" },
+          { name: "region", displayName: "Region", baseType: "string" },
+          { name: "v", displayName: "V", baseType: "integer", kind: "aggregation" },
+        ],
+        [
+          ["A", "East", 0],
+          ["B", "East", 10],
+        ],
+      ),
+    settings: { colorScale: "log" },
+  },
+  {
     source: "A logarithmic axis needs values above zero; the x axis is linear.",
     where: "beside",
     type: "scatter",
