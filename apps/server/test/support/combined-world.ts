@@ -133,6 +133,19 @@ export async function buildCombinedWorld(
   options: { runLimits?: Partial<RunLimits>; cacheTtlSeconds?: number } = {},
 ): Promise<CombinedWorld> {
   const dir = mkdtempSync(join(tmpdir(), "novi-combined-"));
+  try {
+    return await buildIn(dir, options);
+  } catch (error) {
+    // A world that could not be built leaves nothing behind.
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function buildIn(
+  dir: string,
+  options: { runLimits?: Partial<RunLimits>; cacheTtlSeconds?: number },
+): Promise<CombinedWorld> {
   const shopPath = join(dir, "shop.sqlite");
   // An order of a customer that does not exist, for joins that find no match.
   const shop = new DatabaseSync(shopPath, { enableForeignKeyConstraints: false });
