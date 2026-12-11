@@ -98,6 +98,7 @@ import {
   type RecordedView,
   type RunView,
 } from "./hooks.ts";
+import { SMALL_RESULT_BYTES } from "./limits.ts";
 import type { MemoryHold } from "./memory.ts";
 import { type QuestionColumns, readKey } from "./metadata.ts";
 import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
@@ -1272,8 +1273,11 @@ const TIMER_ROUNDING_MS = 2;
  * `queueWaitMs` together, beside its waits before its statement started,
  * and its time runs through them: its statement runs at its source
  * meanwhile, holding its place, with the engine's own time limit set when
- * it started. A refusal is the run's own when `own` says so
- * (`OwnRefusal`); its time running out while it waits is the statement's
+ * it started. Rows in hand that pass its room by more than a small result
+ * (`SMALL_RESULT_BYTES`: a large value past a batch's end) are given room
+ * at once or refused at once, so they are never held uncounted while the
+ * run waits. A refusal is the run's own when `own` says so (`OwnRefusal`);
+ * its time running out while it waits is the statement's
  * (`query-timeout`).
  */
 export function growing(
@@ -1284,17 +1288,17 @@ export function growing(
 ): ResultRoom {
   const deadline = options.deadline ?? (() => context.deadline);
   let left = context.env.services.pipeline.limits.queueWaitMs;
-  const grow = async (bytes: number) => {
+  const grow = async (bytes: number, atOnce: boolean) => {
     const from = performance.now();
     // The wait ends by what is left of the result's waits, or by its time, whichever is sooner.
     const untilDeadline = deadline() - Date.now();
-    const limit = Math.min(left, untilDeadline);
+    const limit = atOnce ? 0 : Math.min(left, untilDeadline);
     try {
       await hold.grow(bytes, signal, from + limit);
     } catch (error) {
       // Its time ended the wait: a refusal once the time it was given has passed (a timer
       // fires no sooner than asked, give or take its rounding), where its time was the sooner.
-      const waitedOut = performance.now() - from >= limit - TIMER_ROUNDING_MS;
+      const waitedOut = !atOnce && performance.now() - from >= limit - TIMER_ROUNDING_MS;
       if (
         isNoviError(error) &&
         error.code === "rate-limited" &&
@@ -1311,7 +1315,10 @@ export function growing(
       left = Math.max(0, left - (performance.now() - from));
     }
   };
-  return (bytes) => (bytes <= hold.bytes ? undefined : grow(bytes));
+  return (bytes, inHand) =>
+    bytes <= hold.bytes
+      ? undefined
+      : grow(bytes, inHand && bytes - hold.bytes > SMALL_RESULT_BYTES);
 }
 
 export async function execute(context: RunContext): Promise<void> {

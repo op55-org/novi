@@ -55,17 +55,21 @@ export interface CollectOptions {
  * read for a batch, a reader asks for room for a whole batch
  * (`BATCH_BYTES`) beyond what it has taken in, within `maxBytes`, so the
  * batch the driver builds is counted while it is built; once a batch is in
- * hand, for what its rows come to, where a row past the batch's end made
- * it larger. The reader waits for it, reading the driver no further
- * meanwhile, and stops with what it throws, releasing the handle: rows are
- * never cut for want of room. It returns nothing when the room is there
- * already.
+ * hand (`inHand`), for what its rows come to, where a row past the batch's
+ * end made it larger. The reader waits for it, reading the driver no
+ * further meanwhile, and stops with what it throws, releasing the handle:
+ * rows are never cut for want of room. It returns nothing when the room is
+ * there already.
  */
-export type ResultRoom = (bytes: number) => Promise<void> | undefined;
+export type ResultRoom = (bytes: number, inHand: boolean) => Promise<void> | undefined;
 
 /** Asks `room`, where there is one, for `bytes` in all, and waits for it. */
-export async function askRoom(room: ResultRoom | undefined, bytes: number): Promise<void> {
-  const asked = room?.(bytes);
+export async function askRoom(
+  room: ResultRoom | undefined,
+  bytes: number,
+  inHand: boolean,
+): Promise<void> {
+  const asked = room?.(bytes, inHand);
   if (asked !== undefined) await asked;
 }
 
@@ -133,7 +137,7 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
   const iterator = handle.batches[Symbol.asyncIterator]();
   try {
     while (true) {
-      await askRoom(options.room, Math.min(bytes + BATCH_BYTES, options.maxBytes));
+      await askRoom(options.room, Math.min(bytes + BATCH_BYTES, options.maxBytes), false);
       const next = await iterator.next();
       if (next.done) {
         finished = true;
@@ -172,7 +176,7 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
         batchBytes += rowBytes;
         taken++;
       }
-      if (taken > 0) await askRoom(options.room, bytes + batchBytes);
+      if (taken > 0) await askRoom(options.room, bytes + batchBytes, true);
       for (let r = 0; r < taken; r++) {
         const row = rows[r] as DriverValue[];
         for (let c = 0; c < builders.length; c++) builders[c]?.add(row[c] ?? null);

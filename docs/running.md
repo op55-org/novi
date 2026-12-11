@@ -158,7 +158,7 @@ grown to, not what it might grow to.
 | A server holds at most | Set by |
 | --- | --- |
 | Results as sent (each value's JSON text), counted as they grow: running statements' rows, results being written, and open downloads' answers; in memory, about twice that at most | `NOVI_QUERY_HELD_RESULTS_MB`: four times `NOVI_QUERY_MAX_RESULT_MB` (256 MB) by default. One person holds at most half. |
-| Beyond that, for each statement running: a row past a batch while its run waits for room, and what its driver reads ahead (64 kB) | The data: an ordinary row is small; a row of one large value is held whole while its run waits, up to `NOVI_QUERY_MAX_RESULT_MB`. |
+| Beyond that, for each statement running: a row past a batch while its run asks for room, and what its driver reads ahead (64 kB) | The data: an ordinary row is small. A row of one large value, up to `NOVI_QUERY_MAX_RESULT_MB`, is held while it is read; one more than 256 kB past its room is given room at once or refused at once, never held through a wait. |
 | Cached results in its own memory | `NOVI_QUERY_CACHE_MB` |
 
 - A statement starts with room for one batch of its rows and a small

@@ -20,7 +20,9 @@ import { NoviError } from "@novi/core";
  *   passes the limit. Beyond it, each executing run holds only what the
  *   driver contract lets a driver hold past the batch it builds: a row
  *   past the batch's end, while the run asks room for it, and what the
- *   driver reads ahead (`READ_SLACK`).
+ *   driver reads ahead (`READ_SLACK`). A row that passes the room by more
+ *   than a small result is given room at once or refused at once
+ *   (`growing` in `run.ts`), so it is not held uncounted through a wait.
  * - **Every byte held is its person's.** The person of the run that makes a
  *   reservation (`personOf`) holds it from the start, running results
  *   included; the system's own work is one more person. **One person holds

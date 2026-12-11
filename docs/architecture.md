@@ -2000,8 +2000,10 @@ each person's runs are.
   read ahead of its reader (`READ_SLACK`, 64 kB, for MySQL and MariaDB;
   DuckDB's current chunk is in DuckDB's own memory, within the source's
   memory limit). An ordinary row is far smaller than a grant; a row of
-  one large value is held whole, up to what the run may still read, until
-  its run has room for it or is refused. PostgreSQL sizes its reads from
+  one large value, up to what the run may still read, is held whole until
+  its run is given room for it. One that passes its run's room by more
+  than 256 kB does not wait: it is given room at once or refused at once,
+  so it is held uncounted only while it is read and measured. PostgreSQL sizes its reads from
   the rows read so far to about a batch; a read that brings more, as rows
   grow larger, holds the rest for the next batch, within the same bound.
 

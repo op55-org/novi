@@ -560,19 +560,26 @@ describe("asking for room as rows arrive", () => {
 
   it("asks for a batch's room before it reads one, and for each batch's rows before it takes them in", async () => {
     const { handle } = fakeHandle(columns, [batch(0, 2), batch(2, 3)]);
-    const asked: number[] = [];
-    const room = (bytes: number) => {
-      asked.push(bytes);
+    const asked: [number, boolean][] = [];
+    const room = (bytes: number, inHand: boolean) => {
+      asked.push([bytes, inHand]);
       return undefined;
     };
     const result = await collect(handle, { ...defaults, room });
     expect(result.rowCount).toBe(5);
-    expect(asked).toEqual([BATCH_BYTES, 64, 64 + BATCH_BYTES, 160, 160 + BATCH_BYTES]);
+    // Before each read, a batch's room; then, the batch in hand, its rows'.
+    expect(asked).toEqual([
+      [BATCH_BYTES, false],
+      [64, true],
+      [64 + BATCH_BYTES, false],
+      [160, true],
+      [160 + BATCH_BYTES, false],
+    ]);
     // Never more than the result may hold.
     asked.length = 0;
     const small = fakeHandle(columns, [batch(0, 2), batch(2, 3)]);
     await collect(small.handle, { ...defaults, maxBytes: 1_000, room });
-    expect(asked).toEqual([1_000, 64, 1_000, 160, 1_000]);
+    expect(asked.map(([bytes]) => bytes)).toEqual([1_000, 64, 1_000, 160, 1_000]);
   });
 
   it("reads the driver no further while it waits, and takes the rows in once it has room", async () => {

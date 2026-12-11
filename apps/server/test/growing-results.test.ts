@@ -237,6 +237,35 @@ describe("results that grow", () => {
     expect(await nothingHeld(server, [analyst])).toEqual(NOTHING);
   });
 
+  it("give a large value past a batch's end its room at once, or refuse it at once", {
+    timeout: 120_000,
+  }, async () => {
+    // Waits that would outlast the test: a refusal can only come at once.
+    cluster = await start(16 * MB, { queueWaitMs: 600_000 });
+    const on = cluster;
+    const server = on.servers[0]?.novi;
+    if (!server) throw new Error("No server.");
+    const { memory } = server.services.pipeline;
+    // One value of 6 MB a row: past a first grant by almost 2 MB, in hand before it is counted.
+    answerLarge(on, { wide: { batches: 2, bytes: 6 * MB } });
+    // With room for it, it is counted at once.
+    expect(whole(await run(on, 0, "analyst", on.native("select 'wide' as n")))).toEqual([
+      null,
+      2,
+      false,
+    ]);
+    // Without, it is not held uncounted while its run waits: refused at once, its statement stopped.
+    const others = await memory.reserve(null, 11 * MB, new AbortController().signal);
+    const refused = await run(on, 0, "analyst", on.native("select 'wide' as n"));
+    expect(refused.error).toMatchObject({
+      code: "rate-limited",
+      message: expect.stringMatching(BUSY),
+    });
+    expect(on.source.stoppedReading).toBe(1);
+    others.release();
+    expect(await nothingHeld(server, [])).toEqual(NOTHING);
+  });
+
   it("let a client that stops reading hold a result only until it is found stalled", {
     timeout: 120_000,
   }, async () => {

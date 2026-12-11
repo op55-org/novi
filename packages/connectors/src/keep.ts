@@ -236,7 +236,7 @@ async function readColumns(
   let ended: KeptEnd | undefined;
   try {
     while (true) {
-      await askRoom(options.room, Math.min(bytes + BATCH_BYTES, options.maxBytes));
+      await askRoom(options.room, Math.min(bytes + BATCH_BYTES, options.maxBytes), false);
       const next = await iterator.next();
       if (next.done) {
         const end = next.value;
@@ -281,7 +281,7 @@ async function readColumns(
         batchBytes += rowBytes;
         taken.push(values);
       }
-      if (taken.length > 0) await askRoom(options.room, bytes + batchBytes);
+      if (taken.length > 0) await askRoom(options.room, bytes + batchBytes, true);
       for (const values of taken) {
         for (let c = 0; c < keepers.length; c++) keepers[c]?.add(values[c]);
       }
