@@ -1952,11 +1952,13 @@ each person's runs are.
 
 - **A first grant, then more as rows arrive.** A run that will execute
   takes a first grant of room before its statement starts: room for the
-  first batch its driver builds (4 MB, `BATCH_BYTES`, at most the result
-  limit). As its rows are read (`collect`, `keep`, `holdRows`) it asks for
-  room for the next batch before its driver is read for it, so a batch is
-  counted while it is built. At 4 MB a first grant, the default 256 MB
-  holds 64 running statements before the next waits. A run that reads a
+  first batch its driver builds (4 MB, `BATCH_BYTES`) and a small result
+  beside it (256 kB), at most the result limit. As its rows are read
+  (`collect`, `keep`, `holdRows`) it asks for room for the next batch
+  before its driver is read for it, so a batch is counted while it is
+  built; a result of up to 256 kB never asks for more. At 4.25 MB a first
+  grant, the default 256 MB holds 60 running statements before the next
+  waits. A run that reads a
   kept result or another server's reserves that result's size whole. A
   result keeps what it uses until every run sharing it has written it, and
   gives back the rest as soon as its rows are read.

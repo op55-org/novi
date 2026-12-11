@@ -161,9 +161,9 @@ grown to, not what it might grow to.
 | Beyond that, for each statement running: a row past a batch while its run waits for room, and what its driver reads ahead (64 kB) | The data: an ordinary row is small; a row of one large value is held whole while its run waits, up to `NOVI_QUERY_MAX_RESULT_MB`. |
 | Cached results in its own memory | `NOVI_QUERY_CACHE_MB` |
 
-- A statement starts with room for one batch of its rows (4 MB), and asks
-  for more before it reads more. With the defaults, 64 statements run
-  before the next waits for room.
+- A statement starts with room for one batch of its rows and a small
+  result (4.25 MB), and asks for more before it reads more. With the
+  defaults, 60 statements run before the next waits for room.
 - A result that finds no room waits up to 15 seconds, its rows unread at
   the data source meanwhile, and is then refused whole ("The server is
   busy holding other large results…"), never cut. Its statement is

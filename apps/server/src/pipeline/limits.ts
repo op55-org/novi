@@ -73,9 +73,10 @@ export interface RunLimits {
   heldResultBytes: number;
   /**
    * The room a run's result is given before its statement starts, in
-   * bytes: room for the first batch its driver builds (`BATCH_BYTES`), at
-   * most `maxResultBytes`, unless set. Its result asks for more as it
-   * grows.
+   * bytes: room for the first batch its driver builds (`BATCH_BYTES`) and
+   * a small result beside it (`SMALL_RESULT_BYTES`), at most
+   * `maxResultBytes`, unless set. Its result asks for more as it grows; a
+   * small one never does.
    */
   resultGrantBytes: number;
   /** How long a stream's client may go without reading before its runs are cancelled, in milliseconds. */
@@ -109,6 +110,14 @@ export interface RunLimits {
   combineThreads: number;
 }
 
+/**
+ * A result this small, in bytes, never asks for room beyond its first
+ * grant: it asks for a batch's room before each read, the one that finds
+ * its rows' end included, and a run of an aggregate's few rows would
+ * otherwise wait in line behind large results to learn it has ended.
+ */
+export const SMALL_RESULT_BYTES = 256 * 1024;
+
 export const DEFAULT_RUN_LIMITS: RunLimits = {
   defaultRows: 2_000,
   maxRows: 10_000,
@@ -124,7 +133,7 @@ export const DEFAULT_RUN_LIMITS: RunLimits = {
   cacheBytes: 128 * 1024 * 1024,
   sharedCacheBytes: 1024 * 1024 * 1024,
   heldResultBytes: 4 * 64 * 1024 * 1024,
-  resultGrantBytes: BATCH_BYTES,
+  resultGrantBytes: BATCH_BYTES + SMALL_RESULT_BYTES,
   stallMs: 30_000,
   maxWaiters: 1_000,
   valuesTimeoutMs: 10_000,
@@ -141,13 +150,13 @@ export const DEFAULT_RUN_LIMITS: RunLimits = {
 /**
  * The limits with `overrides` applied. Unless they are given, the bytes held
  * at once and a result's first grant follow the result limit: four results
- * at it, and a batch within it.
+ * at it, and a batch and a small result within it.
  */
 export function resolveRunLimits(overrides: Partial<RunLimits>): RunLimits {
   const limits: RunLimits = { ...DEFAULT_RUN_LIMITS, ...overrides };
   if (overrides.heldResultBytes === undefined) limits.heldResultBytes = 4 * limits.maxResultBytes;
   if (overrides.resultGrantBytes === undefined) {
-    limits.resultGrantBytes = Math.min(BATCH_BYTES, limits.maxResultBytes);
+    limits.resultGrantBytes = Math.min(BATCH_BYTES + SMALL_RESULT_BYTES, limits.maxResultBytes);
   }
   return limits;
 }

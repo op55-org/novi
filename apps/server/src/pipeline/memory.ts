@@ -8,7 +8,8 @@ import { NoviError } from "@novi/core";
  *
  * - **A result holds what it has grown to.** A run that will execute takes
  *   a first grant (`reserveGrowing`: `grant` bytes, room for the first
- *   batch its driver builds), and asks for more as its rows are collected
+ *   batch its driver builds and a small result beside it), and asks for
+ *   more as its rows are collected
  *   (`MemoryHold.grow`, through `ResultRoom` of `@novi/connectors`): room
  *   for the next batch before its driver is read for it, up to its result
  *   limit. A run of a small result holds about its first grant until it
