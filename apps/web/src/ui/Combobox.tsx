@@ -172,6 +172,8 @@ export function Combobox({
       </Primitive.Trigger>
       <Primitive.Portal container={container}>
         <Primitive.Content
+          // Named as its trigger is, so assistive technology says what is being chosen.
+          aria-label={ariaLabel ?? searchLabel}
           className="ui-floating ui-combobox__content"
           data-padding="none"
           align="start"
