@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { draftOf } from "../../src/features/questions/draft.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
-import { customers, orders, ordersQuery } from "./fixtures.tsx";
+import { customers, openLimit, orders, ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion, withDraft } from "./harness.tsx";
 
 /**
@@ -69,8 +69,7 @@ describe("building with less access", () => {
     await waitFor(() => expect(api.runs).toHaveLength(1));
     expect(api.runs[0]?.questionId).toBe(ID);
 
-    await user.click(await screen.findByRole("button", { name: "Limit the rows" }));
-    const limit = await screen.findByRole("dialog", { name: "Row limit" });
+    const limit = await openLimit(user);
     await user.click(within(limit).getByRole("button", { name: "10 rows" }));
     const answer = screen.getByRole("region", { name: "Answer" });
     expect(

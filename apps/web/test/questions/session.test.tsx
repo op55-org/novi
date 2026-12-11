@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../../src/api/index.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
-import { ordersQuery } from "./fixtures.tsx";
+import { openLimit, ordersQuery } from "./fixtures.tsx";
 import { ANA, BO, FakeQuestionApi, openQuestion, PASSWORD, savedQuestion } from "./harness.tsx";
 
 /**
@@ -41,8 +41,7 @@ function shop() {
 }
 
 async function limitTo(user: User, rows: 10 | 100) {
-  await user.click(await screen.findByRole("button", { name: /^(Limit the rows|Row limit)/ }));
-  const editor = await screen.findByRole("dialog", { name: "Row limit" });
+  const editor = await openLimit(user);
   await user.click(within(editor).getByRole("button", { name: `${rows} rows` }));
 }
 

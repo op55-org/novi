@@ -88,17 +88,24 @@ describe("building a question by clicking words", () => {
     expect(words(view.query())).toBe("Average of Total from Orders");
   });
 
-  it("sorts and limits from the same sentence", async () => {
+  it("sorts and limits from Add, which alone offers them until they hold something", async () => {
     const user = userEvent.setup();
     const view = renderSentence();
-    await user.click(screen.getByRole("button", { name: "Add a sort" }));
-    let popover = await editor("Sort");
+    // The sentence prompts for what a question is; a sort and a limit are in Add.
+    expect(screen.queryByRole("button", { name: "Add a sort" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Limit the rows" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Add to the question" }));
+    let popover = await editor("Add");
+    await user.click(within(popover).getByRole("option", { name: "Sort" }));
     await user.click(within(popover).getByRole("radio", { name: "Descending" }));
     await user.click(within(popover).getByRole("option", { name: "Total" }));
     await screen.findByRole("button", { name: "Sort: Total, largest first" });
+    // Once there is a sort, another comes from Add too.
+    expect(screen.queryByRole("button", { name: "Add another sort" })).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Limit the rows" }));
-    popover = await editor("Row limit");
+    await user.click(screen.getByRole("button", { name: "Add to the question" }));
+    popover = await editor("Add");
+    await user.click(within(popover).getByRole("option", { name: "Row limit" }));
     await user.click(within(popover).getByRole("button", { name: "10 rows" }));
     await screen.findByRole("button", { name: "Row limit: first 10 rows" });
     expect(words(view.query())).toBe("Orders, sorted by Total, largest first, first 10 rows");

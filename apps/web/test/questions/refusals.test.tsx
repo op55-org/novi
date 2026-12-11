@@ -6,7 +6,7 @@ import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { pickCollection } from "../pick.ts";
 import { useBoxes } from "../visualization/harness.tsx";
-import { DATASOURCE, ordersQuery } from "./fixtures.tsx";
+import { DATASOURCE, openLimit, ordersQuery } from "./fixtures.tsx";
 import {
   COLLECTION_ID,
   FakeQuestionApi,
@@ -57,8 +57,7 @@ function loseCollection(api: FakeQuestionApi, id: string) {
 }
 
 async function addLimit(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("button", { name: /^(Limit the rows|Row limit)/ }));
-  const editor = await screen.findByRole("dialog", { name: "Row limit" });
+  const editor = await openLimit(user);
   await user.click(within(editor).getByRole("button", { name: "10 rows" }));
 }
 

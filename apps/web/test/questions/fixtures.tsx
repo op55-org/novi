@@ -9,7 +9,8 @@ import type {
 } from "@novi/core";
 import { type EditResult, newQuery } from "@novi/query";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import type userEvent from "@testing-library/user-event";
 import { useReducer } from "react";
 import { vi } from "vitest";
 import { draftOf } from "../../src/features/questions/draft.ts";
@@ -263,4 +264,22 @@ export function renderSentence(start: StructuredQuery = ordersQuery(), timeZone 
     </QueryClientProvider>,
   );
   return { ...view, query: () => current };
+}
+
+/**
+ * Opens the row limit's editor as a person does: the limit's phrase when the
+ * question has one, otherwise "Row limit" in Add, where the sentence offers
+ * it. Returns the popover the editor is in.
+ */
+export async function openLimit(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+  const add = await screen.findByRole("button", { name: "Add to the question" });
+  const phrase = screen.queryByRole("button", { name: /^Row limit:/ });
+  if (phrase) {
+    await user.click(phrase);
+    return screen.findByRole("dialog", { name: "Row limit" });
+  }
+  await user.click(add);
+  const popover = await screen.findByRole("dialog", { name: "Add" });
+  await user.click(within(popover).getByRole("option", { name: "Row limit" }));
+  return popover;
 }

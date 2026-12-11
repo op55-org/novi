@@ -9,7 +9,7 @@ import { pickCollection } from "../pick.ts";
 import { toastSaying } from "../toast.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { refuse } from "../wire.ts";
-import { ordersQuery } from "./fixtures.tsx";
+import { openLimit, ordersQuery } from "./fixtures.tsx";
 import {
   FakeQuestionApi,
   OTHER_COLLECTION_ID,
@@ -61,8 +61,7 @@ async function reload(app: ReturnType<typeof openQuestion>, api: FakeQuestionApi
 }
 
 async function addLimit(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("button", { name: "Limit the rows" }));
-  const editor = await screen.findByRole("dialog", { name: "Row limit" });
+  const editor = await openLimit(user);
   await user.click(within(editor).getByRole("button", { name: "10 rows" }));
   await screen.findByRole("button", { name: "Save changes" });
 }
@@ -92,7 +91,7 @@ describe("a question someone else saved since it was opened", () => {
   it("takes the newer version when nothing is unsaved", async () => {
     const { api, counted } = shop();
     const app = openQuestion(api, `/question/${ID}`);
-    await screen.findByRole("button", { name: "Limit the rows" });
+    await screen.findByRole("button", { name: "Add to the question" });
     api.saveAsSomeoneElse(ID, { query: theirQuery(counted) });
     await reload(app, api);
     expect(await screen.findByRole("button", { name: /^Row limit: .*5/ })).toBeDefined();
