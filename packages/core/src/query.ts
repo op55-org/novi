@@ -393,7 +393,11 @@ export const parameterSchema = z.strictObject({
   multiple: z.boolean().optional(),
   required: z.boolean().optional(),
   default: parameterValueSchema.optional(),
-  /** Where the widget's choices come from; a free-form input when absent. */
+  /**
+   * Where the widget's choices come from: the distinct values of the columns
+   * it is wired to (`targets`), a list of its own (`list`), or, when absent,
+   * none (a free-form input). Only `targets` asks a column for its values.
+   */
   values: z
     .discriminatedUnion("source", [
       /** The distinct values of the columns the parameter is wired to. */
@@ -424,9 +428,9 @@ export function parameterOperator(
 /**
  * The properties of a parameter that decide what it asks of a column it is
  * wired to: the condition its value writes (its type, its operator, whether
- * it takes several values), and whether its values are listed from the
- * column (a list of its own asks nothing of it; without one, the filter's
- * values are the distinct values of the columns it is wired to).
+ * it takes several values), and whether the column is asked for its
+ * distinct values (only `values: { source: "targets" }` asks; a list of its
+ * own and a free-form input ask nothing of it).
  */
 export const PARAMETER_ASKS = ["type", "operator", "multiple", "values"] as const;
 
@@ -451,7 +455,7 @@ export function parameterAsks(parameter: Parameter): string {
     type: parameter.type,
     operator: parameterOperator(parameter),
     multiple: parameter.multiple === true,
-    values: parameter.values?.source === "list" ? "list" : "columns",
+    values: parameter.values?.source === "targets" ? "columns" : "nothing",
   };
   return JSON.stringify(PARAMETER_ASKS.map((key) => asks[key]));
 }

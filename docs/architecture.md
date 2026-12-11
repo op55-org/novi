@@ -1843,7 +1843,7 @@ rows it wrote.
 | `POST /api/v1/dashboards/:id/cards/:cardId/download` | Every row of a dashboard card, with the dashboard's filters | A file |
 | `POST /api/v1/queries/download` | Every row of an ad-hoc query | A file |
 | `GET /api/v1/fields/:id/values` | A field's distinct values, with search; needs `query` on its table | JSON |
-| `POST /api/v1/dashboards/:id/parameters/:parameterId/values` | A dashboard filter's values from the cards wired to it that the person may see, within the other filters' values (`parameters`) | JSON |
+| `POST /api/v1/dashboards/:id/parameters/:parameterId/values` | A dashboard filter's values: its own list, nothing for a free-form input, or, for one that lists its columns' values, those of the cards wired to it that the person may see, within the other filters' values (`parameters`) | JSON |
 
 **Value lists** (`pipeline/values.ts`) never hold up a filter.
 
@@ -1864,8 +1864,10 @@ rows it wrote.
 - A field whose profile lists every value of the whole table is answered
   from the profile, searched on the server, with no run, for someone who
   sees every row of the table. Anyone a row policy limits gets a run.
-- A dashboard filter lists each wired column on the cards the person may
-  see, as a run of what the card reads, with the other filters' values
+- A dashboard filter lists what it says it lists, and nothing else: its
+  own list (`list`), nothing for a free-form input (no `values`), and,
+  for `targets`, each wired column on the cards the person may see, as a
+  run of what the card reads, with the other filters' values
   applied through that card's wiring (its own value is left out; filters
   on a later step of the card's question than the column do not narrow
   it). Wired to a SQL question's field filter, it lists that field's
@@ -2911,9 +2913,11 @@ too, for scheduled reports.
   placed, in the one step Undo takes back. A click
   on a value sets the filters wired to that column reached the same way,
   never one wired through another key to the same table; the query
-  library decides what is the same field (`sameField`). Lists of values
-  come from the wired columns, through the query pipeline, with search
-  (see "Value lists").
+  library decides what is the same field (`sameField`). A filter's
+  values are its own list, or come from the wired columns, through the
+  query pipeline, with search, when it lists them (`targets`, as a
+  category or a number is added); a free-form filter lists none (see
+  "Value lists").
 - **Wiring is part of a query.** When a dashboard is saved, each wire that
   is new or changed must be one the builder offers for the card's question as it is now (a column
   of that step, of its joins, one foreign key away, or a custom column; or
