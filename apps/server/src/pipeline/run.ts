@@ -211,6 +211,14 @@ export interface RunEnvironment {
    * on an environment for that one run alone.
    */
   turn?: Turn | undefined;
+  /**
+   * Told, once a run is planned and before any of its statements runs,
+   * how many it runs at data sources: one for a question of one source,
+   * one for each input of a question over several, whether or not the
+   * cache answers it. Throwing refuses the run. An agent's call counts
+   * them against its budgets.
+   */
+  statements?: ((count: number) => Promise<void>) | undefined;
 }
 
 /** The data source a run reads, as the pipeline needs it. */
@@ -423,6 +431,7 @@ export async function runHeld(env: RunEnvironment, spec: RunSpec): Promise<HeldR
   const context = newContext(env, spec);
   try {
     await prepared(context, "cache");
+    await env.statements?.(context.combined?.inputs.length ?? 1);
     await runPhases(context, "execute", "normalize");
     const release = context.release ?? (() => undefined);
     const questionRevision =

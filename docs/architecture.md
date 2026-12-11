@@ -2602,8 +2602,10 @@ of one source whose table they may not read.
 **Agents.** `check_query` and `run_query` take a combined question as
 they take any, as the person and within the token's data sources: a
 token not given one of its sources is answered as for a table it may not
-see. A call takes one statement of the day's budget, and the bytes every
-input read. Planned: `draft_question` and the descriptions saying so;
+see. A call takes a statement of the day's budget for each input, counted as
+a run of one source is (one for an input the cache answers, as for a run
+the cache answers), all taken before any runs, and the bytes every input
+read. Planned: `draft_question` and the descriptions saying so;
 `describe_table` saying a table may be joined with tables of other data
 sources the person may query.
 
@@ -4252,7 +4254,10 @@ server's.
   one on the person's, each taking it only while the day's statements are
   fewer than the budget. Calls at once, on any servers, run no more
   statements than either budget holds; one the person's budget refuses
-  stays taken from the token's.
+  stays taken from the token's. A question over several data sources
+  runs a statement for each input: the first is taken before the call
+  prepares it, the rest once it is planned, before any runs
+  (`RunEnvironment.statements`).
 - What a call returned and read (rows, bytes returned, bytes read) is
   added when it ends. Calls running at once when one of those budgets
   runs out finish, so those budgets can be passed by what they return.

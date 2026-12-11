@@ -26,6 +26,11 @@ export const runQuery = defineTool({
       scope: scopeFor(context.services, context.checker),
       signal: context.signal,
       now: context.now,
+      // A question over several data sources runs a statement for each input: the rest are
+      // taken once it is planned, before any runs.
+      statements: async (count: number) => {
+        for (let more = 1; more < count; more++) await context.takeStatement();
+      },
     };
     // Taken from the day's budgets before it runs, so calls at once cannot pass them.
     await context.takeStatement();

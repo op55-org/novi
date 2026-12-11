@@ -20,7 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { accessFor } from "../src/access/checker.ts";
 import { placeAllows, readsAllow } from "../src/content/items.ts";
 import { rowsOf as rowsOfDb } from "../src/db/database.ts";
-import { queryExecutionInputs, questions } from "../src/db/schema.ts";
+import { agentUsage, queryExecutionInputs, questions } from "../src/db/schema.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import {
@@ -458,6 +458,51 @@ describe("an agent's tools on a question over several data sources", () => {
     expect(await tool(unlimited, "run_query", { questionId: ids.withAccounts })).toMatchObject({
       rowCount: 8,
     });
+  });
+
+  it("takes a statement of the day's budget for each input, as a run of one source takes one", async () => {
+    const token = await makeToken(world.clients.builder, ["content:read", "data:read"]);
+    const client = await connect(world.server, token.secret);
+    const statements = async () =>
+      (
+        await world.server.services.db
+          .select({ statements: agentUsage.statements })
+          .from(agentUsage)
+          .where(eq(agentUsage.key, `token:${token.id}`))
+      )[0]?.statements;
+    try {
+      await tool(client, "run_query", { query: composed() });
+      expect(await statements()).toBe(2);
+      const oneSource = { ...world.table("shop", "orders"), stages: [composed().stages[0]] };
+      delete oneSource.stages[0]?.joins;
+      await tool(client, "run_query", { query: oneSource });
+      expect(await statements()).toBe(3);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("refuses a call whose inputs the budget cannot all hold, before any of them runs", async () => {
+    const before = await turnOnAgents(world.clients.admin);
+    await turnOnAgents(world.clients.admin, {
+      tokenBudget: { ...before.tokenBudget, statements: 3 },
+    });
+    const token = await makeToken(world.clients.builder, ["content:read", "data:read"]);
+    const client = await connect(world.server, token.secret);
+    const inputsRun = async () =>
+      (await world.server.services.db.select().from(queryExecutionInputs)).length;
+    try {
+      expect(await tool(client, "run_query", { query: composed() })).toMatchObject({
+        data: { rows: [[5]] },
+      });
+      const ran = await inputsRun();
+      // One statement is left of three: the call's second input finds none.
+      expect(await tool(client, "run_query", { query: composed() })).toBe("rate-limited");
+      expect(await inputsRun()).toBe(ran);
+    } finally {
+      await client.close();
+      await turnOnAgents(world.clients.admin, { tokenBudget: before.tokenBudget });
+    }
   });
 
   it("refuses one reading a source the token is not given", async () => {
