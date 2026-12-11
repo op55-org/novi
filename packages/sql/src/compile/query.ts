@@ -1021,12 +1021,24 @@ export class QueryCompiler {
 
     // The select list is written last, at the head (`writeSelect`).
     const clauses: Sql[] = [empty, sql`FROM ${from}`];
+    // Some of the values of groupings alone are written `DISTINCT`: the same
+    // groups, of the same select list, which an engine may stop reading at
+    // once it has as many as the limit, as MySQL, MariaDB, and ClickHouse
+    // do, where it reads every row to group them.
+    const distinct =
+      stage.someRows &&
+      stage.grouped &&
+      stage.aggregations.length === 0 &&
+      stage.breakouts.length > 0 &&
+      limit !== undefined &&
+      merged === undefined;
     const writeSelect = () => {
       const outputs = compiled.map((value, index) => {
         const shown = final ? dialect.output(value) : value.sql;
         return sql`${shown} AS ${raw(outputAliases[index] as string)}`;
       });
-      clauses[0] = sql`SELECT ${join([...outputs, ...select], ", ")}`;
+      const all = join([...outputs, ...select], ", ");
+      clauses[0] = distinct ? sql`SELECT DISTINCT ${all}` : sql`SELECT ${all}`;
     };
     /**
      * Where sort keys that are not outputs are read in a select around this
@@ -1037,7 +1049,7 @@ export class QueryCompiler {
       .filter((filter) => !layered || filter.level === deepest)
       .map((filter) => compiler.compile(filter.expr, "condition").sql);
     if (filters.length > 0) clauses.push(sql`WHERE ${join(filters, " AND ")}`);
-    if (stage.breakouts.length > 0) {
+    if (stage.breakouts.length > 0 && !distinct) {
       clauses.push(
         sql`GROUP BY ${raw(stage.breakouts.map((_, index) => String(index + 1)).join(", "))}`,
       );
