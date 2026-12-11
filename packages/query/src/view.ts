@@ -12,7 +12,7 @@ import type {
   ViewGroupValue,
   ViewWindow,
 } from "@novi/core";
-import { call, col, identifierSchema, lit, QUERY_VERSION } from "@novi/core";
+import { call, col, identifierSchema, lit, QUERY_VERSION, viewGroups, viewSorts } from "@novi/core";
 import { z } from "zod";
 import { rowsOf } from "./describe.ts";
 import { valueConstant } from "./drills.ts";
@@ -23,10 +23,11 @@ import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
 
 /**
  * Views of a question's answer, read a window at a time ("Large tables" in
- * the architecture): which of the answer's columns a view may sort, group,
- * and aggregate; the one total order a reading's windows share; places in
- * that order; and the query a window is, a stage over the question that
- * the compiler writes like any other.
+ * the architecture): which of the answer's columns a view may aggregate
+ * (which it may sort and group is `viewSorts` and `viewGroups` of
+ * `@novi/core`, which a table's settings ask too); the one total order a
+ * reading's windows share; places in that order; and the query a window
+ * is, a stage over the question that the compiler writes like any other.
  */
 
 /** The id a window's query names the question it reads by (`StatementOptions.questions`). */
@@ -59,32 +60,7 @@ const refuse = (code: ViewRefusal["code"], message: string): ViewRefusal => ({
 export const isViewRefusal = (value: unknown): value is ViewRefusal =>
   typeof value === "object" && value !== null && (value as { refused?: unknown }).refused === true;
 
-const SORTABLE: ReadonlySet<BaseType> = new Set([
-  "string",
-  "integer",
-  "float",
-  "decimal",
-  "boolean",
-  "date",
-  "datetime",
-]);
 const NUMBERS: ReadonlySet<BaseType> = new Set(["integer", "float", "decimal"]);
-
-/** Whether the database can put a column of the answer in order for a view. */
-export function viewSorts(column: Pick<QueryColumn, "baseType" | "name">): boolean {
-  return SORTABLE.has(column.baseType) && identifierSchema.safeParse(column.name).success;
-}
-
-/**
- * Whether a view may group by a column's values: one whose values are
- * shown as they are stored. A time groups only where it is already a
- * bucket (`unit`): a time's own values can be finer than the millisecond
- * it is shown to, and its buckets are not in this piece.
- */
-export function viewGroups(column: Pick<QueryColumn, "baseType" | "name" | "unit">): boolean {
-  if (!viewSorts(column)) return false;
-  return column.baseType !== "datetime" || column.unit !== undefined;
-}
 
 /** Whether an aggregate's function applies to a column of the answer. */
 export function viewAggregates(

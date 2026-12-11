@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { nameSchema } from "./expr.ts";
+import { identifierSchema, nameSchema } from "./expr.ts";
 import { viewPlaceSchema, viewWindowEndSchema } from "./reading.ts";
-import { resultSetSchema } from "./result.ts";
-import { sortDirectionSchema } from "./types.ts";
+import { type QueryColumn, resultSetSchema } from "./result.ts";
+import { type BaseType, sortDirectionSchema } from "./types.ts";
 
 /**
  * Reading a table on past its row limit, in the database ("Large tables" in
@@ -21,6 +21,35 @@ import { sortDirectionSchema } from "./types.ts";
 
 /** The version of views this release reads; an unknown version is refused. */
 export const TABLE_VIEW_VERSION = 1;
+
+const SORTABLE: ReadonlySet<BaseType> = new Set([
+  "string",
+  "integer",
+  "float",
+  "decimal",
+  "boolean",
+  "date",
+  "datetime",
+]);
+
+/** Whether the database can put a column of the answer in order for a view. */
+export function viewSorts(column: Pick<QueryColumn, "baseType" | "name">): boolean {
+  return SORTABLE.has(column.baseType) && identifierSchema.safeParse(column.name).success;
+}
+
+/**
+ * Whether a view may group by a column's values, and so a table its rows,
+ * in the database or in the page: one whose values are shown as they are
+ * stored. A time groups only where it is already a bucket (`unit`): a
+ * time's own values can be finer than the millisecond it is shown to.
+ */
+export function viewGroups(column: Pick<QueryColumn, "baseType" | "name" | "unit">): boolean {
+  if (!viewSorts(column)) return false;
+  return column.baseType !== "datetime" || column.unit !== undefined;
+}
+
+/** The most levels a view groups its rows by, and so a table's "Group rows by" holds. */
+export const VIEW_GROUP_LEVELS = 4;
 
 /** The most rows or groups one window holds; the server also holds it to its row and size limits. */
 export const VIEW_WINDOW_MAX_ROWS = 10_000;
@@ -102,7 +131,7 @@ export type ViewGroupSort = z.infer<typeof viewGroupSortSchema>;
  * rows are in the view's own `sort`.
  */
 export const viewGroupsSchema = z.strictObject({
-  by: z.array(viewGroupingSchema).min(1).max(4),
+  by: z.array(viewGroupingSchema).min(1).max(VIEW_GROUP_LEVELS),
   aggregates: z.array(viewAggregateSchema).max(16),
   sort: z.array(viewGroupSortSchema).max(8),
 });
