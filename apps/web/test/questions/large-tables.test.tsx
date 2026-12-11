@@ -137,6 +137,47 @@ describe("a table the row limit cut", () => {
     expect(within(answer).queryByText(/^Ran /)).toBeNull();
   });
 
+  it("totals every row in the database, not the rows the run kept", async () => {
+    const amount: ResultColumn = {
+      ...column("amount", "Amount", "breakout", "float", {
+        schema: null,
+        table: "orders",
+        column: "amount",
+      }),
+      kind: "raw",
+      role: "measure",
+    };
+    const columns = [...COLUMNS, amount];
+    const rows = ALL.map((row) => ({ ...row, amount: row.id }));
+    const api = new FakeQuestionApi();
+    api.tables = [orders];
+    api.questions.set(ID, {
+      ...savedQuestion(ID, "Every order", ordersQuery()),
+      visualization: { type: "table", settings: { totals: true } },
+    });
+    api.answer = () => ({
+      ...resultOf(
+        columns,
+        rows.slice(0, LIMIT).map((row) => [row.id, row.status ?? "", row.amount]),
+      ),
+      truncated: true,
+      readsOn: true,
+    });
+    const windows = new WindowsFixture({ columns, rows, estimate: ROWS });
+    api.windows = windows;
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    // 1 + 2 + … + 3,000 over every order, where the 2,000 the run kept add up to 2,001,000.
+    const answer = await answerRegion();
+    await waitFor(() => expect(answer.textContent).toContain("4,501,500"));
+    expect(answer.textContent).not.toContain("2,001,000");
+    const totals = windows.asked.find((ask) => ask.window.part === "totals");
+    expect(totals?.view.totals).toEqual([
+      { name: "amount", of: { kind: "column", function: "sum", column: "amount" } },
+    ]);
+    expect(totals?.readingId).toBe(windows.asked[0]?.readingId);
+  });
+
   it("reads a table opened from Browse data through the window route of the query composed", async () => {
     const { api } = shop();
     const browsed = new URLSearchParams(
