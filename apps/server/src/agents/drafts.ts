@@ -2,6 +2,7 @@ import {
   AUTO_VISUALIZATION,
   cardInputSchema,
   type Draft,
+  type DraftSummary,
   draftPath,
   type Json,
   NoviError,
@@ -12,12 +13,15 @@ import {
   tabSchema,
   visualizationSchema,
 } from "@novi/core";
-import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, gt, isNull, lt, sql } from "drizzle-orm";
 import { z } from "zod";
-import { accessFor } from "../access/checker.ts";
+import { type AccessChecker, accessFor } from "../access/checker.ts";
 import { draftCards } from "../content/dashboards.ts";
+import { listedColumns, visibleItems } from "../content/items.ts";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
-import { dashboards, drafts, users } from "../db/schema.ts";
+import { cursorSeal, judgedPart, type KeyPart, type Part, readKeyed } from "../db/pages.ts";
+import { dashboards, drafts, questions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
@@ -26,9 +30,10 @@ import { refuse, type ToolContext } from "./registry.ts";
 
 /**
  * Drafts: questions and dashboards agents propose. A draft is its person's
- * alone, made by one token, and shown on no list: its link opens the page
- * the person knows (the question page, the dashboard's editor) holding it
- * as unsaved changes, and they save it as they save anything. A token with
+ * alone, made by one token, and listed to no one but them (on their account
+ * page, where they may discard it): its link opens the page the person
+ * knows (the question page, the dashboard's editor) holding it as unsaved
+ * changes, and they save it as they save anything. A token with
  * `content:publish` may save its own drafts itself (`tools/publish-draft.ts`).
  *
  * What drafts may weigh is bounded three ways: a person has at most
@@ -43,6 +48,9 @@ export const DRAFT_LIFETIME_MS = 30 * 24 * 60 * 60_000;
 
 /** The most drafts a person may have waiting to be opened, across their tokens. */
 export const MAX_DRAFTS_WAITING = 100;
+
+/** Where in the web app a person finds their drafts. */
+const ACCOUNT_PATH = "/account";
 
 /** How long after an opening another opening is not written down: one person's page, opened again. */
 const OPENING_KEPT_MS = 60 * 60_000;
@@ -104,7 +112,7 @@ export async function saveDraft(
     if ((waiting?.count ?? 0) >= MAX_DRAFTS_WAITING) {
       throw refuse(
         "conflict",
-        `The person has ${MAX_DRAFTS_WAITING} drafts they have not opened, the most there may be. Ask them to open some from the links you gave, and save or discard what each holds; a draft nobody opens for ${DRAFT_LIFETIME_MS / (24 * 60 * 60_000)} days is removed.`,
+        `The person has ${MAX_DRAFTS_WAITING} drafts they have not opened, the most there may be. Ask them to open or discard some: every one is listed on their account page in Novi (${appLink(context.site, ACCOUNT_PATH)}). A draft nobody opens for ${DRAFT_LIFETIME_MS / (24 * 60 * 60_000)} days is removed.`,
       );
     }
     await tx.insert(drafts).values({
@@ -237,6 +245,112 @@ async function placeOfDraft(
     if (replaced) return replaced.collectionId;
   }
   return row.collectionId ?? subject.personalCollectionId;
+}
+
+/** Whose a draft is and that it may still be opened: neither expired nor saved. */
+function openable(userId: string, now: Date) {
+  return and(eq(drafts.userId, userId), gt(drafts.expiresAt, now), isNull(drafts.publishedAt));
+}
+
+/**
+ * The person's own drafts that may still be opened, newest first, a part
+ * at a time. Each says what it would replace by the name the person may see
+ * now, or none when they no longer may (or it is gone).
+ */
+export async function listDrafts(
+  services: Services,
+  subject: UserSubject,
+  page: { cursor?: string | undefined; limit?: number | undefined },
+): Promise<Part<DraftSummary>> {
+  const parts: KeyPart[] = [
+    { expr: sql`${drafts.createdAt}`, kind: "instant", direction: "desc" },
+    { expr: sql`${drafts.id}`, kind: "text", direction: "desc" },
+  ];
+  const where = openable(subject.userId, services.clock.now());
+  return judgedPart<DraftRow, DraftSummary>({
+    parts,
+    sources: [
+      (cursor, limit) =>
+        readKeyed<DraftRow>(
+          services.db,
+          drafts,
+          getTableColumns(drafts),
+          parts,
+          where,
+          cursor,
+          limit,
+        ),
+    ],
+    cursor: page.cursor,
+    limit: page.limit ?? 50,
+    judge: async (rows) => {
+      const names = await replacedNames(services, accessFor(services, subject), rows);
+      return rows.map((row) => ({
+        id: row.id,
+        kind: row.kind,
+        name: storedName(row),
+        replaces:
+          row.replacesId === null
+            ? null
+            : { id: row.replacesId, name: names.get(row.replacesId) ?? null },
+        createdAt: row.createdAt.toISOString(),
+        expiresAt: row.expiresAt.toISOString(),
+      }));
+    },
+    seal: cursorSeal(services.secrets, subject, "drafts"),
+  });
+}
+
+/** A draft's name as stored, whatever version of Novi stored it. */
+function storedName(row: DraftRow): string {
+  const name = row.document.name;
+  return typeof name === "string" ? name : "";
+}
+
+/** The names of what these drafts would replace, of those the person may see now. */
+async function replacedNames(
+  services: Services,
+  checker: AccessChecker,
+  rows: readonly DraftRow[],
+): Promise<Map<string, string>> {
+  const idsOf = (kind: DraftRow["kind"]) =>
+    rows.flatMap((row) => (row.kind === kind && row.replacesId !== null ? [row.replacesId] : []));
+  const questionIds = idsOf("question");
+  const dashboardIds = idsOf("dashboard");
+  const items = await visibleItems(services, checker, {
+    questions:
+      questionIds.length === 0
+        ? []
+        : await services.db
+            .select(listedColumns.question)
+            .from(questions)
+            .where(and(inIds(questions.id, questionIds), isNull(questions.dashboardId))),
+    dashboards:
+      dashboardIds.length === 0
+        ? []
+        : await services.db
+            .select(listedColumns.dashboard)
+            .from(dashboards)
+            .where(inIds(dashboards.id, dashboardIds)),
+  });
+  return new Map(items.map((item) => [item.id, item.name]));
+}
+
+/**
+ * Discards one of the person's drafts that may still be opened. Anyone
+ * else's, one past its expiry, and one already saved answer as one that
+ * does not exist, by the same statement.
+ */
+export async function discardDraft(
+  services: Services,
+  subject: UserSubject,
+  id: string,
+): Promise<void> {
+  const gone = await services.db
+    .delete(drafts)
+    .where(and(eq(drafts.id, id), openable(subject.userId, services.clock.now())))
+    .returning({ id: drafts.id });
+  if (gone.length === 0) throw noDraft();
 }
 
 /** The draft one token made for its person, locked for the rest of the transaction when `tx` is one. */

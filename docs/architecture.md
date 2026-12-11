@@ -3641,7 +3641,12 @@ may hold rows and the person may write SQL) under `data`.
 
 ### Drafts and publishing
 
-- A draft is the person's alone, made by one token, and listed nowhere. Its
+- A draft is the person's alone, made by one token, and listed to them
+  alone: their account page lists their drafts that are neither saved nor
+  expired (`GET /api/v1/drafts`, newest first, in parts, each with what it
+  would replace named as they may see it now), and discards one
+  (`DELETE /api/v1/drafts/:id`). Anyone else's draft, an administrator's
+  ask included, answers as one that never was, by the same statement. Its
   link (`/drafts/:id`) opens the page the person knows holding it as
   unsaved changes: a question's on the question page (a new one suggests
   the agent's name when saved; one written in SQL, which needs a token
@@ -3677,7 +3682,7 @@ may hold rows and the person may write SQL) under `data`.
   drafts they have not opened, across their tokens, counted under a lock
   on their row so drafts saved at once cannot pass it; past it a draft is
   refused (`conflict`) in words that ask the agent to have the person open
-  some. A draft expires 30 days after it was made or last opened, and the
+  or discard some, and give the address of their account page. A draft expires 30 days after it was made or last opened, and the
   pruning job deletes it, published or not. And what a draft keeps (its
   document, as stored) counts against the bytes budgets, as an answer's
   bytes do.

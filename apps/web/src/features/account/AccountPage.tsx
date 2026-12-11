@@ -24,16 +24,17 @@ import {
   useToast,
 } from "../../ui/index.ts";
 import { rememberMe, useSignOut } from "../auth/session.ts";
+import { Drafts } from "./Drafts.tsx";
 import { RevokeTokensChoice, Tokens, useLiveTokens } from "./Tokens.tsx";
 
 /**
  * The signed-in person's own settings: who they are, how they sign in, and
  * their name; their password, where they have one of their own; the theme;
- * their sessions; and their tokens for agents. Each group is told apart by the
- * space around it; its labels and buttons say what it is. Changing the
- * password and signing out everywhere each offer, checked at first, to
- * revoke the person's tokens too: what a session someone took made goes
- * with it.
+ * their sessions; their tokens for agents, and the drafts agents saved for
+ * them. Each group is told apart by the space around it; its labels and
+ * buttons say what it is. Changing the password and signing out everywhere
+ * each offer, checked at first, to revoke the person's tokens too: what a
+ * session someone took made goes with it.
  */
 export function AccountPage() {
   const me = useMe();
@@ -83,6 +84,7 @@ export function AccountPage() {
           <Sessions />
         </section>
         <Tokens />
+        <Drafts />
       </div>
     </Page>
   );
