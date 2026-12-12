@@ -785,7 +785,12 @@ function pictureFaults(
   // That a legend is left out depends on the size drawn at: the picture
   // says it where its own drawing leaves it out, and only there.
   const sized = (notices: readonly Notice[]) =>
-    noticeTexts(notices.filter((notice) => notice.source !== ISSUE_MESSAGES.unnamed));
+    noticeTexts(
+      notices.filter(
+        (notice) =>
+          notice.source !== ISSUE_MESSAGES.unnamed && notice.source !== ISSUE_MESSAGES["size-key"],
+      ),
+    );
   const said = sized(drawn.notices);
   const pictured = sized(picture.notices);
   const unnamed = picture.notices.some((notice) => notice.source === ISSUE_MESSAGES.unnamed);

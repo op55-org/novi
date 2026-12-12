@@ -1,5 +1,6 @@
 import { COLUMN_SETTINGS_KEY, type Json, NoviError, type ResultSet } from "@novi/core";
 import { ChartError, type MeasureText, renderToSVG } from "herceg";
+import { fitSizeKeys } from "./charts/common.ts";
 import { columnNamed } from "./columns.ts";
 import type {
   Drawing,
@@ -117,14 +118,15 @@ export function drawWith(
   });
   // Numbers carried as digits are written as their digits, and texts held as other keys as themselves.
   const rules = [...own, ...exactRules(result, own, context.locale), ...keyRules(result, own)];
-  const drawing = implementation.build({
+  const input = {
     result,
     table: chartTable(result),
     fields: rules,
     stats,
     settings: resolved.settings,
     context,
-  });
+  };
+  const drawing = fitSizeKeys(implementation.build(input), input);
   const changed = resolved.issues.filter((issue) => issue.reason !== "dropped");
   const notices = noticesOf(drawing, changed, result, say);
   let drawn = drawing;

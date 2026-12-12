@@ -225,6 +225,7 @@ export type DrawingIssueReason =
   | "cut-off"
   | "shared"
   | "gathered"
+  | "size-key"
   | "unnamed"
   | "unbalanced";
 

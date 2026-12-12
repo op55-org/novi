@@ -65,6 +65,7 @@ export const ISSUE_MESSAGES: Readonly<Record<DrawingIssueReason, string>> = {
   "cut-off": "{count} rows go past the ends set for the axis and are cut off.",
   shared: "{count} rows share a cell, and values of {column} cannot be combined.",
   gathered: "{count} smaller slices are gathered as “{other}”.",
+  "size-key": "Point size shows {column}. There is no room for its key.",
   unnamed:
     "{count} series are drawn with no legend, for want of room to name them; point at one to see its name.",
   unbalanced: "{step} is drawn at its own amount, {amount}; the steps before it add up to {total}.",
@@ -82,6 +83,7 @@ export const DRAWN_OTHERWISE: ReadonlySet<DrawingIssueReason> = new Set([
   "cut-off",
   "gathered",
   "unnamed",
+  "size-key",
   "unbalanced",
 ]);
 

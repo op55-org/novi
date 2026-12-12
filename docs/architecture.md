@@ -3796,7 +3796,9 @@ says how.
   wrapped or shortened (`isSmall`); axis titles, a pie's names in place,
   and a scatter's or a map's key of sizes give way first (the legend
   leaves that key out alone and keeps the colors' names). Sizes with no
-  colors are named by their key alone, where there is room. A legend above or below
+  colors are named by their key alone, where there is room. The budget
+  includes the size title, its formatted numbers and up to three circles.
+  A notice names the size field when its key does not fit. A legend above or below
   the plot takes at most a third of the room the plot would have without
   it in a card, and half in a drawing as tall as an expanded card or a
   page (`legendOption`); one that would take more is left out, so the
@@ -3813,7 +3815,7 @@ says how.
   are: their rows are the answer, and the notice says what is not named.
   Charts that name their parts where they draw them (funnel, treemap,
   sunburst, Sankey) need no legend. `test/small.test.ts` holds it for
-  every visualization at five sizes, with the fixtures and with 2, 20,
+  every visualization at seven sizes, with the fixtures and with 2, 20,
   and 200 series: each series is named or the notice says it is not, and
   the plot stands inside the drawing, at least a third of its height and
   half its width.

@@ -380,6 +380,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
         // Herceg's names for the colors it draws.
         ["Increase or unchanged", "Decrease", "Total or reset"],
         context,
+        { issues, column: y.name, rows: result.rowCount },
       ),
       x: {
         show: settings.showXAxis,
