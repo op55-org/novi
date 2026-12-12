@@ -85,6 +85,14 @@ export interface RunLimits {
   /** About how many bytes a download may read (as `valueBytes` counts them). */
   downloadMaxBytes: number;
   /**
+   * The most rows one window of a table's reading jumps past its place,
+   * and the most rows alike before it a place counts (`readings.ts`): a
+   * window's statement skips at most twice this. A window that would jump
+   * further is refused in words; a list whose rows are alike past it
+   * stops there, in words.
+   */
+  maxSkipRows: number;
+  /**
    * The values (rows times columns) all inputs of one question over several
    * data sources may hand, together, to the step that combines them; past
    * it the run is refused (`combinedTooLargeMessage` in core).
@@ -123,6 +131,7 @@ export const DEFAULT_RUN_LIMITS: RunLimits = {
   downloadMaxRows: 1_000_000,
   downloadTimeoutMs: 30 * 60_000,
   downloadMaxBytes: 2 ** 30,
+  maxSkipRows: 100_000,
   combineValues: COMBINED_VALUES_DEFAULT,
   combineAtOnce: 2,
   combineMemoryBytes: 256 * 1024 * 1024,

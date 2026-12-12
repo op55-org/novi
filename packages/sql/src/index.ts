@@ -1,5 +1,6 @@
 export * from "./compile/compile.ts";
 export { likePattern, negation, STANDARD_FUNCTIONS, without } from "./compile/functions.ts";
+export { viewEngine } from "./compile/place.ts";
 export {
   type InputColumn,
   MAX_QUESTION_READS,

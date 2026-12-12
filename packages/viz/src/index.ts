@@ -29,6 +29,7 @@ export {
   type DrawingContext,
   type ElementClick,
   type PivotCellClick,
+  type RowClick,
   type TileClick,
   type VisualizationClick,
 } from "./click.ts";
@@ -124,7 +125,10 @@ export {
   type GridCellAt,
   type GridColumnDescription,
   gridCellClick,
+  gridGroupClick,
   gridModelOptions,
+  NUMBER_WIDTH_MOST,
+  numberWidth,
   pivotCellClick,
   pivotModelOptions,
 } from "./grid.ts";
@@ -180,6 +184,21 @@ export {
   type RankedVisualization,
   type VisualizationRegistry,
 } from "./registry.ts";
+export {
+  ReadingRefused,
+  type ReadingState,
+  remoteCellClick,
+  remoteFieldKind,
+  remoteFieldRules,
+  remoteGridModelOptions,
+  type TableSource,
+  type TableSourceOptions,
+  tableSchema,
+  tableSource,
+  viewOfQuery,
+  type WindowAsk,
+  type WindowReader,
+} from "./remote.ts";
 export type { SeriesSettings } from "./settings.ts";
 export {
   axesSection,

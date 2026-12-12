@@ -81,12 +81,61 @@
 
 .viz-chart,
 .viz-grid,
+.viz-reading,
 .viz-tile,
 .viz-element,
 .viz-state,
 .viz-skeleton {
   position: absolute;
   inset: 0;
+}
+
+/* A table that reads on: the grid, and under it the line that says where its reading stands. */
+.viz-reading {
+  display: flex;
+  flex-direction: column;
+}
+
+.viz-reading__grid {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/*
+ * A grid's notice under its rows says what went wrong, once, in Novi's
+ * words (`gridMessages`): rows that could not be read and why, with Retry;
+ * a reading that ended, with Refresh; a window too far; a pivot that
+ * stopped updating. It reads as the line under a drawing does, its button
+ * as a link. Three classes, to outrank Herceg's rules, which it adds to the
+ * page after Novi's styles; its own rule hides it while it has nothing to say.
+ */
+.viz-grid .herceg-grid :is(.hg-status, .hg-notice) {
+  gap: var(--space-3);
+  min-height: 28px;
+  padding: var(--space-1) var(--space-2);
+  color: var(--ink);
+  font: var(--text-small);
+}
+
+.viz-grid .herceg-grid .hg-status button {
+  flex: none;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-chip);
+  color: var(--bay);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.viz-grid .herceg-grid .hg-status button:hover {
+  color: var(--bay-strong);
+  text-decoration-thickness: 2px;
 }
 
 /* A visualization that draws itself: its own content, kept in its box. */
@@ -104,16 +153,6 @@
 .viz-chart [role="figure"][data-herceg-focus="keyboard"]:focus {
   box-shadow: var(--focus-ring);
   border-radius: var(--radius-chip);
-}
-
-/*
- * A pivot's rows are groups, and Herceg gives every group a checkbox to
- * select its rows, with no option to leave it out. Novi does not select
- * rows in a pivot (a click reports the cell), so the checkbox would be a
- * control that does nothing a reader can use.
- */
-.viz-grid[data-kind="pivot"] .hg-check {
-  display: none;
 }
 
 .viz-grid [role="grid"]:focus-visible,

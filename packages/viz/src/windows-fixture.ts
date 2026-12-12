@@ -1,0 +1,446 @@
+import {
+  NoviError,
+  RESULT_VERSION,
+  type ResultColumn,
+  type ResultSet,
+  TABLE_VIEW_VERSION,
+  type TableView,
+  type ViewAggregate,
+  type ViewGroupValue,
+  type ViewWindowAnswer,
+} from "@novi/core";
+import { canonicalDigits, compareDigits, digitsOf } from "./exact.ts";
+import type { WindowAsk, WindowReader } from "./remote.ts";
+
+/**
+ * A stand-in for the server's window routes over rows held in memory
+ * (`@novi/viz/fixtures`), for tests of a table that reads on: as strict as
+ * the server. A reading's token is refused once the reading expired, and
+ * one it never gave is refused alike; a place opens only in the reading
+ * and list it was given for; a window skips at most `maxSkip` rows past
+ * its place; and an answer may be held back, to come late or out of
+ * order, or fail. Its order is the view's sort, then `id` ascending, with
+ * missing values last either way and text in UTF-16 code unit order.
+ *
+ * Numbers a double cannot hold are rows' digits (text) in a number column.
+ * As the server's results, each answer carries a number column as digits
+ * (`encoding: "string"`) where any of its values in that answer is digits,
+ * and as doubles otherwise; a sum, minimum, or maximum of such a column is
+ * exact, carried the same way, and an average a double.
+ */
+
+type Value = string | number | boolean | null;
+export type FixtureRow = Readonly<Record<string, Value>>;
+
+export interface WindowsFixtureOptions {
+  columns: readonly ResultColumn[];
+  rows: readonly FixtureRow[];
+  /** The most rows a window skips past its place; 100,000 as the server's by default. */
+  maxSkip?: number;
+  /** The most rows one answer holds, as a cut by the server's byte limit makes it; none by default. */
+  cut?: number;
+  /** How many rows the engine's statistics say the answer holds; null (not known) by default. */
+  estimate?: number | null;
+}
+
+/** A window asked of the fixture, as it arrived. */
+export interface AskedWindow extends WindowAsk {
+  /** The reading it belongs to, the fixture's id for it. */
+  readingId: string;
+  /** Where its place stood (rows before it in its list); 0 from the top. */
+  placeAt: number;
+}
+
+/**
+ * What a reading reads, as the server binds it: `key` names it (a card
+ * under its filters' values), and `keeps` holds its rows. A reading's
+ * token opens only for the same key.
+ */
+export interface FixtureTarget {
+  key: string;
+  keeps: (row: FixtureRow) => boolean;
+}
+
+/** Every row, read under no filter. */
+const EVERY: FixtureTarget = { key: "", keeps: () => true };
+
+/** What the fixture does with the next window asked: hold it until released, or fail it. */
+type Hold = { kind: "hold"; release: Promise<void> } | { kind: "fail"; error: unknown };
+
+export class WindowsFixture {
+  /** The answer's columns, which a test changes as hiding a field changes them. */
+  columns: readonly ResultColumn[];
+  rows: FixtureRow[];
+  readonly asked: AskedWindow[] = [];
+  maxSkip: number;
+  cut: number | undefined;
+  estimate: number | null;
+  #readings = new Map<string, { expired: boolean; startedAt: string; target: string }>();
+  #made = 0;
+  #holds: Hold[] = [];
+
+  constructor(options: WindowsFixtureOptions) {
+    this.columns = options.columns;
+    this.rows = [...options.rows];
+    this.maxSkip = options.maxSkip ?? 100_000;
+    this.cut = options.cut;
+    this.estimate = options.estimate ?? null;
+  }
+
+  /** Every reading so far ends: windows of them are refused as the server refuses an expired reading. */
+  expireAll(): void {
+    for (const reading of this.#readings.values()) reading.expired = true;
+  }
+
+  /** Holds the next window asked until `release` is called. */
+  hold(): () => void {
+    let release: () => void = () => undefined;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.#holds.push({ kind: "hold", release: released });
+    return release;
+  }
+
+  /** Fails the next window asked with `error`. */
+  fail(error: unknown): void {
+    this.#holds.push({ kind: "fail", error });
+  }
+
+  /** The fixture as the page's window reader, of every row. */
+  readonly read: WindowReader = (ask, signal) => this.readerFor(EVERY)(ask, signal);
+
+  /**
+   * The fixture as the window reader of `target`: the rows it keeps, in
+   * readings bound to it, as a server reads a card under its filters' values.
+   */
+  readerFor(target: FixtureTarget): WindowReader {
+    return async (ask, signal) => {
+      const hold = this.#holds.shift();
+      if (hold?.kind === "fail") throw hold.error;
+      if (hold?.kind === "hold") await hold.release;
+      if (signal.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+      return this.answer(ask, target);
+    };
+  }
+
+  answer(ask: WindowAsk, target: FixtureTarget = EVERY): ViewWindowAnswer {
+    const readingId = this.#open(ask.reading, target.key);
+    const reading = this.#readings.get(readingId);
+    const token = `token:${readingId}:${this.asked.length}`;
+    const window = ask.window;
+    const end = {
+      startedAt: reading?.startedAt ?? "",
+      estimate: this.estimate,
+      maxSkip: this.maxSkip,
+    };
+    if (window.part === "totals") {
+      this.asked.push({ ...ask, readingId, placeAt: 0 });
+      const rows = this.#listed(ask.view, [], target);
+      const totals = ask.view.totals ?? [];
+      return {
+        result: this.#result(
+          [this.#number("__rows"), ...totals.map((total) => this.#aggregated(total))],
+          [[rows.length, ...totals.map((total) => aggregate(total, rows))]],
+        ),
+        reading: { token, ...end },
+        more: false,
+        next: null,
+      };
+    }
+    const list = `${window.part}:${JSON.stringify([window.parent, ask.view.sort, ask.view.groups ?? null])}`;
+    let placeAt = 0;
+    if (window.after !== null) {
+      const [kind, of, at, ...rest] = window.after.split("|");
+      if (kind !== "place" || of !== readingId || rest.join("|") !== list || ask.reading === null) {
+        throw new NoviError(
+          "invalid-request",
+          "This table cannot go on from there: its sort, groups, or reading changed. Refresh the table.",
+        );
+      }
+      placeAt = Number(at);
+    }
+    if (window.skip > this.maxSkip) {
+      throw new NoviError(
+        "invalid-request",
+        `These rows are more than ${this.maxSkip.toLocaleString("en-US")} rows past the last ones read. Scroll to them from the rows above, sort the other way, or filter the table.`,
+        { details: { reading: "too-far" } },
+      );
+    }
+    this.asked.push({ ...ask, readingId, placeAt });
+    const start = placeAt + window.skip;
+    const take = Math.min(window.limit, this.cut ?? window.limit);
+    const place = (at: number) => `place|${readingId}|${at}|${list}`;
+    if (window.part === "rows") {
+      const rows = this.#listed(ask.view, window.parent, target);
+      const kept = rows.slice(start, start + take);
+      const more = start + take < rows.length;
+      return {
+        result: this.#result(
+          this.columns,
+          kept.map((row) => this.columns.map((column) => row[column.name] ?? null)),
+          more,
+        ),
+        reading: { token, ...end },
+        more,
+        next: more ? place(start + kept.length) : null,
+      };
+    }
+    const groups = this.#groups(ask.view, window.parent, target);
+    const kept = groups.slice(start, start + take);
+    const more = start + take < groups.length;
+    const grouping = ask.view.groups?.by[window.parent.length]?.column ?? "";
+    const described = this.columns.find((column) => column.name === grouping);
+    if (described === undefined) {
+      throw new NoviError("invalid-request", `This table has no column ${grouping}.`);
+    }
+    const aggregates = ask.view.groups?.aggregates ?? [];
+    return {
+      result: this.#result(
+        [described, ...aggregates.map((each) => this.#aggregated(each))],
+        kept.map((group) => [
+          group.value,
+          ...aggregates.map((each) => aggregate(each, group.rows)),
+        ]),
+        more,
+      ),
+      reading: { token, ...end },
+      more,
+      next: more ? place(start + kept.length) : null,
+      groups: {
+        rows: kept.map((group) => group.rows.length),
+        children: kept.map((group) => group.children),
+      },
+    };
+  }
+
+  #open(token: string | null, target: string): string {
+    if (token === null) {
+      this.#made += 1;
+      const id = `r${this.#made}`;
+      this.#readings.set(id, {
+        expired: false,
+        startedAt: new Date(Date.UTC(2026, 0, 1)).toISOString(),
+        target,
+      });
+      return id;
+    }
+    const [kind, id] = token.split(":");
+    const reading = id === undefined ? undefined : this.#readings.get(id);
+    // A token of another target does not open, and is refused as one that expired.
+    if (
+      kind !== "token" ||
+      id === undefined ||
+      reading === undefined ||
+      reading.expired ||
+      reading.target !== target
+    ) {
+      throw new NoviError(
+        "conflict",
+        "The data this table reads changed since it was read. Refresh the table to read it again.",
+        { details: { reading: "expired" } },
+      );
+    }
+    return id;
+  }
+
+  /**
+   * A download of the rows `target` keeps in the order `sort` asks, as the
+   * server lists them for a table that reads on (in the order its windows
+   * read, the id breaking ties), as CSV: a heading of the columns' names,
+   * then a line per row.
+   */
+  file(sort: TableView["sort"] = [], target: FixtureTarget = EVERY): string {
+    const names = this.columns.map((column) => column.name);
+    const rows = this.#listed({ version: TABLE_VIEW_VERSION, sort: [...sort] }, [], target);
+    const cell = (value: FixtureRow[string]) => {
+      const text = value === null || value === undefined ? "" : String(value);
+      return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+    };
+    return [names, ...rows.map((row) => names.map((name) => row[name]))]
+      .map((line) => line.map((value) => cell(value ?? null)).join(","))
+      .join("\r\n");
+  }
+
+  /** The rows `target` keeps of the open group `parent`, in the view's order. */
+  #listed(view: TableView, parent: readonly ViewGroupValue[], target: FixtureTarget): FixtureRow[] {
+    const by = view.groups?.by ?? [];
+    const rows = this.rows.filter(
+      (row) =>
+        target.keeps(row) &&
+        parent.every((value, level) => (row[by[level]?.column ?? ""] ?? null) === value),
+    );
+    const keys = [...view.sort, { column: "id", direction: "asc" as const }];
+    return rows.sort((a, b) => {
+      for (const key of keys) {
+        const order = compare(a[key.column] ?? null, b[key.column] ?? null, key.direction);
+        if (order !== 0) return order;
+      }
+      return 0;
+    });
+  }
+
+  /** The groups of the level under `parent`, in the view's order of groups. */
+  #groups(
+    view: TableView,
+    parent: readonly ViewGroupValue[],
+    target: FixtureTarget,
+  ): { value: Value; rows: FixtureRow[]; children: number }[] {
+    const groups = view.groups;
+    if (groups === undefined) throw new NoviError("invalid-request", "This view has no groups.");
+    const level = parent.length;
+    const column = groups.by[level]?.column ?? "";
+    const below = groups.by[level + 1]?.column;
+    const found = new Map<Value, FixtureRow[]>();
+    for (const row of this.#listed(view, parent, target)) {
+      const value = row[column] ?? null;
+      found.set(value, [...(found.get(value) ?? []), row]);
+    }
+    const listed = [...found].map(([value, rows]) => ({
+      value,
+      rows,
+      children:
+        below === undefined ? rows.length : new Set(rows.map((row) => row[below] ?? null)).size,
+    }));
+    return listed.sort((a, b) => {
+      for (const key of groups.sort) {
+        const of = (group: { value: Value; rows: FixtureRow[] }) =>
+          key.by.kind === "grouping"
+            ? group.value
+            : aggregate(
+                groups.aggregates.find(
+                  (each) => each.name === (key.by as { name: string }).name,
+                ) ?? {
+                  name: "",
+                  of: { kind: "rows" },
+                },
+                group.rows,
+              );
+        const order = compare(of(a), of(b), key.direction);
+        if (order !== 0) return order;
+      }
+      return compare(a.value, b.value, "asc");
+    });
+  }
+
+  /** The column of an aggregate: a sum, minimum, or maximum of a number column is of its type. */
+  #aggregated(of: ViewAggregate): ResultColumn {
+    if (of.of.kind === "column" && ["sum", "min", "max"].includes(of.of.function)) {
+      const name = of.of.column;
+      const column = this.columns.find((each) => each.name === name);
+      if (column !== undefined && NUMBER_TYPES.has(column.baseType)) {
+        return { ...this.#number(of.name), baseType: column.baseType };
+      }
+    }
+    return this.#number(of.name);
+  }
+
+  #number(name: string): ResultColumn {
+    return {
+      name,
+      displayName: name,
+      baseType: "float",
+      kind: "aggregation",
+      role: "measure",
+      encoding: "f64",
+    };
+  }
+
+  #result(
+    columns: readonly ResultColumn[],
+    rows: readonly (readonly Value[])[],
+    truncated = false,
+  ): ResultSet {
+    // A number column is digits in this answer where any of its values here is, else doubles.
+    const exact = columns.map(
+      (column, index) =>
+        NUMBER_TYPES.has(column.baseType) && rows.some((row) => typeof row[index] === "string"),
+    );
+    return {
+      version: RESULT_VERSION,
+      runId: `run-${this.asked.length}`,
+      timeZone: "UTC",
+      columns: columns.map((column, index) =>
+        NUMBER_TYPES.has(column.baseType)
+          ? { ...column, encoding: exact[index] ? "string" : "f64" }
+          : column,
+      ),
+      // Each column's values are of its one kind, as a result's are.
+      data: columns.map((_, index) =>
+        rows.map((row) => {
+          const value = row[index] ?? null;
+          return exact[index] && value !== null ? (digitsOf(value) ?? null) : value;
+        }),
+      ) as ResultSet["data"],
+      rowCount: rows.length,
+      truncated,
+      durationMs: 1,
+      computedAt: new Date(Date.UTC(2026, 0, 1)).toISOString(),
+      fromCache: false,
+    };
+  }
+}
+
+/** Missing values last either way; numbers and booleans by value; text by UTF-16 code units. */
+function compare(a: Value, b: Value, direction: "asc" | "desc"): number {
+  if (a === b) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  const order = a < b ? -1 : a > b ? 1 : 0;
+  return direction === "asc" ? order : -order;
+}
+
+const NUMBER_TYPES: ReadonlySet<string> = new Set(["integer", "float", "decimal"]);
+
+function aggregate(of: ViewAggregate, rows: readonly FixtureRow[]): number | string | null {
+  if (of.of.kind === "rows") return rows.length;
+  const column = of.of.column;
+  // Where any value is digits, a sum, minimum, or maximum is exact, of every value's digits.
+  const texts = rows
+    .map((row) => row[column] ?? null)
+    .filter((value) => typeof value === "string" || typeof value === "number")
+    .map((value) => digitsOf(value))
+    .filter((text): text is string => text !== undefined);
+  if (rows.some((row) => typeof row[column] === "string") && texts.length > 0) {
+    switch (of.of.function) {
+      case "sum":
+        return sumDigits(texts);
+      case "min":
+        return [...texts].sort(compareDigits)[0] ?? null;
+      case "max":
+        return [...texts].sort(compareDigits).at(-1) ?? null;
+      default:
+        break;
+    }
+  }
+  const values = texts.map(Number);
+  switch (of.of.function) {
+    case "count":
+      return rows.filter((row) => (row[column] ?? null) !== null).length;
+    case "sum":
+      return values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0);
+    case "avg":
+      return values.length === 0
+        ? null
+        : values.reduce((sum, value) => sum + value, 0) / values.length;
+    case "min":
+      return values.length === 0 ? null : Math.min(...values);
+    case "max":
+      return values.length === 0 ? null : Math.max(...values);
+  }
+}
+
+/** The exact sum of numbers written as their digits. */
+function sumDigits(texts: readonly string[]): string {
+  const scale = Math.max(0, ...texts.map((text) => (text.split(".")[1] ?? "").length));
+  let total = 0n;
+  for (const text of texts) {
+    const [whole = "0", fraction = ""] = text.replace("-", "").split(".");
+    const units = BigInt(whole + fraction.padEnd(scale, "0"));
+    total += text.startsWith("-") ? -units : units;
+  }
+  const negative = total < 0n;
+  const digits = (negative ? -total : total).toString().padStart(scale + 1, "0");
+  const written = scale === 0 ? digits : `${digits.slice(0, -scale)}.${digits.slice(-scale)}`;
+  return canonicalDigits(`${negative ? "-" : ""}${written}`) ?? written;
+}

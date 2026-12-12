@@ -71,10 +71,25 @@ export interface ElementClick {
   values: readonly ClickedValue[];
 }
 
+/**
+ * A click on a row a grid holds apart from the result: a row of a table
+ * that reads on, or a group's row. `values` are the row's values of the
+ * result's columns as the grid held them when it was clicked (a number, a
+ * time's epoch milliseconds, a label, an exact number's digits), so what
+ * arrives later changes nothing of the click. A cell's click names its
+ * column; a group's row names none and stands for its groupings.
+ */
+export interface RowClick {
+  kind: "row";
+  values: Readonly<Record<string, string | number | null>>;
+  column?: string | undefined;
+}
+
 /** Any click a drawing reports, by the kind of drawing it was on. */
 export type VisualizationClick =
   | ChartClick
   | CellClick
+  | RowClick
   | TileClick
   | BrushClick
   | PivotCellClick
@@ -100,6 +115,8 @@ const isItem = (target: { readonly kind: string } | undefined): target is ItemTa
  * | A chart's item | Its groupings (a range for a time bucket or a bin, the last of a chart's own bins closed at its end; null for the empty group), and its measure where it is one row's |
  * | A Sankey node | Nothing: no grouping says the flows in and out of it |
  * | A table's cell | Its value, after its row's groupings in a summary |
+ * | A cell of a row a grid holds (a table that reads on) | The same, from the values the grid held |
+ * | A group's row | Its groupings' values |
  * | A tile | The cell it shows, as a table's cell |
  * | A brush across a time axis | The range of the periods it touches |
  * | A pivot's cell | Its row's and column's groupings and its measure; a totals cell, its row's grouping |
@@ -110,6 +127,8 @@ export function clickedValues(click: VisualizationClick, context: DrawingContext
     switch (click.kind) {
       case "cell":
         return cellValues(click, context);
+      case "row":
+        return rowValues(click, context);
       case "tile": {
         const source = context.drawing.kind === "tile" ? context.drawing.source : null;
         return source === null ? [] : cellValues({ kind: "cell", ...source }, context);
@@ -341,21 +360,43 @@ function fromGroup(
 function cellValues(click: CellClick, context: DrawingContext): ClickedValue[] {
   const { result } = context;
   if (click.row < 0 || click.row >= result.rowCount) return [];
-  const out: ClickedValue[] = [];
-  const at = (name: string): ClickedValue | undefined => {
+  return withGroupings(result, click.column, (name) => {
     const index = result.columns.findIndex((column) => column.name === name);
     const column = result.columns[index];
     const data = result.data[index];
     if (!column || !data) return undefined;
     return fromValue(column, valueAt(data, click.row), result.timeZone);
+  });
+}
+
+/** A row's click from the values the grid held: a cell's as `cellValues`, a group's its groupings. */
+function rowValues(click: RowClick, context: DrawingContext): ClickedValue[] {
+  const { result } = context;
+  const at = (name: string): ClickedValue | undefined => {
+    const column = result.columns.find((each) => each.name === name);
+    if (!column || !Object.hasOwn(click.values, name)) return undefined;
+    return fromValue(column, click.values[name] ?? null, result.timeZone);
   };
-  const clicked = at(click.column);
+  if (click.column === undefined) {
+    return result.columns.flatMap((column) => at(column.name) ?? []);
+  }
+  return withGroupings(result, click.column, at);
+}
+
+/** A cell's value read by `at`, after its row's groupings where the result is a summary. */
+function withGroupings(
+  result: DrawingContext["result"],
+  name: string,
+  at: (name: string) => ClickedValue | undefined,
+): ClickedValue[] {
+  const clicked = at(name);
   if (clicked === undefined) return [];
+  const out: ClickedValue[] = [];
   // In a summary, the cell stands with its row's groupings.
   const grouped = result.columns.some((column) => column.kind === "aggregation");
   if (grouped) {
     for (const column of result.columns) {
-      if (column.kind !== "breakout" || column.name === click.column) continue;
+      if (column.kind !== "breakout" || column.name === name) continue;
       const value = at(column.name);
       if (value) out.push(value);
     }

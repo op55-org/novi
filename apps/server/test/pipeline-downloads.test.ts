@@ -3,7 +3,13 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { queryExecutions } from "../src/db/schema.ts";
 import { attachment } from "../src/pipeline/download.ts";
-import { buildSampleWorld, rawRequest, type SampleWorld } from "./support/sample-world.ts";
+import {
+  buildSampleWorld,
+  type Person,
+  rawRequest,
+  runEvents,
+  type SampleWorld,
+} from "./support/sample-world.ts";
 import type { TestClient } from "./support/server.ts";
 
 /**
@@ -214,6 +220,201 @@ describe("a download", () => {
   });
 });
 
+describe("a download in the order on screen", () => {
+  /** A CSV's rows of `columns` as the sample database lists them. */
+  const lines = (rows: Row[], columns: string[]) =>
+    rows.map((row) => columns.map((column) => row[column]).join(","));
+
+  it("lists every row in the sort a person gave the table, made total with its key as its windows are", async () => {
+    const id = world.ids.questions.plainOrders;
+    const result = await download(world.clients.viewer, runRoutes.downloadQuestion, {
+      params: { id },
+      body: {
+        format: "csv",
+        revision: await questionAt(id),
+        sort: [{ column: "total", direction: "desc" }],
+      },
+    });
+    expect(result.status).toBe(200);
+    const [head, ...rows] = csvLines(result.body);
+    expect(head).toBe("ID,Customer ID,Status,Total");
+    const columns = ["id", "customer_id", "status", "total"];
+    expect(rows).toEqual(
+      lines(
+        sql("SELECT id, customer_id, status, total FROM orders ORDER BY total DESC, id"),
+        columns,
+      ),
+    );
+  });
+
+  it("of a dashboard card keeps the dashboard's filters and the person's row policies", async () => {
+    const card = await download(world.clients.viewer, runRoutes.downloadCard, {
+      params: { id: world.ids.dashboard, cardId: world.ids.cards.byStatus },
+      body: {
+        format: "csv",
+        ...(await cardAt(world.ids.dashboard, world.ids.cards.byStatus)),
+        sort: [{ column: "count", direction: "desc" }],
+      },
+    });
+    expect(card.status).toBe(200);
+    expect(csvLines(card.body)).toEqual([
+      "Status,Count",
+      ...lines(
+        sql("SELECT status, count(*) AS n FROM orders GROUP BY status ORDER BY n DESC, status"),
+        ["status", "n"],
+      ),
+    ]);
+    const id = world.ids.questions.byCountryVia;
+    const regional = await download(world.clients.regional, runRoutes.downloadQuestion, {
+      params: { id },
+      body: {
+        format: "jsonl",
+        revision: await questionAt(id),
+        sort: [{ column: "country", direction: "desc" }],
+      },
+    });
+    expect(regional.status).toBe(200);
+    const countries = regional.body
+      .trim()
+      .split("\n")
+      .map((line) => (JSON.parse(line) as Row).country);
+    expect(countries).toEqual([world.country]);
+  });
+
+  it("of SQL reads the columns its run sealed, and never the page's", async () => {
+    const text = "SELECT id, status, total FROM orders WHERE id <= 500";
+    const query = world.native(text);
+    const limits = world.server.services.pipeline.limits;
+    const before = limits.maxRows;
+    limits.maxRows = 120;
+    let sealed: string | undefined;
+    try {
+      const events = await runEvents(world.clients.analyst, runRoutes.adHoc, { body: { query } });
+      const result = events.find((event) => event.type === "result");
+      sealed = result?.type === "result" ? result.result.sealedColumns : undefined;
+    } finally {
+      limits.maxRows = before;
+    }
+    if (sealed === undefined) throw new Error("The answer carries no columns.");
+    const sort = [{ column: "status", direction: "asc" as const }];
+    const file = await download(world.clients.analyst, runRoutes.downloadAdHoc, {
+      body: { query, format: "csv", sort, columns: sealed },
+    });
+    expect(file.status).toBe(200);
+    // No key, so rows that tie on the status go by every column after it.
+    expect(csvLines(file.body)).toEqual([
+      "id,status,total",
+      ...lines(sql(`${text} ORDER BY status, id, total`), ["id", "status", "total"]),
+    ]);
+    // Without them, and with another person's.
+    for (const [client, columns] of [
+      [world.clients.analyst, undefined],
+      [world.clients.admin, sealed],
+    ] as const) {
+      const refused = await download(client, runRoutes.downloadAdHoc, {
+        body: { query, format: "csv", sort, ...(columns ? { columns } : {}) },
+      });
+      expect(refused.status).toBe(400);
+      expect(refused.json).toMatchObject({
+        error: { code: "invalid-request", message: expect.stringMatching(/Run this SQL once/) },
+      });
+    }
+  });
+
+  it("is refused as a window in that order would be, before the file starts", async () => {
+    const id = world.ids.questions.plainOrders;
+    const unknown = await download(world.clients.viewer, runRoutes.downloadQuestion, {
+      params: { id },
+      body: {
+        format: "csv",
+        revision: await questionAt(id),
+        sort: [{ column: "no_such_column", direction: "asc" }],
+      },
+    });
+    expect(unknown.status).toBe(400);
+    expect(unknown.json).toMatchObject({ error: { code: "invalid-request" } });
+    // A limit of the question's own that picks its rows in no particular order.
+    const picked = await download(world.clients.analyst, runRoutes.downloadAdHoc, {
+      body: {
+        query: { ...world.table("orders"), stages: [{ limit: 50 }] },
+        format: "csv",
+        sort: [{ column: "total", direction: "asc" }],
+      },
+    });
+    expect(picked.json).toMatchObject({
+      error: { code: "unsupported", details: { reading: "limited" } },
+    });
+  });
+});
+
+describe("who may download in the order on screen", () => {
+  /** What each route is asked for, and the order on screen it is asked in. */
+  const ASKED = {
+    saved: { column: "total" },
+    finance: { column: "count" },
+    card: { column: "count" },
+    financeCard: { column: "count" },
+    adHoc: { column: "total" },
+  } as const;
+  type Asked = keyof typeof ASKED;
+  const ALL = Object.keys(ASKED) as Asked[];
+
+  /** `ok` for a file, or the code it was refused with. */
+  async function outcome(who: Person, asked: Asked, sorted: boolean): Promise<string> {
+    const sort = sorted ? { sort: [{ column: ASKED[asked].column, direction: "desc" }] } : {};
+    const { questions, cards } = world.ids;
+    const question = async (id: string) =>
+      download(world.clients[who], runRoutes.downloadQuestion, {
+        params: { id },
+        body: { format: "csv", revision: await questionAt(id), ...sort },
+      });
+    const card = async (cardId: string) =>
+      download(world.clients[who], runRoutes.downloadCard, {
+        params: { id: world.ids.dashboard, cardId },
+        body: { format: "csv", ...(await cardAt(world.ids.dashboard, cardId)), ...sort },
+      });
+    const answer =
+      asked === "saved"
+        ? await question(questions.plainOrders)
+        : asked === "finance"
+          ? await question(questions.finance)
+          : asked === "card"
+            ? await card(cards.byStatus)
+            : asked === "financeCard"
+              ? await card(cards.finance)
+              : await download(world.clients[who], runRoutes.downloadAdHoc, {
+                  body: { query: world.table("orders"), format: "csv", ...sort },
+                });
+    if (answer.status === 200) return "ok";
+    const code = (answer.json as { error?: { code?: string } } | null)?.error?.code;
+    return code ?? `status ${answer.status}`;
+  }
+
+  // Expected outcome of each, in the order of ALL: a question, one in Finance (only
+  // analysts may open it), a card, a card of the Finance question, and the orders table.
+  // A card's download, like a question's, answers a question someone may not open as not there.
+  const table: [Person, string[]][] = [
+    ["admin", ["ok", "ok", "ok", "ok", "ok"]],
+    ["analyst", ["ok", "ok", "ok", "ok", "ok"]],
+    ["builder", ["ok", "not-found", "ok", "not-found", "ok"]],
+    // `view` only: what is saved, never what the client composed.
+    ["viewer", ["ok", "not-found", "ok", "not-found", "forbidden"]],
+    ["contentOnly", ["forbidden", "not-found", "forbidden", "not-found", "not-found"]],
+    ["dataOnly", ["not-found", "not-found", "not-found", "not-found", "ok"]],
+    ["nobody", ["not-found", "not-found", "not-found", "not-found", "not-found"]],
+  ];
+  for (const [who, expected] of table) {
+    it(`${who}: ${expected.join(", ")}, sorted or not`, async () => {
+      const want = Object.fromEntries(ALL.map((asked, i) => [asked, expected[i]]));
+      for (const sorted of [true, false]) {
+        const got: Record<string, string> = {};
+        for (const asked of ALL) got[asked] = await outcome(who, asked, sorted);
+        expect({ sorted, ...got }).toEqual({ sorted, ...want });
+      }
+    });
+  }
+});
+
 describe("a download's file name", () => {
   it("keeps the name for browsers that read UTF-8, and a safe one for the others", () => {
     expect(attachment('Ventes d’été: "Q3"/Nord', "csv")).toBe(
@@ -384,6 +585,19 @@ describe("a download for a revision", () => {
           "This dashboard changed since you opened it. Reload it to download what it shows now.",
       },
     });
+    // The question and the dashboard are read in a turn of the person's: with none to take and
+    // no line to wait in, the turn is what refuses them, before either is read.
+    const limits = world.server.services.pipeline.limits;
+    const before = { perUser: limits.perUser, userTurnQueueLength: limits.userTurnQueueLength };
+    Object.assign(limits, { perUser: 0, userTurnQueueLength: 0 });
+    try {
+      expect((await ofQuestion(question.revision)).json).toMatchObject({
+        error: { code: "rate-limited" },
+      });
+      expect((await ofCard(shown)).json).toMatchObject({ error: { code: "rate-limited" } });
+    } finally {
+      Object.assign(limits, before);
+    }
     // Nothing was recorded as downloaded for the refusals.
     const recorded = await downloads();
     expect(recorded.filter((run) => run.questionId === question.id)).toHaveLength(4);

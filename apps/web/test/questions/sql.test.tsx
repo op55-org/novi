@@ -1,6 +1,7 @@
 import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { type NativeQuery, type Question, querySchema } from "@novi/core";
+import { WindowsFixture } from "@novi/viz/fixtures";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -112,6 +113,8 @@ function shop() {
   return api;
 }
 
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
 describe("a new SQL query", () => {
   useBoxes(1200, 800);
 
@@ -131,6 +134,116 @@ describe("a new SQL query", () => {
     expect(await within(await answer()).findByText("120")).toBeDefined();
     // The answer is a table first.
     expect(within(await answer()).getByRole("grid")).toBeDefined();
+  });
+
+  it("reads on a table the row limit cut, with the columns its run described", async () => {
+    const api = shop();
+    const columns = [
+      column("id", "id", "breakout", "integer"),
+      column("total", "total", "aggregation", "decimal"),
+    ];
+    const rows = Array.from({ length: 3_000 }, (_, index) => ({ id: index + 1, total: index }));
+    api.answer = () => ({
+      ...resultOf(
+        columns,
+        rows.slice(0, 2_000).map((row) => [row.id, row.total]),
+      ),
+      truncated: true,
+      readsOn: true,
+    });
+    api.windows = new WindowsFixture({ columns, rows });
+    openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    type(await sqlEditor(), "SELECT id, total FROM orders");
+    await user.click(await screen.findByRole("button", { name: "Run" }));
+    await waitFor(() => expect(api.windowCalls.length).toBeGreaterThan(0));
+    const sent = api.windowCalls[0];
+    expect(sent?.path).toBe("/api/v1/queries/window");
+    expect(sent?.body?.query).toMatchObject({ text: "SELECT id, total FROM orders" });
+    // Its columns as the run's answer carried them, sealed by the server, never as the page has them.
+    expect(sent?.body?.columns).toEqual(expect.stringMatching(/^sealed:/));
+    expect(sent?.body?.columns).toContain("SELECT id, total FROM orders");
+    expect(await within(await answer()).findByText(/Opened/)).toBeDefined();
+    // Sorted by its heading, the table reads in that order, and its file is in it, read by the
+    // columns its run sealed.
+    const heading = [...(await answer()).querySelectorAll<HTMLElement>("[role=columnheader]")].find(
+      (each) => each.querySelector(".hg-title")?.textContent === "total",
+    );
+    if (heading === undefined) throw new Error("No heading total.");
+    await user.click(heading);
+    const down = [{ column: "total", direction: "asc" }];
+    await waitFor(() =>
+      expect(
+        api.windowCalls.some((call) => sameJson(call.body?.view, { version: 1, sort: down })),
+      ).toBe(true),
+    );
+    await user.click(within(await answer()).getByRole("button", { name: "Download" }));
+    await user.click(await screen.findByRole("menuitem", { name: "CSV" }));
+    await waitFor(() => expect(api.downloads).toHaveLength(1));
+    expect(api.downloads[0]).toEqual({
+      path: "/api/v1/queries/download",
+      body: {
+        format: "csv",
+        query: expect.objectContaining({ text: "SELECT id, total FROM orders" }),
+        parameters: {},
+        sort: down,
+        columns: sent?.body?.columns,
+      },
+    });
+    expect(screen.queryByText("Novi could not download this question")).toBeNull();
+  });
+
+  it("ends the reading of its table once the person may no longer write SQL, saying why in the server's words", async () => {
+    const api = shop();
+    const columns = [
+      column("id", "id", "breakout", "integer"),
+      column("total", "total", "aggregation", "decimal"),
+    ];
+    const rows = Array.from({ length: 3_000 }, (_, index) => ({ id: index + 1, total: index }));
+    api.answer = () => ({
+      ...resultOf(
+        columns,
+        rows.slice(0, 2_000).map((row) => [row.id, row.total]),
+      ),
+      truncated: true,
+      readsOn: true,
+    });
+    api.windows = new WindowsFixture({ columns, rows });
+    openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    type(await sqlEditor(), "SELECT id, total FROM orders");
+    await user.click(await screen.findByRole("button", { name: "Run" }));
+    const region = await answer();
+    const heading = await waitFor(() => {
+      const found = [...region.querySelectorAll<HTMLElement>("[role=columnheader]")].find(
+        (each) => each.querySelector(".hg-title")?.textContent === "total",
+      );
+      if (found === undefined) throw new Error("No heading total.");
+      return found;
+    });
+    await user.click(heading);
+    expect(await within(region).findByText(/Opened/)).toBeDefined();
+    // The right to write SQL taken away: the next window is refused as running it is.
+    api.datasource = {
+      ...datasource,
+      access: { sourceLevel: "query", canQuery: true, canWriteNative: false },
+    };
+    const scroller = region.querySelector<HTMLElement>(".viz-reading .hg-scroller");
+    if (scroller === null) throw new Error("No table that reads on.");
+    scroller.scrollTop = 2_500 * 40;
+    scroller.dispatchEvent(new Event("scroll"));
+    await waitFor(() =>
+      expect(region.querySelector(".hg-status-text")?.textContent).toBe(
+        "These rows are out of date.",
+      ),
+    );
+    expect(
+      await within(region).findByText(
+        /^You may build questions on this data source, but not write SQL on it/,
+      ),
+    ).toBeDefined();
+    expect(region.querySelector(".viz__footer")?.textContent).not.toMatch(/Opened/);
+    expect(within(region).queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it("runs with Ctrl or Cmd and Enter from the editor", async () => {

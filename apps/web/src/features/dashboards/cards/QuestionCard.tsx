@@ -392,6 +392,7 @@ export const QuestionCard = memo(function QuestionCard({
         takesClick={takesClick}
         onRetry={onRetry}
         onDownload={saved && !editing && !outOfDate ? onDownload : undefined}
+        reads={saved && !editing && !outOfDate ? actions.reads(card.id) : undefined}
         onEditSettings={editing ? () => actions.openVisualization(card.id) : undefined}
         emptyDescription={filtered || undefined}
         onPicture={setPicture}

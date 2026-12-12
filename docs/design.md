@@ -309,7 +309,10 @@ A question is shown, and edited, as a sentence of parts:
   window's size inside the dashboard: with the dashboard's filters (said
   under its title), as a chart or a table, with its download (its rows,
   and the chart as a picture) and the drills a click offers, from the same
-  reading and answer as the card. The
+  reading and answer as the card. A table that reads on opens as the card
+  shows it (its sort, its groups open), and the card shows it as it was
+  left there; it holds under another value of the dashboard's filters, and
+  its file is in the order on screen. The
   address names it (`~expand`), so Back closes it as Escape does; on a phone
   it fills the screen. "Open saved question" goes to the saved question as
   saved.
@@ -428,6 +431,7 @@ alone, and its one action.
 | Error | What failed, why, and Retry; technical detail behind "Show details". In a box too small for that (a small card), the title and Retry on one line, why behind "Why?" |
 | No access | What is restricted and who can grant it |
 | Truncated | "Showing the first 2,000 rows" with a way to download all. Rows in no particular order say so under the answer, "2,000 of about 1.2 billion rows, in no particular order", or "The first 2,000 rows the database returned" where the count is not known, and a drawing's notice says the same: "Showing 2,000 rows, in no particular order.", "Showing the first 2,000 rows the database returned." |
+| Reading on | A table the row limit cut that reads on from the database ([Large tables](architecture.md#large-tables)) has one line under it in place of Truncated's: how many rows, "300,000 rows" once the last was read or "About 300 thousand rows" by the engine's estimate; "Opened 5:41 PM", or "Data as of 5:41 PM" for a synced source; and Refresh. A reading that ended: "These rows are out of date." and Refresh. A part that failed: "Some rows could not be read." with why, and Retry. A cut table that cannot read on keeps Truncated's words, and its notice adds why. |
 | Rows not shown | Under a drawing, the rows it leaves out and why: "3 rows have no Created at and are not shown" |
 | Made by a newer version | A chart whose settings a newer version of Novi saved: "This chart was made by a newer version of Novi", "Update Novi to draw it.", and Show as table |
 
@@ -461,6 +465,8 @@ more, a count ("4 more") that opens them all.
 - What is focused or scrolled to comes to rest below the top bar and any
   bar that stays in view, never under them; a menu whose control is partly
   out of view brings it into view before it opens.
+- A table's heading keeps the focus through the sort it asks for, also
+  where the sorted answer is a new run or a table that reads on.
 - A tooltip shows on hover and on focus the keyboard moved there, not on
   focus a closing menu or dialog hands back, and closes when a menu or
   dialog opens over it.

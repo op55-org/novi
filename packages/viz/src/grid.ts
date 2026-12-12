@@ -1,5 +1,10 @@
+import type { ResultSet } from "@novi/core";
 import {
+  estimateText,
   type GroupAggregate,
+  type GroupKey,
+  groupRows,
+  type MeasureText,
   only,
   type RowView,
   rowTotals,
@@ -10,10 +15,12 @@ import {
 import { barCell, type GridColumn, type GridModelOptions } from "herceg/grid/model";
 import type { PivotGridModelOptions } from "herceg/grid/pivot";
 import { type PivotValue, pivotRows, type RowPivot } from "herceg/pivot";
-import type { CellClick, PivotCellClick } from "./click.ts";
+import type { CellClick, PivotCellClick, RowClick } from "./click.ts";
 import type { VizColumn } from "./columns.ts";
 import type { GridDrawing, PivotDrawing } from "./contracts.ts";
+import { carriedAsDigits, exactColumn } from "./exact.ts";
 import type { HercegTable } from "./table.ts";
+import { STATIC_FONT } from "./theme.ts";
 
 /** One column of a table drawing, as the web app lays it out. */
 export interface GridColumnDescription {
@@ -56,6 +63,62 @@ export function columnWidth(column: Pick<VizColumn, "baseType" | "semanticType">
 }
 
 /**
+ * The most CSS pixels a number column is first given (`numberWidth`): a
+ * number wider is cut in its cell, and its cell's title and its copy hold
+ * it whole.
+ */
+export const NUMBER_WIDTH_MOST = 240;
+
+/** A grid's cells and headings as widths are reckoned: the theme's text at its larger size. */
+const CELL_FONT = `13px ${STATIC_FONT}`;
+const HEADING_FONT = `600 13px ${STATIC_FONT}`;
+/** A cell's padding, 8 pixels a side, and its rule. */
+const CELL_ROOM = 17;
+/** A heading's sort mark and its number beside its title ("▲2"). */
+const SORT_ROOM = 24;
+/** A group row's toggle and its gap at each level, as a 13-pixel font draws them (1em and 6 pixels). */
+const TOGGLE_ROOM = 19;
+/** A group row's count after its value, as wide as ten million: " (9999999)". */
+const COUNT_ROOM = " (0000000)";
+
+/**
+ * The first width of a number column no one set a width for: its widest
+ * value as the table writes it and its heading, at least `columnWidth`'s
+ * and at most `NUMBER_WIDTH_MOST`. `values` are the rows the table opens
+ * with. A column the rows are grouped by (at `level`, from 1) also fits
+ * its group rows: their toggle, the value, and its count. Each different
+ * shape of text is measured once (digits are drawn as wide as each other),
+ * with Herceg's estimate of the theme's font, which errs wide.
+ */
+export function numberWidth(
+  column: VizColumn,
+  values: Iterable<number | string | null>,
+  write: (value: number | string | null) => string,
+  heading: string,
+  level?: number,
+  measure: MeasureText = estimateText,
+): number {
+  const shapes = new Set<string>();
+  for (const value of values) shapes.add(write(value).replace(/[0-9]/g, "0"));
+  let widest = measure(heading, HEADING_FONT) + SORT_ROOM;
+  for (const shape of shapes) {
+    widest = Math.max(widest, measure(shape, CELL_FONT));
+    if (level !== undefined) {
+      widest = Math.max(widest, measure(shape + COUNT_ROOM, CELL_FONT) + TOGGLE_ROOM * level);
+    }
+  }
+  const fitted = Math.ceil(widest + CELL_ROOM);
+  return Math.min(NUMBER_WIDTH_MOST, Math.max(columnWidth(column), fitted));
+}
+
+/**
+ * Selecting rows in Novi's tables only copies them (Ctrl+C): a group's row
+ * carries no checkbox, and is still selected by a click, Space, or Ctrl+A,
+ * its description saying how many of its rows are selected.
+ */
+export const QUIET_GROUPS = { groupCheckboxes: false } as const;
+
+/**
  * The options of a Herceg grid model for a table drawing over a result's
  * table: its view of the rows, its columns, field rules, and totals. The
  * caller owns the view (to sort and filter) and makes the model with
@@ -69,6 +132,11 @@ export function columnWidth(column: Pick<VizColumn, "baseType" | "semanticType">
  * with none shown there is no label, and the row keeps its accessible name.
  * A measure that is not totalled names its empty totals cell for
  * assistive technology (`GridDrawing.untotalled`, Herceg's `noTotalName`).
+ *
+ * Where the drawing groups its rows (`GridDrawing.groupBy`), the rows are
+ * Herceg's groups of the view (`groupRows`): a group's row says its value
+ * and how many rows it holds, and the totals' aggregates of its rows where
+ * there is a totals row, under the same names, so a column shows both.
  */
 export function gridModelOptions(
   drawing: GridDrawing,
@@ -107,11 +175,13 @@ export function gridModelOptions(
         .filter((description) => !description.measure)
         .map((description) => description.column),
     },
+    selection: QUIET_GROUPS,
   };
-  if (drawing.totals !== null && Object.keys(drawing.totals).length > 0) {
-    const ops: Record<string, GroupAggregate> = {};
-    for (const name of Object.keys(drawing.totals)) ops[name] = sum(name);
-    options.totals = rowTotals(data, { ops });
+  const ops: Record<string, GroupAggregate> = {};
+  for (const name of Object.keys(drawing.totals ?? {})) ops[name] = sum(name);
+  if (Object.keys(ops).length > 0) options.totals = rowTotals(data, { ops });
+  if (drawing.groupBy !== undefined && drawing.groupBy.length > 0) {
+    options.groups = groupRows(data, { by: [...drawing.groupBy], ops });
   }
   return options;
 }
@@ -171,13 +241,20 @@ export interface GridCellAt {
 /**
  * A click on a table drawing's grid as a `CellClick`: the row's position
  * in the result (the grid's rows are the result's table, sorted or not)
- * and the column's name. Undefined for a row no longer in the grid.
+ * and the column's name. Undefined for a row no longer in the grid, and
+ * for a group's row.
  */
 export function gridCellClick(
-  model: { readonly rowCount: number; rowAt(rowIndex: number): number },
+  model: {
+    readonly rowCount: number;
+    row(rowIndex: number): { readonly kind: string };
+    rowAt(rowIndex: number): number;
+  },
   at: GridCellAt,
 ): CellClick | undefined {
   if (at.rowIndex < 0 || at.rowIndex >= model.rowCount) return undefined;
+  // A group's row stands for its groupings' values (`gridGroupClick`), no row of the result.
+  if (model.row(at.rowIndex).kind !== "row") return undefined;
   const row = model.rowAt(at.rowIndex);
   return row >= 0 ? { kind: "cell", row, column: at.column } : undefined;
 }
@@ -209,4 +286,37 @@ export function pivotCellClick(
     return { kind: "pivot-cell", rows, measure: column.aggregate.name };
   }
   return { kind: "pivot-cell", rows, pivot: column.value, measure: column.aggregate.name };
+}
+
+/**
+ * A click on a group's row of a table drawing's grid, as a `RowClick` of
+ * its groupings' values as the result holds them (a number carried as
+ * digits as its digits). Undefined for a row that is not a group's.
+ */
+export function gridGroupClick(
+  model: {
+    readonly rowCount: number;
+    readonly groups: { readonly by: readonly string[] } | null;
+    row(rowIndex: number): { kind: "row" } | { kind: "group"; key: GroupKey };
+  },
+  at: GridCellAt,
+  result: Pick<ResultSet, "columns" | "data" | "rowCount">,
+): RowClick | undefined {
+  if (at.rowIndex < 0 || at.rowIndex >= model.rowCount) return undefined;
+  const row = model.row(at.rowIndex);
+  if (row.kind !== "group") return undefined;
+  const by = model.groups?.by ?? [];
+  const values: Record<string, string | number | null> = {};
+  for (const [level, value] of row.key.entries()) {
+    const name = by[level];
+    if (name === undefined) continue;
+    const index = result.columns.findIndex((column) => column.name === name);
+    const column = result.columns[index];
+    // Herceg groups an exact number by the double standing for its digits.
+    values[name] =
+      typeof value === "number" && column !== undefined && carriedAsDigits(column)
+        ? (exactColumn(result.data[index], result.rowCount).digits.get(value) ?? value)
+        : value;
+  }
+  return { kind: "row", values };
 }

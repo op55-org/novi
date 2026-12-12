@@ -912,3 +912,11 @@ export function revenueByMonthSortedByRevenue(): ResultSet {
     rows.sort((a, b) => Number(b[1]) - Number(a[1])),
   );
 }
+
+export {
+  type AskedWindow,
+  type FixtureRow,
+  type FixtureTarget,
+  WindowsFixture,
+  type WindowsFixtureOptions,
+} from "./windows-fixture.ts";

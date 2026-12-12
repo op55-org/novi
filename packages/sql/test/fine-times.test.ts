@@ -1,6 +1,6 @@
 import type { ColumnInfo, Expr, RelationInfo, StructuredQuery, TemporalStorage } from "@novi/core";
 import { call, col, lit, metadataFrom, parseTime } from "@novi/core";
-import { resolve } from "@novi/query";
+import { outputColumns, resolve } from "@novi/query";
 import { beforeAll, expect, it } from "vitest";
 import { compile } from "../src/index.ts";
 import { type FineTime, isLacking, type Lacking } from "./engines/descriptor.ts";
@@ -54,8 +54,11 @@ const info = (
   fingerprint: null,
 });
 
-/** Whether the metadata names the time's type as the driver reports it, or holds no type for it. */
-type Named = "named" | "unknown";
+/**
+ * Whether the metadata names the time's type as the driver reports it, or
+ * holds no type for it; or the filter is on a question built on the table's.
+ */
+type Named = "named" | "unknown" | "nested";
 
 function relation(engine: Engine, table: string, fine: FineTime, named: Named): RelationInfo {
   return {
@@ -81,21 +84,40 @@ async function idsWhere(
   filter: Expr,
 ): Promise<number[]> {
   const schema = schemaOf(engine.id);
+  const stage = {
+    filters: [filter],
+    fields: [col("id")],
+    orderBy: [{ by: col("id"), direction: "asc" as const }],
+  };
+  const tables = [relation(engine, table, fine, named)];
+  const inner = resolve(
+    {
+      type: "structured",
+      version: 1,
+      datasourceId: DATASOURCE,
+      source: { type: "table", schema, table },
+      stages: [{}],
+    },
+    metadataFrom(tables),
+  );
+  const nested = named === "nested";
   const query: StructuredQuery = {
     type: "structured",
     version: 1,
     datasourceId: DATASOURCE,
-    source: { type: "table", schema, table },
-    stages: [
-      { filters: [filter], fields: [col("id")], orderBy: [{ by: col("id"), direction: "asc" }] },
-    ],
+    source: nested ? { type: "question", questionId: "q" } : { type: "table", schema, table },
+    stages: [stage],
   };
-  const resolved = resolve(query, metadataFrom([relation(engine, table, fine, named)]));
+  const resolved = resolve(
+    query,
+    metadataFrom(tables, { q: { name: "Times", columns: outputColumns(inner) } }),
+  );
   expect(resolved.diagnostics).toEqual([]);
   const compiled = compile(resolved, engine.dialect, {
     reportTimeZone: "UTC",
     sourceTimeZone: "UTC",
     weekStart: 1,
+    ...(nested ? { questions: { q: { type: "structured" as const, resolved: inner } } } : {}),
   });
   const rows = await run(engine, compiled.request, compiled.decoding, {
     reportTimeZone: "UTC",
@@ -156,6 +178,17 @@ forEachEngine(({ engines, descriptor, it }) => {
           }
           const filter = call(operator, [col("time"), lit(SHOWN, "datetime")]);
           expect(await idsWhere(engine, table, fine, "unknown", filter), engine.name).toEqual(ids);
+        }
+      });
+
+      it(`compares ${kind} of a question built on a question by its millisecond: ${operator}`, async (context) => {
+        if (isLacking(fine)) {
+          context.skip(fine.lacking);
+          return;
+        }
+        for (const engine of engines) {
+          const filter = call(operator, [col("time"), lit(SHOWN, "datetime")]);
+          expect(await idsWhere(engine, table, fine, "nested", filter), engine.name).toEqual(ids);
         }
       });
     }

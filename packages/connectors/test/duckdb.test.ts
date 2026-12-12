@@ -4,7 +4,13 @@ import { join } from "node:path";
 import { DuckDBVarCharVector } from "@duckdb/node-api";
 import { valueAt } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { type Connection, collect, duckdbDriver, type IntrospectedTable } from "../src/index.ts";
+import {
+  type Connection,
+  collect,
+  duckdbDriver,
+  type IntrospectedTable,
+  isExhausted,
+} from "../src/index.ts";
 import { base, context, csv, json, other, parquet, path, root } from "./engines/duckdb.ts";
 import { contextFor } from "./support/languages.ts";
 import { TEST_RUN } from "./support/run-id.ts";
@@ -247,13 +253,20 @@ describe("DuckDB's disk for queries that outgrow memory", { timeout: 120_000 }, 
       limits,
     );
 
-  it("fails such a query without it, which is the default", async () => {
+  it("fails such a query without it, which is the default, as a statement past its resources", async () => {
     const connection = await duckdbDriver().connect({ path, memoryLimitMb: 128 }, spilling);
     try {
-      await expect(run(connection, HEAVY)).rejects.toMatchObject({
+      const failed = await run(connection, HEAVY).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      expect(failed).toMatchObject({
         code: "query-failed",
         message: expect.stringMatching(/more memory/),
+        details: { databaseMessage: expect.stringMatching(/^Out of Memory Error/) },
       });
+      // Declared so, the server can tell it from other failures without knowing DuckDB.
+      expect(isExhausted(failed)).toBe(true);
       expect(existsSync(work) ? readdirSync(work) : []).toEqual([]);
     } finally {
       await connection.close();

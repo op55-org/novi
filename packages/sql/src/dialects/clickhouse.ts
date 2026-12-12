@@ -25,6 +25,7 @@ import {
   limitClause,
   NUMBER_GRAMMAR,
   nullsLast,
+  offsetClause,
   quoted,
   quotientOf,
   scaleOf,
@@ -511,6 +512,17 @@ export const clickhouse: Dialect = {
     // A `DateTime64` of more than three digits; `DateTime` holds seconds.
     finerThanMilliseconds: (type) => /DateTime64\(\s*[4-9]/.test(type),
     storedInstant: null,
+    // As the reading of UTC's clock to the value's own digits, read back as an instant to as many;
+    // a date as its day, read back as one.
+    exactTime: {
+      write: (value) =>
+        value.time === "date" ? sql`toString(${value.sql})` : sql`toString(${value.sql}, 'UTC')`,
+      read: (text, value) => {
+        if (value.time === "date") return sql`toDate32(${param(text, "text")})`;
+        const digits = /\.(\d{1,9})$/.exec(text)?.[1]?.length ?? 0;
+        return sql`toDateTime64(${param(text, "text")}, ${raw(String(digits))}, 'UTC')`;
+      },
+    },
     zoneRange: null,
     toLocal: (instant, name) =>
       name === "UTC" ? plain(instant) : sql`fromUTCTimestamp(${plain(instant)}, ${zone(name)})`,
@@ -576,6 +588,10 @@ export const clickhouse: Dialect = {
     return value.sql;
   },
   limit: limitClause,
+  offset: offsetClause,
+  textOrderTotal: true,
+  // Strings compare by their bytes, and no column has a collation of its own.
+  textBytes: "own",
   // A MergeTree table is read in its sorting key's order, and stops at a
   // limit, where the order starts with the key (`optimize_read_in_order`,
   // on by default; "Optimization of Data Reading" under ORDER BY).

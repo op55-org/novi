@@ -6,8 +6,9 @@ import {
   querySchema,
   structuredQuerySchema,
 } from "../query.ts";
-import { runEventSchema } from "../result.ts";
+import { runEventSchema, SEALED_COLUMNS_LENGTH } from "../result.ts";
 import { defineRoute } from "../route.ts";
+import { tableViewSchema, viewSortSchema, viewWindowSchema } from "../view.ts";
 import { idParamsSchema } from "./common.ts";
 import { cardWiringSchema } from "./dashboards.ts";
 
@@ -21,6 +22,11 @@ import { cardWiringSchema } from "./dashboards.ts";
  * | `dashboards/:id/run` | Cards' questions, with the dashboard's filters through each card's wiring | `view` on the dashboard; each card is then judged as its question |
  * | `dashboards/:id/run` with `draft` | The cards of the editor's draft as it holds them, with its filters through their wiring | What saving the dashboard needs: `edit` on it; each card judged as what it is, and each wire that is not the stored card's own as a save would judge it |
  * | `queries/run` | A query the client sends (the builder, the SQL editor, a drill) | `query` on every table it reads; `native` on the source for SQL |
+ *
+ * Beside each, a window route reads a window of a table's reading of the
+ * same thing ("Large tables" in the architecture): needing what the run
+ * needs, streamed as a run is, its `result` followed by a `window` event
+ * with the reading and where the window leaves its list.
  *
  * Runs answer with a stream of `RunEvent`s, one JSON object per line
  * (`application/x-ndjson`): `started`, a `heartbeat` every few seconds while
@@ -123,6 +129,34 @@ export const dashboardDraftRunSchema = z.strictObject({
 });
 export type DashboardDraftRun = z.infer<typeof dashboardDraftRunSchema>;
 
+/**
+ * What every window route takes: the view, the window, and the reading's
+ * token from an earlier window's answer (null starts a reading). `fresh`
+ * skips the cache, for Refresh, which starts a reading. For a table of
+ * SQL, `columns` is the answer's `sealedColumns`, as its run gave it: the
+ * columns its windows read, which the reading holds from its first window.
+ */
+const windowShape = {
+  view: tableViewSchema,
+  window: viewWindowSchema,
+  reading: z.string().min(1).max(4096).nullable(),
+  fresh: z.boolean().optional(),
+  columns: z.string().min(1).max(SEALED_COLUMNS_LENGTH).optional(),
+};
+
+/**
+ * What every download route takes besides, for a table that reads on and
+ * that a person sorted: `sort`, the order on screen (`TableView.sort`),
+ * which the file's rows are in, made total with the result's key as the
+ * table's windows are, and refused as a window in that order would be; for
+ * a table of SQL, `columns`, the answer's `sealedColumns`, as for its
+ * windows. Without `sort`, the rows are in the question's own order.
+ */
+const downloadOrderShape = {
+  sort: z.array(viewSortSchema).min(1).max(8).optional(),
+  columns: z.string().min(1).max(SEALED_COLUMNS_LENGTH).optional(),
+};
+
 export const runRoutes = {
   question: defineRoute({
     method: "POST",
@@ -178,6 +212,54 @@ export const runRoutes = {
     summary:
       "Runs a query the client composed. Needs `query` on every table it reads, and `native` for SQL; streams `RunEvent`s.",
   }),
+  questionWindow: defineRoute({
+    method: "POST",
+    path: "/api/v1/questions/:id/window",
+    params: idParamsSchema,
+    body: z.strictObject({
+      /** The revision of the question the table shows; another is refused with `conflict`. */
+      revision: z.number().int().min(1),
+      /** Values for a native question's tags, by tag name. */
+      parameters: parameterValuesSchema.optional(),
+      ...windowShape,
+    }),
+    response: runEventSchema,
+    stream: "ndjson",
+    summary:
+      "A window of a saved question's table, read in the database. Needs what running it as saved needs; refused with `conflict` at another revision or for an expired reading.",
+  }),
+  cardWindow: defineRoute({
+    method: "POST",
+    path: "/api/v1/dashboards/:id/cards/:cardId/window",
+    params: z.strictObject({ id: idSchema, cardId: idSchema }),
+    body: z.strictObject({
+      /** The revision of the dashboard the page shows. */
+      revision: z.number().int().min(1),
+      /** The revision of the card's question the page shows. */
+      questionRevision: z.number().int().min(1),
+      /** The filters' values, by parameter id. */
+      parameters: parameterValuesSchema.optional(),
+      ...windowShape,
+    }),
+    response: runEventSchema,
+    stream: "ndjson",
+    summary:
+      "A window of a dashboard card's table under the dashboard's filters. Needs what running the card needs; refused with `conflict` at other revisions or for an expired reading.",
+  }),
+  queryWindow: defineRoute({
+    method: "POST",
+    path: "/api/v1/queries/window",
+    body: z.strictObject({
+      query: querySchema,
+      /** Values for a native query's tags, by tag name. */
+      parameters: parameterValuesSchema.optional(),
+      ...windowShape,
+    }),
+    response: runEventSchema,
+    stream: "ndjson",
+    summary:
+      "A window of the table of a query the client composed. Needs what running it needs: `query` on every table it reads, and `native` for SQL.",
+  }),
   downloadQuestion: defineRoute({
     method: "POST",
     path: "/api/v1/questions/:id/download",
@@ -188,6 +270,7 @@ export const runRoutes = {
       revision: z.number().int().min(1),
       /** Values for a native question's tags, by tag name. */
       parameters: parameterValuesSchema.optional(),
+      ...downloadOrderShape,
     }),
     /** The file's text. */
     response: z.string(),
@@ -207,6 +290,7 @@ export const runRoutes = {
       questionRevision: z.number().int().min(1),
       /** The filters' values, by parameter id. */
       parameters: parameterValuesSchema.optional(),
+      ...downloadOrderShape,
     }),
     response: z.string(),
     stream: "file",
@@ -221,6 +305,7 @@ export const runRoutes = {
       format: downloadFormatSchema,
       /** Values for a native query's tags, by tag name. */
       parameters: parameterValuesSchema.optional(),
+      ...downloadOrderShape,
     }),
     response: z.string(),
     stream: "file",

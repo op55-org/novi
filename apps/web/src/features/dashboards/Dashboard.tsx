@@ -73,12 +73,15 @@ import {
 import { isShared, reaches } from "../collections/audience.ts";
 import { invalidateContent } from "../collections/dialogs.tsx";
 import { type MovedAlong, ShareDialog } from "../collections/ShareDialog.tsx";
-import { DrillMenu } from "../drills/index.ts";
+import { DrillMenu, type MenuReturn, menuReturn } from "../drills/index.ts";
 import { fieldValuesSource, useReportZone, type ValuesSource } from "../filters/index.ts";
 import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
-import { downloadRun } from "../runs/index.ts";
+import { downloadRun, downloadSortOf, tableReads } from "../runs/index.ts";
 import {
+  type KeptView,
+  keptView,
   preloadDrawing,
+  type TableReads,
   useVisualizationRegistry,
   type VisualizationClickEvent,
 } from "../visualization/index.ts";
@@ -190,7 +193,7 @@ interface MenuState {
   event: VisualizationClickEvent;
   /** The answer clicked: the menu closes when the card shows another. */
   run: CardRunState["run"];
-  returnTo: HTMLElement | null;
+  returnTo: MenuReturn | null;
 }
 
 /**
@@ -1163,11 +1166,13 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       setValue(brushed.parameter, brushed.value);
       return;
     }
-    const returnTo =
-      event.cause === "keyboard" && document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    setMenu({ cardId, event, run: runner.snapshot(cardId).run, returnTo });
+    const returnTo = menuReturn(event.cause);
+    const opened: MenuState = { cardId, event, run: runner.snapshot(cardId).run, returnTo };
+    setMenu(opened);
+    // What was clicked stopped standing for the card's rows on screen: its menu goes with it.
+    event.ends?.addEventListener("abort", () => setMenu((now) => (now === opened ? null : now)), {
+      once: true,
+    });
   };
   const menuRun = useCardRun(runner, menu?.cardId ?? null);
   const menuOffers = menu && menuRun === menu.run ? offersFor(menu.cardId, menu.event) : null;
@@ -1212,6 +1217,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     const saved = savedCards.get(cardId);
     const question = saved?.kind === "question" && saved.question.available ? saved.question : null;
     if (!question) return;
+    // In the order the card's table on screen reads on in, where a person sorted it.
+    const sort = downloadSortOf(cardViews.current.get(cardId), answerOf(runner.snapshot(cardId)));
     downloadRun(
       routeUrl(runRoutes.downloadCard.path, { id: dashboard.id, cardId }),
       {
@@ -1219,6 +1226,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         revision: state.revision,
         questionRevision: question.revision,
         parameters: runValues,
+        ...sort,
       },
       name,
     ).catch((error: unknown) =>
@@ -1228,6 +1236,55 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         tone: "error",
       }),
     );
+  };
+
+  // One reader per card while it reads the same: a card drawn again keeps its table.
+  const cardReads = useRef(new Map<string, TableReads>());
+  // How a person left each card's table as it reads on, kept through the filters' values and
+  // shared by the card and the card opened large.
+  const cardViews = useRef(new Map<string, KeptView>());
+  const viewOf = (cardId: string): KeptView => {
+    const known = cardViews.current.get(cardId);
+    if (known !== undefined) return known;
+    const made = keptView();
+    cardViews.current.set(cardId, made);
+    return made;
+  };
+  // A card's table's Refresh: the dashboard as it is now is read again, and the card run past the
+  // cache; an answer for a newer revision of its question reads that too (`otherRevision`).
+  const refreshTable = useRef((cardId: string) => {
+    void queryClient.invalidateQueries({
+      queryKey: apiKey(dashboardRoutes.get, { params: { id: dashboard.id } }),
+    });
+    runner.refreshCard(cardId);
+  });
+  /**
+   * How a card's table reads on: windows of the card as the dashboard saved
+   * it, under the filters' values its answer ran with, at the revisions the
+   * page read, so the server refuses them once either has changed. None
+   * while editing, where cards run as the draft holds them.
+   */
+  const onReads = (cardId: string): TableReads | undefined => {
+    if (editing) return undefined;
+    const saved = savedCards.get(cardId);
+    const question = saved?.kind === "question" && saved.question.available ? saved.question : null;
+    if (!question) return undefined;
+    const made = tableReads(
+      {
+        kind: "card",
+        dashboardId: dashboard.id,
+        cardId,
+        revision: state.revision,
+        questionRevision: question.revision,
+        parameters: runValues,
+      },
+      () => refreshTable.current(cardId),
+      viewOf(cardId),
+    );
+    const known = cardReads.current.get(cardId);
+    if (known?.key === made.key) return known;
+    cardReads.current.set(cardId, made);
+    return made;
   };
 
   /**
@@ -1324,17 +1381,28 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     onClick,
     takesFor,
     onDownload,
+    onReads,
     editOwned,
     editing,
     removeCard,
     expandCard,
   });
-  latest.current = { onClick, takesFor, onDownload, editOwned, editing, removeCard, expandCard };
+  latest.current = {
+    onClick,
+    takesFor,
+    onDownload,
+    onReads,
+    editOwned,
+    editing,
+    removeCard,
+    expandCard,
+  };
   const actions = useMemo<CardActions>(
     () => ({
       click: (cardId, event) => latest.current.onClick(cardId, event),
       takes: (cardId, values) => latest.current.takesFor(cardId, values),
       download: (cardId, format) => latest.current.onDownload(cardId, format),
+      reads: (cardId) => latest.current.onReads(cardId),
       openFilter: (id) => {
         if (latest.current.editing) setPanel({ kind: "filter", id });
         else setOpened((current) => ({ id, nonce: (current?.nonce ?? 0) + 1 }));

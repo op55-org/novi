@@ -11,6 +11,7 @@ import {
   notReadOnly,
   queryFailed,
   redact,
+  resourcesExhausted,
   tlsMessage,
   unavailable,
 } from "../../errors.ts";
@@ -473,6 +474,18 @@ class MysqlFamilyConnection implements Connection {
       // ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION.
       case 1792:
         return notReadOnly();
+      // ER_DISK_FULL, ER_OUTOFMEMORY, ER_OUT_OF_SORTMEMORY, ER_OUT_OF_RESOURCES, and
+      // ER_RECORD_FILE_FULL, which a read-only statement meets only in its temporary tables.
+      case 1021:
+      case 1037:
+      case 1038:
+      case 1041:
+      case 1114:
+        return resourcesExhausted(
+          "The query needed more memory or temporary space than the database server gives it. Narrow it with filters, or ask an administrator to raise the server's limits.",
+          message,
+          { code: code ?? errno, secrets },
+        );
     }
     switch (code) {
       case "ER_ACCESS_DENIED_ERROR":

@@ -307,7 +307,10 @@ function groupingStage(clicks: readonly Click[]): number | undefined {
  * of their digits, which stays an exact number. Undefined for a time that is
  * not on the calendar or a number that is not one.
  */
-function constant(value: string | number | boolean | null, type: BaseType): Expr | undefined {
+export function valueConstant(
+  value: string | number | boolean | null,
+  type: BaseType,
+): Expr | undefined {
   if (value === null) return lit(null);
   if (typeFamily(type) === "number" && typeof value === "string") {
     const number = numberLiteral(value);
@@ -390,7 +393,7 @@ function condition(
   const entry = click.clicked;
   if ("value" in entry) {
     if (entry.value === null) return call("is-null", [expr]);
-    const value = constant(entry.value, click.column.baseType);
+    const value = valueConstant(entry.value, click.column.baseType);
     return value ? call("=", [expr, value]) : undefined;
   }
   // A range stands for a bin or a bucket: compare what was binned or truncated,
@@ -409,7 +412,7 @@ function condition(
         unit !== "minute" &&
         (entry.from < first || (typeof entry.to === "number" && entry.to > last + 1))))
   ) {
-    const start = constant(entry.from, "datetime");
+    const start = valueConstant(entry.from, "datetime");
     return start ? call("=", [bucket, start]) : undefined;
   }
   const inner =
@@ -418,8 +421,8 @@ function condition(
       : expr;
   const type = click.column.baseType;
   if (isTemporal(type)) {
-    const from = constant(entry.from, "datetime");
-    const to = constant(entry.to, "datetime");
+    const from = valueConstant(entry.from, "datetime");
+    const to = valueConstant(entry.to, "datetime");
     return from && to ? call("time-range", [inner, from, to]) : undefined;
   }
   // A bin is the range of its numbers where that range holds exactly them
@@ -428,11 +431,11 @@ function condition(
   if (expr.type === "call" && expr.fn === "bin" && binning !== undefined) {
     const range = binRange(entry.from, binning, type);
     if (range === null) {
-      const start = constant(entry.from, type);
+      const start = valueConstant(entry.from, type);
       return start ? call("=", [expr, start]) : undefined;
     }
-    const from = constant(range.from, type);
-    const to = constant(range.to, type);
+    const from = valueConstant(range.from, type);
+    const to = valueConstant(range.to, type);
     return from && to
       ? call("and", [call(">=", [inner, from]), call("<", [inner, to])])
       : undefined;
@@ -541,7 +544,7 @@ function filterDrills(
       : family === "number" || family === "temporal"
         ? ["=", "!=", "<", ">"]
         : ["=", "!="];
-  const value = constant(entry.value, click.column.baseType);
+  const value = valueConstant(entry.value, click.column.baseType);
   if (!value) return [];
   return operators.map((fn) => {
     const filter =

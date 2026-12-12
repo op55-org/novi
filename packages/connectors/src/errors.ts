@@ -78,6 +78,35 @@ export function queryFailed(
   );
 }
 
+/**
+ * A statement the data source could not finish within what it gives one
+ * statement (its memory, or the disk its sorts may use): the same statement
+ * fails the same way again, and only one that asks less of it can pass.
+ * `message` says what to do; the engine's own text goes in
+ * `details.databaseMessage`, as `queryFailed`'s does. The driver declares
+ * the kind (`details.exhausted`), so the server can tell it from other
+ * failures without knowing the engine (`isExhausted`).
+ */
+export function resourcesExhausted(
+  message: string,
+  databaseMessage?: string,
+  options: { code?: string | number | undefined; secrets?: readonly (string | undefined)[] } = {},
+): NoviError {
+  const details: Record<string, Json> = { exhausted: true };
+  if (databaseMessage !== undefined) {
+    details.databaseMessage = redact(databaseMessage, options.secrets ?? []);
+  }
+  if (options.code !== undefined) details.databaseCode = String(options.code);
+  return new NoviError("query-failed", message, { details });
+}
+
+/** Whether a driver declared `error` a statement past what the source gives one (`resourcesExhausted`). */
+export function isExhausted(error: unknown): boolean {
+  return (
+    error instanceof NoviError && error.code === "query-failed" && error.details?.exhausted === true
+  );
+}
+
 /** The refusal for text that holds more than one statement. */
 export function multipleStatements(): NoviError {
   return new NoviError(

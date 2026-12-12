@@ -16,6 +16,7 @@ import type { RunEnvironment } from "./run.ts";
 import { scopeFor } from "./scope.ts";
 import { eventStream } from "./stream.ts";
 import { fieldValues, parameterValues } from "./values.ts";
+import { cardWindow, queryWindow, questionWindow, type WindowRequest } from "./windows.ts";
 
 /**
  * The run routes and the profiling job. Streaming runs answer with
@@ -81,6 +82,50 @@ export function registerPipeline(router: Router, services: Services): void {
       }),
     ),
   );
+  /** What a window route's body asks, beside what is read. */
+  const windowRequest = (body: {
+    view: WindowRequest["view"];
+    window: WindowRequest["window"];
+    reading: string | null;
+    fresh?: boolean | undefined;
+    parameters?: WindowRequest["values"] | undefined;
+    columns?: string | undefined;
+  }): WindowRequest => ({
+    view: body.view,
+    window: body.window,
+    reading: body.reading,
+    fresh: body.fresh,
+    values: body.parameters ?? {},
+    columns: body.columns,
+  });
+  router.streamRoute(runRoutes.questionWindow, async ({ subject, params, body, c }) =>
+    stream(c.req.raw.signal, (writer, signal) =>
+      questionWindow(
+        environment(subject, signal),
+        writer,
+        params.id,
+        body.revision,
+        windowRequest(body),
+      ),
+    ),
+  );
+  router.streamRoute(runRoutes.cardWindow, async ({ subject, params, body, c }) =>
+    stream(c.req.raw.signal, (writer, signal) =>
+      cardWindow(
+        environment(subject, signal),
+        writer,
+        params.id,
+        params.cardId,
+        { dashboard: body.revision, question: body.questionRevision },
+        windowRequest(body),
+      ),
+    ),
+  );
+  router.streamRoute(runRoutes.queryWindow, async ({ subject, body, c }) =>
+    stream(c.req.raw.signal, (writer, signal) =>
+      queryWindow(environment(subject, signal), writer, body.query, windowRequest(body)),
+    ),
+  );
   router.streamRoute(runRoutes.downloadQuestion, async ({ subject, params, body, c }) =>
     downloadQuestion(
       environment(subject, c.req.raw.signal),
@@ -88,6 +133,7 @@ export function registerPipeline(router: Router, services: Services): void {
       body.revision,
       body.parameters ?? {},
       body.format,
+      body,
     ),
   );
   router.streamRoute(runRoutes.downloadCard, async ({ subject, params, body, c }) =>
@@ -98,6 +144,7 @@ export function registerPipeline(router: Router, services: Services): void {
       { dashboard: body.revision, question: body.questionRevision },
       body.parameters ?? {},
       body.format,
+      body,
     ),
   );
   router.streamRoute(runRoutes.downloadAdHoc, async ({ subject, body, c }) =>
@@ -106,6 +153,7 @@ export function registerPipeline(router: Router, services: Services): void {
       body.query,
       body.parameters ?? {},
       body.format,
+      body,
     ),
   );
   router.route(runRoutes.sql, async ({ subject, body, c }) =>

@@ -45,6 +45,28 @@ function totals() {
   return api;
 }
 
+/** The same orders, drawn as a table. */
+function table() {
+  const api = totals();
+  api.questions.set(ID, {
+    ...savedQuestion(ID, "Order totals", ordersQuery()),
+    visualization: { type: "table", settings: {} },
+  });
+  return api;
+}
+
+/** A cell of the table's body, once it is drawn. */
+async function cell(text: string) {
+  const answer = await screen.findByRole("region", { name: "Answer" });
+  return waitFor(() => {
+    const found = [...answer.querySelectorAll<HTMLElement>("[role=gridcell]")].find(
+      (each) => each.textContent === text,
+    );
+    if (!found) throw new Error(`No cell reads ${text}.`);
+    return found;
+  });
+}
+
 async function chart() {
   const answer = await screen.findByRole("region", { name: "Answer" });
   return waitFor(() => {
@@ -76,5 +98,43 @@ describe("a click on an answer of rows", () => {
         call("<", [col("total"), lit(expect.any(Number))]),
       ]),
     );
+  });
+
+  it("opened from the keyboard, gives the focus back to the chart on Escape", async () => {
+    openQuestion(totals(), `/question/${ID}`);
+    const user = userEvent.setup();
+    const figure = await chart();
+    figure.focus();
+    await user.keyboard("{ArrowRight}{Enter}");
+    await screen.findByRole("menu", { name: "Explore this value" });
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("menu", { name: "Explore this value" })).toBeNull(),
+    );
+    expect(document.activeElement).toBe(figure);
+  });
+
+  it("on a table's cell clicked, gives the focus back to the table on Escape, and keeps it where a click elsewhere puts it", async () => {
+    openQuestion(table(), `/question/${ID}`);
+    const user = userEvent.setup();
+    await user.click(await cell("30"));
+    const grid = (await cell("30")).closest<HTMLElement>("[role=grid],[role=treegrid]");
+    await screen.findByRole("menu", { name: "Explore this value" });
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("menu", { name: "Explore this value" })).toBeNull(),
+    );
+    // Where the table's keys (Ctrl+C among them) act on what the click selected.
+    expect(grid?.contains(document.activeElement)).toBe(true);
+
+    await user.click(await cell("40"));
+    await screen.findByRole("menu", { name: "Explore this value" });
+    const heading = screen.getByRole("heading", { name: "Order totals" });
+    heading.tabIndex = -1;
+    await user.click(heading);
+    await waitFor(() =>
+      expect(screen.queryByRole("menu", { name: "Explore this value" })).toBeNull(),
+    );
+    expect(grid?.contains(document.activeElement)).toBe(false);
   });
 });

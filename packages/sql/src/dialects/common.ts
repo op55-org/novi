@@ -190,6 +190,13 @@ export function limitClause(rows: number): Sql {
   return raw(`LIMIT ${rows}`);
 }
 
+/** A checked `OFFSET`, after a `LIMIT`. */
+export function offsetClause(rows: number): Sql {
+  if (!Number.isSafeInteger(rows) || rows < 0)
+    throw new Error(`An offset must be a whole number, not ${rows}.`);
+  return raw(`OFFSET ${rows}`);
+}
+
 /** Wall-clock text as `YYYY-MM-DD HH:MM:SS.sss`, from the `YYYY-MM-DDTHH:MM:SS.sss` the compiler binds. */
 export const spaced = (local: string): string => local.replace("T", " ");
 

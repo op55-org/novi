@@ -37,6 +37,7 @@ import {
 } from "../../../ui/index.ts";
 import { FilterBar } from "../../dashboards/filterbar/FilterBar.tsx";
 import { fieldValuesSource, type ValuesSource } from "../../filters/index.ts";
+import type { DownloadSort } from "../../runs/index.ts";
 import { ResultArea } from "../result/ResultArea.tsx";
 import { answersRequest, type QuestionRunner, type RunRequest, type RunSnapshot } from "../runs.ts";
 import type { EditorHandle } from "./CodeEditor.tsx";
@@ -91,7 +92,7 @@ export interface SqlWorkspaceProps {
     | undefined;
   /** The question's name: the answer's accessible name. */
   label: string;
-  onDownload: (request: RunRequest, format: DownloadFormat) => void;
+  onDownload: (request: RunRequest, format: DownloadFormat, sort?: DownloadSort) => void;
   /** The report's zone, the one answers are in. */
   timeZone: string;
 }
@@ -440,8 +441,8 @@ export function SqlWorkspace({
         tableFirst
         onDownload={
           current && snapshot.answers
-            ? (format) => {
-                if (snapshot.answers) onDownload(snapshot.answers, format);
+            ? (format, sort) => {
+                if (snapshot.answers) onDownload(snapshot.answers, format, sort);
               }
             : undefined
         }

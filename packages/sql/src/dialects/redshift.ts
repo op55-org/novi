@@ -27,6 +27,7 @@ import {
   NUMBER_GRAMMAR,
   noList,
   nullsLast,
+  offsetClause,
   plainOutput,
   quoted,
   quoteWith,
@@ -524,6 +525,8 @@ export const redshift: Dialect = {
     // Every TIMESTAMP and TIMESTAMPTZ holds microseconds.
     finerThanMilliseconds: () => true,
     storedInstant: null,
+    // Not run against a Redshift server: a place stops at a time and counts the rows at it.
+    exactTime: null,
     zoneRange: null,
     // A TIMESTAMP holding UTC readings is compared with readings, not converted to TIMESTAMPTZ.
     instantAs: (type) =>
@@ -579,6 +582,11 @@ export const redshift: Dialect = {
       ? sql`CAST(${value.sql} AS DOUBLE PRECISION)`
       : plainOutput(redshift, value),
   limit: limitClause,
+  offset: offsetClause,
+  textOrderTotal: false,
+  // A collation may set case aside, and text compares without its trailing blanks; it is not
+  // written by its bytes here.
+  textBytes: null,
   // No order is free: a sort key's order is still a sort of every row
   // read, where a limit with no order stops the scan.
   mapError(error) {

@@ -2,6 +2,7 @@ import type {
   CollectionNode,
   DataAudience,
   DatasourceSummary,
+  ErrorCode,
   FilterValues,
   Item,
   Me,
@@ -15,7 +16,7 @@ import type {
   StructuredQuery,
   TableMetadata,
 } from "@novi/core";
-import { idSchema, nativeQuerySchema, querySchema } from "@novi/core";
+import { idSchema, NoviError, nativeQuerySchema, querySchema, viewSortSchema } from "@novi/core";
 import {
   extraStatement,
   hasErrors,
@@ -26,6 +27,7 @@ import {
   resolve,
   templateTags,
 } from "@novi/query";
+import type { WindowsFixture } from "@novi/viz/fixtures";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
@@ -38,6 +40,7 @@ import { Gate, resultOf, stream } from "../dashboards/harness.tsx";
 import { BO, PASSWORD } from "../people.ts";
 import { tableFieldsAnswer, tableListAnswer } from "../tables.ts";
 import { registry } from "../visualization/harness.tsx";
+import { readOf, windowAsk, windowStream } from "../windows.ts";
 import { type Answer, type Call, messageOf, ok, partOf, refuse, Wire } from "../wire.ts";
 import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
 
@@ -111,6 +114,14 @@ function runOf(
     fresh: false,
     ...extra,
   };
+}
+
+/**
+ * The columns of an answer of SQL as the fake seals them: for its text and
+ * values, as the server's seal opens only for the same statement.
+ */
+function sealedColumnsOf(sql: NativeQuery, parameters: ParameterValues | undefined): string {
+  return `sealed:${JSON.stringify({ text: sql.text, parameters: parameters ?? {} })}`;
 }
 
 /** The server's words for a query the person may see saved questions on but not build. */
@@ -202,6 +213,14 @@ export class FakeQuestionApi {
   heartbeats: RunEvent[] = [];
   /** Every run asked for, the refused ones included. */
   runs: QuestionRunCall[] = [];
+  /**
+   * The rows a table that reads on reads a window at a time, through the
+   * window routes; null answers every window as a server whose engine
+   * cannot window (`unsupported`).
+   */
+  windows: WindowsFixture | null = null;
+  /** Every window asked for, as its route and body arrived, the refused ones included. */
+  windowCalls: { path: string; body: Record<string, unknown> | undefined }[] = [];
   /** The bodies of every change of a question sent, in the order they arrived. */
   updates: Record<string, unknown>[] = [];
   /** The bodies of every new question sent. */
@@ -247,6 +266,56 @@ export class FakeQuestionApi {
         headers: { "Content-Type": "application/json" },
       });
     }
+    const savedWindow = /^POST \/api\/v1\/questions\/([^/]+)\/window$/.exec(route);
+    const queryWindow = route === "POST /api/v1/queries/window";
+    if ((savedWindow || queryWindow) && this.person === null) {
+      const refused = refuse(401, "unauthenticated", "Sign in to continue.");
+      return new Response(JSON.stringify(refused.body), {
+        status: refused.status,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (savedWindow || queryWindow) {
+      this.windowCalls.push({ path: url.pathname, body });
+      const run = runOf(queryWindow ? (body?.query as Query | undefined) : null, {
+        questionId: savedWindow?.[1] ?? null,
+        parameters: body?.parameters as ParameterValues | undefined,
+      });
+      // As the server: a window is refused what running its question is refused, at another
+      // revision than the question's (out of date), and, for SQL, without the columns a run of
+      // the same statement under the same values sealed, or else those its saved question keeps.
+      return windowStream(async () => {
+        const refused = this.refusal(run);
+        if (refused) {
+          const { code, message } = (
+            refused.body as { error: { code: ErrorCode; message: string } }
+          ).error;
+          throw new NoviError(code, message);
+        }
+        const saved = run.questionId === null ? undefined : this.questions.get(run.questionId);
+        if (saved && body?.revision !== saved.revision) {
+          throw new NoviError(
+            "conflict",
+            "This question changed since you opened it. Refresh the table to read it as it is now.",
+            { details: { reading: "expired" } },
+          );
+        }
+        const sql = run.sql ?? (saved?.query.type === "native" ? saved.query : null);
+        if (sql !== null && body?.columns !== sealedColumnsOf(sql, run.parameters)) {
+          const kept = saved !== undefined && saved.resultColumns.length > 0;
+          if (!kept) {
+            throw new NoviError(
+              "invalid-request",
+              "Run this SQL once before its table reads on, so Novi knows its columns.",
+            );
+          }
+        }
+        if (this.windows === null) {
+          throw new NoviError("unsupported", "This data source's engine cannot read a table on.");
+        }
+        return readOf(this.windows, windowAsk(body), signal);
+      }, signal);
+    }
     if (savedRun || adHoc) {
       const run = runOf(adHoc ? (body?.query as Query | undefined) : null, {
         questionId: savedRun?.[1] ?? null,
@@ -274,9 +343,13 @@ export class FakeQuestionApi {
         ) {
           this.questions.set(saved.id, { ...saved, resultColumns: answered.columns });
         }
-        return [
-          { type: "result", result: answered, ...(saved ? { revision: saved.revision } : {}) },
-        ];
+        // As the server: an answer of SQL the limit cut carries its columns, sealed.
+        const sql = run.sql ?? (saved?.query.type === "native" ? saved.query : null);
+        const result =
+          sql !== null && answered.truncated
+            ? { ...answered, sealedColumns: sealedColumnsOf(sql, run.parameters) }
+            : answered;
+        return [{ type: "result", result, ...(saved ? { revision: saved.revision } : {}) }];
       };
       return stream(events, this.runsGate, signal, [
         { type: "started", runId: `run-${this.runs.length}` },
@@ -300,7 +373,33 @@ export class FakeQuestionApi {
           headers: { "Content-Type": "application/json" },
         });
       }
-      return new Response("id\n1\n", { headers: { "Content-Type": "text/csv" } });
+      // As the server: a file of SQL in the order on screen reads the columns its run sealed, or
+      // those its saved question keeps.
+      const query = body?.query as Query | undefined;
+      const sql =
+        query?.type === "native" ? query : current?.query.type === "native" ? current.query : null;
+      if (
+        body?.sort !== undefined &&
+        sql !== null &&
+        body.columns !== sealedColumnsOf(sql, body.parameters as ParameterValues | undefined) &&
+        !(current !== undefined && current.resultColumns.length > 0)
+      ) {
+        const refused = refuse(
+          400,
+          "invalid-request",
+          "Run this SQL once before its table reads on, so Novi knows its columns.",
+        );
+        return new Response(JSON.stringify(refused.body), {
+          status: refused.status,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      // As the server lists a table that reads on: every row its windows read, in the order asked.
+      const file =
+        this.windows === null
+          ? "id\n1\n"
+          : this.windows.file(viewSortSchema.array().parse(body?.sort ?? []));
+      return new Response(file, { headers: { "Content-Type": "text/csv" } });
     }
     return this.wire.fetch(input, init);
   });

@@ -13,6 +13,7 @@ import {
   slugify,
   suggestName,
   uniqueName,
+  wholeTable,
 } from "../src/index.ts";
 import { DATASOURCE, metadata, ordersQuery, QUESTION } from "./fixtures.ts";
 
@@ -348,6 +349,35 @@ group("sentence", () => {
     expect(describeRows(ordersQuery({ ...statuses, limit: 12 }), metadata)).toEqual({
       order: "none",
     });
+  });
+
+  it("says which answers are a table whole: every row of it once, as a table reads them on", () => {
+    const whole = (stage: Parameters<typeof ordersQuery>[0]) =>
+      wholeTable(resolve(ordersQuery(stage), metadata))?.table.table ?? null;
+    expect(whole({})).toBe("orders");
+    // Which columns, and in which order, leave every row.
+    expect(whole({ fields: [col("id"), col("status")] })).toBe("orders");
+    expect(whole({ orderBy: [{ by: col("total"), direction: "desc" }] })).toBe("orders");
+    // A filter, the question's, a dashboard's, or a drill's alike; a summary; a limit; a join.
+    expect(whole({ filters: [call("=", [col("status"), lit("paid")])] })).toBeNull();
+    expect(whole({ breakouts: [{ name: "status", expr: col("status") }] })).toBeNull();
+    expect(whole({ aggregations: [{ name: "count", expr: call("count", []) }] })).toBeNull();
+    expect(whole({ limit: 12 })).toBeNull();
+    expect(
+      whole({
+        joins: [
+          {
+            alias: "people",
+            source: { type: "table", schema: "public", table: "people" },
+            strategy: "left",
+            on: call("=", [col("user_id"), col("id", { join: "people" })]),
+          },
+        ],
+      }),
+    ).toBeNull();
+    // A later step.
+    const twoSteps = ordersQuery({});
+    expect(wholeTable(resolve({ ...twoSteps, stages: [{}, {}] }, metadata))).toBeUndefined();
   });
 
   it("writes filters in words", () => {

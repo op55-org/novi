@@ -222,13 +222,27 @@ const WALKTHROUGHS = [
     serve: { cwd: SERVER, script: "test/support/oidc-serve.ts" },
     prepare: { script: "sign-in-prepare.mjs" },
   },
-  // Last: the data source it adds would be listed on the others' screens.
+  // Last: the data sources they add would be listed on the others' screens.
   {
     name: "combined",
     script: "combined.steps",
     sizes: "desktop,phone",
     viewportOnly: true,
     prepare: { script: "combined-prepare.mjs", dataDir: true },
+  },
+  {
+    name: "large-tables",
+    script: "large-tables.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "large-tables-prepare.mjs", dataDir: true },
+  },
+  {
+    name: "large-tables-phone",
+    script: "large-tables-phone.steps",
+    sizes: "phone",
+    viewportOnly: true,
+    prepare: { script: "large-tables-prepare.mjs", dataDir: true },
   },
 ];
 

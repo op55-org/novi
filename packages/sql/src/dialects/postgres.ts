@@ -6,7 +6,7 @@ import {
   varianceOf,
   widenedArithmetic,
 } from "../compile/functions.ts";
-import type { Compiled, Dialect, FunctionWriter, StoredText } from "../dialect.ts";
+import type { Compiled, Dialect, FunctionWriter, StoredRead, StoredText } from "../dialect.ts";
 import { join, param, raw, type Sql, sql } from "../sql.ts";
 import {
   dateTrunc,
@@ -21,6 +21,7 @@ import {
   NUMBER_GRAMMAR,
   noList,
   nullsLast,
+  offsetClause,
   PAST_MILLISECONDS,
   plainOutput,
   quoted,
@@ -134,6 +135,55 @@ const functions: Record<string, FunctionWriter> = {
   }),
 };
 
+/** A `numeric` column's type, as `format_type` and the driver name it. */
+const NUMERIC_TYPE = /^numeric(?:\(|$)/;
+
+/**
+ * A `numeric` column (`Dialect.storedRead`), read as it is stored. It may
+ * hold not a number, and from PostgreSQL 14 the infinities, which its
+ * driver hands over as missing (`collect.ts` of `@novi/connectors`), as a
+ * double's are: the compiler makes such a value missing where it is used
+ * (`StoredRead.nonFinite`, `Dialect.finite`), so it sorts, groups, and
+ * compares as missing too. `SCALE` is missing exactly for those values, in
+ * every version, so nothing names an infinity a version before 14 cannot
+ * read. A comparison with a constant compares the column as stored and
+ * leaves them out; equality with a constant, which is finite, needs nothing
+ * beside it.
+ */
+function numericRead(column: Sql): StoredRead {
+  const present = sql`(SCALE(${column}) IS NOT NULL)`;
+  return {
+    sql: column,
+    column,
+    nonFinite: true,
+    equalsAsStored: true,
+    key: "numeric",
+    present,
+    absent: sql`(SCALE(${column}) IS NULL)`,
+    compare: (operator, constant) => {
+      const compared = sql`${column} ${raw(operator)} ${constant.sql}`;
+      return operator === "=" ? sql`(${compared})` : sql`(${compared} AND ${present})`;
+    },
+  };
+}
+
+/**
+ * A `date` column (`Dialect.storedRead`): `infinity` and `-infinity` read
+ * as missing, as its driver hands them over (`collect.ts` of
+ * `@novi/connectors`), so a date sorts, groups, and compares as the person
+ * sees it. A comparison of the stored column with a day (`TimeDialect.ordered`)
+ * checks the day is finite beside it, and needs no check between two days.
+ */
+function dateRead(column: Sql): StoredRead {
+  const present = sql`ISFINITE(${column})`;
+  return {
+    sql: sql`(CASE WHEN ${present} THEN ${column} END)`,
+    column,
+    present,
+    presentBetween: (from, to) => from !== undefined && to !== undefined,
+  };
+}
+
 /** PostgreSQL's text types, as `format_type` names them. */
 const TEXT_TYPE = /^(?:text|character varying|"char"|name)(?:\(|$)/;
 /** Types whose values are equal exactly when their text is. */
@@ -152,6 +202,13 @@ const UUID_TEXT = "'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  */
 function storedText(column: Sql, databaseType: string): StoredText | undefined {
   if (TEXT_TYPE.test(databaseType)) return undefined;
+  if (databaseType === "bpchar") {
+    // A statement's `character(n)`, as the driver names it: its run shows it padded, so it is
+    // read padded too (`CONCAT` writes a value as its type does; a cast to text drops the blanks).
+    // Its widths may differ, and as stored it is equal to the same text without its blanks, so
+    // it is compared as the text it reads as.
+    return { sql: sql`(CASE WHEN ${column} IS NOT NULL THEN CONCAT(${column}) END)`, column };
+  }
   // `inet`'s cast to text always writes the netmask; its value as read leaves out `/32`.
   const text = databaseType === "inet" ? sql`abbrev(${column})` : sql`CAST(${column} AS text)`;
   if (databaseType === "uuid") {
@@ -166,6 +223,16 @@ function storedText(column: Sql, databaseType: string): StoredText | undefined {
     return { sql: text, column, key: "bpchar", equals };
   }
   return { sql: text, column, key: SAME_AS_TEXT.test(databaseType) ? databaseType : undefined };
+}
+
+/** The type a time of the kind `value` holds is, as `TimeDialect.exactTime` reads it back. */
+function timeTypeOf(value: Compiled): string {
+  if (value.time === "date") return "date";
+  if (value.time !== "instant") return "timestamp";
+  return value.databaseType !== undefined &&
+    /^timestamp(?:\s*\(\d+\))?(?: without time zone)?$/i.test(value.databaseType)
+    ? "timestamp"
+    : "timestamptz";
 }
 
 export const postgres: Dialect = {
@@ -250,6 +317,12 @@ export const postgres: Dialect = {
     // Microseconds, unless the type names three digits or fewer (`timestamp(3) with time zone`).
     finerThanMilliseconds: (type) => !/\(\s*[0-3]\s*\)/.test(type),
     storedInstant: null,
+    // As text in the session's style (ISO, in UTC, `driver.ts`), which reads back as the same value
+    // of the same type: microseconds, `infinity`, and years before Christ included.
+    exactTime: {
+      write: (value) => sql`CAST(${value.sql} AS text)`,
+      read: (text, value) => sql`CAST(${param(text, "text")} AS ${raw(timeTypeOf(value))})`,
+    },
     zoneRange: null,
     toLocal: (instant, name) => sql`(${instant} AT TIME ZONE ${zone(name)})`,
     fromLocal,
@@ -272,10 +345,16 @@ export const postgres: Dialect = {
   },
   orderKey: nullsLast,
   storedText,
-  storedRead: (column, stored) =>
-    stored.baseType === "float" ? finiteRead(column, NEGATIVE_INFINITY, INFINITY) : undefined,
-  finite: (value) =>
-    sql`(CASE WHEN ${value} > ${NEGATIVE_INFINITY} AND ${value} < ${INFINITY} THEN ${value} END)`,
+  storedRead: (column, stored) => {
+    if (stored.baseType === "float") return finiteRead(column, NEGATIVE_INFINITY, INFINITY);
+    if (stored.baseType === "decimal" && NUMERIC_TYPE.test(stored.databaseType ?? ""))
+      return numericRead(column);
+    if (stored.baseType === "date" && stored.databaseType === "date") return dateRead(column);
+    return undefined;
+  },
+  // A value less itself is zero exactly where it is finite, for a double and a `numeric` alike:
+  // a `numeric` past a double's range compared with a double's infinity would fail.
+  finite: (value) => sql`(CASE WHEN ${value} - ${value} = 0 THEN ${value} END)`,
   overflow: "error",
   double: (value) => sql`CAST(${value} AS double precision)`,
   // PostgreSQL's own average of doubles fails where the squares it keeps leave the range.
@@ -290,6 +369,14 @@ export const postgres: Dialect = {
   joinText: (parts) => sql`(${join(parts, " || ")})`,
   output: (value) => plainOutput(postgres, value),
   limit: limitClause,
+  offset: offsetClause,
+  textOrderTotal: true,
+  // "C" compares bytes, past `citext`'s folding and a nondeterministic collation's equality, once
+  // the value is text: which drops a `char(n)`'s trailing blanks, so a place holds the text.
+  textBytes: {
+    order: (text) => sql`CAST(${text} AS TEXT) COLLATE "C"`,
+    text: (value) => sql`CAST(${value} AS TEXT)`,
+  },
   // A primary key has a B-tree index, which gives the first rows in its
   // order without reading the rest ("Indexes and ORDER BY").
   freeOrder: singleKeyOrder,

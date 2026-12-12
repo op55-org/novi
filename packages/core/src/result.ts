@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { viewWindowEventSchema } from "./reading.ts";
 import {
   type BaseType,
   baseTypeSchema,
@@ -9,6 +10,12 @@ import {
 
 /** The version of the result documents this release writes. */
 export const RESULT_VERSION = 1;
+
+/**
+ * The longest a sealed list of an answer's columns may be, in characters
+ * (`ResultSet.sealedColumns`): a thousand columns' names and types, sealed.
+ */
+export const SEALED_COLUMNS_LENGTH = 1_048_576;
 
 /**
  * How one column's values travel. The encoding is chosen per column, never
@@ -137,6 +144,37 @@ export const resultSetSchema = z.object({
    * rows in an order and for a question written in SQL.
    */
   someRows: z.object({ of: z.number().nullable() }).optional(),
+  /**
+   * For a result a limit cut: whether its table reads on past it, a window
+   * at a time, in the order its rows came in ("Large tables" in the
+   * architecture): `true`, or why not, in the code and words a window of
+   * it would be refused with (its rows come in no particular order, which
+   * a header's sort reads on; a limit of its own picks them; a column the
+   * database cannot sort; a language that cannot be read so). Absent where
+   * nothing was cut.
+   */
+  readsOn: z
+    .union([
+      z.literal(true),
+      z.strictObject({ code: z.string().max(64), message: z.string().max(1000) }),
+    ])
+    .optional(),
+  /**
+   * Beside `readsOn`: how the database the table reads on in finds two
+   * texts equal, as its dialect declares (`textOrderTotal`): only when they
+   * are the same text (`identical`), or by a collation of its own that sets
+   * case, accents, or blanks aside (`source`), so groups of its text are
+   * made by it. Absent, a table takes it to be the database's own.
+   */
+  textEquality: z.enum(["identical", "source"]).optional(),
+  /**
+   * Beside `readsOn` for an answer of SQL: its columns as the server read
+   * them, sealed for the person and the statement that ran. A window of
+   * its table sends it back (`columns` of the window routes), so the
+   * columns a window reads are the statement's own, never what a page
+   * says they are.
+   */
+  sealedColumns: z.string().min(1).max(SEALED_COLUMNS_LENGTH).optional(),
   /** How long the data source took, in milliseconds. */
   durationMs: z.number().min(0),
   /**
@@ -288,6 +326,8 @@ export const runEventSchema = z.discriminatedUnion("type", [
   }),
   /** The last line of a stream that ran several queries (a dashboard's cards). */
   z.object({ type: z.literal("done") }),
+  /** After a window's `result`: its reading, and where it leaves its list (`reading.ts`). */
+  viewWindowEventSchema,
 ]);
 export type RunEvent = z.infer<typeof runEventSchema>;
 

@@ -9,7 +9,14 @@ import type {
   SyncedRow,
   SyncedTable,
 } from "@novi/connectors";
-import { datasourceRoutes, type Query, resultRows } from "@novi/core";
+import {
+  datasourceRoutes,
+  type Query,
+  type RunEvent,
+  resultRows,
+  runEventSchema,
+  runRoutes,
+} from "@novi/core";
 import { and, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { dataSources, storedResults } from "../src/db/schema.ts";
@@ -67,6 +74,8 @@ const ledger: SyncedKind = {
 const statements = {
   running: 0,
   peak: 0,
+  /** Statements that reached the copy, ever. */
+  started: 0,
   /** Every statement waits here while it is set. */
   hold: null as Promise<void> | null,
   /** The next statement alone waits here; then it is cleared. */
@@ -88,6 +97,7 @@ function countedLedger(): EngineDefinition {
           introspect: (options) => connection.introspect(options),
           close: () => connection.close(),
           async run(request, options) {
+            statements.started++;
             statements.running++;
             statements.peak = Math.max(statements.peak, statements.running);
             try {
@@ -121,7 +131,7 @@ async function withLedger(options: {
   statementLimit: number;
   cacheTtlSeconds?: number;
 }) {
-  Object.assign(statements, { running: 0, peak: 0, hold: null, holdNext: null });
+  Object.assign(statements, { running: 0, peak: 0, started: 0, hold: null, holdNext: null });
   service.rows = [
     { id: 1, amount: 10 },
     { id: 2, amount: 20 },
@@ -228,6 +238,62 @@ for (const database of CLUSTER_DATABASES) {
         expect(after.rows).toEqual([{ n: 3 }]);
         expect(Date.parse(after.asOf as string)).toBeGreaterThan(Date.parse(first.asOf as string));
       }
+    });
+
+    it("ends a window's reading on a copy published while the window waited, before its statement runs", {
+      timeout: 120_000,
+    }, async () => {
+      const { on, id, native, syncAgain, ask } = await withLedger({ database, statementLimit: 1 });
+      const client = on.client(1, "admin");
+      const query = native("SELECT id, amount FROM entries");
+      const limits = on.servers[1]?.novi.services.pipeline.limits;
+      if (limits === undefined) throw new Error("No server 1.");
+      // Cut by the row limit, the answer carries its columns sealed, so its table reads on.
+      const maxRows = limits.maxRows;
+      limits.maxRows = 1;
+      const ran = await run(on, 1, "admin", query).finally(() => {
+        limits.maxRows = maxRows;
+      });
+      const columns = ran.result?.sealedColumns;
+      if (columns === undefined) throw new Error(JSON.stringify(ran));
+      const window = async (after: string | null, reading: string | null) => {
+        const response = await client.call(runRoutes.queryWindow, {
+          body: {
+            query,
+            columns,
+            view: { version: 1, sort: [{ column: "id", direction: "asc" }] },
+            window: { part: "rows", parent: [], after, skip: 0, limit: 1 },
+            reading,
+          },
+        });
+        if (typeof response.body !== "string") throw new Error(JSON.stringify(response.body));
+        return response.body
+          .split("\n")
+          .filter((line) => line.trim() !== "")
+          .map((line) => runEventSchema.parse(JSON.parse(line)) as RunEvent);
+      };
+      const first = (await window(null, null)).find((event) => event.type === "window");
+      if (first?.type !== "window" || first.next === null) throw new Error("No first window.");
+      // Server 1's one place is held, so the next window waits for it, its reading already checked.
+      const gate = opening();
+      statements.holdNext = gate.promise;
+      const holding = ask(1, "SELECT 'holds the place' AS seen");
+      await waitFor(() => statements.running === 1, 60_000);
+      const gateOf1 = on.servers[1]?.novi.services.pipeline.gate;
+      const waiting = window(first.next, first.reading.token);
+      await waitFor(() => gateOf1?.waiting(`source:${id}`) === 1, 60_000);
+      // Server 0 publishes the next copy while it waits.
+      service.rows.push({ id: 3, amount: 30 });
+      await syncAgain(0);
+      const before = statements.started;
+      gate.open();
+      await holding;
+      const next = await waiting;
+      expect(next.find((event) => event.type === "error")).toMatchObject({
+        error: { code: "conflict", details: { reading: "expired" } },
+      });
+      // Its statement never reached the copy.
+      expect(statements.started).toBe(before);
     });
 
     it("answers a run that waited through a publish from the copy it read, and keeps it for no copy", {

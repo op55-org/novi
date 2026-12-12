@@ -28,6 +28,7 @@ import {
   noList,
   nullsLast,
   numberOverflow,
+  offsetClause,
   PAST_MILLISECONDS,
   plainOutput,
   quoted,
@@ -331,6 +332,20 @@ function storedText(column: Sql, databaseType: string): StoredText | undefined {
   return undefined;
 }
 
+/** The type a time of the kind `value` holds is, as `TimeDialect.exactTime` reads it back. */
+function timeTypeOf(value: Compiled): string {
+  const type = value.databaseType?.toUpperCase();
+  if (type !== undefined) {
+    if (/WITH TIME ZONE|^TIMESTAMPTZ|^TIMESTAMP_TZ/.test(type)) return "TIMESTAMPTZ";
+    if (/^TIMESTAMP_NS\b/.test(type)) return "TIMESTAMP_NS";
+    if (/^TIMESTAMP_MS\b/.test(type)) return "TIMESTAMP_MS";
+    if (/^TIMESTAMP_S\b/.test(type)) return "TIMESTAMP_S";
+    if (/^(?:TIMESTAMP|DATETIME)\b/.test(type)) return "TIMESTAMP";
+  }
+  if (value.time === "date") return "DATE";
+  return value.time === "instant" ? "TIMESTAMPTZ" : "TIMESTAMP";
+}
+
 export const duckdb: Dialect = {
   id: "duckdb",
   displayName: "DuckDB",
@@ -415,6 +430,12 @@ export const duckdb: Dialect = {
     // Microseconds (`TIMESTAMPTZ`) or nanoseconds (`TIMESTAMP_NS`); not `TIMESTAMP_MS` or `TIMESTAMP_S`.
     finerThanMilliseconds: (type) => !/^TIMESTAMP_(?:MS|S)\b/i.test(type),
     storedInstant: null,
+    // As text in the session's zone, UTC (`driver.ts`), cast back to the value's own type, so
+    // nanoseconds stay nanoseconds.
+    exactTime: {
+      write: (value) => sql`CAST(${value.sql} AS VARCHAR)`,
+      read: (text, value) => sql`CAST(${param(text, "text")} AS ${raw(timeTypeOf(value))})`,
+    },
     zoneRange: null,
     toLocal: (instant, name) => sql`TIMEZONE(${zone(name)}, ${instant})`,
     fromLocal,
@@ -436,10 +457,26 @@ export const duckdb: Dialect = {
   },
   orderKey: nullsLast,
   storedText,
-  storedRead: (column, stored) =>
-    stored.baseType === "float"
-      ? finiteRead(column, raw("CAST('-Infinity' AS DOUBLE)"), raw("CAST('Infinity' AS DOUBLE)"))
-      : undefined,
+  storedRead: (column, stored) => {
+    if (stored.baseType === "float")
+      return finiteRead(
+        column,
+        raw("CAST('-Infinity' AS DOUBLE)"),
+        raw("CAST('Infinity' AS DOUBLE)"),
+      );
+    // A `DATE` of `infinity` or `-infinity` read as missing, as the driver hands it over, so it
+    // sorts, groups, and compares as the person sees it; a range of two days needs no check.
+    if (stored.baseType === "date" && stored.databaseType === "DATE") {
+      const present = sql`ISFINITE(${column})`;
+      return {
+        sql: sql`(CASE WHEN ${present} THEN ${column} END)`,
+        column,
+        present,
+        presentBetween: (from, to) => from !== undefined && to !== undefined,
+      };
+    }
+    return undefined;
+  },
   // DuckDB expands NULLIF into a CASE that copies its argument, out of sight
   // of the compiler's sharing (`share.ts`): nested, the copies multiply until
   // binding runs out of memory. So each value is written where it is used.
@@ -464,6 +501,10 @@ export const duckdb: Dialect = {
   joinText: (parts) => sql`(${join(parts, " || ")})`,
   output: (value) => plainOutput(duckdb, value),
   limit: limitClause,
+  offset: offsetClause,
+  textOrderTotal: true,
+  // A blob compares by its bytes; a cast to text keeps a column's collation (`NOCASE`, `NFC`).
+  textBytes: { order: (text) => sql`encode(CAST(${text} AS VARCHAR))` },
   // No order is free: a key's index serves lookups and joins, not order.
   // A limit with no order takes rows in the order they were inserted.
   mapError(error) {

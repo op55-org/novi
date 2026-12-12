@@ -4,6 +4,7 @@ import type { ResultSet } from "@novi/core";
 import {
   type GridDrawing,
   gridCellClick,
+  gridGroupClick,
   gridModelOptions,
   hercegTheme,
   type PivotDrawing,
@@ -30,6 +31,10 @@ import type {
 } from "../contracts.ts";
 import { focusedRect, pointAt } from "./anchor.ts";
 import { clickEvent } from "./clicks.ts";
+import { keptColumns } from "./columnLayout.ts";
+import { openGroups, reopen, useOpenGroups } from "./groups.ts";
+import { noteHeadingFocus, useHeadingFocus } from "./headingFocus.ts";
+import { gridMessages } from "./readingWords.ts";
 
 /** Grids take the charts' theme, so cells, headers, and charts share the page's colors. */
 const THEME = hercegTheme();
@@ -54,7 +59,7 @@ type TableModel = ReturnType<typeof createGridModel>;
  * Where a grid's click happened: the pointer's last press in the grid, or
  * for the keyboard the cell it is on.
  */
-function useClickPlace() {
+export function useClickPlace() {
   const box = useRef<HTMLDivElement>(null);
   const pressed = useRef<ScreenRect | null>(null);
   const onPointerDownCapture = (event: PointerEvent) => {
@@ -65,6 +70,21 @@ function useClickPlace() {
     return box.current ? focusedRect(box.current) : pointAt(0, 0);
   };
   return { box, onPointerDownCapture, place };
+}
+
+/**
+ * Gives a cell its whole text as its title as the pointer comes over it,
+ * where its column is too narrow for it (a number past a column's first
+ * width is cut there, as its copy holds it whole), and none where it fits.
+ * Herceg's cells carry no title of their own.
+ */
+export function titleIfCut(event: PointerEvent<HTMLElement>): void {
+  const target = event.target;
+  const cell = target instanceof Element ? target.closest("[role=gridcell]") : null;
+  if (!(cell instanceof HTMLElement)) return;
+  const text = cell.textContent ?? "";
+  if (text !== "" && cell.scrollWidth > cell.clientWidth) cell.title = text;
+  else cell.removeAttribute("title");
 }
 
 /**
@@ -100,7 +120,7 @@ export function GridView({
   // Made once per view, zone, and locale; later options are applied below.
   // The page's order is shown before the first draw: the rows arrived in it.
   const model = useMemo(() => {
-    const made = createGridModel({ ...options, sortMode: "manual" });
+    const made = createGridModel({ ...options, sortMode: "manual", messages: gridMessages() });
     madeWith.set(made, options);
     if (headerSort !== undefined) showPageSort(made, view, headerSort);
     return made;
@@ -117,22 +137,27 @@ export function GridView({
     if (headerSort !== undefined) showPageSort(model, view, headerSort);
   }, [model, view, headerSort]);
 
+  useOpenGroups(model);
+  const { box, onPointerDownCapture, place } = useClickPlace();
+  useHeadingFocus(model, box);
+
   const onSortRequest = (request: GridSortRequest) => {
     // Asked of a grid that has changed since: not about what it shows now.
     if (request.revision !== model.revision) return;
     const onSort = headerSort?.onSort;
     if (onSort !== undefined) {
+      noteHeadingFocus(model, box.current);
       onSort(request.sort.map(toColumnSort));
       return;
     }
     sortRows(view, request.sort);
     model.setSort(request.sort);
+    if (request.groupSort) model.setGroupSort(request.groupSort);
   };
 
-  const { box, onPointerDownCapture, place } = useClickPlace();
   const handleCellClick = (event: GridEvents["cellClick"]) => {
     if (onClick === undefined) return;
-    const click = gridCellClick(model, event);
+    const click = gridCellClick(model, event) ?? gridGroupClick(model, event, result);
     if (click === undefined) return;
     const reported = clickEvent(
       "cell",
@@ -145,7 +170,12 @@ export function GridView({
   };
 
   return (
-    <div className="viz-grid" ref={box} onPointerDownCapture={onPointerDownCapture}>
+    <div
+      className="viz-grid"
+      ref={box}
+      onPointerDownCapture={onPointerDownCapture}
+      onPointerOver={titleIfCut}
+    >
       <Grid
         model={model}
         ariaLabel={label ?? t("Results")}
@@ -161,30 +191,62 @@ export function GridView({
 }
 
 /**
- * Gives a model new options in place: columns, fields, totals, and the
- * totals label. The model refuses columns naming an aggregate its totals
- * lack, so where the new columns name one the totals in place lack (a
- * column that adds up, shown again), those totals go first, and the new
- * ones come with the rest. Totals replaced stop following the view.
+ * Gives a model new options in place: columns, fields, totals, the totals
+ * label, and groups. The model refuses columns naming an aggregate its
+ * totals and groups lack, so where the new columns name one those in place
+ * lack (a column that adds up, shown again), the totals and groups go
+ * first, and the new ones come with the rest. Columns keep what the person
+ * did to them where the drawing did not change it (`keptColumns`). Groups are given anew only
+ * where what they group by or total changed, and those open stay open
+ * where the grouping is the same. Totals and groups replaced stop
+ * following the view.
  */
 function applyOptions(
   model: TableModel,
   before: GridModelOptions | undefined,
   options: GridModelOptions,
 ): void {
-  const had = new Set(before?.totals?.aggregates.map((aggregate) => aggregate.name));
+  const had = new Set(
+    [...(before?.totals?.aggregates ?? []), ...(model.groups?.aggregates ?? [])].map(
+      (aggregate) => aggregate.name,
+    ),
+  );
   const lacking = options.columns.some(
     (column) => column.aggregate !== undefined && !had.has(column.aggregate),
   );
-  if (lacking) model.update({ totals: null });
-  model.setColumns(options.columns);
+  const held = model.groups;
+  const regroup = groupingOf(held) !== groupingOf(options.groups ?? null);
+  const open = (regroup || lacking) && held !== null ? openGroups(model) : [];
+  if (lacking) {
+    model.update({ totals: null });
+    model.setGroups(null);
+  }
+  model.setColumns(keptColumns(before?.columns, options.columns, model.columns));
   model.update({
     fields: options.fields,
     totals: options.totals ?? null,
     totalsLabel: options.totalsLabel,
   });
+  const groups = regroup || lacking ? (options.groups ?? null) : held;
+  if (groups !== model.groups) model.setGroups(groups);
+  if (held !== null && groups !== null && sameLevels(held, groups)) reopen(model, open);
   if (before?.totals && before.totals !== options.totals) before.totals.dispose();
+  if (held !== null && held !== groups) held.dispose();
+  if (options.groups && options.groups !== groups) options.groups.dispose();
 }
+
+/** What groups group by and total, as text: two alike group the same rows alike. */
+function groupingOf(groups: TableModel["groups"]): string {
+  if (groups === null) return "";
+  return JSON.stringify([
+    groups.by,
+    groups.aggregates.map(({ name, op, field }) => [name, op, field]),
+  ]);
+}
+
+/** Whether two groupings have the same levels, so a group open in one is the same group in the other. */
+const sameLevels = (a: NonNullable<TableModel["groups"]>, b: NonNullable<TableModel["groups"]>) =>
+  JSON.stringify(a.by) === JSON.stringify(b.by);
 
 const toKey = (sort: ColumnSort): SortKey => ({
   field: sort.column,
@@ -243,7 +305,10 @@ export function PivotView({
 }: GridViewProps<PivotDrawing>) {
   const table = toHercegTable(result);
   const options = useMemo(() => pivotModelOptions(drawing, table), [drawing, table]);
-  const model = useMemo(() => createPivotGridModel(options), [options]);
+  const model = useMemo(
+    () => createPivotGridModel({ ...options, messages: gridMessages() }),
+    [options],
+  );
   useEffect(() => {
     // React's strict mode unmounts and mounts again at once: keep the pivot then.
     leaving.delete(options);

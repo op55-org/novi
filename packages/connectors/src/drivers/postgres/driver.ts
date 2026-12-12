@@ -258,11 +258,11 @@ async function describeRelations(
   type Row = Record<string, unknown>;
   if (relations.length === 0) return [];
   const oids = relations.map((row) => String(row.oid));
-  const [columns, primaryKeys, foreignKeys] = await Promise.all([
-    client.query<Row>(COLUMNS, [oids]),
-    client.query<Row>(PRIMARY_KEYS, [oids]),
-    client.query<Row>(FOREIGN_KEYS, [oids]),
-  ]);
+  // One after another, as a connection answers one statement at a time: `pg` only queues a
+  // statement given before the last is answered, and says it will stop doing so.
+  const columns = await client.query<Row>(COLUMNS, [oids]);
+  const primaryKeys = await client.query<Row>(PRIMARY_KEYS, [oids]);
+  const foreignKeys = await client.query<Row>(FOREIGN_KEYS, [oids]);
   const primary = new Set(
     primaryKeys.rows.map((row) => `${String(row.rel)}\u0000${String(row.name)}`),
   );

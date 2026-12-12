@@ -467,7 +467,10 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
       if (fast) return present === undefined ? fast : sql`(${fast} AND ${present})`;
     }
     if (value.time === "date") return compareDate(operator, value.sql, at, report);
-    return sql`(${toInstant(value)} ${raw(operator)} ${param(at, "instant")})`;
+    const compare = (how: Comparison, instant: number): Sql =>
+      sql`(${toInstant(value)} ${raw(how)} ${param(instant, "instant")})`;
+    // A time read from a question this is built on (or computed) is shown to its millisecond as a column is.
+    return finer(value.databaseType) ? byMillisecond(operator, at, compare) : compare(operator, at);
   };
 
   /**

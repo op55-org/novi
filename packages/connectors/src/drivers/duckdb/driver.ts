@@ -19,6 +19,7 @@ import {
   multipleStatements,
   notReadOnly,
   queryFailed,
+  resourcesExhausted,
   unavailable,
 } from "../../errors.ts";
 import { ResourcePool } from "../../pool.ts";
@@ -289,9 +290,9 @@ export function translate(error: unknown): unknown {
   if (/^INTERRUPT/i.test(message))
     return new NoviError("query-cancelled", "The query was cancelled.");
   if (/^Out of Memory Error/i.test(message)) {
-    return new NoviError(
-      "query-failed",
+    return resourcesExhausted(
       "The query needed more memory than this data source may use. Narrow it with filters, or raise the data source's memory limit.",
+      message,
     );
   }
   return queryFailed(message.replace(/^Failed to extract statements: /, ""));

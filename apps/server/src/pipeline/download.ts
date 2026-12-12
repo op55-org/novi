@@ -1,12 +1,19 @@
 import { binaryText, type DriverValue } from "@novi/connectors";
-import { type DownloadFormat, NoviError, type ParameterValues, type Query } from "@novi/core";
+import {
+  type DownloadFormat,
+  NoviError,
+  type ParameterValues,
+  type Query,
+  type ViewSort,
+} from "@novi/core";
 import type { ParameterWiring } from "@novi/query";
 import { and, eq } from "drizzle-orm";
-import { canSeeQuestion } from "../content/questions.ts";
 import { dashboardCards } from "../db/schema.ts";
-import { visibleDashboard } from "./operations.ts";
+import { requireQuestionAt, visibleDashboard } from "./operations.ts";
+import { type DownloadOrder, readerOf } from "./readings.ts";
 import {
   type DownloadColumn,
+  inTurn,
   type OpenDownload,
   openDownload,
   type RunEnvironment,
@@ -35,6 +42,9 @@ import { QUEUE_BYTES } from "./stream.ts";
  *   text as it is, a time sent as text as written. A time sent as a number
  *   is written in ISO 8601 (an instant in UTC with `Z`, a local time
  *   without a zone, a date as a day). Binary is written as its length.
+ * - **In the order on screen.** A table that reads on and that a person
+ *   sorted downloads in that sort, every row listed as its windows list
+ *   them (`compileOrdered`); otherwise in the question's own order.
  * - **CSV** follows RFC 4180, UTF-8 with a byte order mark (so spreadsheets
  *   read it as UTF-8), headed by display names. A cell that a spreadsheet
  *   would read as a formula (it starts with `=`, `+`, `-`, `@`, a tab, or a
@@ -304,14 +314,37 @@ function fileResponse(
   });
 }
 
-/** Opens a download as `spec` says and answers with its file named `name`. */
+/**
+ * What a download of a table that reads on sends to be in the order on
+ * screen (the download routes' `sort` and `columns`): none, or the sort a
+ * person gave the table, and for SQL its answer's sealed columns.
+ */
+export interface DownloadSort {
+  sort?: readonly ViewSort[] | undefined;
+  columns?: string | undefined;
+}
+
+/** The order a download is in, as the run takes it: the question's own where none was sent. */
+function orderOf(env: RunEnvironment, sent: DownloadSort): DownloadOrder | undefined {
+  if (sent.sort === undefined) return undefined;
+  // Columns are sealed for a person signed in: anyone else's are the saved question's.
+  const subject = env.subject;
+  if (subject.type !== "user") return { sort: sent.sort, columns: null, reader: "" };
+  return { sort: sent.sort, columns: sent.columns ?? null, reader: readerOf(subject.userId) };
+}
+
+/**
+ * Opens a download as `spec` says, in the order `sorted` gives, and answers
+ * with its file named `name`.
+ */
 async function download(
   env: RunEnvironment,
   spec: Omit<RunSpec, "kind">,
+  sorted: DownloadSort,
   format: DownloadFormat,
   name: string,
 ): Promise<Response> {
-  const open = await openDownload(env, { ...spec, kind: "download" });
+  const open = await openDownload(env, { ...spec, kind: "download", order: orderOf(env, sorted) });
   const named =
     open.asOf === null ? name : `${name} (as of ${wallClock(open.asOf, open.timeZone)})`;
   return fileResponse(env, open, format === "csv" ? CSV : jsonLines(), named);
@@ -343,57 +376,48 @@ async function questionName(env: RunEnvironment, questionId: string): Promise<st
 }
 
 /**
- * Refuses a download for a revision of a question that is not its current
- * one, to someone who may see it: its collection and its data
- * (`canSeeQuestion`). Anyone else is refused by the run, as for a question
- * that does not exist or whose data they may not see, whatever revision
- * they sent, so a revision tells them nothing. The run reads the question
- * through the same scope, so it reads the revision checked here.
+ * Downloads a saved question as saved, at `revision`, with values for its
+ * own tags, in the order `sorted` gives.
  */
-async function requireQuestionAt(
-  env: RunEnvironment,
-  questionId: string,
-  revision: number,
-  message: string,
-): Promise<void> {
-  const question = await env.scope.question(questionId);
-  if (!question) return;
-  if (!(await canSeeQuestion(env.services, env.scope.checker, question))) return;
-  if (question.revision !== revision) throw new NoviError("conflict", message);
-}
-
-/** Downloads a saved question as saved, at `revision`, with values for its own tags. */
 export async function downloadQuestion(
   env: RunEnvironment,
   questionId: string,
   revision: number,
   values: ParameterValues,
   format: DownloadFormat,
+  sorted: DownloadSort = {},
 ): Promise<Response> {
-  await requireQuestionAt(
-    env,
-    questionId,
-    revision,
-    "This question changed since you opened it. Reload it to download what it is now.",
-  );
+  // What is read of the application database before the run is read in a turn of the person's.
+  const name = await inTurn(env, async () => {
+    await requireQuestionAt(
+      env,
+      questionId,
+      revision,
+      "This question changed since you opened it. Reload it to download what it is now.",
+    );
+    return questionName(env, questionId);
+  });
   return download(
     env,
     { origin: "saved", source: { type: "question", questionId }, values },
+    sorted,
     format,
-    await questionName(env, questionId),
+    name,
   );
 }
 
-/** Downloads a query the client composed. */
+/** Downloads a query the client composed, in the order `sorted` gives. */
 export async function downloadAdHoc(
   env: RunEnvironment,
   query: Query,
   values: ParameterValues,
   format: DownloadFormat,
+  sorted: DownloadSort = {},
 ): Promise<Response> {
   return download(
     env,
     { origin: "composed", source: { type: "query", query }, values },
+    sorted,
     format,
     "Query",
   );
@@ -402,7 +426,7 @@ export async function downloadAdHoc(
 /**
  * Downloads a dashboard card's question with the dashboard's filters
  * through its wiring, for the dashboard at `revisions.dashboard` and the
- * card's question at `revisions.question`.
+ * card's question at `revisions.question`, in the order `sorted` gives.
  */
 export async function downloadCard(
   env: RunEnvironment,
@@ -411,49 +435,53 @@ export async function downloadCard(
   revisions: { dashboard: number; question: number },
   values: ParameterValues,
   format: DownloadFormat,
+  sorted: DownloadSort = {},
 ): Promise<Response> {
-  const dashboard = await visibleDashboard(env, dashboardId);
-  if (dashboard.revision !== revisions.dashboard) {
-    throw new NoviError(
-      "conflict",
-      "This dashboard changed since you opened it. Reload it to download what it shows now.",
+  // What is read of the application database before the run is read in a turn of the person's.
+  const { spec, name } = await inTurn(env, async () => {
+    const dashboard = await visibleDashboard(env, dashboardId);
+    if (dashboard.revision !== revisions.dashboard) {
+      throw new NoviError(
+        "conflict",
+        "This dashboard changed since you opened it. Reload it to download what it shows now.",
+      );
+    }
+    const parameters = new Map(dashboard.parameters.map((parameter) => [parameter.id, parameter]));
+    const unknown = Object.keys(values).find((id) => !parameters.has(id));
+    if (unknown !== undefined) {
+      throw new NoviError("invalid-request", `This dashboard has no filter "${unknown}".`);
+    }
+    const [card] = await env.services.db
+      .select()
+      .from(dashboardCards)
+      .where(and(eq(dashboardCards.dashboardId, dashboardId), eq(dashboardCards.id, cardId)));
+    if (card?.kind !== "question" || card.questionId === null) {
+      throw new NoviError("not-found", "There is no such question card on this dashboard.");
+    }
+    await requireQuestionAt(
+      env,
+      card.questionId,
+      revisions.question,
+      "This card's question changed since you opened the dashboard. Reload it to download what it shows now.",
     );
-  }
-  const parameters = new Map(dashboard.parameters.map((parameter) => [parameter.id, parameter]));
-  const unknown = Object.keys(values).find((id) => !parameters.has(id));
-  if (unknown !== undefined) {
-    throw new NoviError("invalid-request", `This dashboard has no filter "${unknown}".`);
-  }
-  const [card] = await env.services.db
-    .select()
-    .from(dashboardCards)
-    .where(and(eq(dashboardCards.dashboardId, dashboardId), eq(dashboardCards.id, cardId)));
-  if (card?.kind !== "question" || card.questionId === null) {
-    throw new NoviError("not-found", "There is no such question card on this dashboard.");
-  }
-  await requireQuestionAt(
-    env,
-    card.questionId,
-    revisions.question,
-    "This card's question changed since you opened the dashboard. Reload it to download what it shows now.",
-  );
-  const wiring: ParameterWiring[] = card.wiring.flatMap((wire) => {
-    const parameter = parameters.get(wire.parameterId);
-    return parameter ? [{ parameter, target: wire.target }] : [];
+    const wiring: ParameterWiring[] = card.wiring.flatMap((wire) => {
+      const parameter = parameters.get(wire.parameterId);
+      return parameter ? [{ parameter, target: wire.target }] : [];
+    });
+    const title = card.overrides.title;
+    return {
+      spec: {
+        origin: "saved" as const,
+        source: { type: "question" as const, questionId: card.questionId },
+        dashboardId,
+        wiring,
+        values,
+      },
+      name:
+        typeof title === "string" && title.trim() !== ""
+          ? title
+          : await questionName(env, card.questionId),
+    };
   });
-  const title = card.overrides.title;
-  return download(
-    env,
-    {
-      origin: "saved",
-      source: { type: "question", questionId: card.questionId },
-      dashboardId,
-      wiring,
-      values,
-    },
-    format,
-    typeof title === "string" && title.trim() !== ""
-      ? title
-      : await questionName(env, card.questionId),
-  );
+  return download(env, spec, sorted, format, name);
 }
