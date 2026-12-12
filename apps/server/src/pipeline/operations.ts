@@ -117,7 +117,8 @@ export async function runAdHoc(
 
 /**
  * Refuses a download or a window for a revision of a question that is not
- * its current one, to someone who may see it: its collection and its data
+ * its current one (a conflict in `refusal`'s words, or `refusal`), to
+ * someone who may see it: its collection and its data
  * (`canSeeQuestion`). Anyone else is refused by the run, as for a question
  * that does not exist or whose data they may not see, whatever revision
  * they sent, so a revision tells them nothing. The run reads the question
@@ -127,12 +128,13 @@ export async function requireQuestionAt(
   env: RunEnvironment,
   questionId: string,
   revision: number,
-  message: string,
+  refusal: string | NoviError,
 ): Promise<void> {
   const question = await env.scope.question(questionId);
   if (!question) return;
   if (!(await canSeeQuestion(env.services, env.scope.checker, question))) return;
-  if (question.revision !== revision) throw new NoviError("conflict", message);
+  if (question.revision === revision) return;
+  throw typeof refusal === "string" ? new NoviError("conflict", refusal) : refusal;
 }
 
 /** A dashboard the subject may see, or the refusal. */

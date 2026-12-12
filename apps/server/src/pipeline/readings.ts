@@ -161,6 +161,19 @@ export function expired(): NoviError {
   );
 }
 
+/**
+ * The refusal of a window of a question or dashboard saved again since
+ * the page read it: as an expired reading's, out of date, so Refresh
+ * reads it as it is now. `what` names it ("This question").
+ */
+export function changedSince(what: string): NoviError {
+  return new NoviError(
+    "conflict",
+    `${what} changed since you opened it. Refresh the table to read it as it is now.`,
+    { details: { reading: "expired" } },
+  );
+}
+
 /** A reading as its token, for the person and target it is bound to. */
 export function sealReading(
   secrets: Pick<SecretBox, "seal">,
@@ -212,9 +225,19 @@ export function openReading(
 }
 
 /**
+ * The longest a reading stands, in milliseconds, whatever its source
+ * keeps: a day. A reading holds the instant its relative periods are
+ * computed from ("the last 30 days" as of its first window), which a page
+ * left open must not hold in the past for good.
+ */
+export const READING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
  * Whether a reading no longer stands for its source as it is: its
- * settings or metadata changed, or its cache lifetime (seconds; null or 0
- * when the source keeps nothing) has passed since the reading began.
+ * settings or metadata changed, its cache lifetime (seconds; null or 0
+ * when the source keeps nothing) has passed since the reading began, or
+ * it is older than `READING_MAX_AGE_MS`. (Servers' clocks differ a
+ * little: a reading begun a moment "after" `now` on another stands.)
  */
 export function readingExpired(
   reading: Reading,
@@ -223,8 +246,10 @@ export function readingExpired(
 ): boolean {
   if (reading.settingsVersion !== source.settingsVersion) return true;
   if (reading.metadataGeneration !== source.metadataGeneration) return true;
+  const age = now - reading.startedAt;
+  if (age > READING_MAX_AGE_MS) return true;
   const ttl = source.cacheTtlSeconds ?? 0;
-  return ttl > 0 && now - reading.startedAt > ttl * 1000;
+  return ttl > 0 && age > ttl * 1000;
 }
 
 /** A reading as an answer carries it. */

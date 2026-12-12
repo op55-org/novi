@@ -11,7 +11,7 @@ import type { ParameterWiring } from "@novi/query";
 import { and, eq } from "drizzle-orm";
 import { dashboardCards } from "../db/schema.ts";
 import { requireQuestionAt, visibleDashboard } from "./operations.ts";
-import { readingTarget } from "./readings.ts";
+import { changedSince, readingTarget } from "./readings.ts";
 import { type RunEnvironment, type RunSpec, runHeld } from "./run.ts";
 import { errorEvent, type RunStream } from "./stream.ts";
 
@@ -99,12 +99,7 @@ export async function questionWindow(
 ): Promise<void> {
   const runId = await begin(env, stream);
   try {
-    await requireQuestionAt(
-      env,
-      questionId,
-      revision,
-      "This question changed since you opened it. Reload it to read its table.",
-    );
+    await requireQuestionAt(env, questionId, revision, changedSince("This question"));
   } catch (error) {
     await stream.emit(errorEvent(error));
     return;
@@ -136,12 +131,7 @@ export async function cardWindow(
   let spec: Omit<RunSpec, "runId" | "window" | "values" | "fresh">;
   try {
     const dashboard = await visibleDashboard(env, dashboardId);
-    if (dashboard.revision !== revisions.dashboard) {
-      throw new NoviError(
-        "conflict",
-        "This dashboard changed since you opened it. Reload it to read its tables.",
-      );
-    }
+    if (dashboard.revision !== revisions.dashboard) throw changedSince("This dashboard");
     const parameters = new Map(dashboard.parameters.map((parameter) => [parameter.id, parameter]));
     const unknown = Object.keys(request.values).find((id) => !parameters.has(id));
     if (unknown !== undefined) {
@@ -158,7 +148,7 @@ export async function cardWindow(
       env,
       card.questionId,
       revisions.question,
-      "This card's question changed since you opened the dashboard. Reload it to read its table.",
+      changedSince("This card's question"),
     );
     const wiring: ParameterWiring[] = card.wiring.flatMap((wire) => {
       const parameter = parameters.get(wire.parameterId);

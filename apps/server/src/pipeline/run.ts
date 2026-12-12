@@ -963,7 +963,9 @@ function resolveQuery(context: RunContext, query: Query): Promise<SourceGraph> {
 async function authorize(context: RunContext): Promise<void> {
   const graph = need(context.graph, "resolve");
   const bound = need(context.bound, "load");
-  context.access = await authorized(context, graph, bound);
+  context.access = await authorized(context, graph, bound, (access) =>
+    openWindowReading(context, access),
+  );
   // A listing reads what its query reads and its column, which may be of another table (through
   // foreign keys): both are decided, and the tables of both are authorized for the run.
   const listing = context.spec.listing;
@@ -974,11 +976,16 @@ async function authorize(context: RunContext): Promise<void> {
   }
 }
 
-/** Decides whether the run may read what `graph` reads, as `authorize` says. */
+/**
+ * Decides whether the run may read what `graph` reads, as `authorize`
+ * says; `allowed` runs once the person is let read it, before what is
+ * wrong with the query is said.
+ */
 async function authorized(
   context: RunContext,
   graph: SourceGraph,
   bound: Bound,
+  allowed?: (access: GraphAccess) => void,
 ): Promise<GraphAccess> {
   const access = await inspectAccess(context.env.scope.checker, graph);
   // What was found is authorized first: the diagnostics of what was not can
@@ -991,10 +998,50 @@ async function authorized(
       new NoviError("forbidden", "What this query reads could not be decided, so it was not run.")
     );
   requireAccess(access, context.spec.origin);
+  allowed?.(access);
   const invalid = invalidQuery(graph, bound);
   if (invalid) throw invalid;
   return access;
 }
+
+/**
+ * The reading a window goes on from, opened only once the run is
+ * authorized (a person refused is refused as the whole run refuses them,
+ * whatever token they send) and before anything else is said of the
+ * window: a reading that no longer stands for what it reads (its source's
+ * settings or metadata changed, the person's row policies changed, or it
+ * is older than it may be) ends here, so the page says its rows are out of
+ * date, not why the question, its order, or its place would not run now.
+ */
+function openWindowReading(context: RunContext, access: GraphAccess): void {
+  const window = context.spec.window;
+  if (window === undefined || window.token === null) return;
+  const { services } = context.env;
+  const reading = openReading(services.secrets, window.binding, window.token);
+  const source = need(context.datasource, "load");
+  if (readingExpired(reading, source, services.clock.now().getTime())) throw expired();
+  if (reading.policies !== policiesDigest(tablePolicies(context, access))) throw expired();
+  context.reading = reading;
+}
+
+/** Each table's row policy as its own source's engine runs it, by the table's key; undefined for none. */
+function tablePolicies(context: RunContext, access: GraphAccess): Map<string, Expr | undefined> {
+  const { subject } = context.env;
+  const attributes = subject.type === "user" ? subject.attributes : {};
+  const policies = new Map<string, Expr | undefined>();
+  for (const [key, table] of access.tables) {
+    const dialect = dialectOf(context, table.datasourceId);
+    policies.set(
+      key,
+      tablePolicy(table, attributes, optionsFor(context, dialect), holdsNumber(dialect)),
+    );
+  }
+  return policies;
+}
+
+/** What a reading holds of the row policies it was read under: another digest is another answer. */
+const policiesDigest = (policies: ReadonlyMap<string, Expr | undefined>): string =>
+  digestOf(Object.fromEntries([...policies].map(([key, policy]) => [key, policy ?? null])));
 
 /**
  * The refusal for a graph with errors: the dashboard filter wired to what
@@ -1053,30 +1100,13 @@ async function prepare(context: RunContext): Promise<void> {
   if (bound.missing) throw bound.missing;
   const zones = need(context.zones, "load");
   // Nor does a question over several data sources read on (`SEVERAL_SOURCES`): refused once
-  // authorized, before its token is opened or its inputs are planned.
+  // authorized, before its inputs are planned.
   if (spec.window !== undefined && graph.combined) throw severalSources();
 
-  // A window of a reading goes on from it, opened only once the run is authorized: a person
-  // refused is refused as the whole run refuses them, whatever token they send.
+  // A window of a reading goes on from it, opened once authorized (`openWindowReading`).
   const window = spec.window;
-  if (window !== undefined && window.token !== null) {
-    const reading = openReading(env.services.secrets, window.binding, window.token);
-    const source = need(context.datasource, "load");
-    if (readingExpired(reading, source, env.services.clock.now().getTime())) throw expired();
-    context.reading = reading;
-  }
   const now = runNow(context);
-
-  // Each table's policy as its own source's engine runs it.
-  const attributes = env.subject.type === "user" ? env.subject.attributes : {};
-  const policies = new Map<string, Expr | undefined>();
-  for (const [key, table] of access.tables) {
-    const dialect = dialectOf(context, table.datasourceId);
-    policies.set(
-      key,
-      tablePolicy(table, attributes, optionsFor(context, dialect), holdsNumber(dialect)),
-    );
-  }
+  const policies = tablePolicies(context, access);
 
   // One "now" for the whole request; the function truncates it to each unit.
   const relative = (query: StructuredQuery) =>
@@ -1315,12 +1345,9 @@ function compileWindow(
     { resolved: resolvedRoot, columns, unconditioned: unconditioned(prepared) },
     viewEngine(dialect),
   );
-  const policies = digestOf(
-    Object.fromEntries([...prepared.policies].map(([key, policy]) => [key, policy ?? null])),
-  );
-  // The reading the window belongs to: its first window begins it.
+  // The reading the window belongs to: its first window begins it. A reading gone on from was
+  // checked when it was opened (`openWindowReading`).
   const now = services.clock.now().getTime();
-  if (context.reading !== null && context.reading.policies !== policies) throw expired();
   context.reading ??= {
     id: newId(now),
     startedAt: now,
@@ -1333,7 +1360,7 @@ function compileWindow(
         ? null
         : wholeTableEstimate(resolvedRoot, (table) => tableAccessOf(context, table)),
     columns: resolvedRoot === null ? digestOf(columns) : null,
-    policies,
+    policies: policiesDigest(prepared.policies),
   };
   const reading = context.reading;
   const window = run.window;

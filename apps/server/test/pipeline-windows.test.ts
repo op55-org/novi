@@ -20,6 +20,7 @@ import {
   runRoutes,
   type StructuredQuery,
   type TableView,
+  userRoutes,
   type ViewGroupValue,
   type ViewWindow,
   type ViewWindowEnd,
@@ -679,6 +680,41 @@ describe("access, as a table", () => {
     },
   );
 
+  it("a row policy that began between two windows ends the reading before its order is decided", async () => {
+    // Orders whole, in no particular order: read on only where no row policy narrows them.
+    const plain = world.ids.questions.plainOrders;
+    const revision = await questionAt(plain);
+    const lifted = world.clients.regionalLifted;
+    const own: TableView = { version: 1, sort: [] };
+    const window = async (after: string | null, reading: string | null) =>
+      runEvents(lifted, runRoutes.questionWindow, {
+        params: { id: plain },
+        body: { revision, view: own, window: rowsAfter(after, 10), reading },
+      });
+    const first = answerOf(await window(null, null));
+    expect(first.end.more).toBe(true);
+    const me = await lifted.me();
+    const { groups } = await world.clients.admin.ok(userRoutes.get, {
+      params: { id: me.user.id },
+    });
+    const groupIds = groups.map((group) => group.id);
+    // Out of Builders, whose grant lifted Regional's policy: the policy narrows the orders now.
+    await changePerson(world.clients.admin, me.user.id, { groupIds: [world.ids.regionalGroup] });
+    try {
+      expect(refusalOf(await window(first.end.next, first.end.reading.token))).toMatchObject({
+        code: "conflict",
+        details: { reading: "expired" },
+      });
+      // Read again from the top, the order is what refuses it.
+      expect(refusalOf(await window(null, null))).toMatchObject({
+        code: "unsupported",
+        details: { reading: "no-order" },
+      });
+    } finally {
+      await changePerson(world.clients.admin, me.user.id, { groupIds });
+    }
+  });
+
   it("a hidden field: no window holds it where the whole run does not, and a view naming it is refused", async () => {
     const total = world.ids.fields["orders.total"] ?? "";
     await world.clients.admin.ok(metadataRoutes.updateField, {
@@ -791,7 +827,13 @@ describe("a reading and its places", () => {
         },
       }),
     );
-    expect(old.code).toBe("conflict");
+    // Out of date, as a reading that ended: Refresh reads the question as it is now.
+    expect(old).toMatchObject({
+      code: "conflict",
+      message:
+        "This question changed since you opened it. Refresh the table to read it as it is now.",
+      details: { reading: "expired" },
+    });
   });
 
   it("goes on under the filters it read, and not under others", async () => {
@@ -870,7 +912,7 @@ describe("a reading and its places", () => {
     ).toMatchObject(refusedWith);
   });
 
-  it("ends when its source's metadata or settings change, or its cache lifetime passes", async () => {
+  it("ends when its source's metadata or settings change, its cache lifetime passes, or a day", async () => {
     // Metadata: a field renamed.
     let { table, token, place } = await begun("viewer");
     const status = world.ids.fields["orders.status"] ?? "";
@@ -924,6 +966,14 @@ describe("a reading and its places", () => {
     } finally {
       await changeSource(world.clients.admin, world.ids.source, { cacheTtlSeconds: null });
     }
+    // Where the source keeps nothing, a day: its relative periods are not held in the past for good.
+    ({ table, token, place } = await begun("viewer"));
+    world.server.clock.advance(23 * 60 * 60 * 1000);
+    answerOf(await table.window(world.clients.viewer, BY_CUSTOMER, rowsAfter(place, 10), token));
+    world.server.clock.advance(61 * 60 * 1000);
+    expect(
+      refusalOf(await table.window(world.clients.viewer, BY_CUSTOMER, rowsAfter(place, 10), token)),
+    ).toMatchObject({ code: "conflict", details: { reading: "expired" } });
   });
 });
 
