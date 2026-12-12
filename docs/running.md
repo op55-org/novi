@@ -208,13 +208,35 @@ see the database's own query error.
 A download's file ends before a row of more than 64 MB, as it does at its
 limit of rows or bytes.
 
-SQLite and DuckDB run inside the server's own process, and a synced
-source's copy is a DuckDB file. There, a statement that builds one text
-longer than the runtime's longest string (about 512 MB), as a value on
-SQLite or as an error's message on DuckDB, ends the server process: the
-engine's binding fails before Novi can refuse it. Until these engines run
-in a process of their own (planned), let only people you would trust with
-the server write SQL on such a source.
+### Engine hosts
+
+Novi starts child processes as its own user, with the Node executable
+that runs the server. Allow for these on **each server** in addition
+to the application's own process and memory.
+
+| Work | Processes | Resident memory threshold per process |
+| --- | --- | --- |
+| SQLite file | Up to “Queries at once” per source, 2 by default, at most 16 | 1 GiB |
+| DuckDB file or data files | One per open source pool | 1 GiB plus the source's memory setting, 2,048 MiB by default |
+| Reading a synced copy | One per open copy pool | 2 GiB |
+| Combining a question | One per simultaneous step, 2 by default | 1 GiB plus `NOVI_COMBINE_MEMORY_MB`, 256 MiB by default |
+
+Count a connection test or a pool still finishing work after a settings
+change separately. Hosts open on demand. Unused pool members exit after
+30 seconds. Each has a 512 MiB V8 old-space limit. DuckDB's own memory
+limit covers its managed data. The resident threshold makes room for
+both and for native allocations, buffers, and threads.
+
+A watchdog checks resident memory every 100 ms and ends a host over
+its threshold. Usage can overshoot between checks. Leave headroom for
+spikes and use OS or container limits for a hard budget. All processes
+in a container share its memory and process limits. If the container
+runs out first, the OS can still stop the server.
+
+An engine failure ends the affected statements. Run the question again
+to start another host. If it keeps failing, check available memory and
+reduce concurrency or narrow the question. A failed download must be
+started again.
 
 ### Encryption
 
@@ -254,7 +276,8 @@ database says the statement has ended.
 | MySQL, MariaDB | `KILL QUERY`, then the process list until the statement has ended, on one connection kept for stopping, besides "Connections at most". |
 | ClickHouse | `KILL QUERY … SYNC`, on one connection kept for stopping, besides "Connections at most". |
 | InfluxDB | Its request is closed. InfluxDB cannot say that the statement ended, and has no time limit of its own: the question keeps its place until its own time limit has passed. |
-| DuckDB, SQLite | In Novi's own process. |
+| SQLite | Ends the host running that one statement and waits for it to exit. |
+| DuckDB | Interrupts the connection. If the stop is still unconfirmed after two seconds, ends the host and every statement in it. |
 
 A stop the database does not confirm within 5 seconds is logged as "A
 stopped statement was not confirmed to have ended in its data source.",
@@ -262,7 +285,8 @@ with the run, the data source, why, and how many such stops there have
 been. The question then keeps its place until the statement's own time
 limit has passed, which Novi sets a little above the question's.
 
-When a Novi server dies with statements running, nothing cancels them.
+When a Novi server dies, its SQLite and DuckDB hosts exit. Other
+engines may keep running statements.
 PostgreSQL 14 and later (on Linux, macOS, the BSDs, and illumos) end
 them within a second or two: each run asks its statement to check every
 second that its client is still connected (`client_connection_check_interval`).
@@ -274,17 +298,9 @@ their own time limit.
 | Setting | Default | Means |
 | --- | --- | --- |
 | File on the server that runs Novi | | The full path of the file on Novi's server, such as `/data/files/shop.db`. It must be in a folder [the operator allows](#what-data-sources-may-reach), which the form lists under it; a file on someone's own computer must be copied there, or mounted into Novi's container. |
-| Queries at once (advanced) | 2 | How many queries may read the file at the same time. Each runs in a background thread of its own. |
+| Queries at once (advanced) | 2 | How many queries may read the file at the same time. Each uses a process of its own. |
 
 Novi opens the file read-only, with extensions off.
-
-SQLite cannot stop a statement once it has begun, nor hold it to a time
-limit: a question that is cancelled or reaches its time limit ends for
-the person at once, but SQLite finishes its step (a whole sort, say)
-and the query keeps its place until then. Anyone who may view a table
-can sort it and scroll it, which on a large table makes SQLite scan or
-sort the whole of it. Keep data of that size in an engine that can stop
-a statement (PostgreSQL, MySQL, MariaDB, ClickHouse, DuckDB).
 
 ### DuckDB
 

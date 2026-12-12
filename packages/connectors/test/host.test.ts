@@ -182,3 +182,26 @@ describe("a hosted driver", { timeout: 15000 }, () => {
     }
   });
 });
+
+it("ends a process past its resident limit even with no statement timer", async () => {
+  const child = fork(
+    new URL("../src/host/child.ts", import.meta.url),
+    [new URL("./support/host-engine.ts", import.meta.url).href, String(process.pid), "1048576"],
+    {
+      execArgv: [],
+      env: {},
+      serialization: "advanced",
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
+    },
+  );
+  const exit = once(child, "exit");
+  try {
+    await expect(once(child, "exit", { signal: AbortSignal.timeout(3000) })).resolves.toEqual([
+      null,
+      "SIGKILL",
+    ]);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await exit;
+  }
+});

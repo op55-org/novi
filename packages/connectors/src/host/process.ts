@@ -3,6 +3,7 @@ import { channel } from "node:diagnostics_channel";
 import { Channel, type Methods, restarted } from "./channel.ts";
 
 const events = channel("novi.engine.host");
+const requests = channel("novi.engine.request");
 const HEAP_MB = 512;
 /** Long enough to interrupt a statement, within the server's stop grace. */
 export const GRACE_MS = 2000;
@@ -36,6 +37,10 @@ export class EngineHost<Remote extends Methods<Remote>> {
     const fail = () => void this.kill();
     this.pipe = new Channel((message) => {
       try {
+        if (requests.hasSubscribers && "method" in message) {
+          // Operational diagnostics never include request arguments or replies.
+          requests.publish({ pid: child.pid, method: message.method, entry: entry.href });
+        }
         child.send(message, (error) => {
           if (error) fail();
         });

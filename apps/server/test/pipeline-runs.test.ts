@@ -289,11 +289,11 @@ describe("with the server's own limits", () => {
         return rows.length > 0;
       });
       expect(Date.now() - stopped).toBeLessThan(5000);
-      // The place is given back once the stopped thread has exited.
+      // The place is given back once the stopped host has exited.
       await waitFor(
         async () => world.server.services.pipeline.gate.running(`user:${adminId}`) === 0,
       );
-      // The stopped worker was replaced: the source runs the next statement.
+      // The stopped host was replaced: the source runs the next statement.
       const result = await runResult(world.clients.admin, runRoutes.question, {
         params: { id: world.ids.questions.byStatus },
         body: {},
@@ -303,7 +303,7 @@ describe("with the server's own limits", () => {
   });
 
   describe("a stopped SQLite run", () => {
-    it("keeps its place until its thread has exited, though it answers at once", async () => {
+    it("gives back its places within the stop grace, even in one long step", async () => {
       const adminId = (await world.clients.admin.me()).user.id;
       const response = await rawRequest(world.server, world.clients.admin, runRoutes.adHoc, {
         body: { query: world.native(LONG_STEP) },
@@ -320,15 +320,9 @@ describe("with the server's own limits", () => {
           .where(eq(queryExecutions.id, runId));
         return row?.errorCode === "query-cancelled";
       });
-      // Answered, but SQLite is still in the step: the person's place stays taken.
-      const gate = world.server.services.pipeline.gate;
-      expect(gate.running(`user:${adminId}`)).toBe(1);
-      expect(gate.running(`source:${world.ids.source}`)).toBe(1);
-      const stops = world.server.services.pipeline.stops;
-      expect(stops.open).toBeGreaterThan(0);
-      await waitFor(async () => gate.running(`user:${adminId}`) === 0, 60_000);
+      const { gate, stops } = world.server.services.pipeline;
+      await waitFor(async () => gate.running(`user:${adminId}`) === 0, 2000);
       expect(gate.running(`source:${world.ids.source}`)).toBe(0);
-      // The stop was counted until the thread exited, which confirms it.
       expect(stops.open).toBe(0);
       expect(stops.sent).toBeGreaterThan(0);
       expect(stops.unconfirmed).toBe(0);
@@ -890,10 +884,12 @@ describe("with low limits", () => {
 
   it("stops a run at the time limit, with heartbeats while it worked", async () => {
     const events = await runEvents(world.clients.admin, runRoutes.adHoc, {
-      body: { query: world.native(ENDLESS) },
+      body: { query: world.native(LONG_STEP) },
     });
     expect(events.at(-1)).toMatchObject({ type: "error", error: { code: "query-timeout" } });
     expect(events.filter((event) => event.type === "heartbeat").length).toBeGreaterThan(3);
+    const { gate } = world.server.services.pipeline;
+    await waitFor(async () => gate.running(`source:${world.ids.source}`) === 0, 2000);
   });
 
   it("holds the whole run to its time limit, not only the database's part", async () => {
@@ -939,7 +935,7 @@ describe("with low limits", () => {
   });
 
   it("refuses when the data source has no place, with why", async () => {
-    // Runs stopped by earlier tests keep their places until their threads exit.
+    // Runs stopped by earlier tests keep their places until their hosts exit.
     const gate = world.server.services.pipeline.gate;
     await waitFor(async () => gate.running(`source:${world.ids.source}`) === 0, 30_000);
     const open = [];

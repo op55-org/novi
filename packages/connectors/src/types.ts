@@ -59,8 +59,8 @@ import type { SyncedSourceContext } from "./synced/driver.ts";
  *   `READ_SLACK` is not taken in (the reader stops before holding it, and
  *   the rows end cut by bytes), or is handed over as an `OversizeValue`
  *   where that can be done without holding it. What arrives in pieces is
- *   scanned once. (SQLite's worker thread reads a value before measuring
- *   it, apart from the server's thread.)
+ *   scanned once. (SQLite measures a value after reading it inside
+ *   the host process.)
  * - **A result is complete only when the engine said it reached the end.**
  *   `batches` ends with a `RunEnd`: complete when the engine said there are
  *   no more rows, else why the rows were cut. There is no way to end them

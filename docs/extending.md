@@ -1469,8 +1469,9 @@ from the driver: its process list).
 
 ### The suites and how to run them
 
-Every suite runs on every engine it can start. Embedded engines (SQLite,
-DuckDB, PGlite for PostgreSQL) start in the test process; a PostgreSQL
+Every suite runs on every engine it can start. The SQLite and DuckDB
+drivers start hosts. Compiler fixtures and PGlite run in the test
+process. A PostgreSQL
 server starts from its programs (`scripts/postgres-test-server.mjs`, the
 global setup of the `server`, `sql`, and `connectors` packages), found at
 `NOVI_TEST_POSTGRES` or where Homebrew or the system put them, and the

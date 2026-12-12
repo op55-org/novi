@@ -1,0 +1,351 @@
+import { DatabaseSync } from "node:sqlite";
+import { NoviError, SQL_LANGUAGE, SQLITE_FUNCTIONS } from "@novi/core/engine";
+import { ByteMeter } from "../../batch-bytes.ts";
+import { errorField, notReadOnly, queryFailed, unavailable } from "../../errors.ts";
+import { serveDriver } from "../../host/serve.ts";
+import { BatchStream, COMPLETE, RunControl, stoppedError } from "../../run-control.ts";
+import type {
+  ConnectContext,
+  Connection,
+  DriverValue,
+  IntrospectedTable,
+  RunColumn,
+  SqlParam,
+} from "../../types.ts";
+import { readSettings } from "./driver.ts";
+import { checkSqliteStatement } from "./statement.ts";
+import { inferredType, sqliteColumnType } from "./types.ts";
+
+const BATCH_SIZE = 2000;
+const BUSY_TIMEOUT_MS = 5000;
+/** Tables described per page of `introspect`. */
+const PAGE_SIZE = 100;
+
+export default serveDriver(() => ({
+  async connect(config, context) {
+    const { path } = readSettings(config, context);
+    // Recheck symlinks at every open, including after a restart.
+    const real = await context.resolveFile(path);
+    try {
+      return open(real, context);
+    } catch (error) {
+      const failure = translate(error);
+      if (failure instanceof NoviError && failure.code !== "query-failed") throw failure;
+      throw unavailable("Novi could not open the SQLite file. Check that it is a SQLite database.");
+    }
+  },
+}));
+
+function translate(error: unknown): unknown {
+  if (error instanceof NoviError) return error;
+  const code = errorField(error, "errcode");
+  if (error instanceof Error && typeof code === "number") {
+    // https://www.sqlite.org/rescode.html, primary codes.
+    switch (code & 0xff) {
+      case 8:
+        return notReadOnly();
+      case 5:
+      case 6:
+        return unavailable(
+          "The SQLite file is locked by a program that is writing to it. Try again in a moment.",
+        );
+      case 11:
+        return unavailable(
+          "The SQLite file is damaged. Check the file, or restore it from a backup.",
+        );
+      case 26:
+        return unavailable("The file is not a SQLite database. Check the path.");
+      case 14:
+        return unavailable(
+          "Novi could not open the SQLite file. Check the path and the file's permissions.",
+        );
+      default:
+        return queryFailed(error.message, { code });
+    }
+  }
+  return queryFailed(error instanceof Error ? error.message : String(error));
+}
+
+/**
+ * Parameters as SQLite binds them: booleans as 1 and 0, and whole numbers
+ * (`kinds[i]` of `integer`) as BigInts, which SQLite holds as integers; a
+ * JavaScript number is bound as a double, and arithmetic with a double
+ * leaves whole numbers.
+ */
+function bindable(
+  params: readonly SqlParam[],
+  kinds: readonly unknown[] = [],
+): (string | number | bigint | null)[] {
+  return params.map((param, index) => {
+    if (typeof param === "boolean") return param ? 1 : 0;
+    if (kinds[index] === "integer" && typeof param === "number" && Number.isSafeInteger(param)) {
+      return BigInt(param);
+    }
+    return param;
+  });
+}
+
+/** What SQLite describes of one table or view. */
+interface Table {
+  name: string;
+  kind: "table" | "view" | "virtual";
+  rowEstimate: number | null;
+  columns: {
+    name: string;
+    declaredType: string;
+    notNull: boolean;
+    /** Its place in the primary key from 1, or 0. */
+    primaryKey: number;
+  }[];
+  foreignKeys: { column: string; table: string; references: string | null }[];
+}
+
+function open(path: string, context: ConnectContext): Connection {
+  const functions = SQLITE_FUNCTIONS;
+  const db = new DatabaseSync(path, {
+    readOnly: true,
+    allowExtension: false,
+    enableForeignKeyConstraints: false,
+    timeout: BUSY_TIMEOUT_MS,
+    readBigInts: true,
+    returnArrays: true,
+  });
+  // Belt and braces with the read-only open: no writes even to the
+  // temporary schema, and no functions with side effects from the
+  // file's own views and triggers.
+  db.exec("PRAGMA query_only = ON");
+  db.exec("PRAGMA trusted_schema = OFF");
+  // Called by statements only, never from the file's own views or
+  // triggers. Integers arrive as BigInts, so none loses digits.
+  const options = { deterministic: true, directOnly: true, useBigIntArguments: true };
+  for (const name of context.session.functions ?? []) {
+    const scalar = Object.hasOwn(functions.scalar, name) ? functions.scalar[name] : undefined;
+    const aggregate = Object.hasOwn(functions.aggregate, name)
+      ? functions.aggregate[name]
+      : undefined;
+    if (scalar !== undefined) db.function(name, options, scalar as never);
+    else if (aggregate !== undefined) {
+      db.aggregate(name, { ...options, ...aggregate } as never);
+    } else throw new Error(`Novi has no SQLite function named ${name}.`);
+  }
+  const all = (sql: string, ...params: (string | number)[]): unknown[][] =>
+    db.prepare(sql).all(...params) as unknown as unknown[][];
+
+  /**
+   * A table or view the listing gave, with its kind: looked up by name alone,
+   * so describing one costs the same however many the file holds. Null when
+   * it is gone since it was listed.
+   */
+  const describeTable = (
+    name: string,
+    type: string,
+    estimates: Map<string, number>,
+  ): Table | null => {
+    if (type !== "table" && type !== "view" && type !== "virtual") return null;
+    const columnsOf = all(
+      'SELECT name, type, "notnull", pk, hidden FROM pragma_table_xinfo(?) ORDER BY cid',
+      name,
+    );
+    if (columnsOf.length === 0) return null;
+    const keys = all(
+      'SELECT id, seq, "table", "from", "to" FROM pragma_foreign_key_list(?) ORDER BY id, seq',
+      name,
+    );
+    const counts = new Map<string, number>();
+    for (const key of keys) counts.set(String(key[0]), (counts.get(String(key[0])) ?? 0) + 1);
+    const foreignKeys: Table["foreignKeys"] = [];
+    for (const key of keys) {
+      // A key over several columns does not fit the one-column shape; leave it out.
+      if (counts.get(String(key[0])) !== 1) continue;
+      const target = String(key[2]);
+      let references = key[4] === null ? null : String(key[4]);
+      if (references === null) {
+        const primary = all("SELECT name FROM pragma_table_info(?) WHERE pk > 0", target);
+        references = primary.length === 1 ? String(primary[0]?.[0]) : null;
+      }
+      foreignKeys.push({ column: String(key[3]), table: target, references });
+    }
+    return {
+      name,
+      kind: type,
+      rowEstimate: estimates.get(name) ?? null,
+      columns: columnsOf
+        // Hidden columns of virtual tables are not part of what people read.
+        .filter((column) => Number(column[4]) !== 1)
+        .map((column) => ({
+          name: String(column[0]),
+          declaredType: String(column[1] ?? ""),
+          notNull: Number(column[2]) === 1,
+          primaryKey: Number(column[3]),
+        })),
+      foreignKeys,
+    };
+  };
+
+  /** Row counts from `sqlite_stat1`, which ANALYZE writes; none without it. Never a scan. */
+  const rowEstimates = (): Map<string, number> => {
+    const estimates = new Map<string, number>();
+    const hasStats = all("SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'").length > 0;
+    if (!hasStats) return estimates;
+    for (const [table, stat] of all("SELECT tbl, stat FROM sqlite_stat1")) {
+      const count = Number.parseInt(String(stat ?? ""), 10);
+      if (Number.isFinite(count)) {
+        estimates.set(String(table), Math.max(count, estimates.get(String(table)) ?? 0));
+      }
+    }
+    return estimates;
+  };
+
+  // Reading the schema fails at once for a file that is not a database.
+  all("SELECT count(*) FROM sqlite_schema");
+  const version = String(all("SELECT sqlite_version()")[0]?.[0] ?? "");
+
+  return {
+    async test() {
+      return { version: `SQLite ${version}` };
+    },
+    async *introspect({ after, signal } = {}) {
+      try {
+        const listed =
+          "SELECT name, type FROM pragma_table_list WHERE schema = 'main' AND type IN ('table', 'view', 'virtual') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'";
+        const tables = (
+          after === undefined
+            ? all(`${listed} ORDER BY name`)
+            : all(`${listed} AND name > ? ORDER BY name`, after.name)
+        ).map((row) => ({ name: String(row[0]), kind: String(row[1]) }));
+
+        const estimates = rowEstimates();
+        let page: IntrospectedTable[] = [];
+        for (const { name, kind } of tables) {
+          if (signal?.aborted) throw stoppedError("cancelled");
+          const table = describeTable(name, kind, estimates);
+          if (table) page.push(introspected(table));
+          if (page.length === PAGE_SIZE) {
+            yield page;
+            page = [];
+          }
+        }
+        if (page.length) yield page;
+      } catch (error) {
+        throw translate(error);
+      }
+    },
+    async run(request, options) {
+      if (
+        request.kind !== "sql" ||
+        typeof request.text !== "string" ||
+        !Array.isArray(request.params)
+      ) {
+        throw new NoviError("unsupported", "SQLite runs SQL statements only.");
+      }
+      const text = request.text;
+      const params = bindable(
+        request.params as SqlParam[],
+        Array.isArray(request.kinds) ? request.kinds : [],
+      );
+      checkSqliteStatement(text, context.syntax(SQL_LANGUAGE));
+
+      const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
+      try {
+        const statement = db.prepare(text);
+        const cursor = statement.iterate(...params);
+        // Stepping again after SQLITE_DONE would run the statement again.
+        let done = false;
+        const read = () => {
+          const rows: DriverValue[][] = [];
+          meter.begin();
+          while (!done && rows.length < BATCH_SIZE) {
+            const step = cursor.next();
+            if (step.done) {
+              done = true;
+              break;
+            }
+            // returnArrays is set on the database. Binary contents never leave this process.
+            const row = step.value as unknown as DriverValue[];
+            for (let i = 0; i < row.length; i++) {
+              const value = row[i];
+              if (value instanceof Uint8Array) row[i] = { byteLength: value.byteLength };
+            }
+            rows.push(row);
+            if (!meter.add(row)) break;
+          }
+          return rows;
+        };
+        const first = read();
+        // SQLite can reprepare on the first step after a schema change.
+        const columns: RunColumn[] = statement.columns().map((column, index) => ({
+          name: column.name,
+          databaseType: column.type ?? "",
+          baseType:
+            column.type === null
+              ? inferredType(first.map((row) => row[index] ?? null))
+              : sqliteColumnType(column.type).baseType,
+        }));
+        const batches = new BatchStream(
+          {
+            async read() {
+              const rows = read();
+              return rows.length ? rows : COMPLETE;
+            },
+            async release() {
+              cursor.return?.();
+            },
+            translate,
+          },
+          new RunControl(options),
+          first,
+        );
+        return { columns, batches, engineId: null };
+      } catch (error) {
+        throw translate(error);
+      }
+    },
+    async close() {
+      db.close();
+    },
+  };
+}
+
+function introspected(table: Table): IntrospectedTable {
+  // SQLite lets a table's primary key hold missing values, several of them, unless each of
+  // its columns is declared NOT NULL (as a table without row ids has them); one column
+  // declared INTEGER is the row's id itself, which is never missing.
+  const key = table.columns.filter((column) => column.primaryKey > 0);
+  const rowId = key.length === 1 && /^integer$/i.test(key[0]?.declaredType.trim() ?? "");
+  const enforced = key.length > 0 && (rowId || key.every((column) => column.notNull));
+  return {
+    schema: null,
+    name: table.name,
+    kind: table.kind === "view" ? "view" : table.kind === "virtual" ? "external" : "table",
+    description: null,
+    rowEstimate: table.rowEstimate,
+    columns: table.columns.map((column, position) => {
+      const type = sqliteColumnType(column.declaredType);
+      return {
+        name: column.name,
+        databaseType: column.declaredType,
+        baseType: type.baseType,
+        temporalStorage: type.temporalStorage,
+        nullable: !column.notNull && !(rowId && column.primaryKey > 0),
+        primaryKey: column.primaryKey > 0 && enforced,
+        declaredPrimaryKey: column.primaryKey > 0 && !enforced,
+        position,
+        description: null,
+      };
+    }),
+    foreignKeys: table.foreignKeys.flatMap((key) =>
+      key.references === null
+        ? []
+        : [
+            {
+              column: key.column,
+              references: { schema: null, table: key.table, column: key.references },
+              // SQLite checks keys only on connections that turn the check on.
+              enforced: false,
+            },
+          ],
+    ),
+    partitionKey: [],
+    sortKey: [],
+  };
+}
