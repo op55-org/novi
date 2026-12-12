@@ -965,6 +965,47 @@ where a wrong value does harm; settings most people never change are
 `title` and `description`, since a form has no headings inside it. What each setting means goes in the engine's section of
 `docs/running.md`.
 
+### Offering names on a form
+
+A connection form can offer names as soon as the person has filled in
+enough to ask the service. The same control works on a synced kind or a
+redirect sign-in provider.
+
+<!-- held by apps/server/test/form-choices.test.ts -->
+```ts
+{
+  kind: "listed",
+  key: "book",
+  label: "Book",
+  list: "books",
+  requires: ["address", "token"],
+  multiple: false,
+  required: true,
+},
+```
+
+- `list` is the owner's name for the list. Only visible controls in
+  `requires` must have values. A saved secret counts until it is replaced
+  or removed. A driver that offers schemas for the sync filter declares
+  `schemaChoices: { list: "schemas", requires: [...] }` beside its form.
+- `multiple: false` stores one name as text. Several are lines of text.
+  `commas: true` also reads comma-separated names. For one extra field
+  per name, give its `detailLabel`. Each line then holds `name: detail`.
+  The sync filter keeps its own array of exact schema names.
+- Implement `listChoices(config, context, { list, search, limit, signal, heldSecret })`.
+  Read only the connection details you need from this partial form. Use
+  the driver's usual checked connection, a synced kind's `context.fetch`,
+  or the provider's second argument (its checked fetch). Pass the signal,
+  report any credentials obtained with `heldSecret`, and release resources
+  on every exit. Bound the number of pages even when a service returns
+  empty ones. Ask for the search at the service where possible, otherwise
+  filter the bounded page locally.
+- Return `{ choices: string[], more }` with at most `limit` names. Give
+  the number left out, zero for a complete list or null when the total
+  is unknown. See [Security](architecture.md#security) for the limits.
+  The person can type another name even if listing fails. Validate names
+  on the connection test as usual.
+
 ### The dialect
 
 The contract is `Dialect` in `packages/sql/src/dialect.ts`, and

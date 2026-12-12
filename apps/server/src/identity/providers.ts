@@ -1,3 +1,4 @@
+import type { ListChoices } from "@novi/connectors";
 import {
   type FormSpec,
   type FormValue,
@@ -11,6 +12,7 @@ import { and, eq } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { users } from "../db/schema.ts";
 import type { Services } from "../services.ts";
+import type { OutboundFetch } from "./outbound.ts";
 import type { Subject } from "./subject.ts";
 
 /**
@@ -120,6 +122,8 @@ export interface RedirectProvider {
   displayName: string;
   /** The settings an administrator enters, drawn by the admin screen as a data source's form is. */
   form: FormSpec;
+  /** Names offered by this form through the provider's checked outbound requests. */
+  listChoices?: ListChoices<OutboundFetch>;
   /**
    * The keys of `form` whose values say whose subjects a provider's
    * identities are (for OpenID Connect, the issuer, and the client ID,
