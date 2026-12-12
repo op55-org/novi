@@ -3301,6 +3301,10 @@ server to the rows they select.
   The grid asks at most two windows at once and waits for scrolling to
   settle; a window no longer needed is aborted, which closes its request
   and stops its statement at the source.
+- What a window reads of the application database before its run (the
+  question at its revision; the dashboard, the card, and its question)
+  is read in a turn of the person's, as a dashboard's run reads its cards,
+  and so is a download's: no request reads it outside the person's turns.
 - So a person dragging a scrollbar takes at most what one person may have,
   and their other tabs get the turns left; other people are not slowed.
 - Every window and totals statement writes its `query_executions` row and

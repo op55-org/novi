@@ -6,6 +6,7 @@ import { dashboardCards } from "../db/schema.ts";
 import { requireQuestionAt, visibleDashboard } from "./operations.ts";
 import {
   type DownloadColumn,
+  inTurn,
   type OpenDownload,
   openDownload,
   type RunEnvironment,
@@ -349,17 +350,21 @@ export async function downloadQuestion(
   values: ParameterValues,
   format: DownloadFormat,
 ): Promise<Response> {
-  await requireQuestionAt(
-    env,
-    questionId,
-    revision,
-    "This question changed since you opened it. Reload it to download what it is now.",
-  );
+  // What is read of the application database before the run is read in a turn of the person's.
+  const name = await inTurn(env, async () => {
+    await requireQuestionAt(
+      env,
+      questionId,
+      revision,
+      "This question changed since you opened it. Reload it to download what it is now.",
+    );
+    return questionName(env, questionId);
+  });
   return download(
     env,
     { origin: "saved", source: { type: "question", questionId }, values },
     format,
-    await questionName(env, questionId),
+    name,
   );
 }
 
@@ -391,48 +396,51 @@ export async function downloadCard(
   values: ParameterValues,
   format: DownloadFormat,
 ): Promise<Response> {
-  const dashboard = await visibleDashboard(env, dashboardId);
-  if (dashboard.revision !== revisions.dashboard) {
-    throw new NoviError(
-      "conflict",
-      "This dashboard changed since you opened it. Reload it to download what it shows now.",
+  // What is read of the application database before the run is read in a turn of the person's.
+  const { spec, name } = await inTurn(env, async () => {
+    const dashboard = await visibleDashboard(env, dashboardId);
+    if (dashboard.revision !== revisions.dashboard) {
+      throw new NoviError(
+        "conflict",
+        "This dashboard changed since you opened it. Reload it to download what it shows now.",
+      );
+    }
+    const parameters = new Map(dashboard.parameters.map((parameter) => [parameter.id, parameter]));
+    const unknown = Object.keys(values).find((id) => !parameters.has(id));
+    if (unknown !== undefined) {
+      throw new NoviError("invalid-request", `This dashboard has no filter "${unknown}".`);
+    }
+    const [card] = await env.services.db
+      .select()
+      .from(dashboardCards)
+      .where(and(eq(dashboardCards.dashboardId, dashboardId), eq(dashboardCards.id, cardId)));
+    if (card?.kind !== "question" || card.questionId === null) {
+      throw new NoviError("not-found", "There is no such question card on this dashboard.");
+    }
+    await requireQuestionAt(
+      env,
+      card.questionId,
+      revisions.question,
+      "This card's question changed since you opened the dashboard. Reload it to download what it shows now.",
     );
-  }
-  const parameters = new Map(dashboard.parameters.map((parameter) => [parameter.id, parameter]));
-  const unknown = Object.keys(values).find((id) => !parameters.has(id));
-  if (unknown !== undefined) {
-    throw new NoviError("invalid-request", `This dashboard has no filter "${unknown}".`);
-  }
-  const [card] = await env.services.db
-    .select()
-    .from(dashboardCards)
-    .where(and(eq(dashboardCards.dashboardId, dashboardId), eq(dashboardCards.id, cardId)));
-  if (card?.kind !== "question" || card.questionId === null) {
-    throw new NoviError("not-found", "There is no such question card on this dashboard.");
-  }
-  await requireQuestionAt(
-    env,
-    card.questionId,
-    revisions.question,
-    "This card's question changed since you opened the dashboard. Reload it to download what it shows now.",
-  );
-  const wiring: ParameterWiring[] = card.wiring.flatMap((wire) => {
-    const parameter = parameters.get(wire.parameterId);
-    return parameter ? [{ parameter, target: wire.target }] : [];
+    const wiring: ParameterWiring[] = card.wiring.flatMap((wire) => {
+      const parameter = parameters.get(wire.parameterId);
+      return parameter ? [{ parameter, target: wire.target }] : [];
+    });
+    const title = card.overrides.title;
+    return {
+      spec: {
+        origin: "saved" as const,
+        source: { type: "question" as const, questionId: card.questionId },
+        dashboardId,
+        wiring,
+        values,
+      },
+      name:
+        typeof title === "string" && title.trim() !== ""
+          ? title
+          : await questionName(env, card.questionId),
+    };
   });
-  const title = card.overrides.title;
-  return download(
-    env,
-    {
-      origin: "saved",
-      source: { type: "question", questionId: card.questionId },
-      dashboardId,
-      wiring,
-      values,
-    },
-    format,
-    typeof title === "string" && title.trim() !== ""
-      ? title
-      : await questionName(env, card.questionId),
-  );
+  return download(env, spec, format, name);
 }

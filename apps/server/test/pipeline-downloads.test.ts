@@ -384,6 +384,19 @@ describe("a download for a revision", () => {
           "This dashboard changed since you opened it. Reload it to download what it shows now.",
       },
     });
+    // The question and the dashboard are read in a turn of the person's: with none to take and
+    // no line to wait in, the turn is what refuses them, before either is read.
+    const limits = world.server.services.pipeline.limits;
+    const before = { perUser: limits.perUser, userTurnQueueLength: limits.userTurnQueueLength };
+    Object.assign(limits, { perUser: 0, userTurnQueueLength: 0 });
+    try {
+      expect((await ofQuestion(question.revision)).json).toMatchObject({
+        error: { code: "rate-limited" },
+      });
+      expect((await ofCard(shown)).json).toMatchObject({ error: { code: "rate-limited" } });
+    } finally {
+      Object.assign(limits, before);
+    }
     // Nothing was recorded as downloaded for the refusals.
     const recorded = await downloads();
     expect(recorded.filter((run) => run.questionId === question.id)).toHaveLength(4);

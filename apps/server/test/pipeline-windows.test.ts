@@ -1448,6 +1448,49 @@ describe("one person scrolling", () => {
     expect(recorded?.readingId).not.toBeNull();
   });
 
+  it("reads nothing of the application database before the person's turn, on each route", async () => {
+    const limits = world.server.services.pipeline.limits;
+    const before = { perUser: limits.perUser, userTurnQueueLength: limits.userTurnQueueLength };
+    const card = await cardAt();
+    // Revisions nobody read: refused for them only once the question or dashboard is read.
+    const asks = {
+      question: () =>
+        runEvents(world.clients.viewer, runRoutes.questionWindow, {
+          params: { id: small },
+          body: { revision: 999, view: BY_CUSTOMER, window: rowsAfter(null, 10), reading: null },
+        }),
+      card: () =>
+        runEvents(world.clients.viewer, runRoutes.cardWindow, {
+          params: { id: board.id, cardId: board.cardId },
+          body: {
+            revision: card.revision,
+            questionRevision: 999,
+            view: BY_CUSTOMER,
+            window: rowsAfter(null, 10),
+            reading: null,
+          },
+        }),
+    };
+    for (const [route, ask] of Object.entries(asks)) {
+      expect({ route, refusal: refusalOf(await ask()).code }).toEqual({
+        route,
+        refusal: "conflict",
+      });
+    }
+    // No turn for the person, and no line to wait in: the turn is what refuses them.
+    Object.assign(limits, { perUser: 0, userTurnQueueLength: 0 });
+    try {
+      for (const [route, ask] of Object.entries(asks)) {
+        expect({ route, refusal: refusalOf(await ask()).code }).toEqual({
+          route,
+          refusal: "rate-limited",
+        });
+      }
+    } finally {
+      Object.assign(limits, before);
+    }
+  });
+
   it("twenty windows asked at once by one person leave another person served", {
     timeout: 120_000,
   }, async () => {
