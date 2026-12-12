@@ -1,6 +1,6 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { postgresDriver, type SyncedKind } from "@novi/connectors";
+import { keepsServiceWords, postgresDriver, type SyncedKind } from "@novi/connectors";
 import {
   DEFAULT_ADMISSION,
   datasourceRoutes,
@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { syncedEngine } from "../src/engines.ts";
 import { createOidcProvider } from "../src/identity/oidc/provider.ts";
 import { createSignInRegistry } from "../src/identity/providers.ts";
+import { freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
 const secret = "private-form-value";
@@ -221,6 +222,36 @@ describe("names a form offers", () => {
       "datasource-unavailable",
     );
   }, 20_000);
+  it.skipIf(!hasPostgres)(
+    "lists a live database's schemas before the source is saved",
+    async () => {
+      const database = await freshDatabase();
+      try {
+        const url = new URL(database.url);
+        const settings = {
+          host: url.hostname,
+          port: Number(url.port),
+          database: url.pathname.slice(1),
+          user: decodeURIComponent(url.username),
+          password: decodeURIComponent(url.password),
+          tls: "disable",
+        };
+        const body = {
+          owner: { kind: "datasource" as const, engine: "postgres" },
+          list: "schemas",
+          search: "PubL",
+          settings,
+        };
+        if (!keepsServiceWords([settings.password])) {
+          await admin.fails(route, { body }, "datasource-unavailable");
+        } else {
+          expect(await admin.ok(route, { body })).toEqual({ choices: ["public"], more: 0 });
+        }
+      } finally {
+        await database.drop();
+      }
+    },
+  );
   it("lists through the provider's own fetch with its saved secret", async () => {
     const provider = await admin.ok(signInProviderRoutes.create, {
       body: {
