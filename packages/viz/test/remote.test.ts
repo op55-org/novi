@@ -803,20 +803,81 @@ describe("a reading's length", () => {
     ).toBeUndefined();
   });
 
-  it("lets a person jump into it, and a window too far is refused on its own, its rows not loaded", async () => {
+  it("stands for no more rows than a jump reaches, which every row of it is read from", async () => {
+    const rows = Array.from({ length: 3_000 }, (_, index) => ({
+      id: index + 1,
+      key: index,
+      team: "t",
+    }));
+    const server = new WindowsFixture({ columns: KEYS, rows, estimate: 3_000, maxSkip: 200 });
+    const model = gridOver(server, KEYS, ["id"]);
+    const source = sourceOf(model);
+    /** The furthest place the source was given: the end of the furthest window read. */
+    const furthest = () =>
+      Math.max(
+        ...server.asked.map((ask) =>
+          ask.window.part === "totals" ? 0 : ask.placeAt + ask.window.skip + ask.window.limit,
+        ),
+      );
+    /** The list stands for the rows a jump reaches past the furthest place, and none of it was refused. */
+    const reachable = () => {
+      expect(model.status.refused).toBeNull();
+      expect(model.rowCount).toBe(Math.min(3_000, furthest() + 200));
+      expect(model.status.estimate).toBe(model.rowCount);
+    };
+    const reads = async (row: number) => {
+      model.scrollTo({ top: row * model.rowHeight });
+      await until(loaded(model, row));
+      reachable();
+    };
+    await until(loaded(model, 0));
+    // The table's own estimate stays the source's, for the page to say.
+    expect(source.estimate()).toBe(3_000);
+    reachable();
+    expect(model.rowCount).toBeLessThan(3_000);
+
+    // Jumps down to the end of the list: each reads, and the list grows by the jump.
+    const gaps: [number, number][] = [];
+    while (model.rowCount < 3_000) {
+      const before = furthest();
+      const end = model.rowCount - 1;
+      await reads(end);
+      gaps.push([before, end]);
+    }
+    expect(gaps.length).toBeGreaterThan(5);
+    // Back up to the top, and into the middle of each gap a jump left: every row is read.
+    await reads(0);
+    for (const [from, to] of gaps) await reads(Math.floor((from + to) / 2));
+    model.dispose();
+  });
+
+  it("refuses a window the source cannot reach on its own, its rows not loaded", async () => {
     const rows = Array.from({ length: 300 }, (_, index) => ({
       id: index + 1,
       key: index,
       team: "t",
     }));
-    const server = new WindowsFixture({ columns: KEYS, rows, estimate: 300, maxSkip: 50 });
+    const server = new WindowsFixture({ columns: KEYS, rows, estimate: 300 });
     const model = gridOver(server, KEYS, ["id"]);
     await until(loaded(model, 0));
-    expect(model.status.estimate).toBe(300);
-    expect(model.rowCount).toBe(300);
+    // Nothing more is asked until the person scrolls.
+    let asked = -1;
+    await until(() => {
+      const settled = server.asked.length === asked;
+      asked = server.asked.length;
+      return settled;
+    });
+    // The database cannot skip so far (the server's `outOfReach`).
+    server.fail(
+      new NoviError(
+        "invalid-request",
+        "The data source cannot skip this far past the last rows it read. Scroll down to these rows, sort the other way, or filter the table.",
+        { details: { reading: "too-far" } },
+      ),
+    );
     model.scrollTo({ top: 200 * model.rowHeight });
     await until(() => model.status.refused !== null);
-    expect(model.status.refused?.message).toMatch(/can jump at most 50 rows/);
+    expect(model.status.refused?.message).toMatch(/cannot skip this far/);
     const at = Math.ceil(model.top / model.rowHeight);
     expect(model.row(at)).toMatchObject({ kind: "placeholder", state: "refused" });
     // Not a failure: nothing offers to try again.

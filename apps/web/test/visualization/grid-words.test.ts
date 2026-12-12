@@ -33,7 +33,7 @@ describe("the words of Novi's grids", () => {
 
   it("says a failure once, in Novi's sentence, and a row that was not read in one word", () => {
     const busy = "You already have 4 queries running.";
-    const words = gridMessages(busy);
+    const words = gridMessages({ failure: busy });
     const sentence = `Some rows could not be read. ${busy}`;
     expect(words.someRowsFailed).toBe(sentence);
     expect(words.rowsCouldNotLoad(busy)).toBe(sentence);
@@ -44,6 +44,17 @@ describe("the words of Novi's grids", () => {
     expect(words.rowsChanged).toBe("These rows are out of date.");
     for (const word of [words.rowsFailed, words.notLoaded]) expect(word).toMatch(/^\p{L}+$/u);
     expect([words.tryAgain, words.refresh]).toEqual(["Retry", "Refresh"]);
+  });
+
+  it("says the table's own estimate of its rows where the grid is given fewer", () => {
+    // The grid stands for the rows a jump reaches; the table holds about 1.2 billion.
+    const words = gridMessages({ estimate: () => 1.2e9 });
+    expect(words.estimate({ count: 102_400, of: "rows" })).toBe("About 1.2 billion rows");
+    expect(words.estimate({ count: 40, of: "groups" })).toBe("About 40 groups");
+    // None known: what the grid holds.
+    expect(gridMessages({ estimate: () => null }).estimate({ count: 300, of: "rows" })).toBe(
+      "About 300 rows",
+    );
   });
 
   it("counts as a person reads a count", () => {

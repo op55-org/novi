@@ -1128,7 +1128,7 @@ describe("a reading and its places", () => {
 });
 
 describe("what one window may cost", () => {
-  it("skips at most the server's bound past its place: one under, at, and one over", async () => {
+  it("skips at most the server's bound past its place, which its reading says: one under, at, and one over", async () => {
     const limits = world.server.services.pipeline.limits;
     const before = limits.maxSkipRows;
     limits.maxSkipRows = 100;
@@ -1143,6 +1143,8 @@ describe("what one window may cost", () => {
           await table.window(world.clients.viewer, BY_CUSTOMER, rowsAfter(null, 5, skip), null),
         );
         expect(resultRows(answer.result).map((row) => row.id)).toEqual(ids.slice(skip, skip + 5));
+        // The table stands for no more rows than a jump reaches.
+        expect(answer.end.reading.maxSkip).toBe(100);
       }
       expect(
         refusalOf(

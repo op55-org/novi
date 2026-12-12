@@ -315,13 +315,14 @@ export function readingExpired(
   return ttl > 0 && age > ttl * 1000;
 }
 
-/** A reading as an answer carries it. */
-export function readingOf(token: string, reading: Reading): ViewReading {
+/** A reading as an answer carries it, with the most rows a window may skip (`maxSkipRows`). */
+export function readingOf(token: string, reading: Reading, maxSkipRows: number): ViewReading {
   return {
     token,
     startedAt: new Date(reading.startedAt).toISOString(),
     ...(reading.asOf === null ? {} : { asOf: new Date(reading.asOf).toISOString() }),
     estimate: reading.estimate,
+    maxSkip: maxSkipRows,
   };
 }
 

@@ -547,6 +547,34 @@ describe("a table the row limit cut", () => {
     expect(said.filter((text) => text.includes(busy))).toHaveLength(1);
   });
 
+  it("stands on its bar for the rows a jump reaches, and says the table's own estimate", async () => {
+    const { api, windows } = shop();
+    windows.maxSkip = 1_000;
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    // The line and the grid's description say the table's estimate, not the bar's length.
+    await lineSays(/^About 3 thousand rows · Opened/);
+    const answer = await answerRegion();
+    const scroller = answer.querySelector<HTMLElement>(".hg-scroller");
+    const body = answer.querySelector<HTMLElement>(".hg-body");
+    if (scroller === null || body === null) throw new Error("No grid.");
+    const described = () =>
+      (scroller.getAttribute("aria-describedby") ?? "")
+        .split(" ")
+        .map((id) => document.getElementById(id)?.textContent ?? "")
+        .join(" ");
+    await waitFor(() => expect(described()).toContain("About 3 thousand rows"));
+    // A drag to the bar's end reads the rows there, past the first 2,000: none is refused.
+    scroller.scrollTop = Number.parseFloat(body.style.height);
+    fireEvent.scroll(scroller);
+    await waitFor(async () =>
+      expect(Math.max(...(await idsShown()).map(Number))).toBeGreaterThan(2_000),
+    );
+    expect(shown(answer, /jump at most/)).toHaveLength(0);
+    expect(await unreadRows()).toEqual([]);
+    expect(described()).toContain("About 3 thousand rows");
+  });
+
   it("says once why a window too far is not read, offering no Retry", async () => {
     const { api, windows } = shop();
     const far =

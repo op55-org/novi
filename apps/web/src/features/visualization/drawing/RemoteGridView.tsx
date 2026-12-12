@@ -157,7 +157,10 @@ export function RemoteGridView({
   );
   // Made once per source, zone, and locale; later options and words are applied below.
   const model = useMemo(() => {
-    const made = createRemoteGridModel({ ...options, messages: gridMessages() });
+    const made = createRemoteGridModel({
+      ...options,
+      messages: gridMessages({ estimate: source.estimate }),
+    });
     madeWith.set(made, options);
     failureSaid.set(made, "");
     return made;
@@ -212,8 +215,8 @@ export function RemoteGridView({
   useLayoutEffect(() => {
     if (failureSaid.get(model) === failure) return;
     failureSaid.set(model, failure);
-    model.update({ messages: gridMessages(failure) });
-  }, [model, failure]);
+    model.update({ messages: gridMessages({ failure, estimate: source.estimate }) });
+  }, [model, failure, source]);
 
   const onSortRequest = (request: GridSortRequest) => {
     // Asked of a grid that has changed since: not about what it shows now.

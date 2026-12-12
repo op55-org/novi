@@ -2968,7 +2968,7 @@ The contract is `core`'s `view.ts` and `reading.ts`.
 | --- | --- |
 | View (`TableView`, `version` 1) | `sort`: columns of the result, each ascending or descending, missing values last. `groups`: levels (`by`), each a grouping with a kind (`value`, a column's values as shown; a time's `bucket` and a number's `bin` are to come, in the words of `time.ts` and `bins.ts`), aggregates by name, and the groups' order. `totals`: aggregates by name. An aggregate is how many rows, or `count`, `sum`, `avg`, `min`, or `max` of a column; an aggregation of the question's own by its name (an average, a distinct count, recomputed from the rows it was made of) is to come. |
 | Window (`ViewWindow`) | `rows` or `groups`, of the whole answer or of an open group (`parent`, its groupings' values), from the top or `after` a place the server gave, skipping `skip`, at most `limit` (10,000, and the run's own limits); or `totals`. |
-| Reading (`ViewReading`) | The windows of one answer, read one after another: a token the server seals, when the reading began, when a synced source's copy was taken, and the engine's estimate of the rows. |
+| Reading (`ViewReading`) | The windows of one answer, read one after another: a token the server seals, when the reading began, when a synced source's copy was taken, the engine's estimate of the rows, and the most rows a window may skip past a place (`maxSkip`, the server's `NOVI_TABLE_MAX_SKIP_ROWS`). |
 | Answer | The window's rows as a result set (for groups, the grouping and the aggregates; for totals, one row), then where it leaves its list (`ViewWindowEnd`): whether more follow (`more`), the place the next window starts after (`next`), why the list cannot be read on past it (`stop`), and for groups each group's rows and how many rows or groups opening it lists. |
 
 Each run route has a window route beside it, streamed as a run is:
@@ -3111,18 +3111,25 @@ to 2.1 s after a place). So:
   depth bound, since each window costs what the one before did. Where the
   reading holds an estimate (Counting, below), each window of the
   ungrouped list carries it (`RowsWindow.estimate`) until the last says
-  the length, and the grid is as long as the estimate: its scrollbar
-  stands for every row, and a drag jumps into the list as below. Without
-  one the scrollbar grows as rows are read: its thumb stands for the rows
-  read so far and a block, and reaching the middle of 300,000 rows takes
-  about 150 drags to the bottom.
+  the length, and the grid is as long as the estimate, but never longer
+  than one jump reaches: the furthest place read and the most a window
+  skips past it (`ViewReading.maxSkip`, the server's setting, below). Its
+  scrollbar stands for those rows, so a drag anywhere on it jumps into
+  the list as below and is never refused for the distance, and the bar
+  grows by a jump as each is read. The line under the table and the
+  grid's description say the table's own estimate. Without one the
+  scrollbar grows as rows are read: its thumb stands for the rows read so
+  far and a block, and reaching the middle of 300,000 rows takes about 150
+  drags to the bottom.
 - A list whose length is known (its last window was read, or it is a
   group, whose rows its window of groups counted) or estimated can be
   jumped into, and a window then skips from the nearest place. A jump skips at most
   `NOVI_TABLE_MAX_SKIP_ROWS` rows past its place (100,000 unless set, at most
   10,000,000; a million costs from three to ninety times a first window,
-  as measured below). Past it the window is refused, Herceg's
-  `window-refused`: its rows say "Unread", and the grid's notice says why
+  as measured below). A list of rows whose length is estimated never
+  reaches past it (above); a group's rows, as many as its group counted,
+  can, and a jump that far into a group meets it. Past it the window is
+  refused, Herceg's `window-refused`: its rows say "Unread", and the grid's notice says why
   and what to do (scroll to the rows, sort the other way, or filter),
   with no Retry, since asking again cannot change it; the rows are asked
   for again as they come back into view, from a place nearer then. Never

@@ -39,6 +39,12 @@ export const viewReadingSchema = z.strictObject({
    * otherwise. Never a count Novi ran.
    */
   estimate: z.number().nullable(),
+  /**
+   * The most rows a window may skip past a place: the server's setting. A
+   * table stands for no more rows than this past the furthest it read, so
+   * every row it shows can be read.
+   */
+  maxSkip: z.number().int().min(0),
 });
 export type ViewReading = z.infer<typeof viewReadingSchema>;
 

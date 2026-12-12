@@ -65,9 +65,12 @@ import { FALSE_LABEL, TRUE_LABEL } from "./table.ts";
  * keys its groups exactly. Text is sorted and grouped as the database
  * orders and compares it, which the source's schema declares
  * (`tableSchema`). The reading's estimate of the answer's rows, where the
- * server gives one, is the list's length until its end is read; a window
- * too far past what was read is refused on its own (`window-refused`), in
- * the reading's words, and asked again as the person reads on to it.
+ * server gives one, is the list's length until its end is read, but no
+ * more than a jump reaches past the furthest place read (`maxSkip`), so
+ * every row of the list can be read; a window the server refuses as too
+ * far (a group's rows past the bound, a jump the engine cannot reach) is
+ * refused on its own (`window-refused`), in the reading's words, and
+ * asked again as the person reads on to it.
  */
 
 /** What a table's source asks of the server: a window of the page's answer under a view. */
@@ -143,6 +146,13 @@ export interface TableSource extends GridSource {
    * that handed a reading to the page (`restart`) reads again.
    */
   freshen(): void;
+  /**
+   * How many rows the answer holds by the engine's statistics, as the
+   * latest reading's windows say; null where none is known. What the table
+   * says of its length: the grid is given no more rows than a jump reaches
+   * (`ViewReading.maxSkip`), so its own estimate may be less.
+   */
+  estimate(): number | null;
   /**
    * The digits the number `value` of `field` stands for in the row at
    * `place` of the latest reading, where its double is not them or it is a
@@ -293,6 +303,21 @@ interface Reading {
   lists: Map<string, List>;
   /** The engine's estimate of the answer's rows, as its latest window gave it. */
   estimate: number | null;
+  /** The most rows a window may skip past a place, as its latest window gave it; null before one. */
+  maxSkip: number | null;
+}
+
+/**
+ * How long a list of rows may stand to be, given the reading's estimate:
+ * no more than its furthest place and the most a window skips past it,
+ * which every row before can be read from (each is read from the nearest
+ * place before it).
+ */
+function reachable(list: List, estimate: number, maxSkip: number | null): number {
+  if (maxSkip === null) return estimate;
+  let furthest = 0;
+  for (const at of list.places.keys()) if (at > furthest) furthest = at;
+  return Math.min(estimate, furthest + maxSkip);
 }
 
 /**
@@ -333,6 +358,7 @@ export function tableSource(options: TableSourceOptions): TableSource {
   let exactRows: { snapshot: string; lists: Map<string, Map<number, Map<string, string>>> } | null =
     null;
   let made = 0;
+  let latest: Reading | null = null;
   let freshen = options.fresh === true;
   const sorted = JSON.stringify(
     (options.sorted ?? []).map((key) => ({ column: key.field, direction: direction(key) })),
@@ -361,7 +387,14 @@ export function tableSource(options: TableSourceOptions): TableSource {
       queueMicrotask(restart);
     }
     made += 1;
-    const reading: Reading = { token: null, fresh: freshen, lists: new Map(), estimate: null };
+    const reading: Reading = {
+      token: null,
+      fresh: freshen,
+      lists: new Map(),
+      estimate: null,
+      maxSkip: null,
+    };
+    latest = reading;
     freshen = false;
     const id = `reading-${made}`;
     readings.set(id, reading);
@@ -403,6 +436,7 @@ export function tableSource(options: TableSourceOptions): TableSource {
     }
     reading.token = answer.reading.token;
     reading.estimate = answer.reading.estimate;
+    reading.maxSkip = answer.reading.maxSkip;
     options.onReading?.({
       reading: answer.reading,
       ...(answer.stop === undefined ? {} : { stop: answer.stop }),
@@ -459,6 +493,7 @@ export function tableSource(options: TableSourceOptions): TableSource {
       ended = false;
       restarted = false;
     },
+    estimate: () => latest?.estimate ?? null,
     exact(place, field, value) {
       if (exactRows === null) return undefined;
       const view = ownOrder(viewOfQuery(place.query));
@@ -537,10 +572,11 @@ export function tableSource(options: TableSourceOptions): TableSource {
         }
         if (total !== null && list.total === null) list.total = total;
         // About how long the answer is, until its end is read: the reading's estimate, which tells
-        // only of the rows of an answer that is a table whole, not of groups.
+        // only of the rows of an answer that is a table whole, not of groups; and never past what
+        // a jump reaches, so the list grows as the person reads on and no row of it is refused.
         const estimate =
           total === null && part === "rows" && by.length === 0 && reading.estimate !== null
-            ? { estimate: reading.estimate }
+            ? { estimate: reachable(list, reading.estimate, reading.maxSkip) }
             : {};
         const base = {
           revision: request.revision,

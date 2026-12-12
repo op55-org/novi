@@ -67,7 +67,12 @@ describe("a window", () => {
 
   it("is answered with its rows, whether more follow, and where the next starts", () => {
     const answer = {
-      reading: { token: "sealed", startedAt: "2026-12-11T15:04:00.000Z", estimate: 1.2e9 },
+      reading: {
+        token: "sealed",
+        startedAt: "2026-12-11T15:04:00.000Z",
+        estimate: 1.2e9,
+        maxSkip: 100_000,
+      },
       result: {
         version: 1,
         runId: "run",

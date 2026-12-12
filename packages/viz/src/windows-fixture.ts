@@ -107,7 +107,11 @@ export class WindowsFixture {
     const reading = this.#readings.get(readingId);
     const token = `token:${readingId}:${this.asked.length}`;
     const window = ask.window;
-    const end = { startedAt: reading?.startedAt ?? "", estimate: this.estimate };
+    const end = {
+      startedAt: reading?.startedAt ?? "",
+      estimate: this.estimate,
+      maxSkip: this.maxSkip,
+    };
     if (window.part === "totals") {
       this.asked.push({ ...ask, readingId, placeAt: 0 });
       const rows = this.#listed(ask.view, []);

@@ -2335,7 +2335,11 @@ function answerWindow(context: RunContext, asOf: number | null): void {
   context.result = answered.result;
   context.windowEnd = {
     ...answered.end,
-    reading: readingOf(sealReading(secrets, run.binding, reading), reading),
+    reading: readingOf(
+      sealReading(secrets, run.binding, reading),
+      reading,
+      context.env.services.pipeline.limits.maxSkipRows,
+    ),
   };
 }
 

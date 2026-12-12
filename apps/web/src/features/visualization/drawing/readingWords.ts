@@ -81,11 +81,20 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
  * of the latest failure of a table that reads on, which the notice under
  * its rows says beside Retry; Herceg's notice takes no reason of its own
  * (it announces one), so the view gives these words anew as it changes.
+ * `estimate` is the table's own estimate of its rows, which its
+ * description says where the grid is given fewer (no more than a jump
+ * reaches: `TableSource.estimate`).
  *
  * A failed or refused row says one word, "Unread": the notice beside it
  * says why, once.
  */
-export function gridMessages(failure = ""): Required<GridMessages> {
+export function gridMessages({
+  failure = "",
+  estimate,
+}: {
+  failure?: string;
+  estimate?: () => number | null;
+} = {}): Required<GridMessages> {
   return {
     instructions: ({ kind, grouped, copy }) => {
       const remote = kind === "remote" || kind === "remote pivot";
@@ -229,7 +238,7 @@ export function gridMessages(failure = ""): Required<GridMessages> {
     totalsCouldNotLoad: totalsFailedText,
     estimate: ({ count, of }) =>
       of === "rows"
-        ? t("About {amount} rows", { amount: roughly(count) })
+        ? t("About {amount} rows", { amount: roughly(estimate?.() ?? count) })
         : t("About {amount} groups", { amount: roughly(count) }),
     sourceSelects: t("This row is selected where it matches the selection"),
     tooManyExpanded: (most) => t("At most {most} groups can be expanded at once", { most }),
