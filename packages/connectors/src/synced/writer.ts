@@ -1,6 +1,7 @@
 import { type EngineHost, GRACE_MS, HostLauncher } from "../host/process.ts";
 import {
   type CopyDeclaration,
+  checkPlace,
   type TableStart,
   WIDEST_WRITER_MB,
   type WorkingCopyOptions,
@@ -65,9 +66,12 @@ export class WorkingCopy {
     await this.#step(this.#host.pipe.call("begin", table, replaces));
   }
   async write(table: string, batch: PullBatch): Promise<number> {
+    // A service's place can nest too deeply even for the channel's serializer.
+    checkPlace(table, batch.resume, "resume");
     return (await this.#step(this.#host.pipe.call("write", table, batch))).written;
   }
   async end(table: string, end: PullEnd): Promise<void> {
+    checkPlace(table, end.mark, "mark");
     await this.#step(this.#host.pipe.call("end", table, end));
   }
 

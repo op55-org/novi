@@ -269,6 +269,10 @@ describe("the store's bounds", { timeout: 120_000 }, () => {
       [{ link: "a\u0000b" }, /a character that cannot be stored/],
       [{ link: "\ud800" }, /a character that cannot be stored/],
       [deep, /nests deeper than 32 levels/],
+      [
+        JSON.parse(`${"[".repeat(5000)}1${"]".repeat(5000)}`) as Json,
+        /nests deeper than 32 levels/,
+      ],
       [{ link: "x".repeat(MAX_PLACE_BYTES + 1) }, /too large|larger than 64 KB/],
       [{ at: Number.NaN } as unknown as Json, /not finite/],
     ];
