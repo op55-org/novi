@@ -44,22 +44,12 @@ export function Entries({
 }: EntriesProps) {
   return (
     <div className="ui-entries">
-      {entries.length > 0 ? (
-        <ul className="ui-entries__list" aria-label={listLabel}>
-          {entries.map((entry) => (
-            <li key={entry.key} className="ui-entry">
-              <span className="ui-entry__text">{markBlanks(entry.text)}</span>
-              <IconButton
-                size="compact"
-                variant="quiet"
-                label={removeLabel(entry.text)}
-                icon={<X />}
-                onClick={() => onRemove(entry.key)}
-              />
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <EntryList
+        entries={entries}
+        listLabel={listLabel}
+        removeLabel={removeLabel}
+        onRemove={onRemove}
+      />
       <TextField
         autoComplete="off"
         spellCheck={false}
@@ -74,4 +64,33 @@ export function Entries({
       />
     </div>
   );
+}
+
+/** The chosen names, including any entered by hand, each removable on its own. */
+export function EntryList({
+  entries,
+  listLabel,
+  removeLabel,
+  onRemove,
+  disabled,
+}: Pick<EntriesProps, "entries" | "listLabel" | "removeLabel" | "onRemove"> & {
+  disabled?: boolean | undefined;
+}) {
+  return entries.length > 0 ? (
+    <ul className="ui-entries__list" aria-label={listLabel}>
+      {entries.map((entry) => (
+        <li key={entry.key} className="ui-entry">
+          <span className="ui-entry__text">{markBlanks(entry.text)}</span>
+          <IconButton
+            size="compact"
+            disabled={disabled}
+            variant="quiet"
+            label={removeLabel(entry.text)}
+            icon={<X />}
+            onClick={() => onRemove(entry.key)}
+          />
+        </li>
+      ))}
+    </ul>
+  ) : null;
 }

@@ -23,7 +23,44 @@ const controlBase = {
   advanced: z.boolean().optional(),
 };
 
+/** A list named by the form's owner. Only visible prerequisites must be filled. */
+export const formListSchema = z.strictObject({
+  list: z.string().min(1).max(64),
+  requires: z.array(z.string().min(1).max(64)).max(64),
+});
+export type FormList = z.infer<typeof formListSchema>;
+
+/** Names can always be typed. Several are kept one per line, optionally with a detail after a colon. */
+export const listedControlSchema = formListSchema.extend({
+  ...controlBase,
+  kind: z.literal("listed"),
+  multiple: z.boolean(),
+  /** Also accept commas between names, as in a pasted list. */
+  commas: z.boolean().optional(),
+  /** Each name takes a second field, stored as "name: detail". */
+  detailLabel: z.string().min(1).max(120).optional(),
+});
+export type ListedControl = z.infer<typeof listedControlSchema>;
+
+/** One bounded answer. A null count means the service has more but gave no total. */
+export const FORM_CHOICE_LIMIT = 100;
+export const FORM_CHOICE_LENGTH = 512;
+export const formChoicesSchema = z.strictObject({
+  choices: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .max(FORM_CHOICE_LENGTH)
+        .refine((name) => !/[\r\n]/.test(name) && !name.includes("\0")),
+    )
+    .max(FORM_CHOICE_LIMIT),
+  more: z.number().int().nonnegative().nullable(),
+});
+export type FormChoices = z.infer<typeof formChoicesSchema>;
+
 export const formControlSchema = z.discriminatedUnion("kind", [
+  listedControlSchema,
   z.strictObject({
     ...controlBase,
     kind: z.literal("text"),
@@ -88,4 +125,62 @@ export function secretKeys(spec: FormSpec): string[] {
   return spec.sections.flatMap((section) =>
     section.controls.filter((control) => control.kind === "secret").map((control) => control.key),
   );
+}
+
+/** Whether a control shows, taking the controlling setting's default into account. */
+export function formControlShown(
+  control: FormControl,
+  value: FormValue,
+  all: readonly FormControl[],
+): boolean {
+  const condition = control.visibleWhen;
+  if (!condition) return true;
+  const other = all.find((candidate) => candidate.key === condition.key);
+  const current = value[condition.key] ?? (other && "default" in other ? other.default : undefined);
+  return condition.in.some((allowed) => allowed === current);
+}
+
+/** The owner must have declared the list on a control the person can see. */
+export function offeredFormList(
+  spec: FormSpec,
+  list: string,
+  value: FormValue,
+  schemas?: FormList,
+): FormList | undefined {
+  if (schemas?.list === list) return schemas;
+  const controls = spec.sections.flatMap((section) => section.controls);
+  for (const control of controls) {
+    if (
+      control.kind === "listed" &&
+      control.list === list &&
+      formControlShown(control, value, controls)
+    )
+      return control;
+  }
+  return undefined;
+}
+
+/** A stored secret counts only while the person has left it untouched. */
+export function canListChoices(
+  spec: FormSpec,
+  list: FormList,
+  value: FormValue,
+  stored: Readonly<Record<string, { set: boolean }>> = {},
+): boolean {
+  const controls = spec.sections.flatMap((section) => section.controls);
+  return list.requires.every((key) => {
+    const control = controls.find((candidate) => candidate.key === key);
+    if (!control) return false;
+    if (!formControlShown(control, value, controls)) return true;
+    let current = value[key];
+    if (current === undefined) {
+      if (control.kind === "secret") return stored[key]?.set === true;
+      if ("default" in control) current = control.default;
+    }
+    return (
+      current !== undefined &&
+      current !== null &&
+      (typeof current !== "string" || current.trim() !== "")
+    );
+  });
 }

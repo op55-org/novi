@@ -1,6 +1,8 @@
 import type {
   BaseType,
   ColumnDecoding,
+  FormChoices,
+  FormList,
   FormSpec,
   FormValue,
   NativeSyntax,
@@ -223,6 +225,19 @@ export interface ConnectContext {
 /** How many statements a source runs at once where nothing says otherwise (`Driver.defaultStatementLimit`). */
 export const DEFAULT_STATEMENT_LIMIT = 16;
 
+/** Lists at most `limit` names from a partial form. Pass the signal through to every request. */
+export type ListChoices<Context> = (
+  config: FormValue,
+  context: Context,
+  request: {
+    list: string;
+    search: string;
+    limit: number;
+    signal: AbortSignal;
+    heldSecret: (value: string) => void;
+  },
+) => Promise<FormChoices>;
+
 export interface Driver {
   /** Its registry id, stored on each data source (`postgres`, `sqlite`). */
   id: string;
@@ -230,6 +245,10 @@ export interface Driver {
   displayName: string;
   /** The connection form. Controls of kind `secret` are stored encrypted. */
   form: FormSpec;
+  /** The sync's schema filter, where the engine can suggest names. */
+  schemaChoices?: FormList;
+  /** Names offered by the connection form or its schema filter. */
+  listChoices?: ListChoices<ConnectContext>;
   capabilities: DriverCapabilities;
   /**
    * How many statements a data source of this engine runs at once, all of

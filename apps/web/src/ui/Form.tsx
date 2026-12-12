@@ -8,6 +8,7 @@ import { Button } from "./Button.tsx";
 import { Field } from "./Field.tsx";
 import { type FormErrors, isVisible, type SecretsState } from "./formValue.ts";
 import { LinkButton } from "./Link.tsx";
+import { type AskForChoices, ListedSetting } from "./ListedChoices.tsx";
 import { NumberField } from "./NumberField.tsx";
 import { RadioGroup } from "./RadioGroup.tsx";
 import { Select } from "./Select.tsx";
@@ -16,6 +17,8 @@ import { TextArea, TextField } from "./TextField.tsx";
 
 export interface FormProps {
   spec: FormSpec;
+  /** Reads suggestions for this draft only. A form without it still accepts typed names. */
+  choices?: AskForChoices;
   value: FormValue;
   onChange: (value: FormValue) => void;
   /** Which secrets are already stored, so the form can say so and offer to replace them. */
@@ -54,6 +57,7 @@ const RADIO_LIMIT = 4;
  */
 export function Form({
   spec,
+  choices,
   value,
   onChange,
   secrets = {},
@@ -76,6 +80,7 @@ export function Form({
       key={control.key}
       serverFolders={serverFolders}
       control={control}
+      choices={choices}
       value={value[control.key]}
       stored={secrets[control.key]?.set === true}
       error={errors[control.key]}
@@ -145,6 +150,7 @@ export function AdvancedOptions({
 
 interface ControlProps {
   control: FormControl;
+  choices: AskForChoices | undefined;
   value: Json | undefined;
   /** For a secret: whether a value is stored. */
   stored: boolean;
@@ -177,6 +183,7 @@ function helpOf(control: FormControl, folders: readonly string[] | undefined): R
 
 function FormControlField({
   control,
+  choices,
   value,
   stored,
   error,
@@ -247,6 +254,25 @@ function FormControlField({
         </Field>
       );
     }
+    case "listed":
+      return (
+        <Field
+          id={id}
+          label={control.label}
+          help={control.help}
+          error={error}
+          optional={optional}
+          required={control.required}
+        >
+          <ListedSetting
+            control={control}
+            value={typeof value === "string" ? value : ""}
+            ask={choices}
+            disabled={disabled}
+            onChange={onChange}
+          />
+        </Field>
+      );
     case "number":
       return (
         <Field

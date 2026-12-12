@@ -31,7 +31,9 @@ export interface ComboboxProps {
   /** Labels the search box: "Search tables". */
   searchLabel?: string;
   /** Shown when the search matches nothing. */
-  emptyText?: string;
+  emptyText?: string | null;
+  /** For lists read only while open. */
+  onOpenChange?: (open: boolean) => void;
   /**
    * Told what is typed, for a list the caller searches on the server:
    * `options` are then what it found, and are not narrowed here.
@@ -78,6 +80,7 @@ export function Combobox({
   searchLabel,
   emptyText,
   onSearch,
+  onOpenChange,
   more,
   disabled,
   invalid,
@@ -98,7 +101,11 @@ export function Combobox({
         ? { "aria-labelledby": fieldLabel }
         : { "aria-label": searchLabel };
   const listId = useId();
-  const [open, setOpen] = useState(false);
+  const [open, setExpanded] = useState(false);
+  const setOpen = (next: boolean) => {
+    setExpanded(next);
+    onOpenChange?.(next);
+  };
   const [search, setSearch] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const selected = options.find((option) => option.value === value) ?? null;
@@ -120,6 +127,7 @@ export function Combobox({
   const choose = (option: ComboboxOption) => {
     onValueChange(option.value);
     setOpen(false);
+    if (onOpenChange) searchFor("");
   };
 
   const optionId = (index: number) => `${listId}-option-${index}`;
@@ -232,7 +240,7 @@ export function Combobox({
               onKeyDown={nav.onKeyDown}
             />
           </div>
-          {visible.length === 0 ? (
+          {visible.length === 0 && emptyText !== null ? (
             <p className="ui-listbox__empty" role="status">
               {emptyText ?? t("Nothing matches “{search}”.", { search })}
             </p>
