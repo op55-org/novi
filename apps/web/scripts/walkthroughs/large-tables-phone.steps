@@ -30,7 +30,7 @@
 # The card reads on as it is scrolled.
 /dashboard/${LARGE_DASHBOARD}
   expect=css=[data-card-id] .viz-reading [role=row][aria-rowindex="2"]
-  eval=(async () => { const scroller = document.querySelector("[data-card-id] .viz-reading .hg-scroller"); const deepest = () => Math.max(0, ...[...document.querySelectorAll("[data-card-id] .viz-reading .hg-body [role=row][aria-rowindex]")].map((row) => Number(row.getAttribute("aria-rowindex")))); for (let round = 0; round < 600 && deepest() < 12000; round++) { scroller.scrollTop = scroller.scrollHeight; await new Promise((done) => setTimeout(done, 100)); } if (deepest() < 12000) throw new Error("The card stopped at row " + deepest() + "."); })()
+  eval=(async () => { const box = document.querySelector("[data-card-id] .viz-reading"); const scroller = box.querySelector(".hg-scroller"); const read = () => Math.max(0, ...[...box.querySelectorAll(".hg-body [role=row][aria-rowindex]:not([data-state])")].map((row) => Number(row.getAttribute("aria-rowindex")))); const height = box.querySelector(".hg-body [role=row][aria-rowindex]").getBoundingClientRect().height; for (let round = 0; round < 600 && read() < 12000; round++) { const notice = box.querySelector(".hg-status"); if (notice !== null && !notice.hidden) throw new Error("The card says: " + notice.textContent); if (box.querySelector(".hg-body [role=row][data-state]") === null) scroller.scrollTop += 500 * height; await new Promise((done) => setTimeout(done, 100)); } if (read() < 12000) throw new Error("The card stopped at row " + read() + "."); })()
   expect-none=css=[data-card-id] .viz-reading .hg-body [aria-busy="true"]
   expect=css=[data-card-id] >> text=/Read since/
   wait=600
