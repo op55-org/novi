@@ -546,7 +546,11 @@ function moveTheRest(
   // Compare both views there too, keeping every static check above.
   const page = (run: Run, settings: StoredSettings): Seen => {
     const drawn = drawWith(implementation, id, run.result, settings, withResources, run.stats);
-    const markup = render(drawn.drawing, run.result, drawn.settings);
+    // Read the marks handed to the page, before an export replaces a layer.
+    const markup =
+      drawn.drawing.kind === "chart"
+        ? reported(drawn.drawing, SIZE).svg
+        : render(drawn.drawing, run.result, drawn.settings);
     return { drawn, shown: shownOf(drawn.drawing, markup), text: readText(markup), faults: [] };
   };
   for (const { path, control } of controlsOf(panel)) {

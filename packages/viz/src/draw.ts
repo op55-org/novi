@@ -359,7 +359,8 @@ export function chartToSVG(
   if (drawing.kind !== "chart") {
     throw new NoviError("unsupported", `A ${drawing.kind} is drawn as a page, not as an image.`);
   }
-  const options = { ...drawing.options, width: size.width, height: size.height };
+  const image = drawing.imageOptions?.(drawing.options) ?? drawing.options;
+  const options = { ...image, width: size.width, height: size.height };
   const settings = measureText === undefined ? {} : { measureText };
   // Each item carries its tooltip as a title, which viewers show under the
   // pointer; Herceg refuses titles for a custom mark, candles that merge

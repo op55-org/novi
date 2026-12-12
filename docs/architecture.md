@@ -4084,9 +4084,10 @@ address or credit.
   redraws with country outlines and says why beside the drawing. A
   failed view stays on outlines through refreshes. Opening it again
   tries the service afresh.
-- Pictures and server exports build the untiled drawing from the result
-  and saved settings. The download menu says so on a tiled map. No
-  image request to a tile service is needed for an export.
+- Pictures in the browser and in Node build the untiled drawing from
+  the result and saved settings. Direct SVG export of an interactive
+  drawing also restores the outlines and untiled projection. The
+  download menu says so on a tiled map. Neither path requests tiles.
 
 **A chart as a picture.** "Download" on a question's answer, on a
 dashboard card, and on a card's expanded view offers the drawing on

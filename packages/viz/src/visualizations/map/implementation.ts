@@ -266,6 +266,13 @@ export const implementation: VisualizationImplementation<MapSettings> = {
         : null;
     const failure = source && context.baseMapFailure;
     const tiles = source && !failure ? streetMap(source, context.width) : null;
+    const outlines = () =>
+      geoshape(worldTable(), {
+        id: "countries",
+        labelField: "name",
+        stroke: chrome.card,
+        strokeWidth: 0.6,
+      });
     const options: ChartConfig = {
       ...baseOptions(input, settings),
       fields,
@@ -280,16 +287,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
       ),
       ...(color ? { scales: { color: scale } } : {}),
       marks: [
-        ...(tiles
-          ? []
-          : [
-              geoshape(worldTable(), {
-                id: "countries",
-                labelField: "name",
-                stroke: chrome.card,
-                strokeWidth: 0.6,
-              }),
-            ]),
+        ...(tiles ? [] : [outlines()]),
         geopoint(points, {
           id: "points",
           latitude: latitude.name,
@@ -306,7 +304,23 @@ export const implementation: VisualizationImplementation<MapSettings> = {
       series,
       // The countries are the ground the points stand on, no row of the result.
       annotations: tiles ? [] : ["countries"],
-      ...(tiles ? { pictureNote: "Pictures use country outlines without the street map." } : {}),
+      ...(tiles
+        ? {
+            pictureNote: "Pictures use country outlines without the street map.",
+            imageOptions({
+              basemap: _tiles,
+              renderer: _canvas,
+              interaction: _zoom,
+              ...chart
+            }: ChartConfig) {
+              return {
+                ...chart,
+                projection: projectionFor(lat, lon, false),
+                marks: [outlines(), ...chart.marks],
+              };
+            },
+          }
+        : {}),
       ...(failure
         ? {
             layerNotice:

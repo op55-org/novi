@@ -322,6 +322,8 @@ export interface ChartDrawing {
   options: ChartConfig;
   /** What the chart shows in place of a layer that failed, in English. */
   layerNotice?: string;
+  /** How to replace an interactive layer when an existing drawing is exported directly. */
+  imageOptions?: (options: ChartConfig) => ChartConfig;
   /** What differs in a picture, said where it is offered. */
   pictureNote?: string;
   /** The series drawn, in legend order. */

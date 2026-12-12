@@ -1,6 +1,7 @@
 import type { BaseMap } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
+import { drawingToSVG, drawPicture } from "../../src/index.ts";
 import { map } from "../../src/visualizations/map/definition.ts";
 import { account, specOf } from "../accounting.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
@@ -189,6 +190,29 @@ describe("the street map", () => {
     expect(readDrawing(svg)).toEqual(readDrawing(render(plain.drawing, result)));
     expect(svg).not.toContain("tiles.example");
     expect(svg).toContain("Montenegro");
+  });
+
+  it("puts countries under points for direct SVG exports and Node pictures of a tiled question", async () => {
+    const result = fixtures.customersByCity();
+    const settings = { showBaseMap: true };
+    const context = { ...interactiveContext(), baseMap };
+    const tiled = await draw("map", result, settings, context);
+    const off = await draw("map", result, { showBaseMap: false }, context);
+    const exported = drawingToSVG(tiled, result, staticContext());
+    expect(readDrawing(exported)).toEqual(readDrawing(drawingToSVG(off, result, staticContext())));
+    const picture = drawPicture(await map.load(), "map", result, settings, {
+      title: "Customers",
+      locale: "en-US",
+      theme: "dark",
+    });
+    for (const svg of [exported, picture.svg]) {
+      expect(svg).toContain("Montenegro");
+      expect(svg).not.toContain("tiles.example");
+      expect(svg).not.toContain("<image");
+      expect(svg).not.toContain("© Example");
+    }
+    if (tiled.drawing.kind !== "chart") throw new Error("not a chart");
+    expect(tiled.drawing.options.basemap).toBeDefined();
   });
 
   it("restores outlines with one notice on failure and none when switched off", async () => {
