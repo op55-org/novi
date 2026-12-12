@@ -88,7 +88,8 @@ function room(held: number): RunRoom & { held: number; taken: number } {
   return {
     held,
     taken: 0,
-    ready: async () => {},
+    first: () => true,
+    turn: async () => {},
     ask: async () => {},
     take(bytes) {
       if (bytes > 0 && this.taken + bytes > this.held) return false;

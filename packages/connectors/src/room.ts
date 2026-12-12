@@ -17,6 +17,16 @@
  *   for the row's room and waits (`ask`). A row already in hand is never
  *   kept through a wait: `take` gives it room at once, or says no, and the
  *   driver drops it, keeping only its size.
+ * - **A connection and the first room are had together, or neither.** A
+ *   driver takes its run's first room once it holds what its statement
+ *   runs on (a connection, a thread) and before it sends the engine
+ *   anything (`first`, which never waits). Where the room is not there
+ *   it gives the connection back and waits for the run's turn holding
+ *   nothing (`turn`), then takes a connection again. So a run that waits
+ *   for memory holds no connection, which work needing no memory can use,
+ *   and a run that waits for a connection holds no memory, which only a
+ *   statement holding a connection gives back. `RunControl.leased` does
+ *   all of it.
  * - **A run that cannot have room gives back and runs again.** `ask`
  *   rejects, and `take` says no, when the run cannot have the room; the
  *   run's owner then gives back everything the run holds and runs it again
@@ -31,14 +41,20 @@ export interface RunRoom {
    */
   readonly taken: number;
   /**
-   * Takes what the run holds before its first row. A driver calls it once
-   * it holds what its statement runs on (a connection, a thread), and
-   * before it starts the statement, so a run never holds memory while it
-   * waits for a connection, which only a statement holding memory gives
-   * back. Rejects when the run cannot have it: the driver gives back what
-   * it holds and rethrows.
+   * Takes what the run holds before its first row, if it can have it now;
+   * false where it cannot, and then nothing is held. A driver calls it
+   * once it holds what its statement runs on (a connection, a thread) and
+   * before it sends the engine anything; on false it gives that back and
+   * waits for the run's turn (`turn`).
    */
-  ready(): Promise<void>;
+  first(): boolean;
+  /**
+   * Waits until the run may have its first room, holding nothing; the
+   * driver holds nothing of the engine's meanwhile, and takes the room
+   * with `first` once it has a connection again. Rejects when the run
+   * cannot have it: the driver rethrows.
+   */
+  turn(): Promise<void>;
   /**
    * Waits until the run holds room for `bytes` more than its rows take, up
    * to its result's limit: room for rows not taken in yet, which wait at
@@ -71,7 +87,8 @@ export function unboundedRoom(): RunRoom {
     get taken() {
       return taken;
     },
-    ready: () => Promise.resolve(),
+    first: () => true,
+    turn: () => Promise.resolve(),
     ask: () => Promise.resolve(),
     take: (bytes) => {
       taken += bytes;

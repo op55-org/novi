@@ -7,21 +7,33 @@ import { NoviError } from "@novi/core";
  * is up.
  *
  * - **A result holds what it has grown to.** A run that will execute takes
- *   a first grant (`reserveGrowing`: `grant` bytes, room for the first
+ *   a first grant (`firstPlace`: `grant` bytes, room for the first
  *   batch its driver builds and a small result beside it) once it has a
  *   connection to read with, and grows as its driver and its reader take
  *   rows in (`MemoryHold.grow`, through the run's room, `room.ts`), up to
  *   its result limit. A run of a small result holds about its first grant
  *   until it is read, then the result's size. A result whose size is known
- *   before it is read (a kept result read back, another server's), and a
- *   run that runs again with its whole limit, are reserved whole
- *   (`reserve`).
+ *   before it is read (a kept result read back, another server's) is
+ *   reserved whole (`reserve`).
+ * - **A run takes its room with its connection, or neither.** A run has a
+ *   place in the line (`MemoryPlace`), for its first grant or, where it
+ *   runs again, its whole limit. It takes the room only at once, holding
+ *   the connection it reads with (`take`); where the room is not there it
+ *   gives the connection back and waits for its turn holding nothing
+ *   (`turn`), in its place from where it first asked. So a run that waits
+ *   for memory holds no connection, and a run that waits for a connection
+ *   holds no memory. The line keeps the room it has reached a place with
+ *   from the places and reservations behind it until that place takes it
+ *   or leaves, never from a hold that grows.
  * - **The bound holds at every moment.** What holds count (`held`) never
  *   passes the limit. Beyond it, each executing run holds only what the
  *   driver contract lets a driver hold past its room: `READ_SLACK`, and
  *   one row its engine's library hands over whole, until it is measured.
  *   A row in hand is given room at once (`MemoryHold.growNow`) or dropped
- *   at once; a row left at its engine waits for room as a hold grows.
+ *   at once; a row left at its engine waits for room as a hold grows. Room
+ *   beyond what a run's rows need now (`spare`) is given only while
+ *   nothing waits to start, and never out of what the line keeps for a
+ *   place.
  * - **Every byte held is its person's.** The person of the run that makes a
  *   reservation (`personOf`) holds it from the start, running results
  *   included; the system's own work is one more person. **One person holds
@@ -69,13 +81,38 @@ export interface MemoryHold {
   /**
    * Holds `bytes` in all at once, if the server has the room now within
    * its person's share and no older hold waits to grow; false otherwise,
-   * holding what it held.
+   * holding what it held. With `spare`, the room is beyond what its rows
+   * need now: given only while no reservation or place waits for room, and
+   * not out of what the line keeps for a place it has reached.
    */
-  growNow(bytes: number): boolean;
+  growNow(bytes: number, spare?: boolean): boolean;
   /** Keeps `bytes` instead of what it held, at most what it holds. */
   shrink(bytes: number): void;
   /** Gives everything back; once only. */
   release(): void;
+}
+
+/**
+ * A run's place in the line for the room it takes once it can read: its
+ * first grant, or its whole limit.
+ */
+export interface MemoryPlace {
+  /**
+   * Takes its room now, where the line gives it: its hold, and the place
+   * has left the line. Null where it does not; the place then waits in the
+   * line, from where it first asked.
+   */
+  take(): MemoryHold | null;
+  /**
+   * Waits, holding nothing, until the line reaches the place with its
+   * room there; `take` then gives it, unless a hold that grew took it
+   * first. Rejects as a reservation's wait does (`MemoryRefusal`, or
+   * `query-cancelled` when `signal` aborts), and the place has then left
+   * the line. One wait at a time.
+   */
+  turn(signal: AbortSignal, waitUntil?: number): Promise<void>;
+  /** Leaves the line, ending a wait with `query-cancelled`; a place that took its room has left already. */
+  leave(): void;
 }
 
 /** Whose a reservation is: a person's id, or null for the system's own work. */
@@ -124,6 +161,12 @@ interface Waiter {
   bytes: number;
   /** The hold it grows; null for a reservation not made yet. */
   hold: Hold | null;
+  /**
+   * For a run's place: whether the line reaches it with its room there
+   * now, as the last look at the line found. Not set for a reservation or
+   * a hold that grows.
+   */
+  offered?: boolean;
   /** Called once it is admitted, after its bytes are counted. */
   admitted(): void;
   reject(error: unknown): void;
@@ -173,9 +216,16 @@ export class ResultMemory {
     return this.#heldBy.get(person) ?? 0;
   }
 
-  /** How many reservations and holds wait for room. */
+  /** How many reservations, places, and holds are in the line. */
   get waiting(): number {
     return this.#growing.length + this.#starting.length;
+  }
+
+  /** How many reservations and places wait for room the line has not reached them with. */
+  get starting(): number {
+    let count = 0;
+    for (const waiter of this.#starting) if (waiter.offered !== true) count++;
+    return count;
   }
 
   /** How many holds wait to grow. */
@@ -202,18 +252,58 @@ export class ResultMemory {
   }
 
   /**
-   * Reserves a first grant, as `reserve` does, for a result whose size is
-   * not known yet, of at most `cap` bytes (its result limit): it grows as
-   * its rows arrive (`MemoryHold.grow`).
+   * A place in the line for a first grant, as `person`'s: for a result
+   * whose size is not known yet, of at most `cap` bytes (its result
+   * limit), which grows as its rows arrive (`MemoryHold.grow`).
    */
-  reserveGrowing(
-    person: MemoryPerson,
-    cap: number,
-    signal: AbortSignal,
-    waitUntil?: number,
-  ): Promise<MemoryHold> {
-    const first = Math.max(0, Math.min(this.#grant, cap, this.#limit));
-    return this.#reserve(person, first, signal, waitUntil);
+  firstPlace(person: MemoryPerson, cap: number): MemoryPlace {
+    return this.place(person, Math.min(this.#grant, cap));
+  }
+
+  /** A place in the line for `bytes` (at most the whole limit), as `person`'s. */
+  place(person: MemoryPerson, bytes: number): MemoryPlace {
+    const wanted = Math.max(0, Math.min(bytes, this.#limit));
+    const waiter = this.#waiter(person, wanted, null, ignore, NEVER);
+    waiter.offered = false;
+    let left = false;
+    const join = () => {
+      if (!this.#starting.includes(waiter)) this.#starting.push(waiter);
+    };
+    return {
+      take: () => {
+        if (left) return null;
+        join();
+        this.#admit();
+        if (waiter.offered !== true) return null;
+        left = true;
+        this.#remove(waiter);
+        this.#settle(waiter);
+        return this.#hold(person, wanted);
+      },
+      turn: (signal, waitUntil) =>
+        new Promise<void>((resolve, reject) => {
+          if (left) {
+            reject(cancelled());
+            return;
+          }
+          join();
+          waiter.signal = signal;
+          waiter.admitted = resolve;
+          waiter.reject = (error) => {
+            // Its wait ended without its room: it is out of the line.
+            left = true;
+            reject(error);
+          };
+          // What the line said before does not count: it is looked at again.
+          waiter.offered = false;
+          this.#wait(waiter, waitUntil);
+        }),
+      leave: () => {
+        if (left) return;
+        left = true;
+        if (this.#starting.includes(waiter)) this.#leave(waiter, cancelled());
+      },
+    };
   }
 
   #reserve(
@@ -262,7 +352,7 @@ export class ResultMemory {
       return;
     }
     this.#admit();
-    if (!this.#isWaiting(waiter)) return;
+    if (!this.#isWaiting(waiter) || waiter.offered === true) return;
     const waitMs = Math.min(
       this.#waitMs,
       (waitUntil ?? Number.POSITIVE_INFINITY) - performance.now(),
@@ -298,7 +388,7 @@ export class ResultMemory {
         return state.bytes;
       },
       grow: (target, signal, waitUntil) => this.#grow(state, target, signal, waitUntil),
-      growNow: (target) => this.#growNow(state, target),
+      growNow: (target, spare) => this.#growNow(state, target, spare === true),
       shrink: (next) => {
         if (state.released || state.waiting !== null) return;
         const kept = Math.max(0, Math.min(state.bytes, next));
@@ -342,11 +432,20 @@ export class ResultMemory {
     });
   }
 
-  #growNow(hold: Hold, target: number): boolean {
+  #growNow(hold: Hold, target: number, spare: boolean): boolean {
     if (hold.released) return false;
     if (target <= hold.bytes) return true;
     const bytes = target - hold.bytes;
     if (this.#held + bytes > this.#limit) return false;
+    if (spare) {
+      // Not while anything waits to start, and not what the line keeps for a place.
+      let kept = 0;
+      for (const waiter of this.#starting) {
+        if (waiter.offered !== true) return false;
+        kept += waiter.bytes;
+      }
+      if (this.#held + kept + bytes > this.#limit) return false;
+    }
     const others = this.heldBy(hold.person) - hold.bytes;
     if (others > 0 && this.heldBy(hold.person) + bytes > this.#share) return false;
     // Not before an older hold that waits to grow.
@@ -389,23 +488,48 @@ export class ResultMemory {
 
   /**
    * Admits waiters in order (holds asking to grow, oldest first, then
-   * reservations as they came): one past its person's share is passed
-   * over, with the rest of that person's; the first that waits for room
-   * alone stops the line until it fits. Then ends a standstill, if there is
-   * one, by refusing its youngest hold, and goes again.
+   * reservations and places as they came): one past its person's share is
+   * passed over, with the rest of that person's; the first that waits for
+   * room alone stops the line until it fits. A place the line reaches with
+   * its room there is told so and stays in the line, its room kept from
+   * those behind it until it takes it (`MemoryPlace.take`) or the line
+   * no longer reaches it. Then ends a standstill, if there is one, by
+   * refusing its youngest hold, and goes again.
    */
   #admit(): void {
     for (;;) {
       const blocked = new Set<MemoryPerson>();
       let stopped = false;
+      // Bytes the line keeps for the places it has reached so far.
+      let kept = 0;
       for (const waiter of [...this.#growing, ...this.#starting]) {
-        if (blocked.has(waiter.person) || !this.#withinShare(waiter)) {
-          blocked.add(waiter.person);
+        const place = waiter.offered !== undefined;
+        if (stopped) {
+          // Behind the one the line stopped at: no place there is reached.
+          if (place) waiter.offered = false;
           continue;
         }
-        if (this.#held + waiter.bytes > this.#limit) {
+        if (blocked.has(waiter.person) || !this.#withinShare(waiter)) {
+          blocked.add(waiter.person);
+          if (place) waiter.offered = false;
+          continue;
+        }
+        if (this.#held + kept + waiter.bytes > this.#limit) {
           stopped = true;
-          break;
+          if (place) waiter.offered = false;
+          continue;
+        }
+        if (place) {
+          kept += waiter.bytes;
+          if (waiter.offered !== true) {
+            waiter.offered = true;
+            this.#settle(waiter);
+            const told = waiter.admitted;
+            waiter.admitted = ignore;
+            waiter.reject = ignore;
+            told();
+          }
+          continue;
         }
         this.#remove(waiter);
         this.#settle(waiter);
@@ -473,6 +597,8 @@ export class ResultMemory {
   #settle(waiter: Waiter): void {
     if (waiter.timer !== null) clearTimeout(waiter.timer);
     if (waiter.onAbort !== null) waiter.signal.removeEventListener("abort", waiter.onAbort);
+    waiter.timer = null;
+    waiter.onAbort = null;
   }
 
   /** Ends `waiter`'s wait with `error`; then admits what that lets in, unless the line is being admitted already. */
@@ -487,6 +613,11 @@ export class ResultMemory {
 }
 
 const cancelled = () => new NoviError("query-cancelled", "The query was cancelled.");
+
+const ignore = (): void => undefined;
+
+/** The signal of a place that is not waiting: it never aborts. */
+const NEVER = new AbortController().signal;
 
 /** The words of a refusal of room the server does not have. */
 const busyWords =

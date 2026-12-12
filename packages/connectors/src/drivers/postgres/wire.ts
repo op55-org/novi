@@ -376,6 +376,15 @@ export class WirePool {
     return lease;
   }
 
+  /** Gives back a client nothing was sent on. */
+  #giveBack(lease: Lease): void {
+    lease.gate.unwatch();
+    lease.client.off("error", ignore);
+    lease.client.release();
+    this.#leases.delete(lease);
+    lease.end(CONFIRMED);
+  }
+
   /**
    * Gives a client back clean: the cursor closed, the transaction rolled back
    * (which undoes every `SET LOCAL`), and the engine's reset for what a
@@ -487,7 +496,11 @@ export class WirePool {
     const control = new RunControl(options);
     let lease: Lease;
     try {
-      lease = await this.#acquire(control);
+      // A connection with the run's first room, or neither: nothing is sent before both.
+      lease = await control.leased(
+        () => this.#acquire(control),
+        (unused) => this.#giveBack(unused),
+      );
     } catch (error) {
       control.dispose();
       throw control.settle(error);
@@ -606,8 +619,6 @@ export class WirePool {
     };
     const firstRead = engine.rowBytes === undefined ? FIRST_READ : 1;
     try {
-      // Its room's first grant, now that it holds its connection.
-      await untilStopped(room.ready(), control);
       const limit = control.engineLimit();
       // In flight like a read: a stop now gives the client back only once it is answered.
       const opening = lease.client.query(engine.preamble(limit, label));

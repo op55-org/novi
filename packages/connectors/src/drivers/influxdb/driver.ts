@@ -33,6 +33,7 @@ import {
 import { checkedAgent } from "../../http-agent.ts";
 import { Lines, NO_ROOM, TOO_LONG } from "../../lines.ts";
 import { MESSAGE_BYTES, readMessage } from "../../message.ts";
+import { ResourcePool } from "../../pool.ts";
 import {
   type BatchSource,
   BatchStream,
@@ -378,6 +379,8 @@ interface Lease {
   lingering: RunOptions["lingering"];
   /** How the stop ended, once one was sent. */
   stopped: Promise<StopOutcome> | null;
+  /** The request the run holds of the source's, until it is released. */
+  slot: symbol | null;
 }
 
 /** A row as the server writes it: values by column name, numbers kept as their text. */
@@ -389,6 +392,13 @@ class InfluxdbConnection implements Connection {
   readonly #agent: http.Agent;
   readonly #where: string;
   readonly #leases = new Set<Lease>();
+  /**
+   * The requests statements may have at once, one for each of the agent's
+   * connections: a run takes one with its first room (`RunControl.leased`)
+   * before it sends anything, so it never waits inside the agent for a
+   * connection while it holds memory.
+   */
+  readonly #slots: ResourcePool<symbol>;
   #closed = false;
   /**
    * The host checked once, before the first request: a socket checks a
@@ -400,6 +410,10 @@ class InfluxdbConnection implements Connection {
     this.#settings = settings;
     this.#context = context;
     this.#where = `${settings.host}:${settings.port}`;
+    this.#slots = new ResourcePool<symbol>(settings.size, {
+      create: async () => Symbol("request"),
+      destroy: () => undefined,
+    });
     this.#agent = checkedAgent(
       {
         port: settings.port,
@@ -737,16 +751,27 @@ class InfluxdbConnection implements Connection {
     const label = runLabel(options.runId);
     // The run's label leads the statement, so the server's list of queries names it.
     const text = `/* ${label} */ ${request.text}`;
-    const startedAt = Date.now();
     const control = new RunControl(options);
     control.throwIfStopped();
+    let slot: symbol;
+    try {
+      // A request of the source's with the run's first room, or neither: nothing is sent before both.
+      slot = await control.leased(
+        () => this.#slots.acquire(control),
+        (unused) => this.#slots.release(unused, true),
+      );
+    } catch (error) {
+      control.dispose();
+      throw control.settle(this.#translate(error));
+    }
     const lease: Lease = {
       controller: new AbortController(),
       sent: false,
       complete: false,
-      deadline: startedAt + RunControl.engineLimit(options, startedAt),
+      deadline: Date.now() + control.engineLimit(),
       lingering: options.lingering,
       stopped: null,
+      slot,
     };
     this.#leases.add(lease);
     control.onStop(() => {
@@ -781,8 +806,6 @@ class InfluxdbConnection implements Connection {
         control,
       );
       lines = new Lines(response, room);
-      // Its room's first grant, now that it holds its connection; the answer waits unread.
-      await untilStopped(room.ready(), control);
     } catch (error) {
       control.dispose();
       // Refused by the server's answer: the statement ended, and holds no place.
@@ -925,6 +948,9 @@ class InfluxdbConnection implements Connection {
   #release(lease: Lease): void {
     if (!lease.complete) void this.#stop(lease);
     this.#leases.delete(lease);
+    const { slot } = lease;
+    lease.slot = null;
+    if (slot !== null) this.#slots.release(slot, true);
   }
 
   async close(): Promise<void> {
@@ -932,6 +958,7 @@ class InfluxdbConnection implements Connection {
     for (const lease of this.#leases) void this.#stop(lease);
     this.#leases.clear();
     this.#closed = true;
+    this.#slots.close();
     this.#agent.destroy();
   }
 }

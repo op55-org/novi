@@ -41,6 +41,22 @@ const SECONDS = (n: number) =>
 /** Every order with a hundred characters of text of its own: about 1.3 MB as sent. */
 const WIDE = "SELECT id, id || replace(hex(zeroblob(100)), '00', 'x') AS text FROM orders";
 
+/** A first grant as a run takes it: at once where the line gives it, or after waiting for its turn. */
+async function firstGrant(
+  memory: ResultMemory,
+  person: string | null,
+  cap: number,
+  signal: AbortSignal,
+  waitUntil?: number,
+): Promise<MemoryHold> {
+  const place = memory.firstPlace(person, cap);
+  for (;;) {
+    const hold = place.take();
+    if (hold !== null) return hold;
+    await place.turn(signal, waitUntil);
+  }
+}
+
 async function waitFor(check: () => Promise<boolean> | boolean, ms = 10_000): Promise<void> {
   const until = Date.now() + ms;
   while (!(await check())) {
@@ -456,7 +472,7 @@ describe("the bound on results the server holds", () => {
       if (kind === "known") {
         last = await memory.reserve(person, bytes, signal, until);
       } else if (kind === "growing") {
-        last = await memory.reserveGrowing(person, 100, signal, until);
+        last = await firstGrant(memory, person, 100, signal, until);
         await last.grow(bytes, signal, until);
       } else {
         await last?.grow(bytes, signal, until);
@@ -526,7 +542,7 @@ describe("the bound on results the server holds", () => {
   it("grows a result from its first grant to what it asks", async () => {
     const memory = new ResultMemory(100, 1_000, 8);
     const signal = new AbortController().signal;
-    const hold = await memory.reserveGrowing("ada", 30, signal);
+    const hold = await firstGrant(memory, "ada", 30, signal);
     expect(hold.bytes).toBe(8);
     // Within what it holds: nothing to ask.
     await hold.grow(5, signal);
@@ -534,7 +550,7 @@ describe("the bound on results the server holds", () => {
     await hold.grow(29, signal);
     expect(hold.bytes).toBe(29);
     // A first grant is never more than its result may hold.
-    const small = await memory.reserveGrowing("ada", 3, signal);
+    const small = await firstGrant(memory, "ada", 3, signal);
     expect(small.bytes).toBe(3);
     small.release();
     // More than the server ever holds is refused at once, and what it held is kept until released.
@@ -548,11 +564,11 @@ describe("the bound on results the server holds", () => {
   it("lets a result grow before it starts another, and the oldest result first", async () => {
     const memory = new ResultMemory(100, 10_000, 10);
     const signal = new AbortController().signal;
-    const older = await memory.reserveGrowing("ada", 100, signal);
-    const younger = await memory.reserveGrowing("bo", 100, signal);
+    const older = await firstGrant(memory, "ada", 100, signal);
+    const younger = await firstGrant(memory, "bo", 100, signal);
     const full = await memory.reserve("cy", 80, signal);
     const order: string[] = [];
-    const starting = memory.reserveGrowing("dee", 100, signal).then((hold) => {
+    const starting = firstGrant(memory, "dee", 100, signal).then((hold) => {
       order.push("dee starts");
       return hold;
     });
@@ -579,7 +595,7 @@ describe("the bound on results the server holds", () => {
     const signal = new AbortController().signal;
     const holds: MemoryHold[] = [];
     for (const person of ["ada", "bo", "cy", "dee"]) {
-      const hold = await memory.reserveGrowing(person, 100, signal);
+      const hold = await firstGrant(memory, person, 100, signal);
       await hold.grow(25, signal);
       holds.push(hold);
     }
@@ -619,7 +635,7 @@ describe("the bound on results the server holds", () => {
     const written = await memory.reserve("bo", 40, signal);
     const theirs: MemoryHold[] = [];
     for (let n = 0; n < 3; n++) {
-      const hold = await memory.reserveGrowing("ada", 100, signal);
+      const hold = await firstGrant(memory, "ada", 100, signal);
       await hold.grow(15, signal);
       theirs.push(hold);
     }
@@ -659,7 +675,7 @@ describe("the bound on results the server holds", () => {
       return seed / 2_147_483_648;
     };
     const result = async (person: string, size: number) => {
-      const hold = await memory.reserveGrowing(person, 400, signal);
+      const hold = await firstGrant(memory, person, 400, signal);
       try {
         for (let bytes = 0; bytes < size; ) {
           bytes = Math.min(size, bytes + 1 + Math.floor(next() * 60));
@@ -692,7 +708,7 @@ describe("the bound on results the server holds", () => {
     const memory = new ResultMemory(100, 10_000, 10);
     const never = new AbortController().signal;
     const full = await memory.reserve("bo", 90, never);
-    const hold = await memory.reserveGrowing("ada", 100, never);
+    const hold = await firstGrant(memory, "ada", 100, never);
     const stop = new AbortController();
     const growing = hold.grow(30, stop.signal).catch((error: NoviError) => error.code);
     await new Promise((resolve) => setImmediate(resolve));

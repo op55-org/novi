@@ -497,7 +497,11 @@ class DuckdbSource implements Connection {
     const control = new RunControl(options);
     let connection: DuckDBConnection;
     try {
-      connection = await this.#pool.acquire(control);
+      // A connection with the run's first room, or neither.
+      connection = await control.leased(
+        () => this.#pool.acquire(control),
+        (unused) => this.#pool.release(unused, true),
+      );
     } catch (error) {
       control.dispose();
       throw control.settle(error);
@@ -531,7 +535,9 @@ class DuckdbSource implements Connection {
 }
 
 /**
- * Runs one read-only statement on a connection and streams its rows.
+ * Runs one read-only statement on a connection and streams its rows. The
+ * caller took the connection with the run's first room
+ * (`RunControl.leased`).
  * `giveConnection` is called once the statement's query has ended, which
  * is a stop's confirmation; a statement that is not a query is refused.
  * `words` says what a failure means to a person.
@@ -568,8 +574,6 @@ export async function streamStatement(
   let types: DuckDBType[];
   const { room } = control;
   try {
-    // Its room's first grant, now that it holds its connection.
-    await untilStopped(room.ready(), control);
     const extracted = await connection.extractStatements(text);
     if (extracted.count > 1) throw multipleStatements();
     if (extracted.count === 0) throw emptyStatement();

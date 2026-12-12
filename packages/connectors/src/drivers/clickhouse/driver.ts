@@ -37,6 +37,7 @@ import {
 import { checkedAgent } from "../../http-agent.ts";
 import { Lines, type MessageLine, NO_ROOM, TOO_LONG } from "../../lines.ts";
 import { MESSAGE_BYTES, readMessage } from "../../message.ts";
+import { ResourcePool } from "../../pool.ts";
 import type { RunRoom } from "../../room.ts";
 import {
   type BatchSource,
@@ -338,6 +339,8 @@ interface Lease {
   stopped: Promise<StopOutcome> | null;
   /** Called once a stopped statement has ended: the server confirmed it, or its time limit passed. */
   ended: (() => void) | null;
+  /** The request a run's statement holds of the source's, until it is released; none for the driver's own. */
+  slot: symbol | null;
 }
 
 const ignore = () => undefined;
@@ -354,6 +357,13 @@ class ClickHouseConnection implements Connection {
   readonly #leases = new Set<Lease>();
   /** Requests to stop statements still waiting for the server's answer. */
   readonly #kills = new Set<Promise<StopOutcome>>();
+  /**
+   * The requests statements may have at once, one for each of the agent's
+   * connections: a run takes one with its first room (`RunControl.leased`)
+   * before it sends anything, so it never waits inside the agent for a
+   * connection while it holds memory.
+   */
+  readonly #slots: ResourcePool<symbol>;
   /** The check of the host, made once (names are checked again for every socket). */
   #checked: Promise<void> | null = null;
   #closed = false;
@@ -364,6 +374,10 @@ class ClickHouseConnection implements Connection {
     this.#where = `${settings.host}:${settings.port}`;
     this.#agent = makeAgent(settings, context, settings.size);
     this.#client = makeClient(settings, this.#agent);
+    this.#slots = new ResourcePool<symbol>(settings.size, {
+      create: async () => Symbol("request"),
+      destroy: () => undefined,
+    });
     this.#killAgent = makeAgent(settings, context, KILL_CONNECTIONS);
     this.#killer = makeClient(settings, this.#killAgent);
   }
@@ -537,7 +551,12 @@ class ClickHouseConnection implements Connection {
    * which ends it by `deadline` at the latest; `lingering` is told how a
    * stop ended.
    */
-  #lease(queryId: string, deadline: number, lingering?: RunOptions["lingering"]): Lease {
+  #lease(
+    queryId: string,
+    deadline: number,
+    lingering?: RunOptions["lingering"],
+    slot: symbol | null = null,
+  ): Lease {
     const lease: Lease = {
       queryId,
       controller: new AbortController(),
@@ -547,6 +566,7 @@ class ClickHouseConnection implements Connection {
       lingering,
       stopped: null,
       ended: null,
+      slot,
     };
     this.#leases.add(lease);
     return lease;
@@ -596,6 +616,7 @@ class ClickHouseConnection implements Connection {
       lingering: undefined,
       stopped: null,
       ended: null,
+      slot: null,
     };
     const timer = setTimeout(() => killer.controller.abort(), KILL_GRACE_MS);
     timer.unref();
@@ -646,6 +667,9 @@ class ClickHouseConnection implements Connection {
   async #release(lease: Lease): Promise<void> {
     if (!lease.complete) void this.#stop(lease);
     this.#leases.delete(lease);
+    const { slot } = lease;
+    lease.slot = null;
+    if (slot !== null) this.#slots.release(slot, true);
   }
 
   /**
@@ -875,11 +899,21 @@ class ClickHouseConnection implements Connection {
       }),
     );
     const label = `${runLabel(options.runId)}-${randomUUID().slice(0, 8)}`;
-    const startedAt = Date.now();
     const control = new RunControl(options);
     control.throwIfStopped();
-    const limit = RunControl.engineLimit(options, startedAt);
-    const lease = this.#lease(label, startedAt + limit, options.lingering);
+    let slot: symbol;
+    try {
+      // A request of the source's with the run's first room, or neither: nothing is sent before both.
+      slot = await control.leased(
+        () => this.#slots.acquire(control),
+        (unused) => this.#slots.release(unused, true),
+      );
+    } catch (error) {
+      control.dispose();
+      throw control.settle(this.#translate(error));
+    }
+    const limit = control.engineLimit();
+    const lease = this.#lease(label, Date.now() + limit, options.lingering, slot);
     control.onStop(() => {
       void this.#stop(lease);
     });
@@ -929,8 +963,6 @@ class ClickHouseConnection implements Connection {
         this.#send(lease, text, params, settings, this.#client, kinds, room),
         control,
       );
-      // Its room's first grant, now that it holds its connection; the answer waits unread.
-      await untilStopped(room.ready(), control);
       // The columns come first; progress may come before them.
       let meta: Message["meta"];
       for (;;) {
@@ -1015,6 +1047,7 @@ class ClickHouseConnection implements Connection {
     for (const lease of this.#leases) void this.#stop(lease);
     this.#leases.clear();
     this.#closed = true;
+    this.#slots.close();
     await Promise.all(this.#kills);
     await this.#client.close().catch(ignore);
     await this.#killer.close().catch(ignore);

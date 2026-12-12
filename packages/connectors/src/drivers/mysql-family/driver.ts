@@ -704,14 +704,18 @@ class MysqlFamilyConnection implements Connection {
     const ended = () => this.#runs.delete(control);
     let connection: PoolConnection;
     try {
-      connection = await this.#acquire((connecting) => untilStopped(connecting, control));
+      // A connection with the run's first room, or neither: nothing is sent before both.
+      connection = await control.leased(
+        () => this.#acquire((connecting) => untilStopped(connecting, control)),
+        (unused) => unused.release(),
+      );
     } catch (error) {
       ended();
       control.dispose();
       throw control.settle(error);
     }
     // The server's own time limit ends the statement by this time at the latest; set again
-    // once the run has its first room, whose wait its time does not count.
+    // as the statement starts.
     let deadline = Date.now() + control.engineLimit();
     let destroyed = false;
     control.onStop(() => {
@@ -741,8 +745,6 @@ class MysqlFamilyConnection implements Connection {
       await finish(connection);
     };
     try {
-      // The run's first room, now that it has a connection to read with.
-      await untilStopped(room.ready(), control);
       const limit = control.engineLimit();
       deadline = Date.now() + limit;
       await untilStopped(this.#check(connection), control);

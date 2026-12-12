@@ -1,4 +1,4 @@
-import { call, col, type StructuredQuery } from "@novi/core";
+import { call, col, runRoutes, type StructuredQuery } from "@novi/core";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
@@ -145,6 +145,50 @@ describe("results that grow", () => {
     const again = runs.filter((count) => count === 2).length;
     expect({ again: again > 0, most: Math.max(...runs) }).toEqual({ again: true, most: 2 });
     expect(on.source.stoppedReading).toBe(again);
+    expect(await nothingHeld(server, [])).toEqual(NOTHING);
+  });
+
+  it("leave a source's connections to work that needs no memory while runs wait for their first room", {
+    timeout: 120_000,
+  }, async () => {
+    // Waits that would outlast the test: a run waits for its first room until it is given.
+    cluster = await start(32 * MB, { queueWaitMs: 600_000 });
+    const on = cluster;
+    const server = on.servers[0]?.novi;
+    if (!server) throw new Error("No server.");
+    const { memory, limits } = server.services.pipeline;
+    // The source has one connection, and other results leave less than a first grant.
+    on.source.connections = 1;
+    const others = await memory.reserve(
+      null,
+      32 * MB - limits.resultGrantBytes + 1,
+      new AbortController().signal,
+    );
+    const people: Person[] = ["admin", "analyst", "emea"];
+    const waiting = people.map((person, at) => run(on, 0, person, marked(on, -(3_001 + at))));
+    await waitFor(() => memory.starting === 3 && on.source.gaveBack === 3);
+    // Each came for its room with the connection and gave it back: none holds it, none was sent.
+    expect({ leased: on.source.leased, received: on.source.received.length }).toEqual({
+      leased: 0,
+      received: 0,
+    });
+    // A download reads with no room of the server's memory: it has the connection.
+    const file = await on.client(0, "admin").call(runRoutes.downloadAdHoc, {
+      body: { query: marked(on, -3_009), format: "csv" },
+    });
+    expect(file.status).toBe(200);
+    expect({ received: on.source.received.length, starting: memory.starting }).toEqual({
+      received: 1,
+      starting: 3,
+    });
+    others.release();
+    const answers = await Promise.all(waiting);
+    expect(answers.map(whole)).toEqual(answers.map(() => [null, 1, false]));
+    // Each ran once, with the one connection, one after another.
+    expect({ received: on.source.received.length, peak: on.source.peak }).toEqual({
+      received: 4,
+      peak: 1,
+    });
     expect(await nothingHeld(server, [])).toEqual(NOTHING);
   });
 

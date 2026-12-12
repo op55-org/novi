@@ -1,0 +1,215 @@
+import { describe, expect, it } from "vitest";
+import { MemoryRefusal, ResultMemory } from "../src/pipeline/memory.ts";
+
+/**
+ * A run's place in the line for the room it takes once it can read
+ * (`ResultMemory.place`): taken at once, by a run holding its connection,
+ * or waited for by a run holding nothing. Bytes here are small numbers
+ * against a memory of 100 whose first grant is 10.
+ */
+
+const never = new AbortController().signal;
+
+/** Lets what a settled promise woke run. */
+const turnOver = () => new Promise((resolve) => setImmediate(resolve));
+
+/** Whether `wait` has ended, and how, once what was woken has run. */
+async function stateOf(wait: Promise<void>): Promise<"waiting" | "its turn" | "refused"> {
+  let state: "waiting" | "its turn" | "refused" = "waiting";
+  wait.then(
+    () => {
+      state = "its turn";
+    },
+    () => {
+      state = "refused";
+    },
+  );
+  await turnOver();
+  return state;
+}
+
+describe("a run's place in the line for its room", () => {
+  it("is taken at once where the server has the room, and has then left the line", () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const place = memory.firstPlace("ada", 50);
+    const hold = place.take();
+    expect({ hold: hold?.bytes, held: memory.held, ada: memory.heldBy("ada") }).toEqual({
+      hold: 10,
+      held: 10,
+      ada: 10,
+    });
+    expect(memory.waiting).toBe(0);
+    // Taken once: the place gives nothing more.
+    expect(place.take()).toBeNull();
+    expect(memory.held).toBe(10);
+    hold?.release();
+    expect(memory.held).toBe(0);
+  });
+
+  it("is a first grant no larger than its result's limit, or the bytes asked, at most the whole limit", () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    expect(memory.firstPlace("ada", 4).take()?.bytes).toBe(4);
+    expect(memory.place("bo", 30).take()?.bytes).toBe(30);
+    expect(memory.place("cy", 500).take()).toBeNull();
+    expect(memory.held).toBe(34);
+  });
+
+  it("holds nothing while it waits for its turn, and takes its room only when its run comes for it", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const others = await memory.reserve(null, 95, never);
+    const place = memory.firstPlace("ada", 50);
+    expect(place.take()).toBeNull();
+    const turn = place.turn(never);
+    expect(await stateOf(turn)).toBe("waiting");
+    expect({ held: memory.held, ada: memory.heldBy("ada"), starting: memory.starting }).toEqual({
+      held: 95,
+      ada: 0,
+      starting: 1,
+    });
+    others.shrink(80);
+    expect(await stateOf(turn)).toBe("its turn");
+    // Told, and still holding nothing: its run has a connection to take first.
+    expect({ held: memory.held, ada: memory.heldBy("ada"), starting: memory.starting }).toEqual({
+      held: 80,
+      ada: 0,
+      starting: 0,
+    });
+    const hold = place.take();
+    expect({ hold: hold?.bytes, held: memory.held, waiting: memory.waiting }).toEqual({
+      hold: 10,
+      held: 90,
+      waiting: 0,
+    });
+  });
+
+  it("keeps the room the line reached it with from those behind it, until it takes it or leaves", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const others = await memory.reserve(null, 95, never);
+    const first = memory.firstPlace("ada", 50);
+    const second = memory.firstPlace("bo", 50);
+    expect([first.take(), second.take()]).toEqual([null, null]);
+    const turns = [first.turn(never), second.turn(never)];
+    // Room for one of them.
+    others.shrink(85);
+    expect(await Promise.all(turns.map(stateOf))).toEqual(["its turn", "waiting"]);
+    // The one behind does not take it, nor a result of a known size that comes now.
+    expect(second.take()).toBeNull();
+    const known = await memory.reserve("cy", 10, never, performance.now()).then(
+      () => "held",
+      (error: unknown) => (error instanceof MemoryRefusal ? error.why : "failed"),
+    );
+    expect({ known, held: memory.held }).toEqual({ known: "waited", held: 85 });
+    // It leaves without its room: the one behind has its turn, and takes it.
+    first.leave();
+    expect(await stateOf(turns[1] as Promise<void>)).toBe("its turn");
+    expect(second.take()?.bytes).toBe(10);
+    expect({ held: memory.held, waiting: memory.waiting }).toEqual({ held: 95, waiting: 0 });
+  });
+
+  it("stays where it first asked, whoever comes for their room first", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const others = await memory.reserve(null, 95, never);
+    const first = memory.firstPlace("ada", 50);
+    const second = memory.firstPlace("bo", 50);
+    expect([first.take(), second.take()]).toEqual([null, null]);
+    others.shrink(85);
+    // The later one comes first, as a run that got a connection sooner: the room is the earlier one's.
+    expect(second.take()).toBeNull();
+    expect(first.take()?.bytes).toBe(10);
+    expect(second.take()).toBeNull();
+    others.shrink(75);
+    expect(second.take()?.bytes).toBe(10);
+  });
+
+  it("gives its room up to a result that grows, and waits again in its place", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const others = await memory.reserve(null, 55, never);
+    const growing = await memory.reserve("bo", 40, never);
+    const place = memory.firstPlace("ada", 50);
+    const behind = memory.firstPlace("cy", 50);
+    expect([place.take(), behind.take()]).toEqual([null, null]);
+    const turn = place.turn(never);
+    growing.shrink(30);
+    expect(await stateOf(turn)).toBe("its turn");
+    // A row in hand of the running result takes the room first: finishing comes before starting.
+    expect(growing.growNow(40)).toBe(true);
+    expect(place.take()).toBeNull();
+    const again = place.turn(never);
+    expect(await stateOf(again)).toBe("waiting");
+    others.shrink(45);
+    expect(await stateOf(again)).toBe("its turn");
+    // Still before the one that asked after it.
+    expect(behind.take()).toBeNull();
+    expect(place.take()?.bytes).toBe(10);
+  });
+
+  it("lets no result take room ahead of its rows while a run waits to start, nor out of what the line keeps", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const others = await memory.reserve(null, 55, never);
+    const growing = await memory.reserve("bo", 40, never);
+    const place = memory.firstPlace("ada", 50);
+    expect(place.take()).toBeNull();
+    // A run waits to start: nothing ahead of need, though a row in hand has its room.
+    expect(growing.growNow(45, true)).toBe(false);
+    expect(growing.growNow(45)).toBe(true);
+    expect(memory.held).toBe(100);
+    // Reached with its room there: what the line keeps for it is not spare either.
+    const turn = place.turn(never);
+    others.shrink(30);
+    expect(await stateOf(turn)).toBe("its turn");
+    expect(memory.held).toBe(75);
+    expect(growing.growNow(65, true)).toBe(false);
+    expect(growing.growNow(60, true)).toBe(true);
+    expect(place.take()?.bytes).toBe(10);
+    expect(memory.held).toBe(100);
+  });
+
+  it("is refused once its wait runs out, in the words of what stood in its way, and leaves the line", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const others = await memory.reserve(null, 95, never);
+    const place = memory.firstPlace("ada", 50);
+    const behind = memory.firstPlace("bo", 50);
+    expect([place.take(), behind.take()]).toEqual([null, null]);
+    const refused = await place.turn(never, performance.now()).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(MemoryRefusal);
+    expect(refused).toMatchObject({
+      why: "waited",
+      ownShare: false,
+      message: expect.stringMatching(/The server is busy holding other large results/),
+    });
+    expect(memory.waiting).toBe(1);
+    // Out of the line: the room that comes is the next one's.
+    others.shrink(85);
+    expect(place.take()).toBeNull();
+    expect(behind.take()?.bytes).toBe(10);
+  });
+
+  it("is refused in the words of its person's own results where their share stood in its way", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const own = await memory.reserve("ada", 45, never);
+    const place = memory.firstPlace("ada", 50);
+    expect(place.take()).toBeNull();
+    // Another person is not held up behind it.
+    expect(memory.firstPlace("bo", 50).take()?.bytes).toBe(10);
+    const refused = await place.turn(never, performance.now()).catch((error: unknown) => error);
+    expect(refused).toMatchObject({ why: "waited", ownShare: true });
+    own.release();
+  });
+
+  it("ends its wait when its run is cancelled, or leaves", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    await memory.reserve(null, 95, never);
+    const controller = new AbortController();
+    const cancelled = memory.firstPlace("ada", 50);
+    const left = memory.firstPlace("bo", 50);
+    expect([cancelled.take(), left.take()]).toEqual([null, null]);
+    const waits = [cancelled.turn(controller.signal), left.turn(never)];
+    controller.abort();
+    left.leave();
+    const ends = await Promise.all(
+      waits.map((wait) => wait.catch((error: unknown) => (error as { code?: string }).code)),
+    );
+    expect(ends).toEqual(["query-cancelled", "query-cancelled"]);
+    expect({ held: memory.held, waiting: memory.waiting }).toEqual({ held: 95, waiting: 0 });
+  });
+});

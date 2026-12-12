@@ -19,6 +19,13 @@ export interface RoomOptions {
    * is counted, never refused.
    */
   cap?: number;
+  /**
+   * How many times the run's first room is not there when its driver comes
+   * for it (`first`), as on a server whose memory is taken. The driver's
+   * wait for the run's turn then ends when the test says (`offer`,
+   * `refuse`). None unless given: the room is there at once.
+   */
+  notYet?: number;
 }
 
 /** Asks in a row, with nothing taken between them, past which a driver is taken to ask again and again for room it was given. */
@@ -39,8 +46,14 @@ export class RecordingRoom implements RunRoom {
   refusedTakes = 0;
   /** Takes it grew for at once. */
   grownTakes = 0;
-  /** Whether `ready` was called, and how many times. */
+  /** How many times a driver came for the run's first room (`first`). */
+  firsts = 0;
+  /** How many times it was given: once, for a run that started. */
   readied = 0;
+  /** Waits for the run's turn begun (`turn`). */
+  turns = 0;
+  /** Asks and takes before the first room was given: rows read before the run had room. */
+  early = 0;
   /** Takes of more than the room had (never, for a room that refuses them). */
   overdrawn = 0;
   /** The most asks in a row with nothing taken between them. */
@@ -49,6 +62,11 @@ export class RecordingRoom implements RunRoom {
   readonly #cap: number;
   readonly #grant: Grant;
   readonly #refusal: Error;
+  #notYet: number;
+  /** The wait for the run's turn, while a driver waits. */
+  #turn: { resolve: () => void; reject: (error: unknown) => void } | null = null;
+  /** Tests waiting for a driver to wait for its turn. */
+  #turning: (() => void)[] = [];
   #waiters: { bytes: number; resolve: () => void }[] = [];
 
   constructor(held: number, options: RoomOptions = {}) {
@@ -56,13 +74,49 @@ export class RecordingRoom implements RunRoom {
     this.#grant = options.grant ?? "grow";
     this.#cap = options.cap ?? Number.POSITIVE_INFINITY;
     this.#refusal = options.refusal ?? new NoviError("rate-limited", "no room");
+    this.#notYet = options.notYet ?? 0;
   }
 
-  async ready(): Promise<void> {
+  first(): boolean {
+    this.firsts++;
+    if (this.#notYet > 0) {
+      this.#notYet--;
+      return false;
+    }
     this.readied++;
+    return true;
+  }
+
+  turn(): Promise<void> {
+    this.turns++;
+    return new Promise<void>((resolve, reject) => {
+      this.#turn = { resolve, reject };
+      for (const seen of this.#turning.splice(0)) seen();
+    });
+  }
+
+  /** Resolves once a driver waits for the run's turn. */
+  turning(): Promise<void> {
+    if (this.#turn !== null) return Promise.resolve();
+    return new Promise((resolve) => this.#turning.push(resolve));
+  }
+
+  /** Ends the wait for the run's turn: its driver may come for its first room again. */
+  offer(): void {
+    const turn = this.#turn;
+    this.#turn = null;
+    turn?.resolve();
+  }
+
+  /** Ends the wait for the run's turn with the room's refusal. */
+  refuse(): void {
+    const turn = this.#turn;
+    this.#turn = null;
+    turn?.reject(this.#refusal);
   }
 
   ask(bytes: number): Promise<void> {
+    if (this.readied === 0) this.early++;
     this.asks.push(bytes);
     this.mostAsksInARow = Math.max(this.mostAsksInARow, ++this.#asksInARow);
     // Refused rather than answered for ever: a driver that asks again for what it was given would never end.
@@ -83,6 +137,7 @@ export class RecordingRoom implements RunRoom {
   }
 
   take(bytes: number): boolean {
+    if (this.readied === 0 && bytes > 0) this.early++;
     this.#asksInARow = 0;
     // Past the result's limit: a driver's slack, which its meter ends the rows at.
     if (bytes > 0 && this.taken + bytes > this.#cap) {

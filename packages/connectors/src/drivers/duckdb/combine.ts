@@ -337,6 +337,17 @@ class CombiningDuckdb implements CombiningDatabase {
     }
     const control = new RunControl(options);
     this.#running = true;
+    try {
+      // Its own connection, which nothing waits for, with the run's first room.
+      await control.leased(
+        async () => this.#connection,
+        () => undefined,
+      );
+    } catch (error) {
+      this.#running = false;
+      control.dispose();
+      throw control.settle(combiningError(error));
+    }
     return streamStatement(
       this.#connection,
       request.text,

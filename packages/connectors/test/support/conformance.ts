@@ -760,15 +760,17 @@ export function describeConformance(
           dropped: null,
           unaccounted: 0,
         });
-        // Its first room was taken once it could read, and nothing past what it was given.
+        // Its first room was taken once, before any row, and nothing past what it was given.
         expect({
           shape,
           readied: room.readied,
+          early: room.early,
           overdrawn: room.overdrawn,
           left: room.taken,
         }).toEqual({
           shape,
           readied: 1,
+          early: 0,
           overdrawn: 0,
           left: 0,
         });
@@ -777,6 +779,86 @@ export function describeConformance(
           "room",
         );
       }
+    });
+
+    it("holds no connection, and sends its engine nothing, while its run waits for its first room", async (context) => {
+      // The server has no room for this run's start: its driver waits for the run's turn.
+      const room = new RecordingRoom(FIRST_ROOM, { notYet: 1 });
+      const id = runId();
+      const waiting = connection.run(
+        { kind: "sql", text: engine.slowQuery, params: [], kinds: [] },
+        options({ room, runId: id }),
+      );
+      waiting.catch(() => undefined);
+      await room.turning();
+      expect({ firsts: room.firsts, readied: room.readied, early: room.early }).toEqual({
+        firsts: 1,
+        readied: 0,
+        early: 0,
+      });
+      // The source has one connection at most: another run reads with it meanwhile.
+      const other = await rowsOf(await run(connection, "SELECT 8 AS eight"));
+      expect(at(other.columns[0]?.data, 0)).toBe(8);
+      if (isLacking(engine.running)) {
+        await notObserved(
+          context,
+          "that the engine was sent nothing of a run waiting for room",
+          engine.running,
+        );
+      } else {
+        expect(await engine.running(id)).toBeNull();
+      }
+      // Refused its room, it ends with the room's refusal, having started nothing.
+      room.refuse();
+      const error = await failure(waiting);
+      expect(error.message).toBe("no room");
+      expect({ firsts: room.firsts, readied: room.readied, early: room.early }).toEqual({
+        firsts: 1,
+        readied: 0,
+        early: 0,
+      });
+      const after = await rowsOf(await run(connection, "SELECT 9 AS nine"));
+      expect(at(after.columns[0]?.data, 0)).toBe(9);
+    });
+
+    it("takes its first room with a connection once its run's turn comes, however often it is put off", async () => {
+      const room = new RecordingRoom(FIRST_ROOM, { notYet: 2 });
+      const waiting = connection.run(
+        { kind: "sql", text: engine.manyRows(10), params: [], kinds: [] },
+        options({ room }),
+      );
+      for (let turn = 0; turn < 2; turn++) {
+        await room.turning();
+        // Between its turns the connection is free.
+        const other = await rowsOf(await run(connection, "SELECT 10 AS ten"));
+        expect(at(other.columns[0]?.data, 0)).toBe(10);
+        room.offer();
+      }
+      const result = await rowsOf(await waiting);
+      expect(result.rowCount).toBe(10);
+      expect({
+        firsts: room.firsts,
+        readied: room.readied,
+        turns: room.turns,
+        early: room.early,
+        left: room.taken,
+      }).toEqual({ firsts: 3, readied: 1, turns: 2, early: 0, left: 0 });
+    });
+
+    it("ends a run cancelled while it waits for its first room, holding nothing", async () => {
+      const room = new RecordingRoom(FIRST_ROOM, { notYet: 1 });
+      const controller = new AbortController();
+      const waiting = connection.run(
+        { kind: "sql", text: engine.manyRows(10), params: [], kinds: [] },
+        options({ room, signal: controller.signal }),
+      );
+      waiting.catch(() => undefined);
+      await room.turning();
+      controller.abort();
+      expect((await failure(waiting)).code).toBe("query-cancelled");
+      expect({ readied: room.readied, early: room.early }).toEqual({ readied: 0, early: 0 });
+      const after = await rowsOf(await run(connection, "SELECT 11 AS eleven"));
+      expect(at(after.columns[0]?.data, 0)).toBe(11);
     });
 
     it("takes in a row larger than a batch only once it has room for it", async (context) => {

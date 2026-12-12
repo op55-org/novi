@@ -1281,8 +1281,9 @@ written in, registered with the server as one entry
   and a binary value is handed over as its length only. Bytes are counted
   one way everywhere: the value's JSON text in UTF-8.
 - A run's room bounds what a driver holds while it reads (`RunRoom`,
-  [Results held](#running-a-query)): it takes the room's first grant once
-  it holds its connection, counts every row it takes in, read ahead or
+  [Results held](#running-a-query)): it takes the room's first grant
+  together with its connection, or neither, sends its engine nothing
+  before, counts every row it takes in, read ahead or
   not, and gives it back as it hands it over (`RunHandle.readAhead` says
   what it holds); beyond that it holds 64 KB at most (`READ_SLACK`), and
   one row its engine's library hands over whole before it can be
@@ -1995,17 +1996,26 @@ each person's runs are.
   decided on), and one row its engine's library hands over whole before
   it can be measured, until it is measured. Each engine's line is in
   [Statements at once and memory](running.md#statements-at-once-and-memory).
-- **A first grant once the run holds its connection, then more as rows
-  arrive.** A run takes its first grant (room for the first batch its
-  driver builds, 4 MB, `BATCH_BYTES`, and a small result beside it,
-  256 kB, at most the result limit) when its driver holds what its
-  statement runs on and before the statement starts: a run waiting for
-  a connection holds no memory, so no run holding memory waits for what
-  only a run waiting for memory can give. That wait is a wait for a
-  turn. At 4.25 MB a first grant, the default 256 MB holds 60 running
-  statements before the next waits. As its rows are taken in, a room
-  keeps a batch beyond them where the server has it at once, never
-  waiting for it, so a driver finds its room short, and stops reading,
+- **A first grant with the run's connection, or neither, then more as
+  rows arrive.** A run takes its first grant (room for the first batch
+  its driver builds, 4 MB, `BATCH_BYTES`, and a small result beside it,
+  256 kB, at most the result limit) at the moment its driver holds what
+  its statement runs on, before anything is sent to the engine, and
+  never waits for it there. Where the room is not there, the driver
+  gives the connection back and the run waits for its turn holding
+  nothing, in a line where it keeps the place of its first ask; once the
+  line reaches it with its room there, it takes a connection again and
+  the room with it. So a run waiting for memory holds no connection,
+  which work that needs no memory (a download, a list of tables) uses
+  meanwhile, and a run waiting for a connection holds no memory, so no
+  run holding memory waits for what only a run waiting for memory can
+  give. The line keeps the room it reached a run with from the runs
+  behind it until that run takes it or leaves, never from a result that
+  grows. That wait is a wait for a turn. At 4.25 MB a first grant, the
+  default 256 MB holds 60 running statements before the next waits. As
+  its rows are taken in, a room keeps a batch beyond them where the
+  server has it to spare, never waiting for it and never while a run
+  waits to start, so a driver finds its room short, and stops reading,
   only where the server has no room to give. A run that reads a kept
   result or another server's reserves that result's size whole. A
   result keeps what it uses until every run sharing it has written it,
@@ -2026,8 +2036,8 @@ each person's runs are.
 - **A run that cannot have room runs again, once, with its whole limit.**
   Where a standstill chooses a run (below), or a row of it was dropped,
   the run gives back its rows, its hold, and its connection, takes its
-  turn for a connection again holding nothing, reserves its whole limit
-  (`NOVI_QUERY_MAX_RESULT_MB`) once it has one, as a first grant is
+  turn for a connection again holding nothing, takes its whole limit
+  (`NOVI_QUERY_MAX_RESULT_MB`) with one or neither, as a first grant is
   taken, and runs its statement once more with it, where it cannot want
   for room: no run holds memory while it waits for a connection, which
   only a run waiting for memory might give back. An execution runs its statement at
@@ -2063,7 +2073,8 @@ each person's runs are.
   every wait ends by its own limit, so a small one waits behind a large
   one no longer than its own wait. One waiting for its person's share is
   passed over, with the rest of that person's. A row in hand is given
-  room at once only where no older result waits to grow.
+  room at once only where no older result waits to grow; room beyond
+  what a result's rows need now, only while no run waits to start.
 - **No standstill.** When every byte held is held by results waiting to
   grow, nothing would be given back: the youngest is chosen at once, and
   the others are admitted, oldest first; choices stop as soon as the rest

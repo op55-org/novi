@@ -14,6 +14,7 @@ import {
   COMPLETE,
   DEFAULT_STATEMENT_LIMIT,
   droppedRow,
+  ResourcePool,
   RunControl,
   rowBytes,
   stoppedError,
@@ -31,8 +32,9 @@ import {
  * as compiled statements do), or one for SQL written by hand.
  *
  * It keeps the driver contract's room as a real driver does: it takes its
- * first room once it may run (`RunRoom.ready`), before its statement
- * counts as received, and hands its rows over through `BatchStream`, which
+ * first room together with a connection, or neither (`RunControl.leased`),
+ * before its statement counts as received, and hands its rows over through
+ * `BatchStream`, which
  * asks room for a batch before each read and gives a batch back as it
  * hands it over. A large answer reads rows ahead of its reader, counted
  * in the room and in its own account (`readAhead`), and takes each row in
@@ -79,6 +81,17 @@ export interface CountingState {
   onBatch?: (() => void) | undefined;
   /** Statements whose reader stopped reading their rows before the end: stopped at the source. */
   stoppedReading: number;
+  /**
+   * How many connections the source has, as a driver's pool: a statement
+   * holds one from before it is received until it ends at the source, and
+   * waits for one while all are out. As many as are asked for where absent.
+   * Read when the first statement after it is set runs.
+   */
+  connections?: number | undefined;
+  /** Connections out now. */
+  leased: number;
+  /** Connections given back unused, their run's first room not there. */
+  gaveBack: number;
 }
 
 /**
@@ -114,6 +127,8 @@ export function countingState(delayMs = 200): CountingState {
     delayMs,
     lingering: 0,
     stoppedReading: 0,
+    leased: 0,
+    gaveBack: 0,
   };
 }
 
@@ -156,6 +171,8 @@ export function createCountingDriver(state: CountingState, id = "counting"): Dri
       resumesListing: false,
     },
     async connect(): Promise<Connection> {
+      /** The source's connections, once it has a number of them. */
+      let pool: ResourcePool<symbol> | null = null;
       return {
         async test() {
           return { version: "Counting 1.0" };
@@ -204,9 +221,28 @@ export function createCountingDriver(state: CountingState, id = "counting"): Dri
           const params = [...(request.params as unknown[])];
           const control = new RunControl(options);
           const room = control.room;
+          if (pool === null && state.connections !== undefined) {
+            pool = new ResourcePool<symbol>(state.connections, {
+              create: async () => Symbol("connection"),
+              destroy: () => undefined,
+            });
+          }
+          const connections = pool;
+          let lease: symbol | null;
           try {
-            // Its first room, once it may run: the statement is not sent before.
-            await room.ready();
+            // A connection with its first room, or neither: the statement is not sent before.
+            lease = await control.leased(
+              async () => {
+                const taken = connections === null ? null : await connections.acquire(control);
+                state.leased++;
+                return taken;
+              },
+              (unused) => {
+                state.leased--;
+                state.gaveBack++;
+                if (unused !== null) connections?.release(unused, true);
+              },
+            );
           } catch (error) {
             control.dispose();
             throw error;
@@ -222,6 +258,8 @@ export function createCountingDriver(state: CountingState, id = "counting"): Dri
             if (ended) return;
             ended = true;
             state.running--;
+            state.leased--;
+            if (lease !== null) connections?.release(lease, true);
           };
           try {
             await new Promise<void>((resolve, reject) => {

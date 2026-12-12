@@ -1,16 +1,26 @@
 import { BATCH_BYTES, type RunHandle, type RunRoom, stoppedError } from "@novi/connectors";
-import { type MemoryHold, type MemoryPerson, MemoryRefusal, type ResultMemory } from "./memory.ts";
+import {
+  type MemoryHold,
+  type MemoryPerson,
+  type MemoryPlace,
+  MemoryRefusal,
+  type ResultMemory,
+} from "./memory.ts";
 
 /**
  * A run's room on this server: the `RunRoom` its driver and its reader take
  * rows into, over the run's hold of the server's result memory
  * (`ResultMemory`). The rules it keeps, with the drivers':
  *
- * - **Its first grant is taken once the run can read** (`ready`, called by
- *   the driver once it has its connection): a run waiting for a connection
- *   holds no memory, so no run holding memory waits for what only a run
- *   waiting for memory can give. That wait is a wait for a turn. A run that
- *   runs again with its whole limit reserves it there too (`whole`).
+ * - **Its first grant is taken with its connection, or neither** (`first`,
+ *   called by the driver once it has its connection, and never waiting): a
+ *   run waiting for a connection holds no memory, so no run holding memory
+ *   waits for what only a run waiting for memory can give. Where the room
+ *   is not there, the driver gives its connection back and the run waits
+ *   for its turn holding nothing (`turn`), so no run waiting for memory
+ *   keeps a connection from work that needs none. That wait is a wait for
+ *   a turn. A run that runs again with its whole limit takes it the same
+ *   way (`whole`), within the budget.
  * - **A row left at its engine waits for room** (`ask`): the hold grows,
  *   waiting as a hold waits, within the one budget of the result's waits
  *   (`WaitBudget`), with the run's time running. A room keeps a batch
@@ -73,13 +83,14 @@ export interface ServerRoomOptions {
   budget: WaitBudget;
   /** When the run's time is up, as `Date.now()` milliseconds. */
   deadline: () => number;
-  /** When its wait for its first grant ends, as `performance.now()`. */
+  /** When its waits for its first grant end, as `performance.now()`. */
   turnBy: number;
   /** Stops its waiters' time for a wait for a turn; the function returned starts it again. */
   pause: () => () => void;
   /**
-   * Whether it holds its whole limit: reserved once its run can read, in
-   * place of a first grant, within the budget; it then never grows.
+   * Whether it holds its whole limit: taken once its run can read, in
+   * place of a first grant, its waits within the budget; it then never
+   * grows.
    */
   whole?: boolean | undefined;
   /**
@@ -95,6 +106,8 @@ export interface ServerRoomOptions {
 export class ServerRoom implements RunRoom {
   readonly #options: ServerRoomOptions;
   #hold: MemoryHold | null;
+  /** Its place in the line for its first grant or its whole limit, from its first ask. */
+  #place: MemoryPlace | null = null;
   #taken = 0;
   #growing: Promise<void> | null = null;
   #refusal: RoomRefusal | null = null;
@@ -123,20 +136,24 @@ export class ServerRoom implements RunRoom {
     return this.#hold;
   }
 
-  async ready(): Promise<void> {
+  first(): boolean {
+    if (this.#hold !== null || this.#released) return true;
+    const { memory, person, cap, whole } = this.#options;
+    this.#place ??= whole ? memory.place(person, cap) : memory.firstPlace(person, cap);
+    this.#hold = this.#place.take();
+    return this.#hold !== null;
+  }
+
+  async turn(): Promise<void> {
     if (this.#hold !== null || this.#released) return;
     const { memory, person, cap, signal, turnBy, pause, whole, budget } = this.#options;
+    this.#place ??= whole ? memory.place(person, cap) : memory.firstPlace(person, cap);
+    const place = this.#place;
     if (whole) this.#options.onWait?.();
     const resume = pause();
     try {
-      const hold = whole
-        ? await budget.spend(() =>
-            memory.reserve(person, cap, signal, performance.now() + budget.left),
-          )
-        : await memory.reserveGrowing(person, cap, signal, turnBy);
-      // Given up while it waited (its run stopped): given back at once.
-      if (this.#released) hold.release();
-      else this.#hold = hold;
+      if (whole) await budget.spend(() => place.turn(signal, performance.now() + budget.left));
+      else await place.turn(signal, turnBy);
     } catch (error) {
       if (error instanceof MemoryRefusal) this.#refusal = { again: false, error };
       throw error;
@@ -144,6 +161,15 @@ export class ServerRoom implements RunRoom {
       resume();
       if (whole) this.#options.onRun?.();
     }
+  }
+
+  /**
+   * Its first grant, waited for where it is not there: for a run whose
+   * driver started its statement without taking it (`readied`), which
+   * holds its connection meanwhile.
+   */
+  async ready(): Promise<void> {
+    while (!this.first()) await this.turn();
   }
 
   async ask(bytes: number): Promise<void> {
@@ -162,7 +188,7 @@ export class ServerRoom implements RunRoom {
       }
       // A batch ahead where the server has it now; else what was asked, waited for.
       const ahead = this.#options.ahead ?? BATCH_BYTES;
-      if (ahead > 0 && hold.growNow(Math.min(this.#options.cap, want + ahead))) return;
+      if (ahead > 0 && hold.growNow(Math.min(this.#options.cap, want + ahead), true)) return;
       const grow = this.#grow(hold, want);
       this.#growing = grow;
       try {
@@ -219,21 +245,23 @@ export class ServerRoom implements RunRoom {
 
   /**
    * Keeps a batch (`ahead`) beyond what is taken where the server has it
-   * now, once less than half of one is left, never waiting: a driver that
-   * checks its room before it takes in a row then finds it short, and stops
-   * reading for it, only where the server has no room to give.
+   * to spare now (nothing waits to start), once less than half of one is
+   * left, never waiting: a driver that checks its room before it takes in
+   * a row then finds it short, and stops reading for it, only where the
+   * server has no room to give.
    */
   #keepAhead(): void {
     const hold = this.#hold;
     const ahead = this.#options.ahead ?? BATCH_BYTES;
     if (hold === null || ahead <= 0 || this.#refusal !== null || this.#growing !== null) return;
     if (hold.bytes - this.#taken >= ahead / 2) return;
-    hold.growNow(Math.min(this.#options.cap, this.#taken + ahead));
+    hold.growNow(Math.min(this.#options.cap, this.#taken + ahead), true);
   }
 
-  /** Gives its hold back, and any it is given after; once. */
+  /** Gives its hold back, and leaves the line; once. */
   release(): void {
     this.#released = true;
+    this.#place?.leave();
     this.#hold?.release();
   }
 }
@@ -264,9 +292,9 @@ export interface WithRoomOptions extends Omit<ServerRoomOptions, "whole"> {
  * chose it (the server's, or its person's at their share), or a row was
  * dropped. Between the two the run gives back everything it held (the
  * attempt releases its connection and rows as it fails or returns); it
- * then takes its turn for a connection again holding nothing, and
- * reserves its whole limit once it has one (`ServerRoom.ready`), within
- * what is left of the budget. A run that learned it needs its whole limit
+ * then takes its turn for a connection again holding nothing, and takes
+ * its whole limit with one (`ServerRoom.first`), its waits within what
+ * is left of the budget. A run that learned it needs its whole limit
  * starts there. Returns the attempt's value and the room, whose hold the
  * result keeps.
  */
@@ -304,11 +332,11 @@ export async function withRoom<T>(
 }
 
 /**
- * `handle`, its room's first grant taken: a driver takes it once it has a
+ * `handle`, its room's first grant taken: a driver takes it with its
  * connection, and one that did not has it taken here, once its statement
  * started. Where it is refused, the run's rows are let go.
  */
-export async function readied(handle: RunHandle, room: RunRoom): Promise<RunHandle> {
+export async function readied(handle: RunHandle, room: ServerRoom): Promise<RunHandle> {
   try {
     await room.ready();
   } catch (error) {

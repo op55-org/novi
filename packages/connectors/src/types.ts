@@ -54,8 +54,9 @@ import type { SyncedSourceContext } from "./synced/driver.ts";
  *   request that stops a statement has capacity of its own, apart from the
  *   connections statements hold, and a fixed size.
  * - **The run's room bounds what the driver holds** (`RunOptions.room`,
- *   `room.ts`). A driver takes its room's first grant once it holds its
- *   connection and before its statement starts (`RunRoom.ready`), counts
+ *   `room.ts`). A driver takes its room's first grant together with its
+ *   connection, or neither, before it sends its engine anything
+ *   (`RunControl.leased`), counts
  *   every row it takes in, read ahead or not, and gives it back as it
  *   hands it over (`RunRoom.take`); beyond what it counts it holds
  *   `READ_SLACK` at most, and one row its engine's library hands over

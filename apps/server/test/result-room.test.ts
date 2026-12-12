@@ -1,3 +1,4 @@
+import { ResourcePool, RunControl } from "@novi/connectors";
 import { describe, expect, it } from "vitest";
 import { type MemoryPerson, MemoryRefusal, ResultMemory } from "../src/pipeline/memory.ts";
 import { type Attempt, ServerRoom, WaitBudget, withRoom } from "../src/pipeline/room.ts";
@@ -158,17 +159,135 @@ describe("a row in hand", () => {
     whole.release();
     expect(memory.held).toBe(0);
   });
+});
 
-  it("is given back with the grant a room is given after its run let it go", async () => {
+describe("a run's first room", () => {
+  /** A source's connections, `size` of them. */
+  const connections = (size: number) =>
+    new ResourcePool<symbol>(size, {
+      create: async () => Symbol("connection"),
+      destroy: () => undefined,
+    });
+  /** A run of `room`'s, as a driver starts one. */
+  const runOf = (room: ServerRoom) =>
+    new RunControl({ runId: "run", signal: never, timeoutMs: 600_000, room });
+  const soon = async (check: () => boolean) => {
+    for (let turn = 0; turn < 1_000 && !check(); turn++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(check()).toBe(true);
+  };
+
+  it("is taken only at once, and waited for holding nothing", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const others = await memory.reserve(null, 95, never);
+    const paused: string[] = [];
+    const room = new ServerRoom({
+      ...makings(memory, "ada"),
+      pause: () => {
+        paused.push("stopped");
+        return () => paused.push("running");
+      },
+    });
+    expect(room.first()).toBe(false);
+    const turn = room.turn();
+    others.release();
+    await turn;
+    // Its turn came, its run's time stopped meanwhile: it holds nothing until it comes for its room.
+    expect({ held: room.held, memory: memory.held, paused }).toEqual({
+      held: 0,
+      memory: 0,
+      paused: ["stopped", "running"],
+    });
+    expect(room.first()).toBe(true);
+    expect({ held: room.held, memory: memory.held, waiting: memory.waiting }).toEqual({
+      held: 10,
+      memory: 10,
+      waiting: 0,
+    });
+    room.release();
+    expect(memory.held).toBe(0);
+  });
+
+  it("is refused, its run not to run again, where its turn does not come in time", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const others = await memory.reserve(null, 95, never);
+    const room = new ServerRoom({ ...makings(memory, "ada"), turnBy: performance.now() });
+    expect(room.first()).toBe(false);
+    const refused = await room.turn().catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(MemoryRefusal);
+    expect(room.refusal).toMatchObject({ again: false, error: { why: "waited" } });
+    expect({ held: memory.held, waiting: memory.waiting }).toEqual({ held: 95, waiting: 0 });
+    others.release();
+  });
+
+  it("is left alone when its run ends while it waits", async () => {
     const memory = new ResultMemory(100, 600_000, 10);
     const others = await memory.reserve(null, 95, never);
     const room = new ServerRoom(makings(memory, "ada"));
-    const ready = room.ready();
-    expect(memory.waiting).toBe(1);
+    expect(room.first()).toBe(false);
+    const turn = room.turn().catch((error: unknown) => (error as { code?: string }).code);
     room.release();
+    expect(await turn).toBe("query-cancelled");
     others.release();
-    await ready;
-    expect({ held: memory.held, room: room.held }).toEqual({ held: 0, room: 0 });
+    expect({ held: memory.held, waiting: memory.waiting }).toEqual({ held: 0, waiting: 0 });
+  });
+
+  it("leaves its source's connection to other work while its run waits for it", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const others = await memory.reserve(null, 95, never);
+    const pool = connections(1);
+    const room = new ServerRoom(makings(memory, "ada"));
+    const control = runOf(room);
+    let gaveBack = 0;
+    const leasing = control.leased(
+      () => pool.acquire(control),
+      (unused) => {
+        gaveBack++;
+        pool.release(unused, true);
+      },
+    );
+    await soon(() => memory.starting === 1 && gaveBack === 1);
+    // Work that needs no memory has the source's one connection meanwhile.
+    const borrowed = await pool.acquire();
+    expect(room.held).toBe(0);
+    // Its turn comes while the connection is out: it holds nothing until it has both.
+    others.release();
+    await soon(() => memory.starting === 0);
+    expect({ held: room.held, memory: memory.held }).toEqual({ held: 0, memory: 0 });
+    pool.release(borrowed, true);
+    const lease = await leasing;
+    expect({ held: room.held, gaveBack }).toEqual({ held: 10, gaveBack: 1 });
+    pool.release(lease, true);
+    control.dispose();
+    room.release();
+    expect(memory.held).toBe(0);
+  });
+
+  it("holds no memory while its run waits for a connection, so a run holding one can grow", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const pool = connections(1);
+    // Another person's run holds the only connection, and nearly all the memory.
+    const taken = await pool.acquire();
+    const other = await holding(memory, "bo", 85);
+    const room = new ServerRoom(makings(memory, "ada"));
+    const control = runOf(room);
+    const leasing = control.leased(
+      () => pool.acquire(control),
+      (unused) => pool.release(unused, true),
+    );
+    await soon(() => true);
+    expect({ held: room.held, waiting: memory.waiting }).toEqual({ held: 0, waiting: 0 });
+    // The run that holds the connection grows into what a waiting run would have held.
+    await other.ask(15);
+    expect(other.held).toBe(100);
+    other.release();
+    pool.release(taken, true);
+    await leasing;
+    expect(room.held).toBe(10);
+    control.dispose();
+    room.release();
+    expect(memory.held).toBe(0);
   });
 });
 
@@ -197,7 +316,7 @@ describe("a run that cannot have room", () => {
         onWait: () => {
           waits++;
           // Holding nothing of its own while it waits for its whole limit.
-          expect({ held: memory.held, waiting: memory.waiting }).toEqual({ held: 60, waiting: 0 });
+          expect({ held: memory.held, ada: memory.heldBy("ada") }).toEqual({ held: 60, ada: 0 });
         },
       },
       taking(45, seen),

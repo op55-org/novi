@@ -47,7 +47,7 @@ export class RunControl {
   #onAbort = () => this.stop("cancelled");
   /**
    * The run's room (`RunOptions.room`), or one that never runs out. Its
-   * time does not run while it waits for its first room (`RunRoom.ready`),
+   * time does not run while it waits for its first room (`RunRoom.turn`),
    * a wait for its turn.
    */
   readonly room: RunRoom;
@@ -65,11 +65,12 @@ export class RunControl {
       get taken() {
         return room.taken;
       },
-      ready: async () => {
+      first: () => room.first(),
+      turn: async () => {
         clearTimeout(this.#timer);
         const from = Date.now();
         try {
-          await room.ready();
+          await room.turn();
         } finally {
           this.#deadline += Date.now() - from;
           if (this.#reason === null && this.#timer !== undefined) this.#arm();
@@ -90,6 +91,35 @@ export class RunControl {
     clearTimeout(this.#timer);
     this.#timer = setTimeout(() => this.stop("timeout"), Math.max(0, this.#deadline - Date.now()));
     this.#timer.unref?.();
+  }
+
+  /**
+   * What the run's statement runs on (a connection, a thread), with the
+   * run's first room: had together, or neither. `acquire` takes one,
+   * waiting as it must, while the run holds no memory; where the room is
+   * not there at that moment, `giveBack` returns it, whole and unused,
+   * and the run waits for its turn holding nothing, then takes one again.
+   * Nothing may be sent to the engine before this resolves. Rejects as
+   * `acquire` does, with the room's refusal, or because the run was
+   * stopped while it waited for its turn; nothing is held then.
+   */
+  async leased<T>(
+    acquire: () => Promise<T>,
+    giveBack: (leased: T) => void | Promise<void>,
+  ): Promise<T> {
+    for (;;) {
+      const leased = await acquire();
+      let first: boolean;
+      try {
+        first = this.room.first();
+      } catch (error) {
+        await giveBack(leased);
+        throw error;
+      }
+      if (first) return leased;
+      await giveBack(leased);
+      await untilStopped(this.room.turn(), this);
+    }
   }
 
   /**

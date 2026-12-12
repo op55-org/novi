@@ -9,7 +9,6 @@ import {
   COMPLETE,
   CONFIRMED,
   RunControl,
-  untilStopped,
 } from "../../run-control.ts";
 import {
   type ConnectContext,
@@ -264,7 +263,11 @@ class SqliteConnection implements Connection {
     const control = new RunControl(options);
     let worker: SqliteWorker;
     try {
-      worker = await this.#pool.acquire(control);
+      // A thread with the run's first room, or neither.
+      worker = await control.leased(
+        () => this.#pool.acquire(control),
+        (unused) => this.#pool.release(unused, true),
+      );
     } catch (error) {
       control.dispose();
       throw control.settle(error);
@@ -301,8 +304,6 @@ class SqliteConnection implements Connection {
     };
     let reply: Awaited<ReturnType<SqliteWorker["request"]>>;
     try {
-      // Its room's first grant, now that it holds its thread.
-      await untilStopped(room.ready(), control);
       reply = await worker.request({
         type: "run",
         sql: text,

@@ -840,12 +840,20 @@ In short:
   stop goes on a connection of its own, not one a statement holds, and
   of a fixed number the source's form or docs state.
 - **The run's room bounds what the driver holds** (`RunOptions.room`, a
-  `RunRoom`). Call `room.ready()` once you hold what the statement runs on
-  (a connection, a thread) and before you start it, so a run waiting for
-  a connection holds no memory. Count every row you take in from the
-  engine with `room.take(bytes)`, rows read ahead of the reader included,
-  and give it back as you hand it over (a negative count; `BatchStream`
-  does it for a batch); report what you hold with `RunHandle.readAhead`.
+  `RunRoom`). Take what the statement runs on (a connection, a thread)
+  through `RunControl.leased(acquire, giveBack)`, and send the engine
+  nothing before it resolves. It takes the run's first room at the moment
+  you hold the connection (`room.first()`, which never waits); where the
+  room is not there it hands the unused connection to `giveBack`, waits
+  for the run's turn holding nothing (`room.turn()`), and acquires again.
+  So a run waiting for memory holds no connection, and a run waiting for
+  a connection holds no memory. An engine reached by requests, with no
+  connection to hold, takes a slot of a `ResourcePool` as large as its
+  form's connections the same way (ClickHouse, InfluxDB). Count every
+  row you take in from the engine with `room.take(bytes)`, rows read
+  ahead of the reader included, and give it back as you hand it over (a
+  negative count; `BatchStream` does it for a batch); report what you
+  hold with `RunHandle.readAhead`.
   Beyond what you count, hold `READ_SLACK` at most, and one row your
   client library hands over whole before you can measure it, until you
   measure it. Where you can see a row's size before taking it in, and
