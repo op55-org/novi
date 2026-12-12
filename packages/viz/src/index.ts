@@ -93,6 +93,7 @@ export type {
   VisualizationIcon,
   VisualizationImplementation,
   VizContext,
+  VizResources,
 } from "./contracts.ts";
 export { GROUPS, VISUALIZATION_GROUPS } from "./contracts.ts";
 export { BUILTIN_IDS, builtinVisualizations, TABLE_VISUALIZATION } from "./definitions.ts";

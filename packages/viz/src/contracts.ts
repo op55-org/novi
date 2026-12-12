@@ -1,4 +1,4 @@
-import type { ClickedValue, Json, ResultSet } from "@novi/core";
+import type { BaseMap, ClickedValue, Json, ResultSet } from "@novi/core";
 import type { ChartConfig, ItemTarget } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import type { VizColumn } from "./columns.ts";
@@ -94,8 +94,15 @@ export type Suitability =
   | { fits: true; score: number; automatic?: number | undefined }
   | { fits: false; reason: string };
 
+/** Instance resources shared by the drawing and the settings panel, never stored with a question. */
+export interface VizResources {
+  baseMap?: BaseMap | null;
+}
+
 /** Where and how a drawing is shown. */
-export interface VizContext {
+export interface VizContext extends VizResources {
+  /** A service this view tried already, or a credit the plot cannot fit. */
+  baseMapFailure?: "load" | "layout";
   /** The zone times are written in: the result's, so everyone sees the same bars. */
   timeZone: string;
   /** BCP 47 locale numbers and dates are written in. */
@@ -313,6 +320,10 @@ export interface MarkInfo {
 export interface ChartDrawing {
   kind: "chart";
   options: ChartConfig;
+  /** What the chart shows in place of a layer that failed, in English. */
+  layerNotice?: string;
+  /** What differs in a picture, said where it is offered. */
+  pictureNote?: string;
   /** The series drawn, in legend order. */
   series: SeriesInfo[];
   /** The marks drawn of the result's rows, by their `id`. */

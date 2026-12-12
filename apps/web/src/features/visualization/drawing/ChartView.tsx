@@ -10,6 +10,7 @@ import { DrawFailure } from "./DrawFailure.tsx";
 
 export interface ChartViewProps {
   drawing: ChartDrawing;
+  onBaseMapFailure: (reason: "load" | "layout") => void;
   result: ResultSet;
   /** The chart's accessible name: the question's. */
   label: string | undefined;
@@ -30,6 +31,7 @@ const BRUSH = { brush: "x" } as const;
  */
 export function ChartView({
   drawing,
+  onBaseMapFailure,
   result,
   label,
   onClick,
@@ -66,9 +68,13 @@ export function ChartView({
   const interaction = useMemo(
     () =>
       brushes || clickable !== undefined
-        ? { ...(brushes ? BRUSH : {}), ...(clickable === undefined ? {} : { clickable }) }
-        : undefined,
-    [brushes, clickable],
+        ? {
+            ...options.interaction,
+            ...(brushes ? BRUSH : {}),
+            ...(clickable === undefined ? {} : { clickable }),
+          }
+        : options.interaction,
+    [options.interaction, brushes, clickable],
   );
 
   if (failure !== null && failure.drawing === drawing) {
@@ -143,12 +149,14 @@ export function ChartView({
     // biome-ignore lint/a11y/noStaticElementInteractions: the keys are the chart's (its figure has the focus); this only hears Shift let go after a keyboard brush.
     <div ref={box} className="viz-chart" onKeyUp={brushes ? handleKeyUp : undefined}>
       <Chart
+        // A viewport belongs to its projection. Refit when changing layers.
+        key={options.basemap ? "tiles" : "plain"}
         {...options}
         marks={marks}
         ref={chart}
         className="viz-chart__chart"
         style={{ width: "100%", height: "100%" }}
-        errorMode="throw"
+        errorMode={options.basemap ? "inline" : "throw"}
         interaction={interaction}
         onClick={onClick ? handleClick : undefined}
         onSelect={brushes ? handleSelect : undefined}
@@ -156,7 +164,15 @@ export function ChartView({
           name();
           onRender?.();
         }}
-        onError={(error) => setFailure({ error, drawing })}
+        onError={(error) => {
+          // The React adapter rethrows even recoverable layer errors in
+          // "throw" mode. A tile failure needs a redraw, not a boundary.
+          if (options.basemap && (error.path === "basemap" || error.path?.startsWith("basemap."))) {
+            if (error.code === "load-failed") return onBaseMapFailure("load");
+            if (error.code === "layout-failed") return onBaseMapFailure("layout");
+          }
+          setFailure({ error, drawing });
+        }}
       />
     </div>
   );

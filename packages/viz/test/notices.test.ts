@@ -36,7 +36,7 @@ async function said(entry: NoticeCase): Promise<{
 }> {
   const result = entry.result();
   try {
-    const drawn = await draw(entry.type, result, entry.settings);
+    const drawn = await draw(entry.type, result, entry.settings, entry.context);
     const { drawing } = drawn;
     const written: string[] = [];
     if (drawing.kind === "pivot") written.push(...(drawing.apart ?? []).map((one) => one.several));

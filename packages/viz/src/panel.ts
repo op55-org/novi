@@ -1,5 +1,6 @@
 import { type FormControl, type Json, type TypeFamily, viewGroups } from "@novi/core";
 import { family, isAdditive, isBinned, isTemporal, type VizColumn } from "./columns.ts";
+import type { VizResources } from "./contracts.ts";
 import { type ResultStats, statsOf } from "./stats.ts";
 import { covering, onePerPlace } from "./suitability.ts";
 
@@ -25,6 +26,7 @@ export type PanelVisibility =
  */
 export interface PanelState<C extends VizColumn = VizColumn> {
   panel: SettingsPanel;
+  resources?: VizResources;
   /** The result's columns. */
   columns: readonly C[];
   /** The result's statistics (`resultStats`): what a picker offers may depend on its values. */
@@ -48,6 +50,8 @@ export function shownWhen<C extends VizColumn>(
   control: PanelControl,
   context: PanelState<C>,
 ): boolean {
+  if ("requires" in control && control.requires && !context.resources?.[control.requires])
+    return false;
   const when = "visibleWhen" in control ? control.visibleWhen : undefined;
   if (when !== undefined) {
     const value = context.resolved(when.key);
@@ -70,7 +74,10 @@ export function shownWhen<C extends VizColumn>(
 
 /** A form's control as a panel takes it: shown by a `PanelVisibility`. */
 type PanelFormControl<C> = C extends unknown
-  ? Omit<C, "visibleWhen"> & { visibleWhen?: PanelVisibility | undefined }
+  ? Omit<C, "visibleWhen"> & {
+      visibleWhen?: PanelVisibility | undefined;
+      requires?: keyof VizResources;
+    }
   : never;
 
 /** Which columns a column picker offers. */

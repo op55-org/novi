@@ -1,10 +1,25 @@
+import type { BaseMap } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
 import { map } from "../../src/visualizations/map/definition.ts";
+import { account, specOf } from "../accounting.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
+import { accountOf } from "../corpus/account.ts";
 import { readDrawing } from "../drawn.ts";
 import { faultsOf } from "../every.ts";
-import { draw, render } from "../helpers.ts";
+import { draw, interactiveContext, render, staticContext } from "../helpers.ts";
+
+const baseMap: BaseMap = {
+  version: 1,
+  tiles: "https://{s}.tiles.example/{z}/{x}/{y}{r}",
+  darkTiles: "https://night.example/{z}/{x}/{y}",
+  attribution: { text: "© Example", url: "https://example.org/credit" },
+  maxZoom: 19,
+  tileSize: 512,
+  subdomains: ["a", "b"],
+  crossOrigin: null,
+  referrerPolicy: "origin",
+};
 
 describeVisualization(map, {
   fits: fixtures.customersByCity,
@@ -55,6 +70,45 @@ describe("places at the edges of the world", () => {
       [CITY, LATITUDE, LONGITUDE, AMOUNT],
       rows.map(([lat, lon], index) => [`Place ${index}`, lat, lon, index + 1]),
     );
+  it("draws even a world view on tiles, including the edges of the band but never losing a polar point", async () => {
+    for (const latitude of [-81, -80, 80, 81]) {
+      const result = places([
+        [latitude, -120],
+        [20, 150],
+      ]);
+      const { drawing } = await draw("map", result, {}, { ...interactiveContext(), baseMap });
+      if (drawing.kind !== "chart") throw new Error("not a chart");
+      const tiled = Math.abs(latitude) <= 80;
+      expect(drawing.options.projection).toEqual({
+        type: tiled ? "mercator" : "equal-earth",
+        fit: "world",
+      });
+      expect(Boolean(drawing.options.basemap)).toBe(tiled);
+      expect(drawing.options.marks.map((mark) => specOf(mark)?.id)).toEqual(
+        tiled ? ["points"] : ["countries", "points"],
+      );
+      expect(account(drawing, result).shown).toEqual([{ mark: "points", rows: 2, left: 0 }]);
+    }
+  });
+
+  it("clips a margin near the edge of the band and ignores a row with no longitude", async () => {
+    const result = places([
+      [79, 10],
+      [89, 200],
+    ]);
+    const { drawing } = await draw("map", result, {}, { ...interactiveContext(), baseMap });
+    if (drawing.kind !== "chart") throw new Error("not a chart");
+    expect(drawing.options.projection).toEqual({
+      type: "mercator",
+      fit: [
+        [4, 75.5],
+        [16, 80],
+      ],
+    });
+    expect(drawing.options.basemap).toBeDefined();
+    expect(account(drawing, result).shown).toEqual([{ mark: "points", rows: 1, left: 1 }]);
+  });
+
   const cases: Record<string, readonly (readonly [number, number])[]> = {
     "the equator": [[0, 0]],
     ...Object.fromEntries(
@@ -92,4 +146,61 @@ describe("places at the edges of the world", () => {
       );
     });
   }
+});
+
+describe("the street map", () => {
+  it.each(["light", "dark"] as const)(
+    "hands Herceg the source and just the points in %s",
+    async (theme) => {
+      const result = fixtures.customersByCity();
+      const drawn = await draw("map", result, {}, { ...interactiveContext(), theme, baseMap });
+      const { drawing } = drawn;
+      if (drawing.kind !== "chart") throw new Error("not a chart");
+      const { version: _version, ...basemap } = baseMap;
+      expect(drawing.options.basemap).toEqual(basemap);
+      expect(drawing.options).toMatchObject({
+        renderer: "canvas",
+        interaction: { zoom: true },
+        projection: { type: "mercator" },
+        theme: { extends: theme },
+      });
+      expect(drawing.annotations).toEqual([]);
+      expect(drawing.options.marks.map((mark) => specOf(mark)?.type)).toEqual(["geopoint"]);
+      expect(account(drawing, result).shown).toEqual([{ mark: "points", rows: 12, left: 0 }]);
+      expect(drawing.pictureNote).toMatch(/without the street map/);
+      expect(JSON.stringify(drawn.settings)).not.toContain("tiles.example");
+    },
+  );
+
+  it("keeps the untiled drawing when switched off and in every picture", async () => {
+    const result = fixtures.customersByCity();
+    const interactive = interactiveContext();
+    const off = await draw("map", result, { showBaseMap: false }, { ...interactive, baseMap });
+    expect(accountOf(off)).toEqual(accountOf(await draw("map", result, {}, interactive)));
+    const plain = await draw("map", result);
+    const picture = await draw(
+      "map",
+      result,
+      { showBaseMap: true },
+      { ...staticContext(), baseMap },
+    );
+    expect(accountOf(picture)).toEqual(accountOf(plain));
+    const svg = render(picture.drawing, result);
+    expect(readDrawing(svg)).toEqual(readDrawing(render(plain.drawing, result)));
+    expect(svg).not.toContain("tiles.example");
+    expect(svg).toContain("Montenegro");
+  });
+
+  it("restores outlines with one notice on failure and none when switched off", async () => {
+    const result = fixtures.customersByCity();
+    const context = { ...interactiveContext(), baseMap, baseMapFailure: "load" as const };
+    const { drawing, notices } = await draw("map", result, {}, context);
+    if (drawing.kind !== "chart") throw new Error("not a chart");
+    expect(drawing.options.basemap).toBeUndefined();
+    expect(drawing.options.marks.map((mark) => specOf(mark)?.id)).toEqual(["countries", "points"]);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.text).toMatch(/CORS setting/);
+    expect(drawing.options.description).toBe(notices[0]?.text);
+    expect((await draw("map", result, { showBaseMap: false }, context)).notices).toEqual([]);
+  });
 });

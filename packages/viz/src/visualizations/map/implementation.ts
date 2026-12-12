@@ -1,4 +1,4 @@
-import { SERIES_SETTINGS_KEY } from "@novi/core";
+import { type BaseMap, SERIES_SETTINGS_KEY } from "@novi/core";
 import {
   type ChartConfig,
   type FeatureCollection,
@@ -49,12 +49,11 @@ import {
   titleSection,
 } from "../../settings.ts";
 import { statsOf } from "../../stats.ts";
-import type { HercegTable } from "../../table.ts";
 import { chromeColors, paletteColor } from "../../theme.ts";
 
 /**
  * A map of points: a point per row at its latitude and longitude, sized by
- * a measure and colored by a grouping, over the world's countries (Natural
+ * a measure and colored by a grouping, over tiles or the countries (Natural
  * Earth's 1:110m outlines, public domain). The view fits the points.
  */
 export interface MapSettings extends CommonSettings {
@@ -65,6 +64,7 @@ export interface MapSettings extends CommonSettings {
   /** The column naming each point in tooltips. */
   name: string | null;
   legend: LegendPlace;
+  showBaseMap: boolean;
   seriesSettings: Record<string, SeriesSettings>;
 }
 
@@ -127,7 +127,13 @@ export const implementation: VisualizationImplementation<MapSettings> = {
           },
         ],
       },
-      { title: "Display", controls: [legendControl()] },
+      {
+        title: "Display",
+        controls: [
+          legendControl(),
+          { kind: "toggle", key: "showBaseMap", label: "Street map", requires: "baseMap" },
+        ],
+      },
       seriesSection(),
       titleSection(),
       columnsSection(),
@@ -193,6 +199,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
           LEGEND_PLACES,
           color === null && size === null ? "none" : "top",
         ),
+        showBaseMap: reader.boolean("showBaseMap", true),
         seriesSettings: readSeriesSettings(reader),
       },
       issues: reader.issues,
@@ -246,10 +253,24 @@ export const implementation: VisualizationImplementation<MapSettings> = {
       ...(size ? [size.name] : []),
     ]);
 
+    const lat = extent(points.numbers(latitude.name));
+    const lon = extent(points.numbers(longitude.name));
+    const source =
+      context.mode === "interactive" &&
+      settings.showBaseMap &&
+      lat &&
+      lon &&
+      lat.min >= -MERCATOR_BAND &&
+      lat.max <= MERCATOR_BAND
+        ? context.baseMap
+        : null;
+    const failure = source && context.baseMapFailure;
+    const tiles = source && !failure ? streetMap(source, context.width) : null;
     const options: ChartConfig = {
       ...baseOptions(input, settings),
       fields,
-      projection: projectionFor(points, latitude.name, longitude.name),
+      projection: projectionFor(lat, lon, tiles !== null),
+      ...tiles,
       legend: legendOption(
         settings.legend,
         series.map((one) => one.label),
@@ -259,12 +280,16 @@ export const implementation: VisualizationImplementation<MapSettings> = {
       ),
       ...(color ? { scales: { color: scale } } : {}),
       marks: [
-        geoshape(worldTable(), {
-          id: "countries",
-          labelField: "name",
-          stroke: chrome.card,
-          strokeWidth: 0.6,
-        }),
+        ...(tiles
+          ? []
+          : [
+              geoshape(worldTable(), {
+                id: "countries",
+                labelField: "name",
+                stroke: chrome.card,
+                strokeWidth: 0.6,
+              }),
+            ]),
         geopoint(points, {
           id: "points",
           latitude: latitude.name,
@@ -280,7 +305,16 @@ export const implementation: VisualizationImplementation<MapSettings> = {
       options,
       series,
       // The countries are the ground the points stand on, no row of the result.
-      annotations: ["countries"],
+      annotations: tiles ? [] : ["countries"],
+      ...(tiles ? { pictureNote: "Pictures use country outlines without the street map." } : {}),
+      ...(failure
+        ? {
+            layerNotice:
+              failure === "layout"
+                ? "The street map needs more room. Expand the chart to see it."
+                : "The street map did not load. Ask an administrator to check the tile service and the CORS setting.",
+          }
+        : {}),
       marks: {
         points: {
           table: points,
@@ -294,33 +328,41 @@ export const implementation: VisualizationImplementation<MapSettings> = {
   },
 };
 
+/** Canvas avoids a second SVG image request with the page's referrer policy in Safari. */
+function streetMap(
+  { version: _version, ...basemap }: BaseMap,
+  width: number,
+): Pick<ChartConfig, "basemap" | "renderer" | "interaction"> {
+  // The seven buttons need a full row. Narrow cards keep gestures and
+  // keys and offer the complete toolbar in the expanded view.
+  return { basemap, renderer: "canvas", interaction: { zoom: true, toolbar: width >= 220 } };
+}
+
+interface Extent {
+  min: number;
+  max: number;
+}
+
 /**
- * The projection that shows the points drawn: the world in an equal-area
- * projection for points spread over it, else the points' box with a
- * margin, in a conformal one that keeps a country's shape. Mercator
- * cannot draw past 85° and stretches the world toward the poles, so it
- * is chosen only while the box, margin and all, stays within
- * `MERCATOR_BAND`; points nearer a pole are shown on the world in Equal
- * Earth, which draws every latitude. Either way every point drawn is in
- * view, and the box never collapses to nothing.
+ * Fit the points drawn. Tiles need Mercator even for a world view.
+ * Without them, prefer Equal Earth for the world and near either pole.
  */
 function projectionFor(
-  points: HercegTable,
-  latitude: string,
-  longitude: string,
+  lat: Extent | undefined,
+  lon: Extent | undefined,
+  tiles: boolean,
 ): NonNullable<ChartConfig["projection"]> {
-  const lat = extent(points.numbers(latitude));
-  const lon = extent(points.numbers(longitude));
   if (lat === undefined || lon === undefined) return { type: "equal-earth", fit: "world" };
   const width = lon.max - lon.min;
   const height = lat.max - lat.min;
-  if (width > 90 || height > 50) return { type: "equal-earth", fit: "world" };
+  if (width > 90 || height > 50) return { type: tiles ? "mercator" : "equal-earth", fit: "world" };
   // A margin of a fifth each way, and at least a region's span (12° by 7°),
   // so points in one country show the country and its neighbors.
   const padX = Math.max(width * 0.2, (12 - width) / 2);
   const padY = Math.max(height * 0.2, (7 - height) / 2);
-  const south = lat.min - padY;
-  const north = lat.max + padY;
+  // With tiles, only the margin can be cut to fit the band.
+  const south = tiles ? Math.max(-MERCATOR_BAND, lat.min - padY) : lat.min - padY;
+  const north = tiles ? Math.min(MERCATOR_BAND, lat.max + padY) : lat.max + padY;
   if (south < -MERCATOR_BAND || north > MERCATOR_BAND) {
     return { type: "equal-earth", fit: "world" };
   }
@@ -338,7 +380,7 @@ function projectionFor(
 const MERCATOR_BAND = 80;
 
 /** The least and greatest finite values, or undefined for none. */
-function extent(values: ArrayLike<number>): { min: number; max: number } | undefined {
+function extent(values: ArrayLike<number>): Extent | undefined {
   let min = Number.POSITIVE_INFINITY;
   let max = Number.NEGATIVE_INFINITY;
   for (let index = 0; index < values.length; index++) {

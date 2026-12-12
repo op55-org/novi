@@ -3981,7 +3981,7 @@ worse than no chart.
 | Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
 | Rows sharing a pivot's cell, of a measure that does not add up | The cell says "Several values" and is counted ("2 rows share a cell, and values of Average cannot be combined"). |
 | A latitude or a longitude that no place has (beyond 90° or 180°) | Not drawn, and counted ("1 row has a Latitude that no place has and is not shown"). |
-| A place near a pole | Drawn: a map shows its points' box in Mercator only while the box, margin and all, stays within 80° of the equator, and otherwise the world in Equal Earth, which draws every latitude. The view is fitted to the points drawn, and never collapses. |
+| A place near a pole | Drawn. Beyond 80° from the equator the map uses Equal Earth with country outlines. A regional view without tiles also needs room for its whole margin inside that band to use Mercator. The view fits the points drawn and never collapses. |
 | Rows past an end a person set for a value axis (a chart's, a scatter's), or for a dial | Drawn to the edge and cut off, or not drawn where a mark has no length (a point), and counted in the same words everywhere ("go past the ends set for the axis"; a dial's ends are its own: "set for the dial"). An end left open comes from what is drawn: the stacks' extents for a stack, the values above zero on a logarithmic axis. An end the scale cannot have (zero or below on a logarithmic axis, ends that do not rise) is not used, and the chart says so beside it. |
 
 How each visualization draws a missing measure:
@@ -4059,6 +4059,30 @@ logarithms (Herceg's `colorType: "log"`), for counts or amounts spanning
 several orders. It is never chosen automatically, and it is refused and
 said where any value is zero or below. A map of points is colored by a
 grouping only, so it has no ramp to make logarithmic.
+
+**Street maps under points.** The page supplies its
+[configured service](#content-security-policy) through `VizContext`.
+The panel shows controls requiring an instance resource only where the
+page has it. A question or card stores only the choice to show the
+street map, on by default when available. It never carries a service
+address or credit.
+
+- An interactive map can use tiles when every point drawn lies within
+  80° of the equator. Omitted rows do not decide the projection.
+  A tiled map uses Mercator even for the world, clips a regional
+  margin at the band, and leaves the country layer out. Without tiles,
+  a world view uses Equal Earth.
+- Herceg chooses the dark address on dark surfaces if one is given.
+  Canvas avoids a second SVG image request with the page's referrer
+  policy in Safari. Below 220 CSS pixels wide the toolbar cannot fit.
+  The gestures and keys still work and expanding a card gives it room.
+- On a tile load failure or too little room for the credit, the chart
+  redraws with country outlines and says why beside the drawing. A
+  failed view stays on outlines through refreshes. Opening it again
+  tries the service afresh.
+- Pictures and server exports build the untiled drawing from the result
+  and saved settings. The download menu says so on a tiled map. No
+  image request to a tile service is needed for an export.
 
 **A chart as a picture.** "Download" on a question's answer, on a
 dashboard card, and on a card's expanded view offers the drawing on

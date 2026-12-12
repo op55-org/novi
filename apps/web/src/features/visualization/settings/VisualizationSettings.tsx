@@ -19,11 +19,11 @@ import {
 } from "@novi/viz";
 import { ChevronRight } from "lucide-react";
 import { Collapsible } from "radix-ui";
-import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { type ReactNode, useContext, useEffect, useId, useMemo, useState } from "react";
 import { locale, t } from "../../../i18n/index.ts";
 import { ErrorState, SkeletonText } from "../../../ui/index.ts";
 import { statsOf, useDrawingModule, useImplementation } from "../loading.ts";
-import { useVisualizationRegistry } from "../registry.tsx";
+import { useVisualizationRegistry, VizResourcesContext } from "../registry.tsx";
 import { isChanged, removeAt, type SettingPath, setAt } from "../sparse.ts";
 import { drawnType } from "../state.ts";
 import { type PanelContext, panelState, resolvedAt } from "./context.ts";
@@ -78,6 +78,7 @@ export function VisualizationSettings({
   className,
 }: VisualizationSettingsProps) {
   const registry = useVisualizationRegistry();
+  const resources = useContext(VizResourcesContext);
   const drawn = result === undefined ? null : drawnType(registry, type, result);
   const implementation = useImplementation(registry, drawn);
   const module = useDrawingModule();
@@ -148,6 +149,7 @@ export function VisualizationSettings({
   }
 
   const context: PanelContext = {
+    resources,
     result,
     stats: statsOf(result),
     panel: ready.panel,
