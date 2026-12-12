@@ -570,8 +570,8 @@ describe("counting rows in the run's room as they are taken in", () => {
 
   it("ends the rows where the room cannot take a batch, and releases the handle", async () => {
     const { handle, state } = fakeHandle(columns, [batch(0, 2), batch(2, 2), batch(4, 2)]);
-    // Room for the first two batches, not the third.
-    const room = new RecordingRoom(130);
+    // Room for the first two batches, not the third, and no more given.
+    const room = new RecordingRoom(130, { grant: "wait" });
     const result = await collect(handle, { ...defaults, room });
     expect([result.rowCount, result.truncated]).toEqual([4, true]);
     expect([room.taken, room.refusedTakes]).toEqual([128, 1]);

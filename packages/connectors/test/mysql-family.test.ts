@@ -519,7 +519,7 @@ describe("counting MySQL's rows in the run's room", () => {
   });
 
   it("drops the row the room cannot take, keeping its size, and keeps nothing after it", async () => {
-    const room = new RecordingRoom(250);
+    const room = new RecordingRoom(250, { grant: "wait" });
     const { queue } = counted(10, 97, room);
     const read: DriverValue[][] = [];
     for (let row = await queue.next(); row !== null; row = await queue.next()) read.push(row);
