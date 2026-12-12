@@ -3877,7 +3877,9 @@ says how.
   its significant digits, so no value that is not zero reads 0 and none
   changes its sign. A size changes how much of a number fits, never what
   it says. Two values a trend compares are written in full, and with more
-  significant digits where their format writes them alike, so two
+  significant digits, finer duration units, or more decimals in a pattern
+  where their format writes them alike. If they still agree, both values
+  appear in full, so two
   different values never read the same beside a change; the change is
   written in whole percents from a tenth up, and to two significant digits
   below. A progress tile writes its share as Herceg writes the shares it
@@ -3897,7 +3899,10 @@ says how.
   table's, a pivot's headers, a chart's categories by value) is exact; each
   such double is written as its digits, in the column's format, through a
   value mapping of its display (`exactRules`), in labels, tooltips, the
-  text alternative, cells, and tiles; a click gives the digits. Sums are
+  text alternative, cells, and tiles. A click gives the digits. Number
+  patterns keep their precision, grouping, sign, prefix and suffix,
+  including percent. For unit conversions (`si`, `binary`, `duration`),
+  an exact value is written as its digits, as on a remote grid. Sums are
   written at their doubles, and Herceg writes the amounts of slices,
   stages, rectangles, and flows (sums of rows) in the column's format
   without mappings, so those read at their doubles too. Statistics read

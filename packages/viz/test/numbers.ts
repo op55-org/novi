@@ -163,6 +163,32 @@ export function rowDigits(result: ResultSet, name: string, row: number): string 
  * decimals (three significant digits below one), as Herceg's default does.
  */
 export function writeDigits(digits: string, format: unknown, locale = "en-US"): string {
+  if (format && typeof format === "object") {
+    if ("si" in format || "duration" in format || "binary" in format) return digits;
+    if ("number" in format && typeof format.number === "string") {
+      const pattern = format.number;
+      const type = pattern.at(-1);
+      const precision = Number(pattern.match(/\.(\d+)/)?.[1] ?? 6);
+      const places = type === "d" ? 0 : precision;
+      const minimum = pattern.includes("~") ? 0 : places;
+      const options: Intl.NumberFormatOptions =
+        type === "g" || type === "s" || !/[def%]$/.test(pattern)
+          ? { maximumSignificantDigits: precision, minimumSignificantDigits: minimum || 1 }
+          : { minimumFractionDigits: minimum, maximumFractionDigits: places };
+      if (type === "e") options.notation = "scientific";
+      if (type === "%") options.style = "percent";
+      options.useGrouping = pattern.includes(",");
+      const magnitude = new Intl.NumberFormat(locale, options)
+        .format(digits.replace("-", "") as unknown as number)
+        .replace(/E(-?)(\d+)/, (_, sign, power) => "e" + (sign || "+") + power);
+      const text =
+        ("prefix" in format ? String(format.prefix) : "") +
+        magnitude +
+        ("suffix" in format ? String(format.suffix) : "");
+      if (digits.startsWith("-")) return pattern.startsWith("(") ? `(${text})` : "-" + text;
+      return (/^[ +]/.test(pattern) ? pattern[0] : "") + text;
+    }
+  }
   const intl =
     format !== null &&
     typeof format === "object" &&

@@ -11,8 +11,8 @@ import type { FieldRule, ValueMapping } from "herceg/fields";
  * keeps distinct values apart in their exact order (2^53 + 1 and 2^53 + 3
  * are both nearest 2^53 + 2's neighbors, and stay two values, in order).
  * A sort over the doubles, Herceg's in a grid or a pivot's headers, is
- * then a sort by the exact values, and a drawing places each within a few
- * parts in 10^16 of where it stands. A double that is not its value is
+ * then a sort by the exact values, and many close values may need many
+ * successive doubles. A double that is not its value is
  * written as its digits, through a value mapping of its column's display
  * (`exactRules`).
  */
@@ -145,29 +145,97 @@ export function exactColumn(data: ColumnData | undefined, rowCount: number): Exa
 
 const EMPTY_DATA: string[] = [];
 
-/** A field display's format that is a set of `Intl.NumberFormat` options: none of Herceg's other forms. */
-function intlOptions(format: unknown): Intl.NumberFormatOptions | undefined {
-  if (format === null || typeof format !== "object") return undefined;
-  for (const key of ["number", "time", "duration", "prefix", "si", "binary"]) {
-    if (key in format) return undefined;
+/** Exact decimal input to Intl.NumberFormat, whose TypeScript signature only names numbers. */
+function decimal(digits: string, options: Intl.NumberFormatOptions, locale?: string): string {
+  return new Intl.NumberFormat(locale, options).format(digits as unknown as number);
+}
+
+const PATTERN = /^([+( -])?(,)?(?:\.(\d+))?(~)?([dfegs%])?$/;
+const PREFIXES = "yzafpnµm kMGTPEZY";
+
+/** Writes a checked number pattern. Round before choosing the exponent or SI prefix. */
+function patternText(
+  digits: string,
+  format: { number: string; prefix?: string; suffix?: string },
+  locale?: string,
+): string {
+  const [, sign, comma, count, trim, kind] = PATTERN.exec(format.number) ?? [];
+  const precision = kind === "d" ? 0 : Number(count ?? (kind ? 6 : 12));
+  const compact = !!trim || !kind;
+  const abs = digits.replace(/^-/, "");
+  const useGrouping = !!comma;
+  const fixed = (value: string, places: number) =>
+    decimal(
+      value,
+      {
+        useGrouping,
+        maximumFractionDigits: places,
+        minimumFractionDigits: compact ? 0 : places,
+      },
+      locale,
+    );
+  let text: string;
+  let zero = abs === "0";
+  if (kind === "d" || kind === "f" || kind === "%") {
+    const value = kind === "%" ? `${abs}e2` : abs;
+    text = fixed(value, precision);
+    zero = text === fixed("0", precision);
+    if (kind === "%") text += "%";
+  } else {
+    const significant = kind === "e" ? precision + 1 : precision;
+    // Scientific notation in an invariant locale gives the rounded
+    // exponent even when the last digit carries into the next decade.
+    const [mantissa = "0", power = "0"] = decimal(
+      abs,
+      { notation: "scientific", maximumSignificantDigits: significant },
+      "en-US",
+    ).split("E");
+    const exponent = Number(power);
+    if (kind === "e" || (kind !== "s" && (exponent < -6 || exponent >= significant))) {
+      text = `${fixed(mantissa, significant - 1)}e${exponent >= 0 ? "+" : ""}${exponent}`;
+    } else {
+      const scale = kind === "s" ? Math.max(-8, Math.min(8, Math.floor(exponent / 3))) : 0;
+      text = decimal(
+        `${abs}e${-3 * scale}`,
+        {
+          useGrouping,
+          minimumSignificantDigits: compact ? 1 : significant,
+          maximumSignificantDigits: significant,
+        },
+        locale,
+      );
+      if (scale !== 0) text += PREFIXES[scale + 8];
+    }
   }
-  return format as Intl.NumberFormatOptions;
+  const body = (format.prefix ?? "") + text + (format.suffix ?? "");
+  if (digits.startsWith("-") && !zero) {
+    if (sign === "(") return `(${body})`;
+    const minus = new Intl.NumberFormat(locale)
+      .formatToParts(-1)
+      .find((part) => part.type === "minusSign");
+    return (minus?.value ?? "-") + body;
+  }
+  return (sign === "+" || sign === " " ? sign : "") + body;
 }
 
 /**
- * Digits as a format writes them, exactly: `Intl.NumberFormat` writes a
- * number given as its digits without rounding it to a double first. A
- * format of Herceg's other forms (patterns, durations, prefixes) is
- * written as Herceg's default writes numbers: to two decimals, or to three
- * significant digits below one.
+ * A number written from its decimal digits. Patterns and Intl options
+ * round the digits directly. Unit conversions would round through a
+ * double, so unit formats keep the input digits as remote grids do.
  */
 export function writeDigits(digits: string, format: unknown, locale: string | undefined): string {
-  const own = intlOptions(format);
+  if (format && typeof format === "object") {
+    if ("number" in format && typeof format.number === "string")
+      return patternText(digits, format as { number: string }, locale);
+    if ("duration" in format || "si" in format || "binary" in format) return digits;
+    return decimal(digits, format as Intl.NumberFormatOptions, locale);
+  }
   const small = compareDigits(digits.replace(/^-/, ""), "1") < 0 && digits !== "0";
-  const options = own ?? (small ? { maximumSignificantDigits: 3 } : { maximumFractionDigits: 2 });
-  // Intl writes a number given as a string exactly (ECMA-402's
-  // `Intl.NumberFormat` v3); TypeScript's lib types the argument as a number.
-  return new Intl.NumberFormat(locale, options).format(digits as unknown as number);
+  return decimal(
+    digits,
+    small ? { maximumSignificantDigits: 3 } : { maximumFractionDigits: 2 },
+    locale,
+  );
 }
 
 /**
