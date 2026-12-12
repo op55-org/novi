@@ -88,10 +88,11 @@ class Slot {
     this.#idleMs = idleMs;
   }
 
-  async take(): Promise<EngineHost<Source>> {
+  async take(control: RunControl): Promise<EngineHost<Source>> {
     clearTimeout(this.#idle);
     this.#users++;
     if (this.#closing) await this.#closing;
+    control.throwIfStopped();
     if (this.#closed) throw new NoviError("datasource-unavailable", "This data source was closed.");
     if (!this.#current) {
       this.#opening = new AbortController();
@@ -115,8 +116,10 @@ class Slot {
   }
 
   /** A cancelled opener owns no statement. Only a sole waiter may cancel the start. */
-  cancelOpening(): void {
-    if (this.#users === 1 && this.#opening) this.#opening.abort();
+  cancelOpening(): boolean {
+    if (this.#users > 1) return false;
+    this.#opening?.abort();
+    return true;
   }
 
   async close(permanent = false): Promise<void> {
@@ -168,7 +171,7 @@ class HostedConnection implements Connection {
       throw new NoviError("datasource-unavailable", "This data source was closed.");
     }
     this.#controls.add(control);
-    const opening = slot.take();
+    const opening = slot.take(control);
     let released = false;
     const give = () => {
       if (released) return;
@@ -179,7 +182,8 @@ class HostedConnection implements Connection {
     };
     let host: EngineHost<Source>;
     const detach = control.onStop(() => {
-      slot.cancelOpening();
+      // A shared start belongs to the remaining waiters. Leave their count immediately.
+      if (!slot.cancelOpening()) return give();
       options?.lingering?.(
         opening.then(
           () => CONFIRMED,
@@ -198,11 +202,16 @@ class HostedConnection implements Connection {
     const id = host.stream();
     if (options?.reportRead) slot.reports.set(id, options.reportRead);
     const release = () => {
+      // A dead cursor can return after its id has been reused in a replacement host.
+      if (released) return;
       off();
       slot.reports.delete(id);
       give();
     };
-    const off = host.onExit(release);
+    const off = host.onExit(() => {
+      control.dispose();
+      release();
+    });
     return {
       host,
       id,

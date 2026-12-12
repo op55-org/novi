@@ -161,6 +161,65 @@ describe("a hosted driver", { timeout: 15000 }, () => {
     }
   });
 
+  it("ends a stalled startup when the last of two waiting runs is cancelled", async () => {
+    const hosts = channel("novi.engine.host");
+    let pid = 0;
+    const launched = (event: unknown) => {
+      pid = (event as { pid: number }).pid;
+    };
+    hosts.subscribe(launched);
+    const connection = await registration().connect(
+      {},
+      {
+        ...context,
+        resolveFile: () => new Promise<string>(() => undefined),
+      },
+    );
+    const first = new AbortController();
+    const last = new AbortController();
+    const start = (signal: AbortSignal) =>
+      expect(connection.run({ kind: "ok" }, { ...options(), signal })).rejects.toMatchObject({
+        code: "query-cancelled",
+      });
+    try {
+      const a = start(first.signal);
+      const b = start(last.signal);
+      await expect.poll(() => pid).toBeGreaterThan(1);
+      first.abort();
+      await a;
+      expect(alive(pid)).toBe(true);
+      last.abort();
+      await b;
+      await expect.poll(() => alive(pid), { timeout: 3000 }).toBe(false);
+    } finally {
+      hosts.unsubscribe(launched);
+      await connection.close();
+    }
+  });
+
+  it("keeps the replacement cursor's reports when a dead cursor returns late", async () => {
+    const connection = await registration().connect({}, context);
+    try {
+      const old = await connection.run({ kind: "ok" }, options());
+      const pid = Number(old.engineId);
+      expect(pid).toBeGreaterThan(1);
+      process.kill(pid, "SIGKILL");
+      await expect.poll(() => alive(pid)).toBe(false);
+      const reports: (number | null)[] = [];
+      const current = await connection.run(
+        { kind: "ok" },
+        { ...options(), reportRead: (r) => reports.push(r.rows) },
+      );
+      await expect(old.batches[Symbol.asyncIterator]().next()).rejects.toMatchObject(restarted);
+      for await (const _batch of current.batches) {
+        // Drain this cursor after the other one released its place.
+      }
+      expect(reports).toEqual([1, 2]);
+    } finally {
+      await connection.close();
+    }
+  });
+
   it("leaves no process even if its parent dies during a blocking step", async () => {
     const parent = fork(new URL("./support/host-parent.ts", import.meta.url), {
       execArgv: [],
