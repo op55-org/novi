@@ -161,7 +161,7 @@ describe("a new SQL query", () => {
     // Its columns as the run's answer carried them, sealed by the server, never as the page has them.
     expect(sent?.body?.columns).toEqual(expect.stringMatching(/^sealed:/));
     expect(sent?.body?.columns).toContain("SELECT id, total FROM orders");
-    expect(await within(await answer()).findByText(/Read since/)).toBeDefined();
+    expect(await within(await answer()).findByText(/Opened/)).toBeDefined();
   });
 
   it("runs with Ctrl or Cmd and Enter from the editor", async () => {

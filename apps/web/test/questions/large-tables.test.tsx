@@ -189,7 +189,7 @@ describe("a table the row limit cut", () => {
     expect(windows.asked[1]?.placeAt).toBe(512);
     expect(windows.asked[1]?.readingId).toBe(windows.asked[0]?.readingId);
     // Its own line says how many rows and since when; the answer's line about the cut gives way.
-    const line = await lineSays(/About 3 thousand rows · Read since/);
+    const line = await lineSays(/About 3 thousand rows · Opened/);
     expect(line.closest("[role=note]")?.textContent).toContain("Refresh");
     const answer = await answerRegion();
     expect(within(answer).queryByText(/^Showing the first/)).toBeNull();
@@ -251,7 +251,7 @@ describe("a table the row limit cut", () => {
       source: { type: "table", table: "orders" },
     });
     expect(sent?.body).not.toHaveProperty("columns");
-    await lineSays(/Read since/);
+    await lineSays(/Opened/);
   });
 
   it("sorts by a header through the question where the page edits it", async () => {
@@ -313,7 +313,7 @@ describe("a table the row limit cut", () => {
     await waitFor(() =>
       expect(windows.asked[0]?.view.sort).toEqual([{ column: "id", direction: "asc" }]),
     );
-    await lineSays(/Read since/);
+    await lineSays(/Opened/);
     expect(answer.querySelector(".viz__notice")?.textContent).toMatch(/^About 3 thousand rows/);
   });
 
@@ -359,7 +359,7 @@ describe("a table the row limit cut", () => {
     expect(from).toBeGreaterThanOrEqual(0);
     expect(after[0]?.reading).toBeNull();
     expect(after.every((ask) => ask.fresh && ask.readingId === after[0]?.readingId)).toBe(true);
-    await lineSays(/Read since/);
+    await lineSays(/Opened/);
     await waitFor(() => expect(answer.querySelector<HTMLElement>(".hg-status")?.hidden).toBe(true));
   });
 
@@ -526,7 +526,7 @@ describe("a table the row limit cut", () => {
     ).toBe(true);
 
     // Refresh reads every part again past the cache, and what was open stays open.
-    const line = await lineSays(/Read since/);
+    const line = await lineSays(/Opened/);
     const before = windows.asked.length;
     fireEvent.click(
       within(line.closest("[role=note]") as HTMLElement).getByRole("button", { name: "Refresh" }),

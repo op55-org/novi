@@ -14,7 +14,7 @@ import { locale, t } from "../../../i18n/index.ts";
 export interface ReadingLine {
   /** How many rows: exactly where the end was read, "about" by the engine's statistics, else nothing. */
   rows: string | null;
-  /** What the rows are of: a synced source's copy, or since when a database is being read. */
+  /** What the rows are of: a synced source's copy, or when the table was opened on a database. */
   when: string | null;
 }
 
@@ -39,7 +39,7 @@ export function readingLine(
     when =
       reading.asOf !== undefined
         ? dataAsOf({ asOf: reading.asOf, timeZone })
-        : t("Read since {when}", { when: formatAsOf(reading.startedAt, { timeZone }) });
+        : t("Opened {when}", { when: formatAsOf(reading.startedAt, { timeZone }) });
   }
   return { rows, when };
 }

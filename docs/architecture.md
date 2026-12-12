@@ -2917,8 +2917,8 @@ view; the database does the work.
 - Read in one line under the table what it shows: how many rows once the
   last was read ("300,000 rows"), else the table's stored estimate where
   the reading is that table whole for that person ("About 300 thousand
-  rows"; Counting, below), else no number; since when a database is read
-  ("Read since 5:41 PM"), or when a synced source's copy was taken ("Data
+  rows"; Counting, below), else no number; when the table was opened on a
+  database ("Opened 5:41 PM"), or when a synced source's copy was taken ("Data
   as of 5:41 PM"); and Refresh, which reads again past the cache. Where a
   list cannot be read on past a row, the line says why, and the rows read
   stay.
@@ -3195,23 +3195,24 @@ windows. A reading is Novi's, and it claims only what Novi holds.
 | Source | A reading's rows are | It expires when | The line says |
 | --- | --- | --- | --- |
 | Synced | The copy it read, exactly | A sync replaces the copy | "Data as of 5:41 PM" |
-| A database with a cache lifetime | Each window as it was read, the same while its cache entry lives (a window read again is the same statement) | The lifetime or a day has passed since the reading began, or the source's settings or metadata change | "Read since 5:41 PM", and Refresh |
-| A database without one | Each window as the database was when it was read | A day has passed since the reading began, or the source's settings or metadata change | "Read since 5:41 PM", and Refresh |
+| A database with a cache lifetime | Each window as it was read, the same while its cache entry lives (a window read again is the same statement) | The lifetime or a day has passed since the reading began, or the source's settings or metadata change | "Opened 5:41 PM", and Refresh |
+| A database without one | Each window as the database was when it was read | A day has passed since the reading began, or the source's settings or metadata change | "Opened 5:41 PM", and Refresh |
 
 A live database is read over the minutes a person scrolls, so the line
-says since when, never one instant for every row. A reading also expires
-when the row policies its first window applied change (a grant's policy,
-a person's attribute), so no table shows rows read under two. A reading
-fixes the instant its relative periods are computed from, so "the
-previous 30 days" does not move between windows, and lasts at most a day
-whatever its source keeps (`READING_MAX_AGE_MS`), so a page left open
-does not hold them in the past for good. Read after a place, a
-row that stays where it is never comes twice and is never skipped; rows
-added or removed meanwhile may be seen or not. A window of an expired
-reading is refused (`conflict`); the grid is told its snapshot expired,
-and Refresh starts a new reading. So is a window of a question or a
-dashboard saved again since the page read it ("This question changed
-since you opened it."), which Refresh reads as it is now.
+says when the table was opened, never one instant for every row. A
+reading also expires when the row policies its first window applied
+change (a grant's policy, a person's attribute), so no table shows rows
+read under two. A reading fixes the instant its relative periods are
+computed from, so "the previous 30 days" does not move between windows,
+and lasts at most a day whatever its source keeps
+(`READING_MAX_AGE_MS`), so a page left open does not hold them in the
+past for good. Read after a place, a row that stays where it is never
+comes twice and is never skipped; rows added or removed meanwhile may be
+seen or not. A window of an expired reading is refused (`conflict`); the
+grid is told its snapshot expired, and Refresh starts a new reading. So
+is a window of a question or a dashboard saved again since the page read
+it ("This question changed since you opened it."), which Refresh reads
+as it is now.
 
 Why a reading ended is decided before anything else about its window,
 as soon as the window is authorized (`openWindowReading`): its source's

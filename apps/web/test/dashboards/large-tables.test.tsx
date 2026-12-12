@@ -104,7 +104,7 @@ describe("a dashboard card's table the row limit cut", () => {
         reading: null,
       },
     });
-    expect(await within(await card()).findByText(/Read since/)).toBeDefined();
+    expect(await within(await card()).findByText(/Opened/)).toBeDefined();
     expect(within(await card()).queryByText(/^Showing the first/)).toBeNull();
   });
 
@@ -120,7 +120,7 @@ describe("a dashboard card's table the row limit cut", () => {
       ),
     ).toBe(true);
     const expanded = await screen.findByRole("dialog");
-    expect(await within(expanded).findByText(/Read since/)).toBeDefined();
+    expect(await within(expanded).findByText(/Opened/)).toBeDefined();
   });
 
   it("stays the rows it holds while the dashboard is edited", async () => {
