@@ -1324,7 +1324,13 @@ written in, registered with the server as one entry
   the source's "queries at once", and the run still holds its places for
   its person and its source: stopping and restarting a query cannot grow
   threads without bound, and a run stopped at its time limit can keep a
-  place past that limit for as long as the step takes.
+  place past that limit for as long as the step takes. So a statement on
+  SQLite can be neither stopped nor timed: a large table there lets
+  anyone who may view it start a scan with each window and a whole sort
+  with a download in the order on screen, which ends only when SQLite
+  does, holding a place meanwhile. The person's and the source's places
+  bound how many run at once, nothing bounds how long; data of that size
+  belongs in an engine that can stop a statement.
 - DuckDB uses no disk when a query outgrows its memory limit, unless its
   form turns that on: queries may then write to the source's work folder
   under Novi's data directory, within DuckDB's own cap on temporary space,

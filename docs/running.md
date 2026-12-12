@@ -262,6 +262,14 @@ their own time limit.
 
 Novi opens the file read-only, with extensions off.
 
+SQLite cannot stop a statement once it has begun, nor hold it to a time
+limit: a question that is cancelled or reaches its time limit ends for
+the person at once, but SQLite finishes its step (a whole sort, say)
+and the query keeps its place until then. Anyone who may view a table
+can sort it and scroll it, which on a large table makes SQLite scan or
+sort the whole of it. Keep data of that size in an engine that can stop
+a statement (PostgreSQL, MySQL, MariaDB, ClickHouse, DuckDB).
+
 ### DuckDB
 
 A DuckDB database file, data files, or both. Novi opens everything
