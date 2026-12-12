@@ -9,7 +9,6 @@ import {
   networkMessage,
   notReadOnly,
   queryFailed,
-  redact,
   resourcesExhausted,
   TLS_REFUSED,
   tlsMessage,
@@ -310,12 +309,13 @@ export class WirePool {
       }
       // The server's cursor position: characters from 1 into the statement it was sent.
       const at = Number(errorField(error, "position"));
-      return queryFailed(redact(message, secrets), {
+      return queryFailed(message, {
+        secrets,
         code,
         ...(Number.isSafeInteger(at) && at >= 1 ? { position: { at, unit: "character" } } : {}),
       });
     }
-    return unavailable(redact(`Novi could not use the database: ${message}`, secrets));
+    return unavailable(`Novi could not use the database: ${message}`, secrets);
   };
 
   /**

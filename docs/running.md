@@ -200,6 +200,11 @@ as it was given, never the address a name resolved to.
 What each engine's connection form asks for. Settings marked *advanced*
 are under the form's "Advanced options".
 
+Novi keeps at most 16 KiB of a database error or notice, measured in
+UTF-8. A shortened message says it was cut and gives its original size
+in bytes. Only someone allowed to write native queries on a source may
+see the database's own query error.
+
 ### Encryption
 
 PostgreSQL, MySQL, MariaDB, ClickHouse, Redshift, and InfluxDB offer the same choices, and

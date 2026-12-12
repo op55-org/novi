@@ -25,7 +25,6 @@ import {
   networkMessage,
   notReadOnly,
   queryFailed,
-  redact,
   resourcesExhausted,
   tlsMessage,
   unavailable,
@@ -380,7 +379,7 @@ class ClickHouseConnection implements Connection {
           "The server did not answer over TLS. Check the port (8443 is ClickHouse's HTTPS port, 8123 its plain one) and the encryption setting.",
         );
       }
-      return unavailable(redact(`Novi could not use ClickHouse: ${message}`, secrets));
+      return unavailable(`Novi could not use ClickHouse: ${message}`, secrets);
     }
     switch (code) {
       case 516:
@@ -436,7 +435,8 @@ class ClickHouseConnection implements Connection {
       default: {
         // A syntax error names its place: "failed at position 8", counted in bytes from 1.
         const at = Number(/\bfailed at position (\d+)/.exec(message)?.[1]);
-        return queryFailed(redact(message, secrets), {
+        return queryFailed(message, {
+          secrets,
           code,
           ...(Number.isSafeInteger(at) && at >= 1 ? { position: { at, unit: "byte" } } : {}),
         });

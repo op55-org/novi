@@ -17,6 +17,7 @@ import {
   textSetting,
 } from "../../config.ts";
 import {
+  databaseDetails,
   emptyStatement,
   errorField,
   invalidSetting,
@@ -25,7 +26,6 @@ import {
   networkMessage,
   notReadOnly,
   queryFailed,
-  redact,
   resourcesExhausted,
   tlsMessage,
   unavailable,
@@ -428,7 +428,7 @@ class InfluxdbConnection implements Connection {
       );
     }
     if (/aborted|socket hang up|ECONNRESET/i.test(message)) return endedEarly();
-    return unavailable(redact(`Novi could not use InfluxDB: ${message}`, secrets));
+    return unavailable(`Novi could not use InfluxDB: ${message}`, secrets);
   };
 
   /**
@@ -1125,7 +1125,7 @@ function serverFailure(
   settings: Settings,
   secrets: readonly string[],
 ): NoviError {
-  const message = redact(error.message, secrets);
+  const message = error.message;
   switch (error.status) {
     case 401:
     case 403:
@@ -1158,15 +1158,16 @@ function serverFailure(
         return new NoviError(
           "query-failed",
           "This question reaches more of the table's files than InfluxDB reads in one query: InfluxDB 3 Core reads about three days of a table by default. Filter it to a shorter time, or ask an administrator to raise InfluxDB's --query-file-limit.",
-          { details: { databaseMessage: message, reason: "file-limit" } },
+          { details: { ...databaseDetails(message, { secrets }), reason: "file-limit" } },
         );
       }
       if (/Resources exhausted/i.test(message)) {
         return resourcesExhausted(
           "InfluxDB ran out of the memory it gives one query. Narrow the question with filters, or group it into fewer rows.",
           message,
+          { secrets },
         );
       }
-      return queryFailed(message, { code: error.status });
+      return queryFailed(message, { secrets, code: error.status });
   }
 }
