@@ -5,6 +5,7 @@ import { queryExecutions } from "../src/db/schema.ts";
 import { attachment } from "../src/pipeline/download.ts";
 import {
   buildSampleWorld,
+  type Person,
   rawRequest,
   runEvents,
   type SampleWorld,
@@ -344,6 +345,74 @@ describe("a download in the order on screen", () => {
       error: { code: "unsupported", details: { reading: "limited" } },
     });
   });
+});
+
+describe("who may download in the order on screen", () => {
+  /** What each route is asked for, and the order on screen it is asked in. */
+  const ASKED = {
+    saved: { column: "total" },
+    finance: { column: "count" },
+    card: { column: "count" },
+    financeCard: { column: "count" },
+    adHoc: { column: "total" },
+  } as const;
+  type Asked = keyof typeof ASKED;
+  const ALL = Object.keys(ASKED) as Asked[];
+
+  /** `ok` for a file, or the code it was refused with. */
+  async function outcome(who: Person, asked: Asked, sorted: boolean): Promise<string> {
+    const sort = sorted ? { sort: [{ column: ASKED[asked].column, direction: "desc" }] } : {};
+    const { questions, cards } = world.ids;
+    const question = async (id: string) =>
+      download(world.clients[who], runRoutes.downloadQuestion, {
+        params: { id },
+        body: { format: "csv", revision: await questionAt(id), ...sort },
+      });
+    const card = async (cardId: string) =>
+      download(world.clients[who], runRoutes.downloadCard, {
+        params: { id: world.ids.dashboard, cardId },
+        body: { format: "csv", ...(await cardAt(world.ids.dashboard, cardId)), ...sort },
+      });
+    const answer =
+      asked === "saved"
+        ? await question(questions.plainOrders)
+        : asked === "finance"
+          ? await question(questions.finance)
+          : asked === "card"
+            ? await card(cards.byStatus)
+            : asked === "financeCard"
+              ? await card(cards.finance)
+              : await download(world.clients[who], runRoutes.downloadAdHoc, {
+                  body: { query: world.table("orders"), format: "csv", ...sort },
+                });
+    if (answer.status === 200) return "ok";
+    const code = (answer.json as { error?: { code?: string } } | null)?.error?.code;
+    return code ?? `status ${answer.status}`;
+  }
+
+  // Expected outcome of each, in the order of ALL: a question, one in Finance (only
+  // analysts may open it), a card, a card of the Finance question, and the orders table.
+  // A card's download, like a question's, answers a question someone may not open as not there.
+  const table: [Person, string[]][] = [
+    ["admin", ["ok", "ok", "ok", "ok", "ok"]],
+    ["analyst", ["ok", "ok", "ok", "ok", "ok"]],
+    ["builder", ["ok", "not-found", "ok", "not-found", "ok"]],
+    // `view` only: what is saved, never what the client composed.
+    ["viewer", ["ok", "not-found", "ok", "not-found", "forbidden"]],
+    ["contentOnly", ["forbidden", "not-found", "forbidden", "not-found", "not-found"]],
+    ["dataOnly", ["not-found", "not-found", "not-found", "not-found", "ok"]],
+    ["nobody", ["not-found", "not-found", "not-found", "not-found", "not-found"]],
+  ];
+  for (const [who, expected] of table) {
+    it(`${who}: ${expected.join(", ")}, sorted or not`, async () => {
+      const want = Object.fromEntries(ALL.map((asked, i) => [asked, expected[i]]));
+      for (const sorted of [true, false]) {
+        const got: Record<string, string> = {};
+        for (const asked of ALL) got[asked] = await outcome(who, asked, sorted);
+        expect({ sorted, ...got }).toEqual({ sorted, ...want });
+      }
+    });
+  }
 });
 
 describe("a download's file name", () => {

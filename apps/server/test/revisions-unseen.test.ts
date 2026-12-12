@@ -63,17 +63,27 @@ interface Thing {
 const TABLE_VIEW = { version: 1, sort: [{ column: "id", direction: "asc" }] };
 const FIRST_WINDOW = { part: "rows", parent: [], after: null, skip: 0, limit: 10 };
 
+/** A download's order on screen, which a download route is asked with as well as without. */
+const SCREEN_ORDER = [{ column: "id", direction: "asc" }];
+
 /** The codes the access module refuses with. */
 const ACCESS_REFUSALS = ["forbidden", "not-found"];
 
 /**
  * Each route whose request carries a revision: what its revision is of, the
- * request, and whether the route only reads (changes nothing), so someone
- * who may see the thing is answered at the current revision.
+ * request, whether the route only reads (changes nothing), so someone who
+ * may see the thing is answered at the current revision, and whether it is
+ * also asked in the order on screen (`sorted`), which a download reads by
+ * another statement and must refuse alike.
  */
 const SAMPLES: Record<
   string,
-  { kind: Kind; reads?: true; input: (thing: Thing, revision: number) => unknown }
+  {
+    kind: Kind;
+    reads?: true;
+    sorted?: true;
+    input: (thing: Thing, revision: number) => { params: object; body: object };
+  }
 > = {
   "PATCH /api/v1/collections/:id": {
     kind: "collection",
@@ -138,6 +148,7 @@ const SAMPLES: Record<
   "POST /api/v1/questions/:id/download": {
     kind: "question",
     reads: true,
+    sorted: true,
     input: (thing, revision) => ({ params: { id: thing.id }, body: { format: "csv", revision } }),
   },
   "POST /api/v1/questions/:id/window": {
@@ -165,6 +176,7 @@ const SAMPLES: Record<
   "POST /api/v1/dashboards/:id/cards/:cardId/download": {
     kind: "card",
     reads: true,
+    sorted: true,
     input: (thing, revision) => ({
       params: { id: thing.id, cardId: thing.cardId },
       body: { format: "csv", revision: overviewRevision, questionRevision: revision },
@@ -324,13 +336,16 @@ describe("a revision, to someone who may not see what it is of", () => {
       if (!sample) {
         throw new Error(`The route ${key} takes a revision: say in SAMPLES how to ask it.`);
       }
-      for (const thing of things.filter((each) => each.kind === sample.kind)) {
+      const orders = sample.sorted ? [undefined, SCREEN_ORDER] : [undefined];
+      for (const [thing, sort] of things
+        .filter((each) => each.kind === sample.kind)
+        .flatMap((each) => orders.map((order) => [each, order] as const))) {
         const current = await thing.revision();
+        const label = sort === undefined ? thing.label : `${thing.label}, in the order on screen`;
         const ask = async (client: TestClient, sent: number) => {
-          const answer = await client.call(
-            route,
-            sample.input(thing, sent) as RouteInput<RouteContract>,
-          );
+          const input = sample.input(thing, sent);
+          const body = sort === undefined ? input.body : { ...input.body, sort };
+          const answer = await client.call(route, { ...input, body } as RouteInput<RouteContract>);
           return { status: answer.status, body: told(answer.body) };
         };
         const answers = [];
@@ -339,21 +354,21 @@ describe("a revision, to someone who may not see what it is of", () => {
         const [now, stale] = answers;
         if (JSON.stringify(now) !== JSON.stringify(stale)) {
           differences.push(
-            `${key}, ${thing.label}: ${JSON.stringify(now)} at the current revision, ${JSON.stringify(stale)} at a stale one`,
+            `${key}, ${label}: ${JSON.stringify(now)} at the current revision, ${JSON.stringify(stale)} at a stale one`,
           );
         }
         const refused = now === undefined ? "no answer" : refusal(now);
         expect({
           key,
-          thing: thing.label,
+          thing: label,
           refused: ACCESS_REFUSALS.includes(refused ?? ""),
-        }).toEqual({ key, thing: thing.label, refused: true });
+        }).toEqual({ key, thing: label, refused: true });
         // Someone who may see it gets past access: a stale revision is refused for
         // being stale, and a route that only reads answers the current one.
         const allowedStale = refusal(await ask(world.admin, current + 7));
-        expect({ key, thing: thing.label, stale: allowedStale }).toEqual({
+        expect({ key, thing: label, stale: allowedStale }).toEqual({
           key,
-          thing: thing.label,
+          thing: label,
           stale: "conflict",
         });
         if (sample.reads) {
@@ -361,9 +376,9 @@ describe("a revision, to someone who may not see what it is of", () => {
           // A window route answers with a window of rows read on past the run's.
           const windowed =
             !route.path.endsWith("/window") || /"type\\":\\"window\\"/.test(answer.body);
-          expect({ key, thing: thing.label, answered: refusal(answer), windowed }).toEqual({
+          expect({ key, thing: label, answered: refusal(answer), windowed }).toEqual({
             key,
-            thing: thing.label,
+            thing: label,
             answered: null,
             windowed: true,
           });
@@ -371,7 +386,7 @@ describe("a revision, to someone who may not see what it is of", () => {
       }
     }
     expect(differences).toEqual([]);
-    expect(compared).toBeGreaterThanOrEqual(19);
+    expect(compared).toBeGreaterThanOrEqual(22);
   });
 
   it("is told to someone who may change a question but not see its data, as every change tells it", async () => {
