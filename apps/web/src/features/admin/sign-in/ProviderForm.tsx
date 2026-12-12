@@ -8,7 +8,7 @@ import {
 } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
-import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { call } from "../../../api/index.ts";
 import {
   type Attempt,
@@ -29,6 +29,7 @@ import {
   TextField,
   validateForm,
 } from "../../../ui/index.ts";
+import { choicesFor } from "../choices.ts";
 import { CallbackAddress } from "./CallbackAddress.tsx";
 import { invalidateSignIn, providerQuery } from "./data.ts";
 import {
@@ -124,6 +125,20 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
   const resultId = useId();
 
   const { base, draft } = held;
+  const choices = useMemo(
+    () =>
+      choicesFor(
+        {
+          kind: "provider",
+          type: kind.type,
+          ...(base ? { saved: { id: base.id, revision: base.revision } } : {}),
+        },
+        spec,
+        draft.settings,
+        base?.secrets,
+      ),
+    [kind.type, spec, base, draft.settings],
+  );
   const changes = base ? changesOf(spec, base, draft) : null;
   const dirty = changes
     ? Object.keys(changes).length > 0
@@ -335,6 +350,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
         </Field>
         <Form
           spec={spec}
+          choices={choices}
           value={draft.settings}
           onChange={changeSettings}
           secrets={secrets}

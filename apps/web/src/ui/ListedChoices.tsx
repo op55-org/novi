@@ -84,9 +84,16 @@ export function ListedChoices({
     [page, names],
   );
   const { shown, hasMore, more } = useShownPart(available);
-  const options = shown.map((value) => ({ value, label: markBlanks(value) }));
-  if (search !== "" && !names.includes(search) && !shown.includes(search)) {
-    options.unshift({ value: search, label: t("Use “{name}”", { name: markBlanks(search) }) });
+  // Enter must keep the typed value when a reply arrives with a partial match first.
+  const options = shown
+    .filter((name) => name !== search)
+    .map((value) => ({ value, label: markBlanks(value) }));
+  if (search !== "" && !names.includes(search)) {
+    const name = markBlanks(search);
+    options.unshift({
+      value: search,
+      label: available.includes(search) ? name : t("Use “{name}”", { name }),
+    });
   }
   return (
     <div className="ui-entries">

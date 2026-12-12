@@ -42,6 +42,8 @@ import {
   useToast,
   validateForm,
 } from "../../../ui/index.ts";
+import { type AskForChoices, ListedChoices } from "../../../ui/ListedChoices.tsx";
+import { choicesFor } from "../choices.ts";
 import { enginesQuery, invalidateDatasources } from "./data.ts";
 import { accessChoices, type InitialAccess, syncIntervalChoices, timeZones } from "./words.ts";
 
@@ -369,6 +371,20 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   const resultId = useId();
 
   const { base, draft } = held;
+  const choices = useMemo(
+    () =>
+      choicesFor(
+        {
+          kind: "datasource",
+          engine: engine.id,
+          ...(base ? { saved: { id: base.id, revision: base.settingsVersion } } : {}),
+        },
+        engine.form,
+        draft.settings,
+        base?.secrets,
+      ),
+    [engine, base, draft.settings],
+  );
   const changes = base ? changesOf(engine, base, draft) : null;
   // A largest copy typed that cannot be sent is a change too: it is kept, and saving says why not.
   const limitTyped =
@@ -667,13 +683,21 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
 
       <Form
         spec={engine.form}
+        choices={choices}
         value={draft.settings}
         onChange={changeSettings}
         secrets={secrets}
         errors={settingErrors}
         disabled={busy === "saving"}
         advanced={
-          <AdvancedSettings engine={engine} draft={draft} change={change} errors={fieldErrors} />
+          <AdvancedSettings
+            choices={choices}
+            disabled={busy === "saving"}
+            engine={engine}
+            draft={draft}
+            change={change}
+            errors={fieldErrors}
+          />
         }
         advancedInvalid={ADVANCED_FIELDS.some((key) => fieldErrors[key] !== undefined)}
         serverFolders={engines.data?.fileRoots}
@@ -755,12 +779,16 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
  * sync, and, where the engine has schemas, which ones to read.
  */
 function AdvancedSettings({
+  choices,
+  disabled,
   engine,
   draft,
   change,
   errors,
 }: {
   engine: Engine;
+  choices: AskForChoices;
+  disabled: boolean;
   draft: Draft;
   change: (patch: Partial<Draft>) => void;
   errors: Record<string, string>;
@@ -815,7 +843,20 @@ function AdvancedSettings({
           />
         </Field>
       ) : null}
-      {engine.capabilities.schemas ? (
+      {engine.schemaChoices ? (
+        <Field label={t("Schemas")} error={errors.schemas}>
+          <ListedChoices
+            list={engine.schemaChoices}
+            ask={choices}
+            multiple
+            names={draft.schemas}
+            listLabel={t("Schemas Novi reads")}
+            placeholder={t("All schemas")}
+            disabled={disabled}
+            onChange={(schemas) => change({ schemas })}
+          />
+        </Field>
+      ) : engine.capabilities.schemas ? (
         <Field label={t("Schemas")} help={t("Enter adds another schema.")} error={errors.schemas}>
           <Entries
             // Names can repeat only until the server refuses them, so each is keyed by its place.
