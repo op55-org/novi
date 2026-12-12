@@ -380,6 +380,12 @@ what hold what it draws, and what each click stands for.
   to automatic removes its key; nothing empty is stored.
 - Settings per series or per column are stored under the control's key by
   series key or column name: `{ "seriesSettings": { "Books": { "color": "#e0464f" } } }`.
+  A built-in picker that owns series settings stores version 2. It uses
+  the data's value, including private characters. A generated group has
+  a tagged key such as `[null,"(empty)"]`. Text starting with a bracket
+  is stored in a one-element JSON array, a pair as the measure and
+  value. Version 1 drawing keys are decoded when read. Field mappings
+  always refer to raw values.
 - `resolve` fills in everything else from the result, so a visualization
   adapts when its question's query changes, and drops (with an issue) a
   setting naming a column that is gone.

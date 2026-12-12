@@ -66,5 +66,14 @@ export const TABLE_VISUALIZATION = "table";
 
 /** Fresh definitions of every built-in visualization, for a registry to hold. */
 export function builtinVisualizations(): VisualizationDefinition[] {
-  return BUILTIN.map((definition) => ({ ...definition }));
+  return BUILTIN.map((definition) => ({
+    ...definition,
+    async load() {
+      const [implementation, { withValueSeries }] = await Promise.all([
+        definition.load(),
+        import("./series.ts"),
+      ]);
+      return withValueSeries(implementation);
+    },
+  }));
 }

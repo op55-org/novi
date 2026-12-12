@@ -269,6 +269,8 @@ export interface SeriesInfo {
    * name, or a pair's key (`pairKey`).
    */
   key: string;
+  /** Its stored value when the drawing uses a private key. */
+  settingKey?: string;
   label: string;
   color: string;
   /**

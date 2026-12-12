@@ -2,7 +2,7 @@ import type { FieldDisplay as StoredDisplay, TimeUnit } from "@novi/core";
 import type { DisplayedKind, FieldDisplay, FieldRule, ValueMapping } from "herceg/fields";
 import { displayOf } from "herceg/fields";
 import { family, isDimension, type VizColumn } from "./columns.ts";
-import { EMPTY, FALSE_LABEL, TRUE_LABEL } from "./table.ts";
+import { chartKey, EMPTY, FALSE_LABEL, TRUE_LABEL } from "./table.ts";
 
 /**
  * Field rules: how each result column is named and its values written and
@@ -124,6 +124,8 @@ function check(display: StoredDisplay, name: string, kind: DisplayedKind): strin
 export interface RuleWords {
   /** The empty group's name where a column's display gives no missing text: "(empty)". */
   empty: string;
+  /** A grid reads raw values, including text equal to the missing key. */
+  raw?: boolean;
 }
 
 const ENGLISH_RULE_WORDS: RuleWords = { empty: "(empty)" };
@@ -171,7 +173,7 @@ export function fieldRulesWithIssues(
     if (own?.title !== undefined && own.title.trim() !== "") {
       rules.push({ match: column.name, label: own.title });
     }
-    if (kind === "category") rules.push(emptyRule(rules, column.name, words.empty));
+    if (kind === "category" && !words.raw) rules.push(emptyRule(rules, column.name, words.empty));
     // A measure's missing value is an empty place by Novi's rules, said
     // in its notices where a chart leaves the row out: Herceg counts none.
     else if (column.role === "measure") rules.push({ match: column.name, expectMissing: true });
@@ -196,7 +198,11 @@ function emptyRule(rules: readonly FieldRule[], name: string, fallback: string):
     match: name,
     mappings: [
       { value: EMPTY, text },
-      ...mappings.filter((mapping) => !("value" in mapping && mapping.value === EMPTY)),
+      ...mappings.map((mapping) =>
+        "value" in mapping && typeof mapping.value === "string"
+          ? { ...mapping, value: chartKey(mapping.value) }
+          : mapping,
+      ),
     ],
   };
 }
