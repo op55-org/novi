@@ -1165,7 +1165,12 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       return;
     }
     const returnTo = menuReturn(event.cause);
-    setMenu({ cardId, event, run: runner.snapshot(cardId).run, returnTo });
+    const opened: MenuState = { cardId, event, run: runner.snapshot(cardId).run, returnTo };
+    setMenu(opened);
+    // What was clicked stopped standing for the card's rows on screen: its menu goes with it.
+    event.ends?.addEventListener("abort", () => setMenu((now) => (now === opened ? null : now)), {
+      once: true,
+    });
   };
   const menuRun = useCardRun(runner, menu?.cardId ?? null);
   const menuOffers = menu && menuRun === menu.run ? offersFor(menu.cardId, menu.event) : null;

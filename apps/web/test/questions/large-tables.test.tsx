@@ -431,6 +431,44 @@ describe("a table the row limit cut", () => {
     );
   });
 
+  it("takes no clicks on rows out of date, and closes the menu a click opened when its reading ends", async () => {
+    const { api, windows } = shop();
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    const answer = await answerRegion();
+    const grid = answer.querySelector<HTMLElement>("[role=grid],[role=treegrid]");
+    if (grid === null) throw new Error("No grid.");
+    // A menu on the first row's first cell.
+    grid.focus();
+    fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    fireEvent.keyDown(grid, { key: "Enter" });
+    expect(await screen.findByRole("menu", { name: "Explore this value" })).toBeDefined();
+    // The reading ends while the menu is open, and the next window says so: the menu goes. A
+    // scroll asks for it, which leaves the focus in the menu.
+    windows.expireAll();
+    const scroller = answer.querySelector<HTMLElement>(".hg-scroller");
+    if (scroller === null) throw new Error("No scroller.");
+    // Past the first rows read, whatever a row's height: rows not read yet.
+    scroller.scrollTop = 1_500 * 40;
+    fireEvent.scroll(scroller);
+    expect((await noticeShown()).words).toBe("These rows are out of date.");
+    await waitFor(() =>
+      expect(screen.queryByRole("menu", { name: "Explore this value" })).toBeNull(),
+    );
+    // Its rows act on nothing, from the keyboard or the pointer.
+    fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    fireEvent.keyDown(grid, { key: "Enter" });
+    const cell = [...answer.querySelectorAll<HTMLElement>("[role=gridcell]")].find(
+      (each) => each.textContent === "1",
+    );
+    if (cell === undefined) throw new Error("No cell of the first row.");
+    press(cell);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole("menu", { name: "Explore this value" })).toBeNull();
+  });
+
   it("groups its rows in the database by the table's setting, and keeps a group open through Refresh", async () => {
     const amount: ResultColumn = {
       ...column("amount", "Amount", "breakout", "float", {

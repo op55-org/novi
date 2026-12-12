@@ -19,7 +19,15 @@ import {
   type RemoteGridModel,
   type RemoteGridModelOptions,
 } from "herceg/grid/remote";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { t } from "../../../i18n/index.ts";
 import { errorMessage, LinkButton } from "../../../ui/index.ts";
 import type {
@@ -79,13 +87,15 @@ const leaving = new Set<object>();
  * grid over windows the page asks the server for. The answer that was
  * cut gives its columns, formats, and totals; its rows are read again a
  * window at a time, in the order the headers show, and a row not read
- * yet says it is loading. The line under it says how many rows, since
- * when they are read, and Refresh. What went wrong is said once, by the
+ * yet says it is loading. The line under it says how many rows, when
+ * the table was opened, and Refresh. What went wrong is said once, by the
  * grid's notice under its rows, in Novi's words (`gridMessages`): a part
  * that failed and why, with Retry; a reading that ended, with Refresh; a
  * window too far, and how to get there. A cell clicked stands for what
  * the same cell of the bounded table does, read from its row as it is
- * when clicked, with its digits where its double is not them.
+ * when clicked, with its digits where its double is not them. The rows of
+ * a reading that ended are out of date: they take no clicks, and the menu
+ * a click opened closes (`VisualizationClickEvent.ends`).
  */
 export function RemoteGridView({
   drawing,
@@ -173,6 +183,8 @@ export function RemoteGridView({
   useOpenGroups(model);
 
   const line = useLine(model, reading);
+  const ended = readingEnded(line.error);
+  const clicksEnd = useClicksEnd(source, ended);
   // The notice says the latest failure's sentence, which Herceg's words for it do not take.
   const failure = line.error === null ? "" : errorMessage(line.error);
   useLayoutEffect(() => {
@@ -206,7 +218,8 @@ export function RemoteGridView({
 
   const { box, onPointerDownCapture, place } = useClickPlace();
   const handleCellClick = (event: GridEvents["cellClick"]) => {
-    if (onClick === undefined) return;
+    // Rows out of date stand for nothing the database now holds.
+    if (onClick === undefined || ended) return;
     const click = remoteCellClick(model, event, result.columns, source.exact);
     if (click === undefined) return;
     const reported = clickEvent(
@@ -216,7 +229,7 @@ export function RemoteGridView({
       () => place(event.cause),
       event.cause,
     );
-    if (reported) onClick(reported);
+    if (reported) onClick({ ...reported, ends: clicksEnd() });
   };
 
   return (
@@ -235,7 +248,7 @@ export function RemoteGridView({
             theme={THEME}
             style={{ width: "100%", height: "100%" }}
             onSortRequest={onSortRequest}
-            onCellClick={onClick ? handleCellClick : undefined}
+            onCellClick={onClick && !ended ? handleCellClick : undefined}
             onRender={onRender}
           />
         </div>
@@ -258,7 +271,7 @@ function ReadingFooter({
   timeZone: string;
   onRefresh: () => void;
 }) {
-  const expired = line.error instanceof GridSourceError && line.error.code === "snapshot-expired";
+  const expired = readingEnded(line.error);
   const { rows, when } = readingLine(line.reading, line.total, timeZone);
   const said = [line.stop, rows, when].filter((part): part is string => part !== null);
   return (
@@ -271,6 +284,36 @@ function ReadingFooter({
       ) : null}
     </div>
   );
+}
+
+/** Whether a failure is the reading's end: Herceg's expired snapshot, which Refresh mends. */
+function readingEnded(error: Error | null): boolean {
+  return error instanceof GridSourceError && error.code === "snapshot-expired";
+}
+
+/**
+ * The signal a click on a source's rows carries (`VisualizationClickEvent.ends`):
+ * aborted when the reading ends, and when the view takes another source or
+ * goes. A click after that carries a new one.
+ */
+function useClicksEnd(source: TableSource, ended: boolean): () => AbortSignal {
+  const held = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (!ended) return;
+    held.current?.abort();
+    held.current = null;
+  }, [ended]);
+  useEffect(
+    () => () => {
+      held.current?.abort();
+      held.current = null;
+    },
+    [source],
+  );
+  return useCallback(() => {
+    held.current ??= new AbortController();
+    return held.current.signal;
+  }, []);
 }
 
 /**

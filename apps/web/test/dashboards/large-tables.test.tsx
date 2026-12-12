@@ -1,6 +1,6 @@
 import type { ResultColumn, ResultSet } from "@novi/core";
 import { WindowsFixture } from "@novi/viz/fixtures";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { DATASOURCE } from "../questions/fixtures.tsx";
@@ -136,5 +136,35 @@ describe("a dashboard card's table the row limit cut", () => {
       ),
     );
     expect(api.windowCalls.length).toBe(calls);
+  });
+
+  it("takes no clicks on rows out of date, and closes the menu a click opened when its reading ends", async () => {
+    const { api, windows } = shop();
+    openDashboard(api);
+    const region = await card();
+    await waitFor(() => expect(region.textContent).toContain("1Paid"));
+    const grid = region.querySelector<HTMLElement>("[role=grid],[role=treegrid]");
+    const scroller = region.querySelector<HTMLElement>(".hg-scroller");
+    if (grid === null || scroller === null) throw new Error("No grid.");
+    const menu = () => screen.queryByRole("menu", { name: "Explore this value" });
+    // A menu on the first row's first cell.
+    grid.focus();
+    fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    fireEvent.keyDown(grid, { key: "Enter" });
+    await waitFor(() => expect(menu()).not.toBeNull());
+    // The reading ends while the menu is open; a scroll, which leaves the focus in the menu,
+    // asks for a window, refused: the menu goes.
+    windows.expireAll();
+    scroller.scrollTop = 1_500 * 40;
+    fireEvent.scroll(scroller);
+    await waitFor(() => expect(region.textContent).toContain("These rows are out of date."));
+    await waitFor(() => expect(menu()).toBeNull());
+    // Its rows act on nothing.
+    fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    fireEvent.keyDown(grid, { key: "Enter" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(menu()).toBeNull();
   });
 });

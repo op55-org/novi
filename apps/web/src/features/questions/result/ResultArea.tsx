@@ -166,7 +166,12 @@ export function ResultArea({
     // A bucket is filtered as the zone the answer was cut in reads it.
     const found = drills(asked, event.values, known.provider, { timeZone: zone });
     const returnTo = menuReturn(event.cause);
-    setMenu({ drills: found, anchor: event.anchor, returnTo });
+    const opened: MenuState = { drills: found, anchor: event.anchor, returnTo };
+    setMenu(opened);
+    // What was clicked stopped standing for the rows on screen: its menu goes with it.
+    event.ends?.addEventListener("abort", () => setMenu((now) => (now === opened ? null : now)), {
+      once: true,
+    });
   }, []);
   // A target the question offers no drill for takes no click (`canDrill`, asked of a kind of target).
   const takesClick = useCallback((values: readonly ClickedValue[]) => {

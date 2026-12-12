@@ -51,6 +51,12 @@ export interface VisualizationClickEvent {
    */
   anchor: ScreenRect;
   cause: "pointer" | "keyboard";
+  /**
+   * Aborts once the values clicked stop standing for what is on screen (a
+   * table's reading that ended): the page closes the menu it opened for
+   * the click. Absent where they stand as long as the answer does.
+   */
+  ends?: AbortSignal | undefined;
 }
 
 /**
