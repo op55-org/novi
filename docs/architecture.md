@@ -2123,6 +2123,12 @@ is what was on screen.
 - `format` is `csv` (RFC 4180, UTF-8 with a byte order mark, headed by
   display names) or `jsonl` (one object per row, keyed by column names).
   The file is named after the question, or the card's title.
+- A table that reads on and that a person sorted downloads in the order on
+  screen: the route takes its `sort` (and for SQL its answer's
+  `sealedColumns`), and the file lists every row as the table's windows
+  list them, made total by the result's key, refused where a window in
+  that order would be (`compileOrdered`). Groups and totals stay the
+  screen's: the file is the rows.
 - Values are written as the data source gave them: numbers sent as digits
   stay those digits (never rounded through a double), text and times sent
   as text as written; a time sent as a number is written in ISO 8601.

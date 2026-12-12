@@ -32,8 +32,10 @@ import {
   type RunState,
   SQL_LANGUAGE,
   type StructuredQuery,
+  TABLE_VIEW_VERSION,
   type TableAccess,
   type TableSource,
+  type TableView,
   type TemplateTag,
   type ViewWindowEnd,
   type WeekStart,
@@ -42,6 +44,7 @@ import {
   isViewRefusal,
   type Listing,
   listingQuery,
+  orderedRowsQuery,
   outputColumns,
   type ParameterWiring,
   type Place,
@@ -119,6 +122,7 @@ import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parame
 import type { HookPoint } from "./pipeline.ts";
 import { holdsNumber, tablePolicy } from "./policies.ts";
 import {
+  type DownloadOrder,
   digestOf,
   expired,
   INDISTINCT,
@@ -231,6 +235,12 @@ export interface RunSpec {
    * of the answer the view lists, not the answer.
    */
   window?: WindowRun | undefined;
+  /**
+   * A download of a table that reads on, in the order a person gave it on
+   * screen: every row, listed as the table's windows list them
+   * (`compileOrdered`).
+   */
+  order?: DownloadOrder | undefined;
   /**
    * A filter's choices (`values.ts`): the query's last step made to list
    * them (`listingQuery`), authorized as the query is. Over several data
@@ -1105,7 +1115,9 @@ async function prepare(context: RunContext): Promise<void> {
   const zones = need(context.zones, "load");
   // Nor does a question over several data sources read on (`SEVERAL_SOURCES`): refused once
   // authorized, before its inputs are planned.
-  if (spec.window !== undefined && graph.combined) throw severalSources();
+  if ((spec.window !== undefined || spec.order !== undefined) && graph.combined) {
+    throw severalSources();
+  }
 
   // A window of a reading goes on from it, opened once authorized (`openWindowReading`).
   const window = spec.window;
@@ -1169,7 +1181,8 @@ async function compileStatement(context: RunContext): Promise<void> {
       .get({ schema: field.schema, table: field.table })
       ?.relation.columns.find((column) => column.name === field.column);
 
-  if (prepared.root.type === "native" && context.spec.window === undefined) {
+  const overView = context.spec.window !== undefined || context.spec.order !== undefined;
+  if (prepared.root.type === "native" && !overView) {
     const root = prepared.root;
     const language = need(context.language, "load");
     const rendered = (() => {
@@ -1233,7 +1246,7 @@ async function compileStatement(context: RunContext): Promise<void> {
     }
     return prepared.policies.get(key);
   };
-  if (context.spec.window !== undefined) {
+  if (overView) {
     const root = prepared.root;
     const own: NestedQuestion =
       root.type === "native"
@@ -1242,7 +1255,9 @@ async function compileStatement(context: RunContext): Promise<void> {
             type: "structured",
             resolved: await graph.metadata.resolve(root, columns, scope, options),
           };
-    compileWindow(context, own, nested, { ...times, now, field, rowPolicy });
+    const compiling = { ...times, now, field, rowPolicy };
+    if (context.spec.window !== undefined) compileWindow(context, own, nested, compiling);
+    else compileOrdered(context, own, nested, compiling);
     return;
   }
   if (prepared.root.type !== "structured") throw new Error("A native query is compiled above.");
@@ -1308,22 +1323,20 @@ function nativeOfWindow(
 }
 
 /**
- * The columns of a question written in SQL that a window reads, checked
- * against its reading: those the run that answered the page read, sealed
- * for the person and the statement (`sealColumns`), or else those its
- * saved question remembers. Never what the page says they are.
+ * The columns of a question written in SQL that a window or a download in
+ * the order on screen reads, checked against a window's reading: those the
+ * run that answered the page read, sealed for the person and the statement
+ * (`sealColumns`) and sent back as `sent` says, or else those its saved
+ * question remembers. Never what the page says they are.
  */
-function writtenColumns(context: RunContext): QueryColumn[] {
-  const window = context.spec.window as WindowRun;
+function writtenColumns(
+  context: RunContext,
+  sent: { columns: string | null; reader: string },
+): QueryColumn[] {
   const sealed =
-    window.columns === null
+    sent.columns === null
       ? null
-      : openColumns(
-          context.env.services.secrets,
-          window.binding.reader,
-          statementOf(context),
-          window.columns,
-        );
+      : openColumns(context.env.services.secrets, sent.reader, statementOf(context), sent.columns);
   const saved = context.question?.resultColumns ?? null;
   const columns = sealed ?? (saved !== null && saved.length > 0 ? saved : null);
   if (columns === null) {
@@ -1387,11 +1400,15 @@ function compileWindow(
   const prepared = need(context.prepared, "prepare");
   const source = need(context.datasource, "load");
   const resolvedRoot: ResolvedQuery | null = own.type === "structured" ? own.resolved : null;
-  const columns = resolvedRoot === null ? writtenColumns(context) : outputColumns(resolvedRoot);
+  const columns =
+    resolvedRoot === null
+      ? writtenColumns(context, { columns: run.columns, reader: run.binding.reader })
+      : outputColumns(resolvedRoot);
   const problem = viewProblem(run.view, columns);
   if (problem !== null) throw new NoviError("invalid-request", problem.message);
   const order = windowOrder(
-    run,
+    run.view,
+    run.window.part,
     { resolved: resolvedRoot, columns, unconditioned: unconditioned(prepared) },
     viewEngine(dialect),
   );
@@ -1445,24 +1462,11 @@ function compileWindow(
       "This table cannot go on from there: its groups changed. Refresh the table.",
     );
   }
-  const name = context.question?.name ?? "Query";
-  const resolved = resolve(
-    built.query,
-    metadataFrom([], { [VIEW_SOURCE]: { name, columns } }),
-    windowResolveOptions(optionsFor(context, context.dialect ?? undefined)),
-  );
-  if (resolved.diagnostics.some((diagnostic) => diagnostic.severity === "error")) {
-    throw new NoviError(
-      "invalid-request",
-      resolved.diagnostics[0]?.message ?? "This table cannot be read so.",
-    );
-  }
-  const compiled = compile(resolved, dialect, {
+  // One more than kept, so a window with more after it is known to have them.
+  const compiled = compileOverQuestion(context, built.query, columns, own, nested, {
     ...options,
-    // One more than kept, so a window with more after it is known to have them.
     maxRows: prepared.maxRows + 1,
     offset: built.offset,
-    questions: { ...nested, [VIEW_SOURCE]: own },
   });
   context.window = { built, columns, list, place };
   context.statement = {
@@ -1471,6 +1475,78 @@ function compileWindow(
     decoding: compiled.decoding,
     maxRows: prepared.maxRows,
   };
+}
+
+/**
+ * Compiles a download in the order of the table on screen: every row of
+ * the question, as a stage over it (`orderedRowsQuery`), in the order the
+ * table's windows list its rows, checked as a window's is (`viewProblem`,
+ * `windowOrder`), up to the download's row limit.
+ */
+function compileOrdered(
+  context: RunContext,
+  own: NestedQuestion,
+  nested: Record<string, NestedQuestion>,
+  options: Omit<Parameters<typeof compile>[2], "maxRows" | "offset" | "questions">,
+): void {
+  const sent = context.spec.order as DownloadOrder;
+  const dialect = need(context.dialect, "load");
+  const prepared = need(context.prepared, "prepare");
+  const source = need(context.datasource, "load");
+  const resolvedRoot: ResolvedQuery | null = own.type === "structured" ? own.resolved : null;
+  const columns =
+    resolvedRoot === null ? writtenColumns(context, sent) : outputColumns(resolvedRoot);
+  const view: TableView = { version: TABLE_VIEW_VERSION, sort: [...sent.sort] };
+  const problem = viewProblem(view, columns);
+  if (problem !== null) throw new NoviError("invalid-request", problem.message);
+  const order = windowOrder(
+    view,
+    "rows",
+    { resolved: resolvedRoot, columns, unconditioned: unconditioned(prepared) },
+    viewEngine(dialect),
+  );
+  const query = orderedRowsQuery({ datasourceId: source.id, columns, order });
+  // One more than kept, so a file cut by the limit is known to be.
+  const compiled = compileOverQuestion(context, query, columns, own, nested, {
+    ...options,
+    maxRows: prepared.maxRows + 1,
+  });
+  context.statement = {
+    request: compiled.request,
+    columns: compiled.columns,
+    decoding: compiled.decoding,
+    maxRows: prepared.maxRows,
+  };
+}
+
+/**
+ * Resolves and compiles a query over the question (`VIEW_SOURCE`, whose
+ * columns are `columns`), the question compiled within it as `own`.
+ */
+function compileOverQuestion(
+  context: RunContext,
+  query: StructuredQuery,
+  columns: readonly QueryColumn[],
+  own: NestedQuestion,
+  nested: Record<string, NestedQuestion>,
+  options: Omit<Parameters<typeof compile>[2], "questions">,
+): ReturnType<typeof compile> {
+  const name = context.question?.name ?? "Query";
+  const resolved = resolve(
+    query,
+    metadataFrom([], { [VIEW_SOURCE]: { name, columns: [...columns] } }),
+    windowResolveOptions(optionsFor(context, context.dialect ?? undefined)),
+  );
+  if (resolved.diagnostics.some((diagnostic) => diagnostic.severity === "error")) {
+    throw new NoviError(
+      "invalid-request",
+      resolved.diagnostics[0]?.message ?? "This table cannot be read so.",
+    );
+  }
+  return compile(resolved, need(context.dialect, "load"), {
+    ...options,
+    questions: { ...nested, [VIEW_SOURCE]: own },
+  });
 }
 
 /**

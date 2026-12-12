@@ -8,7 +8,7 @@ import {
 } from "../query.ts";
 import { runEventSchema, SEALED_COLUMNS_LENGTH } from "../result.ts";
 import { defineRoute } from "../route.ts";
-import { tableViewSchema, viewWindowSchema } from "../view.ts";
+import { tableViewSchema, viewSortSchema, viewWindowSchema } from "../view.ts";
 import { idParamsSchema } from "./common.ts";
 import { cardWiringSchema } from "./dashboards.ts";
 
@@ -144,6 +144,19 @@ const windowShape = {
   columns: z.string().min(1).max(SEALED_COLUMNS_LENGTH).optional(),
 };
 
+/**
+ * What every download route takes besides, for a table that reads on and
+ * that a person sorted: `sort`, the order on screen (`TableView.sort`),
+ * which the file's rows are in, made total with the result's key as the
+ * table's windows are, and refused as a window in that order would be; for
+ * a table of SQL, `columns`, the answer's `sealedColumns`, as for its
+ * windows. Without `sort`, the rows are in the question's own order.
+ */
+const downloadOrderShape = {
+  sort: z.array(viewSortSchema).min(1).max(8).optional(),
+  columns: z.string().min(1).max(SEALED_COLUMNS_LENGTH).optional(),
+};
+
 export const runRoutes = {
   question: defineRoute({
     method: "POST",
@@ -257,6 +270,7 @@ export const runRoutes = {
       revision: z.number().int().min(1),
       /** Values for a native question's tags, by tag name. */
       parameters: parameterValuesSchema.optional(),
+      ...downloadOrderShape,
     }),
     /** The file's text. */
     response: z.string(),
@@ -276,6 +290,7 @@ export const runRoutes = {
       questionRevision: z.number().int().min(1),
       /** The filters' values, by parameter id. */
       parameters: parameterValuesSchema.optional(),
+      ...downloadOrderShape,
     }),
     response: z.string(),
     stream: "file",
@@ -290,6 +305,7 @@ export const runRoutes = {
       format: downloadFormatSchema,
       /** Values for a native query's tags, by tag name. */
       parameters: parameterValuesSchema.optional(),
+      ...downloadOrderShape,
     }),
     response: z.string(),
     stream: "file",

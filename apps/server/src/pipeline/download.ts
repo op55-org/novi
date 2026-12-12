@@ -1,9 +1,16 @@
 import { binaryText, type DriverValue } from "@novi/connectors";
-import { type DownloadFormat, NoviError, type ParameterValues, type Query } from "@novi/core";
+import {
+  type DownloadFormat,
+  NoviError,
+  type ParameterValues,
+  type Query,
+  type ViewSort,
+} from "@novi/core";
 import type { ParameterWiring } from "@novi/query";
 import { and, eq } from "drizzle-orm";
 import { dashboardCards } from "../db/schema.ts";
 import { requireQuestionAt, visibleDashboard } from "./operations.ts";
+import { type DownloadOrder, readerOf } from "./readings.ts";
 import {
   type DownloadColumn,
   inTurn,
@@ -35,6 +42,9 @@ import { QUEUE_BYTES } from "./stream.ts";
  *   text as it is, a time sent as text as written. A time sent as a number
  *   is written in ISO 8601 (an instant in UTC with `Z`, a local time
  *   without a zone, a date as a day). Binary is written as its length.
+ * - **In the order on screen.** A table that reads on and that a person
+ *   sorted downloads in that sort, every row listed as its windows list
+ *   them (`compileOrdered`); otherwise in the question's own order.
  * - **CSV** follows RFC 4180, UTF-8 with a byte order mark (so spreadsheets
  *   read it as UTF-8), headed by display names. A cell that a spreadsheet
  *   would read as a formula (it starts with `=`, `+`, `-`, `@`, a tab, or a
@@ -304,14 +314,37 @@ function fileResponse(
   });
 }
 
-/** Opens a download as `spec` says and answers with its file named `name`. */
+/**
+ * What a download of a table that reads on sends to be in the order on
+ * screen (the download routes' `sort` and `columns`): none, or the sort a
+ * person gave the table, and for SQL its answer's sealed columns.
+ */
+export interface DownloadSort {
+  sort?: readonly ViewSort[] | undefined;
+  columns?: string | undefined;
+}
+
+/** The order a download is in, as the run takes it: the question's own where none was sent. */
+function orderOf(env: RunEnvironment, sent: DownloadSort): DownloadOrder | undefined {
+  if (sent.sort === undefined) return undefined;
+  // Columns are sealed for a person signed in: anyone else's are the saved question's.
+  const subject = env.subject;
+  if (subject.type !== "user") return { sort: sent.sort, columns: null, reader: "" };
+  return { sort: sent.sort, columns: sent.columns ?? null, reader: readerOf(subject.userId) };
+}
+
+/**
+ * Opens a download as `spec` says, in the order `sorted` gives, and answers
+ * with its file named `name`.
+ */
 async function download(
   env: RunEnvironment,
   spec: Omit<RunSpec, "kind">,
+  sorted: DownloadSort,
   format: DownloadFormat,
   name: string,
 ): Promise<Response> {
-  const open = await openDownload(env, { ...spec, kind: "download" });
+  const open = await openDownload(env, { ...spec, kind: "download", order: orderOf(env, sorted) });
   const named =
     open.asOf === null ? name : `${name} (as of ${wallClock(open.asOf, open.timeZone)})`;
   return fileResponse(env, open, format === "csv" ? CSV : jsonLines(), named);
@@ -342,13 +375,17 @@ async function questionName(env: RunEnvironment, questionId: string): Promise<st
   return question && (await env.scope.canViewQuestion(question)) ? question.name : "Question";
 }
 
-/** Downloads a saved question as saved, at `revision`, with values for its own tags. */
+/**
+ * Downloads a saved question as saved, at `revision`, with values for its
+ * own tags, in the order `sorted` gives.
+ */
 export async function downloadQuestion(
   env: RunEnvironment,
   questionId: string,
   revision: number,
   values: ParameterValues,
   format: DownloadFormat,
+  sorted: DownloadSort = {},
 ): Promise<Response> {
   // What is read of the application database before the run is read in a turn of the person's.
   const name = await inTurn(env, async () => {
@@ -363,21 +400,24 @@ export async function downloadQuestion(
   return download(
     env,
     { origin: "saved", source: { type: "question", questionId }, values },
+    sorted,
     format,
     name,
   );
 }
 
-/** Downloads a query the client composed. */
+/** Downloads a query the client composed, in the order `sorted` gives. */
 export async function downloadAdHoc(
   env: RunEnvironment,
   query: Query,
   values: ParameterValues,
   format: DownloadFormat,
+  sorted: DownloadSort = {},
 ): Promise<Response> {
   return download(
     env,
     { origin: "composed", source: { type: "query", query }, values },
+    sorted,
     format,
     "Query",
   );
@@ -386,7 +426,7 @@ export async function downloadAdHoc(
 /**
  * Downloads a dashboard card's question with the dashboard's filters
  * through its wiring, for the dashboard at `revisions.dashboard` and the
- * card's question at `revisions.question`.
+ * card's question at `revisions.question`, in the order `sorted` gives.
  */
 export async function downloadCard(
   env: RunEnvironment,
@@ -395,6 +435,7 @@ export async function downloadCard(
   revisions: { dashboard: number; question: number },
   values: ParameterValues,
   format: DownloadFormat,
+  sorted: DownloadSort = {},
 ): Promise<Response> {
   // What is read of the application database before the run is read in a turn of the person's.
   const { spec, name } = await inTurn(env, async () => {
@@ -442,5 +483,5 @@ export async function downloadCard(
           : await questionName(env, card.questionId),
     };
   });
-  return download(env, spec, format, name);
+  return download(env, spec, sorted, format, name);
 }

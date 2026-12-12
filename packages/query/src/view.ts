@@ -813,13 +813,35 @@ const orderOf = (key: ReadingKey): OrderBy => ({
   direction: key.direction,
 });
 
-const sourceOf = (subject: WindowSubject, stages: Stage[]): StructuredQuery => ({
+const sourceOf = (
+  subject: Pick<WindowSubject, "datasourceId">,
+  stages: Stage[],
+): StructuredQuery => ({
   type: "structured",
   version: QUERY_VERSION,
   datasourceId: subject.datasourceId,
   source: { type: "question", questionId: VIEW_SOURCE },
   stages,
 });
+
+/**
+ * Every row of the question in a reading's order (`readingOrder`), as a
+ * stage over it (`VIEW_SOURCE`, which the caller supplies): a download of
+ * a table in the order its windows list it, the question's columns and
+ * nothing else. The caller compiles it with the download's row limit.
+ */
+export function orderedRowsQuery(subject: {
+  datasourceId: string;
+  columns: readonly QueryColumn[];
+  order: ReadingOrder;
+}): StructuredQuery {
+  return sourceOf(subject, [
+    {
+      fields: subject.columns.map((column) => col(column.name)),
+      orderBy: subject.order.keys.map(orderOf),
+    },
+  ]);
+}
 
 /** An aggregate of a view as the query's expression over a stage's rows. */
 function aggregateExpr(aggregate: ViewAggregate): Expr {

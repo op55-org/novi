@@ -14,6 +14,7 @@ import {
   type TableSource,
   type TableView,
   type ViewReading,
+  type ViewSort,
   type ViewWindow,
   type ViewWindowEnd,
   valueAt,
@@ -95,6 +96,18 @@ export interface WindowRun {
   columns: string | null;
   /** What the reading is bound to: its token is sealed for it. */
   binding: ReadingBinding;
+}
+
+/**
+ * A download in the order of the table on screen (`RunSpec.order`): the
+ * sort a person gave the table, and for a question written in SQL its
+ * columns sealed (`sealColumns`) as the client sent them, null when not
+ * sent. The person's reader opens them (`readerOf`).
+ */
+export interface DownloadOrder {
+  sort: readonly ViewSort[];
+  columns: string | null;
+  reader: string;
 }
 
 /**
@@ -433,12 +446,14 @@ export const UNTOLD =
   "This table cannot read on past these rows: the database finds some of them alike, so they cannot be told apart. Filter the table, or download it.";
 
 /**
- * The order a window's list is read in, or why a table cannot read on. A
- * window of groups or totals needs no order of rows: only a question whose
- * rows a limit of its own picks in no particular order refuses those.
+ * The order a window's list is read in, or why a table cannot read on: of
+ * `part` of `view`. A download in the order on screen is a list of rows.
+ * A window of groups or totals needs no order of rows: only a question
+ * whose rows a limit of its own picks in no particular order refuses those.
  */
 export function windowOrder(
-  run: WindowRun,
+  view: TableView,
+  part: ViewWindow["part"],
   subject: {
     resolved: ResolvedQuery | null;
     columns: readonly QueryColumn[];
@@ -446,9 +461,9 @@ export function windowOrder(
   },
   engine: ViewEngine,
 ): ReadingOrder {
-  const order = readingOrder(subject, run.view, engine);
+  const order = readingOrder(subject, view, engine);
   if (!isViewRefusal(order)) return order;
-  if (run.window.part !== "rows" && order.code !== "limited") return { keys: [], unique: true };
+  if (part !== "rows" && order.code !== "limited") return { keys: [], unique: true };
   throw new NoviError("unsupported", order.message, { details: { reading: order.code } });
 }
 

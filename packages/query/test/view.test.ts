@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   GROUP_VALUE,
   isViewRefusal,
+  orderedRowsQuery,
   outputColumns,
   PLACE_BYTES,
   PLACE_BYTES_COMPARE,
@@ -664,6 +665,28 @@ describe("a window's query", () => {
       "__rows",
       "revenue",
     ]);
+  });
+
+  it("lists every row of the question in the reading's order, its columns and nothing else, for a download", () => {
+    const byBytes: ReadingOrder = {
+      keys: [
+        { column: "status", direction: "desc", bytes: true },
+        { column: "id", direction: "asc", present: true },
+      ],
+      unique: true,
+    };
+    const query = orderedRowsQuery({ datasourceId: DATASOURCE, columns, order: byBytes });
+    expect(query.source).toEqual({ type: "question", questionId: VIEW_SOURCE });
+    expect(query.stages).toEqual([
+      {
+        fields: columns.map((column) => col(column.name)),
+        orderBy: [
+          { by: call(PLACE_BYTES, [col("status")]), direction: "desc" },
+          { by: col("id"), direction: "asc" },
+        ],
+      },
+    ]);
+    expect(resolve(query, sources, windowResolveOptions()).diagnostics).toEqual([]);
   });
 
   it("is not built from a place whose values are not of their types", () => {

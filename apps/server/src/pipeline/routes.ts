@@ -133,6 +133,7 @@ export function registerPipeline(router: Router, services: Services): void {
       body.revision,
       body.parameters ?? {},
       body.format,
+      body,
     ),
   );
   router.streamRoute(runRoutes.downloadCard, async ({ subject, params, body, c }) =>
@@ -143,6 +144,7 @@ export function registerPipeline(router: Router, services: Services): void {
       { dashboard: body.revision, question: body.questionRevision },
       body.parameters ?? {},
       body.format,
+      body,
     ),
   );
   router.streamRoute(runRoutes.downloadAdHoc, async ({ subject, body, c }) =>
@@ -151,6 +153,7 @@ export function registerPipeline(router: Router, services: Services): void {
       body.query,
       body.parameters ?? {},
       body.format,
+      body,
     ),
   );
   router.route(runRoutes.sql, async ({ subject, body, c }) =>
