@@ -40,6 +40,7 @@ import type {
 import { clickEvent } from "./clicks.ts";
 import { useClickPlace } from "./GridView.tsx";
 import { useOpenGroups } from "./groups.ts";
+import { noteHeadingFocus, useHeadingFocus } from "./headingFocus.ts";
 import { gridMessages, readingLine } from "./readingWords.ts";
 
 /** Grids take the charts' theme, so cells, headers, and charts share the page's colors. */
@@ -190,6 +191,8 @@ export function RemoteGridView({
   }, [model, options]);
 
   useOpenGroups(model);
+  const { box, onPointerDownCapture, place } = useClickPlace();
+  useHeadingFocus(model, box);
 
   // The page's answer was read again into the same table: its rows are read again, past the cache.
   const shown = useRef({ source, result });
@@ -217,6 +220,7 @@ export function RemoteGridView({
     if (request.revision !== model.revision) return;
     const onSort = headerSort?.onSort;
     if (onSort !== undefined) {
+      noteHeadingFocus(model, box.current);
       onSort(request.sort.map(toColumnSort));
       return;
     }
@@ -233,7 +237,6 @@ export function RemoteGridView({
   // The page reads the table again as opening it does: a new answer, and its columns.
   const refresh = () => latestReads.current.refresh();
 
-  const { box, onPointerDownCapture, place } = useClickPlace();
   const handleCellClick = (event: GridEvents["cellClick"]) => {
     // Rows out of date stand for nothing the database now holds.
     if (onClick === undefined || ended) return;

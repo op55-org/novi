@@ -160,6 +160,27 @@ function header(name: string): HTMLElement {
   return found;
 }
 
+/** The heading that has the page's focus, by its name; null where no heading has it. */
+function headingFocused(): string | null {
+  const heading = document.activeElement?.closest("[role=columnheader]");
+  return heading?.querySelector(".hg-title")?.textContent ?? null;
+}
+
+/** Sorts by a heading from the keyboard: the grid's focus on it, then Enter. */
+async function sortByKeyboard(name: string): Promise<void> {
+  const answer = await answerRegion();
+  const grid = answer.querySelector<HTMLElement>("[role=grid],[role=treegrid]");
+  if (grid === null) throw new Error("No grid.");
+  grid.focus();
+  // The first heading, then along the headings to the one named.
+  fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
+  for (let step = 0; step < COLUMNS.length && headingFocused() !== name; step++) {
+    fireEvent.keyDown(grid, { key: "ArrowRight" });
+  }
+  expect(headingFocused()).toBe(name);
+  fireEvent.keyDown(grid, { key: "Enter" });
+}
+
 const press = (element: HTMLElement) => {
   const at = { button: 0, clientX: 10, clientY: 10 };
   fireEvent.pointerDown(element, at);
@@ -315,6 +336,34 @@ describe("a table the row limit cut", () => {
     );
     await lineSays(/Opened/);
     expect(answer.querySelector(".viz__notice")?.textContent).toMatch(/^About 3 thousand rows/);
+  });
+
+  it("keeps the focus on a heading the keyboard sorted by, wherever the page answers the sort", async () => {
+    // The page sorts the question: its answer is drawn anew, read on or not.
+    const limited = { code: "limited", message: "This question keeps only some of its rows." };
+    for (const readsOn of [true, limited] as const) {
+      const { api } = shop(readsOn);
+      const tab = openQuestion(api, `/question/${ID}`);
+      await idsShown();
+      const runs = api.runs.length;
+      await sortByKeyboard("Status");
+      await waitFor(() => expect(api.runs.length).toBe(runs + 1));
+      await waitFor(() => expect(document.querySelector(".viz[data-busy]")).toBeNull());
+      await waitFor(() => expect(headingFocused(), JSON.stringify(readsOn)).toBe("Status"));
+      tab.unmount();
+    }
+    // Rows in no particular order: sorted, the table reads on in place of the rows it held.
+    const reason =
+      "These rows are in no particular order. Sort a column to read on: the database then sorts every row.";
+    const { api, windows } = shop({ code: "no-order", message: reason }, true);
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    await sortByKeyboard("Status");
+    await waitFor(() =>
+      expect(windows.asked[0]?.view.sort).toEqual([{ column: "status", direction: "asc" }]),
+    );
+    await lineSays(/Opened/);
+    await waitFor(() => expect(headingFocused()).toBe("Status"));
   });
 
   it("says why it cannot read on where the server says so, and reads nothing", async () => {

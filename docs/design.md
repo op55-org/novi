@@ -462,6 +462,8 @@ more, a count ("4 more") that opens them all.
 - What is focused or scrolled to comes to rest below the top bar and any
   bar that stays in view, never under them; a menu whose control is partly
   out of view brings it into view before it opens.
+- A table's heading keeps the focus through the sort it asks for, also
+  where the sorted answer is a new run or a table that reads on.
 - A tooltip shows on hover and on focus the keyboard moved there, not on
   focus a closing menu or dialog hands back, and closes when a menu or
   dialog opens over it.

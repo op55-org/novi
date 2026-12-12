@@ -32,6 +32,7 @@ import type {
 import { focusedRect, pointAt } from "./anchor.ts";
 import { clickEvent } from "./clicks.ts";
 import { openGroups, reopen, useOpenGroups } from "./groups.ts";
+import { noteHeadingFocus, useHeadingFocus } from "./headingFocus.ts";
 import { gridMessages } from "./readingWords.ts";
 
 /** Grids take the charts' theme, so cells, headers, and charts share the page's colors. */
@@ -121,12 +122,15 @@ export function GridView({
   }, [model, view, headerSort]);
 
   useOpenGroups(model);
+  const { box, onPointerDownCapture, place } = useClickPlace();
+  useHeadingFocus(model, box);
 
   const onSortRequest = (request: GridSortRequest) => {
     // Asked of a grid that has changed since: not about what it shows now.
     if (request.revision !== model.revision) return;
     const onSort = headerSort?.onSort;
     if (onSort !== undefined) {
+      noteHeadingFocus(model, box.current);
       onSort(request.sort.map(toColumnSort));
       return;
     }
@@ -135,7 +139,6 @@ export function GridView({
     if (request.groupSort) model.setGroupSort(request.groupSort);
   };
 
-  const { box, onPointerDownCapture, place } = useClickPlace();
   const handleCellClick = (event: GridEvents["cellClick"]) => {
     if (onClick === undefined) return;
     const click = gridCellClick(model, event) ?? gridGroupClick(model, event, result);

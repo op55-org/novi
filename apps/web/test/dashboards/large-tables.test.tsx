@@ -216,4 +216,33 @@ describe("a dashboard card's table the row limit cut", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(menu()).toBeNull();
   });
+
+  it("keeps the focus on a heading the keyboard sorted by where its rows came in no particular order", async () => {
+    const { api, windows } = shop();
+    const cutShort = api.answer;
+    api.answer = (...args) => ({
+      ...cutShort(...args),
+      readsOn: { code: "no-order", message: "These rows are in no particular order." },
+    });
+    openDashboard(api);
+    const region = await card();
+    await waitFor(() => expect(region.textContent).toContain("1Paid"));
+    const grid = region.querySelector<HTMLElement>("[role=grid],[role=treegrid]");
+    if (grid === null) throw new Error("No grid.");
+    const focused = () =>
+      document.activeElement?.closest("[role=columnheader]")?.querySelector(".hg-title")
+        ?.textContent;
+    // The first heading, then the next: Status.
+    grid.focus();
+    fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
+    fireEvent.keyDown(grid, { key: "ArrowRight" });
+    expect(focused()).toBe("Status");
+    fireEvent.keyDown(grid, { key: "Enter" });
+    // Sorted, the table reads on in place of the rows it held, and the heading keeps the focus.
+    await waitFor(() =>
+      expect(windows.asked[0]?.view.sort).toEqual([{ column: "status", direction: "asc" }]),
+    );
+    await within(region).findByText(/Opened/);
+    await waitFor(() => expect(focused()).toBe("Status"));
+  });
 });
