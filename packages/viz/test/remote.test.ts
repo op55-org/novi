@@ -712,9 +712,8 @@ describe("exact numbers read on", () => {
       KEY_ROWS.map((row) => (row.key === null ? "" : String(row.key))),
     );
     // A click stands for the row's own digits.
-    const exact = sourceOf(model).exact;
     const clicked = (rowIndex: number) =>
-      remoteCellClick(model, { rowIndex, column: "key" }, KEYS, exact)?.values.key;
+      remoteCellClick(model, { rowIndex, column: "key" }, KEYS)?.values.key;
     expect(clicked(10)).toBe((PAST + 11n).toString());
     expect(clicked(11)).toBe((PAST + 12n).toString());
     expect(clicked(1)).toBe(2000);
@@ -731,8 +730,7 @@ describe("exact numbers read on", () => {
     model.setExpanded(even.key, true);
     await until(loaded(model, 8));
     // The even team's eighth row is id 16: 2^53 + 16, which shares its double with 2^53 + 15.
-    const exact = sourceOf(model).exact;
-    expect(remoteCellClick(model, { rowIndex: 8, column: "key" }, KEYS, exact)?.values.key).toBe(
+    expect(remoteCellClick(model, { rowIndex: 8, column: "key" }, KEYS)?.values.key).toBe(
       (PAST + 16n).toString(),
     );
     model.dispose();
@@ -921,14 +919,11 @@ describe("a click on a row read on", () => {
     await until(loaded(model, 9));
     // The tenth row is id 10: its exact number, its time, and true.
     const row = ROWS[9] ?? {};
-    const exact = sourceOf(model).exact;
-    expect(
-      named(remoteCellClick(model, { rowIndex: 9, column: "big" }, COLUMNS, exact), COLUMNS),
-    ).toEqual([{ column: "big", value: "9007199254740993.1" }]);
-    // Without the digits the source read, a click would name the double, another number.
-    expect(remoteCellClick(model, { rowIndex: 9, column: "big" }, COLUMNS)?.values.big).toBe(
-      Number("9007199254740993.1"),
+    expect(named(remoteCellClick(model, { rowIndex: 9, column: "big" }, COLUMNS), COLUMNS)).toEqual(
+      [{ column: "big", value: "9007199254740993.1" }],
     );
+    // A number its double is: the double.
+    expect(remoteCellClick(model, { rowIndex: 9, column: "id" }, COLUMNS)?.values.id).toBe(10);
     expect(named(remoteCellClick(model, { rowIndex: 9, column: "ok" }, COLUMNS), COLUMNS)).toEqual([
       { column: "ok", value: true },
     ]);

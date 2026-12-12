@@ -3284,16 +3284,15 @@ cells, totals, and copies say the digits. A window may carry a column as
 digits where the cut answer carried it as doubles (a later window
 reached a larger value), and the reverse.
 
-- Herceg's group keys carry no digits. A column the cut answer carries as
+- Herceg's group keys are doubles, and two groups of one parent whose
+  digits share a double are refused. A column the cut answer carries as
   digits is held as its digits' text where it groups the rows, so each
   group is keyed exactly; a number column that groups the rows and whose
   values a later window brings as digits a double would change is
   refused, with words to group by another column.
-- Herceg's rows give a number's double alone (`rowValues`). The table's
-  source keeps, for each row of the latest reading, the digits of every
-  number its double is not or that is past 2^53, and a click reads them
-  by the row's place (`TableSource.exact`); a click it cannot match to
-  its row's digits offers nothing.
+- A click on a row read on stands for the digits its window gave with
+  the row (Herceg's `rowDigits`) where its double is not the number, or
+  the number is past 2^53; elsewhere for the double.
 - Decimals arrive as doubles, marked `lossy` where a value had more
   digits than a double holds (Results, above), in a table that reads on
   as in a bounded one.

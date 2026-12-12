@@ -244,11 +244,7 @@ export class WindowsFixture {
   }
 
   /** The rows `target` keeps of the open group `parent`, in the view's order. */
-  #listed(
-    view: TableView,
-    parent: readonly ViewGroupValue[],
-    target: FixtureTarget,
-  ): FixtureRow[] {
+  #listed(view: TableView, parent: readonly ViewGroupValue[], target: FixtureTarget): FixtureRow[] {
     const by = view.groups?.by ?? [];
     const rows = this.rows.filter(
       (row) =>

@@ -153,23 +153,6 @@ export interface TableSource extends GridSource {
    * (`ViewReading.maxSkip`), so its own estimate may be less.
    */
   estimate(): number | null;
-  /**
-   * The digits the number `value` of `field` stands for in the row at
-   * `place` of the latest reading, where its double is not them or it is a
-   * whole number past 2^53, which travels as its digits: Herceg's rows give
-   * a number's double alone.
-   * Undefined where the window gave the double as the value itself; null
-   * where the row's digits are not that double's, so the row is not the one
-   * read.
-   */
-  exact(place: RowPlace, field: string, value: number): string | null | undefined;
-}
-
-/** Where a record stands in a table that reads on: its query, its group's path, and its place in it. */
-export interface RowPlace {
-  query: GridQuery;
-  parent: GroupPath;
-  offset: number;
 }
 
 /**
@@ -354,9 +337,6 @@ export function tableSource(options: TableSourceOptions): TableSource {
   const schema = tableSchema(options.columns, options.name, options.textEquality, options.grouped);
   const byName = new Map(options.columns.map((column) => [column.name, column]));
   const readings = new Map<string, Reading>();
-  // The latest reading's numbers whose doubles are not them: their digits by list, place, and field.
-  let exactRows: { snapshot: string; lists: Map<string, Map<number, Map<string, string>>> } | null =
-    null;
   let made = 0;
   let latest: Reading | null = null;
   let freshen = options.fresh === true;
@@ -398,7 +378,6 @@ export function tableSource(options: TableSourceOptions): TableSource {
     freshen = false;
     const id = `reading-${made}`;
     readings.set(id, reading);
-    exactRows = { snapshot: id, lists: new Map() };
     return [id, reading];
   };
   const opened = (snapshot: string | null): [string, Reading] => {
@@ -494,20 +473,6 @@ export function tableSource(options: TableSourceOptions): TableSource {
       restarted = false;
     },
     estimate: () => latest?.estimate ?? null,
-    exact(place, field, value) {
-      if (exactRows === null) return undefined;
-      const view = ownOrder(viewOfQuery(place.query));
-      const by = view.groups?.by.map((grouping) => grouping.column) ?? [];
-      const parent = place.parent.map((each, level) =>
-        groupValue(each, byName.get(by[level] ?? "")),
-      );
-      const digits = exactRows.lists
-        .get(listKey("rows", parent, view))
-        ?.get(place.offset)
-        ?.get(field);
-      if (digits === undefined) return undefined;
-      return Number(digits) === value ? digits : null;
-    },
     async rows(request: RowsRequest, signal: AbortSignal): Promise<RowsWindow> {
       try {
         const [snapshot, reading] = opened(request.snapshot);
@@ -589,9 +554,6 @@ export function tableSource(options: TableSourceOptions): TableSource {
         };
         if (part === "rows") {
           const read = rowColumns(request.fields, results, byName, schema, got);
-          if (exactRows?.snapshot === snapshot) {
-            remember(exactRows.lists, key, request.offset, read);
-          }
           return { ...base, kind: "rows", ...read };
         }
         const level = request.parent.length;
@@ -632,47 +594,13 @@ export function tableSource(options: TableSourceOptions): TableSource {
     },
     release(snapshot: string) {
       readings.delete(snapshot);
-      if (exactRows?.snapshot === snapshot) exactRows = null;
     },
   };
 }
 
-/** A list of a reading, as its places and its numbers' digits are kept by. */
+/** A list of a reading, as its places are kept by. */
 const listKey = (part: "rows" | "groups", parent: readonly ViewGroupValue[], view: TableView) =>
   JSON.stringify([part, parent, view.sort, view.groups ?? null]);
-
-/**
- * Keeps the digits of a rows window's numbers whose doubles are not them,
- * or that are past 2^53, where a whole number travels as its digits, by
- * their place in their list (`offset` the window's first row's).
- */
-function remember(
-  lists: Map<string, Map<number, Map<string, string>>>,
-  key: string,
-  offset: number,
-  read: WindowFields,
-): void {
-  for (const [field, digits] of Object.entries(read.digits ?? {})) {
-    const values = read.columns[field];
-    if (!(values instanceof Float64Array)) continue;
-    for (const [row, text] of digits.entries()) {
-      const value = values[row];
-      if (text === null || value === undefined) continue;
-      if (Math.abs(value) <= Number.MAX_SAFE_INTEGER && digitsOf(value) === text) continue;
-      let list = lists.get(key);
-      if (list === undefined) {
-        list = new Map();
-        lists.set(key, list);
-      }
-      let fields = list.get(offset + row);
-      if (fields === undefined) {
-        fields = new Map();
-        list.set(offset + row, fields);
-      }
-      fields.set(field, text);
-    }
-  }
-}
 
 /** A value of a group's path as the server takes it: a grouping's value as its result writes it. */
 function groupValue(
@@ -972,12 +900,23 @@ export function remoteGridModelOptions(
   };
 }
 
+/**
+ * A number as a click stands for it: the double where it is the number
+ * itself, else the digits the window gave (a decimal no double holds, or a
+ * whole number past 2^53).
+ */
+function clickedNumber(value: number, digits: string | null | undefined): number | string {
+  if (typeof digits !== "string") return value;
+  return Math.abs(value) > Number.MAX_SAFE_INTEGER || digitsOf(value) !== digits ? digits : value;
+}
+
 /** What a click reads of a remote grid's model. */
 interface ClickedGrid {
   readonly rowCount: number;
   readonly query: GridQuery;
   row(rowIndex: number): RemoteGridRow;
   rowValues(rowIndex: number): (field: string) => number | string | null;
+  rowDigits(rowIndex: number): (field: string) => string | null | undefined;
 }
 
 /**
@@ -986,17 +925,16 @@ interface ClickedGrid {
  * click is heard, so a window or an answer arriving before its menu opens
  * changes nothing of it; a group's row, the values of its groupings. The
  * values read are the cell's and, in a summary, its row's groupings', as
- * `clickedValues` names them. A number its double is not stands for its
- * digits, as the table's source read them for the row (`exact`,
- * `TableSource.exact`). Undefined for a row still loading or that failed
- * to, for one no longer in the grid, where the rows were read without a
- * value the click needs, and where the row's digits were not read with it.
+ * `clickedValues` names them. A number its double is not (or a whole
+ * number past 2^53, which travels as its digits) stands for its digits, as
+ * the window gave them with the row (Herceg's `rowDigits`). Undefined for
+ * a row still loading or that failed to, for one no longer in the grid,
+ * and where the rows were read without a value the click needs.
  */
 export function remoteCellClick(
   model: ClickedGrid,
   at: GridCellAt,
   columns: readonly Pick<ResultColumn, "name" | "kind">[],
-  exact?: TableSource["exact"],
 ): RowClick | undefined {
   if (at.rowIndex < 0 || at.rowIndex >= model.rowCount) return undefined;
   const row = model.row(at.rowIndex);
@@ -1016,23 +954,12 @@ export function remoteCellClick(
     (column) => column.name === at.column || (summary && column.kind === "breakout"),
   );
   const read = model.rowValues(at.rowIndex);
-  // A record of a group (below the first level) is listed just under its group's row, at its
-  // place among the group's rows.
-  const grouped = row.level > 1;
-  const group = grouped ? model.row(at.rowIndex - row.setIndex - 1) : undefined;
-  if (grouped && (group?.kind !== "group" || group.level !== row.level - 1)) return undefined;
-  const place: RowPlace = {
-    query: model.query,
-    parent: group?.kind === "group" ? group.key : [],
-    offset: row.setIndex,
-  };
+  const exact = model.rowDigits(at.rowIndex);
   try {
     for (const column of needed) {
       const value = read(column.name);
-      const digits = typeof value === "number" ? exact?.(place, column.name, value) : undefined;
-      // Digits read for another row: the click cannot say what it stands for.
-      if (digits === null) return undefined;
-      values[column.name] = digits ?? value;
+      values[column.name] =
+        typeof value === "number" ? clickedNumber(value, exact(column.name)) : value;
     }
   } catch {
     // The rows hold no such field: the click cannot say what it stands for.

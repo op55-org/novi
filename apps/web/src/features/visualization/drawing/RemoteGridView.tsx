@@ -235,7 +235,7 @@ export function RemoteGridView({
   const handleCellClick = (event: GridEvents["cellClick"]) => {
     // Rows out of date stand for nothing the database now holds.
     if (onClick === undefined || ended) return;
-    const click = remoteCellClick(model, event, result.columns, source.exact);
+    const click = remoteCellClick(model, event, result.columns);
     if (click === undefined) return;
     const reported = clickEvent(
       "cell",
