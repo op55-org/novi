@@ -238,7 +238,26 @@ export function rowsOf(
   rows: readonly number[],
   fields: readonly string[],
 ): HercegTable {
-  return table(columnsOf(source, rows, fields), { origin: source });
+  const projected = table(columnsOf(source, rows, fields), { origin: source });
+  positions.set(
+    projected,
+    rows.map((row) => originalRow(source, row)),
+  );
+  return projected;
+}
+
+// A projection can discard every column distinguishing two rows. Retain
+// the positions separately so even a projection of a projection is lossless.
+const positions = new WeakMap<HercegTable, readonly number[]>();
+
+/** Whether a table is a projection with recorded row positions. */
+export function hasOriginalRows(table: HercegTable): boolean {
+  return positions.has(table);
+}
+
+/** A row's position before filtering and sorting with `rowsOf`. */
+export function originalRow(table: HercegTable, row: number): number {
+  return positions.get(table)?.[row] ?? row;
 }
 
 /** The columns `fields` of some rows of a table, in the order given (see `rowsOf`). */

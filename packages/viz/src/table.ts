@@ -161,12 +161,21 @@ function prune(): void {
   }
 }
 
+const results = new WeakMap<HercegTable, ResultSet>();
+
+/** The unprojected result behind a chart or grid table, including its original digits. */
+export function resultOf(source: HercegTable): ResultSet | undefined {
+  return results.get(source);
+}
+
 function makeTable(result: ResultSet, empty: boolean): HercegTable {
   const columns: Record<string, ColumnInput> = {};
   result.columns.forEach((column, index) => {
     columns[column.name] = fieldOf(column, result.data[index], result.rowCount, empty);
   });
-  return table(columns);
+  const source = table(columns);
+  results.set(source, result);
+  return source;
 }
 
 /**

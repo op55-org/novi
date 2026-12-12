@@ -10,6 +10,7 @@ import {
   withLabel,
 } from "../../charts/single.ts";
 import { isColor } from "../../colors.ts";
+import { rowDimensions } from "../../columns.ts";
 import type {
   ChartDrawing,
   SettingIssue,
@@ -94,9 +95,7 @@ export const implementation: VisualizationImplementation<GaugeSettings> = {
     const value = numberAt(source, column.name, 0);
     // The dial's one row is the result's first, with every grouping that
     // makes it its own, so a click on it stands for that row.
-    const groupings = result.columns
-      .filter((each) => each.role === "dimension" && each.name !== column.name)
-      .map((each) => each.name);
+    const groupings = rowDimensions(result.columns).filter((name) => name !== column.name);
     // Of no rows, none: Herceg draws the dial empty.
     const none: Record<string, ColumnInput> = { [column.name]: new Float64Array(0) };
     const one = source.length > 0 ? rowsOf(source, [0], [...groupings, column.name]) : table(none);

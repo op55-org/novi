@@ -3907,11 +3907,11 @@ says how.
   column values an item stands for (a value, a range for a time bucket
   or a bin, or null for the empty group); `drills` in `@novi/query` turns
   them into actions. A mark's click names every grouping that makes its
-  row its own: a scatter's point and a map's place its row's (a map's
-  name, place, and color grouping), a dial and a tile the row they show,
-  by its groupings, so a click offers what the library offers for that
-  row (see these rows, or filters by its values). The server's suite
-  follows every item of every chart, through `clickedValues`, the
+  row its own, including groupings absent from the drawing. A filtered
+  table remembers each row's original position. An item combining rows
+  names their shared groupings, so a spoke that keeps one month selects
+  that month and a spoke summing months selects the group. The server's
+  suite follows each item through `clickedValues`, the
   library's drills, the compiler, and SQLite, to the rows it selects, and
   holds them to the rows the item stands for (`chart-clicks.test.ts`),
   edge cases included: a pie's "Other" and a waterfall's added total

@@ -645,13 +645,11 @@ function itemsOf({ spec, table }: DataMark): Item[] | undefined {
       }));
     }
     case "radar": {
-      // A spoke's point of each series. Herceg's guide gives no groups for
-      // a point it sums of several rows, so only a point of one row is
-      // clicked.
+      // A retained spoke is one row, a sum names their common place.
       const value = fieldOf(spec, "value");
       return groupedItems(table, [fieldOf(spec, "category"), series].filter(own), {}, (row) =>
         value === undefined ? true : finite(table, value, row),
-      ).filter((item) => item.positions.length === 1);
+      );
     }
     case "treemap":
     case "sunburst": {
@@ -888,6 +886,18 @@ function clickFault(
     return strays.length > 0 || want.some((one) => !clicked.some((value) => same(one, value)))
       ? `a row filled in holds ${written(want)}`
       : undefined;
+  }
+  if (
+    interval === undefined &&
+    item.positions.length === 1 &&
+    !item.keyed &&
+    !filled.length &&
+    (spec.type === "geopoint" || spec.type === "radar")
+  ) {
+    for (const column of result.columns.filter((column) => column.role === "dimension")) {
+      if (!clicked.some((value) => value.column === column.name))
+        return `a single row lost its ${column.name} grouping`;
+    }
   }
   // Each grouping named holds for every row of the item.
   for (const value of groupings) {

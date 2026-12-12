@@ -11,7 +11,15 @@ import { type ChartMark, type ItemTarget, type ProvenanceGroup, referenceOf } fr
 import { columnNamed, isNumber, isTemporal, type VizColumn } from "./columns.ts";
 import type { Drawing, MarkInfo } from "./contracts.ts";
 import { canonicalDigits, carriedAsDigits, exactColumn } from "./exact.ts";
-import { FALSE_LABEL, type HercegTable, isEmptyKey, keyText, TRUE_LABEL } from "./table.ts";
+import { hasOriginalRows, originalRow } from "./issues.ts";
+import {
+  FALSE_LABEL,
+  type HercegTable,
+  isEmptyKey,
+  keyText,
+  resultOf,
+  TRUE_LABEL,
+} from "./table.ts";
 
 /**
  * Reading clicks. A click on a chart's item (a bar, a line's point, a pie
@@ -182,11 +190,23 @@ function itemValues(
   // An item of one row: its groupings and the measure it shows, read from
   // the row. A row the chart filled in is no row of the result: it stands
   // for its groupings alone.
-  const row = target.row ?? singleRow(target);
+  const positions = target.rows?.().positions;
+  const row = positions?.length === 1 ? positions[0] : positions?.length ? undefined : target.row;
+  if (row === undefined && positions?.length && !out.length) {
+    // Some aggregate items give their rows without provenance groups.
+    // Keep only dimensions common to all of them.
+    for (const name of mark.dimensions) {
+      const column = columnNamed(result.columns, name);
+      const value = readField(mark.table, name, positions[0] ?? 0);
+      if (column && positions.every((at) => Object.is(readField(mark.table, name, at), value))) {
+        add(fromValue(column, exactly(result, column, fromKey(value)), result.timeZone));
+      }
+    }
+  }
   if (row !== undefined) {
     for (const name of mark.dimensions) {
       const column = columnNamed(result.columns, name);
-      if (column) {
+      if (column)
         add(
           fromValue(
             column,
@@ -194,9 +214,18 @@ function itemValues(
             result.timeZone,
           ),
         );
-      }
     }
     if (mark.filled?.[row]) return out;
+    // Only tables of actual rows have original positions. A synthetic
+    // table (gathered slices, a stack with gaps) owns its dimensions.
+    if (hasOriginalRows(mark.table) || resultOf(mark.table) !== undefined) {
+      const at = originalRow(mark.table, row);
+      result.columns.forEach((column, index) => {
+        if (column.role !== "dimension" || seen.has(column.name)) return;
+        const data = result.data[index];
+        if (data) add(fromValue(column, valueAt(data, at), result.timeZone));
+      });
+    }
     const measure = clickedMeasure(target, mark, marks);
     const column = columnNamed(result.columns, measure);
     if (column && measure !== undefined) {
@@ -210,13 +239,6 @@ function itemValues(
     }
   }
   return out;
-}
-
-/** The row an aggregate item stands for, when it stands for exactly one. */
-function singleRow(target: ItemTarget): number | undefined {
-  if (target.rows === undefined) return undefined;
-  const { positions } = target.rows();
-  return positions.length === 1 ? positions[0] : undefined;
 }
 
 /**
