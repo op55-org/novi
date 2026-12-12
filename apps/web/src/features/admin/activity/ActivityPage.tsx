@@ -66,12 +66,12 @@ export function ActivityPage() {
         <Loading label={t("Loading the activity")}>
           <SkeletonText lines={6} />
         </Loading>
-      ) : list.error && list.items.length === 0 && isForbidden(list.error) ? (
+      ) : list.firstError && list.items.length === 0 && isForbidden(list.firstError) ? (
         <NoAccess what={t("the activity")} />
-      ) : list.error && list.items.length === 0 ? (
+      ) : list.firstError && list.items.length === 0 ? (
         <ErrorState
           title={t("Novi could not load the activity")}
-          error={list.error}
+          error={list.firstError}
           onRetry={list.refetch}
           retrying={list.refetching}
         />
@@ -84,7 +84,7 @@ export function ActivityPage() {
           ))}
         </ol>
       )}
-      <LoadMore hasMore={list.hasMore} onMore={list.loadMore} loading={list.loadingMore} />
+      <LoadMore boundary={list.boundary} />
     </AdminScreen>
   );
 }

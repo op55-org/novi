@@ -1,7 +1,8 @@
-import type { Field } from "@novi/core";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { type Field, metadataRoutes } from "@novi/core";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiKey } from "../../src/api/index.ts";
 import {
   rowEstimateText,
   undoFieldChange,
@@ -342,7 +343,7 @@ describe("the data model", () => {
 
     // The end of what is read: the next part.
     await user.click(screen.getByRole("button", { name: "Show more" }));
-    await waitFor(() => expect(parts()).toEqual([null, "at-100"]));
+    await waitFor(() => expect(parts()).toEqual([null, expect.stringMatching(/@at-100$/)]));
 
     await user.type(screen.getByRole("searchbox", { name: "Search tables" }), "events 4321");
     expect(await screen.findByText("1 table matches")).toBeTruthy();
@@ -417,7 +418,7 @@ describe("the data model", () => {
     await waitFor(() =>
       expect(api.callsTo("GET", /table-list$/).map((call) => call.query?.get("cursor"))).toEqual([
         null,
-        "at-100",
+        expect.stringMatching(/@at-100$/),
       ]),
     );
     await waitFor(() =>
@@ -478,3 +479,96 @@ describe("row estimates", () => {
     expect(rowEstimateText(1_234_567_890)).toBe("about 1.2 billion rows");
   });
 });
+
+it("withdraws the last search before Enter and separates a failed key search from clearing or no matches", async () => {
+  const user = userEvent.setup();
+  const { api, source, orders } = shop();
+  openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+  const search = await screen.findByRole("searchbox", { name: "Search tables" });
+  await user.type(search, "orders{Enter}");
+  expect(
+    screen.getByRole("textbox", { name: "Display name of the table public.orders" }),
+  ).toBeTruthy();
+  await screen.findByText("1 table matches");
+  await user.clear(search);
+  expect(document.activeElement).toBe(search);
+  await screen.findByRole("link", { name: /^Customers/ });
+  expect(document.activeElement).toBe(search);
+  await user.click(await screen.findByRole("button", { name: "More about Customer ID" }));
+  await user.click(screen.getByRole("combobox", { name: "What Customer ID points to" }));
+  const box = screen.getByRole("combobox", { name: "Search tables" });
+  await screen.findByRole("option", { name: /^Customers/ });
+  api.wire.interrupt("GET", /table-list$/, () => refuse(503, "unavailable", "Try later."));
+  await user.type(box, "customers{Enter}");
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(screen.queryByRole("option")).toBeNull();
+  await user.click(retry);
+  await screen.findByRole("option", { name: /^Customers/ });
+  await user.type(box, "zzz");
+  expect(await screen.findByText("No table matches.")).toBeTruthy();
+  expect(screen.queryByRole("option")).toBeNull();
+  expect(api.callsTo("PATCH", /fields\//)).toHaveLength(0);
+});
+
+describe.each(["model", "foreign key"])("a change while the %s list is open", (mode) => {
+  it.each(["revoke", "hide", "sync", "delete"])(
+    "reconciles its tables after %s",
+    async (change) => {
+      const user = userEvent.setup();
+      const { api, source, customers, orders } = shop();
+      const { queryClient } = openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+      await screen.findByRole("link", { name: /^Customers/ });
+      if (mode === "foreign key") {
+        await user.click(await screen.findByRole("button", { name: "More about Customer ID" }));
+        await user.click(screen.getByRole("combobox", { name: "What Customer ID points to" }));
+        await screen.findByRole("option", { name: /^Customers/ });
+      }
+      if (change === "delete") api.sources.delete(source.id);
+      if (change === "revoke") customers.access = { level: "none", rowsLimited: false };
+      if (change === "hide") customers.visible = false;
+      if (change === "sync") customers.active = false;
+      await act(() =>
+        queryClient.invalidateQueries({ queryKey: apiKey(metadataRoutes.tableList) }),
+      );
+      await waitFor(() =>
+        expect(
+          !!screen.queryByRole(mode === "model" ? "link" : "option", { name: /^Customers/ }),
+        ).toBe(change === "hide"),
+      );
+    },
+  );
+});
+
+it.each(["model", "foreign key"])(
+  "retries one failed cursor in the %s list and reads past consecutive empty parts",
+  async (mode) => {
+    const user = userEvent.setup();
+    const { api, source, orders } = shop();
+    api.tableParts = [1, 0, 0];
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    await screen.findByRole("link", { name: /^Customers/ });
+    if (mode === "foreign key") {
+      await user.click(await screen.findByRole("button", { name: "More about Customer ID" }));
+      await user.click(screen.getByRole("combobox", { name: "What Customer ID points to" }));
+      await screen.findByRole("option", { name: /^Customers/ });
+    }
+    const area =
+      mode === "model"
+        ? screen
+        : within(screen.getByRole("listbox", { name: "What Customer ID points to" }));
+    const row = mode === "model" ? "link" : "option";
+    const requests = () =>
+      api.callsTo("GET", /table-list$/).map((call) => call.query?.get("cursor"));
+    const count = mode === "model" ? 1 : 2;
+    expect(requests()).toHaveLength(count);
+    api.wire.interrupt("GET", /table-list$/, () => refuse(503, "unavailable", "Try later."));
+    await user.click(area.getByRole("button", { name: "Show more" }));
+    const retry = await area.findByRole("button", { name: "Retry" });
+    expect(area.getByRole(row, { name: /^Customers/ })).toBeTruthy();
+    expect(requests()).toHaveLength(count + 1);
+    await user.click(retry);
+    await area.findByRole(row, { name: /^Orders/ });
+    expect(requests()).toHaveLength(count + 4);
+    expect(requests()[count + 1]).toEqual(requests()[count]);
+  },
+);

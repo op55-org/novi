@@ -11,6 +11,7 @@ import { WindowsFixture } from "@novi/viz/fixtures";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { addressOf, tableKey } from "../../src/api/index.ts";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
@@ -721,7 +722,7 @@ describe("a table the row limit cut", () => {
 
   it("ends its reading once the person may no longer read it: its menu closes, its rows take no clicks, and Refresh reads the question again", async () => {
     const { api } = shop();
-    openQuestion(api, `/question/${ID}`);
+    const { queryClient } = openQuestion(api, `/question/${ID}`);
     await idsShown();
     const answer = await answerRegion();
     const grid = answer.querySelector<HTMLElement>("[role=grid],[role=treegrid]");
@@ -748,6 +749,7 @@ describe("a table the row limit cut", () => {
     await lineSays(/^You do not have access to the data this reads\. Ask an administrator/);
     expect(answer.querySelector(".viz__footer")?.textContent).not.toMatch(/Opened/);
     expect(within(answer).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(queryClient.getQueryData(tableKey(addressOf(orders)))).toBeNull();
     // Its rows act on nothing, from the keyboard or the pointer.
     fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
     fireEvent.keyDown(grid, { key: "ArrowDown" });

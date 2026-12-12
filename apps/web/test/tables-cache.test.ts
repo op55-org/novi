@@ -1,9 +1,18 @@
-import type { TableMetadata } from "@novi/core";
+import { metadataRoutes, type TableMetadata } from "@novi/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createQueryClient, fetchTables, type TableAddress, tableKey } from "../src/api/index.ts";
+import {
+  apiQuery,
+  createQueryClient,
+  fetchTables,
+  savedTable,
+  type TableAddress,
+  tableByIdQuery,
+  tableKey,
+} from "../src/api/index.ts";
+import { sqlCatalog } from "../src/features/questions/sql/source.ts";
 import { customers, DATASOURCE, orders } from "./questions/fixtures.tsx";
-import { tableFieldsAnswer } from "./tables.ts";
-import { type Call, refuse, Wire } from "./wire.ts";
+import { tableFieldsAnswer, tableListAnswer } from "./tables.ts";
+import { type Call, ok, refuse, Wire } from "./wire.ts";
 
 /**
  * The page's cache of tables with their fields: the tables asked for at one
@@ -108,4 +117,147 @@ describe("the page's cache of tables", () => {
     expect((await second)[0]?.name).toBe("orders");
     expect(asked(wire)).toHaveLength(1);
   });
+});
+
+it("completes an exact table beyond the first part, and never guesses from a partial search", async () => {
+  const tables = many(110, DATASOURCE).map((table, index) => ({
+    ...table,
+    schema: `s${index}`,
+    name: index === 0 || index === 109 ? "orders" : `orders_${index}`,
+  }));
+  const wire = new Wire((call) =>
+    call.method === "POST" ? tableFieldsAnswer(tables, call.body) : tableListAnswer(tables, call),
+  );
+  vi.stubGlobal("fetch", wire.fetch);
+  const catalog = sqlCatalog(createQueryClient(), DATASOURCE);
+  expect((await catalog.table({ schema: "s109", name: "orders" }))?.id).toBe(tables[109]?.id);
+  expect(wire.calls.map((call) => call.body)).toEqual([
+    { tables: [{ schema: "s109", name: "orders" }] },
+  ]);
+  expect(await catalog.table({ schema: null, name: "orders" })).toBeUndefined();
+  await catalog.tables("x".repeat(201));
+  expect(wire.calls.at(-1)?.query?.get("q")).toHaveLength(200);
+});
+
+describe.each(["before", "after"])("a read answered %s a save", (order) => {
+  it.each(["list", "id", "name"])("keeps the save by %s", async (kind) => {
+    const client = createQueryClient();
+    const wire = new Wire((call) =>
+      call.method === "POST"
+        ? tableFieldsAnswer([orders], call.body)
+        : call.path.endsWith("table-list")
+          ? tableListAnswer([orders], call)
+          : ok(orders),
+    );
+    vi.stubGlobal("fetch", wire.fetch);
+    const held = wire.hold(kind === "name" ? "POST" : "GET", /./);
+    const listed = apiQuery(metadataRoutes.tableList, {
+      params: { id: DATASOURCE },
+      query: { limit: 50 },
+    });
+    const opened = tableByIdQuery(client, orders.id, DATASOURCE);
+    const address = at(DATASOURCE, orders.name);
+    const read = (
+      kind === "list"
+        ? client.fetchQuery(listed)
+        : kind === "id"
+          ? client.fetchQuery(opened)
+          : fetchTables(client, [address])
+    ).catch(() => undefined);
+    await vi.waitFor(() => expect(held.count()).toBe(1));
+    if (order === "before") {
+      held.end();
+      await read;
+    }
+    savedTable(client, { ...orders, displayName: "Incoming" }, ["displayName"]);
+    held.end();
+    await read;
+    expect(client.getQueryData(opened.queryKey)?.displayName).toBe("Incoming");
+    expect(client.getQueryData<TableMetadata>(tableKey(address))?.displayName).toBe("Incoming");
+    expect(client.getQueryData(listed.queryKey)?.tables[0]?.displayName).toBe(
+      kind === "list" && order === "before" ? "Incoming" : undefined,
+    );
+  });
+});
+it("reads searches again when a rename changes which lists include the table", async () => {
+  const client = createQueryClient();
+  let table = { ...orders, displayName: "Incoming" };
+  const wire = new Wire((call) => tableListAnswer([table], call));
+  vi.stubGlobal("fetch", wire.fetch);
+  const catalog = sqlCatalog(client, DATASOURCE);
+  expect((await catalog.tables("Incoming")).tables).toHaveLength(1);
+  expect((await catalog.tables("Outgoing")).tables).toHaveLength(0);
+  table = { ...table, displayName: "Outgoing" };
+  savedTable(client, table, ["displayName"]);
+  expect((await catalog.tables("Incoming")).tables).toHaveLength(0);
+  expect((await catalog.tables("Outgoing")).tables).toHaveLength(1);
+});
+
+it("never reuses a fresh SQL search or fields after a refused refresh", async () => {
+  const client = createQueryClient();
+  const wire = new Wire((call) =>
+    call.method === "POST"
+      ? tableFieldsAnswer([orders], call.body)
+      : tableListAnswer([orders], call),
+  );
+  vi.stubGlobal("fetch", wire.fetch);
+  const catalog = sqlCatalog(client, DATASOURCE);
+  expect((await catalog.tables("orders")).tables).toHaveLength(1);
+  expect((await catalog.fields(orders)).length).toBeGreaterThan(0);
+  const query = apiQuery(metadataRoutes.tableList, {
+    params: { id: DATASOURCE },
+    query: { limit: 50, q: "orders" },
+  });
+  wire.failWhile("GET", /table-list$/, () =>
+    refuse(403, "forbidden", "You cannot see this source."),
+  );
+  await expect(client.fetchQuery({ ...query, staleTime: 0 })).rejects.toMatchObject({
+    code: "forbidden",
+  });
+  await expect(catalog.tables("orders")).rejects.toMatchObject({ code: "forbidden" });
+  expect(await catalog.fields(orders)).toHaveLength(0);
+});
+
+it.each([
+  ["list", "id"],
+  ["id", "list"],
+  ["name", "id"],
+  ["id", "name"],
+] as const)("disowns a first read by %s overtaken by a refusal by %s", async (older, newer) => {
+  const client = createQueryClient();
+  const wire = new Wire((call) =>
+    call.method === "POST"
+      ? tableFieldsAnswer([orders], call.body)
+      : call.path.endsWith("table-list")
+        ? tableListAnswer([orders], call)
+        : ok(orders),
+  );
+  vi.stubGlobal("fetch", wire.fetch);
+  const list = apiQuery(metadataRoutes.tableList, {
+    params: { id: DATASOURCE },
+    query: { limit: 50 },
+  });
+  const link = tableByIdQuery(client, orders.id, DATASOURCE);
+  const address = at(DATASOURCE, orders.name);
+  const read = {
+    list: () => client.fetchQuery(list),
+    id: () => client.fetchQuery(link),
+    name: () => fetchTables(client, [address]),
+  };
+  const held = wire.hold(
+    older === "name" ? "POST" : "GET",
+    older === "id" ? /\/tables\// : /table-list$|fields$/,
+  );
+  const pending = read[older]().catch(() => undefined);
+  await vi.waitFor(() => expect(held.count()).toBe(1));
+  wire.failWhile("GET", /./, () => refuse(404, "not-found", "No longer available."));
+  wire.failWhile("POST", /fields$/, () => ok({ tables: [] }));
+  if (newer === "id") expect(await read.id()).toBeNull();
+  else if (newer === "name") expect(await read.name()).toEqual([null]);
+  else await expect(read.list()).rejects.toMatchObject({ code: "not-found" });
+  held.end();
+  await pending;
+  expect(client.getQueryData(list.queryKey)?.tables).toBeUndefined();
+  expect(client.getQueryData(link.queryKey)?.id).toBeUndefined();
+  expect(client.getQueryData<TableMetadata>(tableKey(address))?.id).toBeUndefined();
 });

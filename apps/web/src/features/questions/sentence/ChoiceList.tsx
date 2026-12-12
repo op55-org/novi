@@ -1,13 +1,5 @@
 import { Check, Search } from "lucide-react";
-import {
-  type ReactNode,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import { cx, matches, useListNavigation } from "../../../ui/index.ts";
 
@@ -31,10 +23,8 @@ export interface Choice {
 export interface ChoiceGroup {
   group: string | undefined;
   /**
-   * After its choices: placeholders while more of it is on its way, and the
-   * place that asks for them. Hidden from assistive technology, which hears
-   * the list's state from its footer. A group with an end is shown even
-   * while none of its choices are.
+   * The group's loading state, boundary or Retry control. A group with
+   * an end is shown even while none of its choices are.
    */
   end?: ReactNode;
 }
@@ -94,69 +84,25 @@ export function ChoiceList({
   const input = useRef<HTMLInputElement>(null);
 
   const visible = useMemo(() => {
-    const found = search.trim()
-      ? choices.filter((choice) =>
-          matches(
-            `${choice.label} ${choice.description ?? ""} ${choice.keywords ?? ""} ${choice.group ?? ""}`,
-            search,
-          ),
-        )
-      : choices;
+    const found =
+      search.trim() && !onSearch
+        ? choices.filter((choice) =>
+            matches(
+              `${choice.label} ${choice.description ?? ""} ${choice.keywords ?? ""} ${choice.group ?? ""}`,
+              search,
+            ),
+          )
+        : choices;
     return grouped(found, ordered).flatMap((group) => group.choices);
-  }, [choices, search, ordered]);
+  }, [choices, search, ordered, onSearch]);
 
   const optionId = (index: number) => `${listId}-${index}`;
-  const nav = useListNavigation({ items: visible, onChoose, optionId });
-
-  // Choices that arrive (a part read in) never move the person's place: the active choice stays
-  // the same choice, and the choice they were looking at stays where it was on screen. A new
-  // search starts the list afresh.
-  const scroller = useRef<HTMLDivElement>(null);
-  const shown = useRef({ visible, search, activeId: visible[nav.active]?.id });
-  const anchor = useRef<{ id: string; top: number } | null>(null);
-  const remember = () => {
-    const box = scroller.current;
-    if (!box) return;
-    const edge = box.getBoundingClientRect();
-    const options = [...box.querySelectorAll<HTMLElement>("[data-choice-id]")];
-    const inView = (element: HTMLElement) => {
-      const rect = element.getBoundingClientRect();
-      return rect.bottom > edge.top && rect.top < edge.bottom;
-    };
-    const active = options.find((element) => element.dataset.active === "true");
-    const held = active && inView(active) ? active : options.find(inView);
-    anchor.current = held?.dataset.choiceId
-      ? { id: held.dataset.choiceId, top: held.getBoundingClientRect().top - edge.top }
-      : null;
-  };
-  useLayoutEffect(() => {
-    const before = shown.current;
-    let activeId = visible[nav.active]?.id;
-    let moving = false;
-    if (before.visible !== visible && before.search === search) {
-      const box = scroller.current;
-      const held = anchor.current;
-      const element = held
-        ? [...(box?.querySelectorAll<HTMLElement>("[data-choice-id]") ?? [])].find(
-            (option) => option.dataset.choiceId === held.id,
-          )
-        : undefined;
-      if (box && held && element) {
-        const moved = element.getBoundingClientRect().top - box.getBoundingClientRect().top;
-        box.scrollTop += moved - held.top;
-      }
-      const index =
-        before.activeId === undefined ? -1 : visible.findIndex((c) => c.id === before.activeId);
-      if (index >= 0) {
-        activeId = before.activeId;
-        // Drawn again at once, before anything is painted.
-        moving = index !== nav.active;
-        if (moving) nav.setActive(index);
-      }
-    }
-    shown.current = { visible, search, activeId };
-    // Once the active choice is drawn where it now is, the place is remembered from there.
-    if (!moving) remember();
+  const nav = useListNavigation({
+    items: visible,
+    itemKey: (choice) => choice.id,
+    search,
+    onChoose,
+    optionId,
   });
 
   // Start on the given or selected choice, once.
@@ -191,12 +137,15 @@ export function ChoiceList({
           onKeyDown={nav.onKeyDown}
         />
       </div>
-      {visible.length === 0 && footer === undefined && more === undefined ? (
+      {visible.length === 0 &&
+      footer === undefined &&
+      more === undefined &&
+      !ordered?.some((group) => group.end) ? (
         <p className="ui-listbox__empty" role="status">
           {emptyText ?? t("Nothing matches “{search}”.", { search })}
         </p>
       ) : null}
-      <div className="question-choices__list" ref={scroller} onScroll={remember}>
+      <div className="question-choices__list">
         <div
           className="ui-listbox"
           role="listbox"

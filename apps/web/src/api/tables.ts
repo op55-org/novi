@@ -1,7 +1,18 @@
-import { metadataRoutes, TABLES_PER_READ, type TableMetadata, type TableName } from "@novi/core";
+import {
+  isNoviError,
+  metadataRoutes,
+  permissionRoutes,
+  type Query,
+  type Question,
+  questionRoutes,
+  type RouteResponse,
+  TABLES_PER_READ,
+  type TableMetadata,
+  type TableName,
+} from "@novi/core";
+import { requiredMetadata } from "@novi/query";
 import { type QueryClient, queryOptions, useQueries, useQueryClient } from "@tanstack/react-query";
-import { call } from "./api.ts";
-import { apiKey } from "./queries.ts";
+import { apiKey, call } from "./api.ts";
 
 /**
  * Tables with their fields, one entry for each table in the page's cache,
@@ -51,12 +62,21 @@ export const addressId = (address: TableAddress): string =>
 export function tableQuery(queryClient: QueryClient, address: TableAddress) {
   return queryOptions<TableMetadata | null>({
     queryKey: tableKey(address),
-    queryFn: ({ signal }) =>
-      readsOf(queryClient).read(
-        address.datasourceId,
-        { schema: address.schema, name: address.table },
-        signal,
-      ),
+    queryFn: async ({ signal }) => {
+      let table: TableMetadata | null;
+      try {
+        table = await readsOf(queryClient).read(
+          address.datasourceId,
+          { schema: address.schema, name: address.table },
+          signal,
+        );
+      } catch (error) {
+        if (!refused(error)) throw error;
+        table = null;
+      }
+      if (!signal.aborted && !table) withdrawTable(queryClient, address);
+      return table;
+    },
   });
 }
 
@@ -69,14 +89,237 @@ export function holdTable(queryClient: QueryClient, table: TableMetadata): void 
  * Query options for a table read by its id (a link names a table so), the
  * answer held in its entry too, where the screens that show it read it.
  */
-export function tableByIdQuery(queryClient: QueryClient, id: string) {
-  return queryOptions<TableMetadata>({
+export function tableByIdQuery(queryClient: QueryClient, id: string, datasourceId: string) {
+  return queryOptions<TableMetadata | null>({
     queryKey: apiKey(metadataRoutes.table, { params: { id } }),
+    // A link is identified by id alone. Until the answer carries an address,
+    // the page's source tells us which pending reads a refusal can overtake.
+    meta: { datasourceId },
     queryFn: async ({ signal }) => {
-      const table = await call(metadataRoutes.table, { params: { id } }, { signal });
-      holdTable(queryClient, table);
-      return table;
+      try {
+        const table = await call(metadataRoutes.table, { params: { id } }, { signal });
+        if (!signal.aborted) holdTable(queryClient, table);
+        return table;
+      } catch (error) {
+        if (!refused(error) || signal.aborted) throw error;
+        withdrawId(queryClient, id, datasourceId);
+        return null;
+      }
     },
+  });
+}
+
+type TableList = RouteResponse<typeof metadataRoutes.tableList>;
+const listsKey = (datasourceId: string) => [
+  ...apiKey(metadataRoutes.tableList),
+  { id: datasourceId },
+];
+
+/** Runs may say a table is missing as a query diagnostic. A refused filter is separate. */
+function refused(error: unknown): boolean {
+  if (!isNoviError(error) || error.details?.parameterId !== undefined) return false;
+  if (error.code === "not-found" || error.code === "forbidden") return true;
+  const diagnostics = error.details?.diagnostics;
+  return (
+    error.code === "invalid-query" &&
+    Array.isArray(diagnostics) &&
+    diagnostics.some(
+      (item) => item && typeof item === "object" && "code" in item && item.code === "unknown-table",
+    )
+  );
+}
+
+function absent(client: QueryClient, queryKey: readonly unknown[]) {
+  void client.cancelQueries({ queryKey, exact: true });
+  client.setQueryData(queryKey, null);
+}
+
+/** A first read under the other key has no table to compare yet. */
+function recheckPending(client: QueryClient, datasourceId: string, by: "id" | "name") {
+  void client.resetQueries({
+    queryKey: by === "id" ? apiKey(metadataRoutes.table) : tablesKey(datasourceId),
+    predicate: (query) =>
+      (by === "name" || query.meta?.datasourceId === datasourceId) &&
+      !query.state.data &&
+      query.state.fetchStatus === "fetching",
+  });
+}
+
+/** An omitted field read is definitive for that address, even when no entry was held yet. */
+function withdrawTable(client: QueryClient, address: TableAddress) {
+  const key = addressId(address);
+  const matches = (table: TableMetadata | TableList["tables"][number]) =>
+    addressId(addressOf(table)) === key;
+  for (const [queryKey, table] of client.getQueriesData<TableMetadata | null>({
+    queryKey: apiKey(metadataRoutes.table),
+  })) {
+    if (table && matches(table)) absent(client, queryKey);
+  }
+  recheckPending(client, address.datasourceId, "id");
+  const held = client.getQueryData<TableMetadata | null>(tableKey(address));
+  if (held) absent(client, apiKey(metadataRoutes.table, { params: { id: held.id } }));
+  void client.resetQueries({
+    queryKey: listsKey(address.datasourceId),
+    predicate: (query) => {
+      const part = query.state.data as TableList | undefined;
+      const row = part?.tables.find(matches);
+      if (row) absent(client, apiKey(metadataRoutes.table, { params: { id: row.id } }));
+      return !!row || query.state.fetchStatus === "fetching";
+    },
+  });
+}
+
+/** A link's first read by id may fail before the table was held by name. */
+function withdrawId(client: QueryClient, id: string, datasourceId: string) {
+  recheckPending(client, datasourceId, "name");
+  for (const [queryKey, table] of client.getQueriesData<TableMetadata | null>({
+    queryKey: tablesKey(),
+  })) {
+    if (table?.id === id) absent(client, queryKey);
+  }
+  void client.resetQueries({
+    queryKey: apiKey(metadataRoutes.tableList),
+    predicate: (query) => {
+      const row = (query.state.data as TableList | undefined)?.tables.find(
+        (table) => table.id === id,
+      );
+      if (row) absent(client, tableKey(addressOf(row)));
+      const params = query.queryKey[2];
+      return (
+        !!row ||
+        (query.state.fetchStatus === "fetching" &&
+          typeof params === "object" &&
+          params !== null &&
+          "id" in params &&
+          params.id === datasourceId)
+      );
+    },
+  });
+}
+
+/**
+ * A run does not identify which of its inputs is gone. Withdraw the
+ * sources' offers and ask again for the ones still in use. A saved input
+ * may itself read another source.
+ */
+export function failedTableRun(
+  client: QueryClient,
+  query: Query | undefined,
+  error: unknown,
+): boolean {
+  if (!refused(error)) return false;
+  const ids = new Set<string>();
+  const seen = new Set<string>();
+  const collect = (input: Query) => {
+    ids.add(input.datasourceId);
+    const reads = requiredMetadata(input);
+    for (const source of reads.sources) ids.add(source.datasourceId);
+    for (const id of reads.questions) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const saved = client.getQueryData<Question>(apiKey(questionRoutes.get, { params: { id } }));
+      if (saved) collect(saved.query);
+    }
+  };
+  if (query) collect(query);
+  for (const id of ids.size ? ids : [undefined]) {
+    // A null withdraws fields immediately, while an open answer can
+    // keep showing its own out-of-date notice and Refresh control.
+    const queryKey = tablesKey(id);
+    for (const [key] of client.getQueriesData({ queryKey })) absent(client, key);
+    void client.invalidateQueries({ queryKey });
+    void client.resetQueries({ queryKey: id ? listsKey(id) : apiKey(metadataRoutes.tableList) });
+  }
+  void client.resetQueries({
+    queryKey: apiKey(metadataRoutes.table),
+    predicate: (entry) => {
+      const data = entry.state.data as TableMetadata | null | undefined;
+      return !data || !ids.size || ids.has(data.datasourceId);
+    },
+  });
+  return true;
+}
+
+/**
+ * Listen to refusals once per page, including imperative SQL searches.
+ * Leave the failed request in its own error state. Only sibling lists
+ * with an answer to withdraw need a fresh read.
+ */
+export function watchTableAccess(client: QueryClient): void {
+  client.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "error" || !refused(event.action.error))
+      return;
+    const { queryKey, state } = event.query;
+    const [, path, params] = queryKey;
+    if (
+      path !== questionRoutes.get.path &&
+      path !== metadataRoutes.tableList.path &&
+      path !== permissionRoutes.dataSchemas.path
+    )
+      return;
+    // An errored query can still hold its last success. No imperative
+    // fetch (completion, for example) may take it as a fresh answer.
+    if (state.data !== undefined)
+      void client.invalidateQueries({ queryKey, exact: true, refetchType: "none" });
+    if (path === questionRoutes.get.path) {
+      const question = state.data as Question | undefined;
+      if (question) failedTableRun(client, question.query, event.action.error);
+      return;
+    }
+    if (!params || typeof params !== "object" || !("id" in params) || typeof params.id !== "string")
+      return;
+    const id = params.id;
+    for (const [key] of client.getQueriesData({ queryKey: tablesKey(id) })) absent(client, key);
+    for (const [key, table] of client.getQueriesData<TableMetadata | null>({
+      queryKey: apiKey(metadataRoutes.table),
+    })) {
+      if (table?.datasourceId === id) absent(client, key);
+    }
+    recheckPending(client, id, "id");
+    for (const route of [metadataRoutes.tableList, permissionRoutes.dataSchemas]) {
+      void client.resetQueries({
+        queryKey: [...apiKey(route), { id }],
+        predicate: (other) =>
+          other.state.status === "success" || other.state.fetchStatus === "fetching",
+      });
+    }
+  });
+}
+
+/**
+ * Publish one save under both keys. Cancellation reverts a pending read
+ * synchronously, before the write. A part still on its way might contain
+ * this table, and a rename can add a match as well as take one away.
+ */
+export function savedTable(
+  client: QueryClient,
+  table: TableMetadata,
+  changed: readonly string[],
+): void {
+  const byId = apiKey(metadataRoutes.table, { params: { id: table.id } });
+  for (const queryKey of [byId, tableKey(addressOf(table))]) {
+    void client.cancelQueries({ queryKey, exact: true });
+    client.setQueryData(queryKey, table);
+  }
+  if (changed.length === 0) return;
+  const queryKey = listsKey(table.datasourceId);
+  void client.resetQueries({
+    queryKey,
+    predicate: (query) => {
+      const input = query.queryKey[3];
+      return (
+        query.state.fetchStatus === "fetching" ||
+        (typeof input === "object" &&
+          input !== null &&
+          ((changed.includes("displayName") && "q" in input) ||
+            (changed.includes("visible") && "buildable" in input)))
+      );
+    },
+  });
+  const { fields: _, ...summary } = table;
+  client.setQueriesData<TableList>({ queryKey }, (part) => {
+    if (!part?.tables.some((row) => row.id === table.id)) return undefined;
+    return { ...part, tables: part.tables.map((row) => (row.id === table.id ? summary : row)) };
   });
 }
 

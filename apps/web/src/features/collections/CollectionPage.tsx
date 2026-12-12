@@ -78,7 +78,7 @@ export function CollectionPage() {
   );
   // Once the table is on the page, it stays while another order loads, so its header keeps focus.
   const tableShown = useRef(false);
-  if (!items.isPending && !items.error && items.items.length > 0) tableShown.current = true;
+  if (!items.isPending && !items.firstError && items.items.length > 0) tableShown.current = true;
   const me = useMe();
 
   if (collection.isError) {
@@ -139,10 +139,10 @@ export function CollectionPage() {
     <Page title={name} crumbs={crumbs}>
       <CollectionHeader collection={data} name={name} />
       {data.archived ? <ArchivedNotice collection={data} /> : null}
-      {items.error && !items.moreFailed ? (
+      {items.firstError ? (
         <ErrorState
           title={t("Novi could not load what is in this collection")}
-          error={items.error}
+          error={items.firstError}
           onRetry={items.refetch}
         />
       ) : items.isPending && !tableShown.current ? (
@@ -163,12 +163,7 @@ export function CollectionPage() {
               <ListSkeleton />
             </Loading>
           ) : (
-            <LoadMore
-              hasMore={items.hasMore}
-              onMore={items.loadMore}
-              loading={items.loadingMore}
-              failed={items.moreFailed}
-            />
+            <LoadMore boundary={items.boundary} />
           )}
         </>
       )}

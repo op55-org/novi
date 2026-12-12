@@ -39,6 +39,10 @@ export interface ComboboxProps {
   onSearch?: (text: string) => void;
   /** After the options: what is still to come of them (a part on its way, Show more). */
   more?: ReactNode;
+  /** Label for a chosen value outside the current search. */
+  currentLabel?: string | undefined;
+  /** Group order and the independent boundary of each remote list. */
+  groups?: readonly { group: string; end: ReactNode }[];
   disabled?: boolean;
   invalid?: boolean;
   required?: boolean;
@@ -51,10 +55,9 @@ export interface ComboboxProps {
 }
 
 /** Options as they are listed: in groups, keeping the order each group first appears in. */
-function grouped(
-  options: readonly ComboboxOption[],
-): { group: string | undefined; options: ComboboxOption[] }[] {
-  const groups: { group: string | undefined; options: ComboboxOption[] }[] = [];
+function grouped(options: readonly ComboboxOption[], ordered: ComboboxProps["groups"] = []) {
+  const groups: { group: string | undefined; options: ComboboxOption[]; end?: ReactNode }[] =
+    ordered.map((group) => ({ ...group, options: [] }));
   for (const option of options) {
     let entry = groups.find((candidate) => candidate.group === option.group);
     if (!entry) {
@@ -63,7 +66,7 @@ function grouped(
     }
     entry.options.push(option);
   }
-  return groups;
+  return groups.filter((group) => group.options.length || group.end);
 }
 
 /**
@@ -79,6 +82,8 @@ export function Combobox({
   emptyText,
   onSearch,
   more,
+  currentLabel,
+  groups,
   disabled,
   invalid,
   required,
@@ -114,17 +119,20 @@ export function Combobox({
           )
         : options;
     // Listed in the order shown, so arrow keys follow the groups.
-    return grouped(found).flatMap((group) => group.options);
-  }, [options, search, onSearch]);
+    return grouped(found, groups).flatMap((group) => group.options);
+  }, [options, search, onSearch, groups]);
 
   const choose = (option: ComboboxOption) => {
     onValueChange(option.value);
     setOpen(false);
+    searchFor("");
   };
 
   const optionId = (index: number) => `${listId}-option-${index}`;
   const nav = useListNavigation({
     items: visible,
+    itemKey: (option) => option.value,
+    search,
     isDisabled: (option) => option.disabled === true,
     onChoose: choose,
     optionId,
@@ -189,10 +197,10 @@ export function Combobox({
           }
         }}
       >
-        {selected ? (
+        {selected || currentLabel ? (
           <span className="ui-combobox__value">
-            {selected.icon}
-            <span>{selected.label}</span>
+            {selected?.icon}
+            <span>{selected?.label ?? currentLabel}</span>
           </span>
         ) : (
           <span className="ui-input__placeholder">{placeholder ?? t("Choose…")}</span>
@@ -232,7 +240,7 @@ export function Combobox({
               onKeyDown={nav.onKeyDown}
             />
           </div>
-          {visible.length === 0 ? (
+          {visible.length === 0 && !more && !groups?.some((group) => group.end) ? (
             <p className="ui-listbox__empty" role="status">
               {emptyText ?? t("Nothing matches “{search}”.", { search })}
             </p>
@@ -242,9 +250,9 @@ export function Combobox({
             role="listbox"
             id={listId}
             {...naming}
-            hidden={visible.length === 0}
+            hidden={visible.length === 0 && !more && !groups?.some((group) => group.end)}
           >
-            {grouped(visible).map((group, groupIndex) => {
+            {grouped(visible, groups).map((group, groupIndex) => {
               const items = group.options.map((option) => {
                 index += 1;
                 const at = index;
@@ -295,11 +303,12 @@ export function Combobox({
                     {group.group}
                   </div>
                   {items}
+                  {group.end}
                 </div>
               );
             })}
+            {more}
           </div>
-          {more}
         </Primitive.Content>
       </Primitive.Portal>
     </Primitive.Root>

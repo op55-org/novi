@@ -106,7 +106,7 @@ function Children({
       </div>
     );
   }
-  if (parts.error && parts.items.length === 0) {
+  if (parts.firstError && parts.items.length === 0) {
     return (
       <ListFailure onRetry={parts.refetch} retrying={parts.refetching}>
         {t("Collections could not be loaded.")}
@@ -116,14 +116,9 @@ function Children({
   return (
     <ul id={groupId}>
       <Branches {...rest} nodes={parts.items} />
-      {parts.hasMore ? (
+      {parts.boundary ? (
         <li>
-          <LoadMore
-            hasMore
-            onMore={parts.loadMore}
-            loading={parts.loadingMore}
-            failed={parts.moreFailed}
-          />
+          <LoadMore boundary={parts.boundary} />
         </li>
       ) : null}
     </ul>
