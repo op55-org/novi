@@ -478,3 +478,29 @@ describe("row estimates", () => {
     expect(rowEstimateText(1_234_567_890)).toBe("about 1.2 billion rows");
   });
 });
+
+it("withdraws the last search before Enter and separates a failed key search from clearing or no matches", async () => {
+  const user = userEvent.setup();
+  const { api, source, orders } = shop();
+  openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+  const search = await screen.findByRole("searchbox", { name: "Search tables" });
+  await user.type(search, "orders{Enter}");
+  expect(
+    screen.getByRole("textbox", { name: "Display name of the table public.orders" }),
+  ).toBeTruthy();
+  await screen.findByText("1 table matches");
+  await user.click(await screen.findByRole("button", { name: "More about Customer ID" }));
+  await user.click(screen.getByRole("combobox", { name: "What Customer ID points to" }));
+  const box = screen.getByRole("combobox", { name: "Search tables" });
+  await screen.findByRole("option", { name: /^Customers/ });
+  api.wire.interrupt("GET", /table-list$/, () => refuse(503, "unavailable", "Try later."));
+  await user.type(box, "customers{Enter}");
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(screen.queryByRole("option")).toBeNull();
+  await user.click(retry);
+  await screen.findByRole("option", { name: /^Customers/ });
+  await user.type(box, "zzz");
+  expect(await screen.findByText("No table matches.")).toBeTruthy();
+  expect(screen.queryByRole("option")).toBeNull();
+  expect(api.callsTo("PATCH", /fields\//)).toHaveLength(0);
+});

@@ -1,8 +1,9 @@
 import type { TableMetadata } from "@novi/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient, fetchTables, type TableAddress, tableKey } from "../src/api/index.ts";
+import { sqlCatalog } from "../src/features/questions/sql/source.ts";
 import { customers, DATASOURCE, orders } from "./questions/fixtures.tsx";
-import { tableFieldsAnswer } from "./tables.ts";
+import { tableFieldsAnswer, tableListAnswer } from "./tables.ts";
 import { type Call, refuse, Wire } from "./wire.ts";
 
 /**
@@ -108,4 +109,24 @@ describe("the page's cache of tables", () => {
     expect((await second)[0]?.name).toBe("orders");
     expect(asked(wire)).toHaveLength(1);
   });
+});
+
+it("completes an exact table beyond the first part, and never guesses from a partial search", async () => {
+  const tables = many(110, DATASOURCE).map((table, index) => ({
+    ...table,
+    schema: `s${index}`,
+    name: index === 0 || index === 109 ? "orders" : `orders_${index}`,
+  }));
+  const wire = new Wire((call) =>
+    call.method === "POST" ? tableFieldsAnswer(tables, call.body) : tableListAnswer(tables, call),
+  );
+  vi.stubGlobal("fetch", wire.fetch);
+  const catalog = sqlCatalog(createQueryClient(), DATASOURCE);
+  expect((await catalog.table({ schema: "s109", name: "orders" }))?.id).toBe(tables[109]?.id);
+  expect(wire.calls.map((call) => call.body)).toEqual([
+    { tables: [{ schema: "s109", name: "orders" }] },
+  ]);
+  expect(await catalog.table({ schema: null, name: "orders" })).toBeUndefined();
+  await catalog.tables("x".repeat(201));
+  expect(wire.calls.at(-1)?.query?.get("q")).toHaveLength(200);
 });

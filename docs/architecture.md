@@ -1540,6 +1540,15 @@ the tables it shows, never a source's whole catalog:
 | `GET /api/v1/tables/:id` | One table with its fields. |
 | `GET /api/v1/permissions/data/:id/schemas` | A source's schemas, by name, a part at a time with a search, each with how many tables it holds: for administrators, to add an exception on one. |
 
+The page reads each list with `useListParts`, or several together with
+`useListsParts`. A part belongs to its route, source, search and cursor.
+The boundary inside the list asks for the next part when it comes into
+view. An empty part with a cursor reads on immediately. A failed part
+waits for Retry, which asks only for that cursor. Searches use the route's
+200-character limit. SQL completion looks up a qualified table directly
+by schema and name. A partial search cannot establish that an unqualified
+name is unique.
+
 ### Synced sources
 
 Some services hold data people want to chart but cannot answer Novi's

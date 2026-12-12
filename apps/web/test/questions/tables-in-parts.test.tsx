@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { forgetRecentTables, rememberTable } from "../../src/features/questions/recent.ts";
 import { observers } from "../observers.ts";
 import { useBoxes } from "../visualization/harness.tsx";
+import { refuse } from "../wire.ts";
 import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion } from "./harness.tsx";
 import { add, onOrders, ran, said, shop } from "./shop.tsx";
@@ -266,4 +267,49 @@ describe("a choice that adds a table", () => {
     // Customers was read with Orders, for the key between them: nothing more is asked for.
     expect(reads()).toBe(before);
   });
+});
+
+describe("a failed part", () => {
+  useBoxes(1200, 800);
+  it.each(["browse", "picker", "join", "sql"])(
+    "keeps the rows and retries only the failed cursor in %s",
+    async (mode) => {
+      const api = shop();
+      api.tables.push(...many(60, DATASOURCE, "t", "Table"));
+      const seen = observers();
+      vi.stubGlobal("IntersectionObserver", seen.Observer);
+      const user = userEvent.setup();
+      if (mode === "join") {
+        await onOrders(api);
+        await add(user, "Data from another table");
+      } else {
+        openQuestion(
+          api,
+          mode === "browse"
+            ? "/browse"
+            : mode === "sql"
+              ? "/question/new?mode=sql"
+              : "/question/new",
+        );
+        if (mode === "sql") await user.click(await screen.findByRole("button", { name: "Tables" }));
+      }
+      const first = mode === "sql" ? "t001" : "Table 001";
+      const row = await screen.findByText(first);
+      expect(asked(api, DATASOURCE)).toEqual([null]);
+      const fail = api.wire.failWhile("GET", /table-list$/, () =>
+        refuse(503, "unavailable", "Try later."),
+      );
+      seen.show(".ui-load-more");
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      expect(row.isConnected).toBe(true);
+      seen.show(".ui-load-more");
+      expect(asked(api, DATASOURCE)).toHaveLength(2);
+      fail();
+      await user.click(retry);
+      await screen.findByText(mode === "sql" ? "t060" : "Table 060");
+      const requests = asked(api, DATASOURCE);
+      expect(requests[1]).toBeTruthy();
+      expect(requests).toEqual([null, requests[1], requests[1]]);
+    },
+  );
 });

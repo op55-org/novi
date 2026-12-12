@@ -1,6 +1,6 @@
 import { type Field, metadataRoutes, type TableSummary } from "@novi/core";
 import { ChevronDown, ChevronRight, Search } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { addressOf, useListParts, useTables } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -29,20 +29,13 @@ export interface TableListProps {
   fieldFilter?: ((field: Field) => boolean) | undefined;
 }
 
-/** How long typing rests before the list is searched, in milliseconds. */
-const SEARCH_REST_MS = 250;
-
 export function TableList({ datasourceId, onTable, onField, label, fieldFilter }: TableListProps) {
-  const [typed, setTyped] = useState("");
   const [search, setSearch] = useState("");
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSearch(typed.trim()), SEARCH_REST_MS);
-    return () => window.clearTimeout(timer);
-  }, [typed]);
   const tables = useListParts(
     metadataRoutes.tableList,
-    { params: { id: datasourceId }, query: search === "" ? {} : { q: search } },
+    { params: { id: datasourceId } },
     (answer) => answer.tables,
+    { search },
   );
   const listId = useId();
   return (
@@ -50,8 +43,8 @@ export function TableList({ datasourceId, onTable, onField, label, fieldFilter }
       <TextField
         size="compact"
         icon={<Search />}
-        value={typed}
-        onChange={(event) => setTyped(event.target.value)}
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
         aria-label={t("Search tables")}
         aria-controls={listId}
         placeholder={t("Search tables")}
@@ -60,11 +53,11 @@ export function TableList({ datasourceId, onTable, onField, label, fieldFilter }
         <Loading label={t("Loading tables")}>
           <SkeletonText lines={4} />
         </Loading>
-      ) : tables.error && tables.items.length === 0 ? (
+      ) : tables.firstError && tables.items.length === 0 ? (
         <ErrorState
           size="compact"
           title={t("Novi could not list the tables")}
-          error={tables.error}
+          error={tables.firstError}
           onRetry={tables.refetch}
           headingLevel={3}
         />
@@ -85,12 +78,7 @@ export function TableList({ datasourceId, onTable, onField, label, fieldFilter }
               />
             ))}
           </ul>
-          <LoadMore
-            hasMore={tables.hasMore}
-            onMore={tables.loadMore}
-            loading={tables.loadingMore}
-            failed={tables.moreFailed}
-          />
+          <LoadMore boundary={tables.boundary} />
         </>
       )}
     </div>
@@ -120,7 +108,7 @@ function TableEntry({
       <div className="sql-tables__row">
         <button
           type="button"
-          className="sql-tables__toggle"
+          className="sql-tables__toggle ui-list-target ui-list-square"
           aria-expanded={open}
           aria-controls={fieldsId}
           aria-label={t("Fields of {table}", { table: where })}
@@ -131,14 +119,18 @@ function TableEntry({
         {onTable ? (
           <button
             type="button"
-            className="sql-tables__name"
+            className="sql-tables__name ui-list-target"
             onClick={() => onTable(table)}
             title={table.displayName === table.name ? undefined : table.displayName}
           >
             {where}
           </button>
         ) : (
-          <button type="button" className="sql-tables__name" onClick={() => setOpen(!open)}>
+          <button
+            type="button"
+            className="sql-tables__name ui-list-target"
+            onClick={() => setOpen(!open)}
+          >
             {where}
           </button>
         )}
@@ -168,7 +160,7 @@ function TableEntry({
                 <li key={field.id}>
                   <button
                     type="button"
-                    className="sql-tables__field"
+                    className="sql-tables__field ui-list-target"
                     onClick={() => onField(table, field)}
                     title={field.displayName === field.name ? undefined : field.displayName}
                   >

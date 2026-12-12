@@ -98,11 +98,11 @@ function Source({ source }: { source: DatasourceSummary }) {
         <Loading label={t("Loading tables")}>
           <SkeletonText lines={3} />
         </Loading>
-      ) : tables.error ? (
+      ) : tables.firstError ? (
         <ErrorState
           size="compact"
           title={t("Novi could not list this data source's tables")}
-          error={tables.error}
+          error={tables.firstError}
           onRetry={tables.refetch}
           headingLevel={3}
         />
@@ -143,7 +143,7 @@ function Source({ source }: { source: DatasourceSummary }) {
         </LinkList>
       )}
       {buildsQuestions(source) && listed.length > 0 ? (
-        <LoadMore hasMore={tables.hasMore} onMore={tables.loadMore} loading={tables.loadingMore} />
+        <LoadMore boundary={tables.boundary} />
       ) : null}
     </section>
   );

@@ -8,7 +8,7 @@ describe("the metadata fakes", () => {
     const list = (id: string, query: Record<string, string>) =>
       tableListAnswer([orders, customers], {
         method: "GET",
-        path: "/api/v1/datasources/" + id + "/table-list",
+        path: `/api/v1/datasources/${id}/table-list`,
         query: new URLSearchParams(query),
         body: undefined,
       });
@@ -16,12 +16,13 @@ describe("the metadata fakes", () => {
     const { nextCursor: cursor } = list(id, { limit: "1" }).body as { nextCursor: string };
     expect(list(id, { cursor }).status).toBe(200);
     expect(list(customers.id, { cursor }).status).toBe(400);
-    for (const query of [
+    const invalid: Record<string, string>[] = [
       { cursor, q: "o" },
       { cursor, buildable: "true" },
       { q: "x".repeat(201) },
       { extra: "value" },
-    ]) {
+    ];
+    for (const query of invalid) {
       expect(list(id, query).status).toBe(400);
     }
     expect(tableFieldsAnswer([orders], { tables: [{ name: orders.name }] }).status).toBe(400);
@@ -48,8 +49,8 @@ describe("the metadata fakes", () => {
   });
   it("refuses a bad schema search, a malformed grant and two grants on the same scope without saving", async () => {
     const { api, source } = warehouse();
-    const path = "/api/v1/permissions/data/" + source.id;
-    expect((await api.fetch(path + "/schemas?q=" + "a".repeat(201))).status).toBe(400);
+    const path = `/api/v1/permissions/data/${source.id}`;
+    expect((await api.fetch(`${path}/schemas?q=${"a".repeat(201)}`)).status).toBe(400);
     const held = api.dataGrants.get(source.id);
     if (!held) throw new Error("Missing grants");
     for (const grants of [[{}], [...held.grants, held.grants[0]]]) {

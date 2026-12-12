@@ -32,6 +32,7 @@ import {
   ErrorState,
   IconButton,
   LoadMore,
+  listEnd,
   matches,
   Notice,
   Popover,
@@ -42,7 +43,7 @@ import {
   useShownPart,
   useToast,
 } from "../../../ui/index.ts";
-import { isForbidden, useSettled } from "../people/data.ts";
+import { isForbidden } from "../people/data.ts";
 import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
 import { DraftBar } from "./DraftBar.tsx";
 import {
@@ -666,19 +667,19 @@ function AddException({
   const [place, setPlace] = useState<ChosenPlace | null>(null);
   const [level, setLevel] = useState<DataLevel>("view");
   const [search, setSearch] = useState("");
-  const words = useSettled(search.trim().slice(0, 200));
-  const query = { limit: PLACES_PART, ...(words === "" ? {} : { q: words }) };
+
+  const query = { limit: PLACES_PART };
   const schemas = useListParts(
     permissionRoutes.dataSchemas,
     { params: { id: source.id }, query },
     (answer) => answer.schemas,
-    { enabled: open },
+    { enabled: open, search },
   );
   const tables = useListParts(
     metadataRoutes.tableList,
     { params: { id: source.id }, query },
     (answer) => answer.tables,
-    { enabled: open },
+    { enabled: open, search },
   );
   const taken = new Set(
     [...grants.values()]
@@ -694,8 +695,6 @@ function AddException({
       .filter((each) => !taken.has(scopeKey(scopeOf(each))))
       .map((each) => [scopeKey(scopeOf(each)), each]),
   );
-  // The place chosen stays a choice while the search changes.
-  if (place !== null) places.set(scopeKey(scopeOf(place)), place);
   const options = [...places].map(([value, each]) =>
     each.kind === "schema"
       ? {
@@ -729,11 +728,16 @@ function AddException({
     setPlace(null);
     setSearch("");
   };
-  // A first part that failed is said once, for both lists; a later one by its Show more.
-  const failed =
-    (schemas.error !== null && !schemas.moreFailed) ||
-    (tables.error !== null && !tables.moreFailed);
-  const more = schemas.hasMore ? schemas : tables;
+  const groups = [
+    {
+      group: t("Schemas"),
+      end: listEnd({ list: schemas, failure: t("Schemas could not be listed.") }),
+    },
+    {
+      group: t("Tables"),
+      end: listEnd({ list: tables, failure: t("Novi could not read the tables.") }),
+    },
+  ];
   return (
     <Popover
       open={open}
@@ -782,38 +786,16 @@ function AddException({
             options={options}
             placeholder={t("Choose a schema or table")}
             searchLabel={t("Search tables")}
-            emptyText={
-              schemas.isPending || tables.isPending
-                ? t("Looking for tables…")
-                : failed
-                  ? t("Novi could not read the tables.")
-                  : t("No table or schema matches.")
+            emptyText={t("No table or schema matches.")}
+            currentLabel={
+              place?.kind === "table"
+                ? tableWords(place.table)
+                : place
+                  ? t("The {schema} schema", { schema: place.schema.name })
+                  : undefined
             }
             onSearch={setSearch}
-            more={
-              failed ? (
-                <p className="perm-add__failed" role="status">
-                  {options.length > 0 ? `${t("Novi could not read the tables.")} ` : null}
-                  <Button
-                    size="compact"
-                    variant="quiet"
-                    onClick={() => {
-                      if (schemas.error !== null) schemas.refetch();
-                      if (tables.error !== null) tables.refetch();
-                    }}
-                  >
-                    {t("Retry")}
-                  </Button>
-                </p>
-              ) : (
-                <LoadMore
-                  hasMore={more.hasMore}
-                  onMore={more.loadMore}
-                  loading={more.loadingMore}
-                  failed={more.moreFailed}
-                />
-              )
-            }
+            groups={groups}
           />
           <Select
             aria-label={t("What {group} may do there", { group: group.name })}

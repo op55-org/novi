@@ -511,7 +511,7 @@ export class FakePeopleNovi {
       .filter(([name]) => name.toLowerCase().includes(words))
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([name, tableCount]) => ({ name, tableCount }));
-    const part = partOf(listed, query, listScope("schemas/" + sourceId, query));
+    const part = partOf(listed, query, listScope(`schemas/${sourceId}`, query));
     if (!part) return refuse(400, "invalid-request", "This list cannot go on from there.");
     return ok({ schemas: part.items, nextCursor: part.nextCursor });
   }

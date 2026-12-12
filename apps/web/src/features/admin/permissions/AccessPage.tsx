@@ -25,7 +25,7 @@ import {
   type TableColumn,
   useShownPart,
 } from "../../../ui/index.ts";
-import { isForbidden, isNotFound, personQuery, usePeople, useSettled } from "../people/data.ts";
+import { isForbidden, isNotFound, personQuery, usePeople } from "../people/data.ts";
 import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
 import { dataLevelWords, joinNames } from "./words.ts";
@@ -101,29 +101,28 @@ export function AccessPage() {
 /** Finds a person by name or email. */
 export function PersonChooser({ onChoose }: { onChoose: (person: UserDetail) => void }) {
   const [search, setSearch] = useState("");
-  const settled = useSettled(search);
-  const people = usePeople(settled);
+  const people = usePeople(search);
   return (
     <div className="perm-chooser">
       <SearchField value={search} onChange={setSearch} label={t("Search people")} />
       {people.isPending ? (
         <ListSkeleton label={t("Loading people")} />
-      ) : people.error ? (
+      ) : people.firstError ? (
         <ErrorState
           title={t("Novi could not load the people")}
-          error={people.error}
+          error={people.firstError}
           onRetry={people.refetch}
           retrying={people.refetching}
         />
-      ) : people.people.length === 0 ? (
+      ) : people.items.length === 0 ? (
         <EmptyState
-          title={t("No one matches “{search}”", { search: settled.trim() })}
+          title={t("No one matches “{search}”", { search: search.trim() })}
           size="compact"
         />
       ) : (
         <>
           <ul className="perm-people" aria-label={t("People")}>
-            {people.people.map((person) => (
+            {people.items.map((person) => (
               <li key={person.id}>
                 <button type="button" className="perm-person" onClick={() => onChoose(person)}>
                   <span className="perm-person__name">{person.name}</span>
@@ -132,11 +131,7 @@ export function PersonChooser({ onChoose }: { onChoose: (person: UserDetail) => 
               </li>
             ))}
           </ul>
-          <LoadMore
-            hasMore={people.hasMore}
-            onMore={people.loadMore}
-            loading={people.loadingMore}
-          />
+          <LoadMore boundary={people.boundary} />
         </>
       )}
     </div>

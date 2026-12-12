@@ -4,10 +4,10 @@ import {
   collectionRoutes,
   searchRoutes,
 } from "@novi/core";
-import { type InfiniteData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronsUpDown, Folder, Search, UserRound } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
-import { apiKey, apiQuery, useListParts, useMe } from "../../api/index.ts";
+import { apiKey, apiQuery, searchWords, useListParts, useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -208,7 +208,7 @@ export function CollectionPicker({
             </ul>
           ) : (
             <Found
-              words={typed.trim()}
+              words={searchWords(typed)}
               choice={(match) =>
                 choice(
                   match,
@@ -266,7 +266,7 @@ function Found({
       </div>
     );
   }
-  if (parts.error && parts.items.length === 0) {
+  if (parts.firstError && parts.items.length === 0) {
     return (
       <ListFailure onRetry={parts.refetch} retrying={parts.refetching}>
         {t("Novi could not search the collections.")}
@@ -301,14 +301,9 @@ function Found({
           ) : null}
         </li>
       ))}
-      {parts.hasMore ? (
+      {parts.boundary ? (
         <li>
-          <LoadMore
-            hasMore
-            onMore={parts.loadMore}
-            loading={parts.loadingMore}
-            failed={parts.moreFailed}
-          />
+          <LoadMore boundary={parts.boundary} />
         </li>
       ) : null}
     </ul>
@@ -335,10 +330,10 @@ function useChosen(
     const seen = [
       ...(tops?.collections ?? []),
       ...queryClient
-        .getQueriesData<InfiniteData<{ collections: CollectionNode[] }>>({
+        .getQueriesData<{ collections: CollectionNode[] }>({
           queryKey: apiKey(collectionRoutes.children),
         })
-        .flatMap(([, data]) => data?.pages.flatMap((page) => page.collections) ?? []),
+        .flatMap(([, data]) => data?.collections ?? []),
     ];
     const node = seen.find((each) => each.id === value);
     if (node) known = { name: collectionName(node, me), who: node };

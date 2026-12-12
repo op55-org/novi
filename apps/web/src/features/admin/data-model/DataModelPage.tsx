@@ -29,7 +29,7 @@ import {
   SyncSummary,
   useSyncEnd,
 } from "../datasources/index.ts";
-import { useSettled } from "../people/data.ts";
+
 import { ModelSavesProvider } from "./saves.tsx";
 import { TableDetail } from "./TableDetail.tsx";
 import { TableList } from "./TableList.tsx";
@@ -124,14 +124,15 @@ export function DataModelPage() {
   const sources = useQuery(datasourcesQuery());
   // The tables a part at a time, searched on the server for what is typed.
   const [search, setSearch] = useState("");
-  const words = useSettled(search.trim().slice(0, 200));
+
   const tables = useListParts(
     metadataRoutes.tableList,
     {
       params: { id: datasourceId },
-      query: { limit: TABLES_PART, ...(words === "" ? {} : { q: words }) },
+      query: { limit: TABLES_PART },
     },
     (answer) => answer.tables,
+    { search },
   );
   // The table chosen, read by its id into its entry, and shown from there as saves change it.
   const opened = useQuery({
@@ -150,8 +151,8 @@ export function DataModelPage() {
     name,
   ];
   // A list that fails once a search is typed says so in its own place, with the page around it.
-  const firstRead = words === "" && tables.items.length === 0;
-  const error = source.error ?? (firstRead && !tables.isPending ? tables.error : null);
+  const firstRead = search.trim() === "" && tables.items.length === 0;
+  const error = source.error ?? (firstRead && !tables.isPending ? tables.firstError : null);
 
   const header = (
     <PageHeader
@@ -246,7 +247,7 @@ export function DataModelPage() {
       width="full"
     >
       {header}
-      {firstRead && !tables.hasMore ? (
+      {firstRead && !tables.boundary ? (
         <EmptyState
           title={isFollowing(detail.sync) ? t("Sync is reading the tables") : t("No tables yet")}
           description={
@@ -272,7 +273,7 @@ export function DataModelPage() {
             tableCount={detail.tableCount}
             list={tables}
             search={search}
-            searching={words !== "" || search.trim() !== ""}
+            searching={search.trim() !== ""}
             onSearch={setSearch}
             grouped={grouped}
             selectedId={tableId}

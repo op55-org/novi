@@ -194,3 +194,33 @@ describe("the tables data permissions read", () => {
     expect(screen.queryByText(/Novi could not read the tables\./)).toBeNull();
   });
 });
+
+it("keeps a table active when schemas arrive, and never submits a previous search", async () => {
+  const user = userEvent.setup();
+  const { api } = lake();
+  const delayed = api.hold("GET", /\/schemas$/);
+  openApp("/admin/permissions", api);
+  await screen.findByRole("list", { name: "Groups on Lake" });
+  const panel = await openPicker(user, "Analysts");
+  const search = screen.getByRole("combobox", { name: "Search tables" });
+  const options = await screen.findByRole("listbox", { name: "Schema or table" });
+  await within(options).findByRole("option", { name: "T000 mart" });
+  expect(within(options).getByRole("button", { name: "Show more" })).toBeTruthy();
+  expect(tableReads(api)).toHaveLength(1);
+  await user.keyboard("{ArrowDown}");
+  const active = () =>
+    document.getElementById(search.getAttribute("aria-activedescendant") ?? "")?.textContent;
+  expect(active()).toBe("T001mart");
+  delayed.end();
+  await screen.findByRole("option", { name: "The mart schema" });
+  expect(active()).toBe("T001mart");
+  await user.keyboard("{Enter}");
+  const trigger = within(panel).getByRole("combobox", { name: "Schema or table" });
+  expect(trigger.textContent).toContain("T001");
+  await user.click(trigger);
+  await user.type(screen.getByRole("combobox", { name: "Search tables" }), "t115{Enter}");
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  await screen.findByRole("option", { name: "T115 raw" });
+  await user.keyboard("{Enter}");
+  expect(trigger.textContent).toContain("T115");
+});
