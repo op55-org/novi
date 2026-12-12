@@ -212,6 +212,7 @@ async function start(): Promise<Engine | Lacking> {
     typesDemo: TYPES_DEMO,
     listing,
     stopWithinMs: 3000,
+    rowPastRoom: "engine",
     confirmsStops: {
       lacking:
         "InfluxDB cannot say whether a statement stopped: its stops are held to the run's own time limit, which the suite does not wait for",

@@ -241,6 +241,7 @@ export async function startFamily(found: Target | string): Promise<Engine | Lack
     wideDecimals: true,
     createdAt: "local",
     stopWithinMs: 3000,
+    rowPastRoom: "engine",
     confirmsStops: true,
     running: async (runId) => {
       const statements = await running(admin, runId);

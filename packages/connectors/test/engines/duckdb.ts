@@ -107,6 +107,7 @@ export const DUCKDB: ConformanceDescriptor = {
         engineLimit: {
           lacking: "DuckDB has no time limit of its own: the driver interrupts a statement",
         },
+        rowPastRoom: "engine",
         confirmsStops: true,
         running: {
           lacking: "DuckDB runs in this process: nothing apart from the driver sees what it runs",

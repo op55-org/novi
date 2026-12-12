@@ -170,6 +170,13 @@ export interface Engine {
   /** How long a stopped run may take to come back, in milliseconds. */
   stopWithinMs: number;
   /**
+   * Where a row its run has no room for stays: at the engine while the
+   * driver asks for its room (`engine`), or in hand, the library having
+   * handed it over whole, given room at once or dropped (`hand`), as
+   * `docs/running.md` says of each engine.
+   */
+  rowPastRoom: "engine" | "hand";
+  /**
    * That the engine confirms the stops a driver sends it, or why it cannot
    * (PGlite ignores cancel requests): then its stops are waited out to the
    * engine's own time limit, which the suite does not wait for.
@@ -770,6 +777,8 @@ export function describeConformance(
       });
       expect(room.overdrawn).toBe(0);
       expect(seen?.rows).toBe(0);
+      // A row left at the engine is never taken in to be dropped.
+      expect(seen?.dropped === null ? "engine" : "hand").toBe(engine.rowPastRoom);
       if (seen?.dropped === null) {
         // It asked for the row's room and ended with the refusal, having held no part of the row past its room.
         expect(seen.error).toBeInstanceOf(Error);

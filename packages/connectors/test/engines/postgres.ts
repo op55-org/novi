@@ -197,6 +197,7 @@ export async function conformanceOn(fixture: Fixture, server: boolean): Promise<
     wideDecimals: true,
     createdAt: "local",
     stopWithinMs: 1500,
+    rowPastRoom: "engine",
     confirmsStops: server
       ? true
       : {

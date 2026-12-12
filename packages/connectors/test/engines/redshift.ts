@@ -135,6 +135,7 @@ INSERT INTO types_demo VALUES
     createdAt: "local",
     declaresKeys: true,
     stopWithinMs: 3000,
+    rowPastRoom: "engine",
     confirmsStops: true,
     running: {
       lacking:

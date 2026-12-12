@@ -1,6 +1,6 @@
 import { call, col, type StructuredQuery } from "@novi/core";
 import { sql } from "drizzle-orm";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
 import { executionWaiters, sharedExecutions } from "../src/db/schema.ts";
 import { PIECE_BYTES } from "../src/pipeline/stream.ts";
@@ -318,6 +318,8 @@ describe("results that grow", () => {
     const again = run(on, 0, "analyst", statement);
     const other = run(on, 0, "admin", statement);
     await waitFor(() => executions.waiters === 3);
+    // From here, a run of the analyst's asks for room of its own only if it takes the execution over.
+    const reserving = vi.spyOn(memory, "reserve");
     // The analyst's wait runs out at their share: their runs waiting on it are refused with it.
     const [refused, refusedToo] = await Promise.all([first, again]);
     for (const answer of [refused, refusedToo]) {
@@ -332,6 +334,9 @@ describe("results that grow", () => {
     others.release();
     expect(whole(await other)).toEqual([null, 2, false]);
     expect(on.source.received.filter((each) => each.text.includes("'wide'")).length).toBe(2);
+    // Refused with the first, the analyst's other run never took the execution over.
+    expect(reserving.mock.calls.filter(([person]) => person === analyst)).toEqual([]);
+    reserving.mockRestore();
     await unread.cancel();
     expect(await nothingHeld(server, [])).toEqual(NOTHING);
   });
@@ -386,6 +391,8 @@ describe("a result as it is written", () => {
       read.bytes += value.byteLength;
       // Until its value has been read whole, its memory is held.
       if (read.bytes < 6 * MB && memory.heldBy(analyst) === 0) read.releasedEarly++;
+      // A reader slower than the writer: the last pieces wait in the queue when the last is written.
+      await new Promise((resolve) => setTimeout(resolve, 2));
     }
     expect({
       many: read.pieces > (6 * MB) / PIECE_BYTES,

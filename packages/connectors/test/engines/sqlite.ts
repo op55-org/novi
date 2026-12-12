@@ -98,6 +98,7 @@ export const SQLITE: ConformanceDescriptor = {
         },
         createdAt: "iso-text",
         stopWithinMs: 1500,
+        rowPastRoom: "hand",
         confirmsStops: true,
         running: {
           lacking:

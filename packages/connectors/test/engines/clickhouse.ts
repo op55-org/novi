@@ -147,6 +147,7 @@ async function start(): Promise<Engine | Lacking> {
       bytes: "ClickHouse has no binary type",
       clock: "ClickHouse's Time is not yet on by default",
     },
+    rowPastRoom: "engine",
     confirmsStops: true,
     stopWithinMs: 3000,
     // Fails in the block that holds 300,000, after reading those before it.
