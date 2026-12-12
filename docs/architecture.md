@@ -1305,9 +1305,12 @@ written in, registered with the server as one entry
   PostgreSQL and Redshift send the protocol's cancel request and wait for
   the statement to fail as cancelled (PostgreSQL's connection is cut if
   that takes more than 1.5 seconds). ClickHouse sends `KILL QUERY … SYNC`,
-  which answers once the statement has ended. MySQL and MariaDB destroy
-  the run's connection, send `KILL QUERY`, and read the process list
-  until the thread is idle or gone. DuckDB interrupts the query in its own process.
+  which answers once the statement has ended. MySQL and MariaDB send
+  `KILL QUERY` and read the process list until the thread runs no
+  statement or is gone, reading and dropping what the statement still
+  sends meanwhile, and destroy the run's connection after: a server cut
+  off while it writes a row nobody reads can fail itself (MariaDB 10.6
+  ends with signal 11). DuckDB interrupts the query in its own process.
   InfluxDB closes the run's request, which it notices and stops the
   statement on, but cannot say that it did.
   A stop not confirmed within 5 seconds, or whose connection was cut,

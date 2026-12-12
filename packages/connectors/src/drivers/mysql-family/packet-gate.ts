@@ -28,6 +28,11 @@ import type { RunRoom } from "../../room.ts";
  * - **The reader stops the socket here too** (`pause`), at a packet's
  *   start, so no packet is parsed while it is stopped: `mysql2`'s own pause
  *   would keep the rest of a read, parsed and uncounted.
+ * - **A connection being ended is read to the end and nothing kept**
+ *   (`drain`): the server is asked to stop the statement while the gate
+ *   reads on and drops what arrives, and the connection is closed after.
+ *   A server left writing a row to a socket nobody reads, and then cut off
+ *   or told to stop, can fail itself (MariaDB 10.6 ends with signal 11).
  */
 
 /** The longest packet; a longer payload goes on in further packets. */
@@ -64,6 +69,8 @@ export class PacketGate {
   #waiting: Buffer[] | null = null;
   /** Whether the reader stopped the socket. */
   #paused = false;
+  /** Whether everything from here on is read and dropped. */
+  #draining = false;
   /** Whether the gate waits for room for the packet at its header. */
   #wantsRoom = false;
   /** Whether the packet at its header waited for room, and was granted it. */
@@ -129,6 +136,21 @@ export class PacketGate {
     this.#flow();
   }
 
+  /**
+   * Reads everything the server sends from here on and drops it, for a
+   * connection that is being ended: what waited is dropped, what was
+   * counted is given back, and nothing reaches `mysql2` again.
+   */
+  drain(): void {
+    this.settle();
+    this.#watch = null;
+    this.#draining = true;
+    this.#waiting = null;
+    this.#paused = false;
+    this.#wantsRoom = false;
+    this.#socket.resume();
+  }
+
   /** Goes on after a packet waited for room that the run now has. */
   admit(): void {
     if (!this.#wantsRoom) return;
@@ -140,7 +162,7 @@ export class PacketGate {
   /** Feeds on what arrived while a packet waited, unless it still waits; then reads the socket again. */
   #flow(): void {
     const waiting = this.#waiting;
-    if (waiting === null || this.#paused || this.#wantsRoom) return;
+    if (waiting === null || this.#paused || this.#wantsRoom || this.#draining) return;
     this.#waiting = null;
     this.#have = 0;
     this.#carried = 0;
@@ -150,6 +172,7 @@ export class PacketGate {
 
   /** Reads one piece of what the server sent, and passes on what `mysql2` may see. */
   feed(chunk: Buffer): void {
+    if (this.#draining) return;
     if (this.#waiting !== null) {
       // The socket was stopped; what it had read already waits with the rest.
       this.#waiting.push(chunk);

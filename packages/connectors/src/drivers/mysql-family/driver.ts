@@ -561,16 +561,18 @@ class MysqlFamilyConnection implements Connection {
 
   /**
    * Stops the statement on `connection`, which the server ends by `deadline`
-   * (epoch milliseconds) at the latest. The connection is destroyed at once:
-   * its result is cut off midway, so it cannot be reused. The server is
-   * asked to stop the statement from a connection of the driver's own
-   * (`stopThread`), and how that ended goes to `lingering`; a stop the
-   * server did not confirm counts until `deadline`.
+   * (epoch milliseconds) at the latest. The server is asked to stop the
+   * statement from a connection of the driver's own (`stopThread`), and how
+   * that ended goes to `lingering`; a stop the server did not confirm counts
+   * until `deadline`. Until the stop is answered, what the statement still
+   * sends is read and dropped (`PacketGate.drain`), so the server is never
+   * cut off while it writes; then the connection is destroyed, since its
+   * result ended midway.
    */
   #kill(connection: PoolConnection, deadline: number, lingering: RunOptions["lingering"]): void {
     const threadId = connection.threadId;
-    connection.destroy();
-    const attempt = this.#stopThread(threadId);
+    packetGate(connection).drain();
+    const attempt = this.#stopThread(threadId).finally(() => connection.destroy());
     this.#kills.add(attempt);
     void attempt.then(() => this.#kills.delete(attempt));
     lingering?.(
@@ -722,7 +724,6 @@ class MysqlFamilyConnection implements Connection {
       if (destroyed) return;
       if (rows.open) {
         destroyed = true;
-        gate.settle();
         this.#kill(connection, deadline, options.lingering);
         return;
       }

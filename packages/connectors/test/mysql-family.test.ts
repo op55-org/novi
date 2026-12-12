@@ -650,6 +650,31 @@ describe("the MySQL packet gate", () => {
     expect(socket.paused).toBe(false);
   });
 
+  it("reads on and drops everything once it drains, giving back what it counted", () => {
+    const small = packet(Buffer.alloc(100));
+    // A packet counted, whose row is not.
+    const counted = gated();
+    const room = new RecordingRoom(1000);
+    counted.watch(room);
+    counted.gate.feed(small);
+    expect(room.taken).toBe(100);
+    counted.gate.drain();
+    expect(room.taken).toBe(0);
+    // A packet waiting for room at the server.
+    const { gate, socket, asked, watch, passed } = gated();
+    watch(new RecordingRoom(1000));
+    gate.feed(Buffer.concat([small, packet(Buffer.alloc(5000), 2)]));
+    expect(passed().equals(small)).toBe(true);
+    expect([asked, socket.paused]).toEqual([[5000], true]);
+    gate.drain();
+    // The socket is read again, and neither what waited nor what follows passes on.
+    expect([socket.paused, gate.wantsRoom]).toEqual([false, false]);
+    gate.feed(packet(Buffer.alloc(3000), 3));
+    gate.admit();
+    gate.resume();
+    expect([passed().length, socket.paused]).toEqual([0, false]);
+  });
+
   it("counts a packet until its row is counted, and the parts of a long row together", () => {
     const room = new RecordingRoom(64 * 1024 * 1024);
     const { gate, watch } = gated();
@@ -687,32 +712,37 @@ function sqlError(code: string, message: string): Error {
 
 /**
  * The connection that stops statements, answering `KILL QUERY` with `kill`
- * and each read of the process list with the next of `commands` (null: the
- * thread is gone); what it was asked is kept.
+ * and each read of the process list with the next of `threads`: the
+ * thread's command and the statement it runs (a command alone runs one
+ * unless it is `Sleep`; null: the thread is gone). What it was asked is kept.
  */
 function killer(
   kill: () => Promise<unknown[][]>,
-  commands: (string | null)[],
+  threads: (string | [string, string | null] | null)[],
 ): { ask: Ask; asked: string[] } {
   const asked: string[] = [];
   let read = 0;
   const ask: Ask = async (sql, values) => {
     asked.push(values.length === 0 ? sql : `${sql} [${values.join(", ")}]`);
     if (sql.startsWith("KILL")) return kill();
-    const command = commands[Math.min(read++, commands.length - 1)];
-    return command === null || command === undefined ? [] : [[command]];
+    const thread = threads[Math.min(read++, threads.length - 1)];
+    if (thread === null || thread === undefined) return [];
+    if (typeof thread !== "string") return [thread];
+    return [[thread, thread === "Sleep" ? null : "SELECT 1"]];
   };
   return { ask, asked };
 }
 
 describe("stopping a statement", () => {
   it("confirms once the process list says the thread is idle or gone", async () => {
-    for (const end of ["Sleep", null]) {
-      const { ask, asked } = killer(async () => [], ["Query", "Query", end]);
+    // MariaDB lists a thread whose statement ended before the kill as killed, running none.
+    const ends: ([string, null] | string | null)[] = ["Sleep", null, ["Killed", null]];
+    for (const end of ends) {
+      const { ask, asked } = killer(async () => [], ["Query", "Killed", end]);
       expect(await stopThread(ask, 42, { pollMs: 1 })).toEqual({ confirmed: true });
       expect(asked[0]).toBe("KILL QUERY 42");
       expect(asked.slice(1)).toEqual(
-        Array(3).fill("SELECT COMMAND FROM information_schema.PROCESSLIST WHERE ID = ? [42]"),
+        Array(3).fill("SELECT COMMAND, INFO FROM information_schema.PROCESSLIST WHERE ID = ? [42]"),
       );
     }
   });

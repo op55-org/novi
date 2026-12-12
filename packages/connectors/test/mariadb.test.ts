@@ -18,6 +18,7 @@ import {
   settings,
 } from "./engines/mysql-family.ts";
 import { contextFor } from "./support/languages.ts";
+import { RecordingRoom } from "./support/room.ts";
 
 /**
  * The MariaDB driver against a real server, started for the run
@@ -298,6 +299,47 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       await expect(started).rejects.toMatchObject({ code: "query-cancelled" });
       expect(await Promise.all(outcomes)).toEqual([{ confirmed: true }]);
       expect(await running(base.admin, id)).toBe(0);
+    });
+
+    it("stops statements whose rows wait at the server, and the server goes on", async () => {
+      // Rows longer than the sockets hold, for runs whose room never grows: each
+      // statement's server thread is left writing a row nobody reads, then stopped.
+      const text = target.rows(8, 16 * 1024 * 1024);
+      const source = await target
+        .driver()
+        .connect(settings(target, base.database, base.user, { maxConnections: 12 }), context());
+      for (let round = 0; round < 3; round++) {
+        const runs = Array.from({ length: 12 }, () => {
+          const controller = new AbortController();
+          const room = new RecordingRoom(1024 * 1024, { grant: "wait" });
+          const outcomes: Promise<StopOutcome>[] = [];
+          const started = source.run(
+            { kind: "sql", text, params: [], kinds: [] },
+            {
+              runId: runId(),
+              signal: controller.signal,
+              timeoutMs: 60_000,
+              room,
+              lingering: (stopped) => outcomes.push(stopped),
+            },
+          );
+          started.catch(() => undefined);
+          return { controller, room, outcomes, started };
+        });
+        for (let waited = 0; runs.some((run) => run.room.asks.length === 0); waited += 50) {
+          if (waited > 20_000) throw new Error("A run never waited for room.");
+          await sleep(50);
+        }
+        // The server fills the socket and waits to write the rest of the row.
+        await sleep(500);
+        for (const run of runs) run.controller.abort();
+        for (const run of runs) {
+          await expect(run.started).rejects.toMatchObject({ code: "query-cancelled" });
+          expect(await Promise.all(run.outcomes)).toEqual([{ confirmed: true }]);
+        }
+      }
+      await source.close();
+      expect((await rowsOf(connection, "SELECT 1 AS one")).column("one").values).toEqual([1]);
     });
 
     it("reads ahead of a slow reader no more than its slack, by its own account", async () => {
