@@ -916,6 +916,7 @@ export function revenueByMonthSortedByRevenue(): ResultSet {
 export {
   type AskedWindow,
   type FixtureRow,
+  type FixtureTarget,
   WindowsFixture,
   type WindowsFixtureOptions,
 } from "./windows-fixture.ts";

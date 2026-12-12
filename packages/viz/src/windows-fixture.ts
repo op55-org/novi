@@ -50,6 +50,19 @@ export interface AskedWindow extends WindowAsk {
   placeAt: number;
 }
 
+/**
+ * What a reading reads, as the server binds it: `key` names it (a card
+ * under its filters' values), and `keeps` holds its rows. A reading's
+ * token opens only for the same key.
+ */
+export interface FixtureTarget {
+  key: string;
+  keeps: (row: FixtureRow) => boolean;
+}
+
+/** Every row, read under no filter. */
+const EVERY: FixtureTarget = { key: "", keeps: () => true };
+
 /** What the fixture does with the next window asked: hold it until released, or fail it. */
 type Hold = { kind: "hold"; release: Promise<void> } | { kind: "fail"; error: unknown };
 
@@ -61,7 +74,7 @@ export class WindowsFixture {
   maxSkip: number;
   cut: number | undefined;
   estimate: number | null;
-  #readings = new Map<string, { expired: boolean; startedAt: string }>();
+  #readings = new Map<string, { expired: boolean; startedAt: string; target: string }>();
   #made = 0;
   #holds: Hold[] = [];
 
@@ -93,17 +106,25 @@ export class WindowsFixture {
     this.#holds.push({ kind: "fail", error });
   }
 
-  /** The fixture as the page's window reader. */
-  readonly read: WindowReader = async (ask, signal) => {
-    const hold = this.#holds.shift();
-    if (hold?.kind === "fail") throw hold.error;
-    if (hold?.kind === "hold") await hold.release;
-    if (signal.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
-    return this.answer(ask);
-  };
+  /** The fixture as the page's window reader, of every row. */
+  readonly read: WindowReader = (ask, signal) => this.readerFor(EVERY)(ask, signal);
 
-  answer(ask: WindowAsk): ViewWindowAnswer {
-    const readingId = this.#open(ask.reading);
+  /**
+   * The fixture as the window reader of `target`: the rows it keeps, in
+   * readings bound to it, as a server reads a card under its filters' values.
+   */
+  readerFor(target: FixtureTarget): WindowReader {
+    return async (ask, signal) => {
+      const hold = this.#holds.shift();
+      if (hold?.kind === "fail") throw hold.error;
+      if (hold?.kind === "hold") await hold.release;
+      if (signal.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+      return this.answer(ask, target);
+    };
+  }
+
+  answer(ask: WindowAsk, target: FixtureTarget = EVERY): ViewWindowAnswer {
+    const readingId = this.#open(ask.reading, target.key);
     const reading = this.#readings.get(readingId);
     const token = `token:${readingId}:${this.asked.length}`;
     const window = ask.window;
@@ -114,7 +135,7 @@ export class WindowsFixture {
     };
     if (window.part === "totals") {
       this.asked.push({ ...ask, readingId, placeAt: 0 });
-      const rows = this.#listed(ask.view, []);
+      const rows = this.#listed(ask.view, [], target);
       const totals = ask.view.totals ?? [];
       return {
         result: this.#result(
@@ -150,7 +171,7 @@ export class WindowsFixture {
     const take = Math.min(window.limit, this.cut ?? window.limit);
     const place = (at: number) => `place|${readingId}|${at}|${list}`;
     if (window.part === "rows") {
-      const rows = this.#listed(ask.view, window.parent);
+      const rows = this.#listed(ask.view, window.parent, target);
       const kept = rows.slice(start, start + take);
       const more = start + take < rows.length;
       return {
@@ -164,7 +185,7 @@ export class WindowsFixture {
         next: more ? place(start + kept.length) : null,
       };
     }
-    const groups = this.#groups(ask.view, window.parent);
+    const groups = this.#groups(ask.view, window.parent, target);
     const kept = groups.slice(start, start + take);
     const more = start + take < groups.length;
     const grouping = ask.view.groups?.by[window.parent.length]?.column ?? "";
@@ -192,19 +213,27 @@ export class WindowsFixture {
     };
   }
 
-  #open(token: string | null): string {
+  #open(token: string | null, target: string): string {
     if (token === null) {
       this.#made += 1;
       const id = `r${this.#made}`;
       this.#readings.set(id, {
         expired: false,
         startedAt: new Date(Date.UTC(2026, 0, 1)).toISOString(),
+        target,
       });
       return id;
     }
     const [kind, id] = token.split(":");
     const reading = id === undefined ? undefined : this.#readings.get(id);
-    if (kind !== "token" || id === undefined || reading === undefined || reading.expired) {
+    // A token of another target does not open, and is refused as one that expired.
+    if (
+      kind !== "token" ||
+      id === undefined ||
+      reading === undefined ||
+      reading.expired ||
+      reading.target !== target
+    ) {
       throw new NoviError(
         "conflict",
         "The data this table reads changed since it was read. Refresh the table to read it again.",
@@ -214,11 +243,17 @@ export class WindowsFixture {
     return id;
   }
 
-  /** The rows of the open group `parent`, in the view's order. */
-  #listed(view: TableView, parent: readonly ViewGroupValue[]): FixtureRow[] {
+  /** The rows `target` keeps of the open group `parent`, in the view's order. */
+  #listed(
+    view: TableView,
+    parent: readonly ViewGroupValue[],
+    target: FixtureTarget,
+  ): FixtureRow[] {
     const by = view.groups?.by ?? [];
-    const rows = this.rows.filter((row) =>
-      parent.every((value, level) => (row[by[level]?.column ?? ""] ?? null) === value),
+    const rows = this.rows.filter(
+      (row) =>
+        target.keeps(row) &&
+        parent.every((value, level) => (row[by[level]?.column ?? ""] ?? null) === value),
     );
     const keys = [...view.sort, { column: "id", direction: "asc" as const }];
     return rows.sort((a, b) => {
@@ -234,6 +269,7 @@ export class WindowsFixture {
   #groups(
     view: TableView,
     parent: readonly ViewGroupValue[],
+    target: FixtureTarget,
   ): { value: Value; rows: FixtureRow[]; children: number }[] {
     const groups = view.groups;
     if (groups === undefined) throw new NoviError("invalid-request", "This view has no groups.");
@@ -241,7 +277,7 @@ export class WindowsFixture {
     const column = groups.by[level]?.column ?? "";
     const below = groups.by[level + 1]?.column;
     const found = new Map<Value, FixtureRow[]>();
-    for (const row of this.#listed(view, parent)) {
+    for (const row of this.#listed(view, parent, target)) {
       const value = row[column] ?? null;
       found.set(value, [...(found.get(value) ?? []), row]);
     }

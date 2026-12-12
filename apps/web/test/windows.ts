@@ -1,6 +1,6 @@
 import { isNoviError, type RunEvent, type ViewWindowAnswer } from "@novi/core";
 import type { WindowAsk } from "@novi/viz";
-import type { WindowsFixture } from "@novi/viz/fixtures";
+import type { FixtureTarget, WindowsFixture } from "@novi/viz/fixtures";
 
 /**
  * A window route of a fake server, as the server's streams: `started` at
@@ -66,6 +66,17 @@ export function windowAsk(body: Record<string, unknown> | undefined): WindowAsk 
   };
 }
 
-/** Reads `ask` of `fixture`, as the server's route does once its checks pass. */
-export const readOf = (fixture: WindowsFixture, ask: WindowAsk, signal: AbortSignal | null) =>
-  fixture.read(ask, signal ?? new AbortController().signal);
+/**
+ * Reads `ask` of `fixture`, as the server's route does once its checks
+ * pass: of every row, or of those `target` keeps, in readings bound to it.
+ */
+export const readOf = (
+  fixture: WindowsFixture,
+  ask: WindowAsk,
+  signal: AbortSignal | null,
+  target?: FixtureTarget,
+) =>
+  (target === undefined ? fixture.read : fixture.readerFor(target))(
+    ask,
+    signal ?? new AbortController().signal,
+  );

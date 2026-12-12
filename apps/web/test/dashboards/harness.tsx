@@ -10,6 +10,7 @@ import {
   type DataAudience,
   type Draft,
   dashboardRoutes,
+  errorCodeSchema,
   type FieldOrigin,
   type FilterValues,
   idSchema,
@@ -19,6 +20,7 @@ import {
   type Parameter,
   type ParameterValues,
   parameterAsks,
+  parameterValuesSchema,
   type Query,
   type Question,
   type ResultColumn,
@@ -27,7 +29,7 @@ import {
   type StructuredQuery,
   type TableMetadata,
 } from "@novi/core";
-import type { WindowsFixture } from "@novi/viz/fixtures";
+import type { FixtureRow, FixtureTarget, WindowsFixture } from "@novi/viz/fixtures";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
@@ -258,6 +260,33 @@ export const DRAFT_SAVED_ALREADY =
  * card run as the dashboard's): a result, or an error. Runs and saves can
  * be made to answer late (`runsGate`, `savesGate`), as a slow server does.
  */
+/**
+ * The rows of a card's question under its filters' values, as the server's
+ * run and windows read them: a value wired to a column keeps the rows
+ * whose column holds it (one of them, for several), and the reading is
+ * bound to the values. A kind of value the fake does not filter by (a
+ * range of dates, a tag of SQL) fails the test rather than keep every row.
+ */
+export function cardRows(
+  card: Extract<Card, { kind: "question" }>,
+  parameters: ParameterValues,
+): FixtureTarget {
+  const kept = card.wiring.flatMap((wire) => {
+    const value = parameters[wire.parameterId];
+    if (value === undefined || value === null) return [];
+    const column = wire.target.type === "column" ? wire.target.column : null;
+    if (column?.type !== "column" || (typeof value === "object" && !Array.isArray(value))) {
+      throw new Error(`The fake keeps no rows by ${JSON.stringify(wire.target)}.`);
+    }
+    return [{ column: column.name, values: Array.isArray(value) ? value : [value] }];
+  });
+  return {
+    key: JSON.stringify(kept),
+    keeps: (row: FixtureRow) =>
+      kept.every(({ column, values }) => values.some((value) => value === row[column])),
+  };
+}
+
 export class FakeDashboardApi {
   /**
    * Who is signed in; null for no one, when every request but the status
@@ -441,11 +470,18 @@ export class FakeDashboardApi {
             { details: { reading: "expired" } },
           );
         }
+        // The card under the filters' values its answer ran with: what its run refuses for them,
+        // its windows refuse alike, and its rows are those the values keep, in readings bound to them.
+        const parameters = parameterValuesSchema.parse(body?.parameters ?? {});
+        const answered = this.answer(card.questionId, parameters, card, this.board.parameters);
+        if ("code" in answered) {
+          throw new NoviError(errorCodeSchema.parse(answered.code), answered.message);
+        }
         const fixture = this.windows.get(cardId);
         if (fixture === undefined) {
           throw new NoviError("unsupported", "This data source's engine cannot read a table on.");
         }
-        return readOf(fixture, windowAsk(body), signal);
+        return readOf(fixture, windowAsk(body), signal, cardRows(card, parameters));
       }, signal);
     }
     const questionRun = /^POST \/api\/v1\/questions\/([^/]+)\/run$/.exec(route);

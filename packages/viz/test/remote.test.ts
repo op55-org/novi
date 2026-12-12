@@ -258,6 +258,33 @@ describe("a table's source", () => {
     });
   });
 
+  it("is read under a target by a fixture as strict as the server: its rows only, its readings bound to it", async () => {
+    const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
+    const odd = { key: "odd", keeps: (row: FixtureRow) => Number(row.id) % 2 === 1 };
+    const source = tableSource({ columns: COLUMNS, read: server.readerFor(odd) });
+    const first = await source.rows(request({ limit: 5 }), signal());
+    expect(values(first, "id")).toEqual([1, 3, 5, 7, 9]);
+    // A token of the odd rows' reading does not open for every row: refused as expired.
+    const token = server.asked[0]?.readingId;
+    expect(token).toBeDefined();
+    const every = tableSource({ columns: COLUMNS, read: server.read });
+    const begun = await every.rows(request({ limit: 5 }), signal());
+    expect(values(begun, "id")).toEqual([1, 2, 3, 4, 5]);
+    const odds = await source.rows(
+      request({ snapshot: first.snapshot, offset: 5, limit: 5 }),
+      signal(),
+    );
+    expect(values(odds, "id")).toEqual([11, 13, 15, 17, 19]);
+    expect(() =>
+      server.answer({
+        view: { version: 1, sort: [] },
+        window: { part: "rows", parent: [], after: null, skip: 0, limit: 5 },
+        reading: `token:${token}:0`,
+        fresh: false,
+      }),
+    ).toThrow(expect.objectContaining({ code: "conflict", details: { reading: "expired" } }));
+  });
+
   it("asks every window of a reading begun after Refresh past the cache, and no other", async () => {
     const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
     const source = tableSource({ columns: COLUMNS, read: server.read });

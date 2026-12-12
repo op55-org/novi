@@ -1,12 +1,13 @@
 import type { ResultColumn, ResultSet } from "@novi/core";
 import { WindowsFixture } from "@novi/viz/fixtures";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { DATASOURCE } from "../questions/fixtures.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { columnTarget, DASHBOARD_ID, dashboard, parameter, questionCard } from "./fixtures.ts";
 import {
+  cardRows,
   column,
   FakeDashboardApi,
   openDashboard,
@@ -20,12 +21,13 @@ import {
  * card as the dashboard saved it, under the filters its answer ran with,
  * at the revisions the page read. While the dashboard is edited, its
  * cards run as the draft holds them, and a table cut short stays the rows
- * it holds.
+ * it holds. The fake server's run and windows both read the rows the
+ * filters keep, and its windows refuse what its run refuses.
  */
 
 const CARD = "0193b000-0000-7000-8000-0000000c0601";
 const STATUSES = ["Paid", "Shipped", "Refunded"];
-const ROWS = Array.from({ length: 3_000 }, (_, index) => ({
+const ROWS = Array.from({ length: 9_000 }, (_, index) => ({
   id: index + 1,
   status: STATUSES[index % 3] ?? null,
 }));
@@ -71,20 +73,59 @@ function shop() {
       ),
     ],
   });
-  api.answer = (): ResultSet => ({
-    ...resultOf(
-      COLUMNS,
-      ROWS.slice(0, 2_000).map((row) => [row.id, row.status ?? ""]),
-    ),
-    truncated: true,
-    readsOn: true,
-  });
+  // The run keeps the first 2,000 of the rows the card's filters keep.
+  api.answer = (_question, parameters, shown): ResultSet => {
+    if (shown === undefined) throw new Error("A card's run without its card.");
+    const { keeps } = cardRows(shown, parameters);
+    const kept = ROWS.filter(keeps);
+    return {
+      ...resultOf(
+        COLUMNS,
+        kept.slice(0, 2_000).map((row) => [row.id, row.status ?? ""]),
+      ),
+      truncated: kept.length > 2_000,
+      readsOn: true,
+    };
+  };
   const windows = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
   api.windows.set(CARD, windows);
   return { api, windows };
 }
 
 const card = () => screen.findByRole("region", { name: "Every order" });
+
+/** The table that reads on in a card's region. */
+function cardGrid(region: HTMLElement): HTMLElement {
+  const grid = region.querySelector<HTMLElement>(".viz-reading");
+  if (grid === null) throw new Error("No table that reads on.");
+  return grid;
+}
+
+/** The statuses of the rows a table shows read. */
+const statusesShown = (grid: HTMLElement): string[] =>
+  [...grid.querySelectorAll("[role=row]:not([data-state])")].flatMap((row) => {
+    const cells = row.querySelectorAll("[role=gridcell]");
+    return cells.length < 2 ? [] : [cells[1]?.textContent ?? ""];
+  });
+
+/** Scrolls a table down past `rows` rows, whatever a row's height. */
+function scrollPast(grid: HTMLElement, rows: number): void {
+  const scroller = grid.querySelector<HTMLElement>(".hg-scroller");
+  if (scroller === null) throw new Error("No scroller.");
+  scroller.scrollTop = rows * 40;
+  fireEvent.scroll(scroller);
+}
+
+/** Scrolls a table down until a row past `rows` is read. */
+async function readTo(grid: HTMLElement, rows: number): Promise<void> {
+  scrollPast(grid, rows);
+  await waitFor(() => {
+    const ids = [...grid.querySelectorAll("[role=row]:not([data-state])")].map((row) =>
+      Number(row.querySelector("[role=gridcell]")?.textContent?.replace(/\D/g, "") ?? 0),
+    );
+    expect(Math.max(0, ...ids)).toBeGreaterThan(2_000);
+  });
+}
 
 describe("a dashboard card's table the row limit cut", () => {
   useBoxes(1200, 800);
@@ -123,6 +164,59 @@ describe("a dashboard card's table the row limit cut", () => {
     ).toBe(true);
     const expanded = await screen.findByRole("dialog");
     expect(await within(expanded).findByText(/Opened/)).toBeDefined();
+    // Read on past the 2,000 rows the run kept, every row shown is Paid.
+    const grid = expanded.querySelector<HTMLElement>(".viz-reading");
+    if (grid === null) throw new Error("No table that reads on.");
+    await readTo(grid, 2_500);
+    expect(new Set(statusesShown(grid))).toEqual(new Set(["Paid"]));
+  });
+
+  it("shows the rows of the filter's value now, not a window that answers late for the value before", async () => {
+    const { api, windows } = shop();
+    const { router } = openDashboard(api, `/dashboard/${DASHBOARD_ID}?status=Paid`);
+    const region = await card();
+    await waitFor(() => expect(region.textContent).toContain("1Paid"));
+    const grid = region.querySelector<HTMLElement>(".viz-reading");
+    if (grid === null) throw new Error("No table that reads on.");
+    await waitFor(() => expect(statusesShown(grid)).not.toHaveLength(0));
+    // A window of Paid's rows waits, asked by a scroll past what the run kept.
+    const release = windows.hold();
+    const asked = api.windowCalls.length;
+    scrollPast(grid, 1_500);
+    await waitFor(() => expect(api.windowCalls.length).toBeGreaterThan(asked));
+    // The filter changes to Shipped: a new answer, read on in a reading of Shipped's rows.
+    await act(() =>
+      router.navigate({
+        to: "/dashboard/$id",
+        params: { id: DASHBOARD_ID },
+        search: { status: "Shipped" },
+      }),
+    );
+    await waitFor(() => expect(api.runs.at(-1)?.parameters).toEqual({ status: "Shipped" }));
+    await waitFor(() =>
+      expect(new Set(statusesShown(cardGrid(region)))).toEqual(new Set(["Shipped"])),
+    );
+    // Paid's window answers late: nothing of it shows.
+    release();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(new Set(statusesShown(cardGrid(region)))).toEqual(new Set(["Shipped"]));
+    await readTo(cardGrid(region), 2_500);
+    expect(new Set(statusesShown(cardGrid(region)))).toEqual(new Set(["Shipped"]));
+  });
+
+  it("refuses a window as the card's run refuses it, and says why under its rows", async () => {
+    const { api } = shop();
+    openDashboard(api);
+    const region = await card();
+    await waitFor(() => expect(region.textContent).toContain("1Paid"));
+    // The person may no longer read the question's data: its run would be refused, and so is
+    // the next window.
+    const refusal = "You do not have access to this question's data.";
+    api.answer = () => ({ code: "forbidden", message: refusal });
+    scrollPast(cardGrid(region), 2_500);
+    await waitFor(() => expect(region.querySelector(".hg-status")?.textContent).toContain(refusal));
+    const unread = [...region.querySelectorAll("[role=row][data-state]")];
+    expect(unread.length).toBeGreaterThan(0);
   });
 
   it("stays the rows it holds while the dashboard is edited", async () => {
