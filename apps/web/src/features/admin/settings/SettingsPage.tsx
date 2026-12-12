@@ -1,5 +1,6 @@
 import "./settings.css";
 import {
+  baseMapSchema,
   DEFAULT_INSTANCE_SETTINGS,
   type InstanceSettings,
   isNoviError,
@@ -13,7 +14,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
 import { type FormEvent, useMemo, useState } from "react";
 import { apiQuery, authStatusQuery, call } from "../../../api/index.ts";
-import { keepFieldChangesSince } from "../../../app/drafts.ts";
+import { keepFieldChangesSince, sameValue } from "../../../app/drafts.ts";
 import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { locale, t } from "../../../i18n/index.ts";
 import {
@@ -37,6 +38,7 @@ import {
 } from "../../../ui/index.ts";
 import { AdminScreen } from "../people/AdminScreen.tsx";
 import { isForbidden } from "../people/data.ts";
+import { BaseMapFields, type MapDraft, mapDraft, mapOf } from "./BaseMapFields.tsx";
 
 /**
  * The instance's settings: its name, the time zone reports are computed in,
@@ -108,6 +110,7 @@ interface Draft {
   weekStart: InstanceSettings["weekStart"];
   runsKept: Kept;
   auditKept: Kept;
+  map: MapDraft;
 }
 
 /** Days kept as the form holds them; the default's days stand ready behind "Keep everything". */
@@ -130,6 +133,8 @@ function changesOf(base: InstanceSettings, draft: Draft): Partial<InstanceSettin
   if (runs !== base.runsKeptDays) changes.runsKeptDays = runs;
   const audit = daysOf(draft.auditKept);
   if (audit !== base.auditKeptDays) changes.auditKeptDays = audit;
+  const map = mapOf(draft.map);
+  if (!sameValue(map, base.baseMap)) changes.baseMap = map;
   return changes;
 }
 
@@ -138,6 +143,7 @@ function rebaseSettings(base: InstanceSettings, draft: Draft, next: InstanceSett
   const changes = changesOf(base, draft);
   const fresh = fieldsOf(next);
   return {
+    map: "baseMap" in changes ? draft.map : fresh.map,
     siteName: "siteName" in changes ? draft.siteName : fresh.siteName,
     reportTimeZone: "reportTimeZone" in changes ? draft.reportTimeZone : fresh.reportTimeZone,
     weekStart: "weekStart" in changes ? draft.weekStart : fresh.weekStart,
@@ -149,6 +155,7 @@ function rebaseSettings(base: InstanceSettings, draft: Draft, next: InstanceSett
 /** The settings as a form holds them. */
 function fieldsOf(settings: InstanceSettings): Draft {
   return {
+    map: mapDraft(settings.baseMap),
     siteName: settings.siteName,
     reportTimeZone: settings.reportTimeZone,
     weekStart: settings.weekStart,
@@ -222,7 +229,12 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
         const now = cache(next);
         setBase(now);
         setDraft((current) => keepFieldChangesSince(sent, current, fieldsOf(now)));
-        toast({ tone: "success", title: t("Saved") });
+        toast({
+          tone: "success",
+          title: sameValue(from.baseMap, next.baseMap)
+            ? t("Saved")
+            : t("Saved. Reload the page to use the new map settings."),
+        });
       } catch (caught) {
         if (isAbort(caught)) return;
         if (isNoviError(caught) && caught.code === "conflict") {
@@ -250,6 +262,7 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
     event.preventDefault();
     setTried(true);
     if (draft.siteName.trim() === "" || runsProblem || auditProblem || !dirty) return;
+    if (draft.map.enabled && !baseMapSchema.safeParse(mapOf(draft.map)).success) return;
     void save(base, draft);
   };
   /** Days kept, with "Keep everything". */
@@ -314,6 +327,15 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
       </Field>
       {kept(t("Runs kept (days)"), "runsKept", 1, runsError)}
       {kept(t("Audit trail kept (days)"), "auditKept", MIN_AUDIT_KEPT_DAYS, auditError)}
+      <BaseMapFields
+        draft={draft.map}
+        change={(map) => {
+          setDraft({ ...draft, map });
+          if (server.baseMap) setError(null);
+        }}
+        tried={tried}
+        error={server.baseMap}
+      />
       {/* Set where the server is started (`docs/running.md`), so shown and not changed. */}
       <dl className="settings-form__limits">
         <dt>{t("Values combined from several data sources")}</dt>

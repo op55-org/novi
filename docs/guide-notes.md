@@ -478,6 +478,34 @@ sampled yet is sampled after the next sync, if sampling is on.
 - If someone else changed the settings since the page was opened, saving
   is refused and asks, as a person's page does.
 
+### Street maps
+
+In **Admin → Settings**, turn on **Use a street map** to offer street
+maps under points. It starts off. Use only a service you trust. It sees
+each viewer's network address and the area and zoom they look at, which
+can reveal where the points are. Anyone who can reach Novi can read the
+address, including any key in it. Never put a secret there.
+
+- Give an HTTPS tile address such as
+  `https://tiles.example/{z}/{x}/{y}.png`, the credit the licence requires
+  and its link. The zoom, column and row can also be in the query.
+  `{r}` asks for `@2x` tiles on dense screens.
+- **Advanced options** includes a separate address for dark mode, tile
+  size (256 or 512 pixels), deepest zoom (0 to 30, default 22), and up
+  to eight subdomains for a host like `{s}.tiles.example`, separated by
+  commas. Without a dark address both themes use the same tiles.
+- Keep **Request tiles with CORS** checked if the service allows it.
+  Uncheck it for a service that sends no CORS headers. The browser may
+  then send cookies for that service. The page sends no referrer to other
+  sites unless you select a policy that shares the site's origin.
+- **Fill in OpenStreetMap** sets the credit, link, deepest zoom and
+  referrer for [its standard tiles](https://operations.osmfoundation.org/policies/tiles/).
+  Use these only for light, interactive viewing of non-sensitive areas.
+  Respect the service's policy and keep the credit visible. Use your own
+  service for private locations or heavy use.
+- **Save changes**, then reload. Each open page keeps its service and
+  image policy until reloaded, including when you turn the setting off.
+
 ## Agents
 
 - **Agents may connect** turns the agents' endpoint on. Off, it answers as

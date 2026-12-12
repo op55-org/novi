@@ -176,3 +176,39 @@ describe("settings", () => {
     expect(screen.queryByRole("textbox", { name: "Site name" })).toBeNull();
   });
 });
+
+describe("the instance's street map", () => {
+  it("starts off, checks addresses, fills a preset without saving it, then saves and removes it", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    openApp("/admin/settings", api);
+    const enabled = await screen.findByRole("checkbox", { name: /Use a street map/ });
+    expect(screen.queryByLabelText("Tile address")).toBeNull();
+    await user.click(enabled);
+    const save = screen.getByRole("button", { name: "Save changes" });
+    await user.click(save);
+    expect(screen.getByLabelText("Tile address").getAttribute("aria-invalid")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Fill in OpenStreetMap" }));
+    expect(api.callsTo("PATCH", /settings/)).toHaveLength(0);
+    await user.click(save);
+    await screen.findByText(/Saved. Reload/);
+    expect(api.callsTo("PATCH", /settings/).at(-1)?.body).toEqual({
+      revision: 0,
+      baseMap: {
+        version: 1,
+        tiles: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        attribution: {
+          text: "© OpenStreetMap contributors",
+          url: "https://www.openstreetmap.org/copyright",
+        },
+        maxZoom: 19,
+        referrerPolicy: "origin",
+      },
+    });
+    await user.click(enabled);
+    await user.click(save);
+    await waitFor(() =>
+      expect(api.callsTo("PATCH", /settings/).at(-1)?.body).toEqual({ revision: 1, baseMap: null }),
+    );
+  });
+});
