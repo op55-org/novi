@@ -9,6 +9,7 @@ import {
   type TemporalStorage,
   typeFamily,
 } from "@novi/core";
+import { databaseName } from "@novi/query";
 import { ChevronDown } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { useListParts, useTables } from "../../../api/index.ts";
@@ -29,7 +30,6 @@ import type { FieldChange } from "./edits.ts";
 import { FieldDisplayEditor, hasDisplayChoices } from "./FieldDisplayEditor.tsx";
 import { type PendingSave, useModelSaves, usePendingSave, usePendingSaves } from "./saves.tsx";
 import {
-  databaseName,
   hidingNote,
   meaningChoices,
   NO_MEANING,

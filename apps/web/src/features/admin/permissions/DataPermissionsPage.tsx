@@ -17,6 +17,7 @@ import {
   userRoutes,
   widerLevel,
 } from "@novi/core";
+import { tableNames } from "@novi/query";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, UserSearch, X } from "lucide-react";
@@ -196,10 +197,8 @@ function DataGrantsEditor({
           },
     );
   /** A table as the page names it: with its schema where the source has several. */
-  const tableWords = (table: TableSummary) =>
-    initial.schemaCount > 1 && table.schema
-      ? `${table.displayName} (${table.schema})`
-      : table.displayName;
+  const name = tableNames([...tableById.values()], { showSchema: initial.schemaCount > 1 });
+  const tableWords = (table: TableSummary) => name(table).label;
   const people = useQuery(apiQuery(userRoutes.attributes));
   const attributes = people.data?.names ?? NO_NAMES;
 
@@ -695,6 +694,7 @@ function AddException({
       .filter((each) => !taken.has(scopeKey(scopeOf(each))))
       .map((each) => [scopeKey(scopeOf(each)), each]),
   );
+  const name = tableNames(tables.items, { showSchema: true });
   const options = [...places].map(([value, each]) =>
     each.kind === "schema"
       ? {
@@ -705,7 +705,7 @@ function AddException({
       : {
           value,
           label: each.table.displayName,
-          description: each.table.schema ?? undefined,
+          description: name(each.table).detail,
           keywords: each.table.name,
           group: t("Tables"),
         },

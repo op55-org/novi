@@ -1,4 +1,5 @@
 import type { TableSummary } from "@novi/core";
+import { databaseName } from "@novi/query";
 import { useNavigate } from "@tanstack/react-router";
 import { Search, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -7,7 +8,7 @@ import { t } from "../../../i18n/index.ts";
 import { Button, IconButton, Link, LoadMore, Skeleton, TextField } from "../../../ui/index.ts";
 import { tableWords } from "../datasources/index.ts";
 import { usePendingSaves } from "./saves.tsx";
-import { databaseName, rowEstimateText } from "./words.ts";
+import { rowEstimateText } from "./words.ts";
 
 /**
  * The tables of a source, searched on the server and read a part at a

@@ -437,7 +437,9 @@ alone, and its one action.
 
 While a search waits for its answer, the list withdraws the previous
 choices, including from Enter. Each group has its own loading and failure
-state. Recently used comes first. New rows keep the active choice in
+state. Recently used comes first and names each table’s data source.
+Tables with the same display name in one source show their schema, or
+their database name if the schema is the same too. New rows keep the active choice in
 place, even when a slower group arrives above it. On a touch screen a
 choice and its expand button each have at least 44 px to press.
 

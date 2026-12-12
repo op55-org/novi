@@ -60,6 +60,17 @@ const endOf = (place: number) =>
 describe("New question", () => {
   useBoxes(1200, 800);
 
+  it("distinguishes tables with the same name across schemas", async () => {
+    const api = new FakeQuestionApi();
+    api.tables = [
+      { ...orders, schema: "sales" },
+      { ...orders, id: customers.id, schema: "archive" },
+    ];
+    openQuestion(api, "/question/new");
+    expect(await screen.findByRole("option", { name: "Orders (sales)" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Orders (archive)" })).toBeTruthy();
+  });
+
   it("lists each source's tables in a group of its own, each read on at its own end", async () => {
     const api = new FakeQuestionApi();
     api.tables = [orders, customers, ...many(60, DATASOURCE, "t", "Table")];
@@ -166,7 +177,9 @@ describe("New question", () => {
     rememberTable({ datasourceId: DATASOURCE, schema: null, table: "customers" });
     rememberTable({ datasourceId: DATASOURCE, schema: null, table: "orders" });
     openQuestion(api, "/question/new");
-    await waitFor(() => expect(listed("Recently used")).toEqual(["Orders", "Event 002"]));
+    await waitFor(() =>
+      expect(listed("Recently used")).toEqual(["Orders (Sample data)", "Event 002 (Warehouse)"]),
+    );
     // Each source's remembered tables are read by name, together.
     const reads = api.callsTo("POST", /\/tables\/fields$/).map((call) => [call.path, call.body]);
     expect(reads).toEqual(

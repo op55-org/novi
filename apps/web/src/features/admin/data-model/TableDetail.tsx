@@ -1,4 +1,5 @@
 import type { TableEdit, TableMetadata } from "@novi/core";
+import { databaseName } from "@novi/query";
 import { ArrowLeft } from "lucide-react";
 import { useId } from "react";
 import { t } from "../../../i18n/index.ts";
@@ -7,7 +8,7 @@ import { EditedMark, InlineText, SaveError } from "./controls.tsx";
 import type { TableChange } from "./edits.ts";
 import { FieldItem } from "./FieldItem.tsx";
 import { useModelSaves, usePendingSave } from "./saves.tsx";
-import { databaseName, hidingNote, rowEstimateText } from "./words.ts";
+import { hidingNote, rowEstimateText } from "./words.ts";
 
 export interface TableDetailProps {
   datasourceId: string;

@@ -1,4 +1,5 @@
 import { metadataRoutes, type SourceQuestion, type TableSummary } from "@novi/core";
+import { tableNames } from "@novi/query";
 import { ChartColumnBig, Table2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useListsParts } from "../../api/index.ts";
@@ -112,20 +113,33 @@ export function DataList({
       end: workingId === dataOptionId(option) ? <Working /> : undefined,
     });
   };
-  const tableChoice = (table: TableSummary, group: string | undefined) => ({
-    label: table.displayName,
+  const tableChoice = (
+    name: ReturnType<typeof tableNames>,
+    table: TableSummary,
+    group: string | undefined,
+  ) => ({
+    label: name(table).label,
     description: table.description ?? undefined,
     group,
     keywords: `${table.name} ${table.schema ?? ""}`,
     icon: <Table2 aria-hidden />,
   });
+  const recentName = tableNames(
+    leading.flatMap((option) => (option.kind === "table" ? [option.table] : [])),
+    { sources },
+  );
   for (const option of search.trim() ? [] : leading) {
     if (option.kind !== "table") continue;
-    add(option, tableChoice(option.table, t("Recently used")), "recent:");
+    add(option, tableChoice(recentName, option.table, t("Recently used")), "recent:");
   }
   sources.forEach((source, index) => {
-    for (const table of tables[index]?.items ?? []) {
-      add({ kind: "table", datasourceId: source.id, table }, tableChoice(table, groupOf(source)));
+    const listed = tables[index]?.items ?? [];
+    const name = tableNames(listed);
+    for (const table of listed) {
+      add(
+        { kind: "table", datasourceId: source.id, table },
+        tableChoice(name, table, groupOf(source)),
+      );
     }
   });
   for (const [index, source] of sources.entries()) {

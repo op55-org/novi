@@ -1,3 +1,4 @@
+import { tableNames } from "@novi/query";
 import "./browse.css";
 import { type DatasourceSummary, metadataRoutes } from "@novi/core";
 import { useListParts, useMe } from "../../api/index.ts";
@@ -79,6 +80,7 @@ function Source({ source }: { source: DatasourceSummary }) {
     { enabled: buildsQuestions(source) },
   );
   const listed = tables.items;
+  const name = tableNames(listed);
   const headingId = `browse-${source.id}`;
   return (
     <section className="browse__source" aria-labelledby={headingId}>
@@ -131,7 +133,7 @@ function Source({ source }: { source: DatasourceSummary }) {
                   }
                 />
               }
-              name={table.displayName}
+              name={name(table).label}
               description={table.description ?? undefined}
               meta={
                 table.rowEstimate === null

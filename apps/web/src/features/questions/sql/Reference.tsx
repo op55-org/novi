@@ -1,4 +1,5 @@
 import { type Field, metadataRoutes, type TableSummary } from "@novi/core";
+import { databaseName } from "@novi/query";
 import { ChevronDown, ChevronRight, Search } from "lucide-react";
 import { useId, useState } from "react";
 import { addressOf, useListParts, useTables } from "../../../api/index.ts";
@@ -102,7 +103,7 @@ function TableEntry({
   const shown = activeFields(fields?.data ?? undefined).filter(
     (field) => fieldFilter?.(field) ?? true,
   );
-  const where = table.schema ? `${table.schema}.${table.name}` : table.name;
+  const where = databaseName(table);
   return (
     <li className="sql-tables__table">
       <div className="sql-tables__row">
