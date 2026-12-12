@@ -20,6 +20,7 @@
 // | combined        | A question over two data sources on two servers. Server 0 is stopped (SIGTERM) 20 s into an input of 30 s that server 1's same question waits on: server 1 takes the input over, never two at once, and answers. Then server 0 is stopped (SIGTERM), and later killed (SIGKILL), a few seconds into combining a step that takes several times that alone: it ends at once, and server 1 answers the question after it. |
 // | wide            | One server with a 1 GB heap runs sixteen statements of 64 rows of 1 MiB at once over four PostgreSQL sources, four people asking four each: all are answered, it is alive after, and its heap after collection rises by no more than the results it may hold and one result's limit (main rises by about as much as it may hold). |
 // | rerun           | A statement asked three times by a person whose share is held by two results read slowly, then once by another person: it runs at most twice at the source, the person's three are refused together for their share, and the other is answered. |
+// | learned         | A statement that cannot grow on server 0, whose memory other people's results hold: its run is refused and the claim it gives up keeps what it learned. Asked again there, it holds the claim while it waits for its whole limit, and server 1's same statement waits on it. Server 0 is killed (SIGKILL): server 1 takes the lapsed claim over, which still says what was learned, starts with its whole limit, and answers; the statement ran twice at the source in all. |
 // | synced          | A synced source on two servers sharing a folder of copies: the server syncing it is suspended (SIGSTOP) just before publishing, the other takes the sync over when its lease runs out, and the first, resumed, publishes nothing and leaves the published copy as it was; questions on both servers are answered. Then the server syncing it is suspended after publishing, before reading the copy's tables: resumed after the other took the sync over, it writes nothing of the source's state. About six minutes: a job's lease is two. |
 //
 // PostgreSQL is the server NOVI_TEST_POSTGRES_URL names (an administrator
@@ -397,6 +398,18 @@ async function installation(url, name) {
       const { rows } = await db.query(
         "select count(*)::int as n from servers where expires_at > now()",
       );
+      return rows[0].n;
+    },
+    /** The statements claimed now: whose, their state, and whether a run learned it needs its whole limit. */
+    async claims() {
+      const { rows } = await db.query(
+        "select server_id, status, reserved from shared_executions order by server_id",
+      );
+      return rows;
+    },
+    /** How many servers have runs waiting on a statement another server claimed. */
+    async waiters() {
+      const { rows } = await db.query("select count(*)::int as n from execution_waiters");
       return rows[0].n;
     },
     /** Sends `signal` to server `index`; for one that ends, resolves once it has. */
@@ -820,6 +833,134 @@ const CHECKS = {
         ],
       };
     } finally {
+      await on.close(keep);
+    }
+  },
+
+  async learned(url, keep) {
+    const on = await installation(url, "learned");
+    let watching = true;
+    let sampling = true;
+    const slow = new AbortController();
+    try {
+      await on.start(0);
+      await on.start(1);
+      await on.setUpAdmin();
+      await megabyteRows(on, 20);
+      const id = await on.addSource({
+        name: "Learned",
+        engine: "postgres",
+        settings: on.sourceSettings(),
+        profiling: false,
+        access: "none",
+      });
+      await on.grantSql(id);
+      const [a, b, c, d] = await on.people(4);
+      // On server 0 two other people hold about 246 MB of its 256 with results read slowly:
+      // a statement there gets its first room and cannot grow.
+      const readers = [
+        [c, 1050],
+        [c, 1050],
+        [d, 1000],
+        [d, 1000],
+      ].map(([cookie, rows], n) =>
+        readSlowly(
+          on,
+          0,
+          cookie,
+          native(
+            id,
+            `select repeat(md5(g::text), 1875) as v, g, ${n} as n from generate_series(1, ${rows}) g`,
+          ),
+          5_000,
+          slow.signal,
+        ),
+      );
+      await sleep(5_000);
+      // Twenty rows of 1 MiB after two seconds; its runs at the source are told apart by their
+      // process and when they began.
+      const shared = native(
+        id,
+        "select v, 'novi-probe learned' as tag from mb, pg_sleep(2) s where id <= 20",
+      );
+      const ran = new Set();
+      const watcher = (async () => {
+        while (watching) {
+          for (const row of await on.active()) ran.add(`${row.pid}@${row.query_start.getTime()}`);
+          await sleep(100);
+        }
+      })();
+      // A person's run starts it on server 0 and waits to grow until its waits run out: it is
+      // refused, and the claim it gives up keeps what it learned.
+      const first = await answerOf(on, 0, a, shared);
+      const givenUp = await until(
+        async () => (await on.claims()).find((claim) => claim.status === "abandoned"),
+        10_000,
+        "The claim server 0 gave up was not kept.",
+      );
+      // Asked again there, it starts from that: it holds the claim while it waits, with nothing
+      // running at the source, for its whole limit.
+      const again = answerOf(on, 0, a, shared);
+      await until(
+        async () =>
+          (await on.claims()).some(
+            (claim) => claim.server_id === givenUp.server_id && claim.status !== "abandoned",
+          ),
+        10_000,
+        "Server 0 never claimed the statement again.",
+      );
+      const ranBefore = ran.size;
+      // The same statement on server 1, for another person: it waits on server 0's claim.
+      const other = answerOf(on, 1, b, shared);
+      await until(
+        async () => (await on.waiters()) === 1,
+        10_000,
+        "Server 1's run never waited on server 0's claim.",
+      );
+      const whileWaiting = (await on.claims()).map(
+        (claim) => `${claim.status}, reserved ${claim.reserved}`,
+      );
+      const exit = await on.signal(0, "SIGKILL");
+      // Server 1 takes the lapsed claim over: what the claim says while server 1 holds it.
+      const seen = new Map();
+      const sampler = (async () => {
+        while (sampling) {
+          for (const claim of await on.claims()) {
+            if (claim.server_id !== givenUp.server_id) {
+              seen.set(`${claim.status}, reserved ${claim.reserved}`, claim.reserved);
+            }
+          }
+          await sleep(50);
+        }
+      })();
+      const answer = await other;
+      sampling = false;
+      watching = false;
+      slow.abort();
+      await Promise.all([sampler, watcher, again, ...readers]);
+      const taken = [...seen.keys()];
+      const carried = taken.length > 0 && [...seen.values()].every((reserved) => reserved === true);
+      const ok =
+        first.error?.code === "rate-limited" &&
+        givenUp.reserved === true &&
+        ranBefore === 1 &&
+        answer.error === null &&
+        answer.rows === 20 &&
+        carried &&
+        ran.size === 2;
+      return {
+        ok,
+        lines: [
+          `a statement that could not grow on a server whose memory others hold (load ${load()}): its first run was ${first.error ? `refused (${first.error.code}) after ${first.ms} ms` : "answered"}, and the claim it gave up was kept, reserved ${givenUp.reserved}`,
+          `  asked again there it held the claim (${whileWaiting.join("; ")}) with the statement run ${ranBefore} time at the source so far; that server was then killed (${JSON.stringify({ signal: exit?.signal })})`,
+          `  the server that took the lapsed claim over held it as ${taken.length === 0 ? "nothing seen" : taken.join("; ")}, and was ${answer.error ? `refused: ${describeError(answer.error)}` : `answered ${answer.rows} rows after ${answer.ms} ms`}; the statement ran ${ran.size} times at the source in all (2: once growing, once with its whole limit)`,
+        ],
+      };
+    } finally {
+      sampling = false;
+      watching = false;
+      slow.abort();
+      await sleep(300);
       await on.close(keep);
     }
   },
