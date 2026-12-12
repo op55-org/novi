@@ -3,6 +3,7 @@ import {
   RESULT_VERSION,
   type ResultColumn,
   type ResultSet,
+  TABLE_VIEW_VERSION,
   type TableView,
   type ViewAggregate,
   type ViewGroupValue,
@@ -241,6 +242,24 @@ export class WindowsFixture {
       );
     }
     return id;
+  }
+
+  /**
+   * A download of the rows `target` keeps in the order `sort` asks, as the
+   * server lists them for a table that reads on (in the order its windows
+   * read, the id breaking ties), as CSV: a heading of the columns' names,
+   * then a line per row.
+   */
+  file(sort: TableView["sort"] = [], target: FixtureTarget = EVERY): string {
+    const names = this.columns.map((column) => column.name);
+    const rows = this.#listed({ version: TABLE_VIEW_VERSION, sort: [...sort] }, [], target);
+    const cell = (value: FixtureRow[string]) => {
+      const text = value === null || value === undefined ? "" : String(value);
+      return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+    };
+    return [names, ...rows.map((row) => names.map((name) => row[name]))]
+      .map((line) => line.map((value) => cell(value ?? null)).join(","))
+      .join("\r\n");
   }
 
   /** The rows `target` keeps of the open group `parent`, in the view's order. */

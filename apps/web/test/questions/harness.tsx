@@ -16,7 +16,7 @@ import type {
   StructuredQuery,
   TableMetadata,
 } from "@novi/core";
-import { idSchema, NoviError, nativeQuerySchema, querySchema } from "@novi/core";
+import { idSchema, NoviError, nativeQuerySchema, querySchema, viewSortSchema } from "@novi/core";
 import {
   extraStatement,
   hasErrors,
@@ -394,7 +394,12 @@ export class FakeQuestionApi {
           headers: { "Content-Type": "application/json" },
         });
       }
-      return new Response("id\n1\n", { headers: { "Content-Type": "text/csv" } });
+      // As the server lists a table that reads on: every row its windows read, in the order asked.
+      const file =
+        this.windows === null
+          ? "id\n1\n"
+          : this.windows.file(viewSortSchema.array().parse(body?.sort ?? []));
+      return new Response(file, { headers: { "Content-Type": "text/csv" } });
     }
     return this.wire.fetch(input, init);
   });

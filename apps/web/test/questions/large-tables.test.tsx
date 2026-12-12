@@ -10,7 +10,7 @@ import {
 import { WindowsFixture } from "@novi/viz/fixtures";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
@@ -31,6 +31,11 @@ import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+beforeEach(() => {
+  // The browser is handed a file through an object URL.
+  URL.createObjectURL = vi.fn(() => "blob:novi");
+  URL.revokeObjectURL = vi.fn();
 });
 
 const ID = "0193b000-0000-7000-8000-00000000b501";
@@ -189,6 +194,16 @@ const press = (element: HTMLElement) => {
   fireEvent.click(element, at);
 };
 
+/** The lines of the last file the page handed the browser. */
+async function savedFile(): Promise<string[]> {
+  const handed = await waitFor(() => {
+    const file = vi.mocked(URL.createObjectURL).mock.calls.at(-1)?.[0];
+    if (!(file instanceof Blob)) throw new Error("No file handed to the browser yet.");
+    return file;
+  });
+  return (await handed.text()).split(/\r?\n/).filter((line) => line !== "");
+}
+
 /** Downloads the answer's rows from its Download menu, as CSV. */
 async function downloadCsv(): Promise<void> {
   const user = userEvent.setup();
@@ -310,6 +325,12 @@ describe("a table the row limit cut", () => {
     await downloadCsv();
     await waitFor(() => expect(api.downloads).toHaveLength(1));
     expect(api.downloads[0]?.body).toEqual({ format: "csv", revision: 1 });
+    expect((await savedFile()).slice(0, 4)).toEqual([
+      "id,status",
+      "1,Paid",
+      "2,Shipped",
+      "3,Refunded",
+    ]);
     const runs = api.runs.length;
     press(header("Status"));
     const sorted = () => windows.asked.filter((ask) => ask.view.sort.length > 0);
@@ -328,7 +349,8 @@ describe("a table the row limit cut", () => {
         .map((row) => String(row.id));
       expect(ids.slice(0, 3)).toEqual(byStatus);
     });
-    // Its file is in the order on screen.
+    // Its file is in the order on screen: every row, as the table reads them.
+    const onScreen = (await idsShown()).slice(0, 3);
     await downloadCsv();
     await waitFor(() => expect(api.downloads).toHaveLength(2));
     expect(api.downloads[1]?.body).toEqual({
@@ -336,6 +358,11 @@ describe("a table the row limit cut", () => {
       revision: 1,
       sort: [{ column: "status", direction: "asc" }],
     });
+    const lines = await savedFile();
+    expect(lines).toHaveLength(ROWS + 1);
+    expect(lines.slice(1, 4).map((line) => line.split(",")[0])).toEqual(onScreen);
+    const statuses = lines.slice(1).map((line) => line.split(",")[1] ?? "");
+    expect(statuses).toEqual([...statuses].sort((a, b) => a.localeCompare(b)));
   });
 
   it("stays the rows it holds where they come in no particular order, saying why, until a header sorts them", async () => {
@@ -548,6 +575,14 @@ describe("a table the row limit cut", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.updates).toHaveLength(1));
     expect(api.updates[0]).toMatchObject({ revision: opened });
+    // The server refuses the draft's revision, and the page says so: nobody's change is lost.
+    expect(
+      await screen.findByRole("dialog", { name: "Someone else saved this question" }),
+    ).toBeDefined();
+    expect(api.questions.get(ID)).toMatchObject({
+      name: "Every order, renamed",
+      revision: opened + 1,
+    });
   });
 
   it("says once why a part could not be read, its rows one word each, and Retry asks for it again", async () => {
