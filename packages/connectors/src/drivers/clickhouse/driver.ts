@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type http from "node:http";
 import type { Readable } from "node:stream";
-import { type ClickHouseClient, ClickHouseLogLevel, createClient } from "@clickhouse/client";
+import {
+  type ClickHouseClient,
+  ClickHouseLogLevel,
+  createClient,
+  parseError,
+} from "@clickhouse/client";
 import {
   type FormSpec,
   type FormValue,
@@ -30,7 +35,8 @@ import {
   unavailable,
 } from "../../errors.ts";
 import { checkedAgent } from "../../http-agent.ts";
-import { Lines, TOO_LONG } from "../../lines.ts";
+import { Lines, type MessageLine, TOO_LONG } from "../../lines.ts";
+import { MESSAGE_BYTES, readMessage } from "../../message.ts";
 import {
   type BatchSource,
   BatchStream,
@@ -366,6 +372,9 @@ class ClickHouseConnection implements Connection {
     const tls = tlsMessage(error);
     if (tls !== undefined) return unavailable(tls);
     const message = messageOf(error);
+    // The length of a message read to a bound, where it was longer.
+    const length = errorField(error, "bytes");
+    const bytes = typeof length === "number" ? length : undefined;
     const field = errorField(error, "code");
     const code = typeof field === "string" && /^\d+$/.test(field) ? Number(field) : Number.NaN;
     if (Number.isNaN(code)) {
@@ -408,7 +417,7 @@ class ClickHouseConnection implements Connection {
         return resourcesExhausted(
           "The query needed more memory or disk than the ClickHouse server gives one query. Narrow it with filters, or ask an administrator to raise the limit.",
           message,
-          { code, secrets },
+          { code, secrets, bytes },
         );
       case 158:
       case 307:
@@ -438,6 +447,7 @@ class ClickHouseConnection implements Connection {
         return queryFailed(message, {
           secrets,
           code,
+          bytes,
           ...(Number.isSafeInteger(at) && at >= 1 ? { position: { at, unit: "byte" } } : {}),
         });
       }
@@ -497,7 +507,15 @@ class ClickHouseConnection implements Connection {
       abort_signal: lease.controller.signal,
       clickhouse_settings: settings as never,
       http_headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
+      // The client would read a refusal's whole body into one string: it is read here, to a bound.
+      ignore_error_response: true,
     });
+    const refused = result.response_headers[EXCEPTION_CODE];
+    const status = result.http_status_code ?? 200;
+    if (status < 200 || status >= 300 || refused !== undefined) {
+      const head = await readMessage(result.stream as Readable);
+      throw refusal(head.text(), head.bytes, typeof refused === "string" ? refused : undefined);
+    }
     const tag = result.response_headers[EXCEPTION_TAG];
     const lines = new LineReader(result.stream as Readable, typeof tag === "string" ? tag : null);
     lease.lines = lines;
@@ -888,7 +906,7 @@ class ClickHouseConnection implements Connection {
       ...(options.maxReadBytes === undefined ? {} : { max_bytes_to_read: options.maxReadBytes }),
     });
     // What the run may still read bounds every line read, its columns' too.
-    const meter = new ByteMeter(options.maxBytes);
+    const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
     let lines: LineReader;
     let columns: RunColumn[];
     let readers: ((value: unknown) => DriverValue)[];
@@ -1171,6 +1189,12 @@ function makeAgent(settings: Settings, context: ConnectContext, size: number): h
  */
 const EXCEPTION_TAG = "x-clickhouse-exception-tag";
 
+/** The response header that carries the code of an error that refused the request. */
+const EXCEPTION_CODE = "x-clickhouse-exception-code";
+
+/** How much of a line tells a row from an error the format wrote (`{"exception":`). */
+const PROBE = 13;
+
 /** One line of `JSONCompactEachRowWithProgress`. */
 interface Message {
   meta?: { name: string; type: string }[];
@@ -1186,7 +1210,8 @@ interface Message {
  * tag (`EXCEPTION_TAG`). Either fails the read, so a result cut short by an
  * error never looks complete. A line that is neither JSON nor that block is
  * a response Novi cannot read, and fails the read too. Each read takes in
- * at most `limit` bytes of a line (`Lines`).
+ * at most `limit` bytes of a row's line (`Lines`); an error's line is kept
+ * to `MESSAGE_BYTES` and the rest of it counted and dropped as it arrives.
  */
 class LineReader {
   readonly #lines: Lines;
@@ -1204,11 +1229,21 @@ class LineReader {
    */
   async next(limit: number): Promise<Message | null | typeof TOO_LONG> {
     for (;;) {
-      const line = await this.#lines.line(limit);
-      if (line === null || line === TOO_LONG) return line;
-      if (line === "") continue;
-      if (line.startsWith("{")) return parse(line);
-      throw await this.#failure(line, limit);
+      const start = await this.#lines.peek(PROBE);
+      if (start === null) return null;
+      const opening = start.toString("latin1");
+      if (opening.startsWith("{") && !opening.startsWith('{"exception"')) {
+        const line = await this.#lines.line(limit);
+        if (line === null || line === TOO_LONG) return line;
+        return parse(line);
+      }
+      const line = await this.#lines.message();
+      if (line === null) return null;
+      if (line.text === "") continue;
+      if (!opening.startsWith("{")) throw await this.#failure(line);
+      // The format's exception object: read whole where it is short, by its head where it is not.
+      if (line.bytes <= MESSAGE_BYTES) return parse(line.text);
+      throw cutError(line.text, line.bytes);
     }
   }
 
@@ -1218,25 +1253,26 @@ class LineReader {
    * length and the tag, `__exception__\r`), or else the line itself, which
    * older servers write as plain text.
    */
-  async #failure(line: string, limit: number): Promise<Error> {
+  async #failure(line: MessageLine): Promise<Error> {
     const tag = this.#tag;
-    const next = async () => {
-      const read = await this.#lines.line(limit);
-      return read === TOO_LONG ? null : read;
-    };
-    if (tag !== null && (line === "\r" || line === "__exception__\r")) {
-      const opening = line === "\r" ? await next() : line;
+    const next = async () => (await this.#lines.message())?.text ?? null;
+    if (tag !== null && (line.text === "\r" || line.text === "__exception__\r")) {
+      const opening = line.text === "\r" ? await next() : line.text;
       if (opening === "__exception__\r" && (await next()) === `${tag}\r`) {
         const message: string[] = [];
+        let kept = 0;
+        let bytes = 0;
         for (let read = 0; read < MAX_ERROR_LINES; read++) {
-          const text = await next();
-          if (text === null || text.endsWith(` ${tag}\r`)) break;
-          message.push(text);
+          const part = await this.#lines.message();
+          if (part === null || part.text.endsWith(` ${tag}\r`)) break;
+          bytes += part.bytes + (read === 0 ? 0 : 1);
+          if (kept < MESSAGE_BYTES) message.push(part.text);
+          kept += part.text.length + 1;
         }
-        return serverError(message.join("\n"));
+        return serverError(message.join("\n"), bytes);
       }
     }
-    return serverError(line);
+    return serverError(line.text, line.bytes);
   }
 
   destroy(): void {
@@ -1261,9 +1297,47 @@ function parse(line: string): Message {
   return message as Message;
 }
 
-/** An error the server wrote into the response, with its code (`Code: 395. DB::Exception: …`). */
-function serverError(text: string): Error {
+/**
+ * An error the server wrote into the response, with its code (`Code: 395.
+ * DB::Exception: …`). `bytes` is the message's whole length where `text`
+ * is only its head.
+ */
+function serverError(text: string, bytes?: number): Error {
   const code = /^Code: (\d+)\./.exec(text.trim())?.[1];
-  const message = text.trim();
-  return code === undefined ? new Error(message) : Object.assign(new Error(message), { code });
+  const error = new Error(text.trim());
+  if (code !== undefined) Object.assign(error, { code });
+  if (bytes !== undefined && bytes > MESSAGE_BYTES) Object.assign(error, { bytes });
+  return error;
+}
+
+/**
+ * The error of a message kept only by its `head`, of `bytes` in all: the
+ * format's exception object cut short is read as the text it began.
+ */
+function cutError(head: string, bytes: number): Error {
+  const wrapped = /^\s*\{\s*"exception"\s*:\s*"/.exec(head);
+  if (wrapped === null) return serverError(head, bytes);
+  let text = head.slice(wrapped[0].length);
+  // The cut may fall inside an escape: drop characters from the end until the rest is a string.
+  for (let dropped = 0; dropped < 8; dropped++) {
+    try {
+      text = JSON.parse(`"${text}"`) as string;
+      break;
+    } catch {
+      text = text.slice(0, -1);
+    }
+  }
+  // Without the object around it: its opening, and the quote and brace that end it.
+  return serverError(text, bytes - Buffer.byteLength(wrapped[0]) - 2);
+}
+
+/**
+ * The error of a response the server refused, read to a bound: as the
+ * client reads it where it is whole, by its head where it was cut. `code`
+ * is the response header's, for a message that does not carry one.
+ */
+function refusal(text: string, bytes: number, code: string | undefined): Error {
+  const error = bytes <= MESSAGE_BYTES ? parseError(text) : cutError(text, bytes);
+  if (code !== undefined && errorField(error, "code") === undefined) Object.assign(error, { code });
+  return error;
 }

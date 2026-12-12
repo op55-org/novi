@@ -29,12 +29,12 @@ function hide(text: string, secret: string, cut: boolean): string {
     while (same && secret[same] !== text[i]) same = prefix[same - 1] ?? 0;
     if (secret[same] === text[i]) same++;
     if (same === secret.length) {
-      result += text.slice(from, i + 1 - same) + "[hidden]";
+      result += `${text.slice(from, i + 1 - same)}[hidden]`;
       from = i + 1;
       same = 0;
     }
   }
-  if (cut && same > 0) return result + text.slice(from, -same) + "[hidden]";
+  if (cut && same > 0) return `${result + text.slice(from, -same)}[hidden]`;
   return result + text.slice(from);
 }
 
@@ -61,7 +61,7 @@ function hidePasswords(text: string, cut: boolean): string {
     let end = colon + 1;
     while (end < text.length && !/[@\s]/.test(text.charAt(end))) end++;
     if (end > colon + 1 && (text[end] === "@" || (cut && end === text.length))) {
-      result += text.slice(from, colon + 1) + "[hidden]";
+      result += `${text.slice(from, colon + 1)}[hidden]`;
       from = end;
     }
     at = end - 3;

@@ -132,6 +132,37 @@ describe("an InfluxQL plan's schema", () => {
 });
 
 describe("InfluxDB's refusals", () => {
+  it("counts the entire body of a long refusal without keeping it", async () => {
+    const fake = http.createServer((request, response) => {
+      request.resume();
+      response.writeHead(400).end("bad ".repeat(100_000));
+    });
+    await new Promise<void>((resolve) => fake.listen(0, "127.0.0.1", resolve));
+    const { port } = fake.address() as AddressInfo;
+    const connection = await influxdbDriver().connect(
+      { host: "127.0.0.1", port, database: "sensors", token: "apiv3_x", tls: "disable" },
+      contextFor("influxdb"),
+    );
+    try {
+      await expect(
+        connection.run(
+          { kind: "sql", text: "SELECT 1", params: [], kinds: [] },
+          {
+            runId: "0193a000-0000-7000-8000-00000000f11e",
+            signal: new AbortController().signal,
+            timeoutMs: 10_000,
+          },
+        ),
+      ).rejects.toMatchObject({
+        code: "query-failed",
+        details: { databaseMessage: expect.stringMatching(/cut.*400000 bytes/) },
+      });
+    } finally {
+      await connection.close();
+      await new Promise((resolve) => fake.close(resolve));
+    }
+  });
+
   it("says what to do when a question reaches more files than InfluxDB 3 Core reads at once", async () => {
     // A server that answers as Core does, and refuses every statement with Core's file limit.
     const fake = http.createServer((request, response) => {

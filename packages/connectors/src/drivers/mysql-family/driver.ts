@@ -722,7 +722,7 @@ class MysqlFamilyConnection implements Connection {
     let first: DriverValue[][];
     let done: boolean;
     let readings: Reading[] = [];
-    const meter = new ByteMeter(options.maxBytes);
+    const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
     try {
       await untilStopped(this.#check(connection), control);
       // Set on the session (the reset on release undoes it).

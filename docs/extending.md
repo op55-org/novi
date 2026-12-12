@@ -841,7 +841,9 @@ In short:
 - **What a run may still read bounds what the driver holds.** At most the
   batch it builds (`BATCH_BYTES`), plus `RunOptions.maxBytes`, plus
   `READ_SLACK`, plus a constant of its own. `ByteMeter.rowLimit` says how
-  much of one row the reader may take in now: a row past it is not built
+  much of one row the reader may take in now (what the run may still
+  read, or `RunOptions.maxRowBytes` where that is less: a download reads
+  a gigabyte in all and no row of more than 64 MB): a row past it is not built
   (stop reading, and end the rows with `cutBy("bytes")`), or is handed
   over as an `OversizeValue` where its size is known without holding it.
   What arrives in pieces is scanned once, not joined and split again. A
@@ -905,14 +907,14 @@ statement by its label; the helpers are exported from `@novi/connectors`.
 
    <!-- held by packages/connectors/test/example/batches.ts -->
    ```ts
-   const meter = new ByteMeter(options.maxBytes);
+   const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
    let end: RunEnd | null = null;
    async function read(): Promise<DriverValue[][] | RunEnd> {
      if (end !== null) return end;
      meter.begin();
      const rows: DriverValue[][] = [];
      for (;;) {
-       // The client takes in no row longer than the run may still read.
+       // The client takes in no row longer than the run may still read, or than a row may be.
        const row = await cursor.next(meter.rowLimit);
        if (row === null || row === TOO_LONG) {
          // Null: the engine said there are no more.

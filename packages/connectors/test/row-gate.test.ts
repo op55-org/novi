@@ -169,7 +169,7 @@ describe("the other messages on the PostgreSQL connection", () => {
     "shortens %s while preserving the next frame across arbitrary splits",
     (kind) => {
       const next = dataRow(["42"]);
-      const words = "bad " + "é".repeat(60_000);
+      const words = `bad ${"é".repeat(60_000)}`;
       const packet = message(kind, Buffer.from(`SERROR\0C22003\0M${words}\0D${words}\0\0`));
       for (const seed of [1, 2, 3]) {
         const output = feed(new RowGate(), Buffer.concat([packet, next]), random(seed));

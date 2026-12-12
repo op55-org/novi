@@ -589,7 +589,7 @@ export async function streamStatement(
   });
   // A chunk's rows are converted a batch at a time; what a batch leaves of
   // the chunk is converted for the next.
-  const meter = new ByteMeter(options.maxBytes);
+  const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
   let chunk = first === null || first.rowCount === 0 ? null : first;
   let next = 0;
   let done = chunk === null;

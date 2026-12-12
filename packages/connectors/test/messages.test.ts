@@ -18,7 +18,7 @@ describe("what an engine can put in an error", () => {
     expect(performance.now() - start).toBeLessThan(500);
   });
   it("bounds every detail and the words for a connection failure, in UTF-8 bytes", () => {
-    const text = "é".repeat(bound) + "!";
+    const text = `${"é".repeat(bound)}!`;
     for (const shown of [
       queryFailed(text).details?.databaseMessage,
       resourcesExhausted("Too big", text).details?.databaseMessage,
@@ -39,7 +39,7 @@ describe("what an engine can put in an error", () => {
         prefix +
         partial +
         "rest@host";
-      const secrets = prefix ? [] : [partial + "rest"];
+      const secrets = prefix ? [] : [`${partial}rest`];
       const shown = queryFailed(text, { secrets }).details?.databaseMessage;
       expect(String(shown).includes("private")).toBe(false);
       expect(shown).toContain("cut");

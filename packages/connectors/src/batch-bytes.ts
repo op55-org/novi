@@ -94,11 +94,16 @@ export function binaryText(byteLength: number): string {
  */
 export class ByteMeter {
   #remaining: number;
+  readonly #row: number;
   #batch = 0;
 
-  /** `maxBytes`: what the run may read in all; unlimited when undefined. */
-  constructor(maxBytes: number | undefined) {
+  /**
+   * `maxBytes`: what the run may read in all; `maxRowBytes`: what one row
+   * may hold (`RunOptions.maxRowBytes`). Each is unlimited when undefined.
+   */
+  constructor(maxBytes: number | undefined, maxRowBytes?: number | undefined) {
     this.#remaining = maxBytes ?? Number.POSITIVE_INFINITY;
+    this.#row = maxRowBytes ?? Number.POSITIVE_INFINITY;
   }
 
   /** Starts a new batch. */
@@ -108,36 +113,40 @@ export class ByteMeter {
 
   /**
    * Counts a row, putting an `OversizeValue` in place of each value larger
-   * than what remains. Returns whether the batch may take another row after
+   * than what remains of the run's bytes or of the row's. Returns whether the batch may take another row after
    * it: false once it is full, or once a value was too large (the reader
    * stops there, so nothing after it is needed).
    */
   add(row: DriverValue[]): boolean {
     let more = true;
+    // What this row may still hold.
+    let left = Math.min(this.#remaining, this.#row);
     for (let c = 0; c < row.length; c++) {
       const bytes = valueBytes(row[c] ?? null);
-      if (bytes > this.#remaining) {
+      if (bytes > left) {
         row[c] = { oversize: bytes };
         more = false;
         continue;
       }
+      left -= bytes;
       this.#remaining -= bytes;
       this.#batch += bytes;
     }
     return more && this.#batch < BATCH_BYTES;
   }
 
-  /** Whether a value of `bytes` would fit what remains. */
+  /** Whether a value of `bytes` would fit what remains, in a row of its own. */
   fits(bytes: number): boolean {
-    return bytes <= this.#remaining;
+    return bytes <= Math.min(this.#remaining, this.#row);
   }
 
   /**
    * The most bytes of one row a reader may take in now, as the engine
-   * sends it: what remains plus `READ_SLACK`. A row past it is not read.
+   * sends it: what remains, or what one row may hold if that is less, plus
+   * `READ_SLACK`. A row past it is not read.
    */
   get rowLimit(): number {
-    return this.#remaining + READ_SLACK;
+    return Math.min(this.#remaining, this.#row) + READ_SLACK;
   }
 
   /** About how many bytes the batch holds so far. */

@@ -494,7 +494,7 @@ export class WirePool {
     let first: { rows: unknown[][]; fields: pg.FieldDef[] };
     // Reads are sized from the rows read so far, so a batch holds about
     // BATCH_BYTES; rows a read brought beyond a batch wait for the next.
-    const meter = new ByteMeter(options.maxBytes);
+    const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
     const sizes = { rows: 0, bytes: 0 };
     const pending: DriverValue[][] = [];
     const take = (rows: unknown[][]): DriverValue[][] => {

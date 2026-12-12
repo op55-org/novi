@@ -283,6 +283,7 @@ class SqliteConnection implements Connection {
         params,
         batchSize: BATCH_SIZE,
         maxBytes: options.maxBytes ?? Number.POSITIVE_INFINITY,
+        maxRowBytes: options.maxRowBytes ?? Number.POSITIVE_INFINITY,
       });
     } catch (error) {
       control.dispose();

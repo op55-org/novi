@@ -789,6 +789,7 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
           // One more than kept, so a file cut by the limit is known to be.
           maxRows: statement.maxRows + 1,
           maxBytes: limits.downloadMaxBytes,
+          maxRowBytes: limits.downloadMaxRowBytes,
           reportRead: readReporter(context),
           lingering: linger,
         });

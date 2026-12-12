@@ -205,6 +205,17 @@ UTF-8. A shortened message says it was cut and gives its original size
 in bytes. Only someone allowed to write native queries on a source may
 see the database's own query error.
 
+A download's file ends before a row of more than 64 MB, as it does at its
+limit of rows or bytes.
+
+SQLite and DuckDB run inside the server's own process, and a synced
+source's copy is a DuckDB file. There, a statement that builds one text
+longer than the runtime's longest string (about 512 MB), as a value on
+SQLite or as an error's message on DuckDB, ends the server process: the
+engine's binding fails before Novi can refuse it. Until these engines run
+in a process of their own (planned), let only people you would trust with
+the server write SQL on such a source.
+
 ### Encryption
 
 PostgreSQL, MySQL, MariaDB, ClickHouse, Redshift, and InfluxDB offer the same choices, and
