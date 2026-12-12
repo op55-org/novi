@@ -534,3 +534,37 @@ describe.each(["model", "foreign key"])("a change while the %s list is open", (m
     },
   );
 });
+
+it.each(["model", "foreign key"])(
+  "retries one failed cursor in the %s list and reads past consecutive empty parts",
+  async (mode) => {
+    const user = userEvent.setup();
+    const { api, source, orders } = shop();
+    api.tableParts = [1, 0, 0];
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    await screen.findByRole("link", { name: /^Customers/ });
+    if (mode === "foreign key") {
+      await user.click(await screen.findByRole("button", { name: "More about Customer ID" }));
+      await user.click(screen.getByRole("combobox", { name: "What Customer ID points to" }));
+      await screen.findByRole("option", { name: /^Customers/ });
+    }
+    const area =
+      mode === "model"
+        ? screen
+        : within(screen.getByRole("listbox", { name: "What Customer ID points to" }));
+    const row = mode === "model" ? "link" : "option";
+    const requests = () =>
+      api.callsTo("GET", /table-list$/).map((call) => call.query?.get("cursor"));
+    const count = mode === "model" ? 1 : 2;
+    expect(requests()).toHaveLength(count);
+    api.wire.interrupt("GET", /table-list$/, () => refuse(503, "unavailable", "Try later."));
+    await user.click(area.getByRole("button", { name: "Show more" }));
+    const retry = await area.findByRole("button", { name: "Retry" });
+    expect(area.getByRole(row, { name: /^Customers/ })).toBeTruthy();
+    expect(requests()).toHaveLength(count + 1);
+    await user.click(retry);
+    await area.findByRole(row, { name: /^Orders/ });
+    expect(requests()).toHaveLength(count + 4);
+    expect(requests()[count + 1]).toEqual(requests()[count]);
+  },
+);

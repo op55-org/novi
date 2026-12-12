@@ -249,3 +249,28 @@ it.each(["revoke", "hide", "sync", "delete"])(
     );
   },
 );
+
+it("retries the failed part of the tables alone, leaving schemas and earlier choices in place", async () => {
+  const { api } = lake();
+  api.tableParts = [1, 0, 0];
+  openApp("/admin/permissions", api);
+  await screen.findByRole("list", { name: "Groups on Lake" });
+  const user = userEvent.setup();
+  await openPicker(user, "Analysts");
+  const list = within(await screen.findByRole("listbox", { name: "Schema or table" }));
+  await list.findByRole("option", { name: "T000 mart" });
+  api.interrupts.push({
+    method: "GET",
+    path: /table-list$/,
+    answer: () => refuse(503, "unavailable", "Try later."),
+  });
+  await user.click(list.getByRole("button", { name: "Show more" }));
+  const retry = await list.findByRole("button", { name: "Retry" });
+  expect(list.getByRole("option", { name: "T000 mart" })).toBeTruthy();
+  expect(tableReads(api)).toHaveLength(2);
+  await user.click(retry);
+  await list.findByRole("option", { name: "T001 mart" });
+  expect(tableReads(api)).toHaveLength(5);
+  expect(tableReads(api)[2]?.query?.get("cursor")).toBe(tableReads(api)[1]?.query?.get("cursor"));
+  expect(schemaReads(api)).toHaveLength(1);
+});

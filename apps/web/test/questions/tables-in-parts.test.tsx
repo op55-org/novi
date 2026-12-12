@@ -293,6 +293,7 @@ describe("a failed part", () => {
     async (mode) => {
       const api = shop();
       api.tables.push(...many(60, DATASOURCE, "t", "Table"));
+      api.tableParts = [15, 0, 0];
       const seen = observers();
       vi.stubGlobal("IntersectionObserver", seen.Observer);
       const user = userEvent.setup();
@@ -326,7 +327,9 @@ describe("a failed part", () => {
       await screen.findByText(mode === "sql" ? "t060" : "Table 060");
       const requests = asked(api, DATASOURCE);
       expect(requests[1]).toBeTruthy();
-      expect(requests).toEqual([null, requests[1], requests[1]]);
+      expect(requests.slice(0, 3)).toEqual([null, requests[1], requests[1]]);
+      expect(requests).toHaveLength(5);
+      expect(new Set(requests).size).toBe(4);
     },
   );
 });

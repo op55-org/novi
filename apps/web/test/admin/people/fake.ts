@@ -102,6 +102,7 @@ export class FakePeopleNovi {
   invitationAsks: string[][] = [];
   sources: DatasourceSummary[] = [];
   tables = new Map<string, TableMetadata[]>();
+  tableParts: readonly number[] = [];
   dataGrants = new Map<string, { revision: number; grants: DataGrant[] }>();
   /** By table id: why its row policy cannot be applied for the person asked about, as the server says it. */
   policyProblems = new Map<string, string>();
@@ -758,7 +759,11 @@ export class FakePeopleNovi {
     if (method === "GET" && tableList?.[1]) {
       if (!this.sources.some((s) => s.id === tableList[1]))
         return refuse(404, "not-found", "There is no such data source.");
-      return tableListAnswer(this.tables.get(tableList[1]) ?? [], { method, path, query, body });
+      return tableListAnswer(
+        this.tables.get(tableList[1]) ?? [],
+        { method, path, query, body },
+        { sizes: this.tableParts },
+      );
     }
     const tableFields = /^\/api\/v1\/datasources\/([^/]+)\/tables\/fields$/.exec(path);
     if (method === "POST" && tableFields?.[1]) {

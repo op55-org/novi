@@ -195,6 +195,7 @@ export class FakeQuestionApi {
   savedEmptyFirst = false;
   /** The same for the first part of the tables listed. */
   tablesEmptyFirst = false;
+  tableParts: readonly number[] = [];
   /** The values each field lists, by field id. */
   fieldValues = new Map<string, FilterValues>();
   /** What a run the server accepts answers: a result, or an error the server would send. */
@@ -616,7 +617,10 @@ export class FakeQuestionApi {
       call.path.startsWith(`/api/v1/datasources/${each.source.id}/`),
     );
     if (route === `GET /api/v1/datasources/${DATASOURCE}/table-list`) {
-      return tableListAnswer(this.tables, call, { emptyFirst: this.tablesEmptyFirst });
+      return tableListAnswer(this.tables, call, {
+        emptyFirst: this.tablesEmptyFirst,
+        sizes: this.tableParts,
+      });
     }
     if (route === `POST /api/v1/datasources/${DATASOURCE}/tables/fields`) {
       return tableFieldsAnswer(this.tables, call.body);
