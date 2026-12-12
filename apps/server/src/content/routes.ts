@@ -11,7 +11,7 @@ import { finishedByPage } from "../agents/drafts.ts";
 import { transaction } from "../db/transactions.ts";
 import type { Router } from "../http/router.ts";
 import { audit } from "../services/audit.ts";
-import { readSettings, updateSettings } from "../services/settings.ts";
+import { readBaseMap, readSettings, updateSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
 import {
   collectionChildren,
@@ -182,10 +182,13 @@ export function registerContentRoutes(router: Router, services: Services): void 
     downloadRows: services.pipeline.limits.downloadMaxRows,
     combineValues: services.pipeline.limits.combineValues,
   });
+  router.publicRoute(settingsRoutes.baseMap, async () => ({
+    baseMap: await readBaseMap(services.db, services.config),
+  }));
   router.route(settingsRoutes.get, async () => readSettings(services.db, limits()));
   router.route(settingsRoutes.update, async ({ subject, actor, body }) => {
     await transaction(services.db, async (tx) => {
-      const changed = await updateSettings(tx, body, {
+      const changed = await updateSettings(tx, services.config, body, {
         userId: subject.userId,
         at: services.clock.now(),
       });

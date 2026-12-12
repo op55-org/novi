@@ -137,6 +137,12 @@ async function runServer(
 ): Promise<void> {
   const runtime = await openRuntime(config, logger);
   logger.info(`Novi is starting. ${runtime.description}`, { mode: config.mode });
+  if (config.baseMapLoopbackHttp.length > 0) {
+    logger.warn(
+      "NOVI_BASE_MAP_LOOPBACK_HTTP lets viewers request map tiles over plain HTTP from their own machine. Leave it unset except when trying a stand-in.",
+      { places: config.baseMapLoopbackHttp.map((place) => `${place.host}:${place.port}`) },
+    );
+  }
   if (config.syncLoopbackHttp.length > 0) {
     // Said at every start: it opens ports of this machine to requests an administrator's address sends.
     logger.warn(

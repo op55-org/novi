@@ -1,4 +1,5 @@
 import {
+  type BaseMap,
   type Json,
   NoviError,
   type RouteContract,
@@ -37,6 +38,8 @@ export interface AppEnv {
     auth: Promise<Authenticated | null>;
     /** Set on a page Novi serves: the nonce its `<style>` elements carry (`http/web.ts`). */
     styleNonce?: string;
+    /** The same checked source the page received, for its image policy. */
+    baseMap?: BaseMap;
   };
 }
 

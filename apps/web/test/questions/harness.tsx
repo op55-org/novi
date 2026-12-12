@@ -665,6 +665,7 @@ export class FakeQuestionApi {
         weekStart: 1,
         runsKeptDays: 90,
         auditKeptDays: 730,
+        baseMap: null,
         revision: 0,
         limits: { downloadRows: this.downloadRows, combineValues: 100_000 },
       });

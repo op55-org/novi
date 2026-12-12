@@ -97,6 +97,15 @@ const days = (value: unknown): string | null =>
 
 /** Each instance setting, by the name the settings page gives it. */
 const SETTINGS: Record<keyof InstanceSettings, SettingWords> = {
+  baseMap: {
+    label: () => t("Street map"),
+    value: (map) =>
+      map === null
+        ? t("Off")
+        : typeof map === "object" && "tiles" in map && typeof map.tiles === "string"
+          ? shownName(map.tiles)
+          : null,
+  },
   siteName: {
     label: () => t("Site name"),
     value: (name) => (typeof name === "string" ? t("“{title}”", { title: shownName(name) }) : null),

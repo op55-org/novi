@@ -1,4 +1,4 @@
-import { NoviError } from "@novi/core";
+import { type BaseMap, NoviError, tileOrigins } from "@novi/core";
 import type { MiddlewareHandler } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import type { Config } from "../config.ts";
@@ -9,8 +9,9 @@ import type { AppEnv } from "./router.ts";
  *
  * The content security policy allows scripts, styles, fonts, images, and
  * workers from the site itself only, and no inline script or style, with
- * one exception for images and one for styles. Images may also come from
- * a `blob:` address, which only the page's own scripts can make: a chart
+ * exceptions for images and styles. Images may also come from the page's
+ * configured tile origins and from a `blob:` address, which only the
+ * page's own scripts can make: a chart
  * is saved as a PNG by drawing its SVG picture, as an image from such an
  * address, on a canvas. For styles, a page Novi serves names a nonce made
  * for that response alone (`styleNonce` in the context, set by the page's
@@ -43,10 +44,12 @@ const POLICY: readonly (readonly [string, readonly string[]])[] = [
  * The content security policy of a response; a page's `styleNonce`, which
  * must be base64 text, is added to `style-src`.
  */
-export function contentSecurityPolicy(styleNonce?: string): string {
+export function contentSecurityPolicy(styleNonce?: string, map?: BaseMap): string {
+  const images = map ? tileOrigins(map) : [];
   return POLICY.map(([directive, sources]) => {
-    const all =
-      directive === "style-src" && styleNonce ? [...sources, `'nonce-${styleNonce}'`] : sources;
+    const all = [...sources];
+    if (directive === "style-src" && styleNonce) all.push(`'nonce-${styleNonce}'`);
+    if (directive === "img-src") all.push(...images);
     return `${directive} ${all.join(" ")}`;
   }).join("; ");
 }
@@ -62,7 +65,10 @@ export function securityHeaders(config: Config): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     await others(c, next);
     // Written after the handler, which is what makes a page's nonce.
-    c.res.headers.set("Content-Security-Policy", contentSecurityPolicy(c.get("styleNonce")));
+    c.res.headers.set(
+      "Content-Security-Policy",
+      contentSecurityPolicy(c.get("styleNonce"), c.get("baseMap")),
+    );
   };
 }
 
