@@ -739,7 +739,7 @@ describe("stopping a statement", () => {
     const ends: ([string, null] | string | null)[] = ["Sleep", null, ["Killed", null]];
     for (const end of ends) {
       const { ask, asked } = killer(async () => [], ["Query", "Killed", end]);
-      expect(await stopThread(ask, 42, { pollMs: 1 })).toEqual({ confirmed: true });
+      expect(await stopThread(ask, 42, { pollMs: 1, graceMs: 500 })).toEqual({ confirmed: true });
       expect(asked[0]).toBe("KILL QUERY 42");
       expect(asked.slice(1)).toEqual(
         Array(3).fill("SELECT COMMAND, INFO FROM information_schema.PROCESSLIST WHERE ID = ? [42]"),
