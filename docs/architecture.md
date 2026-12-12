@@ -1973,9 +1973,9 @@ the server's memory, before its statement starts or as its result grows,
 the server not current, its wait for a turn running out) ends that run
 alone, and those of its person waiting on it where it was its person's
 share: the execution passes to the next run waiting on
-it, which starts it as itself, with its whole limit where the run before
-it was sent back for room, and waits what is left of its own time for a
-turn: the time it spent waiting on another run's execution, on this server
+it, which starts it as itself, with its whole limit where a run before
+it could not have its room once its statement had started, and waits what
+is left of its own time for a turn: the time it spent waiting on another run's execution, on this server
 or another, is not counted against it. Only what the statement did (it failed, its source refused it)
 reaches every run sharing it. A finished execution is not kept: later runs
 read the cache, if there is one.
@@ -2040,9 +2040,15 @@ each person's runs are.
   (`NOVI_QUERY_MAX_RESULT_MB`) with one or neither, as a first grant is
   taken, and runs its statement once more with it, where it cannot want
   for room: no run holds memory while it waits for a connection, which
-  only a run waiting for memory might give back. An execution runs its statement at
-  most twice on a server, whoever takes it over: a run that takes over a
-  statement whose run was sent back starts with its whole limit.
+  only a run waiting for memory might give back.
+- **A statement runs at most twice for want of room, whoever runs it.**
+  What a run met once its statement had started is its execution's to
+  remember: sent back for room, or refused because its wait to grow ran
+  out, the run that takes the execution over starts with its whole
+  limit, waiting for it holding nothing, its statement not started
+  again until it has it. Across servers the same: it is written to the
+  statement's claim (below), and the server that claims the statement
+  next reads it.
 - **Every wait has one budget.** A result's waits for room (to grow, and
   for its whole limit before it runs again) have 15 seconds together
   (`queueWaitMs`), beside its waits before its statement started; a wait
@@ -2454,7 +2460,15 @@ transaction, only while its token still holds the claim; a runner whose
 claim was taken over gives its result to its own runs and stores it
 nowhere. Or it marks the claim failed with its error, which every waiter
 gets. A claim whose run was refused for a reason of its own is given up,
-not failed, and another run claims it.
+not failed, and another run claims it. What the claim's runs learned
+about the statement's room (`reserved`: a run could not have its room
+once the statement had started) is written to the claim when it is
+learned, and stays with the key when the claim is given up (kept as
+`abandoned`, which any server may claim) or its lease lapses: the server
+that claims the statement next starts with its whole limit. A claim that
+ends with an outcome, or whose statement finished with nobody else
+waiting for its result, ends it; a claim given up and never claimed
+again is removed after an hour.
 
 - **Cancelling.** A run that leaves stops only its own wait. When the last
   run on the runner's server leaves, the runner asks whether any other

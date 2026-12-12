@@ -2008,6 +2008,9 @@ async function runClaimed(
       }
     })();
   });
+  // What was learned is the execution's on whichever server it runs: each takes the other's.
+  if (claim.reserved) control.learned.reserved = true;
+  else if (control.learned.reserved) void claim.learn();
   let executed: Executed;
   try {
     executed = await executeStatement(context, control, claim);
@@ -2069,16 +2072,18 @@ async function keep(
       if (entry !== null || claim === null) return;
     }
     if (claim === null) return;
-    if ((await claim.othersWaiting()) !== false) {
-      const entry = await cache.write(
-        key,
-        result,
-        { ...meta, expiresAt: 0, spread, kind: "handover" },
-        claim.write,
-      );
-      if (entry !== null) return;
+    if ((await claim.othersWaiting()) === false) {
+      await claim.forget();
+      return;
     }
-    await claim.abandon();
+    const entry = await cache.write(
+      key,
+      result,
+      { ...meta, expiresAt: 0, spread, kind: "handover" },
+      claim.write,
+    );
+    // Its waiters execute the statement themselves, from what this claim's runs learned.
+    if (entry === null) await claim.abandon();
   } catch (error) {
     if (!(error instanceof ClaimLost)) throw error;
     claim?.write.lost();
@@ -2246,6 +2251,7 @@ async function executeStatement(
           turnBy: context.turnBy,
           pause: control.pause,
           learned: control.learned,
+          onLearned: () => void claim?.learn(),
           onWait: () => control.setState("waiting"),
           onRun: () => control.setState("running"),
         },

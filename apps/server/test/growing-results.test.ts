@@ -385,6 +385,55 @@ describe("results that grow", () => {
     expect(await nothingHeld(server, [])).toEqual(NOTHING);
   });
 
+  it("run a statement whose run's wait to grow ran out at most once more, however many take it over", {
+    timeout: 120_000,
+  }, async () => {
+    cluster = await start(16 * MB, { queueWaitMs: 3_000 });
+    const on = cluster;
+    const server = on.servers[0]?.novi;
+    if (!server) throw new Error("No server.");
+    const { memory, executions, limits } = server.services.pipeline;
+    answerLarge(on, { tall: { batches: 8, bytes: MB } });
+    const tall = () => on.source.received.filter((each) => each.text.includes("'tall'")).length;
+    // Other work holds all but a first grant: the statement starts, and has nowhere to grow.
+    const busy = 16 * MB - limits.resultGrantBytes;
+    const others = await memory.reserve(null, busy, new AbortController().signal);
+    const gate = opening();
+    on.source.hold = () => gate.promise;
+    const statement = on.native("select 'tall' as n");
+    // Four runs of two people wait on one execution, which the first of them started.
+    const people: Person[] = ["analyst", "admin", "analyst", "admin"];
+    const runs: Promise<Answer>[] = [];
+    for (const [index, person] of people.entries()) {
+      runs.push(run(on, 0, person, statement));
+      await waitFor(() => executions.waiters === index + 1 && on.source.running === 1);
+    }
+    gate.open();
+    // The first run's wait to grow runs out, its statement started; the second takes the
+    // execution over, and its wait for its whole limit runs out with nothing started.
+    for (const answer of [await runs[0], await runs[1]]) {
+      expect(answer?.error).toMatchObject({
+        code: "rate-limited",
+        message: expect.stringMatching(BUSY),
+      });
+    }
+    // The third took it over there too: it waits for its whole limit, holding nothing.
+    await waitFor(() => executions.waiters === 2 && memory.waiting === 1);
+    expect({ received: tall(), stopped: on.source.stoppedReading, held: memory.held }).toEqual({
+      received: 1,
+      stopped: 1,
+      held: busy,
+    });
+    others.release();
+    const answered = await Promise.all([runs[2], runs[3]]);
+    expect(answered.map((answer) => (answer ? whole(answer) : null))).toEqual([
+      [null, 8, false],
+      [null, 8, false],
+    ]);
+    expect(tall()).toBe(2);
+    expect(await nothingHeld(server, [])).toEqual(NOTHING);
+  });
+
   it("let a client that stops reading hold a result only until it is found stalled", {
     timeout: 120_000,
   }, async () => {
@@ -568,6 +617,67 @@ for (const { kind, title } of ON) {
           received: 2,
           stopped: 1,
         });
+        others.release();
+        expect(await nothingHeld(first.novi, [])).toEqual(NOTHING);
+        expect(await nothingHeld(second.novi, [])).toEqual(NOTHING);
+      });
+
+      it("is started with its whole limit by the server that takes it over, as its runner learned", {
+        timeout: 120_000,
+      }, async () => {
+        cluster = await startCluster({
+          servers: 2,
+          database: kind,
+          statementLimit: 16,
+          delayMs: 20,
+          runLimits: { maxResultBytes: 16 * MB, heldResultBytes: 16 * MB, queueWaitMs: 5_000 },
+        });
+        const on = cluster;
+        const [first, second] = on.servers;
+        if (!first || !second) throw new Error("No servers.");
+        const here = first.novi.services.pipeline;
+        const there = second.novi.services.pipeline;
+        const busy = 16 * MB - here.limits.resultGrantBytes;
+        // On both servers other work holds all but a first grant.
+        const others = await here.memory.reserve(null, busy, new AbortController().signal);
+        const othersThere = await there.memory.reserve(null, busy, new AbortController().signal);
+        answerLarge(on, { learned: { batches: 6, bytes: MB } });
+        const claims = async () =>
+          rowsOf(
+            await on.db.execute(
+              sql`select status, reserved, server_id from ${sharedExecutions} order by status`,
+            ),
+          );
+        const started = run(on, 0, "analyst", on.native("select 'learned' as n"));
+        await waitFor(() => here.memory.growing === 1);
+        const remote = run(on, 1, "admin", on.native("select 'learned' as n"));
+        await waitFor(async () => {
+          const [row] = rowsOf(
+            await on.db.execute(sql`select count(*)::int as n from ${executionWaiters}`),
+          );
+          return Number(row?.n ?? 0) === 1;
+        });
+        // The runner's wait to grow runs out: it is refused, and its claim keeps what it learned.
+        expect((await started).error).toMatchObject({
+          code: "rate-limited",
+          message: expect.stringMatching(BUSY),
+        });
+        // The second server claims the statement where the first left it: with its place at the
+        // source, it waits for its whole limit, holding nothing, and sends its source nothing.
+        await waitFor(() => there.memory.waiting === 1);
+        expect(await claims()).toEqual([
+          { status: "running", reserved: true, server_id: second.novi.services.membership?.id },
+        ]);
+        expect({
+          received: on.source.received.length,
+          stopped: on.source.stoppedReading,
+          held: there.memory.held,
+        }).toEqual({ received: 1, stopped: 1, held: busy });
+        othersThere.release();
+        expect(whole(await remote)).toEqual([null, 6, false]);
+        expect(on.source.received.length).toBe(2);
+        // Finished, with nobody else waiting for its result: nothing of the claim stays.
+        await waitFor(async () => (await claims()).length === 0);
         others.release();
         expect(await nothingHeld(first.novi, [])).toEqual(NOTHING);
         expect(await nothingHeld(second.novi, [])).toEqual(NOTHING);

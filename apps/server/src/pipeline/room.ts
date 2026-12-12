@@ -38,6 +38,11 @@ import {
  *   running out first is the statement's (`query-timeout`). Which it is,
  *   is known by what the wait was told (`MemoryRefusal.why`) and by which
  *   of the two bounded it, decided before it began.
+ * - **What a statement met once it had started is its execution's to
+ *   remember** (`RoomRefusal.started`): whichever way its run could not
+ *   have its room, a wait that ran out included, the next to run the
+ *   statement reserves its whole limit before it starts. So a statement
+ *   runs at its source at most twice for want of room, whoever runs it.
  */
 
 /** The one budget of a result's waits for room (`queueWaitMs`), spent as they wait. */
@@ -68,6 +73,12 @@ export class WaitBudget {
 export interface RoomRefusal {
   /** Whether running again with its whole limit reserved would give it its room. */
   again: boolean;
+  /**
+   * Whether the run's statement had started at its source when it was
+   * refused: it had taken its first room, or its driver had started it
+   * without one.
+   */
+  started: boolean;
   /** What the run is refused with where it does not run again. */
   error: MemoryRefusal;
 }
@@ -155,7 +166,9 @@ export class ServerRoom implements RunRoom {
       if (whole) await budget.spend(() => place.turn(signal, performance.now() + budget.left));
       else await place.turn(signal, turnBy);
     } catch (error) {
-      if (error instanceof MemoryRefusal) this.#refusal = { again: false, error };
+      if (error instanceof MemoryRefusal) {
+        this.#refusal = { again: false, started: false, error };
+      }
       throw error;
     } finally {
       resume();
@@ -169,7 +182,15 @@ export class ServerRoom implements RunRoom {
    * holds its connection meanwhile.
    */
   async ready(): Promise<void> {
-    while (!this.first()) await this.turn();
+    while (!this.first()) {
+      try {
+        await this.turn();
+      } catch (error) {
+        // Its statement started without its first room: what it met there is its execution's.
+        if (this.#refusal !== null) this.#refusal = { ...this.#refusal, started: true };
+        throw error;
+      }
+    }
   }
 
   async ask(bytes: number): Promise<void> {
@@ -211,7 +232,7 @@ export class ServerRoom implements RunRoom {
     } catch (error) {
       if (!(error instanceof MemoryRefusal)) throw error;
       if (error.why === "waited" && byDeadline) throw stoppedError("timeout");
-      this.#refusal = { again: error.why !== "waited", error };
+      this.#refusal = { again: error.why !== "waited", started: true, error };
       throw error;
     }
   }
@@ -238,6 +259,7 @@ export class ServerRoom implements RunRoom {
     // Dropped where it was measured: the run runs again with its whole limit reserved.
     this.#refusal ??= {
       again: !this.#options.whole,
+      started: true,
       error: new MemoryRefusal("waited", false, this.#options.memory.waitMs),
     };
     return false;
@@ -284,13 +306,18 @@ export interface WithRoomOptions extends Omit<ServerRoomOptions, "whole"> {
    * it could not have its room, every run after reserves its whole limit.
    */
   learned: { reserved: boolean };
+  /** Told when the execution learns it, once: for where another server reads it. */
+  onLearned?: (() => void) | undefined;
 }
 
 /**
  * Runs `attempt` with a room that grows, and once more with its whole
  * limit reserved where the first could not have its room: a standstill
  * chose it (the server's, or its person's at their share), or a row was
- * dropped. Between the two the run gives back everything it held (the
+ * dropped. A run whose wait for room ran out once its statement had
+ * started is refused, and its execution has learned as much: whoever
+ * runs the statement next starts with its whole limit. Between the two
+ * the run gives back everything it held (the
  * attempt releases its connection and rows as it fails or returns); it
  * then takes its turn for a connection again holding nothing, and takes
  * its whole limit with one (`ServerRoom.first`), its waits within what
@@ -303,6 +330,15 @@ export async function withRoom<T>(
   attempt: (room: ServerRoom) => Promise<Attempt<T>>,
 ): Promise<{ value: T; room: ServerRoom }> {
   const { signal, learned } = options;
+  /** Whether a run refused so runs again; what its statement met once started is learned either way. */
+  const sentBack = (refused: RoomRefusal): boolean => {
+    const again = refused.again && !learned.reserved && !signal.aborted;
+    if (refused.started && !learned.reserved) {
+      learned.reserved = true;
+      options.onLearned?.();
+    }
+    return again;
+  };
   for (;;) {
     const room = new ServerRoom({ ...options, whole: learned.reserved });
     let outcome: Attempt<T>;
@@ -312,19 +348,13 @@ export async function withRoom<T>(
       room.release();
       const refused = room.refusal;
       if (refused === null) throw error;
-      if (refused.again && !learned.reserved && !signal.aborted) {
-        learned.reserved = true;
-        continue;
-      }
+      if (sentBack(refused)) continue;
       throw refused.error;
     }
     const refused = room.refusal;
     if (refused !== null && outcome.cut) {
       room.release();
-      if (refused.again && !learned.reserved && !signal.aborted) {
-        learned.reserved = true;
-        continue;
-      }
+      if (sentBack(refused)) continue;
       throw refused.error;
     }
     return { value: outcome.value, room };
