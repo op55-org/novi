@@ -1026,10 +1026,14 @@ async function authorized(
  * settings or metadata changed, the person's row policies changed, or it
  * is older than it may be) ends here, so the page says its rows are out of
  * date, not why the question, its order, or its place would not run now.
+ * A question over several data sources has no reading to go on from: its
+ * window is refused in its own words (`severalSources`), whatever token it
+ * names.
  */
 function openWindowReading(context: RunContext, access: GraphAccess): void {
   const window = context.spec.window;
   if (window === undefined || window.token === null) return;
+  if (need(context.graph, "resolve").combined) return;
   const { services } = context.env;
   const reading = openReading(services.secrets, window.binding, window.token);
   const source = need(context.datasource, "load");
