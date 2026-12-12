@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MemoryRefusal, type MemoryPerson, ResultMemory } from "../src/pipeline/memory.ts";
+import { type MemoryPerson, MemoryRefusal, ResultMemory } from "../src/pipeline/memory.ts";
 import { type Attempt, ServerRoom, WaitBudget, withRoom } from "../src/pipeline/room.ts";
 
 /**

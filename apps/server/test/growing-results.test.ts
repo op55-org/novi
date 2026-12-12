@@ -290,6 +290,52 @@ describe("results that grow", () => {
     expect(await nothingHeld(server, [])).toEqual(NOTHING);
   });
 
+  it("run a statement sent back for room at most twice, whoever takes it over, and refuse with a run refused at its person's share that person's runs waiting on it", {
+    timeout: 120_000,
+  }, async () => {
+    // Results of at most 16 MB in 32: one person's share is 16.
+    cluster = await start(32 * MB, { queueWaitMs: 3_000 });
+    const on = cluster;
+    const server = on.servers[0]?.novi;
+    if (!server) throw new Error("No server.");
+    const { memory, executions } = server.services.pipeline;
+    const analyst = await idOf(on, "analyst");
+    answerLarge(on, {
+      kept: { batches: 4, bytes: MB },
+      wide: { batches: 2, bytes: 6 * MB },
+    });
+    // The analyst keeps a result they do not read: with it, their whole limit passes their share.
+    const unread = await open(on, 0, "analyst", on.native("select 'kept' as n"));
+    await waitFor(() => on.source.completed === 1);
+    const kept = memory.heldBy(analyst);
+    // Room for a first grant beside it, and not for the wide row past it.
+    const others = await memory.reserve(null, 27 * MB - kept, new AbortController().signal);
+    const statement = on.native("select 'wide' as n");
+    const first = run(on, 0, "analyst", statement);
+    // Its row is dropped, its run sent back to wait, holding nothing, for its whole limit.
+    await waitFor(() => on.source.stoppedReading === 1 && memory.waiting === 1);
+    // The analyst asks again, and another person asks the same: both wait on that execution.
+    const again = run(on, 0, "analyst", statement);
+    const other = run(on, 0, "admin", statement);
+    await waitFor(() => executions.waiters === 3);
+    // The analyst's wait runs out at their share: their runs waiting on it are refused with it.
+    const [refused, refusedToo] = await Promise.all([first, again]);
+    for (const answer of [refused, refusedToo]) {
+      expect(answer.error).toMatchObject({
+        code: "rate-limited",
+        message: expect.stringMatching(OWN_SHARE),
+      });
+    }
+    // The other person takes it over where it was: waiting for its whole limit, not run again.
+    await waitFor(() => executions.waiters === 1 && memory.waiting === 1);
+    expect(on.source.received.filter((each) => each.text.includes("'wide'")).length).toBe(1);
+    others.release();
+    expect(whole(await other)).toEqual([null, 2, false]);
+    expect(on.source.received.filter((each) => each.text.includes("'wide'")).length).toBe(2);
+    await unread.cancel();
+    expect(await nothingHeld(server, [])).toEqual(NOTHING);
+  });
+
   it("let a client that stops reading hold a result only until it is found stalled", {
     timeout: 120_000,
   }, async () => {

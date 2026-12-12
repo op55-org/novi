@@ -5165,7 +5165,8 @@ packages named in configuration is on the [roadmap](roadmap.md).
   Several servers on one database are tested on PGlite, with statements
   held between a server's steps, and on a PostgreSQL server, each with
   pools of their own; `pnpm several-servers` runs real server processes on
-  one PostgreSQL, stopped, killed, and suspended.
+  one PostgreSQL, stopped, killed, and suspended, and one with a 1 GB heap
+  under sixteen wide results at once.
   A question over several data sources is answered combined and as one
   source answers it, value for value: on SQLite with DuckDB, and on
   PostgreSQL with ClickHouse and with MariaDB servers the tests start
