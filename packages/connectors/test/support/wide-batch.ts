@@ -20,7 +20,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DuckDBInstance } from "@duckdb/node-api";
 import { isNoviError } from "@novi/core";
-import { type SyncedColumn, type SyncedRow, WorkingCopy } from "../../src/index.ts";
+import type { SyncedColumn, SyncedRow } from "../../src/index.ts";
+// This process is the writer under measurement. Include the binding in its RSS.
+import { WorkingCopy } from "../../src/synced/store.ts";
 
 const [columnsText, perBatchText, rowsText, firstText] = process.argv.slice(2);
 const total = Number(columnsText);

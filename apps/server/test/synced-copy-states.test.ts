@@ -301,7 +301,7 @@ describe("starting a copy over", () => {
             base: null,
             tempDirectory: folder,
           });
-          copy.close();
+          await copy.close();
           await server.services.db
             .update(syncedCopies)
             .set({

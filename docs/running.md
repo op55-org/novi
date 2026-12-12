@@ -219,7 +219,9 @@ to the application's own process and memory.
 | SQLite file | Up to “Queries at once” per source, 2 by default, at most 16 | 1 GiB |
 | DuckDB file or data files | One per open source pool | 1 GiB plus the source's memory setting, 2,048 MiB by default |
 | Reading a synced copy | One per open copy pool | 2 GiB |
+| Writing a synced copy | One per active sync pass | 1 GiB plus 500 MiB for the widest tables |
 | Combining a question | One per simultaneous step, 2 by default | 1 GiB plus `NOVI_COMBINE_MEMORY_MB`, 256 MiB by default |
+| Creating sample data or checking the combining engine's version | One per operation, only while it runs | 1 GiB |
 
 Count a connection test or a pool still finishing work after a settings
 change separately. Hosts open on demand. Unused pool members exit after

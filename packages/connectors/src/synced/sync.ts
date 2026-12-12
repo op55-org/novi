@@ -1,7 +1,7 @@
 import { isNoviError } from "@novi/core";
 import { throttledFor } from "./errors.ts";
-import type { WorkingCopy } from "./store.ts";
 import type { PullBatch, PullEnd, SyncedConnection } from "./types.ts";
+import type { WorkingCopy } from "./writer.ts";
 
 /**
  * One pass of a synced source's sync: reads every table the service has

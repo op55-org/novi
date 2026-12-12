@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -101,11 +102,8 @@ async function pass(options: { signal?: AbortSignal; now?: () => number; until?:
       until: options.until ?? Number.POSITIVE_INFINITY,
       ...(options.now ? { now: options.now } : {}),
     });
-    if (!end.finished) {
-      copy.close();
-      return end;
-    }
-    const marks = copy.marks();
+    if (!end.finished) return end;
+    const marks = await copy.marks();
     const declaration = await copy.finish();
     generation++;
     const file = join(folder, `copy-${generation}.duckdb`);
@@ -114,6 +112,7 @@ async function pass(options: { signal?: AbortSignal; now?: () => number; until?:
     published = { file, declaration, marks };
     return end;
   } finally {
+    await copy.close();
     await connection.close();
   }
 }
@@ -369,7 +368,7 @@ describe("a sync after the first", () => {
       published = { file: working.replace("work-", "copy-"), declaration, marks: {} };
       await rename(working, published.file);
     } finally {
-      copy.close();
+      await copy.close();
     }
     expect(await query("SELECT id, name FROM teams ORDER BY id")).toEqual([
       [1n, "New"],
@@ -695,7 +694,7 @@ describe("a full read of items of several shapes", () => {
         { name: "amount", type: "text" },
       ]);
     } finally {
-      copy.close();
+      await copy.close();
     }
     const instance = await DuckDBInstance.create(workingFile(), { access_mode: "READ_ONLY" });
     const connection = await instance.connect();
@@ -740,7 +739,7 @@ describe("a column's type as batches widen it", () => {
       await copy.end("things", { mark: null });
       declaration = await copy.finish();
     } finally {
-      copy.close();
+      await copy.close();
     }
     const instance = await DuckDBInstance.create(file, { access_mode: "READ_ONLY" });
     const connection = await instance.connect();
@@ -911,7 +910,7 @@ describe("a sync that stops", () => {
         if (batches === 4) stop.abort();
       },
     });
-    copy.close();
+    await copy.close();
     expect(end).toMatchObject({ finished: false, stoppedBy: "stopped" });
     const pagesBefore = feed.pages;
     const second = await pass();
@@ -1034,5 +1033,50 @@ describe("questions on a copy", () => {
         "SELECT current_setting('home_directory'), current_setting('secret_directory'), current_setting('allow_persistent_secrets')",
       ),
     ).toEqual([["/nonexistent", "/nonexistent/secrets", false]]);
+  });
+});
+
+describe("losing a copy's host", () => {
+  async function killAt(method: string, work: () => Promise<unknown>) {
+    const requests = channel("novi.engine.request");
+    let killed = false;
+    const watch = (event: unknown) => {
+      const call = event as { pid: number; method: string };
+      if (!killed && call.method === method) {
+        killed = true;
+        process.kill(call.pid, "SIGKILL");
+      }
+    };
+    requests.subscribe(watch);
+    try {
+      await expect(work()).rejects.toMatchObject({
+        code: "query-failed",
+        message: expect.stringContaining("engine was restarted"),
+      });
+      expect(killed).toBe(true);
+    } finally {
+      requests.unsubscribe(watch);
+    }
+  }
+  it("fails the read and opens the same published file again", async () => {
+    seed();
+    await pass();
+    const connection = await open();
+    try {
+      const read = () => rows(connection, "SELECT count(*) FROM people");
+      await killAt("next", read);
+      expect(await read()).toEqual([[3n]]);
+    } finally {
+      await connection.close();
+    }
+  });
+  it("never publishes a failed write and resumes in another process", async () => {
+    seed();
+    await pass();
+    feed.put("people", { id: 4, name: "Di" });
+    await killAt("write", () => pass());
+    expect(await query("SELECT count(*) FROM people")).toEqual([[3n]]);
+    expect(await pass()).toMatchObject({ finished: true });
+    expect(await query("SELECT count(*) FROM people")).toEqual([[4n]]);
   });
 });

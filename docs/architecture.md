@@ -1375,6 +1375,13 @@ the signal and clock, and counts the stop until it is confirmed.
   to confirm within two seconds the server kills the host. Other
   cursors there fail with instructions to run the question again.
   A synced copy uses this same driver with just its own file.
+- Each sync pass owns a separate writer. Novi supplies its SQL, but
+  values from the service can still exhaust memory or fail in the
+  binding. The writer receives copy paths, table declarations, batches
+  and progress marks. Service access stays in the server. A failed
+  pass never publishes. A later pass resumes at a committed batch.
+- A temporary SQLite host builds the sample database. The server
+  publishes the file only after the host has finished and exited.
 - Combining opens a private process for the step's in-memory database.
   Each input is loaded before the next. Closing drops the process and
   its entire database.

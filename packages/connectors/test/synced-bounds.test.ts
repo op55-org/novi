@@ -59,7 +59,7 @@ async function withCopy<T>(
     for (const table of tables) await copy.start(table);
     return await work(copy, folder);
   } finally {
-    copy.close();
+    await copy.close();
   }
 }
 

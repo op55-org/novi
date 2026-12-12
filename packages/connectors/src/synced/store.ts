@@ -1,14 +1,8 @@
 import { createHash } from "node:crypto";
 import { constants, copyFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
-import {
-  type DuckDBConnection,
-  DuckDBDataChunk,
-  DuckDBInstance,
-  type DuckDBValue,
-  VARCHAR,
-} from "@duckdb/node-api";
-import { isNoviError, type Json, NoviError } from "@novi/core";
+import type { DuckDBConnection, DuckDBInstance, DuckDBValue } from "@duckdb/node-api";
+import { isNoviError, type Json, NoviError } from "@novi/core/engine";
 import { messageOf } from "../errors.ts";
 import { copyNames, RESERVED_PREFIX } from "./names.ts";
 import type {
@@ -237,6 +231,9 @@ const KIB_PER_COLUMN = 256;
 
 /** The most columns a table of a copy has: wider ones fail, naming the table. */
 export const MAX_COLUMNS = 2_000;
+
+/** The most memory the writer can request for a table. */
+export const WIDEST_WRITER_MB = Math.ceil((KIB_PER_COLUMN * MAX_COLUMNS) / 1024);
 
 /**
  * The most values one batch may hold: each row's values given (a column a
@@ -766,6 +763,7 @@ export class WorkingCopy {
       await copyFile(base.file, options.file, constants.COPYFILE_FICLONE);
     }
     const memoryMb = options.memoryLimitMb ?? WRITER_MEMORY_MB;
+    const { DuckDBInstance } = await import("@duckdb/node-api");
     const instance = await DuckDBInstance.create(":memory:", {
       autoinstall_known_extensions: "false",
       autoload_known_extensions: "false",
@@ -1448,6 +1446,7 @@ export class WorkingCopy {
     );
     let bytes = 0;
     // Rows are made into text a chunk at a time, so a large batch is never held as text whole.
+    const { DuckDBDataChunk, VARCHAR } = await import("@duckdb/node-api");
     const appender = await this.#connection.createAppender(temporary(table), "main", "temp");
     try {
       for (let start = 0; start < rows.count; start += CHUNK_ROWS) {
