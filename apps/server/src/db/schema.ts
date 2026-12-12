@@ -1146,7 +1146,11 @@ export const queryExecutions = pgTable(
     rowCount: integer("row_count"),
     cacheHit: boolean("cache_hit").notNull().default(false),
     errorCode: text("error_code"),
-    /** For a window of a table's reading: the reading's id, the same for each of its windows. */
+    /**
+     * For a window of a table's reading: the reading's id, the same for each
+     * of its windows. Nothing reads by it yet, so it has no index: building
+     * one on a large installation blocks the runs servers record meanwhile.
+     */
     readingId: uuid("reading_id"),
     /** What the statement read in the engine, by its account; null where it does not say, or nothing ran. */
     rowsRead: bigint("rows_read", { mode: "number" }),
@@ -1166,7 +1170,6 @@ export const queryExecutions = pgTable(
   (t) => [
     index("query_executions_started_idx").on(t.startedAt),
     index("query_executions_user_idx").on(t.userId),
-    index("query_executions_reading_idx").on(t.readingId),
   ],
 );
 

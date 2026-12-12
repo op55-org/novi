@@ -2960,21 +2960,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "query_executions_reading_idx": {
-          "name": "query_executions_reading_idx",
-          "columns": [
-            {
-              "expression": "reading_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {

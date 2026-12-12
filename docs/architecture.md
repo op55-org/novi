@@ -3296,8 +3296,11 @@ server to the rows they select.
   and their other tabs get the turns left; other people are not slowed.
 - Every window and totals statement writes its `query_executions` row and
   is counted at its source as any run is. The rows of one reading carry
-  its id (`reading_id`, indexed), so a record of a person's runs can show
-  a reading as one line; no screen shows that record yet.
+  its id (`reading_id`), so a record of a person's runs can show a
+  reading as one line; no screen shows that record yet, and nothing reads
+  by it, so it has no index: one comes with the first thing that does,
+  since building it blocks the runs a large installation records
+  meanwhile.
 
 **Where each part runs**
 
