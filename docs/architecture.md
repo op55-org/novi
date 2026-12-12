@@ -1549,6 +1549,11 @@ waits for Retry, which asks only for that cursor. Searches use the route's
 by schema and name. A partial search cannot establish that an unqualified
 name is unique.
 
+The table cache holds a table by source, schema and name and shares that
+entry with reads by id. A save stops older reads before updating both
+keys and the listed summaries. It reads pending parts again, and searches
+after a rename, since a table can enter a search as well as leave it.
+
 ### Synced sources
 
 Some services hold data people want to chart but cannot answer Novi's

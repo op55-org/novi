@@ -1,10 +1,18 @@
-import type { TableMetadata } from "@novi/core";
+import { metadataRoutes, type TableMetadata } from "@novi/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createQueryClient, fetchTables, type TableAddress, tableKey } from "../src/api/index.ts";
+import {
+  apiQuery,
+  createQueryClient,
+  fetchTables,
+  savedTable,
+  type TableAddress,
+  tableByIdQuery,
+  tableKey,
+} from "../src/api/index.ts";
 import { sqlCatalog } from "../src/features/questions/sql/source.ts";
 import { customers, DATASOURCE, orders } from "./questions/fixtures.tsx";
 import { tableFieldsAnswer, tableListAnswer } from "./tables.ts";
-import { type Call, refuse, Wire } from "./wire.ts";
+import { type Call, ok, refuse, Wire } from "./wire.ts";
 
 /**
  * The page's cache of tables with their fields: the tables asked for at one
@@ -129,4 +137,58 @@ it("completes an exact table beyond the first part, and never guesses from a par
   expect(await catalog.table({ schema: null, name: "orders" })).toBeUndefined();
   await catalog.tables("x".repeat(201));
   expect(wire.calls.at(-1)?.query?.get("q")).toHaveLength(200);
+});
+
+describe.each(["before", "after"])("a read answered %s a save", (order) => {
+  it.each(["list", "id", "name"])("keeps the save by %s", async (kind) => {
+    const client = createQueryClient();
+    const wire = new Wire((call) =>
+      call.method === "POST"
+        ? tableFieldsAnswer([orders], call.body)
+        : call.path.endsWith("table-list")
+          ? tableListAnswer([orders], call)
+          : ok(orders),
+    );
+    vi.stubGlobal("fetch", wire.fetch);
+    const held = wire.hold(kind === "name" ? "POST" : "GET", /./);
+    const listed = apiQuery(metadataRoutes.tableList, {
+      params: { id: DATASOURCE },
+      query: { limit: 50 },
+    });
+    const opened = tableByIdQuery(client, orders.id);
+    const address = at(DATASOURCE, orders.name);
+    const read = (
+      kind === "list"
+        ? client.fetchQuery(listed)
+        : kind === "id"
+          ? client.fetchQuery(opened)
+          : fetchTables(client, [address])
+    ).catch(() => undefined);
+    await vi.waitFor(() => expect(held.count()).toBe(1));
+    if (order === "before") {
+      held.end();
+      await read;
+    }
+    savedTable(client, { ...orders, displayName: "Incoming" }, ["displayName"]);
+    held.end();
+    await read;
+    expect(client.getQueryData(opened.queryKey)?.displayName).toBe("Incoming");
+    expect(client.getQueryData<TableMetadata>(tableKey(address))?.displayName).toBe("Incoming");
+    expect(client.getQueryData(listed.queryKey)?.tables[0]?.displayName).toBe(
+      kind === "list" && order === "before" ? "Incoming" : undefined,
+    );
+  });
+});
+it("reads searches again when a rename changes which lists include the table", async () => {
+  const client = createQueryClient();
+  let table = { ...orders, displayName: "Incoming" };
+  const wire = new Wire((call) => tableListAnswer([table], call));
+  vi.stubGlobal("fetch", wire.fetch);
+  const catalog = sqlCatalog(client, DATASOURCE);
+  expect((await catalog.tables("Incoming")).tables).toHaveLength(1);
+  expect((await catalog.tables("Outgoing")).tables).toHaveLength(0);
+  table = { ...table, displayName: "Outgoing" };
+  savedTable(client, table, ["displayName"]);
+  expect((await catalog.tables("Incoming")).tables).toHaveLength(0);
+  expect((await catalog.tables("Outgoing")).tables).toHaveLength(1);
 });

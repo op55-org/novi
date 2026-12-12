@@ -4,7 +4,6 @@ import {
   metadataRoutes,
   TABLE_EDITS,
   type TableMetadata,
-  type TableSummary,
 } from "@novi/core";
 import { notifyManager, type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
@@ -17,7 +16,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { apiKey, call, tablesKey } from "../../../api/index.ts";
+import { apiKey, call, savedTable, tablesKey } from "../../../api/index.ts";
 import { isAbort } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { ConfirmDialog, useToast } from "../../../ui/index.ts";
@@ -94,13 +93,6 @@ function merge<T extends { edited?: readonly string[] | undefined }>(
   next.edited = edits.filter((key) => marked.has(key));
   return next as T;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null;
-
-/** Whether a value held under a list's key is one part of the list. */
-const isPart = (value: unknown): value is { tables: TableSummary[] } =>
-  isRecord(value) && Array.isArray(value.tables);
 
 /** What a save says when it is done. */
 export interface SaveNotices {
@@ -263,49 +255,19 @@ export class ModelSaves {
     return undefined;
   }
 
-  /**
-   * Puts what an answer says about `keys` in the table's entry and in the
-   * rows of its lists, and nothing else. A table's change of whether people
-   * see it changes which lists hold it: those are read again when next shown.
-   */
+  /** Merge only what this save changed, preserving edits to other fields. */
   #apply(save: PendingSave, answer: TableMetadata | Field): void {
+    const table = this.#table(save.tableId);
+    if (!table) return;
     const keys = keysOf(save.change);
     const target = save.target;
-    this.#queryClient.setQueriesData<TableMetadata | null>(
-      { queryKey: tablesKey(this.#datasourceId) },
-      (table) => {
-        if (!table) return table;
-        if (target.kind === "table") {
-          return table.id === target.id ? merge(table, answer, keys, TABLE_EDITS) : table;
-        }
-        if (!table.fields.some((field) => field.id === target.id)) return table;
-        return {
-          ...table,
-          fields: table.fields.map((field) =>
-            field.id === target.id ? merge(field, answer, keys, FIELD_EDITS) : field,
-          ),
-        };
-      },
-    );
-    if (target.kind !== "table") return;
-    const lists = [...apiKey(metadataRoutes.tableList), { id: this.#datasourceId }];
-    const row = (table: TableSummary) =>
-      table.id === target.id ? merge(table, answer, keys, TABLE_EDITS) : table;
-    // A list is held a part at a time (each part its own entry) or as the parts of one entry.
-    this.#queryClient.setQueriesData<unknown>({ queryKey: lists }, (data: unknown) => {
-      if (isPart(data)) return { ...data, tables: data.tables.map(row) };
-      if (isRecord(data) && Array.isArray(data.pages)) {
-        return {
-          ...data,
-          pages: data.pages.map((page) =>
-            isPart(page) ? { ...page, tables: page.tables.map(row) } : page,
-          ),
-        };
-      }
-      return data;
-    });
-    if (keys.includes("visible")) {
-      void this.#queryClient.invalidateQueries({ queryKey: lists, refetchType: "none" });
+    if (target.kind === "table") {
+      savedTable(this.#queryClient, merge(table, answer, keys, TABLE_EDITS), keys);
+    } else {
+      const fields = table.fields.map((field) =>
+        field.id === target.id ? merge(field, answer, keys, FIELD_EDITS) : field,
+      );
+      savedTable(this.#queryClient, { ...table, fields }, []);
     }
   }
 

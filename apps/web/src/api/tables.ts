@@ -1,4 +1,10 @@
-import { metadataRoutes, TABLES_PER_READ, type TableMetadata, type TableName } from "@novi/core";
+import {
+  metadataRoutes,
+  type RouteResponse,
+  TABLES_PER_READ,
+  type TableMetadata,
+  type TableName,
+} from "@novi/core";
 import { type QueryClient, queryOptions, useQueries, useQueryClient } from "@tanstack/react-query";
 import { call } from "./api.ts";
 import { apiKey } from "./queries.ts";
@@ -74,9 +80,52 @@ export function tableByIdQuery(queryClient: QueryClient, id: string) {
     queryKey: apiKey(metadataRoutes.table, { params: { id } }),
     queryFn: async ({ signal }) => {
       const table = await call(metadataRoutes.table, { params: { id } }, { signal });
-      holdTable(queryClient, table);
+      if (!signal.aborted) holdTable(queryClient, table);
       return table;
     },
+  });
+}
+
+type TableList = RouteResponse<typeof metadataRoutes.tableList>;
+const listsKey = (datasourceId: string) => [
+  ...apiKey(metadataRoutes.tableList),
+  { id: datasourceId },
+];
+
+/**
+ * Publish one save under both keys. Cancellation reverts a pending read
+ * synchronously, before the write. A part still on its way might contain
+ * this table, and a rename can add a match as well as take one away.
+ */
+export function savedTable(
+  client: QueryClient,
+  table: TableMetadata,
+  changed: readonly string[],
+): void {
+  const byId = apiKey(metadataRoutes.table, { params: { id: table.id } });
+  for (const queryKey of [byId, tableKey(addressOf(table))]) {
+    void client.cancelQueries({ queryKey, exact: true });
+    client.setQueryData(queryKey, table);
+  }
+  if (changed.length === 0) return;
+  const queryKey = listsKey(table.datasourceId);
+  void client.resetQueries({
+    queryKey,
+    predicate: (query) => {
+      const input = query.queryKey[3];
+      return (
+        query.state.fetchStatus === "fetching" ||
+        (typeof input === "object" &&
+          input !== null &&
+          ((changed.includes("displayName") && "q" in input) ||
+            (changed.includes("visible") && "buildable" in input)))
+      );
+    },
+  });
+  const { fields: _, ...summary } = table;
+  client.setQueriesData<TableList>({ queryKey }, (part) => {
+    if (!part?.tables.some((row) => row.id === table.id)) return undefined;
+    return { ...part, tables: part.tables.map((row) => (row.id === table.id ? summary : row)) };
   });
 }
 
