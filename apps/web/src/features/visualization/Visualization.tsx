@@ -21,6 +21,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { locale, t } from "../../i18n/index.ts";
 import {
@@ -34,7 +35,6 @@ import {
   PopoverTrigger,
 } from "../../ui/index.ts";
 import type {
-  ColumnSort,
   HeaderSort,
   TableReading,
   TableReads,
@@ -46,6 +46,7 @@ import type {
 } from "./contracts.ts";
 import type { DrawOutcome } from "./drawing/index.tsx";
 import { VisualizationIcon } from "./icons.tsx";
+import { keptView, orderKey } from "./keptView.ts";
 import { type Loaded, useDrawingModule, useImplementation } from "./loading.ts";
 import { useVisualizationRegistry } from "./registry.tsx";
 import { VisualizationSkeleton } from "./Skeleton.tsx";
@@ -248,11 +249,12 @@ export const Visualization = memo(function Visualization({
 
   // A table the row limit cut, on a page that can ask for its windows: it reads on where the
   // server says it can, or, where its rows came in no particular order, once a header sorts it.
-  const [chosenSort, setChosenSort] = useState<{
-    result: ResultSet;
-    reads: string;
-    sort: ColumnSort[];
-  } | null>(null);
+  // The sort chosen so is the table's view, which the page keeps (`TableReads.view`), or else
+  // this drawing does.
+  const [ownView] = useState(keptView);
+  const kept = reads?.view ?? ownView;
+  const keptVersion = useSyncExternalStore(kept.subscribe, kept.version);
+  const pageOrder = orderKey(headerSort?.sorted ?? []);
   const cutTable =
     reads !== undefined &&
     state.kind === "draw" &&
@@ -262,10 +264,14 @@ export const Visualization = memo(function Visualization({
       ? state.result
       : null;
   const readsOn = cutTable?.readsOn;
-  const sortedFirst =
-    chosenSort !== null && chosenSort.result === cutTable && chosenSort.reads === reads?.key
-      ? chosenSort.sort
-      : undefined;
+  // As the view was last kept or chosen, over the page's order, of columns the answer has.
+  const sortedFirst = useMemo(() => {
+    const view = cutTable === null ? null : kept.current();
+    if (cutTable === null || view === null || view.over !== pageOrder) return undefined;
+    if (view.sort.length === 0) return undefined;
+    const names = new Set(cutTable.columns.map((column) => column.name));
+    return view.sort.every((each) => names.has(each.column)) ? view.sort : undefined;
+  }, [cutTable, kept, keptVersion, pageOrder]);
   const reading = useMemo((): TableReading | undefined => {
     if (cutTable === null || reads === undefined) return undefined;
     if (readsOn === true) return { reads };
@@ -287,12 +293,11 @@ export const Visualization = memo(function Visualization({
     ) {
       return headerSort;
     }
-    const key = reads.key;
     return {
       sorted: headerSort?.sorted ?? [],
-      onSort: (sort) => setChosenSort({ result: cutTable, reads: key, sort }),
+      onSort: (sort) => kept.choose(pageOrder, sort),
     };
-  }, [cutTable, reads, reading, readsOn, headerSort]);
+  }, [cutTable, reads, reading, readsOn, headerSort, kept, pageOrder]);
   const isReading = reading !== undefined;
   const latestOnReading = useRef(onReading);
   latestOnReading.current = onReading;

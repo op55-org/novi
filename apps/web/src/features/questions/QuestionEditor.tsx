@@ -85,7 +85,7 @@ import { AddToDashboardDialog } from "../dashboards/AddToDashboard.tsx";
 import { PAGE_KEYS } from "../dashboards/filters.ts";
 import { keepStashedEditForSignIn, returnQuestion, stashedEditKey } from "../dashboards/stash.ts";
 import { useReportZone } from "../filters/index.ts";
-import { downloadRun } from "../runs/index.ts";
+import { type DownloadSort, downloadRun } from "../runs/index.ts";
 import { preloadDrawing } from "../visualization/index.ts";
 import { takeChangedQuestion } from "./changes.ts";
 import { changedRows, draftParts, partWords, type QuestionPart } from "./conflict.ts";
@@ -473,20 +473,20 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     : t("New question");
   const name = question?.name ?? (suggestedName || newName);
   // Every row of what a request runs: the saved question by its route, a draft as a query, with
-  // the values of a SQL question's tags.
+  // the values of a SQL question's tags, in the order its table on screen reads on in.
   const downloadRequest = useCallback(
-    (ran: RunRequest, format: DownloadFormat) => {
+    (ran: RunRequest, format: DownloadFormat, sort?: DownloadSort) => {
       const values = ran.parameters === undefined ? {} : { parameters: ran.parameters };
       const download =
         ran.kind === "question"
           ? downloadRun(
               routeUrl(runRoutes.downloadQuestion.path, { id: ran.questionId }),
-              { format, revision: ran.revision, ...values },
+              { format, revision: ran.revision, ...values, ...sort },
               name,
             )
           : downloadRun(
               routeUrl(runRoutes.downloadAdHoc.path),
-              { format, query: ran.query, ...values },
+              { format, query: ran.query, ...values, ...sort },
               name,
             );
       download.catch((error: unknown) =>
@@ -500,8 +500,8 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     [name, toast],
   );
   const onDownload = useCallback(
-    (format: DownloadFormat) => {
-      if (request) downloadRequest(request, format);
+    (format: DownloadFormat, sort?: DownloadSort) => {
+      if (request) downloadRequest(request, format, sort);
     },
     [request, downloadRequest],
   );

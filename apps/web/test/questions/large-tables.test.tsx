@@ -9,6 +9,7 @@ import {
 } from "@novi/core";
 import { WindowsFixture } from "@novi/viz/fixtures";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
@@ -188,6 +189,14 @@ const press = (element: HTMLElement) => {
   fireEvent.click(element, at);
 };
 
+/** Downloads the answer's rows from its Download menu, as CSV. */
+async function downloadCsv(): Promise<void> {
+  const user = userEvent.setup();
+  const answer = await answerRegion();
+  await user.click(within(answer).getByRole("button", { name: "Download" }));
+  await user.click(await screen.findByRole("menuitem", { name: "CSV" }));
+}
+
 describe("a table the row limit cut", () => {
   useBoxes(1200, 800);
 
@@ -293,10 +302,14 @@ describe("a table the row limit cut", () => {
     );
   });
 
-  it("sorts by a header through the table where the person may only see the question", async () => {
+  it("sorts by a header through the table where the person may only see the question, and downloads in that order", async () => {
     const { api, windows } = shop(true, true);
     openQuestion(api, `/question/${ID}`);
     await idsShown();
+    // Unsorted, the file is in the question's own order.
+    await downloadCsv();
+    await waitFor(() => expect(api.downloads).toHaveLength(1));
+    expect(api.downloads[0]?.body).toEqual({ format: "csv", revision: 1 });
     const runs = api.runs.length;
     press(header("Status"));
     const sorted = () => windows.asked.filter((ask) => ask.view.sort.length > 0);
@@ -314,6 +327,14 @@ describe("a table the row limit cut", () => {
         .slice(0, 3)
         .map((row) => String(row.id));
       expect(ids.slice(0, 3)).toEqual(byStatus);
+    });
+    // Its file is in the order on screen.
+    await downloadCsv();
+    await waitFor(() => expect(api.downloads).toHaveLength(2));
+    expect(api.downloads[1]?.body).toEqual({
+      format: "csv",
+      revision: 1,
+      sort: [{ column: "status", direction: "asc" }],
     });
   });
 
@@ -336,6 +357,10 @@ describe("a table the row limit cut", () => {
     );
     await lineSays(/Opened/);
     expect(answer.querySelector(".viz__notice")?.textContent).toMatch(/^About 3 thousand rows/);
+    // Its file is in that order too.
+    await downloadCsv();
+    await waitFor(() => expect(api.downloads).toHaveLength(1));
+    expect(api.downloads[0]?.body).toMatchObject({ sort: [{ column: "id", direction: "asc" }] });
   });
 
   it("keeps the focus on a heading the keyboard sorted by, wherever the page answers the sort", async () => {

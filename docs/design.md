@@ -309,7 +309,10 @@ A question is shown, and edited, as a sentence of parts:
   window's size inside the dashboard: with the dashboard's filters (said
   under its title), as a chart or a table, with its download (its rows,
   and the chart as a picture) and the drills a click offers, from the same
-  reading and answer as the card. The
+  reading and answer as the card. A table that reads on opens as the card
+  shows it (its sort, its groups open), and the card shows it as it was
+  left there; it holds under another value of the dashboard's filters, and
+  its file is in the order on screen. The
   address names it (`~expand`), so Back closes it as Escape does; on a phone
   it fills the screen. "Open saved question" goes to the saved question as
   saved.

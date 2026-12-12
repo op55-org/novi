@@ -1,7 +1,34 @@
-import { type DownloadFormat, settingsRoutes } from "@novi/core";
+import { type DownloadFormat, type ResultSet, settingsRoutes } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { apiQuery, file } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
+import type { ColumnSort } from "../visualization/contracts.ts";
+import type { KeptView } from "../visualization/keptView.ts";
+
+/**
+ * The order a download of a table that reads on follows, as its route
+ * takes it: the sort on screen, and for a table of SQL its answer's sealed
+ * columns (`ResultSet.sealedColumns`), which the server reads it by.
+ */
+export interface DownloadSort {
+  sort: ColumnSort[];
+  columns?: string;
+}
+
+/**
+ * How a table on screen is downloaded: in the sort a person gave it where
+ * it reads on (`KeptView.downloadSort`), else in the question's own order
+ * (undefined). `answer` is the answer the table shows.
+ */
+export function downloadSortOf(
+  view: KeptView | undefined,
+  answer: ResultSet | null | undefined,
+): DownloadSort | undefined {
+  const sort = view?.downloadSort();
+  if (sort === undefined) return undefined;
+  const columns = answer?.sealedColumns;
+  return columns === undefined ? { sort } : { sort, columns };
+}
 
 /**
  * What a download menu says of how many rows it writes: the server's

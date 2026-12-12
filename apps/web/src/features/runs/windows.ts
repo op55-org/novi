@@ -12,6 +12,7 @@ import type { WindowAsk } from "@novi/viz";
 import { runStream } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import type { TableReads } from "../visualization/contracts.ts";
+import type { KeptView } from "../visualization/keptView.ts";
 import { runError } from "./events.ts";
 
 /**
@@ -60,12 +61,20 @@ export function queryTarget(query: Query, parameters: ParameterValues | undefine
   return { kind: "query", query, ...(parameters === undefined ? {} : { parameters }) };
 }
 
-/** Reads windows of `target` through its window route; `refresh` is the page's (`TableReads`). */
-export function tableReads(target: WindowTarget, refresh: () => void): TableReads {
+/**
+ * Reads windows of `target` through its window route; `refresh` and `view`
+ * are the page's (`TableReads`).
+ */
+export function tableReads(
+  target: WindowTarget,
+  refresh: () => void,
+  view?: KeptView | undefined,
+): TableReads {
   return {
     key: JSON.stringify(target),
     read: (ask, signal) => readWindow(target, ask, signal),
     refresh,
+    ...(view === undefined ? {} : { view }),
   };
 }
 

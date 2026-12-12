@@ -18,6 +18,7 @@ export type {
   VisualizationRendered,
   VisualizationRun,
 } from "./contracts.ts";
+export { type KeptView, keptView } from "./keptView.ts";
 export { preloadDrawing } from "./loading.ts";
 export { VisualizationPicker, type VisualizationPickerProps } from "./Picker.tsx";
 export {

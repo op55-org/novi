@@ -1,4 +1,4 @@
-import type { ResultColumn, ResultSet } from "@novi/core";
+import type { Json, ResultColumn, ResultSet } from "@novi/core";
 import { WindowsFixture } from "@novi/viz/fixtures";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -56,14 +56,16 @@ const everyOrder = {
 };
 const status = parameter("Status", "text", { id: "status", values: { source: "targets" } });
 
-function shop() {
+/** The dashboard, its card's table drawn with `settings` (its groups, say). */
+function shop(settings: Record<string, Json> = {}) {
   const api = new FakeDashboardApi();
-  api.questions.set(everyOrder.id, everyOrder);
+  const saved = { ...everyOrder, visualization: { type: "table", settings } };
+  api.questions.set(saved.id, saved);
   api.board = dashboard({
     parameters: [status],
     cards: [
       questionCard(
-        shownOf(everyOrder),
+        shownOf(saved),
         { x: 0, y: 0, w: 24, h: 8 },
         {
           id: CARD,
@@ -94,6 +96,8 @@ function shop() {
 
 const card = () => screen.findByRole("region", { name: "Every order" });
 
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
 /** The table that reads on in a card's region. */
 function cardGrid(region: HTMLElement): HTMLElement {
   const grid = region.querySelector<HTMLElement>(".viz-reading");
@@ -107,6 +111,65 @@ const statusesShown = (grid: HTMLElement): string[] =>
     const cells = row.querySelectorAll("[role=gridcell]");
     return cells.length < 2 ? [] : [cells[1]?.textContent ?? ""];
   });
+
+/** The heading with the page's focus, by its name; null where no heading has it. */
+function headingFocused(): string | null {
+  const heading = document.activeElement?.closest("[role=columnheader]");
+  return heading?.querySelector(".hg-title")?.textContent ?? null;
+}
+
+/** Sorts the table in `inside` by a heading from the keyboard: the grid's focus on it, then Enter. */
+function sortBy(inside: HTMLElement, name: string): void {
+  const grid = inside.querySelector<HTMLElement>("[role=grid],[role=treegrid]");
+  if (grid === null) throw new Error("No grid.");
+  grid.focus();
+  fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
+  for (let step = 0; step < COLUMNS.length && headingFocused() !== name; step++) {
+    fireEvent.keyDown(grid, { key: "ArrowRight" });
+  }
+  expect(headingFocused()).toBe(name);
+  fireEvent.keyDown(grid, { key: "Enter" });
+}
+
+/** The order a heading of the table in `inside` shows. */
+function sortShown(inside: HTMLElement, name: string): string | null {
+  const heading = [...inside.querySelectorAll("[role=columnheader]")].find(
+    (each) => each.querySelector(".hg-title")?.textContent === name,
+  );
+  return heading?.getAttribute("aria-sort") ?? null;
+}
+
+/** The groups a table in `inside` shows open, by their first cell's text. */
+const groupsOpen = (inside: HTMLElement): string[] =>
+  [...inside.querySelectorAll<HTMLElement>("[role=row][aria-expanded=true]")].map(
+    (row) => (row.textContent ?? "").split(" (")[0] ?? "",
+  );
+
+/** A group's row in `inside`, by its value. */
+function groupRow(inside: HTMLElement, value: string): HTMLElement {
+  const found = [...inside.querySelectorAll<HTMLElement>("[role=row][aria-expanded]")].find((row) =>
+    row.textContent?.startsWith(`${value} (`),
+  );
+  if (found === undefined) throw new Error(`No group ${value}.`);
+  return found;
+}
+
+/** Opens or closes a group by its toggle. */
+function toggleGroup(inside: HTMLElement, value: string): void {
+  const toggle = groupRow(inside, value).querySelector<HTMLElement>(".hg-toggle");
+  if (toggle === null) throw new Error("The group has no toggle.");
+  fireEvent.click(toggle);
+}
+
+/** Opens the card large from its menu. */
+async function expandCard(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+  const region = await card();
+  await user.click(within(region).getByRole("button", { name: "Options for Every order" }));
+  await user.click(
+    within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Expand" }),
+  );
+  return screen.findByRole("dialog", { name: "Every order" });
+}
 
 /** Scrolls a table down past `rows` rows, whatever a row's height. */
 function scrollPast(grid: HTMLElement, rows: number): void {
@@ -309,6 +372,109 @@ describe("a dashboard card's table the row limit cut", () => {
     fireEvent.keyDown(grid, { key: "Enter" });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(menu()).toBeNull();
+  });
+
+  it("keeps the sort a person gave the card opened large, back from it, under another filter's value, and in its file", async () => {
+    const { api, windows } = shop();
+    const { router } = openDashboard(api);
+    const region = await card();
+    await waitFor(() => expect(region.textContent).toContain("1Paid"));
+    const statusUp = [{ column: "status", direction: "asc" }];
+    const statusDown = [{ column: "status", direction: "desc" }];
+    sortBy(cardGrid(region), "Status");
+    await waitFor(() => expect(windows.asked.at(-1)?.view.sort).toEqual(statusUp));
+    await waitFor(() => expect(sortShown(region, "Status")).toBe("ascending"));
+
+    // Opened large: its table reads in the card's order, and says so on its heading.
+    const user = userEvent.setup();
+    const asked = windows.asked.length;
+    const dialog = await expandCard(user);
+    await waitFor(() => expect(dialog.querySelector(".viz-reading")).not.toBeNull());
+    await waitFor(() => expect(sortShown(dialog, "Status")).toBe("ascending"));
+    await waitFor(() => expect(windows.asked.length).toBeGreaterThan(asked));
+    expect(windows.asked.slice(asked).every((ask) => sameJson(ask.view.sort, statusUp))).toBe(true);
+    // Sorted the other way there, its file is in that order.
+    sortBy(cardGrid(dialog), "Status");
+    await waitFor(() => expect(sortShown(dialog, "Status")).toBe("descending"));
+    await user.click(within(dialog).getByRole("button", { name: "Download" }));
+    await user.click(await screen.findByRole("menuitem", { name: "CSV" }));
+    await waitFor(() => expect(api.callsTo("POST", /\/download$/)).toHaveLength(1));
+    expect(api.callsTo("POST", /\/download$/)[0]?.body).toMatchObject({ sort: statusDown });
+
+    // Back from it, the card shows that order, and reads in it.
+    await act(() => router.history.back());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Every order" })).toBeNull());
+    await waitFor(() => expect(sortShown(region, "Status")).toBe("descending"));
+    await waitFor(() => expect(windows.asked.at(-1)?.view.sort).toEqual(statusDown));
+    expect(statusesShown(cardGrid(region))[0]).toBe("Shipped");
+
+    // Under another value of the filter, a new reading in the same order.
+    await act(() =>
+      router.navigate({
+        to: "/dashboard/$id",
+        params: { id: DASHBOARD_ID },
+        search: { status: "Refunded" },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        api.windowCalls.some(
+          (call) =>
+            sameJson(call.body?.parameters, { status: "Refunded" }) &&
+            call.body?.reading === null &&
+            sameJson((call.body?.view as { sort?: unknown } | undefined)?.sort, statusDown),
+        ),
+      ).toBe(true),
+    );
+    await waitFor(() => expect(sortShown(cardGrid(region), "Status")).toBe("descending"));
+    // Its file too, from the card's own menu.
+    await user.click(within(region).getByRole("button", { name: "Options for Every order" }));
+    await user.click(
+      within(await screen.findByRole("menu")).getByRole("menuitem", { name: "CSV" }),
+    );
+    await waitFor(() => expect(api.callsTo("POST", /\/download$/)).toHaveLength(2));
+    expect(api.callsTo("POST", /\/download$/)[1]?.body).toMatchObject({
+      parameters: { status: "Refunded" },
+      sort: statusDown,
+    });
+  });
+
+  it("keeps the groups a person opened on a card opened large, back from it, and under another filter's value", async () => {
+    const { api } = shop({ groupBy: ["status"] });
+    const { router } = openDashboard(api);
+    const region = await card();
+    await waitFor(() =>
+      expect(region.querySelectorAll("[role=row][aria-expanded]")).toHaveLength(3),
+    );
+    toggleGroup(region, "Paid");
+    await waitFor(() => expect(groupsOpen(region)).toEqual(["Paid"]));
+
+    // Opened large, the same group is open; there one closes and another opens.
+    const user = userEvent.setup();
+    const dialog = await expandCard(user);
+    await waitFor(() => expect(groupsOpen(dialog)).toEqual(["Paid"]));
+    toggleGroup(dialog, "Paid");
+    toggleGroup(dialog, "Shipped");
+    await waitFor(() => expect(groupsOpen(dialog)).toEqual(["Shipped"]));
+
+    // Back from it, the card shows the groups as they were left.
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(groupsOpen(region)).toEqual(["Shipped"]));
+
+    // Under another value of the filter that keeps that group, it is still open.
+    await act(() =>
+      router.navigate({
+        to: "/dashboard/$id",
+        params: { id: DASHBOARD_ID },
+        search: { status: "Shipped" },
+      }),
+    );
+    await waitFor(() => expect(api.runs.at(-1)?.parameters).toEqual({ status: "Shipped" }));
+    await waitFor(() =>
+      expect(region.querySelectorAll("[role=row][aria-expanded]")).toHaveLength(1),
+    );
+    await waitFor(() => expect(groupsOpen(region)).toEqual(["Shipped"]));
   });
 
   it("keeps the focus on a heading the keyboard sorted by where its rows came in no particular order", async () => {

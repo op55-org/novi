@@ -373,6 +373,27 @@ export class FakeQuestionApi {
           headers: { "Content-Type": "application/json" },
         });
       }
+      // As the server: a file of SQL in the order on screen reads the columns its run sealed, or
+      // those its saved question keeps.
+      const query = body?.query as Query | undefined;
+      const sql =
+        query?.type === "native" ? query : current?.query.type === "native" ? current.query : null;
+      if (
+        body?.sort !== undefined &&
+        sql !== null &&
+        body.columns !== sealedColumnsOf(sql, body.parameters as ParameterValues | undefined) &&
+        !(current !== undefined && current.resultColumns.length > 0)
+      ) {
+        const refused = refuse(
+          400,
+          "invalid-request",
+          "Run this SQL once before its table reads on, so Novi knows its columns.",
+        );
+        return new Response(JSON.stringify(refused.body), {
+          status: refused.status,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       return new Response("id\n1\n", { headers: { "Content-Type": "text/csv" } });
     }
     return this.wire.fetch(input, init);

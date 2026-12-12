@@ -10,7 +10,7 @@ import {
   tableSchema,
   tableSource,
 } from "@novi/viz";
-import type { SortKey } from "herceg";
+import type { GroupKey, SortKey } from "herceg";
 import type { GridEvents, GridSortRequest } from "herceg/grid";
 import {
   createRemoteGridModel,
@@ -37,9 +37,10 @@ import type {
   TakesClick,
   VisualizationClickEvent,
 } from "../contracts.ts";
+import { type LeftView, orderKey, type ViewDrawer } from "../keptView.ts";
 import { clickEvent } from "./clicks.ts";
 import { useClickPlace } from "./GridView.tsx";
-import { useOpenGroups } from "./groups.ts";
+import { openGroups, reopen, useOpenGroups } from "./groups.ts";
 import { noteHeadingFocus, useHeadingFocus } from "./headingFocus.ts";
 import { gridMessages, readingLine } from "./readingWords.ts";
 
@@ -96,7 +97,9 @@ const leaving = new Set<object>();
  * the same cell of the bounded table does, read from its row as it is
  * when clicked, with its digits where its double is not them. The rows of
  * a reading that ended are out of date: they take no clicks, and the menu
- * a click opened closes (`VisualizationClickEvent.ends`).
+ * a click opened closes (`VisualizationClickEvent.ends`). Where the page
+ * keeps the table's view (`TableReads.view`), the grid starts as it was
+ * left and draws it while it shows (`KeptView`).
  */
 export function RemoteGridView({
   drawing,
@@ -114,7 +117,7 @@ export function RemoteGridView({
   // The reading the source last heard of, kept with the source it is of.
   const [heard, setHeard] = useState<{ source: TableSource; state: ReadingState } | null>(null);
   // The page's order is the reading's own; the source asks for no sort while the headers show it.
-  const sortedKey = JSON.stringify(headerSort?.sorted ?? []);
+  const sortedKey = orderKey(headerSort?.sorted ?? []);
   const pageSort = useMemo(() => (JSON.parse(sortedKey) as ColumnSort[]).map(toKey), [sortedKey]);
   // The page gives one `reads` per table (this view is keyed by it); the latest asks.
   const latestReads = useRef(reads);
@@ -147,14 +150,24 @@ export function RemoteGridView({
     return made;
   }, [shape, pageSort, schema]);
   const reading = heard?.source === source ? heard.state : null;
-  const options = useMemo(
-    () =>
-      remoteGridModelOptions(drawing, source, {
-        sort: sort === undefined ? pageSort : sort.map(toKey),
-        blockSize: BLOCK_SIZE,
-      }),
-    [drawing, source, sort, pageSort],
+  // How a person left the table, where the page keeps it: a grid starts as it was left, and draws
+  // it while it shows, so a grid that ends leaves it to the others and to the page.
+  const kept = reads.view;
+  const sortsItself = headerSort?.onSort === undefined;
+  const columnNames = useMemo(
+    () => new Set(result.columns.map((column) => column.name)),
+    [result.columns],
   );
+  const here = useRef<Here>({ over: sortedKey, sortsItself, columns: columnNames });
+  here.current = { over: sortedKey, sortsItself, columns: columnNames };
+  const options = useMemo(() => {
+    const made = remoteGridModelOptions(drawing, source, {
+      sort: sort === undefined ? pageSort : sort.map(toKey),
+      blockSize: BLOCK_SIZE,
+    });
+    const left = kept?.current() ?? null;
+    return left === null ? made : startedAs(made, left, here.current);
+  }, [drawing, source, sort, pageSort, kept, sortsItself]);
   // Made once per source, zone, and locale; later options are applied below.
   const model = useMemo(() => {
     const made = createRemoteGridModel({
@@ -193,6 +206,18 @@ export function RemoteGridView({
   }, [model, options]);
 
   useOpenGroups(model);
+  // Drawn while it shows: it takes the groups open as the view was left, and a view another grid
+  // leaves (the card opened large, closed); ended, it leaves the view as it looks.
+  useLayoutEffect(() => {
+    if (kept === undefined) return;
+    const drawer: ViewDrawer = {
+      look: () => lookOf(model, here.current.over),
+      take: (view) => takeView(model, view, here.current),
+    };
+    const left = kept.current();
+    if (left !== null) drawer.take(left);
+    return kept.draw(drawer);
+  }, [kept, model]);
   const { box, onPointerDownCapture, place } = useClickPlace();
   useHeadingFocus(model, box);
 
@@ -413,6 +438,104 @@ const toColumnSort = (key: SortKey): ColumnSort => ({
 /** What a grouping groups by and totals, without the order a person gave its groups. */
 const groupingOf = (group: GridQuery["group"]) =>
   group === undefined ? null : { by: group.by, aggregate: group.aggregate };
+
+/** What a grid is, for what of a view left it takes (`fitted`). */
+interface Here {
+  /** The page's own order (`orderKey`). */
+  over: string;
+  /** Whether the grid sorts its rows itself; where the page sorts, its order is the page's. */
+  sortsItself: boolean;
+  /** The answer's columns, by name. */
+  columns: ReadonlySet<string>;
+}
+
+/** Sort keys as one text, to compare. */
+const keysText = (keys: readonly SortKey[]) =>
+  JSON.stringify(keys.map(({ field, order }) => ({ field, order })));
+
+/**
+ * What of a view left a grid takes: the sort, where the grid sorts itself
+ * over the same order of the page's and has its columns; the groups' order
+ * and the groups open, under the same grouping (`grouping`, as JSON).
+ */
+function fitted(
+  view: LeftView,
+  here: Here,
+  grouping: string | null,
+): { sort?: SortKey[]; groupSort?: SortKey[]; open?: readonly GroupKey[] } {
+  const sorts =
+    here.sortsItself &&
+    view.over === here.over &&
+    view.sort.every((each) => here.columns.has(each.column));
+  const grouped = view.groups !== null && grouping !== null && view.groups.grouping === grouping;
+  return {
+    ...(sorts ? { sort: view.sort.map(toKey) } : {}),
+    ...(grouped && view.groups !== null
+      ? { groupSort: [...view.groups.sort], open: view.open }
+      : {}),
+  };
+}
+
+/** A grid's options as a view left it starts them: its sort, and its groups' order. */
+function startedAs(
+  options: RemoteGridModelOptions,
+  view: LeftView,
+  here: Here,
+): RemoteGridModelOptions {
+  const query = options.query ?? {};
+  const group = query.group;
+  const fit = fitted(view, here, group === undefined ? null : JSON.stringify(groupingOf(group)));
+  if (fit.sort === undefined && fit.groupSort === undefined) return options;
+  const sort = fit.sort ?? query.sort ?? [];
+  return {
+    ...options,
+    query: {
+      ...query,
+      ...(sort.length > 0 ? { sort } : {}),
+      ...(group !== undefined && fit.groupSort !== undefined
+        ? { group: { ...group, sort: fit.groupSort } }
+        : {}),
+    },
+  };
+}
+
+/** How a grid looks, as a view is left: over the page's order `over`. */
+function lookOf(model: RemoteGridModel, over: string): LeftView {
+  const { sort = [], group } = model.query;
+  return {
+    over,
+    sort: sort.map(toColumnSort),
+    groups:
+      group === undefined
+        ? null
+        : { grouping: JSON.stringify(groupingOf(group)), sort: [...(group.sort ?? [])] },
+    open: group === undefined ? [] : openGroups(model),
+  };
+}
+
+/** A grid takes a view another left: its sort, its groups' order, and exactly its groups open. */
+function takeView(model: RemoteGridModel, view: LeftView, here: Here): void {
+  const { sort = [], group } = model.query;
+  const fit = fitted(view, here, group === undefined ? null : JSON.stringify(groupingOf(group)));
+  let query = model.query;
+  if (fit.sort !== undefined && keysText(fit.sort) !== keysText(sort)) {
+    query = { ...query, sort: fit.sort };
+  }
+  if (
+    group !== undefined &&
+    fit.groupSort !== undefined &&
+    keysText(fit.groupSort) !== keysText(group.sort ?? [])
+  ) {
+    query = { ...query, group: { ...group, sort: fit.groupSort } };
+  }
+  if (query !== model.query) model.setQuery(query);
+  if (fit.open === undefined) return;
+  const wanted = new Set(fit.open.map((key) => JSON.stringify(key)));
+  for (const key of openGroups(model)) {
+    if (!wanted.has(JSON.stringify(key))) model.setExpanded(key, false);
+  }
+  reopen(model, fit.open);
+}
 
 /** The options a remote grid model was made with or last given. */
 const madeWith = new WeakMap<object, RemoteGridModelOptions>();

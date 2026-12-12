@@ -1,5 +1,6 @@
 import type { ClickedValue, ResultSet } from "@novi/core";
 import type { WindowReader } from "@novi/viz";
+import type { KeptView } from "./keptView.ts";
 
 /**
  * What the page knows of a query's run, as a `Visualization` is given it.
@@ -127,6 +128,14 @@ export interface TableReads {
    * the table the new answer, its columns included.
    */
   refresh: () => void;
+  /**
+   * How a person left the table, which the page keeps beyond one key (the
+   * dashboard's filters' values) and shares between the grids that show
+   * it (a card, and the card opened large); its download follows the order
+   * on screen (`KeptView.downloadSort`). Without it, each table starts as
+   * the page orders it.
+   */
+  view?: KeptView | undefined;
 }
 
 /** A table that reads on, as a drawing is given it: its windows, and a sort a header chose first. */

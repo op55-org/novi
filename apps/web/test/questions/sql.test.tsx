@@ -113,6 +113,8 @@ function shop() {
   return api;
 }
 
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
 describe("a new SQL query", () => {
   useBoxes(1200, 800);
 
@@ -162,6 +164,33 @@ describe("a new SQL query", () => {
     expect(sent?.body?.columns).toEqual(expect.stringMatching(/^sealed:/));
     expect(sent?.body?.columns).toContain("SELECT id, total FROM orders");
     expect(await within(await answer()).findByText(/Opened/)).toBeDefined();
+    // Sorted by its heading, the table reads in that order, and its file is in it, read by the
+    // columns its run sealed.
+    const heading = [...(await answer()).querySelectorAll<HTMLElement>("[role=columnheader]")].find(
+      (each) => each.querySelector(".hg-title")?.textContent === "total",
+    );
+    if (heading === undefined) throw new Error("No heading total.");
+    await user.click(heading);
+    const down = [{ column: "total", direction: "asc" }];
+    await waitFor(() =>
+      expect(
+        api.windowCalls.some((call) => sameJson(call.body?.view, { version: 1, sort: down })),
+      ).toBe(true),
+    );
+    await user.click(within(await answer()).getByRole("button", { name: "Download" }));
+    await user.click(await screen.findByRole("menuitem", { name: "CSV" }));
+    await waitFor(() => expect(api.downloads).toHaveLength(1));
+    expect(api.downloads[0]).toEqual({
+      path: "/api/v1/queries/download",
+      body: {
+        format: "csv",
+        query: expect.objectContaining({ text: "SELECT id, total FROM orders" }),
+        parameters: {},
+        sort: down,
+        columns: sent?.body?.columns,
+      },
+    });
+    expect(screen.queryByText("Novi could not download this question")).toBeNull();
   });
 
   it("runs with Ctrl or Cmd and Enter from the editor", async () => {

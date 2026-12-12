@@ -35,6 +35,8 @@ import {
 } from "../../../ui/index.ts";
 import { DrillMenu, type MenuReturn, menuReturn } from "../../drills/index.ts";
 import {
+  type DownloadSort,
+  downloadSortOf,
   formatDuration,
   queryTarget,
   RunStatus,
@@ -44,6 +46,7 @@ import {
 import {
   type ColumnSort,
   type HeaderSort,
+  keptView,
   pictureEntries,
   storedVisualization,
   type TableReads,
@@ -91,8 +94,12 @@ export interface ResultAreaProps {
   onEdit?: ((edit: (query: StructuredQuery) => EditResult) => void) | undefined;
   /** Opens the question a drill leads to. */
   onDrill?: ((query: StructuredQuery) => void) | undefined;
-  /** Downloads every row, as a dashboard's card does; absent when the question cannot run. */
-  onDownload?: ((format: DownloadFormat) => void) | undefined;
+  /**
+   * Downloads every row, as a dashboard's card does, in the order the
+   * table on screen reads on in where a person sorted it (`sort`); absent
+   * when the question cannot run.
+   */
+  onDownload?: ((format: DownloadFormat, sort?: DownloadSort) => void) | undefined;
   /** Shown instead of the answer: why the question cannot run yet. */
   notice?: ReactNode;
 }
@@ -133,6 +140,9 @@ export function ResultArea({
   const [picture, setPicture] = useState<VisualizationPicture | null>(null);
   const toast = useToast();
   const result = snapshot.result;
+  // How a person left the answer's table as it reads on: its sort, its groups. Kept through a run
+  // again, and followed by its download.
+  const [tableView] = useState(keptView);
 
   // Callbacks read the latest values through refs, so the visualization keeps its props and does not draw again.
   const latest = useRef({
@@ -143,6 +153,7 @@ export function ResultArea({
     onDownload,
     onVisualizationChange,
     visualization,
+    result,
   });
   latest.current = {
     query,
@@ -152,6 +163,7 @@ export function ResultArea({
     onDownload,
     onVisualizationChange,
     visualization,
+    result,
   };
 
   // An answer takes clicks only while it answers the question as it stands; its drills are its own.
@@ -184,7 +196,13 @@ export function ResultArea({
     );
   }, []);
   const onRetry = useCallback(() => runner.retry(), [runner]);
-  const downloadCsv = useCallback(() => latest.current.onDownload?.("csv"), []);
+  // Every row, in the order the table on screen reads on in.
+  const downloadAs = useCallback(
+    (format: DownloadFormat) =>
+      latest.current.onDownload?.(format, downloadSortOf(tableView, latest.current.result)),
+    [tableView],
+  );
+  const downloadCsv = useCallback(() => downloadAs("csv"), [downloadAs]);
   const onTypeChange = useCallback((type: string) => {
     const { onVisualizationChange: change, visualization: current } = latest.current;
     change?.(storedVisualization(type, current.settings, current.version));
@@ -220,8 +238,9 @@ export function ResultArea({
         : queryTarget(answers.query, answers.parameters),
       // Run again past the cache: a saved question answers as it is now, and the page reads it.
       () => runner.retry(true),
+      tableView,
     );
-  }, [answers, result, runner]);
+  }, [answers, result, runner, tableView]);
   // Whether the table on screen reads on: its own line then says what the footer would.
   const [reading, setReading] = useState(false);
   const headerSort = useMemo<HeaderSort>(() => {
@@ -371,12 +390,12 @@ export function ResultArea({
               {
                 label: t("CSV"),
                 icon: <Download aria-hidden />,
-                onSelect: () => onDownload("csv"),
+                onSelect: () => downloadAs("csv"),
               },
               {
                 label: t("JSON lines"),
                 icon: <Download aria-hidden />,
-                onSelect: () => onDownload("jsonl"),
+                onSelect: () => downloadAs("jsonl"),
               },
               // A picture of what is drawn, while it answers the question as it stands.
               ...pictureEntries(current && !notice ? picture : null, (error) =>

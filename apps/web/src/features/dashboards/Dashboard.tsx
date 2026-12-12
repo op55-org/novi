@@ -76,8 +76,10 @@ import { type MovedAlong, ShareDialog } from "../collections/ShareDialog.tsx";
 import { DrillMenu, type MenuReturn, menuReturn } from "../drills/index.ts";
 import { fieldValuesSource, useReportZone, type ValuesSource } from "../filters/index.ts";
 import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
-import { downloadRun, tableReads } from "../runs/index.ts";
+import { downloadRun, downloadSortOf, tableReads } from "../runs/index.ts";
 import {
+  type KeptView,
+  keptView,
   preloadDrawing,
   type TableReads,
   useVisualizationRegistry,
@@ -1215,6 +1217,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     const saved = savedCards.get(cardId);
     const question = saved?.kind === "question" && saved.question.available ? saved.question : null;
     if (!question) return;
+    // In the order the card's table on screen reads on in, where a person sorted it.
+    const sort = downloadSortOf(cardViews.current.get(cardId), answerOf(runner.snapshot(cardId)));
     downloadRun(
       routeUrl(runRoutes.downloadCard.path, { id: dashboard.id, cardId }),
       {
@@ -1222,6 +1226,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         revision: state.revision,
         questionRevision: question.revision,
         parameters: runValues,
+        ...sort,
       },
       name,
     ).catch((error: unknown) =>
@@ -1235,6 +1240,16 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
 
   // One reader per card while it reads the same: a card drawn again keeps its table.
   const cardReads = useRef(new Map<string, TableReads>());
+  // How a person left each card's table as it reads on, kept through the filters' values and
+  // shared by the card and the card opened large.
+  const cardViews = useRef(new Map<string, KeptView>());
+  const viewOf = (cardId: string): KeptView => {
+    const known = cardViews.current.get(cardId);
+    if (known !== undefined) return known;
+    const made = keptView();
+    cardViews.current.set(cardId, made);
+    return made;
+  };
   // A card's table's Refresh: the dashboard as it is now is read again, and the card run past the
   // cache; an answer for a newer revision of its question reads that too (`otherRevision`).
   const refreshTable = useRef((cardId: string) => {
@@ -1264,6 +1279,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         parameters: runValues,
       },
       () => refreshTable.current(cardId),
+      viewOf(cardId),
     );
     const known = cardReads.current.get(cardId);
     if (known?.key === made.key) return known;

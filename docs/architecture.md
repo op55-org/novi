@@ -2941,6 +2941,16 @@ view; the database does the work.
   meanwhile; a window too far says why and what to do, with no button,
   and is asked again as its rows come back into view. Each is announced
   once, and a row that was not read says one word, "Unread".
+- Find the table as they left it: its sort, the order of its groups, and
+  the groups open are its view, which the page keeps for that table
+  (`TableReads.view`, `keptView`). A card's is the card's and the card
+  opened large's, and holds back from it and under another value of the
+  dashboard's filters; the question page's holds through a run again. A
+  view holds where it fits: its sort over the same order of the page's
+  and of columns the answer has, its groups under the same grouping.
+- Download every row in the order on screen: a table that reads on and
+  that a person sorted sends its sort with its download, which lists the
+  rows as the table's windows do (Downloads, in [Running a query](#running-a-query)).
 - Do so on the question page, a dashboard's card and the card opened
   large, Browse data, and the SQL editor. A table whose answer holds every
   row is drawn from that answer, with everything the table does.
