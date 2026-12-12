@@ -3257,7 +3257,10 @@ read under two. A reading fixes the instant its relative periods are
 computed from, so "the previous 30 days" does not move between windows,
 and lasts at most a day whatever its source keeps
 (`READING_MAX_AGE_MS`), so a page left open does not hold them in the
-past for good. Read after a place, a row that stays where it is never
+past for good; one that began more than a minute ahead of the server's
+clock, which was moved back since, has ended too, since its age would
+not grow (`READING_CLOCK_SKEW_MS`; a moment ahead, as servers' clocks
+differ, stands). Read after a place, a row that stays where it is never
 comes twice and is never skipped; rows added or removed meanwhile may be
 seen or not. A window of an expired reading is refused (`conflict`); the
 grid is told its snapshot expired, and its Refresh reads the page's

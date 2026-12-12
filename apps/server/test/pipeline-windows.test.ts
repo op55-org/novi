@@ -1124,6 +1124,16 @@ describe("a reading and its places", () => {
     expect(
       refusalOf(await table.window(world.clients.viewer, BY_CUSTOMER, rowsAfter(place, 10), token)),
     ).toMatchObject({ code: "conflict", details: { reading: "expired" } });
+    // A clock moved back: a reading begun a moment ahead, as on another server, stands; one begun
+    // further ahead would otherwise never age.
+    ({ table, token, place } = await begun("viewer"));
+    world.server.clock.advance(-59_000);
+    answerOf(await table.window(world.clients.viewer, BY_CUSTOMER, rowsAfter(place, 10), token));
+    world.server.clock.advance(-2_000);
+    expect(
+      refusalOf(await table.window(world.clients.viewer, BY_CUSTOMER, rowsAfter(place, 10), token)),
+    ).toMatchObject({ code: "conflict", details: { reading: "expired" } });
+    world.server.clock.advance(61_000);
   });
 });
 

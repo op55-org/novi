@@ -309,11 +309,19 @@ export function openReading(
 export const READING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /**
+ * How far ahead of `now` a reading may have begun and stand: servers'
+ * clocks differ a little, so one begun a moment "after" `now` on another
+ * server stands. Past it, the clock was moved back, and the reading's age
+ * would hold it for good.
+ */
+export const READING_CLOCK_SKEW_MS = 60 * 1000;
+
+/**
  * Whether a reading no longer stands for its source as it is: its
  * settings or metadata changed, its cache lifetime (seconds; null or 0
- * when the source keeps nothing) has passed since the reading began, or
- * it is older than `READING_MAX_AGE_MS`. (Servers' clocks differ a
- * little: a reading begun a moment "after" `now` on another stands.)
+ * when the source keeps nothing) has passed since the reading began, it
+ * is older than `READING_MAX_AGE_MS`, or it began further ahead of `now`
+ * than `READING_CLOCK_SKEW_MS`.
  */
 export function readingExpired(
   reading: Reading,
@@ -323,7 +331,7 @@ export function readingExpired(
   if (reading.settingsVersion !== source.settingsVersion) return true;
   if (reading.metadataGeneration !== source.metadataGeneration) return true;
   const age = now - reading.startedAt;
-  if (age > READING_MAX_AGE_MS) return true;
+  if (age > READING_MAX_AGE_MS || age < -READING_CLOCK_SKEW_MS) return true;
   const ttl = source.cacheTtlSeconds ?? 0;
   return ttl > 0 && age > ttl * 1000;
 }
