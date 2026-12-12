@@ -91,9 +91,22 @@ await api("PUT", `dashboards/${dashboard.id}`, {
     },
   ],
 });
+// A saved native question needs view access to the whole data source.
+// Everyone can have a table exception. Keep the other groups' grants.
+const { id: groupId } = await api("POST", "groups", { name: "Map readers" });
+const path = `permissions/data/${sample.id}`;
+const held = await api("GET", path);
+await api("PUT", path, {
+  revision: held.revision,
+  grants: [
+    ...held.grants,
+    { groupId, datasourceId: sample.id, scope: { kind: "source" }, level: "view" },
+  ],
+});
+
 const email = "map-reader@example.com";
 const password = "walkthrough-map-reader";
-const added = await api("POST", "users", { name: "Map Reader", email });
+const added = await api("POST", "users", { name: "Map Reader", email, groupIds: [groupId] });
 cookie = "";
 await api("POST", "auth/link/complete", {
   token: new URL(added.invitation.url).hash.slice("#token=".length),
