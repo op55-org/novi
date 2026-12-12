@@ -110,7 +110,7 @@ async function noticeShown(): Promise<{ words: string; button: HTMLElement | nul
     if (notice === null || notice.hidden) throw new Error("No notice yet.");
     const button = notice.querySelector("button");
     return {
-      words: (notice.firstChild?.textContent ?? "").trim(),
+      words: (notice.querySelector(".hg-status-text")?.textContent ?? "").trim(),
       button: button === null || button.hidden ? null : button,
     };
   });
@@ -397,8 +397,9 @@ describe("a table the row limit cut", () => {
     const answer = await answerRegion();
     expect(within(answer).getAllByRole("button", { name: "Refresh" })).toHaveLength(1);
     expect(answer.querySelector(".viz__footer")?.textContent).not.toMatch(/out of date/);
-    expect(said.filter((text) => text.includes(ended))).toEqual([
-      `Some rows could not be read. ${ended}`,
+    // Announced once, as the notice says it.
+    expect(said.filter((text) => /out of date|changed since/.test(text))).toEqual([
+      "These rows are out of date.",
     ]);
     fireEvent.click(notice.button as HTMLElement);
     expect((await idsShown()).slice(0, 2)).toEqual(["1", "2"]);
@@ -758,12 +759,14 @@ describe("a table the row limit cut", () => {
     fireEvent.click(
       within(line.closest("[role=note]") as HTMLElement).getByRole("button", { name: "Refresh" }),
     );
+    // The view stays where it was: the last group's last row, read again past the cache.
     await waitFor(() => {
       const again = windows.asked.slice(before);
       expect(again.some((ask) => ask.fresh && ask.window.part === "groups")).toBe(true);
-      expect(again.some((ask) => ask.fresh && rowsOf(ask, first))).toBe(true);
       expect(again.some((ask) => ask.fresh && rowsOf(ask, last))).toBe(true);
     });
+    expect(answer.textContent).toContain(`${last}${lastId}`);
+    // Back at the top, the first group is still open, its rows read again past the cache.
     const firstId = String(rows.find((row) => row.status === first)?.id);
     fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
     await waitFor(() => expect(named(first).getAttribute("aria-expanded")).toBe("true"));
@@ -772,6 +775,7 @@ describe("a table the row limit cut", () => {
         `${first} (1,000)${sums[first as keyof typeof sums]}${first}${firstId}`,
       ),
     );
+    expect(windows.asked.slice(before).some((ask) => ask.fresh && rowsOf(ask, first))).toBe(true);
     await toLastRow();
     expect(answer.textContent).toContain(`${last}${lastId}`);
   });
