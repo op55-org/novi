@@ -586,7 +586,11 @@ describe("people", () => {
     await waitFor(() => expect(within(table).getAllByRole("rowheader")).toHaveLength(100));
 
     await user.type(screen.getByRole("searchbox", { name: "Search people" }), "person0777");
-    await waitFor(() => expect(within(table).getAllByRole("rowheader")).toHaveLength(1));
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("table", { name: "People" })).getAllByRole("rowheader"),
+      ).toHaveLength(1),
+    );
     expect(screen.getByText("1 match")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });

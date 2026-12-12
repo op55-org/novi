@@ -1,5 +1,6 @@
 import "./browse.css";
 import { type DatasourceSummary, metadataRoutes } from "@novi/core";
+import { tableNames } from "@novi/query";
 import { useListParts, useMe } from "../../api/index.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
@@ -12,6 +13,7 @@ import {
   LinkListItem,
   Loading,
   LoadMore,
+  listEnd,
   PageHeader,
   SkeletonText,
 } from "../../ui/index.ts";
@@ -79,6 +81,7 @@ function Source({ source }: { source: DatasourceSummary }) {
     { enabled: buildsQuestions(source) },
   );
   const listed = tables.items;
+  const name = tableNames(listed);
   const headingId = `browse-${source.id}`;
   return (
     <section className="browse__source" aria-labelledby={headingId}>
@@ -98,14 +101,8 @@ function Source({ source }: { source: DatasourceSummary }) {
         <Loading label={t("Loading tables")}>
           <SkeletonText lines={3} />
         </Loading>
-      ) : tables.error ? (
-        <ErrorState
-          size="compact"
-          title={t("Novi could not list this data source's tables")}
-          error={tables.error}
-          onRetry={tables.refetch}
-          headingLevel={3}
-        />
+      ) : tables.firstError ? (
+        listEnd({ list: tables, failure: t("Novi could not list this data source's tables") })
       ) : listed.length === 0 ? (
         <p className="browse__note">
           {source.sync.status === "pending" || source.sync.status === "running"
@@ -131,7 +128,7 @@ function Source({ source }: { source: DatasourceSummary }) {
                   }
                 />
               }
-              name={table.displayName}
+              name={name(table).label}
               description={table.description ?? undefined}
               meta={
                 table.rowEstimate === null
@@ -143,7 +140,7 @@ function Source({ source }: { source: DatasourceSummary }) {
         </LinkList>
       )}
       {buildsQuestions(source) && listed.length > 0 ? (
-        <LoadMore hasMore={tables.hasMore} onMore={tables.loadMore} loading={tables.loadingMore} />
+        <LoadMore boundary={tables.boundary} />
       ) : null}
     </section>
   );

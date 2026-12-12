@@ -119,3 +119,16 @@
   color: var(--ink-2);
   font: var(--text-small);
 }
+
+@media (pointer: coarse) {
+  .ui-item,
+  button.ui-list-target,
+  .ui-load-more button,
+  .ui-list-failure button {
+    min-height: 44px;
+  }
+
+  .ui-list-square {
+    min-width: 44px;
+  }
+}

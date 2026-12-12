@@ -8,6 +8,7 @@ import { useBoxes } from "../visualization/harness.tsx";
 import { columnTarget, DASHBOARD_ID, dashboard, parameter, questionCard } from "./fixtures.ts";
 import {
   FakeDashboardApi,
+  Gate,
   openDashboard,
   QUESTIONS,
   READ_IN_ROUNDS,
@@ -192,6 +193,49 @@ describe("what a card's answer offers", () => {
     expect(await within(menu).findByRole("menuitem", { name: "See these Orders" })).toBeDefined();
     expect(menu.getAttribute("aria-busy")).toBeNull();
     expect(figure.isConnected).toBe(true);
+  });
+
+  it("keeps unrelated choices live and retries only the failed saved input", async () => {
+    const api = shop();
+    const source = QUESTIONS.customers.question;
+    const held = {
+      gate: new Gate(),
+      failure: {
+        status: 503,
+        body: { error: { code: "unavailable", message: "This input failed." } },
+      },
+    };
+    held.gate.close();
+    api.inputs.set(source.id, held);
+    const other = { ...before, id: QUESTIONS.orders.question.id, name: "Nested status" };
+    api.answer = () => QUESTIONS.byStatus.answer();
+    api.questions.set(other.id, {
+      ...other,
+      query: {
+        ...(other.query as StructuredQuery),
+        source: { type: "question", questionId: source.id },
+      },
+    });
+    api.board.cards.push(
+      questionCard(shownOf(other), { x: 12, y: 0, w: 12, h: 7 }, { questionId: other.id }),
+    );
+    openDashboard(api);
+    const count = (id: string) => api.callsTo("GET", new RegExp(`/questions/${id}$`)).length;
+    await waitFor(() => expect(count(source.id)).toBe(1));
+    const user = userEvent.setup();
+    (await figureOf("Orders by status")).focus();
+    await user.keyboard("{ArrowRight}{Enter}");
+    await screen.findByRole("menuitem", { name: "See these Orders" });
+    await user.keyboard("{Escape}");
+    held.gate.release();
+    (await figureOf("Nested status")).focus();
+    await user.keyboard("{ArrowRight}{Enter}");
+    await screen.findByText("This input failed.");
+    api.inputs.delete(source.id);
+    await user.click(screen.getByRole("menuitem", { name: "Retry" }));
+    await waitFor(() => expect(count(source.id)).toBe(2));
+    expect(count(before.id)).toBe(1);
+    expect(count(other.id)).toBe(1);
   });
 
   it("says a reading that failed, with Retry in the menu's place", async () => {

@@ -1,40 +1,39 @@
 import "./LoadMore.css";
+import { isNoviError } from "@novi/core";
 import { useEffect, useRef, useState } from "react";
+import type { ListParts, PartBoundary } from "../api/parts.ts";
 import { t } from "../i18n/index.ts";
 import { Button } from "./Button.tsx";
+import { cx } from "./cx.ts";
+import { Skeleton } from "./Skeleton.tsx";
+import { ListFailure } from "./States.tsx";
 
-export interface LoadMoreProps {
-  /** Whether there is more to show. Without more, nothing is drawn. */
-  hasMore: boolean;
-  /** Asks for the next part of the list. */
-  onMore: () => void;
-  /** Whether the next part is being fetched. */
-  loading?: boolean;
-  /** What is shown so far, said to assistive technology as the list grows: "50 of 1,200 people". */
-  status?: string;
-  /**
-   * The last part asked for could not be read: the list says so, offers
-   * Retry, and does not ask again by itself as it scrolls.
-   */
-  failed?: boolean;
-}
-
+/** A cursor boundary, or a local list already held in full. */
+export type LoadMoreProps = { status?: string; className?: string | undefined } & (
+  | { boundary: PartBoundary | null }
+  | { hasMore: boolean; onMore: () => void; loading?: boolean }
+);
 /**
  * The end of a long list, which asks for more as it scrolls into view, so a
  * list of thousands draws a page at a time. A quiet "Show more" button does
  * the same from the keyboard, and where the browser cannot tell what is in
  * view. Every row shown so far stays drawn, so each is reachable by Tab.
  */
-export function LoadMore({
-  hasMore,
-  onMore,
-  loading = false,
-  status,
-  failed = false,
-}: LoadMoreProps) {
+export function LoadMore(props: LoadMoreProps) {
+  const { status, className } = props;
+  const boundary =
+    "boundary" in props
+      ? props.boundary
+      : props.hasMore
+        ? { state: props.loading ? "loading" : "ready", ask: props.onMore }
+        : null;
+  const hasMore = boundary !== null;
+  const loading = boundary?.state === "loading";
+  const failed = boundary?.state === "failed";
+  const onMore = boundary?.ask;
   const sentinel = useRef<HTMLDivElement>(null);
-  const latest = useRef(onMore);
-  latest.current = onMore;
+  const latest = useRef(boundary);
+  latest.current = boundary;
   const pressed = useRef(false);
   useEffect(() => {
     // Once the last part shows, the button goes; where it had focus, the end
@@ -49,17 +48,15 @@ export function LoadMore({
     const element = sentinel.current;
     if (!hasMore || loading || failed || !element || typeof IntersectionObserver === "undefined")
       return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) latest.current();
-      },
-      { rootMargin: "320px 0px" },
-    );
+    const observer = new IntersectionObserver((entries) => {
+      if (latest.current?.state === "ready" && entries.some((entry) => entry.isIntersecting))
+        latest.current.ask();
+    });
     observer.observe(element);
     return () => observer.disconnect();
   }, [hasMore, loading, failed]);
   return (
-    <div className="ui-load-more" ref={sentinel} tabIndex={-1}>
+    <div className={cx("ui-load-more", className)} ref={sentinel} tabIndex={-1}>
       {status ? (
         <span className="visually-hidden" role="status">
           {status}
@@ -77,7 +74,7 @@ export function LoadMore({
           loading={loading}
           onClick={() => {
             pressed.current = true;
-            onMore();
+            onMore?.();
           }}
         >
           {failed ? t("Retry") : t("Show more")}
@@ -106,4 +103,32 @@ export function useShownPart<T>(
     hasMore: items.length > count,
     more: () => setState({ items, count: count + step }),
   };
+}
+
+/** The end of a group, including one that has yet to return its first row. */
+export function listEnd({
+  list,
+  failure,
+  className,
+}: {
+  list: ListParts<unknown>;
+  failure: string;
+  className?: string | undefined;
+}) {
+  if (list.firstError) {
+    const error = list.firstError;
+    if (isNoviError(error) && (error.code === "forbidden" || error.code === "not-found"))
+      return (
+        <p role="status" className="ui-listbox__empty">
+          {error.message}
+        </p>
+      );
+    return (
+      <ListFailure onRetry={list.refetch} retrying={list.refetching}>
+        {failure}
+      </ListFailure>
+    );
+  }
+  if (list.isPending) return <Skeleton height={28} />;
+  return list.boundary ? <LoadMore boundary={list.boundary} className={className} /> : null;
 }

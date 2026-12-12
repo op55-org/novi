@@ -15,7 +15,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { useCallback, useMemo } from "react";
-import { call, useMe } from "../../api/index.ts";
+import { call, searchWords, useMe } from "../../api/index.ts";
 import { collectionParam, itemIcon, itemKind } from "../../features/collections/items.tsx";
 import { t } from "../../i18n/index.ts";
 import { type Command, CommandPalette } from "../../ui/index.ts";
@@ -157,7 +157,7 @@ export function SearchPalette({
       do {
         const part = await call(
           searchRoutes.search,
-          { query: { q: text, limit: 8, ...(cursor ? { cursor } : {}) } },
+          { query: { q: searchWords(text), limit: 8, ...(cursor ? { cursor } : {}) } },
           { signal },
         );
         items.push(...part.items);

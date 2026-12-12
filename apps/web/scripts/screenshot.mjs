@@ -78,7 +78,8 @@
 // starting with "#" are comments. Selectors are Playwright's
 // (role=button[name="Save"], text=Orders, css). `${NAME}` anywhere in a route
 // or step is replaced by the environment variable NAME, for paths and
-// accounts that differ between machines.
+// accounts that differ between machines. `${NOVI_WALKTHROUGH_SIZE}` names
+// the current viewport so its fixtures can have distinct names.
 //
 //   node scripts/screenshot.mjs --base http://localhost:5283 --viewport-only \
 //     --script scripts/walkthroughs/question.txt --sizes desktop,narrow
@@ -177,9 +178,10 @@ function readScript(path) {
   return specs;
 }
 
-/** A route with each `${NAME}` replaced by that environment variable. */
-function withEnvironment(spec) {
+/** A route with its viewport and environment variables filled in. */
+function withEnvironment(spec, size) {
   return spec.replace(/\$\{([A-Z0-9_]+)\}/g, (_, name) => {
+    if (name === "NOVI_WALKTHROUGH_SIZE") return size;
     const value = process.env[name];
     if (value === undefined) throw new Error(`The route needs the environment variable ${name}.`);
     return value;
@@ -657,7 +659,7 @@ async function main() {
           console.log(`  page error: ${error.message}`);
         });
         for (const written of options.routes) {
-          const spec = withEnvironment(written);
+          const spec = withEnvironment(written, size);
           const [route, ...steps] = spec.split("|");
           await page.goto(`${base}${route}`, { waitUntil: "networkidle" });
           await page.evaluate(() => document.fonts.ready);

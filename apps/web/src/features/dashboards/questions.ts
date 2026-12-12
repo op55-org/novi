@@ -10,17 +10,15 @@ import {
   type StructuredQuery,
 } from "@novi/core";
 import { requiredMetadata } from "@novi/query";
-import { type QueryClient, useQueries, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo } from "react";
-import { addressId, apiQuery, type TableAddress, useTables } from "../../api/index.ts";
+import { type QueryClient, useQueries } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { apiQuery } from "../../api/index.ts";
 import {
-  planTables,
   type QuestionMetadata,
   questionInfo,
   questionMetadata,
   readQuestionTables,
-  type TablePlan,
-  useDatasources,
+  useMetadataReadings,
 } from "../questions/metadata.ts";
 
 /**
@@ -48,7 +46,7 @@ export interface CardQuestions {
    */
   failures: ReadonlyMap<string, unknown>;
   /** Reads again what failed. */
-  retry: () => void;
+  retry: (id?: string) => void;
 }
 
 /**
@@ -71,128 +69,41 @@ export function useCardQuestions(
       enabled,
     })),
   });
-  const read = questions.flatMap((entry) => (entry.data ? [entry.data] : []));
+  const read = questions.flatMap((entry) => (entry.data && !entry.isError ? [entry.data] : []));
   const readKey = read.map((question) => `${question.id}@${question.revision}`).join(",");
   const loaded = useMemo(() => [...read, ...local.values()], [readKey, local]);
-  // A local question changes without a revision: its key is what the page reads of it.
-  const localKey = useMemo(
-    () =>
-      JSON.stringify(
-        [...local.values()].map((question) => [
-          question.id,
-          question.query,
-          question.resultColumns,
-        ]),
-      ),
-    [local],
-  );
-  const loadedKey = `${readKey};${localKey}`;
-
-  // The saved questions these questions are built on, for their columns.
-  const sources = useMemo(() => {
-    const found = new Set<string>();
-    for (const question of loaded) {
-      if (question.query.type !== "structured") continue;
-      for (const id of requiredMetadata(question.query).questions) found.add(id);
-    }
-    return [...found].sort();
-  }, [loadedKey]);
-  const sourceQuestions = useQueries({
-    queries: sources.map((id) => ({
-      ...apiQuery(questionRoutes.get, { params: { id } }),
-      enabled,
-    })),
-  });
-
-  const datasources = useDatasources();
-  const sourcesKey = sourceQuestions.map((entry) => entry.dataUpdatedAt).join(",");
-  const columns = useMemo(() => {
-    const found: Record<string, QuestionInfo> = {};
-    for (const question of [...sourceQuestions.map((entry) => entry.data), ...loaded]) {
-      if (question) found[question.id] = questionInfo(question);
-    }
-    return found;
-  }, [loadedKey, sourcesKey]);
-  const sourcesSettled = sourceQuestions.every(
-    (entry) => entry.data !== undefined || entry.isError,
-  );
-
-  // Each question's tables, planned from what the cache holds at each render (`tablesToRead`, a
-  // round at a time): every card's next round is asked for together, and each answer plans again.
-  const queryClient = useQueryClient();
-  const plans = new Map<string, TablePlan>();
-  if (enabled && sourcesSettled) {
-    for (const question of loaded) {
-      if (question.query.type !== "structured") continue;
-      plans.set(
-        question.id,
-        planTables(queryClient, question.query, (id) => columns[id]),
-      );
-    }
-  }
-  const named = new Map<string, TableAddress>();
-  for (const plan of plans.values()) {
-    for (const address of plan.named) named.set(addressId(address), address);
-  }
-  const addresses = [...named.values()];
-  const entries = useTables(addresses, { enabled });
-  const entryAt = new Map(addresses.map((address, index) => [addressId(address), entries[index]]));
-  // Tables read in one request share a time: what is planned is part of the key too.
-  const entriesKey = `${[...named.keys()].join("|")};${entries
-    .map((entry) => entry.dataUpdatedAt)
-    .join(",")}`;
-  const plansKey = [...plans].map(([id, plan]) => `${id}:${plan.missing.length}`).join(",");
-
-  const byId = useMemo(() => {
-    const map = new Map<string, CardQuestion>();
-    for (const question of loaded) {
-      if (question.query.type !== "structured") {
-        map.set(question.id, { question, metadata: undefined });
-        continue;
-      }
-      const plan = plans.get(question.id);
-      if (!plan || plan.missing.length > 0 || !datasources.data) continue;
-      const listed = datasources.data.datasources;
-      const datasource = listed.find((entry) => entry.id === question.datasourceId);
-      map.set(question.id, {
-        question,
-        metadata: questionMetadata(datasource, plan.held, columns, listed),
-      });
-    }
-    return map;
-  }, [loadedKey, columns, plansKey, entriesKey, datasources.data]);
-
+  const queries = useMemo(() => {
+    const result = new Map<string, StructuredQuery>();
+    if (enabled)
+      for (const question of loaded)
+        if (question.query.type === "structured") result.set(question.id, question.query);
+    return result;
+  }, [loaded, enabled]);
+  const readings = useMetadataReadings(queries);
+  const byId = new Map<string, CardQuestion>();
   const failures = new Map<string, unknown>();
-  const failed = (entry: { data?: unknown; isError: boolean; isFetching: boolean }) =>
-    entry.isError && entry.data === undefined && !entry.isFetching;
+  const retries = new Map<string, () => void>();
   unique.forEach((id, index) => {
     const entry = questions[index];
-    if (entry && failed(entry)) failures.set(id, entry.error);
+    if (entry?.isError && !entry.isFetching) {
+      failures.set(id, entry.error);
+      retries.set(id, () => void entry.refetch({ cancelRefetch: false }));
+    }
   });
   for (const question of loaded) {
-    if (question.query.type !== "structured" || byId.has(question.id)) continue;
-    const read = plans
-      .get(question.id)
-      ?.named.map((address) => entryAt.get(addressId(address)))
-      .find((entry) => entry !== undefined && failed(entry));
-    if (read) failures.set(question.id, read.error);
-    else if (failed(datasources)) failures.set(question.id, datasources.error);
+    const reading = readings.get(question.id);
+    if (question.query.type !== "structured" || reading?.metadata) {
+      byId.set(question.id, { question, metadata: reading?.metadata });
+    } else if (reading?.error) {
+      failures.set(question.id, reading.error);
+      retries.set(question.id, reading.retry);
+    }
   }
-  const retry = useCallback(() => {
-    void queryClient.refetchQueries({
-      type: "active",
-      predicate: (query) => query.state.status === "error",
-    });
-  }, [queryClient]);
-
-  const settled = (entry: { data?: unknown; isError: boolean }) =>
-    entry.data !== undefined || entry.isError;
-  const ready =
-    !enabled ||
-    (questions.every(settled) &&
-      sourcesSettled &&
-      loaded.every((question) => byId.has(question.id) || failures.has(question.id)) &&
-      (datasources.data !== undefined || datasources.isError));
+  const retry = (id?: string) => {
+    if (id !== undefined) retries.get(id)?.();
+    else for (const again of retries.values()) again();
+  };
+  const ready = !enabled || ids.every((id) => byId.has(id) || failures.has(id));
   return { byId, ready, failures, retry };
 }
 
@@ -224,10 +135,7 @@ export async function withMetadata(
       queryClient.fetchQuery(apiQuery(datasourceRoutes.list)),
       Promise.all(
         sourceIds.map((sourceId) =>
-          queryClient
-            .fetchQuery(apiQuery(questionRoutes.get, { params: { id: sourceId } }))
-            // A source the person may not see leaves its columns unknown, as on the page.
-            .catch(() => undefined),
+          queryClient.fetchQuery(apiQuery(questionRoutes.get, { params: { id: sourceId } })),
         ),
       ),
     ]);

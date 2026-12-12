@@ -19,12 +19,12 @@ import {
   DialogError,
   DialogFooter,
   Field,
-  LoadMore,
+  listEnd,
   serverFieldErrors,
   TextField,
   useToast,
 } from "../../../ui/index.ts";
-import { invalidatePeople, usePeople, useSettled } from "../people/data.ts";
+import { invalidatePeople, usePeople } from "../people/data.ts";
 import { changeMembers } from "../people/memberships.ts";
 import { SearchField } from "../people/PeoplePage.tsx";
 
@@ -264,8 +264,7 @@ export function AddPeopleDialog({
   const once = useOneAtATime<"add">();
   const adding = once.isPending("add");
   const [search, setSearch] = useState("");
-  const settled = useSettled(search);
-  const list = usePeople(settled);
+  const list = usePeople(search);
   const [chosen, setChosen] = useState<Map<string, UserDetail>>(new Map());
   const [error, setError] = useState<unknown>(null);
   useEffect(() => {
@@ -300,7 +299,7 @@ export function AddPeopleDialog({
       }
     });
   };
-  const people = list.people.filter((person) => person.active);
+  const people = list.items.filter((person) => person.active);
   return (
     <Dialog
       open={open}
@@ -326,16 +325,18 @@ export function AddPeopleDialog({
               </li>
             );
           })}
-          {!list.isPending && people.length === 0 ? (
+          {!list.isPending && !list.boundary && !list.firstError && people.length === 0 ? (
             <li className="groups-picker__none">
-              {settled.trim()
-                ? t("No one matches “{search}”.", { search: settled.trim() })
+              {search.trim()
+                ? t("No one matches “{search}”.", { search: search.trim() })
                 : t("No one to add.")}
             </li>
           ) : null}
+          {list.isPending || list.firstError || list.boundary ? (
+            <li>{listEnd({ list, failure: t("Novi could not load the people") })}</li>
+          ) : null}
         </ul>
-        <LoadMore hasMore={list.hasMore} onMore={list.loadMore} loading={list.loadingMore} />
-        <DialogError error={error ?? list.error} />
+        <DialogError error={error} />
         <DialogFooter>
           <Button onClick={() => onOpenChange(false)} disabled={adding}>
             {t("Cancel")}

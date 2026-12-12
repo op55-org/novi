@@ -671,8 +671,6 @@
 .question-picker__list .question-choices__list {
   max-height: none;
   overflow: visible;
-  /* The page scrolls here, and the browser keeps the person's place as parts arrive above it. */
-  overflow-anchor: auto;
 }
 
 .question-picker__list .question-choices__search {

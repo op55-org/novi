@@ -1540,6 +1540,32 @@ the tables it shows, never a source's whole catalog:
 | `GET /api/v1/tables/:id` | One table with its fields. |
 | `GET /api/v1/permissions/data/:id/schemas` | A source's schemas, by name, a part at a time with a search, each with how many tables it holds: for administrators, to add an exception on one. |
 
+The page reads each list with `useListParts`, or several together with
+`useListsParts`. A part belongs to its route, source, search and cursor.
+The boundary inside the list asks for the next part when it comes into
+view. An empty part with a cursor reads on immediately. A failed part
+waits for Retry, which asks only for that cursor. Searches use the route's
+200-character limit. SQL completion looks up a qualified table directly
+by schema and name. A partial search cannot establish that an unqualified
+name is unique.
+
+The table cache holds a table by source, schema and name and shares that
+entry with reads by id. A save stops older reads before updating both
+keys and the listed summaries. It reads pending parts again, and searches
+after a rename, since a table can enter a search as well as leave it.
+
+A field read that omits a table withdraws it under both keys. A refusal
+on a list, a saved question or a run also ends the affected offers,
+including recent choices and SQL searches. A run can name several inputs
+without saying which one was refused, so the page rechecks the sources
+it reads. Active lists read again, and an inactive list must read before
+it can offer a choice. A transient failure does not revoke access.
+
+The editor and dashboard plan each question’s metadata independently.
+They share reads of saved inputs by id and use the revision of each
+answer for its name and columns. A failed input holds up only its
+dependants. Retry asks only for failed reads.
+
 ### Synced sources
 
 Some services hold data people want to chart but cannot answer Novi's

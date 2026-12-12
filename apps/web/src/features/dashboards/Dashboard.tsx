@@ -50,7 +50,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { apiKey, apiQuery, call } from "../../api/index.ts";
+import { apiKey, apiQuery, call, failedTableRun } from "../../api/index.ts";
 import { useKeptWork, useShownKept } from "../../app/keep.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
 import { ConflictDialog } from "../../app/saving.tsx";
@@ -348,10 +348,12 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
 
   // -- Running --
   // An answer for another revision of a card's question than it shows: the question is read again.
+  const failedRun = useRef<(cardId: string, error: unknown) => void>(() => undefined);
   const otherRevision = useRef<(cardId: string) => void>(() => undefined);
   const [runner] = useState(
     () =>
       new DashboardRunner(dashboard.id, {
+        onFailure: (id, error) => failedRun.current(id, error),
         onOtherRevision: (cardId) => otherRevision.current(cardId),
         // A card's question may have moved out of sight or into the trash: the dashboard is read
         // again, and its cards say what it says of them now.
@@ -483,6 +485,17 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     editing || settled || menu !== null,
     localQuestions,
   );
+
+  failedRun.current = (id, error) => {
+    const card = draft.cards.find((each) => each.id === id);
+    if (card?.kind !== "question") return;
+    const question =
+      localQuestions.get(card.questionId) ??
+      queryClient.getQueryData(
+        apiQuery(questionRoutes.get, { params: { id: card.questionId } }).queryKey,
+      );
+    failedTableRun(queryClient, question?.query, error);
+  };
 
   // -- Editing --
   const [panel, setPanel] = useState<Panel>(null);
@@ -1280,6 +1293,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       },
       () => refreshTable.current(cardId),
       viewOf(cardId),
+      (error) => failedRun.current(cardId, error),
     );
     const known = cardReads.current.get(cardId);
     if (known?.key === made.key) return known;
@@ -1890,7 +1904,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
                 cards={questionCards}
                 targets={targetsByCard(panelFilter.type)}
                 failures={cardFailures}
-                onRetry={cardQuestions.retry}
+                onRetry={() => cardQuestions.retry()}
                 error={saveErrors.get(panelFilter.id)}
                 source={sourceFor(panelFilter)}
                 dispatch={dispatch}
@@ -1974,7 +1988,13 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
           waiting={menuOffers?.waiting === true}
           failure={
             menuOffers && !menuOffers.waiting && menuOffers.failed !== undefined
-              ? { message: messageOf(menuOffers.failed), onRetry: cardQuestions.retry }
+              ? {
+                  message: messageOf(menuOffers.failed),
+                  onRetry: () => {
+                    const card = draft.cards.find((each) => each.id === menu?.cardId);
+                    if (card?.kind === "question") cardQuestions.retry(card.questionId);
+                  },
+                }
               : undefined
           }
           actions={

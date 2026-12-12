@@ -1,4 +1,4 @@
-import type { NoviError } from "@novi/core";
+import type { NoviError, RouteContract, RouteInput } from "@novi/core";
 import { createApiClient } from "./client.ts";
 
 const sessionEndedListeners = new Set<(error: NoviError) => void>();
@@ -12,6 +12,18 @@ export const api = createApiClient({
     for (const listener of [...sessionEndedListeners]) listener(error);
   },
 });
+
+/**
+ * The key of a contract's answer for an input. Without an input, the prefix
+ * that covers every input of the contract.
+ */
+export function apiKey<R extends RouteContract>(
+  contract: R,
+  input?: RouteInput<R>,
+): readonly unknown[] {
+  if (input === undefined) return ["api", contract.path];
+  return ["api", contract.path, input.params ?? null, input.query ?? null];
+}
 
 /** Sends one request described by a route contract; see `client.ts`. */
 export const call = api.call;

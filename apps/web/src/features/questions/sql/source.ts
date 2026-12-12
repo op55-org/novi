@@ -7,7 +7,7 @@ import {
 } from "@novi/core";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { addressOf, apiQuery, fetchTables, useTables } from "../../../api/index.ts";
+import { addressOf, apiQuery, fetchTables, searchWords, useTables } from "../../../api/index.ts";
 import { useDatasources } from "../metadata.ts";
 import { languagesOf } from "./syntax.ts";
 
@@ -76,31 +76,32 @@ export function useSqlCatalog(datasourceId: string): SqlCatalog {
   return useMemo(() => sqlCatalog(queryClient, datasourceId), [queryClient, datasourceId]);
 }
 
-const STALE_MS = 60_000;
-
-function sqlCatalog(queryClient: QueryClient, datasourceId: string): SqlCatalog {
-  const tables = (search: string) =>
-    queryClient
-      .fetchQuery({
-        ...apiQuery(metadataRoutes.tableList, {
-          params: { id: datasourceId },
-          query:
-            search.trim() === ""
-              ? { limit: TABLES_PER_SEARCH }
-              : { q: search, limit: TABLES_PER_SEARCH },
-        }),
-        staleTime: STALE_MS,
-      })
-      .then((answer) => ({ tables: answer.tables, complete: answer.nextCursor === null }));
+/** Catalog lookups for one editor, shared with the reference panel. */
+export function sqlCatalog(queryClient: QueryClient, datasourceId: string): SqlCatalog {
+  const tables = async (text: string) => {
+    const q = searchWords(text);
+    const answer = await queryClient.fetchQuery(
+      apiQuery(metadataRoutes.tableList, {
+        params: { id: datasourceId },
+        query: { limit: TABLES_PER_SEARCH, ...(q ? { q } : {}) },
+      }),
+    );
+    return { tables: answer.tables, complete: answer.nextCursor === null };
+  };
   return {
     tables,
     async table(name) {
-      const { tables: found } = await tables(name.name);
-      const same = (table: TableSummary) =>
-        table.name === name.name && (name.schema === null || table.schema === name.schema);
-      // Written without its schema, a name matches the table of that name when there is one.
-      const matching = found.filter(same);
-      return matching.length === 1 || name.schema !== null ? matching[0] : undefined;
+      if (name.schema !== null) {
+        const [read] = await fetchTables(queryClient, [
+          { datasourceId, schema: name.schema, table: name.name },
+        ]);
+        return read ?? undefined;
+      }
+      // One match in an incomplete list cannot establish uniqueness.
+      const found = await tables(name.name);
+      if (!found.complete) return undefined;
+      const matching = found.tables.filter((table) => table.name === name.name);
+      return matching.length === 1 ? matching[0] : undefined;
     },
     async fields(table) {
       const [read] = await fetchTables(queryClient, [addressOf(table)]);
