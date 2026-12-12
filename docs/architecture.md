@@ -1997,17 +1997,19 @@ each person's runs are.
   that fits a turn's room is never the cause.
 - **A run that cannot have room runs again, once, with its whole limit.**
   Where a standstill chooses a run (below), or a row of it was dropped,
-  the run gives back its rows, its hold, and its connection, waits
-  holding nothing, as a reservation does, for its whole limit
-  (`NOVI_QUERY_MAX_RESULT_MB`), and runs its statement once more with
-  it, where it cannot want for room. An execution runs its statement at
+  the run gives back its rows, its hold, and its connection, takes its
+  turn for a connection again holding nothing, reserves its whole limit
+  (`NOVI_QUERY_MAX_RESULT_MB`) once it has one, as a first grant is
+  taken, and runs its statement once more with it, where it cannot want
+  for room: no run holds memory while it waits for a connection, which
+  only a run waiting for memory might give back. An execution runs its statement at
   most twice on a server, whoever takes it over: a run that takes over a
   statement whose run was sent back starts with its whole limit.
 - **Every wait has one budget.** A result's waits for room (to grow, and
   for its whole limit before it runs again) have 15 seconds together
   (`queueWaitMs`), beside its waits before its statement started; a wait
   to grow ends sooner at the run's time limit, and the wait for its
-  whole limit holds nothing and is a wait for a turn. When the budget is
+  whole limit is a wait for a turn. When the budget is
   spent the run is refused with `rate-limited` and `retryAfterSeconds`, in
   the words of what it last waited for: no room ("The server is busy
   holding other large results. Try again in a moment, or narrow the

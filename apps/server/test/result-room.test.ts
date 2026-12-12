@@ -1,0 +1,256 @@
+import { describe, expect, it } from "vitest";
+import { MemoryRefusal, type MemoryPerson, ResultMemory } from "../src/pipeline/memory.ts";
+import { type Attempt, ServerRoom, WaitBudget, withRoom } from "../src/pipeline/room.ts";
+
+/**
+ * A run's room on the server (`pipeline/room.ts`): how it grows, how a
+ * refusal is known, and how a run that cannot have room runs again. Bytes
+ * here are small numbers against a memory of 100.
+ */
+
+const FAR = () => Date.now() + 600_000;
+const never = new AbortController().signal;
+
+const makings = (
+  memory: ResultMemory,
+  person: MemoryPerson,
+  more: { deadline?: () => number; budget?: WaitBudget; cap?: number } = {},
+) => ({
+  memory,
+  person,
+  cap: more.cap ?? 100,
+  signal: never,
+  budget: more.budget ?? new WaitBudget(600_000),
+  deadline: more.deadline ?? FAR,
+  turnBy: performance.now() + 600_000,
+  pause: () => () => {},
+});
+
+/** A room of `person`'s that has grown to hold, and taken, `bytes`. */
+async function holding(memory: ResultMemory, person: MemoryPerson, bytes: number, more = {}) {
+  const room = new ServerRoom(makings(memory, person, more));
+  await room.ready();
+  await room.ask(bytes);
+  expect(room.take(bytes)).toBe(true);
+  return room;
+}
+
+/** Blocks this thread until `until` has passed: no timer fires meanwhile. */
+function busyUntil(until: number): void {
+  while (Date.now() <= until) {
+    // Waiting on purpose.
+  }
+}
+
+describe("a refusal of room", () => {
+  it("is a standstill's when a standstill chooses it after its run's deadline, before its wait's own end", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const older = await holding(memory, "bo", 30);
+    // Its wait to grow is bounded by its deadline, sooner than its budget.
+    const deadline = Date.now() + 50;
+    const younger = await holding(memory, "ada", 60, { deadline: () => deadline });
+    const waits = younger.ask(40).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(memory.growing).toBe(1);
+    // Past the deadline, and before the wait's timer can fire, the older grows too: every byte
+    // held waits to grow, and the standstill chooses the younger.
+    busyUntil(deadline + 5);
+    const olderGrows = older.ask(20);
+    const refusal = await waits;
+    expect(refusal).toBeInstanceOf(MemoryRefusal);
+    expect({ why: (refusal as MemoryRefusal).why, again: younger.refusal?.again }).toEqual({
+      why: "standstill",
+      again: true,
+    });
+    younger.release();
+    await olderGrows;
+    expect({ older: older.held, held: memory.held }).toEqual({ older: 50, held: 50 });
+    older.release();
+    expect(memory.held).toBe(0);
+  });
+
+  it("is the statement's time when its run's deadline bounded its wait, and the server's busy words when its budget did", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const others = await memory.reserve(null, 70, never);
+    const deadline = Date.now() + 100;
+    const byDeadline = await holding(memory, "ada", 20, { deadline: () => deadline });
+    const timedOut = await byDeadline.ask(30).catch((error: unknown) => error);
+    expect(timedOut).toMatchObject({ code: "query-timeout" });
+    // Its run's time, not a refusal of room: the run does not run again for it.
+    expect(byDeadline.refusal).toBeNull();
+    byDeadline.release();
+
+    const byBudget = await holding(memory, "ada", 20, { budget: new WaitBudget(30) });
+    const refused = await byBudget.ask(30).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(MemoryRefusal);
+    expect(refused).toMatchObject({
+      code: "rate-limited",
+      why: "waited",
+      message: expect.stringMatching(/The server is busy holding other large results/),
+    });
+    expect(byBudget.refusal?.again).toBe(false);
+    byBudget.release();
+    others.release();
+    expect(memory.held).toBe(0);
+  });
+});
+
+describe("a row in hand", () => {
+  it("is given room at once where the server has it, dropped where it has not, and counted past the result's limit", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const room = new ServerRoom(makings(memory, "ada", { cap: 50 }));
+    await room.ready();
+    expect(room.take(40)).toBe(true);
+    expect({ held: room.held, taken: room.taken }).toEqual({ held: 40, taken: 40 });
+    const others = await memory.reserve(null, 58, never);
+    // 5 more would pass the server's 100: dropped, and its run told it may run again.
+    expect(room.take(5)).toBe(false);
+    expect({ held: room.held, taken: room.taken, again: room.refusal?.again }).toEqual({
+      held: 40,
+      taken: 40,
+      again: true,
+    });
+    others.release();
+    // Past the result's limit, a driver's slack is counted, never refused.
+    const whole = new ServerRoom({ ...makings(memory, "bo", { cap: 50 }), whole: true });
+    await whole.ready();
+    expect(whole.take(50)).toBe(true);
+    expect(whole.take(4)).toBe(true);
+    expect({ held: whole.held, taken: whole.taken, refusal: whole.refusal }).toEqual({
+      held: 50,
+      taken: 54,
+      refusal: null,
+    });
+    room.release();
+    whole.release();
+    expect(memory.held).toBe(0);
+  });
+
+  it("is given back with the grant a room is given after its run let it go", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const others = await memory.reserve(null, 95, never);
+    const room = new ServerRoom(makings(memory, "ada"));
+    const ready = room.ready();
+    expect(memory.waiting).toBe(1);
+    room.release();
+    others.release();
+    await ready;
+    expect({ held: memory.held, room: room.held }).toEqual({ held: 0, room: 0 });
+  });
+});
+
+describe("a run that cannot have room", () => {
+  /** An attempt that takes `bytes` in hand, as a driver does, and says whether its rows were cut. */
+  const taking =
+    (bytes: number, seen: number[]) =>
+    async (room: ServerRoom): Promise<Attempt<number>> => {
+      await room.ready();
+      // What it holds as it starts: a first grant, or its whole limit.
+      seen.push(room.held);
+      const took = room.take(bytes);
+      return { value: room.taken, cut: !took };
+    };
+
+  it("gives back what it holds and runs once more with its whole limit, holding nothing while it waits for it", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const others = await memory.reserve(null, 60, never);
+    const learned = { reserved: false };
+    const seen: number[] = [];
+    let waits = 0;
+    const running = withRoom(
+      {
+        ...makings(memory, "ada", { cap: 50 }),
+        learned,
+        onWait: () => {
+          waits++;
+          // Holding nothing of its own while it waits for its whole limit.
+          expect({ held: memory.held, waiting: memory.waiting }).toEqual({ held: 60, waiting: 0 });
+        },
+      },
+      taking(45, seen),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect({ waiting: memory.waiting, held: memory.held }).toEqual({ waiting: 1, held: 60 });
+    others.release();
+    const { value, room } = await running;
+    expect({ attempts: seen.length, waits, value, held: room.held, learned }).toEqual({
+      attempts: 2,
+      waits: 1,
+      value: 45,
+      held: 50,
+      learned: { reserved: true },
+    });
+    expect(seen).toEqual([10, 50]);
+    room.release();
+    expect(memory.held).toBe(0);
+  });
+
+  it("waits for its connection holding nothing, so a run holding a connection can grow", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    // Another person's run holds the only connection, and grows within a short budget.
+    const other = await holding(memory, "bo", 50, { budget: new WaitBudget(200) });
+    let free = () => {};
+    const connection = new Promise<void>((resolve) => {
+      free = resolve;
+    });
+    const seen: number[] = [];
+    const running = withRoom(
+      { ...makings(memory, "ada", { cap: 50 }), learned: { reserved: true } },
+      async (room) => {
+        // Its turn for the connection, then its whole limit.
+        await connection;
+        await room.ready();
+        seen.push(room.held);
+        return { value: room.held, cut: false };
+      },
+    );
+    const grown = await other.ask(40).then(
+      () => other.held,
+      (error: unknown) => error,
+    );
+    expect({ grown, held: memory.held }).toEqual({ grown: 90, held: 90 });
+    other.release();
+    free();
+    const { room } = await running;
+    expect(seen).toEqual([50]);
+    room.release();
+    expect(memory.held).toBe(0);
+  });
+
+  it("starts with its whole limit where its execution learned it needs it", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const seen: number[] = [];
+    const { room } = await withRoom(
+      { ...makings(memory, "ada", { cap: 50 }), learned: { reserved: true } },
+      taking(45, seen),
+    );
+    expect(seen).toEqual([50]);
+    room.release();
+  });
+
+  it("is refused in the words of what it waited for once its one budget is spent", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const others = await memory.reserve(null, 60, never);
+    const seen: number[] = [];
+    const budget = new WaitBudget(40);
+    const refused = await withRoom(
+      { ...makings(memory, "ada", { cap: 50, budget }), learned: { reserved: false } },
+      taking(45, seen),
+    ).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(MemoryRefusal);
+    expect(refused).toMatchObject({
+      why: "waited",
+      message: expect.stringMatching(/The server is busy holding other large results/),
+    });
+    // It ran once: the wait for its whole limit ran out before it could run again.
+    // Spent: a timer may fire within a millisecond of its end, as the clock reads it.
+    expect({ attempts: seen.length, spent: budget.left < 1, held: memory.held }).toEqual({
+      attempts: 1,
+      spent: true,
+      held: 60,
+    });
+    others.release();
+  });
+});

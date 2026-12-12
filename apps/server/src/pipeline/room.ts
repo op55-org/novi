@@ -9,7 +9,8 @@ import { type MemoryHold, type MemoryPerson, MemoryRefusal, type ResultMemory } 
  * - **Its first grant is taken once the run can read** (`ready`, called by
  *   the driver once it has its connection): a run waiting for a connection
  *   holds no memory, so no run holding memory waits for what only a run
- *   waiting for memory can give. That wait is a wait for a turn.
+ *   waiting for memory can give. That wait is a wait for a turn. A run that
+ *   runs again with its whole limit reserves it there too (`whole`).
  * - **A row left at its engine waits for room** (`ask`): the hold grows,
  *   waiting as a hold waits, within the one budget of the result's waits
  *   (`WaitBudget`), with the run's time running.
@@ -73,8 +74,14 @@ export interface ServerRoomOptions {
   turnBy: number;
   /** Stops its waiters' time for a wait for a turn; the function returned starts it again. */
   pause: () => () => void;
-  /** Its whole limit, reserved before the run: it neither waits for a first grant nor grows. */
-  reserved?: MemoryHold | undefined;
+  /**
+   * Whether it holds its whole limit: reserved once its run can read, in
+   * place of a first grant, within the budget; it then never grows.
+   */
+  whole?: boolean | undefined;
+  /** Told while it waits, holding nothing, for its whole limit; and once it has it, or not. */
+  onWait?: (() => void) | undefined;
+  onRun?: (() => void) | undefined;
 }
 
 export class ServerRoom implements RunRoom {
@@ -87,7 +94,7 @@ export class ServerRoom implements RunRoom {
 
   constructor(options: ServerRoomOptions) {
     this.#options = options;
-    this.#hold = options.reserved ?? null;
+    this.#hold = null;
   }
 
   get held(): number {
@@ -110,10 +117,15 @@ export class ServerRoom implements RunRoom {
 
   async ready(): Promise<void> {
     if (this.#hold !== null || this.#released) return;
-    const { memory, person, cap, signal, turnBy, pause } = this.#options;
+    const { memory, person, cap, signal, turnBy, pause, whole, budget } = this.#options;
+    if (whole) this.#options.onWait?.();
     const resume = pause();
     try {
-      const hold = await memory.reserveGrowing(person, cap, signal, turnBy);
+      const hold = whole
+        ? await budget.spend(() =>
+            memory.reserve(person, cap, signal, performance.now() + budget.left),
+          )
+        : await memory.reserveGrowing(person, cap, signal, turnBy);
       // Given up while it waited (its run stopped): given back at once.
       if (this.#released) hold.release();
       else this.#hold = hold;
@@ -122,6 +134,7 @@ export class ServerRoom implements RunRoom {
       throw error;
     } finally {
       resume();
+      if (whole) this.#options.onRun?.();
     }
   }
 
@@ -185,7 +198,7 @@ export class ServerRoom implements RunRoom {
     }
     // Dropped where it was measured: the run runs again with its whole limit reserved.
     this.#refusal ??= {
-      again: this.#options.reserved === undefined,
+      again: !this.#options.whole,
       error: new MemoryRefusal("waited", false, this.#options.memory.waitMs),
     };
     return false;
@@ -209,16 +222,13 @@ export interface Attempt<T> {
   cut: boolean;
 }
 
-/** What `withRoom` needs: a room's makings but its reservation, and what the execution learned. */
-export interface WithRoomOptions extends Omit<ServerRoomOptions, "reserved"> {
+/** What `withRoom` needs: a room's makings but whether it is whole, and what the execution learned. */
+export interface WithRoomOptions extends Omit<ServerRoomOptions, "whole"> {
   /**
    * What the execution learned, shared by whoever runs it: once a run of
    * it could not have its room, every run after reserves its whole limit.
    */
   learned: { reserved: boolean };
-  /** Told while the run waits, holding nothing, for its whole limit; and once it runs again. */
-  onWait?: (() => void) | undefined;
-  onRun?: (() => void) | undefined;
 }
 
 /**
@@ -226,31 +236,20 @@ export interface WithRoomOptions extends Omit<ServerRoomOptions, "reserved"> {
  * limit reserved where the first could not have its room: a standstill
  * chose it (the server's, or its person's at their share), or a row was
  * dropped. Between the two the run gives back everything it held (the
- * attempt releases its connection and rows as it fails or returns), and
- * waits holding nothing, as a reservation does, within what is left of
- * the budget. A run that learned it needs its whole limit starts there.
- * Returns the attempt's value and the room, whose hold the result keeps.
+ * attempt releases its connection and rows as it fails or returns); it
+ * then takes its turn for a connection again holding nothing, and
+ * reserves its whole limit once it has one (`ServerRoom.ready`), within
+ * what is left of the budget. A run that learned it needs its whole limit
+ * starts there. Returns the attempt's value and the room, whose hold the
+ * result keeps.
  */
 export async function withRoom<T>(
   options: WithRoomOptions,
   attempt: (room: ServerRoom) => Promise<Attempt<T>>,
 ): Promise<{ value: T; room: ServerRoom }> {
-  const { memory, person, cap, signal, budget, pause, learned } = options;
+  const { signal, learned } = options;
   for (;;) {
-    let reserved: MemoryHold | undefined;
-    if (learned.reserved) {
-      options.onWait?.();
-      const resume = pause();
-      try {
-        reserved = await budget.spend(() =>
-          memory.reserve(person, cap, signal, performance.now() + budget.left),
-        );
-      } finally {
-        resume();
-      }
-      options.onRun?.();
-    }
-    const room = new ServerRoom({ ...options, reserved });
+    const room = new ServerRoom({ ...options, whole: learned.reserved });
     let outcome: Attempt<T>;
     try {
       outcome = await attempt(room);
