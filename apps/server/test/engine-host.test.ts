@@ -1,7 +1,7 @@
-import { channel } from "node:diagnostics_channel";
 import { call, col, type Query, runRoutes } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world.ts";
+import { killOn } from "./support/engine-host.ts";
 import { NOTHING, nothingHeld } from "./support/held.ts";
 import { createHolds } from "./support/holds.ts";
 import { rawRequest, runError, runResult } from "./support/sample-world.ts";
@@ -37,27 +37,6 @@ async function free() {
   expect(await nothingHeld(world.server, people)).toEqual(NOTHING);
   for (const id of [world.ids.shop, world.ids.copy, world.ids.ledger]) {
     expect(world.server.services.pipeline.gate.running(`source:${id}`)).toBe(0);
-  }
-}
-
-/** Act at a particular pull, before its reply can already be in the pipe. */
-async function killOn<T>(entry: string, pull: number, work: () => Promise<T>): Promise<T> {
-  const requests = channel("novi.engine.request");
-  let killed = false;
-  const watch = (event: unknown) => {
-    const { pid, method, entry: from } = event as { pid: number; method: string; entry: string };
-    if (from.endsWith(entry) && method === "next" && --pull === 0) {
-      process.kill(pid, "SIGKILL");
-      killed = true;
-    }
-  };
-  requests.subscribe(watch);
-  try {
-    const answer = await work();
-    expect(killed).toBe(true);
-    return answer;
-  } finally {
-    requests.unsubscribe(watch);
   }
 }
 
