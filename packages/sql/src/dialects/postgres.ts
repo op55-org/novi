@@ -202,6 +202,13 @@ const UUID_TEXT = "'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  */
 function storedText(column: Sql, databaseType: string): StoredText | undefined {
   if (TEXT_TYPE.test(databaseType)) return undefined;
+  if (databaseType === "bpchar") {
+    // A statement's `character(n)`, as the driver names it: its run shows it padded, so it is
+    // read padded too (`CONCAT` writes a value as its type does; a cast to text drops the blanks).
+    // Its widths may differ, and as stored it is equal to the same text without its blanks, so
+    // it is compared as the text it reads as.
+    return { sql: sql`(CASE WHEN ${column} IS NOT NULL THEN CONCAT(${column}) END)`, column };
+  }
   // `inet`'s cast to text always writes the netmask; its value as read leaves out `/32`.
   const text = databaseType === "inet" ? sql`abbrev(${column})` : sql`CAST(${column} AS text)`;
   if (databaseType === "uuid") {
