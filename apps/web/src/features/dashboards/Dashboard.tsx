@@ -1293,6 +1293,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       },
       () => refreshTable.current(cardId),
       viewOf(cardId),
+      (error) => failedRun.current(cardId, error),
     );
     const known = cardReads.current.get(cardId);
     if (known?.key === made.key) return known;

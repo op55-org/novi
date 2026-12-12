@@ -200,7 +200,11 @@ export function failedTableRun(
   };
   if (query) collect(query);
   for (const id of ids.size ? ids : [undefined]) {
-    void client.resetQueries({ queryKey: tablesKey(id) });
+    // A null withdraws fields immediately, while an open answer can
+    // keep showing its own out-of-date notice and Refresh control.
+    const queryKey = tablesKey(id);
+    for (const [key] of client.getQueriesData({ queryKey })) absent(client, key);
+    void client.invalidateQueries({ queryKey });
     void client.resetQueries({ queryKey: id ? listsKey(id) : apiKey(metadataRoutes.tableList) });
   }
   void client.resetQueries({

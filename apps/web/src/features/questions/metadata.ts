@@ -404,7 +404,12 @@ export function useMetadataReadings(
   const entries = useTables([...named.values()]);
   const entryAt = new Map([...named.keys()].map((id, i) => [id, entries[i]]));
   const entriesKey = JSON.stringify(
-    [...named.keys()].map((id, i) => [id, entries[i]?.dataUpdatedAt, entries[i]?.isError]),
+    [...named.keys()].map((id, i) => [
+      id,
+      entries[i]?.dataUpdatedAt,
+      entries[i]?.data === null,
+      entries[i]?.isError,
+    ]),
   );
   const ready = useMemo(() => {
     const result = new Map<string, QuestionMetadata>();

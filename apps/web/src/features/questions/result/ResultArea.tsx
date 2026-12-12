@@ -239,6 +239,7 @@ export function ResultArea({
       // Run again past the cache: a saved question answers as it is now, and the page reads it.
       () => runner.retry(true),
       tableView,
+      (error) => runner.failedRead(answers, error),
     );
   }, [answers, result, runner, tableView]);
   // Whether the table on screen reads on: its own line then says what the footer would.

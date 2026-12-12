@@ -106,6 +106,11 @@ export class QuestionRunner {
     return this.#refused === requestKey(request);
   }
 
+  /** An answer's next window is a run with the same inputs. */
+  failedRead(request: RunRequest, error: unknown): void {
+    if (this.onFailure?.(request, error)) this.#refused = requestKey(request);
+  }
+
   /**
    * Called when a saved question's run answered for another revision than
    * it asked about: the page reads the question again. The answer is kept,
@@ -143,10 +148,11 @@ export class QuestionRunner {
     const live = () => this.#controller === controller;
     const fail = (error: unknown) => {
       this.#controller = null;
-      if (this.onFailure?.(request, error)) this.#refused = requestKey(request);
+      this.failedRead(request, error);
       this.#set({
         run: { status: "failed", error },
         answers: null,
+        ...(this.refused(request) ? { result: null, finishedAt: null } : {}),
         busy: false,
         startedAt: null,
         phase: null,
