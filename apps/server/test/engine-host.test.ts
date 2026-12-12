@@ -73,6 +73,29 @@ describe("losing an engine during a request", { timeout: 60_000 }, () => {
     await free();
   });
 
+  it("writes an engine's end to the log with its data source and never a statement", async () => {
+    const before = world.server.logs.lines.length;
+    const query = sql(world.ids.ledger, "SELECT i AS written_nowhere FROM range(8000) t(i)");
+    expect(await killOn("duckdb/engine.ts", 2, () => failure(query))).toMatchObject(restart);
+    const written = world.server.logs.lines
+      .slice(before)
+      .filter((line) => /engine process ended/.test(String(line.msg)));
+    expect(written).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        datasourceId: world.ids.ledger,
+        cause: "ended",
+        code: null,
+        signal: "SIGKILL",
+        waiting: 1,
+      }),
+    ]);
+    expect(JSON.stringify(world.server.logs.lines.slice(before))).not.toMatch(
+      /written_nowhere|range\(8000\)/,
+    );
+    await free();
+  });
+
   it("breaks a download after writing rows and frees its place for the next", async () => {
     const query = sql(
       world.ids.shop,

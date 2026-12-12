@@ -1,5 +1,6 @@
 import { fork } from "node:child_process";
 import { channel } from "node:diagnostics_channel";
+import type { EngineEnd } from "../types.ts";
 import { Channel, type Methods, restarted } from "./channel.ts";
 
 const events = channel("novi.engine.host");
@@ -16,10 +17,13 @@ export class EngineHost<Remote extends Methods<Remote>> {
   readonly exited: Promise<void>;
   readonly #kill: () => void;
   #ending = false;
+  /** Why the process was sent its kill: unset while nothing here has ended it. */
+  #cause?: "asked" | EngineEnd["cause"];
   #next = 0;
   #listeners = new Set<() => void>();
 
-  constructor(entry: URL, nativeMb: number, local: object) {
+  /** `ended` is told of an end nobody here asked for: see `EngineEnd`. */
+  constructor(entry: URL, nativeMb: number, local: object, ended?: (end: EngineEnd) => void) {
     // No inherited inspector, loader, environment, or output (even an
     // abort's diagnostics could quote a statement or a value).
     const bytes = (HEAP_MB + 512 + nativeMb) * 1024 * 1024;
@@ -34,7 +38,7 @@ export class EngineHost<Remote extends Methods<Remote>> {
       },
     );
     this.#kill = () => child.kill("SIGKILL");
-    const fail = () => void this.kill();
+    const fail = () => void this.#end("ended");
     this.pipe = new Channel((message) => {
       try {
         if (requests.hasSubscribers && "method" in message) {
@@ -53,16 +57,18 @@ export class EngineHost<Remote extends Methods<Remote>> {
     });
     child.on("disconnect", fail);
     this.exited = new Promise<void>((resolve) => {
-      const end = () => {
+      const end = (code: number | null, signal: NodeJS.Signals | null) => {
         this.#ending = true;
-        this.pipe.end();
+        const waiting = this.pipe.end();
         for (const listener of this.#listeners) listener();
+        const cause = this.#cause ?? "ended";
+        if (cause !== "asked") ended?.({ cause, code, signal, waiting });
         resolve();
       };
       child.once("exit", end);
       child.on("error", () => {
         // A failed spawn has no process and need not emit exit.
-        if (child.pid === undefined) end();
+        if (child.pid === undefined) end(null, null);
         else fail();
       });
     });
@@ -87,8 +93,14 @@ export class EngineHost<Remote extends Methods<Remote>> {
 
   /** End every operation here and wait until the OS has reclaimed the process. */
   kill(): Promise<void> {
+    return this.#end("asked");
+  }
+
+  /** The first cause to end the process is the one its end is told with. */
+  #end(cause: "asked" | EngineEnd["cause"]): Promise<void> {
     if (!this.#ending) {
       this.#ending = true;
+      this.#cause = cause;
       this.#kill();
     }
     return this.exited;
@@ -96,7 +108,7 @@ export class EngineHost<Remote extends Methods<Remote>> {
 
   /** Give a request with no run timer a deadline, even if the host stops responding. */
   async within<T>(ms: number, work: Promise<T>): Promise<T> {
-    const timer = setTimeout(() => void this.kill(), ms);
+    const timer = setTimeout(() => void this.#end("unresponsive"), ms);
     try {
       return await work;
     } finally {
@@ -105,11 +117,27 @@ export class EngineHost<Remote extends Methods<Remote>> {
   }
 }
 
-/** A registration's restart delay. Never respawn in the absence of a caller. */
+/** What a start may be given beside what it starts. */
+export interface StartOptions {
+  /** Ends the start, and the host with it. */
+  signal?: AbortSignal;
+  /**
+   * What is being started, where a registration starts hosts for several things (a data
+   * source's settings): one's failures to start delay only its own next start.
+   */
+  of?: string;
+  /** Told how the host ended, when nothing here asked it to. */
+  ended?: (end: EngineEnd) => void;
+}
+
+/** Delays kept this long after they ran out, in milliseconds, so a count of failures outlives a pause. */
+const DELAY_KEPT_MS = 60_000;
+
+/** A registration's restart delays. Never respawn in the absence of a caller. */
 export class HostLauncher<Remote extends Methods<Remote>> {
   readonly #entry: URL;
-  #failures = 0;
-  #retryAt = 0;
+  /** Failures to start in a row, and when the next start may be tried, by what was started. */
+  readonly #delays = new Map<string, { failures: number; retryAt: number }>();
 
   constructor(entry: URL) {
     this.#entry = entry;
@@ -120,21 +148,29 @@ export class HostLauncher<Remote extends Methods<Remote>> {
     nativeMb: number,
     local: object,
     open: (host: EngineHost<Remote>) => Promise<unknown>,
-    signal?: AbortSignal,
+    { signal, of = "", ended }: StartOptions = {},
   ): Promise<EngineHost<Remote>> {
-    if (Date.now() < this.#retryAt) throw restarted();
+    if (Date.now() < (this.#delays.get(of)?.retryAt ?? 0)) throw restarted();
     let host: EngineHost<Remote> | undefined;
     const abort = () => void host?.kill();
     try {
-      host = new EngineHost<Remote>(this.#entry, nativeMb, local);
+      host = new EngineHost<Remote>(this.#entry, nativeMb, local, ended);
       signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted) abort();
       await host.within(30_000, open(host));
-      this.#failures = 0;
+      this.#delays.delete(of);
       return host;
     } catch (error) {
       if (!host?.available && !signal?.aborted) {
-        this.#retryAt = Date.now() + Math.min(5000, 250 * 2 ** this.#failures++);
+        const now = Date.now();
+        for (const [key, delay] of this.#delays) {
+          if (delay.retryAt + DELAY_KEPT_MS < now) this.#delays.delete(key);
+        }
+        const failures = this.#delays.get(of)?.failures ?? 0;
+        this.#delays.set(of, {
+          failures: failures + 1,
+          retryAt: now + Math.min(5000, 250 * 2 ** failures),
+        });
       }
       await host?.kill();
       if (!host) throw restarted();

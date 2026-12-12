@@ -1387,11 +1387,17 @@ the signal and clock, and counts the stop until it is confirmed.
   its entire database.
 - Exit fails all outstanding calls and releases the pool member.
   Cursors never continue in a replacement. Only another request starts
-  one. Repeated startup failures back off from 250 ms to five seconds.
+  one. Repeated startup failures of one data source back off from
+  250 ms to five seconds, and delay no other data source's start.
   An unused pool member closes after 30 seconds. If the server dies,
   the host exits on disconnect. A separate thread watches the parent
   and resident memory even when a native call blocks the event loop.
   See [running Novi](running.md#engine-hosts) for capacity planning.
+- A data source's host that ends without a run or its pool ending it,
+  or that the server ends for not answering, is told to the server
+  (`ConnectContext.engineEnded`), which writes the data source, how
+  the process ended, and how many calls failed to its log. A stop that
+  kills a member is an ordinary end and is not written.
 
 #### Files and access
 

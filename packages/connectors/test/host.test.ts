@@ -5,6 +5,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import {
   createConnectContext,
+  type EngineEnd,
   hostedDriver,
   type StopOutcome,
   sqliteDriver,
@@ -159,6 +160,82 @@ describe("a hosted driver", { timeout: 15000 }, () => {
     } finally {
       events.unsubscribe(watch);
     }
+  });
+
+  it("keeps one data source's failures to start from delaying another's start", async () => {
+    const events = channel("novi.engine.host");
+    const driver = registration();
+    let starts = 0;
+    const watch = () => starts++;
+    events.subscribe(watch);
+    try {
+      const broken = await driver.connect({ die: true }, context);
+      await expect(broken.test()).rejects.toMatchObject(restarted);
+      // Its delay has begun: asked again at once, nothing is started.
+      await expect(broken.test()).rejects.toMatchObject(restarted);
+      await broken.close();
+      expect(starts).toBe(1);
+      const sound = await driver.connect({}, context);
+      try {
+        expect(Number((await sound.test()).version)).toBeGreaterThan(1);
+      } finally {
+        await sound.close();
+      }
+      expect(starts).toBe(2);
+    } finally {
+      events.unsubscribe(watch);
+    }
+  });
+
+  it("tells how a host ended, unless a run or its pool ended it", async () => {
+    const ends: EngineEnd[] = [];
+    const told = {
+      ...context,
+      // The second batch waits on the server for as long as the test wants.
+      resolveFile: (path: string) =>
+        path === "2" ? new Promise<string>(() => undefined) : Promise.resolve(path),
+      engineEnded: (end: EngineEnd) => void ends.push(end),
+    };
+    const driver = registration();
+    const dying = await driver.connect({ die: true }, told);
+    await expect(dying.test()).rejects.toMatchObject(restarted);
+    await dying.close();
+    expect(ends).toEqual([{ cause: "ended", code: 1, signal: null, waiting: 1 }]);
+
+    const connection = await driver.connect({}, told);
+    try {
+      const handle = await connection.run({ kind: "ok" }, options());
+      const rows = handle.batches[Symbol.asyncIterator]();
+      await rows.next();
+      const next = rows.next();
+      await wait(50);
+      process.kill(Number(handle.engineId), "SIGKILL");
+      await expect(next).rejects.toMatchObject(restarted);
+      expect(ends.slice(1)).toEqual([
+        { cause: "ended", code: null, signal: "SIGKILL", waiting: 1 },
+      ]);
+
+      // A statement whose stop is not answered, in a host that has started: the server ends
+      // the host itself.
+      expect(Number((await connection.test()).version)).toBeGreaterThan(1);
+      const stops: Promise<StopOutcome>[] = [];
+      await expect(
+        connection.run(
+          { kind: "hang" },
+          { ...options(), timeoutMs: 100, lingering: (stop) => stops.push(stop) },
+        ),
+      ).rejects.toMatchObject({ code: "query-timeout" });
+      await expect(stops[0]).resolves.toEqual({ confirmed: true });
+      expect(ends.slice(2)).toEqual([
+        { cause: "unresponsive", code: null, signal: "SIGKILL", waiting: 2 },
+      ]);
+
+      // A host its pool closes is an ordinary end.
+      expect(Number((await connection.test()).version)).toBeGreaterThan(1);
+    } finally {
+      await connection.close();
+    }
+    expect(ends).toHaveLength(3);
   });
 
   it("ends a stalled startup when the last of two waiting runs is cancelled", async () => {

@@ -240,6 +240,17 @@ to start another host. If it keeps failing, check available memory and
 reduce concurrency or narrow the question. A failed download must be
 started again.
 
+A DuckDB source's statements share one process, so a statement that
+ends it fails the others running on that source at that moment. A
+SQLite source's statements each have their own.
+
+When a data source's host ends without the server ending it, or the
+server ends one that stopped answering, the log says so at `warn`: the
+data source, the exit code or signal, and how many calls failed, never a
+statement. A `SIGKILL` is the watchdog or the system's memory limit; a
+`SIGABRT` is the host's own heap limit. The `query_executions` rows of
+that moment say who was running what.
+
 ### Encryption
 
 PostgreSQL, MySQL, MariaDB, ClickHouse, Redshift, and InfluxDB offer the same choices, and

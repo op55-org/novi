@@ -70,10 +70,12 @@ export class Channel<Remote extends Methods<Remote>> {
     this.#waiting.delete(id);
   }
 
-  /** Reject every unanswered call, including those made while starting. */
-  end(): void {
+  /** Reject every unanswered call, including those made while starting. Returns how many. */
+  end(): number {
     this.#send = null;
+    const unanswered = this.#waiting.size;
     for (const { reject } of this.#waiting.values()) reject(restarted());
     this.#waiting.clear();
+    return unanswered;
   }
 }

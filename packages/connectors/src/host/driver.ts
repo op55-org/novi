@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { type FormValue, NoviError } from "@novi/core/engine";
 import { ResourcePool } from "../pool.ts";
 import { CONFIRMED, RunControl, untilStopped } from "../run-control.ts";
@@ -37,6 +38,8 @@ export function hostedDriver(driver: Omit<Driver, "connect">, hosting: Hosting):
     ...driver,
     async connect(config, context) {
       const { exclusive, nativeMb = 0, settings } = hosting.configure(config, context);
+      // One data source's settings, without keeping what they hold: a restart delay is its own.
+      const of = createHash("sha256").update(JSON.stringify(config)).digest("base64");
       const session: Session = {
         sourceTimeZone: context.sourceTimeZone,
         session: context.session,
@@ -60,7 +63,7 @@ export function hostedDriver(driver: Omit<Driver, "connect">, hosting: Hosting):
             nativeMb,
             calls,
             (host) => host.pipe.call("connect", config, session, settings),
-            signal,
+            { signal, of, ended: context.engineEnded },
           );
         },
         hosting.idleMs ?? IDLE_MS,
