@@ -1,4 +1,5 @@
 import { type ChartConfig, heatmap } from "herceg";
+import { summedRows } from "../../charts/amounts.ts";
 import { axisTitle, baseOptions, requireColumn } from "../../charts/common.ts";
 import {
   family,
@@ -9,6 +10,7 @@ import {
   type VizColumn,
 } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
+import { carriedAsDigits } from "../../exact.ts";
 import { IssueList, keptRows, leaveOutRepeated, type Needed, rowsMeeting } from "../../issues.ts";
 import {
   type CommonSettings,
@@ -151,10 +153,16 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
     const summed = isAdditive(color);
     if (!summed) leaveOutRepeated(input.table, [x.name, y.name], kept, issues, x.name);
     const rows = keptRows(input.table, kept, [x.name, y.name, color.name]);
+    const reduced =
+      summed && carriedAsDigits(color)
+        ? summedRows(input, rows, [x.name, y.name], color, input.fields)
+        : undefined;
+    const data = reduced?.table ?? rows;
     const options: ChartConfig = {
       ...baseOptions(input, settings),
+      fields: reduced?.fields ?? input.fields,
       marks: [
-        heatmap(rows, {
+        heatmap(data, {
           id: "heatmap",
           x: x.name,
           y: y.name,
@@ -173,7 +181,12 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
       options,
       series: [],
       marks: {
-        heatmap: { table: rows, dimensions: [x.name, y.name], measures: [color.name] },
+        heatmap: {
+          table: data,
+          members: reduced?.members,
+          dimensions: [x.name, y.name],
+          measures: [color.name],
+        },
       },
       truncated: result.truncated,
       issues: issues.issues,

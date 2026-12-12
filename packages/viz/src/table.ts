@@ -50,7 +50,7 @@ export const EMPTY = `${MARK}(empty)`;
 /**
  * A text as a chart's table holds it: one that begins with `MARK` takes
  * one more, so it reads as no key of Novi's own (which begin with one) and
- * as no other text. Per-series settings are keyed by it, as series are.
+ * as no other text. Only drawing tables and their displays use this key.
  */
 export const chartKey = (text: string): string => (text.startsWith(MARK) ? MARK + text : text);
 
@@ -70,9 +70,7 @@ export const isEmptyKey = (value: unknown): boolean =>
  * The rules that write each text a chart's table holds as another key
  * (`chartKey`) as the text itself: a value mapping per such key, after the
  * column's own mappings (a later rule's mappings replace earlier ones
- * whole). A mapping of such a text is not carried to its key: one whose
- * value begins with `MARK` reads as one of Novi's own keys (the empty
- * group's is written so). None for a result with no such text.
+ * whole). The chart's missing rule has translated the authored mappings.
  */
 export function keyRules(result: ResultSet, rules: readonly FieldRule[]): FieldRule[] {
   const out: FieldRule[] = [];
@@ -161,12 +159,21 @@ function prune(): void {
   }
 }
 
+const results = new WeakMap<HercegTable, ResultSet>();
+
+/** The unprojected result behind a chart or grid table, including its original digits. */
+export function resultOf(source: HercegTable): ResultSet | undefined {
+  return results.get(source);
+}
+
 function makeTable(result: ResultSet, empty: boolean): HercegTable {
   const columns: Record<string, ColumnInput> = {};
   result.columns.forEach((column, index) => {
     columns[column.name] = fieldOf(column, result.data[index], result.rowCount, empty);
   });
-  return table(columns);
+  const source = table(columns);
+  results.set(source, result);
+  return source;
 }
 
 /**

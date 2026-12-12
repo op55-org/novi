@@ -645,13 +645,11 @@ function itemsOf({ spec, table }: DataMark): Item[] | undefined {
       }));
     }
     case "radar": {
-      // A spoke's point of each series. Herceg's guide gives no groups for
-      // a point it sums of several rows, so only a point of one row is
-      // clicked.
+      // A retained spoke is one row, a sum names their common place.
       const value = fieldOf(spec, "value");
       return groupedItems(table, [fieldOf(spec, "category"), series].filter(own), {}, (row) =>
         value === undefined ? true : finite(table, value, row),
-      ).filter((item) => item.positions.length === 1);
+      );
     }
     case "treemap":
     case "sunburst": {
@@ -777,7 +775,10 @@ function heldRows(
       ...read,
       ...result.columns.map((column) => column.name).filter((field) => has(table, field)),
     ]),
-  ];
+  ].filter(
+    (field) =>
+      !info.members || result.columns.find((column) => column.name === field)?.role === "dimension",
+  );
   const index = new Map<string, number[]>();
   for (let row = 0; row < result.rowCount; row++) {
     const key = JSON.stringify(shared.map((field) => resultKey(valueIn(result, field, row))));
@@ -889,6 +890,19 @@ function clickFault(
       ? `a row filled in holds ${written(want)}`
       : undefined;
   }
+  if (
+    interval === undefined &&
+    item.positions.length === 1 &&
+    rows.size === 1 &&
+    !item.keyed &&
+    !filled.length &&
+    (spec.type === "geopoint" || spec.type === "radar")
+  ) {
+    for (const column of result.columns.filter((column) => column.role === "dimension")) {
+      if (!clicked.some((value) => value.column === column.name))
+        return `a single row lost its ${column.name} grouping`;
+    }
+  }
   // Each grouping named holds for every row of the item.
   for (const value of groupings) {
     if (![...rows].every((row) => selects(value, row, result))) {
@@ -914,7 +928,7 @@ function clickFault(
     return groupings.length === 0 ? "nothing" : `it selects ${others.length} rows more`;
   // A measure named is its one row's value; one shown alone is named.
   // Rows alike in every field it reads hold one value of each.
-  const single = item.positions.length === 1 && rows.size > 0;
+  const single = item.positions.length === 1 && (info.members ? rows.size === 1 : rows.size > 0);
   for (const value of clicked.filter(measured)) {
     if (!single || ![...rows].every((row) => selects(value, row, result))) {
       return `${written([value])} is no one row's value of it`;

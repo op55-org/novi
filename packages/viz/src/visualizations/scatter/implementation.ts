@@ -13,7 +13,14 @@ import {
   withSeriesTitles,
 } from "../../charts/common.ts";
 import { chosenColor, colorScale } from "../../colors.ts";
-import { columnNamed, isDimension, isMeasure, isNumber, type VizColumn } from "../../columns.ts";
+import {
+  columnNamed,
+  isDimension,
+  isMeasure,
+  isNumber,
+  rowDimensions,
+  type VizColumn,
+} from "../../columns.ts";
 import type {
   ChartDrawing,
   SeriesInfo,
@@ -285,9 +292,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
     // A point stands for its row: every grouping of the result (of a
     // summary, its groups; of rows, each row's own values), then the
     // numbers it is placed and sized by that measure.
-    const groupings = result.columns
-      .filter((column) => column.role === "dimension")
-      .map((column) => column.name);
+    const groupings = rowDimensions(result.columns);
     const rows = keptRows(table, rowsMeeting(table, needs, issues), [
       ...new Set([
         x.name,

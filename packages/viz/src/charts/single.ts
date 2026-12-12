@@ -2,6 +2,7 @@ import type { FieldDisplay, FieldRule } from "herceg/fields";
 import { displayOf } from "herceg/fields";
 import { columnNamed, isMeasure, isNumber, type VizColumn } from "../columns.ts";
 import type { BuildInput } from "../contracts.ts";
+import { carriedAsDigits, digitsOf, exactColumn, writeDigits } from "../exact.ts";
 import { fieldKind, formatOf } from "../fields.ts";
 import type { PanelControl } from "../panel.ts";
 import { type CommonSettings, columnTitle, readCommon, type SettingsReader } from "../settings.ts";
@@ -71,7 +72,7 @@ export function numberAt(table: HercegTable, field: string, row: number): number
 type FormatSpec = Exclude<NonNullable<FieldDisplay["format"]>, false>;
 
 /** Intl formats are compacted in place; patterns (durations, units) are written in full. */
-function compactFormat(format: FormatSpec | undefined): FormatSpec | undefined {
+export function compactFormat(format: FormatSpec | undefined): FormatSpec | undefined {
   const compact = {
     notation: "compact",
     maximumFractionDigits: 1,
@@ -113,14 +114,23 @@ export function writeValue(
     format === undefined || value === null || !(Math.abs(value) >= SHORTENED_FROM)
       ? full
       : displayOf(rules, { field: column.name, kind }, { ...settings, format }).text(value);
-  // Its format with as many significant digits as asked; a pattern as it is.
+  const raw =
+    value === null
+      ? undefined
+      : carriedAsDigits(column)
+        ? exactColumn(
+            input.result.data[input.result.columns.findIndex((each) => each.name === column.name)],
+            input.result.rowCount,
+          ).digits.get(value)
+        : undefined;
   const precise = (digits: number) => {
     const intl = precisely(own, digits);
+    if (raw !== undefined && intl !== undefined) return writeDigits(raw, intl, settings.locale);
     return intl === undefined || value === null
       ? full
       : displayOf(rules, { field: column.name, kind }, { ...settings, format: intl }).text(value);
   };
-  return { text: full, compact, precise };
+  return { text: full, compact, precise, digits: raw ?? digitsOf(value) ?? full };
 }
 
 /** A value written in full, short, and to a number of significant digits. */
@@ -128,16 +138,25 @@ export interface Written {
   text: string;
   compact: string;
   precise(digits: number): string;
+  digits: string;
 }
 
-/** A format with `digits` significant digits where it is Intl's (or none); undefined for a pattern. */
+/** Increase the precision without losing the format’s units, sign, or affixes. */
 function precisely(format: FormatSpec | undefined, digits: number): FormatSpec | undefined {
   const significant = { maximumSignificantDigits: digits, minimumSignificantDigits: 1 } as const;
   if (format === undefined) return significant;
   if (typeof format !== "object") return undefined;
-  const keys = Object.keys(format);
-  if (keys.some((key) => ["number", "time", "duration", "si", "binary"].includes(key)))
-    return undefined;
+  if ("time" in format) return undefined;
+  if ("duration" in format)
+    return { ...format, maxUnits: 7, decimals: Math.max(format.decimals ?? 0, digits - 2) };
+  if ("si" in format || "binary" in format)
+    return { ...format, decimals: Math.max(format.decimals ?? 0, digits) };
+  if ("number" in format) {
+    const [, head = "", given, trim = "", kind = ""] =
+      /^([+( ,-]*)(?:\.(\d+))?(~?)([dfegs%]?)$/.exec(format.number) ?? [];
+    const places = Math.max(Number(given ?? 0), digits);
+    return { ...format, number: `${head}.${places}${trim}${kind === "d" ? "f" : kind}` };
+  }
   const {
     maximumFractionDigits: _max,
     minimumFractionDigits: _min,
@@ -165,7 +184,7 @@ export function apartTexts(
     const [a, b] = [one.written.precise(digits), other.written.precise(digits)];
     if (a !== b) return [a, b];
   }
-  return [one.written.text, other.written.text];
+  return [one.written.digits, other.written.digits];
 }
 
 /**

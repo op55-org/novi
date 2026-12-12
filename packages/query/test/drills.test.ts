@@ -58,6 +58,11 @@ describe("what can be drilled", () => {
           { column: "id", value: 2 },
         ],
       ],
+      [
+        "a question with a broken sort",
+        ordersQuery({ fields: [col("total")], orderBy: [{ by: col("absent"), direction: "asc" }] }),
+        [{ column: "total", value: 7 }],
+      ],
       ["nothing", raw, []],
       ["a column the question has not", raw, [{ column: "nope", value: 1 }]],
       ["a range from two stages", twoStages, [{ column: "twice", from: 1, to: 2 }]],

@@ -32,7 +32,16 @@ import {
   SYMBOLS,
 } from "./drawn.ts";
 import { handed } from "./handed.ts";
-import { digitsOf, placedResult, writeDigits } from "./numbers.ts";
+import {
+  changeOf,
+  digitsOf,
+  placedResult,
+  rowDigits,
+  rowSum,
+  shareOfGoal,
+  sourceResult,
+  writeDigits,
+} from "./numbers.ts";
 import { omissionFaults, reported } from "./omissions.ts";
 import {
   barsByPlace,
@@ -349,7 +358,7 @@ export function drawingFaults(
     case "chart":
       return chartFaults(drawing, result, stored, orderOf(resolved), drawn);
     case "tile":
-      return [...tileFaults(drawing, result), ...tileClickFaults(drawing, result)];
+      return [...tileFaults(drawing, result, stored), ...tileClickFaults(drawing, result)];
     case "grid":
       return [...gridFaults(drawing, result, stored), ...gridClickFaults(drawing, result)];
     case "pivot":
@@ -431,7 +440,16 @@ function chartFaults(
   const tooltips = tooltipsOf(drawing, marks, SIZE, titles);
   faults.push(...markTextFaults(read, marks, result, naming, stored));
   faults.push(
-    ...labelTooltipFaults(read, marks, result, naming, stored, tooltips, annotationWords(drawing)),
+    ...labelTooltipFaults(
+      read,
+      marks,
+      result,
+      naming,
+      stored,
+      tooltips,
+      annotationWords(drawing),
+      drawing.issues?.some((issue) => issue.reason === "approximate"),
+    ),
   );
   faults.push(...tooltipFaults(marks, result, naming, tooltips, stored));
   faults.push(...descriptionFaults(read, marks, result, naming));
@@ -1953,11 +1971,17 @@ function gaugeFaults(read: DrawingRead, marks: readonly DataMark[], result: Resu
 
 // Tiles, tables, and pivots.
 
-function tileFaults(drawing: Extract<Drawing, { kind: "tile" }>, result: ResultSet): string[] {
+function tileFaults(
+  drawing: Extract<Drawing, { kind: "tile" }>,
+  result: ResultSet,
+  stored: StoredSettings,
+): string[] {
   const { tile, source } = drawing;
   const faults: string[] = [];
   if (source === null) return tile.value === null ? [] : ["a tile shows a value of no row"];
   const values = numbersOf(result, source.column);
+  const column = columnNamed(result.columns, source.column);
+  const format = column && declared(column, stored).format;
   if (tile.type === "trend") {
     // The last period's value against the one before: read from the result by its times.
     const time = result.columns.find(
@@ -1982,12 +2006,14 @@ function tileFaults(drawing: Extract<Drawing, { kind: "tile" }>, result: ResultS
       return Number.isNaN(value) ? null : value;
     };
     if (tile.value !== at(last)) faults.push(`the trend shows ${tile.value} for ${at(last)}`);
-    faults.push(...tileTextFaults(tile.text, at(last), "the trend"));
+    faults.push(...tileTextFaults(tile.text, at(last), "the trend", format));
     if (before !== undefined && tile.previous !== at(before)) {
       faults.push(`the trend compares with ${tile.previous} for ${at(before)}`);
     }
     if (before !== undefined && tile.previousText !== null) {
-      faults.push(...tileTextFaults(tile.previousText, at(before), "the trend's period before"));
+      faults.push(
+        ...tileTextFaults(tile.previousText, at(before), "the trend's period before", format),
+      );
       // Two values compared are never written alike where they differ.
       const now = at(last);
       const then = at(before);
@@ -1999,9 +2025,11 @@ function tileFaults(drawing: Extract<Drawing, { kind: "tile" }>, result: ResultS
     const now = at(last);
     const then = at(before);
     if (now !== null && then !== null && then !== 0 && tile.changeText !== null) {
-      faults.push(
-        ...tileTextFaults(tile.changeText, (now - then) / Math.abs(then), "the trend's change"),
-      );
+      const a = last === undefined ? undefined : rowDigits(result, source.column, last);
+      const b = before === undefined ? undefined : rowDigits(result, source.column, before);
+      const expected = a && b ? changeOf(a, b) : (now - then) / Math.abs(then);
+      if (expected !== undefined)
+        faults.push(...tileTextFaults(tile.changeText, expected, "the trend's change"));
     }
     if (tile.sparkline !== null) {
       const sparkline = tile.sparkline;
@@ -2033,13 +2061,14 @@ function tileFaults(drawing: Extract<Drawing, { kind: "tile" }>, result: ResultS
   const first = values[0] ?? Number.NaN;
   const expected = Number.isNaN(first) ? null : first;
   if (tile.value !== expected) faults.push(`the tile shows ${tile.value} for ${expected}`);
-  faults.push(...tileTextFaults(tile.text, expected, "the tile"));
+  faults.push(...tileTextFaults(tile.text, expected, "the tile", format));
   if (tile.type === "progress") {
-    faults.push(...tileTextFaults(tile.goalText, tile.goal, "the tile's goal"));
+    faults.push(...tileTextFaults(tile.goalText, tile.goal, "the tile's goal", format));
     // How far along: never reached, written as reached, nor none, as none
     // (a hair past the goal has reached it, and reads 100%).
     if (expected !== null && tile.goal !== 0 && Number.isFinite(expected / tile.goal)) {
-      const share = expected / tile.goal;
+      const original = rowDigits(result, source.column, 0);
+      const share = original ? shareOfGoal(original, tile.goal) : expected / tile.goal;
       faults.push(...tileTextFaults(tile.shareText, share, "the tile's share of its goal"));
       const read = writtenNumber(tile.shareText);
       if (share < 1 && read !== undefined && read.value === 1) {
@@ -2055,7 +2084,7 @@ function gridFaults(
   result: ResultSet,
   stored: StoredSettings,
 ): string[] {
-  const model = createGridModel(gridModelOptions(drawing, toHercegTable(result)));
+  const model = createGridModel(gridModelOptions(drawing, toHercegTable(sourceResult(result))));
   // A grouped table, every group open, shows each row once under its groups' rows.
   if (model.groups !== null) model.expandAll();
   const records = [...Array(model.rowCount).keys()].filter((row) => model.row(row).kind === "row");
@@ -2072,6 +2101,19 @@ function gridFaults(
     const display = declared(found, stored);
     const where = { locale: drawing.locale ?? "en-US", timeZone: drawing.timeZone ?? "UTC" };
     const values = numbersOf(result, field);
+    if (drawing.totals?.[field] && model.totalsRow) {
+      const digits = rowSum(
+        result,
+        field,
+        records.map((row) => model.rowAt(row)),
+      );
+      if (digits !== undefined) {
+        const expected = writeDigits(digits, display.format, where.locale);
+        const shown = model.totalsRow.textAt(index);
+        if (expected !== shown)
+          faults.push(`the table totals ${field} to ${shown} instead of ${expected}`);
+      }
+    }
     for (const row of records) {
       const value = values[model.rowAt(row)] ?? Number.NaN;
       // A missing value is written as the grid writes them all.
@@ -2125,7 +2167,7 @@ function pivotFaults(
   result: ResultSet,
   stored: StoredSettings,
 ): string[] {
-  const options = pivotModelOptions(drawing, toHercegTable(result));
+  const options = pivotModelOptions(drawing, toHercegTable(sourceResult(result)));
   const model = createPivotGridModel(options);
   const faults: string[] = [];
   // Each cell's rows in the result, by the two groupings.
@@ -2168,10 +2210,13 @@ function pivotFaults(
         expected.push(held.length > 1 ? (apart.get(measure) ?? "") : display.text(held[0] ?? null));
       } else {
         // A sum of no values is no value, not zero.
+        const digits = rowSum(result, measure, own);
         expected.push(
-          display.format(
-            finite.length === 0 ? Number.NaN : finite.reduce((sum, value) => sum + value, 0),
-          ),
+          digits !== undefined
+            ? writeDigits(digits, declaredOwn.format, where.locale)
+            : display.format(
+                finite.length === 0 ? Number.NaN : finite.reduce((sum, value) => sum + value, 0),
+              ),
         );
       }
     }
