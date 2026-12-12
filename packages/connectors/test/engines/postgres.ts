@@ -188,6 +188,8 @@ export async function conformanceOn(fixture: Fixture, server: boolean): Promise<
       `SELECT g AS x, 'row ' || g AS label FROM (SELECT generate_series(1, ${count}) AS g) AS s`,
     wideRows: (count, width) =>
       `SELECT g AS x, repeat('x', ${width}) AS label FROM generate_series(1, ${count}) AS g`,
+    unevenRows: (count, most) =>
+      `SELECT g AS x, repeat('x', (g * 7919) % ${most}) AS label FROM generate_series(1, ${count}) AS g`,
     denseRows: (count) =>
       `SELECT (g % 2)::numeric(1000, 0) AS x FROM generate_series(1, ${count}) AS g`,
     schema: "public",

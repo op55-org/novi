@@ -8,21 +8,20 @@ import { NoviError } from "@novi/core";
  *
  * - **A result holds what it has grown to.** A run that will execute takes
  *   a first grant (`reserveGrowing`: `grant` bytes, room for the first
- *   batch its driver builds and a small result beside it), and asks for
- *   more as its rows are collected
- *   (`MemoryHold.grow`, through `ResultRoom` of `@novi/connectors`): room
- *   for the next batch before its driver is read for it, up to its result
- *   limit. A run of a small result holds about its first grant until it
- *   is read, then the result's size. A result whose size is known before
- *   it is read (a kept result read back, another server's) is reserved
- *   whole (`reserve`).
+ *   batch its driver builds and a small result beside it) once it has a
+ *   connection to read with, and grows as its driver and its reader take
+ *   rows in (`MemoryHold.grow`, through the run's room, `room.ts`), up to
+ *   its result limit. A run of a small result holds about its first grant
+ *   until it is read, then the result's size. A result whose size is known
+ *   before it is read (a kept result read back, another server's), and a
+ *   run that runs again with its whole limit, are reserved whole
+ *   (`reserve`).
  * - **The bound holds at every moment.** What holds count (`held`) never
  *   passes the limit. Beyond it, each executing run holds only what the
- *   driver contract lets a driver hold past the batch it builds: a row
- *   past the batch's end, while the run asks room for it, and what the
- *   driver reads ahead (`READ_SLACK`). A row that passes the room by more
- *   than a small result is given room at once or refused at once
- *   (`growing` in `run.ts`), so it is not held uncounted through a wait.
+ *   driver contract lets a driver hold past its room: `READ_SLACK`, and
+ *   one row its engine's library hands over whole, until it is measured.
+ *   A row in hand is given room at once (`MemoryHold.growNow`) or dropped
+ *   at once; a row left at its engine waits for room as a hold grows.
  * - **Every byte held is its person's.** The person of the run that makes a
  *   reservation (`personOf`) holds it from the start, running results
  *   included; the system's own work is one more person. **One person holds
@@ -41,10 +40,13 @@ import { NoviError } from "@novi/core";
  *   `waitUntil`), so nothing waits behind another longer than its own wait.
  * - **No standstill.** When every byte held is held by holds waiting to
  *   grow, nothing would be given back: the youngest of them is refused at
- *   once (`busy`), and gives back what it holds, so the others are
+ *   once (`standstill`), and gives back what it holds, so the others are
  *   admitted, oldest first, and refusals stop as soon as the rest fit. The
  *   same holds for one person at their share: when everything they hold
- *   waits to grow past it, their youngest is refused (`ownShare`).
+ *   waits to grow past it, their youngest is refused (`share`).
+ * - **A refusal says why** (`MemoryRefusal.why`): its wait ran out, the
+ *   server's standstill chose it, or its person's at their share did. The
+ *   caller acts on that, never on when it was told.
  *
  * Bytes are those of results as sent (`valueBytes` in `@novi/connectors`),
  * or what a held answer costs held where that is more (`Kept.bytes`). The
@@ -57,11 +59,19 @@ export interface MemoryHold {
   readonly bytes: number;
   /**
    * Holds `bytes` in all, waiting while there is no room or its person's
-   * share is taken. Rejects as a reservation does (`reserve`), and at once
-   * when `bytes` passes the whole limit; a hold refused here holds what it
-   * held until it is released.
+   * share is taken. Rejects with a `MemoryRefusal`: when a standstill
+   * chooses it (`standstill`, or `share` for one person's), when its wait
+   * runs out (`waited`), and at once when `bytes` passes the whole limit;
+   * with `query-cancelled` when `signal` aborts. A hold refused here holds
+   * what it held until it is released. One grow at a time.
    */
   grow(bytes: number, signal: AbortSignal, waitUntil?: number): Promise<void>;
+  /**
+   * Holds `bytes` in all at once, if the server has the room now within
+   * its person's share and no older hold waits to grow; false otherwise,
+   * holding what it held.
+   */
+  growNow(bytes: number): boolean;
   /** Keeps `bytes` instead of what it held, at most what it holds. */
   shrink(bytes: number): void;
   /** Gives everything back; once only. */
@@ -70,6 +80,32 @@ export interface MemoryHold {
 
 /** Whose a reservation is: a person's id, or null for the system's own work. */
 export type MemoryPerson = string | null;
+
+/**
+ * Why a reservation or a hold's growing was refused: its wait ran out
+ * (`waited`), the server's standstill chose it (`standstill`), or its
+ * person's standstill at their share did (`share`).
+ */
+export type RefusedFor = "waited" | "standstill" | "share";
+
+/**
+ * A refusal of room, in the words a person reads (`rate-limited`), and why
+ * it came (`RefusedFor`); `ownShare` when the words are those of the
+ * person's own share.
+ */
+export class MemoryRefusal extends NoviError {
+  readonly why: RefusedFor;
+  readonly ownShare: boolean;
+
+  constructor(why: RefusedFor, ownShare: boolean, waitMs: number) {
+    const words = ownShare ? ownShareWords : busyWords;
+    super("rate-limited", words, {
+      details: { retryAfterSeconds: Math.max(1, Math.ceil(waitMs / 1000)) },
+    });
+    this.why = why;
+    this.ownShare = ownShare;
+  }
+}
 
 /** A hold's state. */
 interface Hold {
@@ -120,6 +156,11 @@ export class ResultMemory {
     this.#share = Math.floor(limit / 2);
     this.#waitMs = waitMs;
     this.#grant = Math.max(1, Math.min(grant, limit));
+  }
+
+  /** How long a reservation may wait for room, in milliseconds. */
+  get waitMs(): number {
+    return this.#waitMs;
   }
 
   /** The bytes held now. */
@@ -257,6 +298,7 @@ export class ResultMemory {
         return state.bytes;
       },
       grow: (target, signal, waitUntil) => this.#grow(state, target, signal, waitUntil),
+      growNow: (target) => this.#growNow(state, target),
       shrink: (next) => {
         if (state.released || state.waiting !== null) return;
         const kept = Math.max(0, Math.min(state.bytes, next));
@@ -285,7 +327,9 @@ export class ResultMemory {
     }
     if (target <= hold.bytes) return Promise.resolve();
     // More than the server ever holds: no wait would give it room.
-    if (target > this.#limit) return Promise.reject(busy(this.#waitMs));
+    if (target > this.#limit) {
+      return Promise.reject(new MemoryRefusal("waited", false, this.#waitMs));
+    }
     return new Promise<void>((resolve, reject) => {
       const waiter = this.#waiter(hold.person, target - hold.bytes, hold, reject, signal);
       waiter.admitted = resolve;
@@ -296,6 +340,23 @@ export class ResultMemory {
       else this.#growing.splice(at, 0, waiter);
       this.#wait(waiter, waitUntil);
     });
+  }
+
+  #growNow(hold: Hold, target: number): boolean {
+    if (hold.released) return false;
+    if (target <= hold.bytes) return true;
+    const bytes = target - hold.bytes;
+    if (this.#held + bytes > this.#limit) return false;
+    const others = this.heldBy(hold.person) - hold.bytes;
+    if (others > 0 && this.heldBy(hold.person) + bytes > this.#share) return false;
+    // Not before an older hold that waits to grow.
+    if (
+      this.#growing.some((other) => other.hold !== hold && (other.hold?.order ?? 0) < hold.order)
+    ) {
+      return false;
+    }
+    this.#take(hold, bytes);
+    return true;
   }
 
   /** Adds `bytes` (or takes them, when negative) to what `hold` and its person hold. */
@@ -321,9 +382,9 @@ export class ResultMemory {
     return others <= 0 || kept + waiter.bytes <= this.#share;
   }
 
-  /** The refusal of a waiter that waited too long, or that a standstill ends. */
-  #refusal(waiter: Waiter): NoviError {
-    return this.#withinShare(waiter) ? busy(this.#waitMs) : ownShare(this.#waitMs);
+  /** The refusal of a waiter that waited too long, in the words of what stood in its way. */
+  #refusal(waiter: Waiter): MemoryRefusal {
+    return new MemoryRefusal("waited", !this.#withinShare(waiter), this.#waitMs);
   }
 
   /**
@@ -371,7 +432,7 @@ export class ResultMemory {
   #standstill(
     stopped: boolean,
     blocked: ReadonlySet<MemoryPerson>,
-  ): { waiter: Waiter; refusal: NoviError } | null {
+  ): { waiter: Waiter; refusal: MemoryRefusal } | null {
     if (this.#growing.length === 0) return null;
     const waitingBytes = new Map<MemoryPerson, number>();
     let waitingAll = 0;
@@ -391,11 +452,15 @@ export class ResultMemory {
       if (!waitingBytes.has(person)) continue;
       if ((waitingBytes.get(person) ?? 0) < this.heldBy(person)) continue;
       const waiter = youngestOf(person);
-      if (waiter !== null) return { waiter, refusal: ownShare(this.#waitMs) };
+      if (waiter !== null) {
+        return { waiter, refusal: new MemoryRefusal("share", true, this.#waitMs) };
+      }
     }
     if (!stopped || waitingAll < this.#held) return null;
     const waiter = youngestOf();
-    return waiter === null ? null : { waiter, refusal: busy(this.#waitMs) };
+    return waiter === null
+      ? null
+      : { waiter, refusal: new MemoryRefusal("standstill", false, this.#waitMs) };
   }
 
   #remove(waiter: Waiter): void {
@@ -423,17 +488,10 @@ export class ResultMemory {
 
 const cancelled = () => new NoviError("query-cancelled", "The query was cancelled.");
 
-const busy = (waitMs: number) =>
-  new NoviError(
-    "rate-limited",
-    "The server is busy holding other large results. Try again in a moment, or narrow the question so its result is smaller.",
-    { details: { retryAfterSeconds: Math.max(1, Math.ceil(waitMs / 1000)) } },
-  );
+/** The words of a refusal of room the server does not have. */
+const busyWords =
+  "The server is busy holding other large results. Try again in a moment, or narrow the question so its result is smaller.";
 
-/** A reservation refused at its person's share. */
-const ownShare = (waitMs: number) =>
-  new NoviError(
-    "rate-limited",
-    "Your open results and downloads already hold as much of this server's memory as one person may. Let a download finish or cancel it, or close a dashboard or tab you no longer need, then try again.",
-    { details: { retryAfterSeconds: Math.max(1, Math.ceil(waitMs / 1000)) } },
-  );
+/** The words of a reservation refused at its person's share. */
+const ownShareWords =
+  "Your open results and downloads already hold as much of this server's memory as one person may. Let a download finish or cancel it, or close a dashboard or tab you no longer need, then try again.";

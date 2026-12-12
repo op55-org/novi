@@ -1,0 +1,295 @@
+import { type RunHandle, type RunRoom, stoppedError } from "@novi/connectors";
+import { type MemoryHold, type MemoryPerson, MemoryRefusal, type ResultMemory } from "./memory.ts";
+
+/**
+ * A run's room on this server: the `RunRoom` its driver and its reader take
+ * rows into, over the run's hold of the server's result memory
+ * (`ResultMemory`). The rules it keeps, with the drivers':
+ *
+ * - **Its first grant is taken once the run can read** (`ready`, called by
+ *   the driver once it has its connection): a run waiting for a connection
+ *   holds no memory, so no run holding memory waits for what only a run
+ *   waiting for memory can give. That wait is a wait for a turn.
+ * - **A row left at its engine waits for room** (`ask`): the hold grows,
+ *   waiting as a hold waits, within the one budget of the result's waits
+ *   (`WaitBudget`), with the run's time running.
+ * - **A row in hand is taken at once or not at all** (`take`): within the
+ *   hold, or by growing it at once where the server has the room now
+ *   (`MemoryHold.growNow`); otherwise the driver drops it.
+ * - **A room that cannot have what its run needs keeps why** (`refusal`):
+ *   a standstill chose it (the server's, or its person's at their share),
+ *   or a row was dropped; then its run gives back what it holds and runs
+ *   again with its whole limit reserved (`withRoom`). A wait that runs out
+ *   is the run's refusal in the words of what it waited for; its time
+ *   running out first is the statement's (`query-timeout`). Which it is,
+ *   is known by what the wait was told (`MemoryRefusal.why`) and by which
+ *   of the two bounded it, decided before it began.
+ */
+
+/** The one budget of a result's waits for room (`queueWaitMs`), spent as they wait. */
+export class WaitBudget {
+  #left: number;
+
+  constructor(ms: number) {
+    this.#left = ms;
+  }
+
+  /** Milliseconds left. */
+  get left(): number {
+    return this.#left;
+  }
+
+  /** Waits for `wait`, spending the time it took. */
+  async spend<T>(wait: () => Promise<T>): Promise<T> {
+    const from = performance.now();
+    try {
+      return await wait();
+    } finally {
+      this.#left = Math.max(0, this.#left - (performance.now() - from));
+    }
+  }
+}
+
+/** Why a run's room could not have what it needed, and whether its run may run again for it. */
+export interface RoomRefusal {
+  /** Whether running again with its whole limit reserved would give it its room. */
+  again: boolean;
+  /** What the run is refused with where it does not run again. */
+  error: MemoryRefusal;
+}
+
+/** What a run's room is made of. */
+export interface ServerRoomOptions {
+  memory: ResultMemory;
+  person: MemoryPerson;
+  /** The most it grows to: the result's limit (`resultRoomCap`). */
+  cap: number;
+  /** The execution's: aborting it ends every wait. */
+  signal: AbortSignal;
+  budget: WaitBudget;
+  /** When the run's time is up, as `Date.now()` milliseconds. */
+  deadline: () => number;
+  /** When its wait for its first grant ends, as `performance.now()`. */
+  turnBy: number;
+  /** Stops its waiters' time for a wait for a turn; the function returned starts it again. */
+  pause: () => () => void;
+  /** Its whole limit, reserved before the run: it neither waits for a first grant nor grows. */
+  reserved?: MemoryHold | undefined;
+}
+
+export class ServerRoom implements RunRoom {
+  readonly #options: ServerRoomOptions;
+  #hold: MemoryHold | null;
+  #taken = 0;
+  #growing: Promise<void> | null = null;
+  #refusal: RoomRefusal | null = null;
+  #released = false;
+
+  constructor(options: ServerRoomOptions) {
+    this.#options = options;
+    this.#hold = options.reserved ?? null;
+  }
+
+  get held(): number {
+    return this.#hold?.bytes ?? 0;
+  }
+
+  get taken(): number {
+    return this.#taken;
+  }
+
+  /** Why it could not have what its run needed; null while it has. */
+  get refusal(): RoomRefusal | null {
+    return this.#refusal;
+  }
+
+  /** The hold, once there is one: kept with the result. */
+  get hold(): MemoryHold | null {
+    return this.#hold;
+  }
+
+  async ready(): Promise<void> {
+    if (this.#hold !== null || this.#released) return;
+    const { memory, person, cap, signal, turnBy, pause } = this.#options;
+    const resume = pause();
+    try {
+      const hold = await memory.reserveGrowing(person, cap, signal, turnBy);
+      // Given up while it waited (its run stopped): given back at once.
+      if (this.#released) hold.release();
+      else this.#hold = hold;
+    } catch (error) {
+      if (error instanceof MemoryRefusal) this.#refusal = { again: false, error };
+      throw error;
+    } finally {
+      resume();
+    }
+  }
+
+  async ask(bytes: number): Promise<void> {
+    for (;;) {
+      if (this.#hold === null) await this.ready();
+      const hold = this.#hold;
+      if (hold === null) return;
+      const want = Math.min(this.#options.cap, this.#taken + bytes);
+      if (want <= hold.bytes) return;
+      if (this.#refusal !== null) throw this.#refusal.error;
+      // One grow at a time: a second ask waits for the first, then looks again.
+      const growing = this.#growing;
+      if (growing !== null) {
+        await growing.catch(() => undefined);
+        continue;
+      }
+      const grow = this.#grow(hold, want);
+      this.#growing = grow;
+      try {
+        await grow;
+      } finally {
+        this.#growing = null;
+      }
+    }
+  }
+
+  async #grow(hold: MemoryHold, want: number): Promise<void> {
+    const { budget, deadline, signal } = this.#options;
+    // Bounded by what is left of the waits' budget, or by the run's time, whichever is sooner:
+    // decided before the wait, so a refusal is known by what the wait was told.
+    const untilDeadline = deadline() - Date.now();
+    const byDeadline = untilDeadline < budget.left;
+    const limit = Math.max(0, Math.min(budget.left, untilDeadline));
+    try {
+      await budget.spend(() => hold.grow(want, signal, performance.now() + limit));
+    } catch (error) {
+      if (!(error instanceof MemoryRefusal)) throw error;
+      if (error.why === "waited" && byDeadline) throw stoppedError("timeout");
+      this.#refusal = { again: error.why !== "waited", error };
+      throw error;
+    }
+  }
+
+  take(bytes: number): boolean {
+    const want = this.#taken + bytes;
+    const hold = this.#hold;
+    if (bytes <= 0 || want <= this.held) {
+      this.#taken = want;
+      return true;
+    }
+    // Past the result's limit, what is taken is the drivers' slack past what the result keeps
+    // (their meters end the rows at the limit): counted, never refused.
+    if (want > this.#options.cap) {
+      this.#taken = want;
+      return true;
+    }
+    if (this.#refusal === null && hold !== null && hold.growNow(want)) {
+      this.#taken = want;
+      return true;
+    }
+    // Dropped where it was measured: the run runs again with its whole limit reserved.
+    this.#refusal ??= {
+      again: this.#options.reserved === undefined,
+      error: new MemoryRefusal("waited", false, this.#options.memory.waitMs),
+    };
+    return false;
+  }
+
+  /** Gives its hold back, and any it is given after; once. */
+  release(): void {
+    this.#released = true;
+    this.#hold?.release();
+  }
+}
+
+/** A run's read of its rows through its room, and whether its rows were cut where the room refused. */
+export interface Attempt<T> {
+  value: T;
+  /**
+   * Whether the rows ended short of what the statement gives, where they
+   * could have been cut for want of room (a dropped row reads as a value
+   * too large): with a refusal kept, the run runs again.
+   */
+  cut: boolean;
+}
+
+/** What `withRoom` needs: a room's makings but its reservation, and what the execution learned. */
+export interface WithRoomOptions extends Omit<ServerRoomOptions, "reserved"> {
+  /**
+   * What the execution learned, shared by whoever runs it: once a run of
+   * it could not have its room, every run after reserves its whole limit.
+   */
+  learned: { reserved: boolean };
+  /** Told while the run waits, holding nothing, for its whole limit; and once it runs again. */
+  onWait?: (() => void) | undefined;
+  onRun?: (() => void) | undefined;
+}
+
+/**
+ * Runs `attempt` with a room that grows, and once more with its whole
+ * limit reserved where the first could not have its room: a standstill
+ * chose it (the server's, or its person's at their share), or a row was
+ * dropped. Between the two the run gives back everything it held (the
+ * attempt releases its connection and rows as it fails or returns), and
+ * waits holding nothing, as a reservation does, within what is left of
+ * the budget. A run that learned it needs its whole limit starts there.
+ * Returns the attempt's value and the room, whose hold the result keeps.
+ */
+export async function withRoom<T>(
+  options: WithRoomOptions,
+  attempt: (room: ServerRoom) => Promise<Attempt<T>>,
+): Promise<{ value: T; room: ServerRoom }> {
+  const { memory, person, cap, signal, budget, pause, learned } = options;
+  for (;;) {
+    let reserved: MemoryHold | undefined;
+    if (learned.reserved) {
+      options.onWait?.();
+      const resume = pause();
+      try {
+        reserved = await budget.spend(() =>
+          memory.reserve(person, cap, signal, performance.now() + budget.left),
+        );
+      } finally {
+        resume();
+      }
+      options.onRun?.();
+    }
+    const room = new ServerRoom({ ...options, reserved });
+    let outcome: Attempt<T>;
+    try {
+      outcome = await attempt(room);
+    } catch (error) {
+      room.release();
+      const refused = room.refusal;
+      if (refused === null) throw error;
+      if (refused.again && !learned.reserved && !signal.aborted) {
+        learned.reserved = true;
+        continue;
+      }
+      throw refused.error;
+    }
+    const refused = room.refusal;
+    if (refused !== null && outcome.cut) {
+      room.release();
+      if (refused.again && !learned.reserved && !signal.aborted) {
+        learned.reserved = true;
+        continue;
+      }
+      throw refused.error;
+    }
+    return { value: outcome.value, room };
+  }
+}
+
+/**
+ * `handle`, its room's first grant taken: a driver takes it once it has a
+ * connection, and one that did not has it taken here, once its statement
+ * started. Where it is refused, the run's rows are let go.
+ */
+export async function readied(handle: RunHandle, room: RunRoom): Promise<RunHandle> {
+  try {
+    await room.ready();
+  } catch (error) {
+    await handle.batches[Symbol.asyncIterator]()
+      .return?.()
+      .catch(() => undefined);
+    throw error;
+  }
+  return handle;
+}

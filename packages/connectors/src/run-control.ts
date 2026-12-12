@@ -1,4 +1,6 @@
 import { NoviError } from "@novi/core";
+import { BATCH_BYTES, batchBytes } from "./batch-bytes.ts";
+import { type RunRoom, unboundedRoom } from "./room.ts";
 import type { DriverValue, RunEnd, RunOptions, StopOutcome } from "./types.ts";
 
 /** At least this much longer than Novi's own limit is the engine's, in milliseconds. */
@@ -38,21 +40,64 @@ export function stoppedError(reason: StopReason): NoviError {
 export class RunControl {
   #reason: StopReason | null = null;
   #timer: NodeJS.Timeout | undefined;
+  /** When the run's time is up, as `Date.now()` milliseconds; moved later by its wait for its first room. */
+  #deadline: number;
   #signal: AbortSignal;
   #listeners: ((reason: StopReason) => void)[] = [];
   #onAbort = () => this.stop("cancelled");
+  /**
+   * The run's room (`RunOptions.room`), or one that never runs out. Its
+   * time does not run while it waits for its first room (`RunRoom.ready`),
+   * a wait for its turn.
+   */
+  readonly room: RunRoom;
 
   constructor(options: RunOptions) {
     this.#signal = options.signal;
+    this.#deadline = Date.now() + options.timeoutMs;
+    const room = options.room ?? unboundedRoom();
+    this.room = {
+      get held() {
+        return room.held;
+      },
+      get taken() {
+        return room.taken;
+      },
+      ready: async () => {
+        clearTimeout(this.#timer);
+        const from = Date.now();
+        try {
+          await room.ready();
+        } finally {
+          this.#deadline += Date.now() - from;
+          if (this.#reason === null && this.#timer !== undefined) this.#arm();
+        }
+      },
+      ask: (bytes) => room.ask(bytes),
+      take: (bytes) => room.take(bytes),
+    };
     if (options.signal.aborted) {
       this.#reason = "cancelled";
       return;
     }
     options.signal.addEventListener("abort", this.#onAbort, { once: true });
-    if (Number.isFinite(options.timeoutMs) && options.timeoutMs >= 0) {
-      this.#timer = setTimeout(() => this.stop("timeout"), options.timeoutMs);
-      this.#timer.unref?.();
-    }
+    if (Number.isFinite(options.timeoutMs) && options.timeoutMs >= 0) this.#arm();
+  }
+
+  #arm(): void {
+    clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => this.stop("timeout"), Math.max(0, this.#deadline - Date.now()));
+    this.#timer.unref?.();
+  }
+
+  /**
+   * The limit to set as the engine's own for a statement that starts now,
+   * as `RunControl.engineLimit` gives it, from the time the run has left
+   * after any wait for its first room.
+   */
+  engineLimit(): number {
+    const left = Math.max(1, Math.floor(this.#deadline - Date.now()));
+    return left + Math.max(ENGINE_MARGIN_MS, Math.ceil(left * 0.05));
   }
 
   /** Why the run was stopped, or null while it may go on. */
@@ -122,6 +167,7 @@ export class RunControl {
   /** Stops watching. The run goes on to finish or fail by itself. */
   dispose(): void {
     clearTimeout(this.#timer);
+    this.#timer = undefined;
     this.#signal.removeEventListener("abort", this.#onAbort);
   }
 }
@@ -204,7 +250,10 @@ function endsOversize(batch: readonly DriverValue[][]): boolean {
  * or when the caller calls `return()` (as `for await` does on `break`),
  * including before reading anything. It ends with the source's `RunEnd`,
  * and as cut by bytes after a row holding a value too large to hand over
- * (an `OversizeValue`): nothing after it is read.
+ * (an `OversizeValue`): nothing after it is read. Before each read it waits
+ * for room for a batch (`BATCH_BYTES`) beyond what the run's rows take
+ * (`RunRoom.ask`), holding nothing it has not counted; a refusal there ends
+ * the rows with that refusal, the source released.
  */
 export class BatchStream implements AsyncIterator<DriverValue[][], RunEnd> {
   #source: BatchSource;
@@ -279,7 +328,10 @@ export class BatchStream implements AsyncIterator<DriverValue[][], RunEnd> {
     }
     let read: DriverValue[][] | RunEnd;
     try {
-      this.#reading = this.#source.read();
+      // Room for the batch before it is read, with nothing in hand: the rows wait at the engine.
+      this.#reading = untilStopped(this.#control.room.ask(BATCH_BYTES), this.#control).then(() =>
+        this.#source.read(),
+      );
       read = await this.#reading;
     } catch (error) {
       this.#ended = true;
@@ -300,8 +352,13 @@ export class BatchStream implements AsyncIterator<DriverValue[][], RunEnd> {
     return this.#deliver(read);
   }
 
-  /** Hands a batch over; one that ends at a value too large to hand over ends the rows after it. */
+  /**
+   * Hands a batch over: what the driver counted for it leaves its account
+   * for the reader's, which counts it as it keeps it. One that ends at a
+   * value too large to hand over ends the rows after it.
+   */
   #deliver(batch: DriverValue[][]): IteratorResult<DriverValue[][], RunEnd> {
+    this.#control.room.take(-batchBytes(batch));
     if (endsOversize(batch)) {
       this.#ended = true;
       this.#end = cutBy("bytes");

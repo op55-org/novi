@@ -126,6 +126,8 @@ INSERT INTO types_demo VALUES
       `SELECT g AS x, 'row ' || CAST(g AS VARCHAR(20)) AS label FROM ${numbers(count)} ORDER BY g`,
     wideRows: (count, width) =>
       `SELECT g AS x, REPEAT('x', ${width}) AS label FROM ${numbers(count)} ORDER BY g`,
+    unevenRows: (count, most) =>
+      `SELECT g AS x, REPEAT('x', (g * 7919) % ${most}) AS label FROM ${numbers(count)} ORDER BY g`,
     denseRows: (count) => `SELECT CAST(g % 2 AS DECIMAL(38, 0)) AS x FROM ${numbers(count)}`,
     schema,
     comments: true,

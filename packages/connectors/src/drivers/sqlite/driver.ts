@@ -1,4 +1,5 @@
 import { type FormSpec, NoviError, SQL_LANGUAGE, SQLITE_FUNCTIONS } from "@novi/core";
+import { droppedRow, rowBytes } from "../../batch-bytes.ts";
 import { integerSetting, requiredText } from "../../config.ts";
 import { notReadOnly, queryFailed, unavailable } from "../../errors.ts";
 import { ResourcePool } from "../../pool.ts";
@@ -8,6 +9,7 @@ import {
   COMPLETE,
   CONFIRMED,
   RunControl,
+  untilStopped,
 } from "../../run-control.ts";
 import {
   type ConnectContext,
@@ -275,14 +277,36 @@ class SqliteConnection implements Connection {
       // The thread's exit is the end of its work.
       options.lingering?.(exited.then(() => CONFIRMED));
     });
+    const { room } = control;
+    /** What the next batch may take: the room left, the thread's batch ending past it. */
+    const left = () => Math.max(0, room.held - room.taken);
+    /**
+     * Counts a batch's rows in the room as they arrive, in hand: the thread
+     * ends a batch at the room it was given, past it by one row at most. A
+     * row the room cannot take at once is dropped, and the rows end there.
+     */
+    const counted = (rows: DriverValue[][]): DriverValue[][] => {
+      for (let r = 0; r < rows.length; r++) {
+        const row = rows[r] as DriverValue[];
+        const bytes = rowBytes(row);
+        if (!room.take(bytes)) {
+          droppedRow(row, bytes);
+          return rows.slice(0, r + 1);
+        }
+      }
+      return rows;
+    };
     let reply: Awaited<ReturnType<SqliteWorker["request"]>>;
     try {
+      // Its room's first grant, now that it holds its thread.
+      await untilStopped(room.ready(), control);
       reply = await worker.request({
         type: "run",
         sql: text,
         params,
         batchSize: BATCH_SIZE,
         maxBytes: options.maxBytes ?? Number.POSITIVE_INFINITY,
+        room: left(),
       });
     } catch (error) {
       control.dispose();
@@ -294,7 +318,7 @@ class SqliteConnection implements Connection {
       this.#pool.release(worker, false);
       throw new NoviError("internal", "The SQLite worker answered out of turn.");
     }
-    const first = reply.rows as DriverValue[][];
+    const first = counted(reply.rows as DriverValue[][]);
     const columns: RunColumn[] = reply.columns.map((column, index) => {
       if (column.declaredType === null) {
         const baseType = inferredType(first.map((row) => row[index] ?? null));
@@ -312,11 +336,11 @@ class SqliteConnection implements Connection {
       async read() {
         // The worker says `done` once its statement has no more rows.
         if (done) return COMPLETE;
-        const next = await worker.request({ type: "next", batchSize: BATCH_SIZE });
+        const next = await worker.request({ type: "next", batchSize: BATCH_SIZE, room: left() });
         if (next.type !== "rows")
           throw new NoviError("internal", "The SQLite worker answered out of turn.");
         done = next.done;
-        return next.rows.length === 0 && done ? COMPLETE : (next.rows as DriverValue[][]);
+        return next.rows.length === 0 && done ? COMPLETE : counted(next.rows as DriverValue[][]);
       },
       async release(complete) {
         if (worker.stopped) {
@@ -336,7 +360,13 @@ class SqliteConnection implements Connection {
       },
       translate,
     };
-    return { columns, batches: new BatchStream(source, control, first), engineId: null };
+    return {
+      columns,
+      batches: new BatchStream(source, control, first),
+      engineId: null,
+      // The thread keeps nothing between batches; a batch is counted as it arrives.
+      readAhead: () => ({ rows: 0, bytes: 0 }),
+    };
   }
 
   async close(): Promise<void> {

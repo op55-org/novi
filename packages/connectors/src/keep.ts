@@ -6,8 +6,9 @@ import {
   zonedParts,
   zonedToEpoch,
 } from "@novi/core";
-import { BATCH_BYTES, binaryText, valueBytes } from "./batch-bytes.ts";
-import { askRoom, type ResultRoom } from "./collect.ts";
+import { binaryText, valueBytes } from "./batch-bytes.ts";
+import { takeIn } from "./collect.ts";
+import type { RunRoom } from "./room.ts";
 import { stoppedError } from "./run-control.ts";
 import type { DriverValue, RunHandle } from "./types.ts";
 
@@ -127,7 +128,7 @@ export interface KeepOptions {
   /** As `Date.now()` milliseconds. */
   deadline?: number | undefined;
   /** As `HoldOptions.room`. */
-  room?: ResultRoom | undefined;
+  room?: RunRoom | undefined;
 }
 
 /** Reads a run's rows into kept columns, and always releases the handle. */
@@ -165,11 +166,11 @@ export interface HoldOptions {
   /** As `Date.now()` milliseconds. */
   deadline?: number | undefined;
   /**
-   * Asks for room as rows are read, as `collect` does (`ResultRoom`), with
-   * what they come to in all as `Kept.bytes` counts them; nothing is asked
-   * without it.
+   * The run's room, where rows are counted as they are taken in, as
+   * `collect` counts them (`CollectOptions.room`), by what `Kept.bytes`
+   * counts for them; a batch it cannot take ends reading as `bytes`.
    */
-  room?: ResultRoom | undefined;
+  room?: RunRoom | undefined;
 }
 
 /**
@@ -236,17 +237,11 @@ async function readColumns(
   let ended: KeptEnd | undefined;
   try {
     while (true) {
-      await askRoom(options.room, Math.min(bytes + BATCH_BYTES, options.maxBytes), false);
       const next = await iterator.next();
       if (next.done) {
         const end = next.value;
         ended = end === undefined || end.complete ? "all" : end.cut === "bytes" ? "bytes" : "rows";
         break;
-      }
-      await nextTurn();
-      if (options.signal?.aborted) throw stoppedError("cancelled");
-      if (options.deadline !== undefined && Date.now() >= options.deadline) {
-        throw stoppedError("timeout");
       }
       const rows = next.value;
       if (rows.length === 0) continue;
@@ -281,7 +276,17 @@ async function readColumns(
         batchBytes += rowBytes;
         taken.push(values);
       }
-      if (taken.length > 0) await askRoom(options.room, bytes + batchBytes, true);
+      // Counted before the turn below, in which the driver may read ahead into the room.
+      if (!takeIn(options.room, batchBytes)) {
+        taken.length = 0;
+        batchBytes = 0;
+        ended = "bytes";
+      }
+      await nextTurn();
+      if (options.signal?.aborted) throw stoppedError("cancelled");
+      if (options.deadline !== undefined && Date.now() >= options.deadline) {
+        throw stoppedError("timeout");
+      }
       for (const values of taken) {
         for (let c = 0; c < keepers.length; c++) keepers[c]?.add(values[c]);
       }

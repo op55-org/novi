@@ -1,7 +1,6 @@
 import { type ColumnData, type ColumnDecoding, valueAt, zonedToEpoch } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
-  BATCH_BYTES,
   type CollectedColumn,
   type CollectOptions,
   collect,
@@ -10,6 +9,7 @@ import {
   type RunEnd,
   type RunHandle,
 } from "../src/index.ts";
+import { RecordingRoom } from "./support/room.ts";
 
 const NY = "America/New_York";
 const utc = (text: string) => Date.parse(text);
@@ -48,6 +48,7 @@ function fakeHandle(
     columns,
     batches: iterator as AsyncIterableIterator<DriverValue[][], RunEnd>,
     engineId: null,
+    readAhead: () => ({ rows: 0, bytes: 0 }),
   };
   return { handle, state };
 }
@@ -552,83 +553,36 @@ describe("the run's signal and time limit", () => {
   });
 });
 
-describe("asking for room as rows arrive", () => {
+describe("counting rows in the run's room as they are taken in", () => {
   const columns = [column("integer", "id"), column("string", "name")];
   // Each row is 24 bytes of number and 6 of "row N" text in quotes: 32 for N below 10.
   const batch = (from: number, count: number): DriverValue[][] =>
     Array.from({ length: count }, (_, at) => [from + at, `row ${from + at}`]);
 
-  it("asks for a batch's room before it reads one, and for each batch's rows before it takes them in", async () => {
+  it("counts each batch's rows as it takes them in, and asks for nothing itself", async () => {
     const { handle } = fakeHandle(columns, [batch(0, 2), batch(2, 3)]);
-    const asked: [number, boolean][] = [];
-    const room = (bytes: number, inHand: boolean) => {
-      asked.push([bytes, inHand]);
-      return undefined;
-    };
+    const room = new RecordingRoom(1_000);
     const result = await collect(handle, { ...defaults, room });
     expect(result.rowCount).toBe(5);
-    // Before each read, a batch's room; then, the batch in hand, its rows'.
-    expect(asked).toEqual([
-      [BATCH_BYTES, false],
-      [64, true],
-      [64 + BATCH_BYTES, false],
-      [160, true],
-      [160 + BATCH_BYTES, false],
-    ]);
-    // Never more than the result may hold.
-    asked.length = 0;
-    const small = fakeHandle(columns, [batch(0, 2), batch(2, 3)]);
-    await collect(small.handle, { ...defaults, maxBytes: 1_000, room });
-    expect(asked.map(([bytes]) => bytes)).toEqual([1_000, 64, 1_000, 160, 1_000]);
+    expect([room.taken, result.bytes]).toEqual([160, 160]);
+    expect(room.asks).toEqual([]);
   });
 
-  it("reads the driver no further while it waits, and takes the rows in once it has room", async () => {
+  it("ends the rows where the room cannot take a batch, and releases the handle", async () => {
     const { handle, state } = fakeHandle(columns, [batch(0, 2), batch(2, 2), batch(4, 2)]);
-    let given: (() => void) | null = null;
-    // Room for the first batch is there; the second's waits; then there is room for all.
-    const reading = collect(handle, {
-      ...defaults,
-      room: (bytes) =>
-        bytes <= BATCH_BYTES || given !== null
-          ? undefined
-          : new Promise<void>((resolve) => {
-              given = resolve;
-            }),
-    });
-    while (given === null) await new Promise((resolve) => setImmediate(resolve));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    // The second batch is not read while the run waits for its room.
-    expect(state.batchesRead).toBe(1);
-    (given as () => void)();
-    const result = await reading;
-    expect([result.rowCount, result.truncated]).toEqual([6, false]);
-  });
-
-  it("stops with what the room refuses, never cutting the rows, and releases the handle", async () => {
-    const { handle, state } = fakeHandle(columns, [batch(0, 2), batch(2, 2), batch(4, 2)]);
-    const refusal = new Error("no room");
-    await expect(
-      collect(handle, {
-        ...defaults,
-        room: (bytes) => (bytes <= BATCH_BYTES ? undefined : Promise.reject(refusal)),
-      }),
-    ).rejects.toBe(refusal);
-    expect(state.released).toBe(true);
-    expect(state.batchesRead).toBe(1);
-  });
-
-  it("asks for the rows taken before a limit ends them, and no further", async () => {
-    const { handle } = fakeHandle(columns, [batch(0, 3), batch(3, 3)]);
-    const asked: number[] = [];
-    const result = await collect(handle, {
-      ...defaults,
-      maxRows: 4,
-      room: (bytes) => {
-        asked.push(bytes);
-        return undefined;
-      },
-    });
+    // Room for the first two batches, not the third.
+    const room = new RecordingRoom(130);
+    const result = await collect(handle, { ...defaults, room });
     expect([result.rowCount, result.truncated]).toEqual([4, true]);
-    expect(asked).toEqual([BATCH_BYTES, 96, 96 + BATCH_BYTES, 128]);
+    expect([room.taken, room.refusedTakes]).toEqual([128, 1]);
+    expect(state.released).toBe(true);
+  });
+
+  it("counts only the rows taken before a limit ends them", async () => {
+    const { handle } = fakeHandle(columns, [batch(0, 3), batch(3, 3)]);
+    const room = new RecordingRoom(1_000);
+    const result = await collect(handle, { ...defaults, maxRows: 4, room });
+    expect([result.rowCount, result.truncated]).toEqual([4, true]);
+    expect(room.taken).toBe(128);
   });
 });

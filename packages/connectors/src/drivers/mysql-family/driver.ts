@@ -48,7 +48,8 @@ import {
   serverForm,
 } from "../server-settings.ts";
 import { readCatalog } from "./catalog.ts";
-import { type Pausable, RowQueue, readRows } from "./rows.ts";
+import { packetGate } from "./packet-gate.ts";
+import { RowQueue, readRows } from "./rows.ts";
 import { type Ask, stopThread } from "./stop.ts";
 import { type MysqlField, mysqlFieldType, mysqlValue, type Reading } from "./types.ts";
 
@@ -686,10 +687,6 @@ class MysqlFamilyConnection implements Connection {
     const label = runLabel(options.runId);
     const text = `/* ${label} */ ${request.text}`;
     const params = request.params as SqlParam[];
-    const startedAt = Date.now();
-    // The server's own time limit ends the statement by this time at the latest.
-    const limit = RunControl.engineLimit(options, startedAt);
-    const session = sessionStatement(this.#context.session, this.#server.timeLimit(limit));
     const control = new RunControl(options);
     this.#runs.add(control);
     const ended = () => this.#runs.delete(control);
@@ -701,23 +698,59 @@ class MysqlFamilyConnection implements Connection {
       control.dispose();
       throw control.settle(error);
     }
-    const deadline = startedAt + limit;
+    // The server's own time limit ends the statement by this time at the latest; set again
+    // once the run has its first room, whose wait its time does not count.
+    let deadline = Date.now() + control.engineLimit();
     let destroyed = false;
     control.onStop(() => {
       destroyed = true;
       this.#kill(connection, deadline, options.lingering);
     });
-    let rows: RowQueue;
     let fields: MysqlField[];
     let first: DriverValue[][];
     let done: boolean;
     let readings: Reading[] = [];
     const meter = new ByteMeter(options.maxBytes);
+    const room = control.room;
+    const gate = packetGate(connection);
+    const rows = new RowQueue(gate, room, (row) => convert(row, readings));
+    /**
+     * Gives the connection back, or ends it where a statement's answer is
+     * still on it (a result read only in part cannot be left there).
+     */
+    const close = async (): Promise<void> => {
+      if (destroyed) return;
+      if (rows.open) {
+        destroyed = true;
+        gate.settle();
+        this.#kill(connection, deadline, options.lingering);
+        return;
+      }
+      gate.unwatch();
+      await finish(connection);
+    };
     try {
+      // The run's first room, now that it has a connection to read with.
+      await untilStopped(room.ready(), control);
+      const limit = control.engineLimit();
+      deadline = Date.now() + limit;
       await untilStopped(this.#check(connection), control);
       // Set on the session (the reset on release undoes it).
+      const session = sessionStatement(this.#context.session, this.#server.timeLimit(limit));
       await untilStopped(ask(connection, session), control);
       await untilStopped(ask(connection, "START TRANSACTION READ ONLY"), control);
+      gate.watch({
+        room,
+        limit: () => meter.rowLimit,
+        blocked: (bytes) => {
+          untilStopped(room.ask(bytes), control).then(
+            () => gate.admit(),
+            (error: unknown) => rows.fail(error),
+          );
+        },
+        // Stands for the row; the run ends there, and the connection with it.
+        tooLong: (bytes) => rows.cut(readings.map((_, c) => ({ oversize: c === 0 ? bytes : 0 }))),
+      });
       const command = connection.execute({ sql: text, values: [...params], rowsAsArray: true });
       // Fields arrive before the first row (or the statement's error), maybe
       // in the same read, so what converting a row needs is set as they do.
@@ -729,7 +762,7 @@ class MysqlFamilyConnection implements Connection {
         command.on("end", () => resolve([]));
         command.on("error", reject);
       });
-      rows = new RowQueue(command, connection as Pausable, (row) => convert(row, readings));
+      rows.listen(command);
       fields = await untilStopped(fieldsReady, control);
       const batch = await untilStopped(readRows(rows, BATCH_SIZE, meter), control);
       first = batch.rows;
@@ -737,10 +770,7 @@ class MysqlFamilyConnection implements Connection {
     } catch (error) {
       ended();
       control.dispose();
-      if (!destroyed) {
-        if (control.reason === null) await finish(connection);
-        else this.#kill(connection, deadline, options.lingering);
-      }
+      await close();
       throw control.settle(this.#translate(error));
     }
     const columns: RunColumn[] = fields.map((field, index) => {
@@ -752,7 +782,6 @@ class MysqlFamilyConnection implements Connection {
         baseType: type.baseType,
       };
     });
-    const kill = (target: PoolConnection) => this.#kill(target, deadline, options.lingering);
     const source: BatchSource = {
       read: async () => {
         // The result's stream ends at the server's end-of-rows packet.
@@ -762,16 +791,9 @@ class MysqlFamilyConnection implements Connection {
         if (batch.rows.length === 0) return COMPLETE;
         return batch.rows;
       },
-      release: async (complete) => {
+      release: async () => {
         ended();
-        if (destroyed) return;
-        if (complete || done) {
-          await finish(connection);
-        } else {
-          // A result read only partly cannot be left on the connection.
-          destroyed = true;
-          kill(connection);
-        }
+        await close();
       },
       translate: this.#translate,
     };
@@ -779,7 +801,7 @@ class MysqlFamilyConnection implements Connection {
       columns,
       batches: new BatchStream(source, control, first),
       engineId: label,
-      readAhead: () => ({ rows: rows.length, bytes: rows.bytes }),
+      readAhead: () => ({ rows: rows.length, bytes: rows.bytes + gate.passing }),
     };
   }
 

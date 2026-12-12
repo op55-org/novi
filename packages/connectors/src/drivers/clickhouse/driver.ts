@@ -10,7 +10,7 @@ import {
   type SessionNeeds,
   SQL_LANGUAGE,
 } from "@novi/core";
-import { ByteMeter } from "../../batch-bytes.ts";
+import { ByteMeter, droppedRow } from "../../batch-bytes.ts";
 import {
   choiceSetting,
   integerSetting,
@@ -30,7 +30,8 @@ import {
   unavailable,
 } from "../../errors.ts";
 import { checkedAgent } from "../../http-agent.ts";
-import { Lines, TOO_LONG } from "../../lines.ts";
+import { Lines, NO_ROOM, TOO_LONG } from "../../lines.ts";
+import type { RunRoom } from "../../room.ts";
 import {
   type BatchSource,
   BatchStream,
@@ -469,6 +470,7 @@ class ClickHouseConnection implements Connection {
     settings: Record<string, string | number>,
     client: ClickHouseClient = this.#client,
     kinds: readonly ParamKind[] = [],
+    room?: RunRoom,
   ): Promise<LineReader> {
     await this.#check();
     // A list is sent as the dialect wrote it, the server's text of an array;
@@ -490,7 +492,11 @@ class ClickHouseConnection implements Connection {
       http_headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
     });
     const tag = result.response_headers[EXCEPTION_TAG];
-    const lines = new LineReader(result.stream as Readable, typeof tag === "string" ? tag : null);
+    const lines = new LineReader(
+      result.stream as Readable,
+      typeof tag === "string" ? tag : null,
+      room,
+    );
     lease.lines = lines;
     return lines;
   }
@@ -575,7 +581,9 @@ class ClickHouseConnection implements Connection {
       for (;;) {
         const message = await lines.next(OWN_LINE_BYTES);
         if (message === null) break;
-        if (message === TOO_LONG) throw new Error("its answer was too long to read");
+        if (message === TOO_LONG || message === NO_ROOM) {
+          throw new Error("its answer was too long to read");
+        }
         if (message.meta !== undefined) {
           status = message.meta.findIndex((column) => column.name === "kill_status");
         }
@@ -662,7 +670,7 @@ class ClickHouseConnection implements Connection {
       for (;;) {
         const message = await lines.next(OWN_LINE_BYTES);
         if (message === null) break;
-        if (message === TOO_LONG) {
+        if (message === TOO_LONG || message === NO_ROOM) {
           throw unavailable("ClickHouse's catalog holds an entry too large to read.");
         }
         if (message.row !== undefined) rows.push(message.row);
@@ -878,21 +886,26 @@ class ClickHouseConnection implements Connection {
       result_overflow_mode: "break",
       ...(options.maxReadBytes === undefined ? {} : { max_bytes_to_read: options.maxReadBytes }),
     });
-    // What the run may still read bounds every line read, its columns' too.
-    const meter = new ByteMeter(options.maxBytes);
+    // What the run may still read bounds every line read, its columns' too;
+    // each row is counted in the run's room as it is read.
+    const { room } = control;
+    const meter = new ByteMeter(options.maxBytes, room);
     let lines: LineReader;
     let columns: RunColumn[];
     let readers: ((value: unknown) => DriverValue)[];
     try {
       lines = await untilStopped(
-        this.#send(lease, text, params, settings, this.#client, kinds),
+        this.#send(lease, text, params, settings, this.#client, kinds, room),
         control,
       );
+      // Its room's first grant, now that it holds its connection; the answer waits unread.
+      await untilStopped(room.ready(), control);
       // The columns come first; progress may come before them.
       let meta: Message["meta"];
       for (;;) {
         const message = await untilStopped(lines.next(meter.rowLimit), control);
         if (message === null) throw new Error("ClickHouse sent no columns.");
+        if (message === NO_ROOM) throw new Error("ClickHouse's columns had no room.");
         if (message === TOO_LONG) {
           throw new NoviError(
             "query-failed",
@@ -936,6 +949,13 @@ class ClickHouseConnection implements Connection {
             end = cutBy("bytes");
             break;
           }
+          // One its room could not take was dropped: the rows end with it.
+          if (message === NO_ROOM) {
+            const dropped: DriverValue[] = readers.map(() => null);
+            droppedRow(dropped, lines.dropped);
+            batch.push(dropped);
+            break;
+          }
           progress(message);
           if (message.row === undefined) continue;
           rows++;
@@ -952,6 +972,8 @@ class ClickHouseConnection implements Connection {
       columns,
       batches: new BatchStream(source, control, null),
       engineId: label,
+      // A line read in part; a whole one is a row, handed over in the batch it was read for.
+      readAhead: () => ({ rows: 0, bytes: lines.held }),
     };
   }
 
@@ -1184,19 +1206,30 @@ class LineReader {
   /** The response's exception tag; null where the server sends none. */
   readonly #tag: string | null;
 
-  constructor(stream: Readable, tag: string | null) {
-    this.#lines = new Lines(stream);
+  constructor(stream: Readable, tag: string | null, room?: RunRoom) {
+    this.#lines = new Lines(stream, room);
     this.#tag = tag;
+  }
+
+  /** Bytes of a line read in part, counted in the run's room. */
+  get held(): number {
+    return this.#lines.held;
+  }
+
+  /** Bytes of the line `NO_ROOM` was given for. */
+  get dropped(): number {
+    return this.#lines.dropped;
   }
 
   /**
    * The next message; null once the response has ended; `TOO_LONG` for a
-   * line of more than `limit` bytes, after which nothing more is read.
+   * line of more than `limit` bytes, and `NO_ROOM` for one its run's room
+   * could not take, after either of which nothing more is read.
    */
-  async next(limit: number): Promise<Message | null | typeof TOO_LONG> {
+  async next(limit: number): Promise<Message | null | typeof TOO_LONG | typeof NO_ROOM> {
     for (;;) {
       const line = await this.#lines.line(limit);
-      if (line === null || line === TOO_LONG) return line;
+      if (line === null || line === TOO_LONG || line === NO_ROOM) return line;
       if (line === "") continue;
       if (line.startsWith("{")) return parse(line);
       throw await this.#failure(line, limit);
@@ -1213,7 +1246,7 @@ class LineReader {
     const tag = this.#tag;
     const next = async () => {
       const read = await this.#lines.line(limit);
-      return read === TOO_LONG ? null : read;
+      return read === TOO_LONG || read === NO_ROOM ? null : read;
     };
     if (tag !== null && (line === "\r" || line === "__exception__\r")) {
       const opening = line === "\r" ? await next() : line;

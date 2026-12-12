@@ -3,7 +3,7 @@ export {
   type CollectedColumn,
   type CollectOptions,
   collect,
-  type ResultRoom,
+  takeIn,
 } from "./collect.ts";
 export {
   type ConnectContextOptions,

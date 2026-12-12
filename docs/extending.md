@@ -762,7 +762,8 @@ outside the repository needs no import by source path:
 | For | Exported |
 | --- | --- |
 | A run and its stops | `RunControl`, `untilStopped`, `runLabel`, `stoppedError`, `CONFIRMED`, `unconfirmed`, `waitedOut` |
-| Rows | `BatchStream`, `BatchSource`, `COMPLETE`, `cutBy`, `ByteMeter`, `BATCH_BYTES`, `READ_SLACK`, `valueBytes`, `binaryText`, `Lines`, `TOO_LONG` |
+| Rows | `BatchStream`, `BatchSource`, `COMPLETE`, `cutBy`, `ByteMeter`, `BATCH_BYTES`, `READ_SLACK`, `valueBytes`, `rowBytes`, `droppedRow`, `binaryText`, `Lines`, `TOO_LONG`, `NO_ROOM` |
+| Room | `RunRoom`, `unboundedRoom` |
 | Statements | `checkStatement` (one statement, reading only, read by the language's declared syntax), `lex`, `leadingKeyword`, `hasWord` |
 | PostgreSQL's protocol | `WirePool`, `WireEngine`, `POSTGRES_WIRE` (PostgreSQL's own differences, to spread), `postgresTypeParser`, `postgresTypeName`, `postgresBaseType`, `postgresTemporalStorage` |
 | Servers and their forms | `serverForm`, `readServerSettings`, `ServerSettings`, `tlsOptions`, `connectChecked`, `checkedSocket`, `checkedAgent`, `ResourcePool` |
@@ -838,18 +839,32 @@ In short:
   start), and says why in the reason. The request to
   stop goes on a connection of its own, not one a statement holds, and
   of a fixed number the source's form or docs state.
-- **What a run may still read bounds what the driver holds.** At most the
-  batch it builds (`BATCH_BYTES`), plus `RunOptions.maxBytes`, plus
-  `READ_SLACK`, plus a constant of its own. `ByteMeter.rowLimit` says how
+- **The run's room bounds what the driver holds** (`RunOptions.room`, a
+  `RunRoom`). Call `room.ready()` once you hold what the statement runs on
+  (a connection, a thread) and before you start it, so a run waiting for
+  a connection holds no memory. Count every row you take in from the
+  engine with `room.take(bytes)`, rows read ahead of the reader included,
+  and give it back as you hand it over (a negative count; `BatchStream`
+  does it for a batch); report what you hold with `RunHandle.readAhead`.
+  Beyond what you count, hold `READ_SLACK` at most, and one row your
+  client library hands over whole before you can measure it, until you
+  measure it. Where you can see a row's size before taking it in, and
+  leave it at the engine by not reading on (a protocol's header, an HTTP
+  stream, a native chunk), ask for its room with `room.ask(bytes)` and
+  wait; a row already in hand that `take` refuses is dropped and handed
+  over as an `OversizeValue`, its size kept (`droppedRow`), and the rows
+  end. Never hold a row through a wait. `ByteMeter.rowLimit` says how
   much of one row the reader may take in now: a row past it is not built
   (stop reading, and end the rows with `cutBy("bytes")`), or is handed
   over as an `OversizeValue` where its size is known without holding it.
-  What arrives in pieces is scanned once, not joined and split again. A
-  client library that reads whole rows or messages before handing them
-  over holds what it reads: watch its stream (`row-gate.ts`), or measure
-  where the engine keeps a value (DuckDB's vectors), and say what is left
-  that the driver cannot bound. The conformance suite measures this with
-  a 16 MB value and a 1 KB budget.
+  What arrives in pieces is scanned once, not joined and split again.
+  Watch a client library's stream where it reads whole messages
+  (`row-gate.ts`, `packet-gate.ts`), or measure where the engine keeps a
+  value (DuckDB's vectors), and say what is left that the driver cannot
+  bound, in its row of [Statements at once and
+  memory](running.md#statements-at-once-and-memory). The conformance
+  suite measures this with a 16 MB value and a 1 KB budget, and with a
+  room that records what it is asked, told, and given.
 - **An error after rows began ends the result with that error**, never as
   a complete result.
 - **What a run read is reported however it ends** (`RunOptions.reportRead`),

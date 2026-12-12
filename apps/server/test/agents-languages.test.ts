@@ -136,6 +136,7 @@ function toyDriver(
               typeof rows[0]?.[index] === "number" ? ("float" as const) : ("string" as const),
           }));
           return {
+            readAhead: () => ({ rows: 0, bytes: 0 }),
             columns: [
               ...columns,
               { name: "language", databaseType: "TEXT", baseType: "string" as const },

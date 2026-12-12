@@ -1273,21 +1273,30 @@ written in, registered with the server as one entry
   handed over (its size stands in for it, and the rows end there, cut),
   and a binary value is handed over as its length only. Bytes are counted
   one way everywhere: the value's JSON text in UTF-8.
-- What a run may still read bounds what a driver holds while it reads: at
-  most the batch it builds (4 MB), plus the run's budget, plus 64 KB
-  (`READ_SLACK`), plus a constant of its own; the conformance suite
-  measures it with a 16 MB value and a 1 KB budget. ClickHouse's driver
-  stops reading a line past that without building it. PostgreSQL's and
-  Redshift's watch the protocol's messages as they arrive and pass a row
-  too large on as missing values, dropping its bytes unheld, so the
-  connection stays usable; their declared sizes only decide how many rows
-  each read asks for. DuckDB's reads a text's length from DuckDB's own
-  vector before it makes a string of it (lists and structs are converted
-  first). MySQL's and MariaDB's client library reads one whole protocol
-  packet (a row, up to the server's `max_allowed_packet`) before the
-  driver can measure it; past that it reads ahead at most 64 KB, and
-  8,192 rows. SQLite measures a value in
-  its worker thread, so the server's thread never holds it.
+- A run's room bounds what a driver holds while it reads (`RunRoom`,
+  [Results held](#running-a-query)): it takes the room's first grant once
+  it holds its connection, counts every row it takes in, read ahead or
+  not, and gives it back as it hands it over (`RunHandle.readAhead` says
+  what it holds); beyond that it holds 64 KB at most (`READ_SLACK`), and
+  one row its engine's library hands over whole before it can be
+  measured, until it is measured. A run that may still read less than a
+  row has the row handed over as missing values with its size, and the
+  rows end cut. The conformance suite holds every driver to it with a
+  room that records what it is asked, told, and given: rows of one size
+  and of many, a row larger than a batch, and a row larger than the room.
+  PostgreSQL's and Redshift's drivers watch the protocol's messages as
+  they arrive (`row-gate.ts`): a row is counted by its header before the
+  client reads it, waits at the server while its room is asked for, and
+  one too large for the run is passed on as missing values, its bytes
+  dropped unheld, so the connection stays usable. MySQL's and MariaDB's
+  watch packets the same way (`packet-gate.ts`), and count a row exactly
+  once their library has parsed it. DuckDB's reads a text's length from
+  DuckDB's own vector before it makes a string of it (lists and structs
+  are converted first), and leaves a row the room has no space for in
+  DuckDB's chunk. ClickHouse's and InfluxDB's read the response's lines
+  on only with room for another piece. SQLite measures a value in its
+  worker thread, so the server's thread never holds one past what the run
+  may still read.
 - A stopped run ends at once for its caller, and keeps its places until
   the engine confirms its statement ended or a bound passes: the driver
   hands each stop it sends to `RunOptions.lingering`, which settles with
@@ -1936,8 +1945,10 @@ at the source, at an input of a question over several sources, at loading
 or combining, or while it waits for a place to combine. A refusal of that run's own (its person's limit,
 the server's memory, before its statement starts or as its result grows,
 the server not current, its wait for a turn running out) ends that run
-alone: the execution passes to the next run waiting on
-it, which starts it as itself and waits what is left of its own time for a
+alone, and those of its person waiting on it where it was its person's
+share: the execution passes to the next run waiting on
+it, which starts it as itself, with its whole limit where the run before
+it was sent back for room, and waits what is left of its own time for a
 turn: the time it spent waiting on another run's execution, on this server
 or another, is not counted against it. Only what the statement did (it failed, its source refused it)
 reaches every run sharing it. A finished execution is not kept: later runs
@@ -1950,28 +1961,60 @@ might grow to (`pipeline/memory.ts`). So memory is not what bounds how
 many statements a server runs at once: its sources' statement limits and
 each person's runs are.
 
-- **A first grant, then more as rows arrive.** A run that will execute
-  takes a first grant of room before its statement starts: room for the
-  first batch its driver builds (4 MB, `BATCH_BYTES`) and a small result
-  beside it (256 kB), at most the result limit. As its rows are read
-  (`collect`, `keep`, `holdRows`) it asks for room for the next batch
-  before its driver is read for it, so a batch is counted while it is
-  built; a result of up to 256 kB never asks for more. At 4.25 MB a first
-  grant, the default 256 MB holds 60 running statements before the next
-  waits. A run that reads a
-  kept result or another server's reserves that result's size whole. A
-  result keeps what it uses until every run sharing it has written it, and
-  gives back the rest as soon as its rows are read.
-- **A result that cannot grow waits, then is refused whole.** Its
-  statement's rows are not read meanwhile (backpressure on the engine),
-  and it keeps its place at its source. Its waits to grow have 15 seconds
-  together (`queueWaitMs`), beside its waits before its statement
-  started, and end sooner at its time limit. Then it is refused with
-  `rate-limited` and `retryAfterSeconds`, in the words of a run that finds
-  no room ("The server is busy holding other large results. Try again in
-  a moment, or narrow the question so its result is smaller.") or of its
-  person's share (below); never cut, never marked truncated. Its statement
-  is stopped at its source and what it held is given back.
+- **A run's room is its driver's budget** (`RunRoom`,
+  `packages/connectors/src/room.ts`; `pipeline/room.ts`). What a driver
+  takes in from its engine is counted in its run's room as it takes it,
+  rows it reads ahead of its reader included, and what the reader keeps
+  is counted as it keeps it. Beyond what is counted, a driver holds
+  64 kB at most (`READ_SLACK`: a socket's read, a header it has not
+  decided on), and one row its engine's library hands over whole before
+  it can be measured, until it is measured. Each engine's line is in
+  [Statements at once and memory](running.md#statements-at-once-and-memory).
+- **A first grant once the run holds its connection, then more as rows
+  arrive.** A run takes its first grant (room for the first batch its
+  driver builds, 4 MB, `BATCH_BYTES`, and a small result beside it,
+  256 kB, at most the result limit) when its driver holds what its
+  statement runs on and before the statement starts: a run waiting for
+  a connection holds no memory, so no run holding memory waits for what
+  only a run waiting for memory can give. That wait is a wait for a
+  turn. At 4.25 MB a first grant, the default 256 MB holds 60 running
+  statements before the next waits. A run that reads a kept result or
+  another server's reserves that result's size whole. A result keeps
+  what it uses until every run sharing it has written it, and gives back
+  the rest as soon as its rows are read.
+- **A row past the room waits at the engine, or is dropped.** Where the
+  protocol lets a driver see a row's size before taking it in, and leave
+  it at the engine meanwhile (PostgreSQL's and Redshift's through their
+  gate, MySQL's and MariaDB's through theirs, DuckDB's chunks, ClickHouse's
+  and InfluxDB's HTTP streams), the driver asks for its room and waits,
+  its statement's rows unread at the engine (backpressure). A row already
+  in hand (SQLite's thread hands a row over whole; a value counted
+  exactly once parsed) is given room at once where the server has it now,
+  or dropped where it was measured, its size kept; never held through a
+  wait. No statement runs again because of how a read was sized: a row
+  that fits a turn's room is never the cause.
+- **A run that cannot have room runs again, once, with its whole limit.**
+  Where a standstill chooses a run (below), or a row of it was dropped,
+  the run gives back its rows, its hold, and its connection, waits
+  holding nothing, as a reservation does, for its whole limit
+  (`NOVI_QUERY_MAX_RESULT_MB`), and runs its statement once more with
+  it, where it cannot want for room. An execution runs its statement at
+  most twice on a server, whoever takes it over: a run that takes over a
+  statement whose run was sent back starts with its whole limit.
+- **Every wait has one budget.** A result's waits for room (to grow, and
+  for its whole limit before it runs again) have 15 seconds together
+  (`queueWaitMs`), beside its waits before its statement started; a wait
+  to grow ends sooner at the run's time limit, and the wait for its
+  whole limit holds nothing and is a wait for a turn. When the budget is
+  spent the run is refused with `rate-limited` and `retryAfterSeconds`, in
+  the words of what it last waited for: no room ("The server is busy
+  holding other large results. Try again in a moment, or narrow the
+  question so its result is smaller."), or its person's share (below);
+  never cut, never marked truncated. A wait to grow that its run's time
+  bounded ends as the statement's time (`query-timeout`). Which it is is
+  known by what the wait was told and by which bound was its own, decided
+  before it began, never by a clock read after. Its statement is stopped
+  at its source and what it held is given back.
 - **A run's time runs while its result waits to grow.** Unlike a wait for
   a turn, its statement is running: it holds its place at the source, and
   the engine's own time limit was set when it started. So the time of
@@ -1987,25 +2030,14 @@ each person's runs are.
   line, so a large result is not passed by a stream of small ones, and
   every wait ends by its own limit, so a small one waits behind a large
   one no longer than its own wait. One waiting for its person's share is
-  passed over, with the rest of that person's.
+  passed over, with the rest of that person's. A row in hand is given
+  room at once only where no older result waits to grow.
 - **No standstill.** When every byte held is held by results waiting to
-  grow, nothing would be given back: the youngest is refused at once and
-  gives back what it holds, and the others are admitted, oldest first;
-  refusals stop as soon as the rest fit. When everything one person holds
-  waits to grow past their share, their youngest is refused.
-- **What is held beyond the count.** For each statement running, what its
-  driver holds past the batch counted for it, within what the driver
-  contract allows (`packages/connectors/src/types.ts`): a row past a
-  batch's end, while its run asks room for it, and what the driver has
-  read ahead of its reader (`READ_SLACK`, 64 kB, for MySQL and MariaDB;
-  DuckDB's current chunk is in DuckDB's own memory, within the source's
-  memory limit). An ordinary row is far smaller than a grant; a row of
-  one large value, up to what the run may still read, is held whole until
-  its run is given room for it. One that passes its run's room by more
-  than 256 kB does not wait: it is given room at once or refused at once,
-  so it is held uncounted only while it is read and measured. PostgreSQL sizes its reads from
-  the rows read so far to about a batch; a read that brings more, as rows
-  grow larger, holds the rest for the next batch, within the same bound.
+  grow, nothing would be given back: the youngest is chosen at once, and
+  the others are admitted, oldest first; choices stop as soon as the rest
+  fit. When everything one person holds waits to grow past their share,
+  their youngest is chosen. A run chosen runs again with its whole limit
+  (above); one chosen with its whole limit already held is refused.
 
 Every byte held is its person's, as places are (the system's own work is
 one more person): what they keep, and their running questions' results
@@ -2019,7 +2051,9 @@ it, or close a dashboard or tab you no longer need, then try again." A
 result waiting for its person's share holds nobody else up; a run of
 someone else that shares its execution waits on it, as it does on any
 wait of the run that started it, and when that run is refused, the
-execution passes to the next run waiting on it.
+execution passes to the next run waiting on it. Where it is refused at its
+person's share, that person's runs waiting on it are refused with it, and
+the next run of someone else takes it over.
 
 **Cache.** Off for a data source unless an administrator sets its cache
 lifetime (`cacheTtlSeconds`). Authorization always comes before a lookup,

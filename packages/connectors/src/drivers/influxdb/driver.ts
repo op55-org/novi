@@ -8,7 +8,7 @@ import {
   type SessionNeeds,
   SQL_LANGUAGE,
 } from "@novi/core";
-import { ByteMeter } from "../../batch-bytes.ts";
+import { ByteMeter, droppedRow } from "../../batch-bytes.ts";
 import {
   choiceSetting,
   integerSetting,
@@ -30,7 +30,7 @@ import {
   unavailable,
 } from "../../errors.ts";
 import { checkedAgent } from "../../http-agent.ts";
-import { Lines, TOO_LONG } from "../../lines.ts";
+import { Lines, NO_ROOM, TOO_LONG } from "../../lines.ts";
 import {
   type BatchSource,
   BatchStream,
@@ -749,7 +749,9 @@ class InfluxdbConnection implements Connection {
     control.onStop(() => {
       void this.#stop(lease);
     });
-    const meter = new ByteMeter(options.maxBytes);
+    // Each row is counted in the run's room as it is read.
+    const { room } = control;
+    const meter = new ByteMeter(options.maxBytes, room);
     let lines: Lines;
     let response: http.IncomingMessage;
     let columns: RunColumn[];
@@ -775,7 +777,9 @@ class InfluxdbConnection implements Connection {
         this.#query(text, params, lease.controller.signal, language),
         control,
       );
-      lines = new Lines(response);
+      lines = new Lines(response, room);
+      // Its room's first grant, now that it holds its connection; the answer waits unread.
+      await untilStopped(room.ready(), control);
     } catch (error) {
       control.dispose();
       // Refused by the server's answer: the statement ended, and holds no place.
@@ -792,10 +796,11 @@ class InfluxdbConnection implements Connection {
         const batch: DriverValue[][] = [];
         meter.begin();
         while (batch.length < ROWS_PER_BATCH) {
-          let line: string | null | typeof TOO_LONG;
+          let line: string | null | typeof TOO_LONG | typeof NO_ROOM;
           try {
             line = await lines.line(meter.rowLimit);
-          } catch {
+          } catch (error) {
+            if (lines.refused) throw error;
             // The server ends a response without its last chunk when the
             // statement fails while it streams; the error is only in its log.
             throw endedEarly();
@@ -809,6 +814,13 @@ class InfluxdbConnection implements Connection {
           // A row past what the run may still read is not taken in.
           if (line === TOO_LONG) {
             end = cutBy("bytes");
+            break;
+          }
+          // One its room could not take was dropped: the rows end with it.
+          if (line === NO_ROOM) {
+            const dropped: DriverValue[] = names.map(() => null);
+            droppedRow(dropped, lines.dropped);
+            batch.push(dropped);
             break;
           }
           if (line === "") continue;
@@ -828,7 +840,13 @@ class InfluxdbConnection implements Connection {
       release: async () => this.#release(lease),
       translate: this.#translate,
     };
-    return { columns, batches: new BatchStream(source, control, null), engineId: label };
+    return {
+      columns,
+      batches: new BatchStream(source, control, null),
+      engineId: label,
+      // A line read in part; a whole one is a row, handed over in the batch it was read for.
+      readAhead: () => ({ rows: 0, bytes: lines.held }),
+    };
   }
 
   /**
@@ -1070,7 +1088,7 @@ async function readAll(response: http.IncomingMessage): Promise<Row[]> {
   for (;;) {
     const line = await lines.line(OWN_LINE_BYTES);
     if (line === null) break;
-    if (line === TOO_LONG)
+    if (line === TOO_LONG || line === NO_ROOM)
       throw unavailable("InfluxDB's catalog holds an entry too large to read.");
     if (line !== "") rows.push(parseRow(line));
   }

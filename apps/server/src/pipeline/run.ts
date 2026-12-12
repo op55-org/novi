@@ -7,10 +7,10 @@ import {
   type DriverValue,
   type Kept,
   keep as keepValues,
-  type ResultRoom,
   type RunEnd,
   type RunHandle,
   type RunRead,
+  type RunRoom,
   stoppedError,
 } from "@novi/connectors";
 import {
@@ -98,12 +98,12 @@ import {
   type RecordedView,
   type RunView,
 } from "./hooks.ts";
-import { SMALL_RESULT_BYTES } from "./limits.ts";
-import type { MemoryHold } from "./memory.ts";
+import { type MemoryPerson, MemoryRefusal } from "./memory.ts";
 import { type QuestionColumns, readKey } from "./metadata.ts";
 import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
 import type { HookPoint } from "./pipeline.ts";
 import { holdsNumber, tablePolicy } from "./policies.ts";
+import { type Attempt, readied, WaitBudget, withRoom } from "./room.ts";
 import type { QueryScope } from "./scope.ts";
 import { DEFAULT_STATEMENT_LIMIT, type WorkClass } from "./shares.ts";
 import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
@@ -1252,73 +1252,19 @@ const OWN_REFUSALS: ReadonlySet<string> = new Set(["rate-limited", "unavailable"
  * Waits for what a run needs before its statement can run (a place, room
  * in memory, its server current) and marks a refusal there as the run's
  * own: it ends that run alone, and the runs sharing its execution go on
- * (`OwnRefusal`).
+ * (`OwnRefusal`); a refusal for `person`'s share of memory ends their
+ * runs sharing it too.
  */
-export async function own<T>(work: Promise<T>): Promise<T> {
+export async function own<T>(work: Promise<T>, person?: MemoryPerson): Promise<T> {
   try {
     return await work;
   } catch (error) {
+    if (error instanceof MemoryRefusal && error.ownShare && person !== undefined) {
+      throw new OwnRefusal(error, { person });
+    }
     if (isNoviError(error) && OWN_REFUSALS.has(error.code)) throw new OwnRefusal(error);
     throw error;
   }
-}
-
-/** How much sooner than asked a timer may fire, by its rounding to whole milliseconds. */
-const TIMER_ROUNDING_MS = 2;
-
-/**
- * Room for a result as its rows arrive (`ResultRoom`): `hold` grows to what
- * the rows taken in come to, waiting while the server has no room for them
- * or their person's share is taken. The waits of one result have
- * `queueWaitMs` together, beside its waits before its statement started,
- * and its time runs through them: its statement runs at its source
- * meanwhile, holding its place, with the engine's own time limit set when
- * it started. Rows in hand that pass its room by more than a small result
- * (`SMALL_RESULT_BYTES`: a large value past a batch's end) are given room
- * at once or refused at once, so they are never held uncounted while the
- * run waits. A refusal is the run's own when `own` says so (`OwnRefusal`);
- * its time running out while it waits is the statement's
- * (`query-timeout`).
- */
-export function growing(
-  context: RunContext,
-  hold: MemoryHold,
-  signal: AbortSignal,
-  options: { own: boolean; deadline?: () => number },
-): ResultRoom {
-  const deadline = options.deadline ?? (() => context.deadline);
-  let left = context.env.services.pipeline.limits.queueWaitMs;
-  const grow = async (bytes: number, atOnce: boolean) => {
-    const from = performance.now();
-    // The wait ends by what is left of the result's waits, or by its time, whichever is sooner.
-    const untilDeadline = deadline() - Date.now();
-    const limit = atOnce ? 0 : Math.min(left, untilDeadline);
-    try {
-      await hold.grow(bytes, signal, from + limit);
-    } catch (error) {
-      // Its time ended the wait: a refusal once the time it was given has passed (a timer
-      // fires no sooner than asked, give or take its rounding), where its time was the sooner.
-      const waitedOut = !atOnce && performance.now() - from >= limit - TIMER_ROUNDING_MS;
-      if (
-        isNoviError(error) &&
-        error.code === "rate-limited" &&
-        untilDeadline <= left &&
-        waitedOut
-      ) {
-        throw stoppedError("timeout");
-      }
-      if (options.own && isNoviError(error) && OWN_REFUSALS.has(error.code)) {
-        throw new OwnRefusal(error);
-      }
-      throw error;
-    } finally {
-      left = Math.max(0, left - (performance.now() - from));
-    }
-  };
-  return (bytes, inHand) =>
-    bytes <= hold.bytes
-      ? undefined
-      : grow(bytes, inHand && bytes - hold.bytes > SMALL_RESULT_BYTES);
 }
 
 export async function execute(context: RunContext): Promise<void> {
@@ -1329,6 +1275,7 @@ export async function execute(context: RunContext): Promise<void> {
   const waiter = {
     signal: env.signal,
     deadline: context.deadline,
+    person: personOf(env, context.spec.kind),
     onState: env.progress,
     // The execution waited for a turn while this run waited on it: that is not its time.
     onMoved: (ms: number) => {
@@ -1742,11 +1689,12 @@ function refreshAhead(context: RunContext, entry: StoredEntry): void {
 
 /**
  * Executes the statement for every run waiting on it: a place at the data
- * source for its class (and for the person of the run that started it), a
- * first grant of the server's result memory, then the driver within the
- * starter's time, under the execution's own signal (aborted when nobody
- * waits on it any more), its result growing its hold as its rows arrive
- * (`growing`).
+ * source for its class (and for the person of the run that started it),
+ * then the driver within the starter's time, under the execution's own
+ * signal (aborted when nobody waits on it any more), in a room of the
+ * server's result memory (`withRoom`): its first grant once the driver
+ * has a connection, growing as its rows are taken in, and, where it could
+ * not have its room, once more with its whole limit reserved.
  */
 async function executeStatement(
   context: RunContext,
@@ -1759,6 +1707,7 @@ async function executeStatement(
   const source = need(context.datasource, "load");
   const statement = need(context.statement, "compile");
   const zones = need(context.zones, "load");
+  const person = personOf(context.env, context.spec.kind);
   // Waiting for a place, and for the result's first grant, has its own limit, so neither wait
   // counts against the time of any run waiting on the execution, this one's included.
   const release = await waitingForTurn(
@@ -1774,84 +1723,97 @@ async function executeStatement(
   control.setState("running");
   // Work a stopped statement leaves running in the engine; the run keeps its place until it ends.
   const lingering: Promise<unknown>[] = [];
-  let hold: MemoryHold | undefined;
   // The pool the statement runs on; it stays open for the run even if the source's settings change.
   let pool: PoolLease | undefined;
   try {
-    hold = await waitingForTurn(
-      control.pause,
-      own(
-        memory.reserveGrowing(
-          personOf(context.env, context.spec.kind),
-          limits.maxResultBytes,
-          signal,
-          context.turnBy,
-        ),
-      ),
-    );
     // The claim's deadline moves with the run's, past its waits for a turn.
     await claim?.running(context.deadline);
     const started = performance.now();
-    const handle = await reach(async () => {
-      pool = await services.connections.lease(source.id);
-      checkWork(context, signal);
-      const timeoutMs = Math.max(1, context.deadline - Date.now());
-      return pool.connection.run(statement.request, {
-        runId: context.runId,
-        signal,
-        timeoutMs,
-        // One more than kept, so a result cut by the limit is known to be.
-        maxRows: statement.maxRows + 1,
-        maxBytes: limits.maxResultBytes,
-        reportRead: readReporter(context),
-        lingering: (stopped) =>
-          lingering.push(
-            stops.track(stopped, services.logger, {
+    const { value, room } = await own(
+      withRoom(
+        {
+          memory,
+          person,
+          cap: resultRoomCap(limits),
+          signal,
+          budget: new WaitBudget(limits.queueWaitMs),
+          deadline: () => context.deadline,
+          turnBy: context.turnBy,
+          pause: control.pause,
+          learned: control.learned,
+          onWait: () => control.setState("waiting"),
+          onRun: () => control.setState("running"),
+        },
+        async (room): Promise<Attempt<Read>> => {
+          const handle = await reach(async () => {
+            pool ??= await services.connections.lease(source.id);
+            checkWork(context, signal);
+            const timeoutMs = Math.max(1, context.deadline - Date.now());
+            return pool.connection.run(statement.request, {
               runId: context.runId,
-              datasourceId: source.id,
-            }),
-          ),
-      });
-    });
+              signal,
+              timeoutMs,
+              // One more than kept, so a result cut by the limit is known to be.
+              maxRows: statement.maxRows + 1,
+              maxBytes: limits.maxResultBytes,
+              room,
+              reportRead: readReporter(context),
+              lingering: (stopped) =>
+                lingering.push(
+                  stops.track(stopped, services.logger, {
+                    runId: context.runId,
+                    datasourceId: source.id,
+                  }),
+                ),
+            });
+          });
+          await readied(handle, room);
+          if (context.input !== null) {
+            const kept = await keepInput(context, handle, signal, room);
+            return { value: { kind: "kept", kept }, cut: kept.ended === "bytes" };
+          }
+          const collected = await collect(handle, {
+            maxRows: statement.maxRows,
+            maxBytes: limits.maxResultBytes,
+            timeZone: zones.report,
+            sourceTimeZone: zones.source,
+            decodings: statement.decoding ?? undefined,
+            signal,
+            deadline: context.deadline,
+            room,
+          });
+          // Cut short of the row limit: it may have been cut where its room was refused.
+          const cut = collected.truncated && collected.rowCount < statement.maxRows;
+          return { value: { kind: "collected", collected }, cut };
+        },
+      ),
+      person,
+    );
+    const hold = room.hold ?? undefined;
     const asOf = (pool as PoolLease | undefined)?.asOf ?? null;
     const done = {
-      durationMs: 0,
+      durationMs: Math.round(performance.now() - started),
       computedAt: services.clock.now().getTime(),
       // A property of the copy the statement read, whatever engine reads it.
       ...(asOf === null ? {} : { asOf: asOf.getTime() }),
     };
-    const room = growing(context, hold, signal, { own: true });
-    if (context.input !== null) {
-      const kept = await keepInput(context, handle, signal, room);
-      hold.shrink(kept.bytes);
-      const result: CachedResult = {
-        ...done,
-        collected: { columns: [], rowCount: kept.rowCount, truncated: false, bytes: kept.bytes },
-        kept,
-        durationMs: Math.round(performance.now() - started),
-      };
-      return { result, hold };
+    try {
+      if (value.kind === "kept") {
+        const kept = inputKept(value.kept);
+        hold?.shrink(kept.bytes);
+        const result: CachedResult = {
+          ...done,
+          collected: { columns: [], rowCount: kept.rowCount, truncated: false, bytes: kept.bytes },
+          kept,
+        };
+        return { result, hold };
+      }
+      hold?.shrink(value.collected.bytes);
+      return { result: { ...done, collected: value.collected }, hold };
+    } catch (error) {
+      room.release();
+      throw error;
     }
-    const collected = await collect(handle, {
-      maxRows: statement.maxRows,
-      maxBytes: limits.maxResultBytes,
-      timeZone: zones.report,
-      sourceTimeZone: zones.source,
-      decodings: statement.decoding ?? undefined,
-      signal,
-      deadline: context.deadline,
-      room,
-    });
-    hold.shrink(collected.bytes);
-    const result: CachedResult = {
-      ...done,
-      collected,
-      durationMs: Math.round(performance.now() - started),
-    };
-    return { result, hold };
-  } catch (error) {
-    hold?.release();
-    throw error;
   } finally {
     const leased = pool;
     const done = () => {
@@ -1863,17 +1825,31 @@ async function executeStatement(
   }
 }
 
+/** What a statement's run read: an input's values kept, or a result collected. */
+type Read = { kind: "kept"; kept: Kept } | { kind: "collected"; collected: Collected };
+
 /**
- * Keeps an input's values exactly, for the step that combines them. Its
- * rows past the most it may have are the statement's answer, for every run
- * sharing it; its question's inputs together past the cap, its own run's
- * alone (`OwnRefusal`): another run sharing the statement may be within it.
+ * The most a run's room grows to, and what a run that runs again reserves:
+ * its result's limit, as a run reserved on main. What drivers take in past
+ * it is their slack past what the result keeps (their meters end the rows
+ * at the limit), counted in the room and never refused (`ServerRoom.take`).
+ */
+export function resultRoomCap(limits: { maxResultBytes: number }): number {
+  return limits.maxResultBytes;
+}
+
+/**
+ * Keeps an input's values exactly, for the step that combines them, in its
+ * run's room. Its rows past the most it may have are the statement's
+ * answer, for every run sharing it (`inputKept`); its question's inputs
+ * together past the cap, its own run's alone (`OwnRefusal`): another run
+ * sharing the statement may be within it.
  */
 async function keepInput(
   context: RunContext,
   handle: RunHandle,
   signal: AbortSignal,
-  room: ResultRoom,
+  room: RunRoom,
 ): Promise<Kept> {
   const input = need(context.input, "plan");
   const statement = need(context.statement, "compile");
@@ -1889,20 +1865,16 @@ async function keepInput(
     deadline: context.deadline,
     room,
   });
-  switch (kept.ended) {
-    case "all":
-      return kept;
-    case "cap":
-      throw new OwnRefusal(overCap());
-    default:
-      throw new NoviError(
-        "query-too-large",
-        "An input of the question holds more than its share.",
-        {
-          details: { inputEnd: kept.ended },
-        },
-      );
-  }
+  if (kept.ended === "cap") throw new OwnRefusal(overCap());
+  return kept;
+}
+
+/** An input's values, kept whole; refused as the statement's answer where they passed what an input may hold. */
+function inputKept(kept: Kept): Kept {
+  if (kept.ended === "all") return kept;
+  throw new NoviError("query-too-large", "An input of the question holds more than its share.", {
+    details: { inputEnd: kept.ended },
+  });
 }
 
 /**

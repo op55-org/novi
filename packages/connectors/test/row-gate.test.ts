@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { RowGate } from "../src/drivers/postgres/row-gate.ts";
+import { ROW_VALUE_BYTES, RowGate } from "../src/drivers/postgres/row-gate.ts";
+import type { RunRoom } from "../src/room.ts";
 
 /**
  * The gate that keeps a PostgreSQL client from taking in a row larger than
- * a run may still read, fed what a server sends split at every place a
- * socket might split it.
+ * a run may still read, or one its room has no space for, fed what a
+ * server sends split at every place a socket might split it.
  */
 
 /** A protocol message of `type` with `body`. */
@@ -47,17 +48,56 @@ function random(seed: number): () => number {
   };
 }
 
-/** Feeds `bytes` to `gate` in pieces cut at random places; what the client was handed. */
-function feed(gate: RowGate, bytes: Buffer, next: () => number): Buffer {
+/** A gate with what it passed on, whether its socket is stopped, and what it asked room for. */
+function gated() {
   const out: Buffer[] = [];
+  const socket = { paused: false, pause: () => {}, resume: () => {} };
+  socket.pause = () => {
+    socket.paused = true;
+  };
+  socket.resume = () => {
+    socket.paused = false;
+  };
+  const gate = new RowGate(socket, (piece) => out.push(Buffer.from(piece)));
+  const asked: number[] = [];
+  const watch = (limit: number, room: RunRoom | null = null) =>
+    gate.watch({ limit, room, blocked: (bytes) => asked.push(bytes) });
+  const passed = () => {
+    const all = Buffer.concat(out);
+    out.length = 0;
+    return all;
+  };
+  return { gate, socket, asked, watch, passed };
+}
+
+/** A room of `held` bytes that counts what is taken and can be given more. */
+function room(held: number): RunRoom & { held: number; taken: number } {
+  return {
+    held,
+    taken: 0,
+    ready: async () => {},
+    ask: async () => {},
+    take(bytes) {
+      if (bytes > 0 && this.taken + bytes > this.held) return false;
+      this.taken += bytes;
+      return true;
+    },
+  };
+}
+
+/** Feeds `bytes` to `gate` in pieces cut at random places. */
+function feed(gate: RowGate, bytes: Buffer, next: () => number): void {
   let at = 0;
   while (at < bytes.length) {
     const size = Math.max(1, Math.floor(next() * (next() < 0.5 ? 8 : 300)));
-    gate.feed(bytes.subarray(at, at + size), (piece) => out.push(Buffer.from(piece)));
+    gate.feed(bytes.subarray(at, at + size));
     at += size;
   }
-  return Buffer.concat(out);
 }
+
+/** The bytes the gate counts for a row of `fields` as it passes. */
+const counted = (fields: string[]) =>
+  fields.reduce((sum, field) => sum + Buffer.byteLength(field) + ROW_VALUE_BYTES, 0);
 
 describe("the PostgreSQL row gate", () => {
   it("passes everything through unchanged while it is not watching", () => {
@@ -67,8 +107,9 @@ describe("the PostgreSQL row gate", () => {
       message("C", Buffer.from("SELECT 1\0")),
     ]);
     for (let seed = 1; seed < 50; seed++) {
-      const gate = new RowGate();
-      expect(feed(gate, stream, random(seed)).equals(stream)).toBe(true);
+      const { gate, passed } = gated();
+      feed(gate, stream, random(seed));
+      expect(passed().equals(stream)).toBe(true);
       expect(gate.take()).toEqual([]);
     }
   });
@@ -77,8 +118,8 @@ describe("the PostgreSQL row gate", () => {
     for (let seed = 1; seed < 300; seed++) {
       const next = random(seed);
       const limit = 200 + Math.floor(next() * 400);
-      const gate = new RowGate();
-      gate.watch(limit);
+      const { gate, watch, passed } = gated();
+      watch(limit);
       const input: Buffer[] = [message("T", Buffer.from("columns"))];
       const expected: Buffer[] = [input[0] as Buffer];
       const kept: { row: number; bytes: number }[] = [];
@@ -100,24 +141,25 @@ describe("the PostgreSQL row gate", () => {
       const done = message("C", Buffer.from("SELECT 12\0"));
       input.push(done);
       expected.push(done);
-      const out = feed(gate, Buffer.concat(input), next);
-      expect({ seed, same: out.equals(Buffer.concat(expected)) }).toEqual({ seed, same: true });
+      feed(gate, Buffer.concat(input), next);
+      expect({ seed, same: passed().equals(Buffer.concat(expected)) }).toEqual({
+        seed,
+        same: true,
+      });
       expect(gate.take()).toEqual(kept);
     }
   });
 
   it("counts rows afresh, and passes everything again, once it stops watching", () => {
-    const gate = new RowGate();
-    gate.watch(9);
+    const { gate, watch, passed } = gated();
+    watch(9);
     const row = dataRow(["0123456789"]);
-    const out: Buffer[] = [];
-    gate.feed(Buffer.concat([row, SUSPENDED]), (piece) => out.push(Buffer.from(piece)));
-    expect(Buffer.concat(out).equals(Buffer.concat([missing(1), SUSPENDED]))).toBe(true);
+    gate.feed(Buffer.concat([row, SUSPENDED]));
+    expect(passed().equals(Buffer.concat([missing(1), SUSPENDED]))).toBe(true);
     expect(gate.take()).toEqual([{ row: 0, bytes: 10 }]);
     gate.unwatch();
-    out.length = 0;
-    gate.feed(row, (piece) => out.push(Buffer.from(piece)));
-    expect(Buffer.concat(out).equals(row)).toBe(true);
+    gate.feed(row);
+    expect(passed().equals(row)).toBe(true);
     expect(gate.take()).toEqual([]);
   });
 
@@ -131,12 +173,15 @@ describe("the PostgreSQL row gate", () => {
     ] as const) {
       for (let seed = 1; seed <= 20; seed++) {
         const next = random(seed);
-        const gate = new RowGate();
-        gate.watch(16);
-        const first = feed(gate, dataRow(["ab"]), next);
+        const { gate, watch, passed } = gated();
+        watch(16);
+        feed(gate, dataRow(["ab"]), next);
+        const first = passed();
         gate.unwatch();
-        const rest = feed(gate, Buffer.concat([large, end]), next);
-        const after = feed(gate, large, next);
+        feed(gate, Buffer.concat([large, end]), next);
+        const rest = passed();
+        feed(gate, large, next);
+        const after = passed();
         expect({
           name,
           seed,
@@ -150,14 +195,70 @@ describe("the PostgreSQL row gate", () => {
   });
 
   it("stops watching at once when no read is on its way", () => {
-    const gate = new RowGate();
+    const { gate, watch, passed } = gated();
     const large = dataRow(["x".repeat(4096)]);
-    gate.watch(16);
-    const out: Buffer[] = [];
-    gate.feed(Buffer.concat([dataRow(["ab"]), SUSPENDED]), (piece) => out.push(Buffer.from(piece)));
+    watch(16);
+    gate.feed(Buffer.concat([dataRow(["ab"]), SUSPENDED]));
     gate.unwatch();
-    out.length = 0;
-    gate.feed(large, (piece) => out.push(Buffer.from(piece)));
-    expect(Buffer.concat(out).equals(large)).toBe(true);
+    passed();
+    gate.feed(large);
+    expect(passed().equals(large)).toBe(true);
+  });
+
+  it("holds a row the room has no space for at the server, and passes it once there is", () => {
+    for (let seed = 1; seed < 200; seed++) {
+      const next = random(seed);
+      const rows = Array.from({ length: 10 }, () => ["x".repeat(Math.floor(next() * 600)), "y"]);
+      const space = room(400 + Math.floor(next() * 800));
+      const { gate, socket, asked, watch, passed } = gated();
+      watch(Number.MAX_SAFE_INTEGER, space);
+      const input = Buffer.concat([...rows.map(dataRow), SUSPENDED]);
+      let at = 0;
+      const out: Buffer[] = [];
+      let waits = 0;
+      while (at < input.length || gate.waiting) {
+        if (gate.waiting) {
+          // Nothing of the waiting row passed, the socket is stopped, and it asked for the row's bytes.
+          expect(socket.paused).toBe(true);
+          expect(space.held - space.taken).toBeLessThan(asked.at(-1) ?? 0);
+          waits++;
+          // The reader takes what passed, giving its room back, and the room grows if it must.
+          space.take(-space.taken);
+          space.held = Math.max(space.held, asked.at(-1) ?? 0);
+          gate.resume();
+          continue;
+        }
+        const size = Math.max(1, Math.floor(next() * 300));
+        gate.feed(input.subarray(at, at + size));
+        at += size;
+        out.push(passed());
+        // What passed is never more than the room was given.
+        expect(space.taken).toBeLessThanOrEqual(space.held);
+      }
+      out.push(passed());
+      expect({ seed, same: Buffer.concat(out).equals(input) }).toEqual({ seed, same: true });
+      expect(asked.length).toBe(waits);
+      const largest = Math.max(...rows.map(counted));
+      if (largest > 400 + 800) expect(waits).toBeGreaterThan(0);
+    }
+  });
+
+  it("lets a waiting row and the rest of its read go as missing values when it is drained", () => {
+    const space = room(100);
+    const { gate, socket, asked, watch, passed } = gated();
+    watch(Number.MAX_SAFE_INTEGER, space);
+    const small = dataRow(["ab"]);
+    const large = dataRow(["x".repeat(500)]);
+    gate.feed(Buffer.concat([small, large, small, SUSPENDED]));
+    expect(passed().equals(small)).toBe(true);
+    expect(asked).toEqual([counted(["x".repeat(500)])]);
+    expect(socket.paused).toBe(true);
+    const before = space.taken;
+    gate.drain();
+    expect(passed().equals(Buffer.concat([missing(1), missing(1), SUSPENDED]))).toBe(true);
+    // Rows let go count nothing, and nothing is kept out as too large.
+    expect(space.taken).toBe(before);
+    expect(gate.take()).toEqual([]);
+    expect(socket.paused).toBe(false);
   });
 });

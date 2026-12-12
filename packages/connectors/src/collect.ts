@@ -9,7 +9,8 @@ import {
   zonedParts,
   zonedToEpoch,
 } from "@novi/core";
-import { BATCH_BYTES, binaryText, valueBytes } from "./batch-bytes.ts";
+import { binaryText, valueBytes } from "./batch-bytes.ts";
+import type { RunRoom } from "./room.ts";
 import { stoppedError } from "./run-control.ts";
 import type { DriverValue, RunColumn, RunHandle } from "./types.ts";
 
@@ -43,34 +44,20 @@ export interface CollectOptions {
   /** When the run's time is up, as `Date.now()` milliseconds: reading stops with `query-timeout`. */
   deadline?: number | undefined;
   /**
-   * Asks for room before rows are taken in (`ResultRoom`); nothing is asked
-   * without it.
+   * The run's room (`RunRoom`, the one its driver was given): each batch's
+   * rows are counted in it as they are taken in, in place of what the
+   * driver counted for them. Nothing is counted without it.
    */
-  room?: ResultRoom | undefined;
+  room?: RunRoom | undefined;
 }
 
 /**
- * Asked for room as a reader takes in a run's rows: `bytes` is what the
- * result is to hold, in all, as `maxBytes` counts it. Before the driver is
- * read for a batch, a reader asks for room for a whole batch
- * (`BATCH_BYTES`) beyond what it has taken in, within `maxBytes`, so the
- * batch the driver builds is counted while it is built; once a batch is in
- * hand (`inHand`), for what its rows come to, where a row past the batch's
- * end made it larger. The reader waits for it, reading the driver no
- * further meanwhile, and stops with what it throws, releasing the handle:
- * rows are never cut for want of room. It returns nothing when the room is
- * there already.
+ * Counts `bytes` of rows in hand in `room`, where there is one: at once,
+ * or not at all, and then the rows end there, as at a value too large
+ * (the room keeps why, for whoever ran the statement).
  */
-export type ResultRoom = (bytes: number, inHand: boolean) => Promise<void> | undefined;
-
-/** Asks `room`, where there is one, for `bytes` in all, and waits for it. */
-export async function askRoom(
-  room: ResultRoom | undefined,
-  bytes: number,
-  inHand: boolean,
-): Promise<void> {
-  const asked = room?.(bytes, inHand);
-  if (asked !== undefined) await asked;
+export function takeIn(room: RunRoom | undefined, bytes: number): boolean {
+  return room === undefined || bytes === 0 || room.take(bytes);
 }
 
 /** One column of a collected result: what it is, and its values in their encoding. */
@@ -112,8 +99,8 @@ export interface Collected {
  * when it stops early, and when reading fails. Between batches it
  * checks the run's signal and deadline, and lets the event loop turn, so a
  * large result read from a fast source starves neither heartbeats nor
- * cancellation. It asks for room for a batch before it reads one, and for
- * a batch's rows before it takes them in (`room`).
+ * cancellation. Each batch's rows are counted in the run's room as they
+ * are taken in (`room`).
  */
 export async function collect(handle: RunHandle, options: CollectOptions): Promise<Collected> {
   const { columns } = handle;
@@ -137,18 +124,12 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
   const iterator = handle.batches[Symbol.asyncIterator]();
   try {
     while (true) {
-      await askRoom(options.room, Math.min(bytes + BATCH_BYTES, options.maxBytes), false);
       const next = await iterator.next();
       if (next.done) {
         finished = true;
         // Only an end the driver says is complete is one.
         if (next.value?.complete !== true) truncated = true;
         break;
-      }
-      await nextTurn();
-      if (options.signal?.aborted) throw stoppedError("cancelled");
-      if (options.deadline !== undefined && Date.now() >= options.deadline) {
-        throw stoppedError("timeout");
       }
       const rows = next.value;
       // The rows of the batch that are taken in, and their bytes; past them the rows end.
@@ -176,7 +157,17 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
         batchBytes += rowBytes;
         taken++;
       }
-      if (taken > 0) await askRoom(options.room, bytes + batchBytes, true);
+      // Counted before the turn below, in which the driver may read ahead into the room.
+      if (!takeIn(options.room, batchBytes)) {
+        taken = 0;
+        batchBytes = 0;
+        ends = true;
+      }
+      await nextTurn();
+      if (options.signal?.aborted) throw stoppedError("cancelled");
+      if (options.deadline !== undefined && Date.now() >= options.deadline) {
+        throw stoppedError("timeout");
+      }
       for (let r = 0; r < taken; r++) {
         const row = rows[r] as DriverValue[];
         for (let c = 0; c < builders.length; c++) builders[c]?.add(row[c] ?? null);

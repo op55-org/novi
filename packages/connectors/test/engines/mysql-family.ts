@@ -231,6 +231,8 @@ export async function startFamily(found: Target | string): Promise<Engine | Lack
     engineLimit: target.limit,
     manyRows: (count) => target.rows(count, null),
     wideRows: (count, width) => target.rows(count, width),
+    unevenRows: (count, most) =>
+      `SELECT x, REPEAT('x', (x * 7919) % ${most}) AS label FROM (${target.rows(count, 0)}) AS t`,
     // Eight bytes a value on the wire, a few to Novi.
     denseRows: (count) =>
       `SELECT CAST(x % 2 AS UNSIGNED) AS x FROM (${target.rows(count, 0)}) AS t`,

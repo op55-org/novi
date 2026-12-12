@@ -21,6 +21,7 @@ import {
 } from "../src/index.ts";
 import { csv, context as duckdbContext } from "./engines/duckdb.ts";
 import { context as sqliteContext, path as sqlitePath } from "./engines/sqlite.ts";
+import { RecordingRoom } from "./support/room.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
 /**
@@ -58,6 +59,7 @@ function handleOf(
       columns: runColumns,
       batches: { [Symbol.asyncIterator]: () => iterator },
       engineId: null,
+      readAhead: () => ({ rows: 0, bytes: 0 }),
     },
     released: () => released,
   };
@@ -408,43 +410,45 @@ describe("holding an answer as it was sent", () => {
   });
 });
 
-describe("asking for room as values are kept", () => {
+describe("counting kept values in the run's room", () => {
   const rows = (from: number, count: number) =>
     Array.from({ length: count }, (_, i): DriverValue[] => [`v${from + i}`]);
 
-  it("asks for a batch's room before it reads one, and for its values before they are kept, as Kept.bytes counts", async () => {
-    const asked: number[] = [];
-    const room = (bytes: number) => {
-      asked.push(bytes);
-      return undefined;
-    };
-    // Within what the values may hold (1 MB here, less than a batch).
+  it("counts each batch's values as they are kept, as Kept.bytes counts them", async () => {
+    const room = new RecordingRoom(1_000_000);
     const input = handleOf([["c0", "VARCHAR"]], [rows(0, 2), rows(2, 2)]);
     const kept = await keep(input.handle, options([{ baseType: "string" }], { room }));
     expect(kept.rowCount).toBe(4);
-    expect(asked).toEqual([1_000_000, kept.bytes / 2, 1_000_000, kept.bytes, 1_000_000]);
-    asked.length = 0;
+    expect(room.taken).toBe(kept.bytes);
+    const answerRoom = new RecordingRoom(1_000_000);
     const answer = handleOf([["c0", "VARCHAR"]], [rows(0, 2), rows(2, 2)]);
-    const held = await holdRows(answer.handle, { maxRows: 10, maxBytes: 1_000_000, room });
-    expect(asked).toEqual([1_000_000, held.bytes / 2, 1_000_000, held.bytes, 1_000_000]);
+    const held = await holdRows(answer.handle, {
+      maxRows: 10,
+      maxBytes: 1_000_000,
+      room: answerRoom,
+    });
+    expect(answerRoom.taken).toBe(held.bytes);
+    expect([room.asks, answerRoom.asks]).toEqual([[], []]);
   });
 
-  it("stops with what the room refuses, keeping no part, and lets the rows go", async () => {
-    const refusal = new Error("no room");
-    // Room for the first batch and its values; the second batch's is refused.
-    const refusing = () => {
-      let asks = 0;
-      return () => (++asks <= 2 ? undefined : Promise.reject(refusal));
-    };
+  it("ends reading where the room cannot take a batch, keeping none of it, and lets the rows go", async () => {
     const input = handleOf([["c0", "VARCHAR"]], [rows(0, 2), rows(2, 2), rows(4, 2)]);
-    await expect(
-      keep(input.handle, options([{ baseType: "string" }], { room: refusing() })),
-    ).rejects.toBe(refusal);
+    const whole = await keep(
+      handleOf([["c0", "VARCHAR"]], [rows(0, 2)]).handle,
+      options([{ baseType: "string" }]),
+    );
+    // Room for the first batch only.
+    const room = new RecordingRoom(whole.bytes);
+    const kept = await keep(input.handle, options([{ baseType: "string" }], { room }));
+    expect([kept.rowCount, kept.ended, room.refusedTakes]).toEqual([2, "bytes", 1]);
     expect(input.released()).toBe(true);
     const answer = handleOf([["c0", "VARCHAR"]], [rows(0, 2), rows(2, 2), rows(4, 2)]);
-    await expect(
-      holdRows(answer.handle, { maxRows: 10, maxBytes: 1_000_000, room: refusing() }),
-    ).rejects.toBe(refusal);
+    const held = await holdRows(answer.handle, {
+      maxRows: 10,
+      maxBytes: 1_000_000,
+      room: new RecordingRoom(whole.bytes),
+    });
+    expect([held.rowCount, held.ended]).toEqual([2, "bytes"]);
     expect(answer.released()).toBe(true);
   });
 });

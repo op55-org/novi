@@ -9,6 +9,7 @@ import {
 import bindings from "@duckdb/node-bindings";
 import type { BaseType, TemporalStorage } from "@novi/core";
 import type { ByteMeter } from "../../batch-bytes.ts";
+import type { RunRoom } from "../../room.ts";
 import type { DriverValue } from "../../types.ts";
 
 /**
@@ -80,19 +81,30 @@ const INFINITE_DAYS = 2_147_483_647;
  * value is converted by itself, so a text is not made because a list
  * stands beside it. Lists, structs, and maps are converted before they are
  * measured.
+ *
+ * A row is measured so before it is converted, against the run's room
+ * (`RunRoom`): one the room has no space for stays in DuckDB's chunk. The
+ * batch ends before it, or, when it would be the batch's first row, no row
+ * is converted and `wants` says the room it needs, for the caller to ask
+ * for. The meter counts each row in the room as it is converted.
  */
 export function chunkRows(
   chunk: DuckDBDataChunk,
   types: readonly DuckDBType[],
   from: number,
   meter: ByteMeter,
-): { rows: DriverValue[][]; next: number } {
+  room: RunRoom,
+): { rows: DriverValue[][]; next: number; wants?: number } {
   const lengths = types.map((type, c) => stringLengths(chunk, c, type.typeId));
   const vectors = types.map((_, c) => chunk.getColumnVector(c));
   const rows: DriverValue[][] = [];
   meter.begin();
   let r = from;
   while (r < chunk.rowCount) {
+    const wants = rowEstimate(types, lengths, r);
+    if (room.held - room.taken < wants) {
+      return rows.length > 0 ? { rows, next: r } : { rows, next: r, wants };
+    }
     /** Bytes of this row's texts taken in so far. */
     let taken = 0;
     const row = types.map((type, c): DriverValue => {
@@ -118,6 +130,28 @@ export function chunkRows(
     if (!meter.add(row)) break;
   }
   return { rows, next: r };
+}
+
+/**
+ * What a row comes to before it is converted, as `valueBytes` counts it:
+ * text by its length where DuckDB keeps it, binary by its placeholder, and
+ * each other value at the most a number takes (24); a list, struct, or map
+ * is measured once converted.
+ */
+function rowEstimate(
+  types: readonly DuckDBType[],
+  lengths: readonly (((row: number) => number | null) | undefined)[],
+  row: number,
+): number {
+  let bytes = 0;
+  for (let c = 0; c < types.length; c++) {
+    const length = lengths[c]?.(row);
+    if (length === null) bytes += 5;
+    else if (length === undefined) bytes += 24;
+    else if (types[c]?.typeId === DuckDBTypeId.BLOB) bytes += String(length).length + 10;
+    else bytes += length + 3;
+  }
+  return bytes;
 }
 
 /** Types DuckDB keeps as a `duckdb_string_t`: text and bytes of any length. */

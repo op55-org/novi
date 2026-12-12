@@ -223,6 +223,7 @@ function toyDriver(id: string, options: ToyOptions): Driver {
           return {
             columns,
             engineId: `toy-${run.runId}`,
+            readAhead: () => ({ rows: 0, bytes: 0 }),
             batches: (async function* () {
               read(false);
               if (rows.length > 0) yield rows;

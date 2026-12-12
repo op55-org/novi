@@ -201,6 +201,8 @@ async function start(): Promise<Engine | Lacking> {
       `SELECT value AS x, 'row ' || CAST(value AS VARCHAR) AS label FROM generate_series(1, ${count}) ORDER BY value`,
     wideRows: (count, width) =>
       `SELECT value AS x, repeat('x', ${width}) AS label FROM generate_series(1, ${count}) ORDER BY value`,
+    unevenRows: (count, most) =>
+      `SELECT value AS x, repeat('x', CAST((value * 7919) % ${most} AS INT)) AS label FROM generate_series(1, ${count}) ORDER BY value`,
     // Eight bytes to InfluxDB (a 64-bit number), a few to Novi.
     denseRows: (count) => `SELECT CAST(value % 2 AS BIGINT) AS x FROM generate_series(1, ${count})`,
     schema: null,

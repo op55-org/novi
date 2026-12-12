@@ -21,7 +21,8 @@ import { NOTHING, nothingHeld } from "./support/held.ts";
  * many statements run at once is the sources' and the people's to bound,
  * the bound on what is held stays true at every batch, a result that
  * cannot grow waits and is then refused whole with its statement stopped,
- * and those that cannot all fit do not stand still. Against the counting
+ * and those that cannot all fit do not stand still: the one a standstill
+ * chooses runs again with its whole limit reserved. Against the counting
  * source (`support/counting-driver.ts`), whose large answers are batches
  * of one row of a megabyte.
  */
@@ -64,6 +65,11 @@ const idOf = async (on: Cluster, person: Person) => (await on.client(0, person).
 
 const whole = (answer: Answer) => [answer.error, answer.result?.rowCount, answer.result?.truncated];
 
+/** Whether a statement the source received is the one marked `marker`. */
+const ranWith = (statement: { text: string; params: unknown[] }, marker: number) =>
+  statement.text.includes(`'${marker}'`) ||
+  statement.params.some((value) => String(value) === String(marker));
+
 describe("on the default limits", () => {
   it("sixteen distinct slow statements of four people all run at once", {
     timeout: 120_000,
@@ -103,10 +109,10 @@ describe("results that grow", () => {
       runLimits: { maxResultBytes: 16 * MB, heldResultBytes: held, ...more },
     });
 
-  it("never hold more than the bound, and those that cannot all fit end some whole and some refused, at once", {
+  it("never hold more than the bound, and those that cannot all fit run again, each once, and are all answered", {
     timeout: 120_000,
   }, async () => {
-    // Waits that would outlast the test: a refusal can only come from ending a standstill.
+    // Waits that would outlast the test: a run ends its wait only by a standstill choosing it.
     cluster = await start(32 * MB, { queueWaitMs: 600_000 });
     const on = cluster;
     const server = on.servers[0]?.novi;
@@ -127,24 +133,17 @@ describe("results that grow", () => {
     const answers = await Promise.all(
       people.map((person, at) => run(on, 0, person, marked(on, markers[at] as number))),
     );
-    const refused = answers.filter((answer) => answer.error !== null);
-    const done = answers.filter((answer) => answer.error === null);
-    expect({ refused: refused.length > 0, done: done.length > 0 }).toEqual({
-      refused: true,
-      done: true,
-    });
-    for (const answer of done) expect(whole(answer)).toEqual([null, 8, false]);
-    for (const answer of refused) {
-      expect(answer.error).toMatchObject({
-        code: "rate-limited",
-        message: expect.stringMatching(BUSY),
-      });
-    }
+    expect(answers.map(whole)).toEqual(answers.map(() => [null, 8, false]));
     // Read at every batch the source handed over.
     expect(most).toBeGreaterThan(16 * MB);
     expect(most).toBeLessThanOrEqual(32 * MB);
-    // Each refused result's statement was stopped at the source, its rows not read to the end.
-    expect(on.source.stoppedReading).toBe(refused.length);
+    // Some ran again, each at most once more, its first statement stopped at the source.
+    const runs = markers.map(
+      (marker) => on.source.received.filter((statement) => ranWith(statement, marker)).length,
+    );
+    const again = runs.filter((count) => count === 2).length;
+    expect({ again: again > 0, most: Math.max(...runs) }).toEqual({ again: true, most: 2 });
+    expect(on.source.stoppedReading).toBe(again);
     expect(await nothingHeld(server, [])).toEqual(NOTHING);
   });
 
@@ -237,10 +236,9 @@ describe("results that grow", () => {
     expect(await nothingHeld(server, [analyst])).toEqual(NOTHING);
   });
 
-  it("give a large value past a batch's end its room at once, or refuse it at once", {
+  it("give a large value in hand its room at once, or drop it and run again with the whole limit", {
     timeout: 120_000,
   }, async () => {
-    // Waits that would outlast the test: a refusal can only come at once.
     cluster = await start(16 * MB, { queueWaitMs: 600_000 });
     const on = cluster;
     const server = on.servers[0]?.novi;
@@ -254,14 +252,39 @@ describe("results that grow", () => {
       2,
       false,
     ]);
-    // Without, it is not held uncounted while its run waits: refused at once, its statement stopped.
+    expect(on.source.received.length).toBe(1);
+    // Without, it is dropped as it is measured, never held uncounted while its run waits; the run
+    // gives back what it holds, waits holding nothing for its whole limit, and runs once more.
+    const others = await memory.reserve(null, 11 * MB, new AbortController().signal);
+    const again = run(on, 0, "analyst", on.native("select 'wide' as n"));
+    await waitFor(() => on.source.stoppedReading === 1 && memory.waiting === 1);
+    expect(memory.held).toBe(11 * MB);
+    others.release();
+    expect(whole(await again)).toEqual([null, 2, false]);
+    expect(on.source.received.length).toBe(3);
+    expect(await nothingHeld(server, [])).toEqual(NOTHING);
+  });
+
+  it("refuse a run that cannot have its whole limit within its waits, in the words of what it waited for", {
+    timeout: 120_000,
+  }, async () => {
+    cluster = await start(16 * MB, { queueWaitMs: 1_500 });
+    const on = cluster;
+    const server = on.servers[0]?.novi;
+    if (!server) throw new Error("No server.");
+    const { memory } = server.services.pipeline;
+    answerLarge(on, { wide: { batches: 2, bytes: 6 * MB } });
     const others = await memory.reserve(null, 11 * MB, new AbortController().signal);
     const refused = await run(on, 0, "analyst", on.native("select 'wide' as n"));
     expect(refused.error).toMatchObject({
       code: "rate-limited",
       message: expect.stringMatching(BUSY),
     });
-    expect(on.source.stoppedReading).toBe(1);
+    // It ran once: the run that would have run again waited out its budget holding nothing.
+    expect({ received: on.source.received.length, stopped: on.source.stoppedReading }).toEqual({
+      received: 1,
+      stopped: 1,
+    });
     others.release();
     expect(await nothingHeld(server, [])).toEqual(NOTHING);
   });

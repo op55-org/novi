@@ -16,7 +16,9 @@ import { BATCH_BYTES, valueBytes } from "../../batch-bytes.ts";
  * which measures what it hands over.
  *
  * The thread serves one request at a time and holds at most one open cursor.
- * Rows leave it in batches that end at a row count or at `BATCH_BYTES`; a
+ * Rows leave it in batches that end at a row count, at `BATCH_BYTES`, or at
+ * the room the run had left when it asked (the row that passes it
+ * included: SQLite hands a row over whole, so it is measured once read); a
  * binary value leaves as its length only, and a value larger than the bytes
  * the run may still read leaves as `{ oversize }`, so the server's thread
  * never holds either.
@@ -68,8 +70,10 @@ export type WorkerRequest =
       batchSize: number;
       /** Bytes the run may read in all (`valueBytes`); Infinity for no limit. */
       maxBytes: number;
+      /** Bytes the batch may take: the run's room left (`RunRoom`); Infinity for no limit. */
+      room: number;
     }
-  | { type: "next"; batchSize: number }
+  | { type: "next"; batchSize: number; room: number }
   | { type: "close" }
   /** The tables and views with their kinds, in order of name, after `after` when given. */
   | { type: "tables"; after?: string }
@@ -121,11 +125,12 @@ export function sqliteWorkerMain(
     }
   };
 
-  const readBatch = (batchSize: number): { rows: WorkerValue[][]; done: boolean } => {
+  const readBatch = (batchSize: number, room: number): { rows: WorkerValue[][]; done: boolean } => {
     const rows: WorkerValue[][] = [];
     if (cursor === null) return { rows, done: true };
     let bytes = 0;
-    while (rows.length < batchSize && bytes < batchBytes) {
+    const most = Math.min(batchBytes, room);
+    while (rows.length < batchSize && (rows.length === 0 || bytes < most)) {
       const step = cursor.next();
       if (step.done) {
         cursor = null;
@@ -266,11 +271,16 @@ export function sqliteWorkerMain(
         }));
         cursor = statement.iterate(...request.params) as Iterator<unknown>;
         remaining = request.maxBytes;
-        const batch = readBatch(request.batchSize);
+        const batch = readBatch(request.batchSize, request.room);
         return { ok: true, type: "rows", columns, ...batch };
       }
       case "next":
-        return { ok: true, type: "rows", columns: [], ...readBatch(request.batchSize) };
+        return {
+          ok: true,
+          type: "rows",
+          columns: [],
+          ...readBatch(request.batchSize, request.room),
+        };
       case "close":
         closeCursor();
         return { ok: true, type: "closed" };

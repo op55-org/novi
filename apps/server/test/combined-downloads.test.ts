@@ -157,15 +157,17 @@ describe("one person's statements, on the default limits", () => {
   }, 120_000);
   afterAll(() => world?.stop());
 
-  it("run as many at once as their places let, each holding its first grant as theirs", async () => {
+  it("run as many at once as their places let, each holding its first grant as theirs once it has a connection", async () => {
     const { memory, limits } = world.server.services.pipeline;
     const builder = (await world.clients.builder.me()).user.id;
     expect(limits.perUser).toBe(4);
-    const held = Array.from({ length: limits.perUser }, () =>
-      holds.hold({ at: "statement", text: /"orders"/ }),
+    // Shop's two connections (SQLite's default), each held at its statement's first rows.
+    const connections = 2;
+    const held = Array.from({ length: connections }, () =>
+      holds.hold({ at: "rows", text: /"orders"/ }),
     );
     // Four different statements, so none shares another's execution.
-    const runs = held.map((_, at) =>
+    const runs = Array.from({ length: limits.perUser }, (_, at) =>
       runResult(world.clients.builder, runRoutes.adHoc, {
         body: {
           query: {
@@ -176,10 +178,10 @@ describe("one person's statements, on the default limits", () => {
       }),
     );
     for (const each of held) await each.reached;
-    // Four first grants are held together, each the person's.
+    // Two first grants are held, each the person's; the two waiting for a connection hold none.
     expect({ held: memory.held, theirs: memory.heldBy(builder), waiting: memory.waiting }).toEqual({
-      held: limits.perUser * limits.resultGrantBytes,
-      theirs: limits.perUser * limits.resultGrantBytes,
+      held: connections * limits.resultGrantBytes,
+      theirs: connections * limits.resultGrantBytes,
       waiting: 0,
     });
     for (const each of held) each.release();

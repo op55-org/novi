@@ -28,6 +28,7 @@ import {
   COMPLETE,
   CONFIRMED,
   RunControl,
+  untilStopped,
 } from "../../run-control.ts";
 import { lex } from "../../sql-lexer.ts";
 import {
@@ -35,6 +36,7 @@ import {
   type Connection,
   DEFAULT_STATEMENT_LIMIT,
   type Driver,
+  type DriverValue,
   type IntrospectedTable,
   type IntrospectOptions,
   type RunHandle,
@@ -563,7 +565,10 @@ export async function streamStatement(
   };
   let first: Awaited<ReturnType<DuckDBResult["fetchChunk"]>>;
   let types: DuckDBType[];
+  const { room } = control;
   try {
+    // Its room's first grant, now that it holds its connection.
+    await untilStopped(room.ready(), control);
     const extracted = await connection.extractStatements(text);
     if (extracted.count > 1) throw multipleStatements();
     if (extracted.count === 0) throw emptyStatement();
@@ -587,18 +592,31 @@ export async function streamStatement(
     return { name, databaseType: typeName, baseType: duckdbColumnType(typeName).baseType };
   });
   // A chunk's rows are converted a batch at a time; what a batch leaves of
-  // the chunk is converted for the next.
-  const meter = new ByteMeter(options.maxBytes);
+  // the chunk stays in DuckDB's memory and is converted for the next. Each
+  // is counted in the room as it is converted.
+  const meter = new ByteMeter(options.maxBytes, room);
   let chunk = first === null || first.rowCount === 0 ? null : first;
   let next = 0;
   let done = chunk === null;
-  const fromChunk = (current: DuckDBDataChunk) => {
-    const taken = chunkRows(current, types, next, meter);
-    next = taken.next;
-    if (next >= current.rowCount) chunk = null;
-    return taken.rows;
+  /** The next rows of `current`; a row the room has no space for waits there while the run asks. */
+  const fromChunk = async (current: DuckDBDataChunk): Promise<DriverValue[][]> => {
+    for (;;) {
+      const taken = chunkRows(current, types, next, meter, room);
+      next = taken.next;
+      if (next >= current.rowCount) chunk = null;
+      if (taken.wants === undefined) return taken.rows;
+      await untilStopped(room.ask(taken.wants), control);
+    }
   };
-  const firstRows = chunk === null ? [] : fromChunk(chunk);
+  let firstRows: DriverValue[][];
+  try {
+    firstRows = chunk === null ? [] : await fromChunk(chunk);
+  } catch (error) {
+    control.dispose();
+    cleanUp();
+    release();
+    throw control.settle(words(error));
+  }
   const open = result;
   const source: BatchSource = {
     async read() {
@@ -620,7 +638,13 @@ export async function streamStatement(
     },
     translate: words,
   };
-  return { columns, batches: new BatchStream(source, control, firstRows), engineId: null };
+  return {
+    columns,
+    batches: new BatchStream(source, control, firstRows),
+    engineId: null,
+    // What a batch leaves of a chunk stays in DuckDB's memory, unconverted and uncounted.
+    readAhead: () => ({ rows: 0, bytes: 0 }),
+  };
 }
 
 /**

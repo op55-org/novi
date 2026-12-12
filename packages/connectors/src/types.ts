@@ -9,6 +9,7 @@ import type {
   TemporalStorage,
 } from "@novi/core";
 import type { KeptColumn } from "./keep.ts";
+import type { RunRoom } from "./room.ts";
 import type { SyncedSourceContext } from "./synced/driver.ts";
 
 /**
@@ -52,15 +53,20 @@ import type { SyncedSourceContext } from "./synced/driver.ts";
  *   or, for an engine that has none, the run's own with its margin. The
  *   request that stops a statement has capacity of its own, apart from the
  *   connections statements hold, and a fixed size.
- * - **What a run may still read bounds what the driver holds.** A driver
- *   holds at most the batch it builds (`BATCH_BYTES`), plus what the run
- *   may still read (`RunOptions.maxBytes`), plus `READ_SLACK`, plus a
- *   constant of its own: a row larger than the remaining budget plus
- *   `READ_SLACK` is not taken in (the reader stops before holding it, and
- *   the rows end cut by bytes), or is handed over as an `OversizeValue`
- *   where that can be done without holding it. What arrives in pieces is
- *   scanned once. (SQLite's worker thread reads a value before measuring
- *   it, apart from the server's thread.)
+ * - **The run's room bounds what the driver holds** (`RunOptions.room`,
+ *   `room.ts`). A driver takes its room's first grant once it holds its
+ *   connection and before its statement starts (`RunRoom.ready`), counts
+ *   every row it takes in, read ahead or not, and gives it back as it
+ *   hands it over (`RunRoom.take`); beyond what it counts it holds
+ *   `READ_SLACK` at most, and one row its engine's library hands over
+ *   whole before it can be measured, until it is measured. A row it can
+ *   see before taking it in waits at the engine while the driver asks for
+ *   its room (`RunRoom.ask`); a row in hand that the room cannot take is
+ *   dropped and handed over as an `OversizeValue`, its size kept, and the
+ *   rows end. A row larger than what the run may still read
+ *   (`RunOptions.maxBytes`) plus `READ_SLACK` is not taken in either: the
+ *   rows end cut by bytes. Every driver reports what it holds read ahead
+ *   (`RunHandle.readAhead`). What arrives in pieces is scanned once.
  * - **A result is complete only when the engine said it reached the end.**
  *   `batches` ends with a `RunEnd`: complete when the engine said there are
  *   no more rows, else why the rows were cut. There is no way to end them
@@ -430,6 +436,11 @@ export interface RunOptions {
    * where the engine does not say.
    */
   reportRead?: ReadReport | undefined;
+  /**
+   * Room in the server's memory for the run's rows, which bounds what the
+   * driver takes in (`room.ts`); a room that never runs out when absent.
+   */
+  room?: RunRoom | undefined;
 }
 
 /**
@@ -516,13 +527,14 @@ export interface RunHandle {
    */
   engineId: string | null;
   /**
-   * What the driver holds now of rows it has read from the engine and not
-   * yet handed over, by its own account; absent where it keeps none.
+   * What the driver holds now of rows it has taken in from the engine and
+   * not yet handed over, by its own account: what it counts in its room
+   * (`RunRoom.take`) and has not given back.
    */
-  readAhead?: (() => ReadAhead) | undefined;
+  readAhead: () => ReadAhead;
 }
 
-/** Rows a driver has read ahead of its reader: how many, and their bytes as `valueBytes` counts them. */
+/** Rows a driver has read ahead of its reader: how many, and the bytes it counts for them. */
 export interface ReadAhead {
   rows: number;
   bytes: number;

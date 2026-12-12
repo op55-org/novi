@@ -157,19 +157,39 @@ grown to, not what it might grow to.
 
 | A server holds at most | Set by |
 | --- | --- |
-| Results as sent (each value's JSON text), counted as they grow: running statements' rows, results being written, and open downloads' answers; in memory, about twice that at most | `NOVI_QUERY_HELD_RESULTS_MB`: four times `NOVI_QUERY_MAX_RESULT_MB` (256 MB) by default. One person holds at most half. |
-| Beyond that, for each statement running: a row past a batch while its run asks for room, and what its driver reads ahead (64 kB) | The data: an ordinary row is small. A row of one large value, up to `NOVI_QUERY_MAX_RESULT_MB`, is held while it is read; one more than 256 kB past its room is given room at once or refused at once, never held through a wait. |
-| Cached results in its own memory | `NOVI_QUERY_CACHE_MB` |
+| Results as sent (each value's JSON text), counted as they grow: running statements' rows, those their drivers read ahead included, results being written, and open downloads' answers; in memory, about twice that at most | `NOVI_QUERY_HELD_RESULTS_MB`: four times `NOVI_QUERY_MAX_RESULT_MB` (256 MB) by default. One person holds at most half. |
+| Beyond that, for each statement running: what its driver holds uncounted (below) | The engine |
+| Cached results in its own memory | `NOVI_QUERY_CACHE_MB` (128 MB) |
 
-- A statement starts with room for one batch of its rows and a small
-  result (4.25 MB), and asks for more before it reads more. With the
-  defaults, 60 statements run before the next waits for room.
-- A result that finds no room waits up to 15 seconds, its rows unread at
-  the data source meanwhile, and is then refused whole ("The server is
-  busy holding other large results…"), never cut. Its statement is
-  stopped at its source.
+Give Node's heap at least twice `NOVI_QUERY_HELD_RESULTS_MB`, plus
+`NOVI_QUERY_CACHE_MB`, plus 256 MB of the server's own: 1 GB with the
+defaults (`NODE_OPTIONS=--max-old-space-size=1024`). The combining step
+and DuckDB sources use memory of their own, outside the heap (below).
+
+- A statement takes room for one batch of its rows and a small result
+  (4.25 MB) once it holds its connection, and asks for more before it
+  reads more. With the defaults, 60 statements run before the next waits
+  for room; a statement waiting for a connection holds none.
+- A row with no room waits at the data source while its run asks for
+  room, where the engine allows (below). A run that cannot have room (the
+  server's memory is all held by results waiting to grow, or a row in
+  hand had none) gives back what it holds and runs its statement once
+  more with room for a whole result.
+- A result that finds no room within 15 seconds is refused whole ("The
+  server is busy holding other large results…"), never cut. Its
+  statement is stopped at its source.
 - Raise `NOVI_QUERY_HELD_RESULTS_MB` where many people read large results
   at once, and give the server the memory for it.
+
+What each engine's driver holds uncounted, for each statement running:
+
+| Engine | A row its run has no room for | Held beyond its run's room |
+| --- | --- | --- |
+| PostgreSQL, Redshift | Waits at the server: the driver reads a row's header and stops reading until it has room | A socket's read, 64 kB |
+| MySQL, MariaDB | Waits at the server, the same way, by its packet's header | A socket's read, 64 kB; a row whose size once parsed passes its packet's (text with many characters to escape) is given room at once or dropped |
+| DuckDB, synced sources, the combining step | Stays in DuckDB's chunk while its room is asked for | One row of lists, structs, or maps, converted before it can be measured, until it is given room at once or dropped. DuckDB's own chunks are outside the heap, within the source's `memoryLimitMb` (2 GB by default) or the combining step's `NOVI_COMBINE_MEMORY_MB` |
+| ClickHouse, InfluxDB 3 | Waits at the server: the response is read on only with room for another piece | A socket's read and the stream's buffer, about 128 kB |
+| SQLite | In hand: SQLite gives its thread a row whole; it is given room at once or dropped | One row in the source's thread as SQLite reads it, outside the heap, up to SQLite's limit on a value (1 GB), on each of the source's connections ("Queries at once", 2 by default) |
 
 ## What data sources may reach
 
