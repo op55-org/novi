@@ -912,6 +912,47 @@ describe("a reading and its places", () => {
     ).toMatchObject(refusedWith);
   });
 
+  it("gives a group's rows places that open only under the grouping they were read in", async () => {
+    const table = await target("question");
+    const groupedBy = (column: string): TableView => ({
+      ...BY_CUSTOMER,
+      groups: { by: [{ kind: "value", column }], aggregates: [], sort: [] },
+    });
+    // Customer 7's orders, two of them, then a place among them.
+    const first = answerOf(
+      await table.window(
+        world.clients.viewer,
+        groupedBy("customer_id"),
+        rowsAfter(null, 2, 0, [7]),
+        null,
+      ),
+    );
+    expect(first.end.more).toBe(true);
+    const token = first.end.reading.token;
+    // The same path under another grouping is another list: the order with id 7.
+    expect(
+      refusalOf(
+        await table.window(
+          world.clients.viewer,
+          groupedBy("id"),
+          rowsAfter(first.end.next, 2, 0, [7]),
+          token,
+        ),
+      ),
+    ).toMatchObject({
+      code: "invalid-request",
+      message: expect.stringMatching(/cannot go on from there/),
+    });
+    answerOf(
+      await table.window(
+        world.clients.viewer,
+        groupedBy("customer_id"),
+        rowsAfter(first.end.next, 2, 0, [7]),
+        token,
+      ),
+    );
+  });
+
   it("ends when its source's metadata or settings change, its cache lifetime passes, or a day", async () => {
     // Metadata: a field renamed.
     let { table, token, place } = await begun("viewer");

@@ -3067,7 +3067,8 @@ to 2.1 s after a place). So:
   of its last row's keys, and how many rows read so far have those values.
   The next window reads from the first row at or after them, past that
   many. A place is sealed, and bound to its reading and its list (the
-  part, the open group, the order).
+  part, the open group and the groupings its path is of, the order): a
+  group's values under other groupings are another group.
 - A time in a place is held as the engine wrote it, to its own precision,
   not as shown (to the millisecond): each dialect's files write it as text
   and read it back (`TimeDialect.exactTime`). So a place goes on past a

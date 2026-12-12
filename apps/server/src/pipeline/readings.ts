@@ -264,13 +264,16 @@ export function readingOf(token: string, reading: Reading): ViewReading {
 
 /**
  * The list a window is part of, as its places are bound to it: the part,
- * the open group, and everything its order depends on (the reading's keys
- * for rows; the view's groups for groups).
+ * the open group and the groupings its path is of, and everything its
+ * order depends on (the reading's keys for rows; the view's groups for
+ * groups). A path is values only: the same values under other groupings
+ * are another group.
  */
 export function listOf(view: TableView, window: ViewWindow, order: ReadingOrder): string {
   if (window.part === "totals") return "totals";
-  const by = window.part === "rows" ? order.keys : (view.groups ?? null);
-  return `${window.part}:${digestOf(window.parent, by)}`;
+  if (window.part === "groups") return `groups:${digestOf(window.parent, view.groups ?? null)}`;
+  const groupings = (view.groups?.by ?? []).slice(0, window.parent.length);
+  return `rows:${digestOf(window.parent, order.keys, groupings)}`;
 }
 
 const placeSeal = (readingId: string, list: string) => ({
