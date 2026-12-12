@@ -11,7 +11,7 @@
           "kind": "tile",
           "source": { "column": "sum_total", "row": 34 },
           "tile": {
-            "change": 0.28566927398377967,
+            "change": 0.2856692739837797,
             "changeText": "+29%",
             "compact": "67.9K",
             "direction": "up",
@@ -50,8 +50,14 @@
                   "table": {
                     "rows": 35,
                     "fields": {
-                      "created_at_month": "time 678082ab",
-                      "sum_total": "number e0dbe1e3"
+                      "created_at_month": {
+                        "kind": "time",
+                        "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                      },
+                      "sum_total": {
+                        "kind": "number",
+                        "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                      }
                     }
                   }
                 }
@@ -99,7 +105,7 @@
           "kind": "tile",
           "source": { "column": "sum_total", "row": 34 },
           "tile": {
-            "change": 0.28566927398377967,
+            "change": 0.2856692739837797,
             "changeText": "+29%",
             "compact": "67.9K",
             "direction": "up",
@@ -138,8 +144,14 @@
                   "table": {
                     "rows": 35,
                     "fields": {
-                      "created_at_month": "time 678082ab",
-                      "sum_total": "number e0dbe1e3"
+                      "created_at_month": {
+                        "kind": "time",
+                        "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                      },
+                      "sum_total": {
+                        "kind": "number",
+                        "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                      }
                     }
                   }
                 }
@@ -187,7 +199,7 @@
           "kind": "tile",
           "source": { "column": "sum_total", "row": 34 },
           "tile": {
-            "change": 0.28566927398377967,
+            "change": 0.2856692739837797,
             "changeText": "+29%",
             "compact": "67.9K",
             "direction": "up",
@@ -226,8 +238,14 @@
                   "table": {
                     "rows": 35,
                     "fields": {
-                      "created_at_month": "time 678082ab",
-                      "sum_total": "number e0dbe1e3"
+                      "created_at_month": {
+                        "kind": "time",
+                        "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                      },
+                      "sum_total": {
+                        "kind": "number",
+                        "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                      }
                     }
                   }
                 }
@@ -275,7 +293,7 @@
           "kind": "tile",
           "source": { "column": "sum_total", "row": 34 },
           "tile": {
-            "change": 0.28566927398377967,
+            "change": 0.2856692739837797,
             "changeText": "+29%",
             "compact": "67.9K",
             "direction": "up",
@@ -314,8 +332,14 @@
                   "table": {
                     "rows": 35,
                     "fields": {
-                      "created_at_month": "time 678082ab",
-                      "sum_total": "number e0dbe1e3"
+                      "created_at_month": {
+                        "kind": "time",
+                        "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                      },
+                      "sum_total": {
+                        "kind": "number",
+                        "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                      }
                     }
                   }
                 }
@@ -363,7 +387,7 @@
           "kind": "tile",
           "source": { "column": "sum_total", "row": 34 },
           "tile": {
-            "change": 0.28566927398377967,
+            "change": 0.2856692739837797,
             "changeText": "+29%",
             "compact": "67.9K",
             "direction": "up",
@@ -402,8 +426,14 @@
                   "table": {
                     "rows": 35,
                     "fields": {
-                      "created_at_month": "time 678082ab",
-                      "sum_total": "number e0dbe1e3"
+                      "created_at_month": {
+                        "kind": "time",
+                        "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                      },
+                      "sum_total": {
+                        "kind": "number",
+                        "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                      }
                     }
                   }
                 }
@@ -451,7 +481,7 @@
           "kind": "tile",
           "source": { "column": "sum_total", "row": 34 },
           "tile": {
-            "change": 0.28566927398377967,
+            "change": 0.2856692739837797,
             "changeText": "+29%",
             "compact": "67.9K",
             "direction": "up",
@@ -490,8 +520,14 @@
                   "table": {
                     "rows": 35,
                     "fields": {
-                      "created_at_month": "time 678082ab",
-                      "sum_total": "number e0dbe1e3"
+                      "created_at_month": {
+                        "kind": "time",
+                        "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                      },
+                      "sum_total": {
+                        "kind": "number",
+                        "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                      }
                     }
                   }
                 }
@@ -539,7 +575,7 @@
           "kind": "tile",
           "source": { "column": "sum_total", "row": 34 },
           "tile": {
-            "change": 0.28566927398377967,
+            "change": 0.2856692739837797,
             "changeText": "+29%",
             "compact": "67.9K",
             "direction": "up",
@@ -578,8 +614,14 @@
                   "table": {
                     "rows": 35,
                     "fields": {
-                      "created_at_month": "time 678082ab",
-                      "sum_total": "number e0dbe1e3"
+                      "created_at_month": {
+                        "kind": "time",
+                        "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                      },
+                      "sum_total": {
+                        "kind": "number",
+                        "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                      }
                     }
                   }
                 }
@@ -635,7 +677,7 @@
           "kind": "tile",
           "source": { "column": "sum_total", "row": 34 },
           "tile": {
-            "change": 0.28566927398377967,
+            "change": 0.2856692739837797,
             "changeText": "+29%",
             "compact": "67.9K",
             "direction": "up",

@@ -18,10 +18,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -31,10 +43,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -44,10 +68,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -90,10 +126,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -112,10 +160,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -134,10 +194,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -199,10 +271,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -212,10 +296,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -258,10 +354,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -280,10 +388,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -350,10 +470,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -363,10 +495,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -409,10 +553,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -431,10 +587,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -497,27 +665,51 @@
           "marks": {
             "bar-left": {
               "dimensions": ["created_at_month"],
-              "filled": "(Uint8Array 8c549679)",
+              "filled": {
+                "kind": "Uint8Array",
+                "values": "87390a4fcf1d2d407ab5a87a9fb116d957efa444c45c054a0743979a8a600230"
+              },
               "measures": ["sum_total"],
               "table": {
                 "rows": 35,
                 "fields": {
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
             "line-count": {
               "dimensions": ["created_at_month"],
-              "filled": "(Uint8Array 8c549679)",
+              "filled": {
+                "kind": "Uint8Array",
+                "values": "87390a4fcf1d2d407ab5a87a9fb116d957efa444c45c054a0743979a8a600230"
+              },
               "measures": ["count"],
               "table": {
                 "rows": 35,
                 "fields": {
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -560,9 +752,18 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -580,9 +781,18 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -652,10 +862,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -665,10 +887,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -711,10 +945,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -732,10 +978,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -802,10 +1060,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -815,10 +1085,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -861,10 +1143,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -883,10 +1177,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -956,10 +1262,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -969,10 +1287,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -1015,10 +1345,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -1037,10 +1379,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -1107,10 +1461,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -1120,10 +1486,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -1166,10 +1544,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -1188,10 +1578,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -1258,10 +1660,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -1271,10 +1685,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -1317,10 +1743,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -1339,10 +1777,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -1409,10 +1859,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -1422,10 +1884,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -1468,10 +1942,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -1490,10 +1976,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -1560,10 +2058,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -1573,10 +2083,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -1620,10 +2142,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -1642,10 +2176,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -1663,10 +2209,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -1733,10 +2291,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -1746,10 +2316,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -1792,10 +2374,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -1814,10 +2408,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -1884,10 +2490,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -1897,10 +2515,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -1943,10 +2573,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -1965,10 +2607,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -2038,10 +2692,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -2051,10 +2717,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -2097,10 +2775,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -2119,10 +2809,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -2189,10 +2891,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -2202,10 +2916,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -2248,10 +2974,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -2270,10 +3008,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -2340,10 +3090,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -2353,10 +3115,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -2399,10 +3173,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -2421,10 +3207,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -2491,10 +3289,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -2504,10 +3314,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -2550,10 +3372,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -2572,10 +3406,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -2645,10 +3491,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -2658,10 +3516,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -2704,10 +3574,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -2726,10 +3608,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -2796,10 +3690,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -2809,10 +3715,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -2855,10 +3773,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -2877,10 +3807,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -2950,10 +3892,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -2963,10 +3917,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -3009,10 +3975,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -3031,10 +4009,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -3104,10 +4094,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -3117,10 +4119,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -3163,10 +4177,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -3185,10 +4211,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }
@@ -3255,10 +4293,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             },
@@ -3268,10 +4318,22 @@
               "table": {
                 "rows": 35,
                 "fields": {
-                  "avg_total": "number 52c508eb",
-                  "count": "number 5b4a628c",
-                  "created_at_month": "time 678082ab",
-                  "sum_total": "number e0dbe1e3"
+                  "avg_total": {
+                    "kind": "number",
+                    "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                  },
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                  }
                 }
               }
             }
@@ -3315,10 +4377,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               },
@@ -3337,10 +4411,22 @@
                 "table": {
                   "rows": 35,
                   "fields": {
-                    "avg_total": "number 52c508eb",
-                    "count": "number 5b4a628c",
-                    "created_at_month": "time 678082ab",
-                    "sum_total": "number e0dbe1e3"
+                    "avg_total": {
+                      "kind": "number",
+                      "values": "6ad92450ace26e344b42dcf145f2786c9826b4e50b03afd769196eea93937d40"
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": "7a724ebcb36f5720f3918ba234b5f0377c557350f68dd04e361481958daa5d78"
+                    },
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "7f4d1d40ec45fcae18e60b5b9dce65b82d685bc5f195389bf484f9c621986658"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "ed4058efc9212b08ba6be091db0d1fccc3cfc86d689292d1aeb971af280f852d"
+                    }
                   }
                 }
               }

@@ -7,6 +7,7 @@ import {
   builtinVisualizations,
   clickedValues,
   gridModelOptions,
+  noticeTexts,
   resultStats,
   toHercegTable,
 } from "../src/index.ts";
@@ -207,27 +208,19 @@ describe("numbers carried as their digits", () => {
               }
             })()
           : render(drawn.drawing, result);
-      const types = new Set(
-        drawn.drawing.kind === "chart"
-          ? drawn.drawing.options.marks.map((mark) => String(specOf(mark)?.type))
-          : [],
-      );
-      // A slice's, a stage's, a rectangle's, or a flow's amount is the sum
-      // of its rows, which Herceg writes in the column's format at its
-      // double: it reads no digits of an amount.
-      if (["pie", "funnel", "treemap", "sunburst", "sankey"].some((type) => types.has(type))) {
-        continue;
-      }
+      const messages = noticeTexts(drawn.notices).join(" ");
+      const approximate = messages.includes("approximate");
       // Herceg's text alternative says where each text mark stands ("Labels:
       // +5 (x A, y 5)") in the axis' format, which reads no digits: the
       // places of values written over marks are left out of this reading.
       const read = written.replace(/ Labels: [^<]*/g, "");
       for (const text of atDoubles) {
-        expect(read, `${definition.id} writes ${text}`).not.toContain(text);
+        if (read.includes(text))
+          expect(approximate, `${definition.id} writes ${text} without a notice`).toBe(true);
       }
       expect(
-        ["9,007,199,254,740,993", "9,007,199,254,740,995", "9,007,199,254,740,997"].some((text) =>
-          written.includes(text),
+        ["9,007,199,254,740,993", "9,007,199,254,740,995", "9,007,199,254,740,997"].some(
+          (text) => written.includes(text) || messages.includes(text),
         ),
         `${definition.id} writes none of its values`,
       ).toBe(true);

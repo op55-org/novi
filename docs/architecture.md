@@ -966,7 +966,7 @@ every edit on generated queries broken in each of these ways.
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
-| `canDrill(query)`, `canDrill(query, target)` | Whether anything of a question's result can be drilled: a structured question's can, a native one's never. Given a kind of target too (the columns a click names, and whether each is a value or a range, not the values), whether `drills` builds anything for it; the question is resolved once per metadata provider, so a chart asks it as the pointer moves. The question page gives an answer a click only where the question can be drilled, and a target a click only where `canDrill` says yes for it; a dashboard card, where it says yes or a filter wired to the card takes one of the values. A target taking no click is not reported, shows no pointer, and the keyboard's cursor does not say Enter acts on it: the chart declares the items the page takes (Herceg's `interaction.clickable`, asked of each item the pointer or the keyboard comes to), and Herceg shows the pointer and the announcement for those alone. A grid's cells and a self-drawn visualization's parts are not reported, but their pointer is the grid's and the renderer's own. |
+| `canDrill(query)`, `canDrill(query, target)` | Whether anything of a question's result can be drilled: a structured question's can, a native one's never. Given a target, it checks the actions `drills` offers for the clicked values with the current metadata. The question page gives an answer a click only where the question can be drilled, and a target a click only where `canDrill` says yes for it; a dashboard card, where it says yes or a filter wired to the card takes one of the values. A target taking no click is not reported, shows no pointer, and the keyboard's cursor does not say Enter acts on it: the chart declares the items the page takes (Herceg's `interaction.clickable`, asked of each item the pointer or the keyboard comes to), and Herceg shows the pointer and the announcement for those alone. A grid's cells and a self-drawn visualization's parts are not reported, but their pointer is the grid's and the renderer's own. |
 | `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. A click on a custom column that is a field filters the field. A drill that changes the groups (a zoom, a split) starts again from the grouping stage: its rows (joins, own columns, filters) narrowed to every grouping the click names, summarized by the new groups with the stage's summaries; a zoom keeps the stage's other groupings, a split replaces them. What the question computes of its groups is kept, and what it says to keep of them is not: the later stages' own columns, and the columns they show, follow (a ratio worked out in a later stage is shown for each finer group), up to a later stage that groups again, which ends them; the stage's sort and limit, and the later stages' joins, filters, sorts, and limits, do not carry over, since they would judge the new groups. So the new groups hold exactly the rows of the clicked group and their counts add up to its count. Where the later columns no longer resolve (a split replaces a grouping one of them reads), the drill is offered without them, never withheld for their sake (`regrouped` decides, for both). Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone), all stay. A click on a question of rows offers "See these …" where no one filter by a value says its rows: a range (a bin or a brushed span), values of several columns (a point), or any value of rows a limit chose; its conditions go in the stage the columns come from, or, where a limit at or after it chose the rows, in a step after the last, so the rows are among those shown. |
 
 **Errors and warnings.** A diagnostic is an error (the query cannot run)
@@ -3798,7 +3798,9 @@ says how.
   wrapped or shortened (`isSmall`); axis titles, a pie's names in place,
   and a scatter's or a map's key of sizes give way first (the legend
   leaves that key out alone and keeps the colors' names). Sizes with no
-  colors are named by their key alone, where there is room. A legend above or below
+  colors are named by their key alone, where there is room. The budget
+  includes the size title, its formatted numbers and up to three circles.
+  A notice names the size field when its key does not fit. A legend above or below
   the plot takes at most a third of the room the plot would have without
   it in a card, and half in a drawing as tall as an expanded card or a
   page (`legendOption`); one that would take more is left out, so the
@@ -3815,7 +3817,7 @@ says how.
   are: their rows are the answer, and the notice says what is not named.
   Charts that name their parts where they draw them (funnel, treemap,
   sunburst, Sankey) need no legend. `test/small.test.ts` holds it for
-  every visualization at five sizes, with the fixtures and with 2, 20,
+  every visualization at seven sizes, with the fixtures and with 2, 20,
   and 200 series: each series is named or the notice says it is not, and
   the plot stands inside the drawing, at least a third of its height and
   half its width.
@@ -3879,7 +3881,9 @@ says how.
   its significant digits, so no value that is not zero reads 0 and none
   changes its sign. A size changes how much of a number fits, never what
   it says. Two values a trend compares are written in full, and with more
-  significant digits where their format writes them alike, so two
+  significant digits, finer duration units, or more decimals in a pattern
+  where their format writes them alike. If they still agree, both values
+  appear in full, so two
   different values never read the same beside a change; the change is
   written in whole percents from a tenth up, and to two significant digits
   below. A progress tile writes its share as Herceg writes the shares it
@@ -3899,21 +3903,38 @@ says how.
   table's, a pivot's headers, a chart's categories by value) is exact; each
   such double is written as its digits, in the column's format, through a
   value mapping of its display (`exactRules`), in labels, tooltips, the
-  text alternative, cells, and tiles; a click gives the digits. Sums are
-  written at their doubles, and Herceg writes the amounts of slices,
-  stages, rectangles, and flows (sums of rows) in the column's format
-  without mappings, so those read at their doubles too. Statistics read
-  the doubles. `test/exact.test.ts` holds every chart to it, with the
-  suite's own reading (`test/numbers.ts`).
+  text alternative, cells, and tiles. A click gives the digits. Number
+  patterns keep their precision, grouping, sign, prefix and suffix,
+  including percent. For unit conversions (`si`, `binary`, `duration`),
+  an exact value is written as its digits, as on a remote grid.
+  Sums and differences use integers at the finest decimal place present.
+  A ratio is rounded to 17 significant digits before placement or formatting.
+  A trend compares the amounts, and a goal or a dial end is compared to
+  the amount even where the two coincide on screen. A result marked
+  lossy carries a notice naming the approximate column. For a bounded
+  table or pivot, each group, cell and total of a measure carried as
+  digits has its own sum and display mapping (`grid-sums.ts`).
+  A waterfall carries exact balances. Category order, stacked extents and
+  the choice of slices to gather use the amounts. A normalized stack
+  shows the raw value and flags its native share as approximate when
+  the value travels as digits. A slice, single-level
+  tree, stage, spoke or heatmap cell can carry its exact sum as a field
+  of one row, with the positions of the rows it stands for. A layout's
+  native labels and description read doubles, as do tooltips for trees
+  of several levels and flows, whose nodes can span several rows.
+  A notice names the approximation and gives up to six amounts from
+  the original values. A default native amount bears “≈” where the
+  layout rounds. The reading tests reckon sums from the input rows in
+  whole units of their finest decimal place (`test/numbers.ts`).
 - **Clicks** are read from Herceg's events by one resolver, which gives the
   column values an item stands for (a value, a range for a time bucket
   or a bin, or null for the empty group); `drills` in `@novi/query` turns
   them into actions. A mark's click names every grouping that makes its
-  row its own: a scatter's point and a map's place its row's (a map's
-  name, place, and color grouping), a dial and a tile the row they show,
-  by its groupings, so a click offers what the library offers for that
-  row (see these rows, or filters by its values). The server's suite
-  follows every item of every chart, through `clickedValues`, the
+  row its own, including groupings absent from the drawing. A filtered
+  table remembers each row's original position. An item combining rows
+  names their shared groupings, so a spoke that keeps one month selects
+  that month and a spoke summing months selects the group. The server's
+  suite follows each item through `clickedValues`, the
   library's drills, the compiler, and SQLite, to the rows it selects, and
   holds them to the rows the item stands for (`chart-clicks.test.ts`),
   edge cases included: a pie's "Other" and a waterfall's added total

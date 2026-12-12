@@ -36,6 +36,7 @@ import type {
   SettingIssue,
   StoredSettings,
 } from "../contracts.ts";
+import { amountsOf, carriedAsDigits, compareDigits, ratio, sumDigits } from "../exact.ts";
 import { labelOf } from "../fields.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../issues.ts";
 import { PAIR_LABEL, pairKey, pairName, pairOf, seriesPair } from "../pairs.ts";
@@ -762,13 +763,16 @@ function repeats(source: HercegTable, field: string): boolean {
  * as rows first hold them, the empty group last).
  */
 function sortedCategories(
+  result: BuildInput<unknown>["result"],
   source: HercegTable,
   x: string,
   measure: VizColumn,
   order: "descending" | "ascending",
 ): string[] {
   const { codes, dictionary } = source.categories(x);
-  const totals = new Map<string, number>();
+  const totals = new Map<string, string | undefined>();
+  const amount = amountsOf(result, measure.name);
+  const infinite = new Set<string>();
   const place = new Map(categoryValues(source, x).map((label, index) => [label, index]));
   const values = source.numbers(measure.name);
   const adds = isAdditive(measure);
@@ -777,21 +781,31 @@ function sortedCategories(
     if (label === undefined) continue;
     const value = values[row] ?? Number.NaN;
     const before = totals.get(label);
+    if (value === Infinity) infinite.add(label);
     // A missing value is never zero: a category of none sorts after the others.
-    if (Number.isNaN(value)) {
-      if (before === undefined) totals.set(label, Number.NEGATIVE_INFINITY);
-    } else if (before === undefined || before === Number.NEGATIVE_INFINITY) {
-      totals.set(label, value);
+    if (!Number.isFinite(value)) {
+      if (before === undefined) totals.set(label, undefined);
     } else {
-      totals.set(label, adds ? before + value : Math.max(before, value));
+      const own = amount(value);
+      totals.set(
+        label,
+        before === undefined
+          ? own
+          : adds
+            ? sumDigits([before, own])
+            : compareDigits(before, own) > 0
+              ? before
+              : own,
+      );
     }
   }
-  // Categories with no value at all (−∞) tie, after the others.
   const sorted = [...totals.entries()].sort((a, b) => {
+    if (infinite.has(a[0]) !== infinite.has(b[0]))
+      return infinite.has(a[0]) === (order === "descending") ? -1 : 1;
     if (a[1] === b[1]) return (place.get(a[0]) ?? 0) - (place.get(b[0]) ?? 0);
-    if (a[1] === Number.NEGATIVE_INFINITY) return 1;
-    if (b[1] === Number.NEGATIVE_INFINITY) return -1;
-    return order === "descending" ? b[1] - a[1] : a[1] - b[1];
+    if (a[1] === undefined) return 1;
+    if (b[1] === undefined) return -1;
+    return (order === "descending" ? -1 : 1) * compareDigits(a[1], b[1]);
   });
   return sorted.map(([label]) => label);
 }
@@ -939,6 +953,13 @@ export function buildCartesian(
     ? new Uint8Array(source.length).fill(1)
     : Uint8Array.from(source.numbers(x.name), (value) => (Number.isFinite(value) ? 1 : 0));
   const placed = keptRows(source, onAxis, source.fields());
+  // A normalized mark's native tooltip divides the plotted coordinates,
+  // even though it can show the original amount alongside the share.
+  if (settings.stack === "normalized") {
+    for (const measure of measures) {
+      if (carriedAsDigits(measure)) issues.add("rounded-shares", measure.name, placed.length);
+    }
+  }
 
   // Rows: a stack of series holds every series at every position any row
   // has; elsewhere, missing periods are filled with zero where asked. The
@@ -1054,6 +1075,7 @@ export function buildCartesian(
     : [];
   const left = measures.filter((column) => !right.includes(column));
   const extents = valueExtents(
+    result,
     kind,
     settings,
     data,
@@ -1325,7 +1347,7 @@ export function buildCartesian(
     ...timeAxisFormat(input.fields, x),
   };
   if (categoryX && settings.sort !== "data" && (kind === "bar" || kind === "row") && measures[0]) {
-    groupAxis.domain = sortedCategories(data, x.name, measures[0], settings.sort);
+    groupAxis.domain = sortedCategories(result, data, x.name, measures[0], settings.sort);
   } else if (labelBands) {
     groupAxis.domain = bands;
   }
@@ -1418,6 +1440,7 @@ interface Extents {
  * stacked to 100%. `measures` are those along the axis.
  */
 function valueExtents(
+  result: BuildInput<unknown>["result"],
   kind: CartesianKind,
   settings: CartesianSettings,
   data: HercegTable,
@@ -1461,35 +1484,36 @@ function valueExtents(
   const rows = Array.from({ length: data.length }, (_, row) => row)
     .filter(placed)
     .sort((a, b) => layer(a) - layer(b) || a - b);
-  const wholes = new Map<string, number>();
+  const amounts = measures.map((name) => amountsOf(result, name));
+  const wholes = new Map<string, string>();
   if (settings.stack === "normalized") {
     for (const row of rows) {
       values.forEach((own, measure) => {
         const value = own[row] ?? Number.NaN;
         if (Number.isFinite(value) && value > 0) {
           const at = position(row, measure);
-          wholes.set(at, (wholes.get(at) ?? 0) + value);
+          wholes.set(at, sumDigits([wholes.get(at) ?? "0", amounts[measure]?.(value) ?? "0"]));
         }
       });
     }
   }
-  const up = new Map<string, number>();
-  const down = new Map<string, number>();
+  const up = new Map<string, string>();
+  const down = new Map<string, string>();
   for (const row of rows) {
     for (const [measure, own] of values.entries()) {
-      const at = position(row, measure);
-      const whole = settings.stack === "normalized" ? wholes.get(at) || 1 : 1;
-      const value = (own[row] ?? Number.NaN) / whole;
+      const value = own[row] ?? NaN;
       if (!Number.isFinite(value)) continue;
-      if (value >= 0) {
-        const base = up.get(at) ?? 0;
-        up.set(at, base + value);
-        widen(row, base, base + value);
-      } else {
-        const base = down.get(at) ?? 0;
-        down.set(at, base + value);
-        widen(row, base + value, base);
-      }
+      const at = position(row, measure);
+      const whole = wholes.get(at);
+      const place = (text: string) => (whole && whole !== "0" ? ratio(text, whole) : Number(text));
+      const part = amounts[measure]?.(value) ?? "0";
+      const stack = part.startsWith("-") ? down : up;
+      const before = stack.get(at) ?? "0";
+      const after = sumDigits([before, part]);
+      stack.set(at, after);
+      const from = place(before),
+        to = place(after);
+      widen(row, Math.min(from, to), Math.max(from, to));
     }
   }
   return { low, high };

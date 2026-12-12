@@ -1,5 +1,6 @@
 import { NoviError, SERIES_SETTINGS_KEY } from "@novi/core";
 import { type ChartConfig, radar } from "herceg";
+import { partsOf, summedRows } from "../../charts/amounts.ts";
 import {
   baseOptions,
   categoryValues,
@@ -161,9 +162,16 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
     const summed = isAdditive(value);
     if (!summed) leaveOutRepeated(input.table, place, kept, issues, spokes.name);
     const rows = keptRows(input.table, kept, [...place, value.name]);
+    // Herceg has no row to report for a vertex it reduces itself.
+    const parts = summed ? partsOf(input, rows, place, value.name) : undefined;
+    const reduced =
+      parts && parts.length < rows.length
+        ? summedRows(input, rows, place, value, rules, { parts })
+        : undefined;
+    const data = reduced?.table ?? rows;
     const options: ChartConfig = {
       ...baseOptions(input, settings),
-      fields: rules,
+      fields: reduced?.fields ?? rules,
       scales: { color: scale },
       legend: legendOption(
         settings.legend,
@@ -172,7 +180,7 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
         { issues, column: series?.name ?? value.name, rows: result.rowCount },
       ),
       marks: [
-        radar(rows, {
+        radar(data, {
           id: "radar",
           category: spokes.name,
           value: value.name,
@@ -186,7 +194,12 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
       options,
       series: info,
       marks: {
-        radar: { table: rows, dimensions: place, measures: [value.name] },
+        radar: {
+          table: data,
+          members: reduced?.members,
+          dimensions: place,
+          measures: [value.name],
+        },
       },
       truncated: result.truncated,
       issues: issues.issues,

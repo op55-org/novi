@@ -440,9 +440,11 @@ export function account(drawing: Drawing, result: ResultSet): Account {
           continue;
         }
         // Rows the chart filled in are no rows of the result: never shown.
-        const drawn = shownRows(spec, table, drawing.options).filter(
-          (shownRow, row) => shownRow && !info.filled?.[row],
-        ).length;
+        const drawn = shownRows(spec, table, drawing.options).reduce(
+          (count, shownRow, row) =>
+            count + (shownRow && !info.filled?.[row] ? (info.members?.[row]?.length ?? 1) : 0),
+          0,
+        );
         shown.push({ mark: id, rows: drawn, left: own });
       }
       return { rows, shown };

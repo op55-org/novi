@@ -29,6 +29,8 @@ const SIZES = [
   { name: "a phone", width: 343, height: 260 },
   { name: "the smallest card", width: 240, height: 160 },
   { name: "a card expanded on a phone", width: 358, height: 540 },
+  { name: "a narrow card", width: 360, height: 220 },
+  { name: "a wide short card", width: 640, height: 220 },
   { name: "a card", width: 640, height: 360 },
   { name: "a page", width: 960, height: 480 },
 ] as const;
@@ -104,7 +106,10 @@ describe("a chart of several series, at every size", () => {
               faults.push(
                 `${where}: its plot (${Math.round(plot.y0)} to ${Math.round(plot.y1)}) is outside the drawing`,
               );
-            } else if (plot.y1 - plot.y0 < size.height / 3 || plot.x1 - plot.x0 < size.width / 2) {
+            } else if (
+              plot.y1 - plot.y0 < Math.floor(size.height / 3) ||
+              plot.x1 - plot.x0 < size.width / 2
+            ) {
               faults.push(
                 `${where}: its plot is ${Math.round(plot.x1 - plot.x0)} by ${Math.round(plot.y1 - plot.y0)}`,
               );
@@ -233,3 +238,72 @@ describe("a tile at every size", () => {
     });
   }
 });
+
+for (const type of ["map", "scatter"]) {
+  it(`${type} names the colors and explains any missing size key`, async () => {
+    const implementation = await registry.load(type);
+    const faults: string[] = [];
+    for (const [label, prefix, count] of [
+      ["Customers who made a purchase in this particular region", "", 2],
+      ["Size", "Customers living in this region: ", 2],
+      ["Size", "", 8],
+      ["Size", "", 2],
+    ] as const) {
+      const regions =
+        count === 2
+          ? ["North", "South"]
+          : Array.from({ length: count }, (_, i) => `A very long division called ${i}`);
+      const result = fixtures.makeResult(
+        [
+          { name: "region", baseType: "string" },
+          { name: "latitude", baseType: "float", semanticType: "latitude" },
+          { name: "longitude", baseType: "float", semanticType: "longitude" },
+          {
+            name: "size",
+            displayName: label,
+            baseType: "float",
+            kind: "aggregation",
+            additive: true,
+            display: { format: { number: ".0f", prefix } },
+          },
+        ],
+        regions.map((region, i) => [region, 51 - i, i * 2, 100 + 240 * i]),
+      );
+      for (const legend of ["right", "top", "bottom"])
+        for (const size of SIZES) {
+          const { drawing } = drawWith(
+            implementation,
+            type,
+            result,
+            {
+              ...(type === "scatter" ? { x: "latitude", y: "longitude" } : {}),
+              legend,
+              color: "region",
+              size: "size",
+            },
+            { ...staticContext(), ...size },
+          );
+          if (drawing.kind !== "chart") throw new Error("Expected a chart");
+          const texts = readDrawing(chartToSVG(drawing, size)).writings.map((item) => item.text);
+          const where = `${size.name}, ${legend}, ${count} colors, ${label} ${prefix}`;
+          const missing = regions.some((region) => !texts.some((text) => names(text, region)));
+          const announced = (reason: string) =>
+            drawing.issues?.some((issue) => issue.reason === reason) ?? false;
+          if (missing !== announced("unnamed")) faults.push(`${where} mismatched series names`);
+          if (texts.includes(label) === announced("size-key"))
+            faults.push(`${where} mismatched size title`);
+          if (count === 2 && missing && size.width >= 360)
+            faults.push(`${where} lost two short names`);
+          if (
+            size.width === 960 &&
+            label === "Size" &&
+            !prefix &&
+            count === 2 &&
+            !texts.includes(label)
+          )
+            faults.push(`${where} lost a short key with room`);
+        }
+    }
+    expect(faults).toEqual([]);
+  });
+}

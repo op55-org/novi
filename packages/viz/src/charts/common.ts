@@ -11,9 +11,9 @@ import {
 import type { FieldRule, ValueMapping } from "herceg/fields";
 import { displayOf } from "herceg/fields";
 import { columnNamed, family, type VizColumn } from "../columns.ts";
-import type { BuildInput, VizContext } from "../contracts.ts";
+import type { BuildInput, Drawing, VizContext } from "../contracts.ts";
 import { formatOf, missingText, timeFormat, valueWriter } from "../fields.ts";
-import type { IssueList } from "../issues.ts";
+import { IssueList } from "../issues.ts";
 import type { ResultStats } from "../stats.ts";
 import { statsOf } from "../stats.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
@@ -366,10 +366,8 @@ export function legendOption(
 ): LegendOption {
   if (place === "none") return false;
   const small = isSmall(context);
-  const kept = small ? [] : keys;
-  const left = small && keys.length > 0 ? { exclude: [...keys] } : {};
   const named = names.length >= 2;
-  if (!named && kept.length === 0) return false;
+  if (!named && keys.length === 0) return false;
   let side = small && place === "right" ? "bottom" : place;
   // The plot's height with no legend: the drawing less its padding and an axis.
   const room = context.height - LEGEND_PADDING - AXIS_DEPTH;
@@ -381,8 +379,7 @@ export function legendOption(
   if (!named) return { place: { side }, maxShare: most };
   if (
     side === "right" &&
-    (legendWidth(names) > context.width * LEGEND_SHARE ||
-      names.length * (LEGEND_LINE + LEGEND_ROW_GAP) > room)
+    (legendWidth(names) > context.width * LEGEND_SHARE || verticalDepth(names) > room)
   ) {
     side = "bottom";
   }
@@ -390,7 +387,7 @@ export function legendOption(
     said?.issues.add("unnamed", said.column, said.rows, { count: names.length });
     return false;
   }
-  return { place: { side }, maxShare: most, ...left };
+  return { place: { side }, maxShare: most };
 }
 
 /*
@@ -413,8 +410,12 @@ const LEGEND_GAP = 8;
 const LEGEND_PADDING = 16;
 const AXIS_DEPTH = 20;
 
+function textWidth(name: string): number {
+  return Math.max(...name.split("\n").map((line) => estimateText(line, LEGEND_FONT)));
+}
+
 function entryWidth(name: string): number {
-  return LEGEND_SWATCH + LEGEND_LABEL_GAP + estimateText(name, LEGEND_FONT);
+  return LEGEND_SWATCH + LEGEND_LABEL_GAP + textWidth(name);
 }
 
 function legendWidth(names: readonly string[]): number {
@@ -428,17 +429,91 @@ function legendWidth(names: readonly string[]): number {
  */
 export function legendDepth(names: readonly string[], width: number): number {
   const wrap = width - LEGEND_PADDING;
-  let rows = 1;
+  let depth = 0;
+  let height = 0;
   let x = 0;
   for (const name of names) {
     const entry = entryWidth(name);
     if (x > 0 && x + entry > wrap) {
-      rows++;
+      depth += height + LEGEND_ROW_GAP;
       x = 0;
+      height = 0;
     }
+    height = Math.max(height, LEGEND_LINE * name.split("\n").length);
     x += entry + LEGEND_ENTRY_GAP;
   }
-  return rows * LEGEND_LINE + (rows - 1) * LEGEND_ROW_GAP;
+  return depth + height;
+}
+
+function verticalDepth(names: readonly string[]): number {
+  return names.reduce(
+    (total, name) => total + LEGEND_LINE * name.split("\n").length + LEGEND_ROW_GAP,
+    0,
+  );
+}
+
+/**
+ * Budget a point key once the marks supply its field and range of radii.
+ * Herceg reports no omitted legends. Allow for a separate row holding
+ * the title and up to three labelled circles, each at the largest radius.
+ * If that would crowd out the names, keep the names alone.
+ */
+export function fitSizeKeys(drawing: Drawing, input: BuildInput<unknown>): Drawing {
+  if (drawing.kind !== "chart") return drawing;
+  const { legend, marks } = drawing.options;
+  const unnamed = drawing.issues?.some((issue) => issue.reason === "unnamed");
+  if (!legend && !unnamed) return drawing;
+  const { context, fields, result, table } = input;
+  const issues = new IssueList(input);
+  const exclude: LegendKey[] = [];
+  const names = drawing.series.length >= 2 ? drawing.series.map((series) => series.label) : [];
+  const side =
+    legend && typeof legend === "object" && legend.place && "side" in legend.place
+      ? legend.place.side
+      : undefined;
+  const room = context.height - LEGEND_PADDING - AXIS_DEPTH;
+  const share = context.height < ALWAYS_A_LEGEND ? LEGEND_SHARE : LEGEND_SHARE_TALL;
+  for (const { spec } of marks) {
+    if (!spec.id || !("size" in spec) || typeof spec.size !== "string") continue;
+    const column = columnNamed(result.columns, spec.size);
+    const range = column && table.extent(column.name);
+    if (!column || !range) continue;
+    const writer = valueWriter(fields, column, context);
+    const title = writer.label;
+    const radius =
+      "radiusRange" in spec && Array.isArray(spec.radiusRange) ? Math.max(...spec.radiusRange) : 22;
+    const values = [range[0], range[1] / 4, range[1] / 2, range[1]].map(writer.text);
+    const labelWidth = Math.max(...values.map(textWidth));
+    const entry = 2 * radius + LEGEND_LABEL_GAP + labelWidth;
+    const height = Math.max(
+      2 * radius + 2,
+      ...values.map((value) => LEGEND_LINE * value.split("\n").length),
+    );
+    const titleHeight = LEGEND_LINE * title.split("\n").length;
+    const fits =
+      side === "right"
+        ? Math.max(textWidth(title), entry) + LEGEND_GAP <= LEGEND_SHARE * context.width &&
+          verticalDepth(names) + titleHeight + 3 * height + 4 * LEGEND_ROW_GAP <= room
+        : textWidth(title) + 3 * (12 + entry) <= context.width - LEGEND_PADDING &&
+          legendDepth(names, context.width) +
+            LEGEND_ROW_GAP +
+            Math.max(titleHeight, height) +
+            LEGEND_GAP <=
+            share * room;
+    if (!unnamed && !isSmall(context) && fits) continue;
+    exclude.push({ mark: spec.id, channel: "size" });
+    issues.add("size-key", column.name, result.rowCount);
+  }
+  if (!exclude.length) return drawing;
+  return {
+    ...drawing,
+    options: {
+      ...drawing.options,
+      legend:
+        !names.length || !legend || typeof legend !== "object" ? false : { ...legend, exclude },
+    },
+    issues: [...(drawing.issues ?? []), ...issues.issues],
+  };
 }
 
 /**

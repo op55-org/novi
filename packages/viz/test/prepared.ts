@@ -4,6 +4,7 @@ import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { emptyHeld, fieldOf, heldText, type Spec, specOf } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
 import { handed } from "./handed.ts";
+import { rowSum } from "./numbers.ts";
 
 /**
  * What a chart hands Herceg, against its result, digit for digit: each row
@@ -104,7 +105,7 @@ export function preparedFaults(drawing: ChartDrawing, result: ResultSet): string
       continue;
     }
     if (own.table !== info.table) faults.push(`${id} declares one table and hands Herceg another`);
-    faults.push(...markFaults(spec, own.table, info.filled, result));
+    faults.push(...markFaults(spec, own.table, info.filled, result, info.members));
     faults.push(...reduceFaults(spec, own.table, result));
   }
   return faults;
@@ -115,6 +116,7 @@ function markFaults(
   table: HercegTable,
   filled: Uint8Array | undefined,
   result: ResultSet,
+  members?: readonly (readonly number[])[],
 ): string[] {
   const id = String(spec.id);
   const names = new Set(result.columns.map((column) => column.name));
@@ -168,6 +170,34 @@ function markFaults(
     }
     if (spec.type === "pie" && category !== undefined && tableKey(table, category, row) === OTHER) {
       if (value !== undefined) faults.push(...otherFaults(table, row, category, value, result));
+      continue;
+    }
+    if (members) {
+      const measure = spec.type === "heatmap" ? fieldOf(spec, "color") : value;
+      if (!measure) throw new Error("a sum needs a measure");
+      const grouping = fields.filter((field) => field !== measure);
+      const expected = Array.from({ length: result.rowCount }, (_, i) => i).filter((i) => {
+        const one = Number(resultAt(measure, i));
+        if (Math.abs(one) === Infinity) return false;
+        if (["pie", "funnel", "treemap", "sunburst"].includes(String(spec.type)) && !(one >= 0))
+          return false;
+        return grouping.every((field) => resultAt(field, i) === tableKey(table, field, row));
+      });
+      const finite = expected.map((row) => Number(resultAt(measure, row))).filter(Number.isFinite);
+      const amount = Number(
+        rowSum(result, measure, expected) ??
+          (finite.length ? finite.reduce((sum, value) => sum + value, 0) : NaN),
+      );
+      const placed = table.numbers(measure)[row] ?? NaN;
+      if (
+        JSON.stringify(expected) !== JSON.stringify(members[row]) ||
+        !(
+          Object.is(placed, amount) ||
+          Math.abs(placed - amount) <= Math.abs(amount) * Number.EPSILON * table.length
+        )
+      ) {
+        faults.push(`${id} row ${row} is not the sum of its result rows`);
+      }
       continue;
     }
     const key = keyOf(row, (field, at) => tableKey(table, field, at));

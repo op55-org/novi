@@ -8,6 +8,7 @@ import {
   table,
   text,
 } from "herceg";
+import { layoutAmounts, partsOf, summedRows } from "../../charts/amounts.ts";
 import {
   baseOptions,
   categoryValues,
@@ -24,7 +25,7 @@ import {
   partRows,
   requireAdditive,
 } from "../../charts/parts.ts";
-import { writeValue } from "../../charts/single.ts";
+import { compactFormat } from "../../charts/single.ts";
 import { chosenColor, colorScale } from "../../colors.ts";
 import type {
   ChartDrawing,
@@ -32,6 +33,8 @@ import type {
   StoredSettings,
   VisualizationImplementation,
 } from "../../contracts.ts";
+import { belowShare, carriedAsDigits, compareDigits, sumDigits, writeDigits } from "../../exact.ts";
+import { formatOf } from "../../fields.ts";
 import { IssueList } from "../../issues.ts";
 import {
   type CommonSettings,
@@ -202,38 +205,34 @@ export const implementation: VisualizationImplementation<PieSettings> = {
     const say = wordsOf(context);
 
     // Totals by slice, largest first; the tail beyond the limits becomes "Other".
-    const totals = new Map<string, number>();
-    const values = rows.numbers(measure.name);
-    for (let row = 0; row < rows.length; row++) {
-      const name = rows.value(dimension.name, row);
-      if (typeof name !== "string") continue;
-      totals.set(name, (totals.get(name) ?? 0) + (values[row] ?? 0));
-    }
-    const whole = [...totals.values()].reduce((sum, value) => sum + value, 0);
-    const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1]);
-    // Slices too small or too many join "Other", when that gathers at least two.
-    const fits = ranked.filter(
-      ([, value], index) =>
-        index < settings.maxSlices - 1 && (whole === 0 || value / whole >= settings.minShare),
-    );
-    const tooMany = ranked.length > settings.maxSlices;
-    const tooSmall = ranked.some(([, value]) => whole > 0 && value / whole < settings.minShare);
-    const shown = (tooMany || tooSmall) && ranked.length - fits.length >= 2 ? fits : ranked;
-    const other = ranked.slice(shown.length).reduce((sum, [, value]) => sum + value, 0);
-    const gathered = shown.length < ranked.length;
-    const slices = gathered
-      ? table(
+    const by = [dimension.name];
+    const totals = partsOf(input, rows, by, measure.name).map((part) => ({
+      ...part,
+      name: String(rows.value(dimension.name, part.rows[0] ?? 0)),
+      amount: part.amount ?? "0",
+    }));
+    const whole = sumDigits(totals.map((part) => part.amount));
+    const ranked = [...totals].sort((a, b) => compareDigits(b.amount, a.amount));
+    const small = (part: (typeof totals)[number]) =>
+      belowShare(part.amount, whole, settings.minShare);
+    const fits = ranked.filter((part, index) => index < settings.maxSlices - 1 && !small(part));
+    const grouped =
+      (ranked.length > settings.maxSlices || ranked.some(small)) &&
+      ranked.length - fits.length >= 2;
+    const shown = grouped ? fits : ranked;
+    const rest = ranked.slice(shown.length);
+    const gathered = rest.length > 0;
+    const parts = gathered
+      ? [
+          ...shown,
           {
-            [dimension.name]: category([...shown.map(([name]) => name), OTHER]),
-            [measure.name]: new Float64Array([...shown.map(([, value]) => value), other]),
-          } as Record<string, ColumnInput>,
-          { origin: input.table },
-        )
-      : rows;
-
-    const keys = gathered
-      ? [...shown.map(([name]) => name), OTHER]
-      : categoryValues(rows, dimension.name);
+            name: OTHER,
+            rows: rest.flatMap((part) => part.rows),
+            amount: sumDigits(rest.map((part) => part.amount)),
+          },
+        ]
+      : totals;
+    const keys = gathered ? parts.map((part) => part.name) : categoryValues(rows, dimension.name);
     const overrides: Record<string, string> = {};
     const titles: Record<string, string> = {};
     for (const key of keys) {
@@ -251,6 +250,25 @@ export const implementation: VisualizationImplementation<PieSettings> = {
     const named =
       gathered && titles[OTHER] === undefined ? { ...titles, [OTHER]: say("Other") } : titles;
     const fields = withSeriesTitles(input.fields, dimension.name, named);
+    const approximate = layoutAmounts(input, issues, rows, measure, fields, [by]);
+    const reduced = carriedAsDigits(measure)
+      ? summedRows(input, rows, by, measure, fields, {
+          parts,
+          names: parts.map((part) => part.name),
+          shares: "whole",
+        })
+      : undefined;
+    const slices =
+      reduced?.table ??
+      (gathered
+        ? table(
+            {
+              [dimension.name]: category(keys),
+              [measure.name]: Float64Array.from(parts, (part) => Number(part.amount)),
+            } as Record<string, ColumnInput>,
+            { origin: input.table },
+          )
+        : rows);
     const name = valueNames(fields, dimension.name);
     const series: SeriesInfo[] = keys.map((key) => ({
       key,
@@ -261,6 +279,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
     const marks: ChartMark[] = [
       pie(slices, {
         id: "pie",
+        ...(reduced ? { tooltip: reduced.tooltip } : {}),
         category: dimension.name,
         value: measure.name,
         innerRadius: settings.style === "donut" ? 0.6 : 0,
@@ -268,9 +287,14 @@ export const implementation: VisualizationImplementation<PieSettings> = {
         sort: "value",
       }),
     ];
-    if (settings.style === "donut" && settings.showTotal && whole > 0) {
-      const written = writeValue(input, fields, measure, whole);
-      const total = written.text.length > 9 ? written.compact : written.text;
+    if (settings.style === "donut" && settings.showTotal && whole !== "0") {
+      const format = formatOf(fields, measure.name);
+      const compact = compactFormat(format);
+      const written = writeDigits(whole, format, context.locale);
+      const total =
+        written.length > 9 && compact && compareDigits(whole, "1000") >= 0
+          ? writeDigits(whole, compact, context.locale)
+          : written;
       marks.push(
         text({
           id: "total",
@@ -287,7 +311,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
 
     if (gathered) {
       // The rows of the slices gathered are drawn, as one slice: said, by slices.
-      const own = new Set(shown.map(([name]) => name));
+      const own = new Set(shown.map((part) => part.name));
       let inOther = 0;
       for (let row = 0; row < rows.length; row++) {
         const name = rows.value(dimension.name, row);
@@ -297,7 +321,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
     }
     const options: ChartConfig = {
       ...baseOptions(input, settings),
-      fields,
+      fields: [...(reduced?.fields ?? fields), ...approximate],
       scales: { color: scale },
       // Where there is no room for names beside the slices, a legend names them.
       legend: legendOption(
@@ -318,6 +342,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
       marks: {
         pie: {
           table: slices,
+          members: reduced?.members,
           dimensions: [dimension.name],
           measures: [measure.name],
           // "Other" stands for several values: a click on it names none of them.
