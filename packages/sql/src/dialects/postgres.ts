@@ -6,7 +6,7 @@ import {
   varianceOf,
   widenedArithmetic,
 } from "../compile/functions.ts";
-import type { Compiled, Dialect, FunctionWriter, StoredText } from "../dialect.ts";
+import type { Compiled, Dialect, FunctionWriter, StoredRead, StoredText } from "../dialect.ts";
 import { join, param, raw, type Sql, sql } from "../sql.ts";
 import {
   dateTrunc,
@@ -134,6 +134,55 @@ const functions: Record<string, FunctionWriter> = {
     type: "string",
   }),
 };
+
+/** A `numeric` column's type, as `format_type` and the driver name it. */
+const NUMERIC_TYPE = /^numeric(?:\(|$)/;
+
+/**
+ * A `numeric` column (`Dialect.storedRead`), read as it is stored. It may
+ * hold not a number, and from PostgreSQL 14 the infinities, which its
+ * driver hands over as missing (`collect.ts` of `@novi/connectors`), as a
+ * double's are: the compiler makes such a value missing where it is used
+ * (`StoredRead.nonFinite`, `Dialect.finite`), so it sorts, groups, and
+ * compares as missing too. `SCALE` is missing exactly for those values, in
+ * every version, so nothing names an infinity a version before 14 cannot
+ * read. A comparison with a constant compares the column as stored and
+ * leaves them out; equality with a constant, which is finite, needs nothing
+ * beside it.
+ */
+function numericRead(column: Sql): StoredRead {
+  const present = sql`(SCALE(${column}) IS NOT NULL)`;
+  return {
+    sql: column,
+    column,
+    nonFinite: true,
+    equalsAsStored: true,
+    key: "numeric",
+    present,
+    absent: sql`(SCALE(${column}) IS NULL)`,
+    compare: (operator, constant) => {
+      const compared = sql`${column} ${raw(operator)} ${constant.sql}`;
+      return operator === "=" ? sql`(${compared})` : sql`(${compared} AND ${present})`;
+    },
+  };
+}
+
+/**
+ * A `date` column (`Dialect.storedRead`): `infinity` and `-infinity` read
+ * as missing, as its driver hands them over (`collect.ts` of
+ * `@novi/connectors`), so a date sorts, groups, and compares as the person
+ * sees it. A comparison of the stored column with a day (`TimeDialect.ordered`)
+ * checks the day is finite beside it, and needs no check between two days.
+ */
+function dateRead(column: Sql): StoredRead {
+  const present = sql`ISFINITE(${column})`;
+  return {
+    sql: sql`(CASE WHEN ${present} THEN ${column} END)`,
+    column,
+    present,
+    presentBetween: (from, to) => from !== undefined && to !== undefined,
+  };
+}
 
 /** PostgreSQL's text types, as `format_type` names them. */
 const TEXT_TYPE = /^(?:text|character varying|"char"|name)(?:\(|$)/;
@@ -289,10 +338,16 @@ export const postgres: Dialect = {
   },
   orderKey: nullsLast,
   storedText,
-  storedRead: (column, stored) =>
-    stored.baseType === "float" ? finiteRead(column, NEGATIVE_INFINITY, INFINITY) : undefined,
-  finite: (value) =>
-    sql`(CASE WHEN ${value} > ${NEGATIVE_INFINITY} AND ${value} < ${INFINITY} THEN ${value} END)`,
+  storedRead: (column, stored) => {
+    if (stored.baseType === "float") return finiteRead(column, NEGATIVE_INFINITY, INFINITY);
+    if (stored.baseType === "decimal" && NUMERIC_TYPE.test(stored.databaseType ?? ""))
+      return numericRead(column);
+    if (stored.baseType === "date" && stored.databaseType === "date") return dateRead(column);
+    return undefined;
+  },
+  // A value less itself is zero exactly where it is finite, for a double and a `numeric` alike:
+  // a `numeric` past a double's range compared with a double's infinity would fail.
+  finite: (value) => sql`(CASE WHEN ${value} - ${value} = 0 THEN ${value} END)`,
   overflow: "error",
   double: (value) => sql`CAST(${value} AS double precision)`,
   // PostgreSQL's own average of doubles fails where the squares it keeps leave the range.

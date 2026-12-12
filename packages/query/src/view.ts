@@ -415,6 +415,15 @@ function tiedText(
 /** The comparisons a place's condition makes. */
 export type PlaceOperator = "<" | "<=" | "=" | ">=" | ">";
 
+/**
+ * The types a place holds as the engine wrote them where it is `exact`
+ * (`PLACE_TEXT`): a time, which the engine may store finer than shown, and
+ * a date, which as shown (a day of the browser's calendar) may not read
+ * back as the day the engine holds: one before Christ, or past a year of
+ * four digits.
+ */
+const WRITTEN_PLACES: ReadonlySet<BaseType> = new Set(["datetime", "date"]);
+
 /** A time as the engine wrote it for a place (`TimeDialect.exactTime` of `@novi/sql`). */
 export const PLACE_TEXT = "novi-place-text";
 /** A time compared with what `PLACE_TEXT` wrote of it, read back as the engine holds it. */
@@ -516,7 +525,7 @@ export function windowResolveOptions(options: ResolveOptions = {}): ResolveOptio
  * are at or after `values`, past `equal` rows. The server seals it, and
  * the page never reads it.
  *
- * Where it is `exact`, its times are as the engine wrote them
+ * Where it is `exact`, its times and dates are as the engine wrote them
  * (`PLACE_TEXT`), at the engine's own precision, and it holds every key,
  * so `equal` counts only rows alike in every key. Otherwise its times are
  * as shown, to the millisecond, which the engine may store finer, so it
@@ -627,7 +636,7 @@ export function placeCondition(keys: readonly ReadingKey[], place: Place): Expr 
     const ascending = key.direction === "asc";
     const orMissing = (compared: Expr): Expr =>
       key.present === true ? compared : call("or", [compared, missing]);
-    const exactly = type === "datetime" && place.exact === true;
+    const exactly = WRITTEN_PLACES.has(type) && place.exact === true;
     if (exactly || key.bytes === true) {
       if (typeof value !== "string") return undefined;
       const compare = (operator: PlaceOperator): Expr =>
@@ -903,7 +912,7 @@ export function windowQuery(subject: WindowSubject): WindowQuery | ViewRefusal |
       subject,
       stage,
       keys,
-      (key) => typeOf.get(key.column) === "datetime",
+      (key) => WRITTEN_PLACES.has(typeOf.get(key.column) ?? "unknown"),
       names,
     );
     return { query: sourceOf(subject, [stage]), keys, offset, ...places };
@@ -1022,12 +1031,15 @@ export function windowQuery(subject: WindowSubject): WindowQuery | ViewRefusal |
     if (condition === undefined) return null;
     ordered.filters = [condition];
   }
-  // A group's time is an aggregate's: the earliest or latest of a time column.
+  // A group's time or date is its value's, or an aggregate's: the earliest or latest of such a
+  // column.
   const times = new Set<string>();
+  if (WRITTEN_PLACES.has(columns.find((each) => each.name === column)?.baseType ?? "unknown"))
+    times.add(GROUP_VALUE);
   for (const aggregate of aggregates) {
     const of = aggregate.of;
     if (of.kind !== "column" || (of.function !== "min" && of.function !== "max")) continue;
-    if (columns.find((each) => each.name === of.column)?.baseType === "datetime")
+    if (WRITTEN_PLACES.has(columns.find((each) => each.name === of.column)?.baseType ?? "unknown"))
       times.add(aggregate.name);
   }
   const places = placeColumnsOf(subject, ordered, keys, (key) => times.has(key.column), outputs);

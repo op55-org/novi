@@ -268,6 +268,10 @@ export const POSTGRES: EngineDescriptor = {
         aim: { postgres: 2, "postgres (server)": 1.7 },
         why: "the first 100 rows of each branch sorted again take a few hundredths of a millisecond on PGlite, against the first 100 of the key",
       },
+      "count by day": {
+        states: 2,
+        why: "a date may be infinite, which reads as missing: the days are grouped as stored, then each group read once and the infinite ones counted together",
+      },
       "first groups by a double kept in order": {
         perRow: 1,
         aim: { postgres: 2.3, "postgres (server)": 2.1 },
@@ -299,7 +303,8 @@ function postgresShape(rows: unknown[][]): PlanShape {
     Plans?: Node[];
     [key: string]: unknown;
   }
-  const guard = /'-?Infinity'::double precision/;
+  // A double compared with an infinity, or a number less itself compared with nothing (`finite`).
+  const guard = /'-?Infinity'::double precision|\((\S.*?) - \1\) = /;
   const shape = { scans: 0, states: 0, perRow: [] as string[], narrowed: [] as string[] };
   const walk = (node: Node, below: boolean) => {
     if (node["Relation Name"] !== undefined) shape.scans++;

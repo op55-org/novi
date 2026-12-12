@@ -61,9 +61,10 @@ export interface StoredText {
 
 /**
  * A column a data source stores read through an expression
- * (`Dialect.storedRead`): a double that is infinite or not a number read as
- * missing, a number offered as true or false read as "not zero", or a date
- * that names no day read as missing, for some. Every operation reads `sql`;
+ * (`Dialect.storedRead`): a double (or a decimal) that is infinite or not a
+ * number read as missing, a number offered as true or false read as "not
+ * zero", or a date that names no day or is infinite read as missing, for
+ * some: each as its driver hands it over. Every operation reads `sql`;
  * a comparison with a constant compares the column as stored where
  * `compare` or `present` says how, so the engine can still use its
  * indexes, sort keys, and zone maps.
@@ -114,7 +115,8 @@ export interface StoredRead {
   presentBetween?: ((from: string | undefined, to: string | undefined) => boolean) | undefined;
   /**
    * Set where `sql` is the stored column itself and may hold an infinity
-   * or not a number (a double): the compiler makes it missing
+   * or not a number (a double, or a decimal that holds them, as
+   * PostgreSQL's `numeric` does): the compiler makes it missing
    * (`Dialect.finite`) only where it is used in a way that would tell such
    * a value from missing (`Compiled.nonFinite`).
    */
@@ -417,10 +419,11 @@ export interface TimeDialect {
     | ((at: number, databaseType: string | undefined) => Sql | "before" | "after")
     | null;
   /**
-   * A time as the engine holds it, written as text that reads back as the
-   * same time, so a place in a table's reading stands exactly at a time the
-   * engine may hold finer than the millisecond it is shown to (`Place` of
-   * `@novi/query`). `write` gives `value` as text; `read` gives text
+   * A time or a date as the engine holds it, written as text that reads
+   * back as the same value, so a place in a table's reading stands exactly
+   * at a time the engine may hold finer than the millisecond it is shown to,
+   * and at a day a browser's calendar may name otherwise (one before
+   * Christ) (`Place` of `@novi/query`). `write` gives `value` as text; `read` gives text
    * `write` gave as a value of `value`'s own kind, which `value` compares
    * with as with itself. `value` is a time as an order sorts it
    * (`TimeOps.sortable`): its `databaseType` is set only where it is the
@@ -624,8 +627,10 @@ export interface Dialect extends RenderTarget {
       ) => StoredRead | undefined)
     | undefined;
   /**
-   * A double made missing where it is infinite or not a number. By the
-   * rules a value past a double's range is missing; the compiler passes a
+   * A number made missing where it is infinite or not a number: a double,
+   * or a decimal that may hold one (`StoredRead.nonFinite`), which it must
+   * not compare with a double's infinity. By the rules a value past a
+   * double's range is missing; the compiler passes a
    * value that may be one (`Compiled.nonFinite`) through this where it is
    * used, not at every step of arithmetic.
    */

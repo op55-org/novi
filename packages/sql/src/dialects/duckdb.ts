@@ -457,10 +457,26 @@ export const duckdb: Dialect = {
   },
   orderKey: nullsLast,
   storedText,
-  storedRead: (column, stored) =>
-    stored.baseType === "float"
-      ? finiteRead(column, raw("CAST('-Infinity' AS DOUBLE)"), raw("CAST('Infinity' AS DOUBLE)"))
-      : undefined,
+  storedRead: (column, stored) => {
+    if (stored.baseType === "float")
+      return finiteRead(
+        column,
+        raw("CAST('-Infinity' AS DOUBLE)"),
+        raw("CAST('Infinity' AS DOUBLE)"),
+      );
+    // A `DATE` of `infinity` or `-infinity` read as missing, as the driver hands it over, so it
+    // sorts, groups, and compares as the person sees it; a range of two days needs no check.
+    if (stored.baseType === "date" && stored.databaseType === "DATE") {
+      const present = sql`ISFINITE(${column})`;
+      return {
+        sql: sql`(CASE WHEN ${present} THEN ${column} END)`,
+        column,
+        present,
+        presentBetween: (from, to) => from !== undefined && to !== undefined,
+      };
+    }
+    return undefined;
+  },
   // DuckDB expands NULLIF into a CASE that copies its argument, out of sight
   // of the compiler's sharing (`share.ts`): nested, the copies multiply until
   // binding runs out of memory. So each value is written where it is used.

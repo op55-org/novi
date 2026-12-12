@@ -150,6 +150,10 @@ export const DUCKDB: EngineDescriptor = {
     duckdbShape(await explain(engine, request, "EXPLAIN (FORMAT JSON)")),
   differences: {
     costs: {
+      "count by day": {
+        states: 2,
+        why: "a date may be infinite, which reads as missing: the days are grouped as stored, then each group read once and the infinite ones counted together",
+      },
       "first rows by a double kept in order": {
         aim: 1.6,
         why: "no order is kept: every row is sorted, by the double read as finite",

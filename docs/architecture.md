@@ -669,7 +669,13 @@ filter's, and each subquery that passes the column on. A double stored as
 an infinity or as not a number (PostgreSQL, Redshift, DuckDB, ClickHouse;
 SQLite stores not a number as missing) is missing wherever a statement
 would tell it apart: found by "is missing", false in comparisons, grouped
-with the missing, and missing in an answer. A comparison with a constant
+with the missing, and missing in an answer. So is PostgreSQL's `numeric`
+not a number or infinite, which its driver hands over as missing: it is a
+number where `SCALE` says so, and is compared as stored only with that
+check beside it, since a `numeric` past a double's range cannot be
+compared with a double's infinity. So is a date stored as infinite
+(PostgreSQL's and DuckDB's `infinity`), a number where `ISFINITE` says so.
+A comparison with a constant
 compares the column as stored, bounded by the infinity on the far side
 (`x > 0` is `x > 0 AND x < +∞`), so indexes, sort keys, and zone maps
 still apply. Two such columns compared for equality (a join's key)
