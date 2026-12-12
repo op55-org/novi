@@ -178,6 +178,38 @@ describe("settings", () => {
 });
 
 describe("the instance's street map", () => {
+  it("keeps advanced choices open after correction and shows a refused test address by the field", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    api.changeSettings({
+      baseMap: {
+        version: 1,
+        tiles: "https://tiles.example/{z}/{x}/{y}",
+        attribution: { text: "Example", url: "https://example.org" },
+      },
+    });
+    openApp("/admin/settings", api);
+    const advanced = await screen.findByText("Advanced options");
+    await user.click(advanced);
+    const dark = screen.getByLabelText("Tile address for dark mode");
+    await user.type(dark, "invalid");
+    await user.click(advanced);
+    const save = screen.getByRole("button", { name: "Save changes" });
+    await user.click(save);
+    expect(dark.closest("details")?.open).toBe(true);
+    await user.clear(dark);
+    expect(dark.closest("details")?.open).toBe(true);
+    const tiles = screen.getByLabelText("Tile address");
+    await user.clear(tiles);
+    await user.paste("http://127.0.0.1:3186/{z}/{x}/{y}");
+    await user.click(save);
+    await screen.findByText(/NOVI_BASE_MAP_LOOPBACK_HTTP/);
+    expect(tiles.getAttribute("aria-invalid")).toBe("true");
+    expect(api.settingsRevision).toBe(1);
+    await user.clear(tiles);
+    expect(screen.queryByText(/NOVI_BASE_MAP_LOOPBACK_HTTP/)).toBeNull();
+  });
+
   it("starts off, checks addresses, fills a preset without saving it, then saves and removes it", async () => {
     const user = userEvent.setup();
     const api = new FakePeopleNovi();

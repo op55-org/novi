@@ -108,6 +108,14 @@ describe("the sentences", () => {
     ).toBe(
       "Ana Novak changed the settings (Site name: “Novi” to “Acme�”; Time zone: UTC to America/New York; Weeks start on: Monday to Sunday; Runs kept: 1 day to everything)",
     );
+    const map = {
+      version: 1,
+      tiles: "https://tiles.example/{z}/{x}/{y}",
+      attribution: { text: "Tiles", url: "https://example.org" },
+    };
+    expect(said([{ setting: "baseMap", from: map, to: { ...map, maxZoom: 18 } }])).toBe(
+      "Ana Novak changed the settings (Street map: changed)",
+    );
     expect(said([{ setting: "siteName", secret: true }])).toBe(
       "Ana Novak changed the settings (Site name: changed)",
     );

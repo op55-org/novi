@@ -1,4 +1,5 @@
 import { type BaseMap, baseMapSchema } from "@novi/core";
+import { useEffect, useRef } from "react";
 import { t } from "../../../i18n/index.ts";
 import { Button, Checkbox, Field, NumberField, Select, TextField } from "../../../ui/index.ts";
 
@@ -60,6 +61,11 @@ export function BaseMapFields({
     issues.find((issue) => issue.path.join(".").startsWith(key))?.message;
   const policies = baseMapSchema.shape.referrerPolicy.unwrap().options;
   const advancedError = problem("darkTiles") ?? problem("subdomains") ?? problem("maxZoom");
+  // Reveal a hidden error on submit. Let the person keep editing as it clears.
+  const advanced = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (advancedError && advanced.current) advanced.current.open = true;
+  }, [advancedError]);
   return (
     <>
       <Checkbox
@@ -111,7 +117,7 @@ export function BaseMapFields({
               placeholder="https://"
             />
           </Field>
-          <details open={advancedError ? true : undefined} className="settings-form__tiles">
+          <details ref={advanced} className="settings-form__tiles">
             <summary>{t("Advanced options")}</summary>
             <div>
               <Field label={t("Tile address for dark mode")} error={problem("darkTiles")}>

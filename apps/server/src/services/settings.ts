@@ -120,10 +120,11 @@ export async function updateSettings(
 ): Promise<SettingChange[]> {
   const { revision, ...changes } = input;
   if (changes.baseMap && !allowed(changes.baseMap, config)) {
-    throw new NoviError(
-      "invalid-request",
-      "Use HTTPS for tiles. A local HTTP test needs the host and port in NOVI_BASE_MAP_LOOPBACK_HTTP.",
-    );
+    const message =
+      "Use HTTPS for tiles. A local HTTP test needs the host and port in NOVI_BASE_MAP_LOOPBACK_HTTP.";
+    throw new NoviError("invalid-request", message, {
+      details: { issues: [{ path: "body.baseMap", message }] },
+    });
   }
   if (!(await bumpCounter(executor, SETTINGS_REVISION, revision, by.at))) {
     throw new NoviError(
