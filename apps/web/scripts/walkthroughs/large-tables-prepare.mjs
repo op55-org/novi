@@ -2,12 +2,13 @@
 // Prepares a running Novi for the large tables walkthroughs
 // (large-tables.steps and large-tables-phone.steps): writes a SQLite file
 // of 300,000 events into the data directory's `files` folder, adds it as
-// the data source "Shop events", and saves in the administrator's own
-// collection "Every event", a question that shows its table whole; "Events
-// by region and kind", a table of 30 rows grouped by region with a totals
-// row; and "Shop floor", a dashboard with a card of "Every event". Prints
-// the data source, the questions and the dashboard as `export NAME=value`
-// lines for the steps.
+// the data source "Shop events", with 12,000 tickets whose ids are past
+// 2^53, and saves in the administrator's own collection "Every event", a
+// question that shows its table whole; "Every ticket", the same of the
+// tickets; "Events by region and kind", a table of 30 rows grouped by
+// region with a totals row; and "Shop floor", a dashboard with a card of
+// "Every event". Prints the data source, the questions and the dashboard
+// as `export NAME=value` lines for the steps.
 //
 //   NOVI_SCREENSHOT_EMAIL=... NOVI_SCREENSHOT_PASSWORD=... \
 //     node scripts/walkthroughs/large-tables-prepare.mjs --base <url> --data-dir <dir>
@@ -26,8 +27,17 @@ const SOURCE = "Shop events";
 const QUESTION = "Every event";
 const SUMMARY = "Events by region and kind";
 const DASHBOARD = "Shop floor";
+const TICKETS_QUESTION = "Every ticket";
 const TABLE = "events";
 const ROWS = 300_000;
+const TICKETS = "tickets";
+/** More tickets than a run keeps, so the table reads on past them. */
+const TICKET_ROWS = 12_000;
+/**
+ * 2^53: ticket n's id is this and n, a whole number no double holds, and
+ * neighbouring ids share one.
+ */
+const PAST_DOUBLES = 9_007_199_254_740_992n;
 /** How long the new data source's first sync may take, in milliseconds. */
 const SYNC_TIMEOUT_MS = 60_000;
 
@@ -88,6 +98,15 @@ function writeFile(path) {
       regions[Math.floor(random() * regions.length)],
       amount,
     );
+  }
+  db.exec(`CREATE TABLE ${TICKETS} (
+    id INTEGER PRIMARY KEY,
+    position INTEGER NOT NULL,
+    subject TEXT NOT NULL
+  )`);
+  const ticket = db.prepare(`INSERT INTO ${TICKETS} (id, position, subject) VALUES (?, ?, ?)`);
+  for (let position = 1; position <= TICKET_ROWS; position++) {
+    ticket.run(PAST_DOUBLES + BigInt(position), position, kinds[position % kinds.length]);
   }
   db.exec("COMMIT");
   // Statistics, as a database someone keeps has: the engine's estimate of the table's rows.
@@ -167,26 +186,27 @@ async function main() {
   ).items;
   const find = (type, name) =>
     items.find((item) => item.type === type && item.name === name && !item.archived);
-  const query = (stage) => ({
+  const query = (stage, table) => ({
     type: "structured",
     version: 1,
     datasourceId: source.id,
-    source: { type: "table", schema: null, table: TABLE },
+    source: { type: "table", schema: null, table },
     stages: [stage],
   });
-  const save = async (name, stage, settings) =>
+  const save = async (name, stage, settings, table = TABLE) =>
     find("question", name) ??
     must(
       await admin("POST", "/api/v1/questions", {
         name,
         collectionId,
-        query: query(stage),
+        query: query(stage, table),
         visualization: { type: "table", settings },
       }),
       `Saving ${name}`,
     );
 
   const question = await save(QUESTION, {}, {});
+  const tickets = await save(TICKETS_QUESTION, {}, {}, TICKETS);
   const column = (name) => ({ type: "column", name });
   const summary = await save(
     SUMMARY,
@@ -237,6 +257,7 @@ async function main() {
   console.log(`export LARGE_SOURCE=${source.id}`);
   console.log(`export LARGE_QUESTION=${question.id}`);
   console.log(`export LARGE_SUMMARY=${summary.id}`);
+  console.log(`export LARGE_TICKETS=${tickets.id}`);
   console.log(`export LARGE_DASHBOARD=${dashboard.id}`);
 }
 

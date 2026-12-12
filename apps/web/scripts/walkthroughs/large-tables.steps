@@ -1,6 +1,7 @@
 # "Every event", a table of 300,000 rows (large-tables-prepare.mjs), far
 # more than the 10,000 rows a run keeps, at a laptop's width: the table
-# reads on from the database a window at a time as it is scrolled, the line
+# reads on from the database a window at a time as it is scrolled, its bar
+# standing for the rows one jump reaches, the line
 # under it says about how many rows there are and since when they are read,
 # and a cell of a row read on takes a click. A window that cannot be read
 # is said once, by the grid's notice under its rows, its rows one word
@@ -11,9 +12,10 @@
 # group the rows in the database, and a group opens, reads on, and stays
 # open through Refresh. Then
 # each other place a table reads on: a dashboard's card and the card
-# opened large, Browse data, and the SQL editor; and "Events by region and
-# kind", a table of 30 rows grouped with its totals. Prepare the
-# installation first:
+# opened large, Browse data, and the SQL editor; "Events by region and
+# kind", a table of 30 rows grouped with its totals; and "Every ticket",
+# whose ids are past 2^53, where rows read on show and copy their own.
+# Prepare the installation first:
 #
 #   node scripts/walkthroughs/large-tables-prepare.mjs --base <url> --data-dir <dir>
 #   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
@@ -22,13 +24,13 @@
 /question/${LARGE_QUESTION}
   expect=css=.viz-reading [role=row][aria-rowindex="2"]
   expect=text=About 300 thousand rows
-  expect=text=/Read since/
+  expect=text=/Opened/
   wait=800
   shot=01-reading
   # Scrolled down, as a person reading on does, until row 20,000 is read: twice what a run keeps.
   eval=(async () => { const box = document.querySelector(".viz-reading"); const scroller = box.querySelector(".hg-scroller"); const read = () => Math.max(0, ...[...box.querySelectorAll(".hg-body [role=row][aria-rowindex]:not([data-state])")].map((row) => Number(row.getAttribute("aria-rowindex")))); const height = box.querySelector(".hg-body [role=row][aria-rowindex]").getBoundingClientRect().height; for (let round = 0; round < 600 && read() < 20000; round++) { const notice = box.querySelector(".hg-status"); if (notice !== null && !notice.hidden) throw new Error("The table says: " + notice.textContent); if (box.querySelector(".hg-body [role=row][data-state]") === null) scroller.scrollTop += 500 * height; await new Promise((done) => setTimeout(done, 100)); } if (read() < 20000) throw new Error("The table stopped at row " + read() + "."); })()
   expect-none=css=.viz-reading .hg-body [aria-busy="true"]
-  expect=text=/Read since/
+  expect=text=/Opened/
   wait=600
   shot=02-deep
   # A cell of a row read on, past what the run kept, takes a click: what can be asked of its value.
@@ -44,23 +46,23 @@
   api-fail=**/api/v1/questions/*/window
   eval=(async () => { const scroller = document.querySelector(".viz-reading .hg-scroller"); const height = document.querySelector(".viz-reading .hg-body [role=row][aria-rowindex]").getBoundingClientRect().height; for (let round = 0; round < 50 && document.querySelector(".viz-reading .hg-body [role=row][data-state=failed]") === null; round++) { scroller.scrollTop += 500 * height; await new Promise((done) => setTimeout(done, 100)); } })()
   expect=css=.viz-reading .hg-status:visible:has-text("Some rows could not be read.")
-  eval=(() => { const box = document.querySelector(".viz-reading"); const shown = [...box.querySelectorAll("*")].filter((element) => element.closest("[aria-live]") === null && [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent.includes("Some rows could not be read"))); if (shown.length !== 1) throw new Error("Some rows could not be read is shown " + shown.length + " times."); if (!shown[0].matches(".hg-status")) throw new Error("Some rows could not be read is not said by the notice under the rows."); })()
+  eval=(() => { const box = document.querySelector(".viz-reading"); const shown = [...box.querySelectorAll("*")].filter((element) => element.closest("[aria-live]") === null && [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent.includes("Some rows could not be read"))); if (shown.length !== 1) throw new Error("Some rows could not be read is shown " + shown.length + " times."); if (shown[0].closest(".hg-status") === null) throw new Error("Some rows could not be read is not said by the notice under the rows."); })()
   eval=(() => { const unread = [...document.querySelectorAll(".viz-reading .hg-body [role=row][data-state=failed]")]; if (unread.length === 0) throw new Error("No row says it was not read."); const words = new Set(unread.map((row) => row.querySelector("[role=gridcell]").textContent)); if ([...words].join(", ") !== "Unread") throw new Error("Rows not read say " + [...words].join(", ") + "."); })()
-  expect=css=.viz-reading .viz__footer:has-text("Read since")
+  expect=css=.viz-reading .viz__footer:has-text("Opened")
   wait=400
   shot=04-failed
   api-reset
   click=css=.viz-reading .hg-status >> role=button[name="Retry"]
   expect-none=css=.viz-reading .hg-status:visible
   expect-none=css=.viz-reading .hg-body [aria-busy="true"]
-  expect=text=/Read since/
+  expect=text=/Opened/
   # Someone changes the data source's connection: the rows read so far no longer stand with rows
   # read now. The notice says so once, with Refresh, which reads again once the source's sync has
   # ended; the line under the table offers no second Refresh meanwhile.
   eval=(async () => { const path = "/api/v1/datasources/${LARGE_SOURCE}"; const read = await (await fetch(path)).json(); const changed = await fetch(path, { method: "PATCH", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ settingsVersion: read.settingsVersion, settings: read.settings }) }); if (!changed.ok) throw new Error("Changing the data source failed: " + changed.status); })()
   eval=(() => { const scroller = document.querySelector(".viz-reading .hg-scroller"); const height = document.querySelector(".viz-reading .hg-body [role=row][aria-rowindex]").getBoundingClientRect().height; scroller.scrollTop += 500 * height; })()
   expect=css=.viz-reading .hg-status:visible:has-text("These rows are out of date.")
-  eval=(() => { const box = document.querySelector(".viz-reading"); const shown = [...box.querySelectorAll("*")].filter((element) => element.closest("[aria-live]") === null && [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent.includes("These rows are out of date"))); if (shown.length !== 1) throw new Error("These rows are out of date is shown " + shown.length + " times."); if (!shown[0].matches(".hg-status")) throw new Error("These rows are out of date is not said by the notice under the rows."); })()
+  eval=(() => { const box = document.querySelector(".viz-reading"); const shown = [...box.querySelectorAll("*")].filter((element) => element.closest("[aria-live]") === null && [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent.includes("These rows are out of date"))); if (shown.length !== 1) throw new Error("These rows are out of date is shown " + shown.length + " times."); if (shown[0].closest(".hg-status") === null) throw new Error("These rows are out of date is not said by the notice under the rows."); })()
   expect=css=.viz-reading .hg-status >> role=button[name="Refresh"]
   expect-none=css=.viz-reading .viz__footer >> role=button[name="Refresh"]
   wait=400
@@ -68,16 +70,20 @@
   eval=(async () => { for (let round = 0; round < 300; round++) { const read = await (await fetch("/api/v1/datasources/${LARGE_SOURCE}")).json(); if (read.sync.status === "ok") return; if (read.sync.status === "failed") throw new Error("Its sync failed."); await new Promise((done) => setTimeout(done, 200)); } throw new Error("Its sync did not end."); })()
   click=css=.viz-reading .hg-status >> role=button[name="Refresh"]
   expect-none=css=.viz-reading .hg-status:visible
-  expect=text=/Read since/
+  expect=text=/Opened/
   expect-none=css=.viz-reading .hg-body [aria-busy="true"]
-  # The scrollbar stands for the estimate: dragged to its end, the table would jump past what one
-  # jump may skip. The notice says so once, with no Retry; the rows there say one word each.
-  eval=(() => { const scroller = document.querySelector(".viz-reading .hg-scroller"); scroller.dataset.walkthroughTop = String(scroller.scrollTop); scroller.scrollTop = scroller.scrollHeight; })()
-  expect=css=.viz-reading .hg-status:visible:has-text("This table can jump at most 100,000 rows")
-  expect-none=css=.viz-reading .hg-status >> role=button
-  eval=(async () => { const refused = () => [...document.querySelectorAll(".viz-reading .hg-body [role=row][data-state=refused]")]; for (let round = 0; round < 50 && refused().length === 0; round++) await new Promise((done) => setTimeout(done, 100)); const unread = refused(); if (unread.length === 0) throw new Error("No row says it was not read: " + [...document.querySelectorAll(".viz-reading .hg-body [role=row][aria-rowindex]")].map((row) => row.getAttribute("aria-rowindex") + ":" + row.getAttribute("data-state") + ":" + (row.textContent ?? "").slice(0, 12)).join(" ") + " top " + document.querySelector(".viz-reading .hg-scroller").scrollTop + " of " + document.querySelector(".viz-reading .hg-scroller").scrollHeight); const words = new Set(unread.map((row) => row.querySelector("[role=gridcell]").textContent)); if ([...words].join(", ") !== "Unread") throw new Error("Rows not read say " + [...words].join(", ") + "."); })()
+  # The scrollbar stands for the rows one jump reaches past the furthest read: dragged to its end,
+  # the rows there are read, and the bar grows by the next jump. The line still says the table's
+  # estimate.
+  eval=(() => { const scroller = document.querySelector(".viz-reading .hg-scroller"); scroller.dataset.walkthroughTop = String(scroller.scrollTop); scroller.dataset.walkthroughHeight = String(scroller.scrollHeight); scroller.scrollTop = scroller.scrollHeight; })()
+  eval=(async () => { const box = document.querySelector(".viz-reading"); const scroller = box.querySelector(".hg-scroller"); const inView = () => { const at = scroller.getBoundingClientRect(); return [...box.querySelectorAll(".hg-body [role=row][aria-rowindex]")].filter((row) => { const each = row.getBoundingClientRect(); return each.bottom > at.top + 32 && each.top < at.bottom; }); }; for (let round = 0; round < 100; round++) { const notice = box.querySelector(".hg-status"); if (notice !== null && !notice.hidden) throw new Error("The table says: " + notice.textContent); const rows = inView(); if (rows.length > 0 && rows.every((row) => !row.hasAttribute("data-state"))) break; await new Promise((done) => setTimeout(done, 100)); } const unread = inView().filter((row) => row.hasAttribute("data-state")); if (unread.length > 0) throw new Error("Rows at the bar's end not read: " + unread.map((row) => row.getAttribute("aria-rowindex")).join(", ") + "."); const before = Number(scroller.dataset.walkthroughHeight); for (let round = 0; round < 50 && scroller.scrollHeight <= before; round++) await new Promise((done) => setTimeout(done, 100)); if (scroller.scrollHeight <= before) throw new Error("The bar did not grow past " + before + "."); })()
+  expect-none=css=.viz-reading .hg-status:visible
+  expect=text=About 300 thousand rows
   wait=400
-  shot=05b-too-far
+  shot=05b-bar-end
+  # No place on the bar asks past what a jump may skip; asked of the server, such a window is
+  # refused in the reading's words.
+  eval=(async () => { const path = "/api/v1/questions/${LARGE_QUESTION}"; const question = await (await fetch(path)).json(); const answer = await fetch(path + "/window", { method: "POST", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ revision: question.revision, reading: null, view: { version: 1, sort: [] }, window: { part: "rows", parent: [], after: null, skip: 100001, limit: 10 } }) }); const text = await answer.text(); if (!text.includes("This table can jump at most 100,000 rows past the last rows it read.")) throw new Error("A window past the bound answered " + answer.status + ": " + text.slice(0, 300)); })()
   # Back among the rows read: those in view are read.
   eval=(() => { const scroller = document.querySelector(".viz-reading .hg-scroller"); scroller.scrollTop = Number(scroller.dataset.walkthroughTop); })()
   eval=(async () => { const deepest = () => Math.max(0, ...[...document.querySelectorAll(".viz-reading .hg-body [role=row][aria-rowindex]:not([data-state])")].map((row) => Number(row.getAttribute("aria-rowindex")))); for (let round = 0; round < 100 && deepest() < 20000; round++) await new Promise((done) => setTimeout(done, 100)); if (deepest() < 20000) throw new Error("Back among the rows read, row " + deepest() + " is the deepest read in view."); })()
@@ -115,7 +121,7 @@
   wait=600
   shot=08-grouped
   # A group's row has no checkbox: in a table, selecting rows only copies them.
-  expect-none=css=.viz-reading .hg-check:visible
+  expect-none=css=.viz-reading .hg-check
   click=role=button[name="Close Settings"]
   # A group opens, and its rows read on as the table does.
   click=css=.viz-reading [role=row][aria-expanded="false"] .hg-toggle >> nth=0
@@ -127,10 +133,13 @@
   expect-none=css=.viz-reading [aria-busy="true"]
   wait=600
   shot=10-group-deep
-  # Refresh reads again; the group is still there, so it stays open.
+  # Refresh reads again, and the view stays where it was, deep in the open group: the same row at
+  # the top, read again. Back at the top, the group is still open.
+  eval=(() => { const box = document.querySelector(".viz-reading"); const scroller = box.querySelector(".hg-scroller"); const at = scroller.getBoundingClientRect(); const top = [...box.querySelectorAll(".hg-body [role=row][aria-rowindex]")].filter((row) => row.getBoundingClientRect().bottom > at.top + 40).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0]; if (top === undefined) throw new Error("No row in view."); scroller.dataset.walkthroughTop = String(scroller.scrollTop); scroller.dataset.walkthroughRow = top.getAttribute("aria-rowindex"); })()
   click=css=.viz-reading >> role=button[name="Refresh"]
   expect-none=css=.viz-reading [aria-busy="true"]
-  expect=text=/Read since/
+  expect=text=/Opened/
+  eval=(async () => { const box = document.querySelector(".viz-reading"); const scroller = box.querySelector(".hg-scroller"); const row = scroller.dataset.walkthroughRow; const held = () => { const found = box.querySelector('.hg-body [role=row][aria-rowindex="' + row + '"]'); if (found === null) return false; if (found.hasAttribute("data-state")) return false; const at = scroller.getBoundingClientRect(); const each = found.getBoundingClientRect(); return each.bottom > at.top && each.top < at.bottom; }; for (let round = 0; round < 100 && !held(); round++) await new Promise((done) => setTimeout(done, 100)); if (!held()) throw new Error("After Refresh, row " + row + " is not read in view; the view is at " + scroller.scrollTop + " of " + scroller.dataset.walkthroughTop + "."); if (Math.abs(scroller.scrollTop - Number(scroller.dataset.walkthroughTop)) > 64) throw new Error("After Refresh, the view moved from " + scroller.dataset.walkthroughTop + " to " + scroller.scrollTop + "."); })()
   wait=600
   shot=10b-group-refreshed
   eval=(() => { document.querySelector(".viz-reading .hg-scroller").scrollTop = 0; })()
@@ -140,7 +149,7 @@
 # The question on a dashboard: its card reads on as it is scrolled.
 /dashboard/${LARGE_DASHBOARD}
   expect=css=[data-card-id] .viz-reading [role=row][aria-rowindex="2"]
-  expect=css=[data-card-id] >> text=/Read since/
+  expect=css=[data-card-id] >> text=/Opened/
   eval=(async () => { const box = document.querySelector("[data-card-id] .viz-reading"); const scroller = box.querySelector(".hg-scroller"); const read = () => Math.max(0, ...[...box.querySelectorAll(".hg-body [role=row][aria-rowindex]:not([data-state])")].map((row) => Number(row.getAttribute("aria-rowindex")))); const height = box.querySelector(".hg-body [role=row][aria-rowindex]").getBoundingClientRect().height; for (let round = 0; round < 600 && read() < 12000; round++) { const notice = box.querySelector(".hg-status"); if (notice !== null && !notice.hidden) throw new Error("The card says: " + notice.textContent); if (box.querySelector(".hg-body [role=row][data-state]") === null) scroller.scrollTop += 500 * height; await new Promise((done) => setTimeout(done, 100)); } if (read() < 12000) throw new Error("The card stopped at row " + read() + "."); })()
   expect-none=css=[data-card-id] .viz-reading .hg-body [aria-busy="true"]
   wait=600
@@ -160,7 +169,7 @@
   expect=css=.viz-reading [role=row][aria-rowindex="2"]
   eval=(async () => { const box = document.querySelector(".viz-reading"); const scroller = box.querySelector(".hg-scroller"); const read = () => Math.max(0, ...[...box.querySelectorAll(".hg-body [role=row][aria-rowindex]:not([data-state])")].map((row) => Number(row.getAttribute("aria-rowindex")))); const height = box.querySelector(".hg-body [role=row][aria-rowindex]").getBoundingClientRect().height; for (let round = 0; round < 600 && read() < 12000; round++) { const notice = box.querySelector(".hg-status"); if (notice !== null && !notice.hidden) throw new Error("The table says: " + notice.textContent); if (box.querySelector(".hg-body [role=row][data-state]") === null) scroller.scrollTop += 500 * height; await new Promise((done) => setTimeout(done, 100)); } if (read() < 12000) throw new Error("The table stopped at row " + read() + "."); })()
   expect-none=css=.viz-reading .hg-body [aria-busy="true"]
-  expect=text=/Read since/
+  expect=text=/Opened/
   wait=600
   shot=13-browse
 
@@ -184,7 +193,7 @@
   expect=css=.viz-reading [role=row][aria-rowindex="2"]
   eval=(async () => { const box = document.querySelector(".viz-reading"); const scroller = box.querySelector(".hg-scroller"); const read = () => Math.max(0, ...[...box.querySelectorAll(".hg-body [role=row][aria-rowindex]:not([data-state])")].map((row) => Number(row.getAttribute("aria-rowindex")))); const height = box.querySelector(".hg-body [role=row][aria-rowindex]").getBoundingClientRect().height; for (let round = 0; round < 600 && read() < 12000; round++) { const notice = box.querySelector(".hg-status"); if (notice !== null && !notice.hidden) throw new Error("The answer says: " + notice.textContent); if (box.querySelector(".hg-body [role=row][data-state]") === null) scroller.scrollTop += 500 * height; await new Promise((done) => setTimeout(done, 100)); } if (read() < 12000) throw new Error("The answer stopped at row " + read() + "."); })()
   expect-none=css=.viz-reading .hg-body [aria-busy="true"]
-  expect=text=/Read since/
+  expect=text=/Opened/
   wait=600
   shot=15-sql
 
@@ -194,7 +203,7 @@
   expect=css=.viz-grid [role=row][aria-expanded="false"]
   click=css=.viz-grid [role=row][aria-expanded="false"] .hg-toggle >> nth=1
   expect=css=.viz-grid [role=row][aria-expanded="true"]
-  expect-none=css=.viz-grid .hg-check:visible
+  expect-none=css=.viz-grid .hg-check
   wait=600
   shot=16-groups-here
   # A click on a group's row selects its rows, it shows so, and the keyboard's copy writes them.
@@ -208,3 +217,25 @@
   expect-focus=css=.viz-grid .hg-scroller [role=gridcell]
   press=ControlOrMeta+c
   eval=(() => { const text = String(window.noviCopied); if (text.split("\n").length < 3) throw new Error("The copy wrote " + JSON.stringify(text) + "."); })()
+
+# "Every ticket": 12,000 tickets whose ids are past 2^53, where neighbouring ids share a double.
+# Read on past what a run keeps, three neighbouring rows show their own ids, and copy them.
+/question/${LARGE_TICKETS}
+  expect=css=.viz-reading [role=row][aria-rowindex="2"]
+  eval=(async () => { const box = document.querySelector(".viz-reading"); const scroller = box.querySelector(".hg-scroller"); const read = () => Math.max(0, ...[...box.querySelectorAll(".hg-body [role=row][aria-rowindex]:not([data-state])")].map((row) => Number(row.getAttribute("aria-rowindex")))); const height = box.querySelector(".hg-body [role=row][aria-rowindex]").getBoundingClientRect().height; for (let round = 0; round < 600 && read() < 10600; round++) { const notice = box.querySelector(".hg-status"); if (notice !== null && !notice.hidden) throw new Error("The table says: " + notice.textContent); if (box.querySelector(".hg-body [role=row][data-state]") === null) scroller.scrollTop += 200 * height; await new Promise((done) => setTimeout(done, 100)); } if (read() < 10600) throw new Error("The table stopped at row " + read() + "."); })()
+  expect-none=css=.viz-reading .hg-body [aria-busy="true"]
+  eval=(() => { const box = document.querySelector(".viz-reading"); const heads = [...box.querySelectorAll("[role=columnheader][aria-colindex]")]; const column = (title) => { const head = heads.find((each) => each.textContent.trim().toLowerCase() === title); if (head === undefined) throw new Error("No column " + title + " among " + heads.map((each) => each.textContent.trim()).join(", ") + "."); return head.getAttribute("aria-colindex"); }; const id = column("id"); const position = column("position"); const view = box.querySelector(".hg-scroller").getBoundingClientRect(); const rows = [...box.querySelectorAll(".hg-body [role=row][aria-rowindex]:not([data-state])")].filter((row) => { const at = row.getBoundingClientRect(); return Number(row.getAttribute("aria-rowindex")) > 10001 && at.top >= view.top + 48 && at.bottom <= view.bottom - 48; }).sort((a, b) => Number(a.getAttribute("aria-rowindex")) - Number(b.getAttribute("aria-rowindex"))); if (rows.length < 3) throw new Error("Fewer than three rows read on are in view."); const three = rows.slice(0, 3); const cell = (row, at) => row.querySelector('[role=gridcell][aria-colindex="' + at + '"]'); const digits = (text) => text.replace(/[^0-9]/g, ""); const shown = three.map((row) => { const own = digits(cell(row, id).textContent); const expected = String(9007199254740992n + BigInt(digits(cell(row, position).textContent))); if (own !== expected) throw new Error("Row " + row.getAttribute("aria-rowindex") + " shows the id " + own + ", not " + expected + "."); return own; }); if (new Set(shown).size !== 3) throw new Error("Three neighbouring rows show the ids " + shown.join(", ") + "."); window.noviShown = shown; cell(three[0], id).setAttribute("data-walkthrough", "ticket"); })()
+  eval=(() => { window.noviCopied = []; window.addEventListener("copy", (event) => { window.noviCopied.push(event.clipboardData.getData("text/plain")); }); })()
+  click=css=.viz-reading [data-walkthrough="ticket"]
+  expect=role=menu[name="Explore this value"]
+  press=Escape
+  expect-none=role=menu[name="Explore this value"]
+  expect-focus=css=.viz-reading .hg-scroller [role=gridcell]
+  press=ControlOrMeta+c
+  press=ArrowDown
+  press=ControlOrMeta+c
+  press=ArrowDown
+  press=ControlOrMeta+c
+  eval=(() => { const copied = window.noviCopied.map((text) => text.replace(/[^0-9]/g, "")); if (JSON.stringify(copied) !== JSON.stringify(window.noviShown)) throw new Error("Copied " + JSON.stringify(window.noviCopied) + " of rows showing " + JSON.stringify(window.noviShown) + "."); })()
+  wait=400
+  shot=17-tickets
