@@ -153,7 +153,12 @@ export function digitsOf(result: ResultSet, name: string, value: number): string
 
 /** The digits a row of a column carried as digits holds, as the suite writes them; undefined for none. */
 export function rowDigits(result: ResultSet, name: string, row: number): string | undefined {
-  return placedColumn(result, name)?.digits[row];
+  return placedColumn(origins.get(result) ?? result, name)?.digits[row];
+}
+
+/** The unplaced result, for the actual grid model and for exact expectations. */
+export function sourceResult(result: ResultSet): ResultSet {
+  return origins.get(result) ?? result;
 }
 
 /** Put both periods on an integer scale before subtracting, even when they are a double apart. */
@@ -174,6 +179,26 @@ export function shareOfGoal(text: string, goal: number): number {
   return held !== undefined && held < BigInt(goal) * 10n ** BigInt(scale)
     ? 0.9999999999999999
     : share;
+}
+
+/** Add the rows as whole units at the column's finest place, independent of chart arithmetic. */
+export function rowSum(
+  result: ResultSet,
+  field: string,
+  rows: readonly number[],
+): string | undefined {
+  const values = rows.flatMap((row) => rowDigits(result, field, row) ?? []);
+  return sumTexts(values);
+}
+
+/** Add decimal text at a common precision using the suite's integer parser. */
+export function sumTexts(values: readonly string[]): string | undefined {
+  if (!values.length) return undefined;
+  const scale = values.reduce((max, digits) => Math.max(max, digits.split(".")[1]?.length ?? 0), 0);
+  return written(
+    values.reduce((sum, value) => sum + (units(value, scale) ?? 0n), 0n),
+    scale,
+  );
 }
 
 /**

@@ -381,10 +381,11 @@ describe("the result rows behind a mark", () => {
         const drawing = chart((await draw("radar", result)).drawing);
         const mark = drawing.marks.radar;
         if (!mark) throw new Error("no radar");
+        if (additive) expect(mark.members?.[0]).toEqual([0, 1]);
         const click = itemClick(mark.table, {
           markId: "radar",
           groups: [],
-          ...(additive ? { positions: [0, 1] } : { row: 0 }),
+          row: 0,
         });
         expect(clickedValues(click, { result, drawing })).toEqual([
           { column: "skill", value: "Speed" },

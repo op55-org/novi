@@ -72,7 +72,7 @@ export function numberAt(table: HercegTable, field: string, row: number): number
 type FormatSpec = Exclude<NonNullable<FieldDisplay["format"]>, false>;
 
 /** Intl formats are compacted in place; patterns (durations, units) are written in full. */
-function compactFormat(format: FormatSpec | undefined): FormatSpec | undefined {
+export function compactFormat(format: FormatSpec | undefined): FormatSpec | undefined {
   const compact = {
     notation: "compact",
     maximumFractionDigits: 1,

@@ -37,7 +37,9 @@ import {
   digitsOf,
   placedResult,
   rowDigits,
+  rowSum,
   shareOfGoal,
+  sourceResult,
   writeDigits,
 } from "./numbers.ts";
 import { omissionFaults, reported } from "./omissions.ts";
@@ -438,7 +440,16 @@ function chartFaults(
   const tooltips = tooltipsOf(drawing, marks, SIZE, titles);
   faults.push(...markTextFaults(read, marks, result, naming, stored));
   faults.push(
-    ...labelTooltipFaults(read, marks, result, naming, stored, tooltips, annotationWords(drawing)),
+    ...labelTooltipFaults(
+      read,
+      marks,
+      result,
+      naming,
+      stored,
+      tooltips,
+      annotationWords(drawing),
+      drawing.issues?.some((issue) => issue.reason === "approximate"),
+    ),
   );
   faults.push(...tooltipFaults(marks, result, naming, tooltips, stored));
   faults.push(...descriptionFaults(read, marks, result, naming));
@@ -2073,7 +2084,7 @@ function gridFaults(
   result: ResultSet,
   stored: StoredSettings,
 ): string[] {
-  const model = createGridModel(gridModelOptions(drawing, toHercegTable(result)));
+  const model = createGridModel(gridModelOptions(drawing, toHercegTable(sourceResult(result))));
   // A grouped table, every group open, shows each row once under its groups' rows.
   if (model.groups !== null) model.expandAll();
   const records = [...Array(model.rowCount).keys()].filter((row) => model.row(row).kind === "row");
@@ -2090,6 +2101,19 @@ function gridFaults(
     const display = declared(found, stored);
     const where = { locale: drawing.locale ?? "en-US", timeZone: drawing.timeZone ?? "UTC" };
     const values = numbersOf(result, field);
+    if (drawing.totals?.[field] && model.totalsRow) {
+      const digits = rowSum(
+        result,
+        field,
+        records.map((row) => model.rowAt(row)),
+      );
+      if (digits !== undefined) {
+        const expected = writeDigits(digits, display.format, where.locale);
+        const shown = model.totalsRow.textAt(index);
+        if (expected !== shown)
+          faults.push(`the table totals ${field} to ${shown} instead of ${expected}`);
+      }
+    }
     for (const row of records) {
       const value = values[model.rowAt(row)] ?? Number.NaN;
       // A missing value is written as the grid writes them all.
@@ -2143,7 +2167,7 @@ function pivotFaults(
   result: ResultSet,
   stored: StoredSettings,
 ): string[] {
-  const options = pivotModelOptions(drawing, toHercegTable(result));
+  const options = pivotModelOptions(drawing, toHercegTable(sourceResult(result)));
   const model = createPivotGridModel(options);
   const faults: string[] = [];
   // Each cell's rows in the result, by the two groupings.
@@ -2186,10 +2210,13 @@ function pivotFaults(
         expected.push(held.length > 1 ? (apart.get(measure) ?? "") : display.text(held[0] ?? null));
       } else {
         // A sum of no values is no value, not zero.
+        const digits = rowSum(result, measure, own);
         expected.push(
-          display.format(
-            finite.length === 0 ? Number.NaN : finite.reduce((sum, value) => sum + value, 0),
-          ),
+          digits !== undefined
+            ? writeDigits(digits, declaredOwn.format, where.locale)
+            : display.format(
+                finite.length === 0 ? Number.NaN : finite.reduce((sum, value) => sum + value, 0),
+              ),
         );
       }
     }

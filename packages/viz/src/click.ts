@@ -190,6 +190,13 @@ function itemValues(
   // An item of one row: its groupings and the measure it shows, read from
   // the row. A row the chart filled in is no row of the result: it stands
   // for its groupings alone.
+  // A range stands for the entire bin even when only one row falls in it.
+  if (
+    target.provenance?.groups.some(
+      (group) => "from" in group && mark.dimensions.includes(group.field),
+    )
+  )
+    return out;
   const positions = target.rows?.().positions;
   const row = positions?.length === 1 ? positions[0] : positions?.length ? undefined : target.row;
   if (row === undefined && positions?.length && !out.length) {
@@ -215,11 +222,12 @@ function itemValues(
           ),
         );
     }
-    if (mark.filled?.[row]) return out;
+    const members = mark.members?.[row];
+    if (mark.filled?.[row] || (members && members.length !== 1)) return out;
     // Only tables of actual rows have original positions. A synthetic
     // table (gathered slices, a stack with gaps) owns its dimensions.
-    if (hasOriginalRows(mark.table) || resultOf(mark.table) !== undefined) {
-      const at = originalRow(mark.table, row);
+    if (members || hasOriginalRows(mark.table) || resultOf(mark.table) !== undefined) {
+      const at = members?.[0] ?? originalRow(mark.table, row);
       result.columns.forEach((column, index) => {
         if (column.role !== "dimension" || seen.has(column.name)) return;
         const data = result.data[index];
@@ -232,7 +240,9 @@ function itemValues(
       add(
         fromValue(
           column,
-          exactly(result, column, fromKey(readField(mark.table, measure, row))),
+          members
+            ? valueAt(result.data[result.columns.indexOf(column)] ?? [], members[0] ?? 0)
+            : exactly(result, column, fromKey(readField(mark.table, measure, row))),
           result.timeZone,
         ),
       );

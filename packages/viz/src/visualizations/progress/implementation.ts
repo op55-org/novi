@@ -10,7 +10,7 @@ import {
   writeValue,
 } from "../../charts/single.ts";
 import type { StoredSettings, TileDrawing, VisualizationImplementation } from "../../contracts.ts";
-import { compareDigits, digitsOf, ratio } from "../../exact.ts";
+import { digitsOf, shareOf } from "../../exact.ts";
 import { fieldKind } from "../../fields.ts";
 import { beyondFirst, IssueList } from "../../issues.ts";
 import { SettingsReader, titleSection } from "../../settings.ts";
@@ -73,13 +73,10 @@ export const implementation: VisualizationImplementation<ProgressSettings> = {
     const value = numberAt(table, column.name, 0);
     const written = writeValue(input, fields, column, value);
     const goal = digitsOf(settings.goal);
-    const below = value !== null && goal !== undefined && compareDigits(written.digits, goal) < 0;
-    const portion =
+    const share =
       value === null || !Number.isFinite(value) || goal === undefined
         ? null
-        : ratio(written.digits, goal);
-    // A share one digit short of the goal can round to one in a double.
-    const share = below && portion === 1 ? 1 - Number.EPSILON / 2 : portion;
+        : shareOf(written.digits, goal);
     // A tile shows the first row: the others are counted.
     const issues = new IssueList(input);
     beyondFirst(issues, column.name, result.rowCount);

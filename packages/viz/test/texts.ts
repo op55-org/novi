@@ -6,6 +6,7 @@ import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
 import type { DrawingRead, Writing } from "./drawn.ts";
+import { rowSum, sumTexts } from "./numbers.ts";
 import { decoded } from "./omissions.ts";
 import {
   type DataMark,
@@ -371,15 +372,18 @@ export function markTextFaults(
   const left = [...amounts];
   for (const writing of onMarks(read)) {
     // A text of parts ("9,412 · 100%"), each a name, a number, or a name and its number.
-    const parts = writing.text.split(" · ").flatMap((part) => {
-      const named = /^(.*\S)\s+(\S+)$/.exec(part);
-      return writtenNumber(part) === undefined &&
-        named !== null &&
-        writtenNumber(named[2] ?? "") !== undefined &&
-        ![...allowedNames].some((name) => names(part, name))
-        ? [named[1] ?? "", named[2] ?? ""]
-        : [part];
-    });
+    const parts = writing.text
+      .replace(/(^| )≈(?=\d)/g, "$1")
+      .split(" · ")
+      .flatMap((part) => {
+        const named = /^(.*\S)\s+(\S+)$/.exec(part);
+        return writtenNumber(part) === undefined &&
+          named !== null &&
+          writtenNumber(named[2] ?? "") !== undefined &&
+          ![...allowedNames].some((name) => names(part, name))
+          ? [named[1] ?? "", named[2] ?? ""]
+          : [part];
+      });
     for (const part of parts) {
       // A name that looks like a number (a year's node) is a name.
       if ([...allowedNames].some((name) => part === name)) continue;
@@ -872,13 +876,29 @@ function stepTitleFaults(
     }
     const { roles, added } = waterfallRoles(spec, result, stored);
     const totals = balances(spec, result, stored);
+    const decimalAmount = new Intl.NumberFormat("en-US", {
+      useGrouping: false,
+      maximumSignificantDigits: 21,
+    });
+    let contributors: number[] = [];
+    let amounts: string[] = [];
+    const writtenTotal = (at: number) =>
+      naming.amount(
+        y,
+        rowSum(result, y, contributors) ??
+          (amounts.length ? Number(sumTexts(amounts)) : (totals[at] ?? 0)),
+      );
     let at = 0;
     for (let row = 0; row < result.rowCount; row++) {
       const role = roles[row];
       const value = rowValue(result, y, row);
       const amount = typeof value === "number" && Number.isFinite(value) ? value : undefined;
       if (role === undefined || (role !== "total" && amount === undefined)) continue;
-      const total = naming.written(y, totals[at] ?? 0);
+      if (role === "absolute") contributors = [row];
+      if (role === "relative") contributors.push(row);
+      if (role === "absolute") amounts = [];
+      if (role !== "total" && amount !== undefined) amounts.push(decimalAmount.format(amount));
+      const total = writtenTotal(at);
       at++;
       const name = naming.value(x, keyOf(rowValue(result, x, row)));
       if (role === "relative" && amount !== undefined) {
@@ -887,7 +907,7 @@ function stepTitleFaults(
       } else expected.push(`${name}\ntotal ${total}`);
     }
     // A total is added after the steps, where there are any.
-    if (added && at > 0) expected.push(`Total\ntotal ${naming.written(y, totals[at] ?? 0)}`);
+    if (added && at > 0) expected.push(`Total\ntotal ${writtenTotal(at)}`);
   }
   const left = [...expected];
   let strays = 0;
@@ -1000,6 +1020,7 @@ export function labelTooltipFaults(
   stored: StoredSettings,
   tooltips: Tooltips,
   annotated: ReadonlySet<string> = new Set(),
+  approximate = false,
 ): string[] {
   const said: { text: string; value: number; half: number }[] = [];
   if ("titles" in tooltips && tooltips.titles !== undefined) {
@@ -1045,6 +1066,9 @@ export function labelTooltipFaults(
           (!share || one.text.endsWith("%")) &&
           Math.abs(one.value - own.value) <= Math.max(one.half, own.half) * (1 + 1e-9),
       );
+      // A layout's value label is native, even when the tooltip reads
+      // the exact sum. The chart must name that approximation.
+      if (approximate && !share && marks.some((mark) => mark.spec.type === "funnel")) continue;
       // A step's rise is written with its sign, whether its tooltip writes it or not.
       const bare = text.startsWith("+") ? text.slice(1) : text;
       const spelled = (one: { text: string }) => one.text.replaceAll("−", "-").replace(/^\+/, "");
@@ -1084,7 +1108,10 @@ function partRows(
       drawn = undefined;
     }
   }
-  const parts = new Map<string, { name: string; head: string | undefined; values: number[] }>();
+  const parts = new Map<
+    string,
+    { name: string; head: string | undefined; values: number[]; rows: number[] }
+  >();
   for (let row = 0; row < result.rowCount; row++) {
     const amount = rowValue(result, value, row);
     if (typeof amount !== "number" || !Number.isFinite(amount)) continue;
@@ -1096,20 +1123,21 @@ function partRows(
       name: naming.value(name, key, !heatmap),
       head: head === undefined ? undefined : naming.value(head, at),
       values: [],
+      rows: [],
     };
+    part.rows.push(row);
     part.values.push(amount);
     parts.set(`${at}\u0000${key}`, part);
   }
   const summed = !heatmap || spec.reduce === "sum";
-  // A cell writes its value as its display does; a slice or a stage, its
-  // amount (`Naming.amount`).
-  const write = heatmap ? naming.written.bind(naming) : naming.amount.bind(naming);
   return [...parts.values()].map((part) => ({
     label: part.name,
-    value: write(
-      value,
-      summed ? part.values.reduce((sum, one) => sum + one, 0) : (part.values.at(-1) ?? 0),
-    ),
+    value: summed
+      ? naming.amount(
+          value,
+          rowSum(result, value, part.rows) ?? part.values.reduce((sum, one) => sum + one, 0),
+        )
+      : naming.written(value, part.values.at(-1) ?? 0),
     place: part.head ?? naming.measure(value, false),
   }));
 }

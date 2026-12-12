@@ -391,6 +391,23 @@ interface Clicked {
   apart: number[];
 }
 
+/** Each spoke and shape stands for the months it added, or the last retained month. */
+function radarRows(result: ResultSet, rows: number[], shape: Record<string, unknown>): number[][] {
+  const fields = [shape.category, shape.series].filter(
+    (name): name is string => typeof name === "string",
+  );
+  const groups = new Map<string, number[]>();
+  for (const row of rows) {
+    const amount = valueIn(result, String(shape.value), row);
+    if (amount == null || !Number.isFinite(Number(amount))) continue;
+    const key = JSON.stringify(fields.map((field) => valueIn(result, field, row)));
+    const held = shape.reduce === "sum" ? (groups.get(key) ?? []) : [];
+    held.push(row);
+    groups.set(key, held);
+  }
+  return [...groups.values()].sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0));
+}
+
 /** The items of a chart, each clicked: Herceg's list where it lists a mark's items, else a row each. */
 function chartClicks(
   drawing: ChartDrawing,
@@ -424,19 +441,7 @@ function chartClicks(
             );
           })
         : shape?.type === "radar"
-          ? original.filter((row, index) => {
-              if (shape.reduce === "sum") return true;
-              const fields = [shape.category, shape.series].filter(
-                (name): name is string => typeof name === "string",
-              );
-              return !original
-                .slice(index + 1)
-                .some((other) =>
-                  fields.every(
-                    (field) => valueIn(result, field, row) === valueIn(result, field, other),
-                  ),
-                );
-            })
+          ? radarRows(result, original, shape)
           : undefined;
     const clicks: { what: string; values: ClickedValue[]; rows: number[] }[] = [];
     const own = listed
@@ -919,6 +924,19 @@ describe("the clicks at the edges", () => {
       aggregations: [sum("amount")],
     });
     const points = await followed(query, "map", { name: "name", color: "region", size: "amount" });
+    for (const point of points) expect(point.got).toEqual(point.want);
+  });
+
+  it("a radar summing a city's months selects all and only those months", async () => {
+    const query = question({
+      breakouts: [by("name"), month("at")],
+      aggregations: [sum("amount")],
+    });
+    const points = await followed(query, "radar", {});
+    const paris = points.filter((point) =>
+      point.values.some((value) => "value" in value && value.value === "Paris"),
+    );
+    expect(paris).toMatchObject([{ want: [4, 5], got: [4, 5] }]);
     for (const point of points) expect(point.got).toEqual(point.want);
   });
 

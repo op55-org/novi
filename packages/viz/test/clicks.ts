@@ -775,7 +775,10 @@ function heldRows(
       ...read,
       ...result.columns.map((column) => column.name).filter((field) => has(table, field)),
     ]),
-  ];
+  ].filter(
+    (field) =>
+      !info.members || result.columns.find((column) => column.name === field)?.role === "dimension",
+  );
   const index = new Map<string, number[]>();
   for (let row = 0; row < result.rowCount; row++) {
     const key = JSON.stringify(shared.map((field) => resultKey(valueIn(result, field, row))));
@@ -890,6 +893,7 @@ function clickFault(
   if (
     interval === undefined &&
     item.positions.length === 1 &&
+    rows.size === 1 &&
     !item.keyed &&
     !filled.length &&
     (spec.type === "geopoint" || spec.type === "radar")
@@ -924,7 +928,7 @@ function clickFault(
     return groupings.length === 0 ? "nothing" : `it selects ${others.length} rows more`;
   // A measure named is its one row's value; one shown alone is named.
   // Rows alike in every field it reads hold one value of each.
-  const single = item.positions.length === 1 && rows.size > 0;
+  const single = item.positions.length === 1 && (info.members ? rows.size === 1 : rows.size > 0);
   for (const value of clicked.filter(measured)) {
     if (!single || ![...rows].every((row) => selects(value, row, result))) {
       return `${written([value])} is no one row's value of it`;

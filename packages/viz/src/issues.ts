@@ -65,6 +65,9 @@ export const ISSUE_MESSAGES: Readonly<Record<DrawingIssueReason, string>> = {
   "cut-off": "{count} rows go past the ends set for the axis and are cut off.",
   shared: "{count} rows share a cell, and values of {column} cannot be combined.",
   gathered: "{count} smaller slices are gathered as “{other}”.",
+  "rounded-shares": "Shares of {column} in the chart are approximate.",
+  approximate:
+    "Some {column} labels and totals are approximate. From the original values: {examples}.",
   lossy: "{column} values are approximate because the data source rounded them.",
   "size-key": "Point size shows {column}. There is no room for its key.",
   unnamed:
@@ -84,6 +87,8 @@ export const DRAWN_OTHERWISE: ReadonlySet<DrawingIssueReason> = new Set([
   "cut-off",
   "gathered",
   "unnamed",
+  "approximate",
+  "rounded-shares",
   "lossy",
   "size-key",
   "unbalanced",
@@ -265,7 +270,7 @@ export function originalRow(table: HercegTable, row: number): number {
 }
 
 /** The columns `fields` of some rows of a table, in the order given (see `rowsOf`). */
-function columnsOf(
+export function columnsOf(
   source: HercegTable,
   rows: readonly number[],
   fields: readonly string[],

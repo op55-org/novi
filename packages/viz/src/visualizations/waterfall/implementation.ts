@@ -24,7 +24,8 @@ import {
 import { chosenColor } from "../../colors.ts";
 import { isAdditive, isDimension, isMeasure, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
-import { labelOf, valueWriter } from "../../fields.ts";
+import { amountsOf, carriedAsDigits, sumDigits, writeDigits } from "../../exact.ts";
+import { formatOf, labelOf, valueWriter } from "../../fields.ts";
 import { IssueList, unmet } from "../../issues.ts";
 import type { PanelControl } from "../../panel.ts";
 import {
@@ -286,20 +287,29 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
     });
 
     // The value axis spans every balance the steps carry.
+    const digits = amountsOf(result, y.name);
     const balances = runningTotals(
-      kept.map((row) => ({ amount: amounts[row] ?? 0, role: roleOf(row) })),
+      kept.map((row) => ({
+        amount: roleOf(row) === "total" ? "0" : digits(amounts[row] ?? 0),
+        role: roleOf(row),
+      })),
     );
     // Amounts and balances are written as the column writes its values,
     // as its tooltips write them: a number carried as digits as its digits.
     const write = valueWriter(named.fields, y, context);
+    const balanceFormat = formatOf(named.fields, y.name);
+    const balanceText = (value: string) =>
+      carriedAsDigits(y)
+        ? writeDigits(value, balanceFormat, context.locale)
+        : write.amount(Number(value));
     // Each step's body: its role, its amount, and the balance before and after it.
     const bodies = kept.map((row, at) => ({
       role: roleOf(row),
       amount: amounts[row] ?? 0,
-      before: roleOf(row) === "relative" ? (balances[at - 1] ?? 0) : 0,
-      after: balances[at] ?? 0,
+      before: roleOf(row) === "relative" ? Number(balances[at - 1] ?? 0) : 0,
+      after: balances[at] ?? "0",
     }));
-    if (added) bodies.push({ role: "total", amount: 0, before: 0, after: balances.at(-1) ?? 0 });
+    if (added) bodies.push({ role: "total", amount: 0, before: 0, after: balances.at(-1) ?? "0" });
     // A step's amount, a rise with a plus sign, as its label writes it.
     const stepText = (amount: number) =>
       amount > 0 ? `+${write.text(amount)}` : write.text(amount);
@@ -309,8 +319,8 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
     // balance or a total, the total.
     const read = bodies.map(({ role, amount, after }) =>
       role === "relative"
-        ? say("{step} · total {total}", { step: stepText(amount), total: write.text(after) })
-        : say("total {total}", { total: write.text(after) }),
+        ? say("{step} · total {total}", { step: stepText(amount), total: balanceText(after) })
+        : say("total {total}", { total: balanceText(after) }),
     );
     const readWords = [...new Set(read)];
     columns[STEP_TEXT] = encodedCategory(
@@ -320,18 +330,21 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
     const rows: HercegTable = table(columns, { origin: source });
     // A closing balance the steps before it do not add up to is drawn as
     // given, and both are said; one that no step comes before is only a balance.
-    const carried = balances.at(-2) ?? 0;
+    const carried = balances.at(-2) ?? "0";
     const closed = closing === undefined ? Number.NaN : (amounts[closing] ?? Number.NaN);
-    if (given && closing !== undefined && kept.length > 1 && !sameAmount(carried, closed)) {
+    if (given && closing !== undefined && kept.length > 1 && carried !== digits(closed)) {
       issues.add("unbalanced", x.name, 1, {
         words: {
           step: valueNames(fields, x.name)(dictionary[codes[closing] ?? -1] ?? ""),
           amount: write.text(closed),
-          total: write.text(carried),
+          total: balanceText(carried),
         },
       });
     }
-    const extent = [Math.min(0, ...balances), Math.max(0, ...balances)] as const;
+    const extent = [
+      Math.min(0, ...balances.map(Number)),
+      Math.max(0, ...balances.map(Number)),
+    ] as const;
     const format = valueAxisFormat([y], settings.columns, stats, extent);
     const colors = {
       ...(settings.increase ? { rise: chosenColor(settings.increase, context.theme) } : {}),
@@ -346,16 +359,18 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
       // A step writes its amount, rises with a plus sign, the balance after
       // it, or both; a balance or a total writes its balance once.
       const texts = bodies.map(({ role, amount, after }) => {
-        if (role !== "relative" || settings.labels === "total") return write.text(after);
+        if (role !== "relative" || settings.labels === "total") return balanceText(after);
         const step = stepText(amount);
-        return settings.labels === "both" ? `${step} · ${write.text(after)}` : step;
+        return settings.labels === "both" ? `${step} · ${balanceText(after)}` : step;
       });
       const words = [...new Set(texts)];
       written.push(
         text(
           table({
             [x.name]: encodedCategory(stepCodes, steps),
-            [VALUE_AT]: Float64Array.from(bodies, ({ before, after }) => Math.max(before, after)),
+            [VALUE_AT]: Float64Array.from(bodies, ({ before, after }) =>
+              Math.max(before, Number(after)),
+            ),
             [VALUE_TEXT]: encodedCategory(
               Int32Array.from(texts, (one) => words.indexOf(one)),
               words,
@@ -455,19 +470,14 @@ const STEP_TEXT = "step text";
 const VALUE_AT = "value at";
 const VALUE_TEXT = "value text";
 
-/** Whether two sums of amounts are one amount, but for a double's rounding. */
-function sameAmount(a: number, b: number): boolean {
-  return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
-}
-
 /** The balance after each step, as Herceg carries it: from zero, reset by an absolute step. */
 function runningTotals(
-  steps: readonly { amount: number; role: (typeof ROLES)[number] }[],
-): number[] {
-  let total = 0;
+  steps: readonly { amount: string; role: (typeof ROLES)[number] }[],
+): string[] {
+  let total = "0";
   return steps.map(({ amount, role }) => {
     if (role === "absolute") total = amount;
-    else if (role === "relative") total += amount;
+    else if (role === "relative") total = sumDigits([total, amount]);
     return total;
   });
 }

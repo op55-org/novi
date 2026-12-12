@@ -3911,12 +3911,19 @@ says how.
   the amount even where the two coincide on screen. A result marked
   lossy carries a notice naming the approximate column. For a bounded
   table or pivot, each group, cell and total of a measure carried as
-  digits has its own sum and display mapping (`grid-sums.ts`). Chart sums are
-  written at their doubles, and Herceg writes the amounts of slices,
-  stages, rectangles, and flows (sums of rows) in the column's format
-  without mappings, so those read at their doubles too. Statistics read
-  the doubles. `test/exact.test.ts` holds every chart to it, with the
-  suite's own reading (`test/numbers.ts`).
+  digits has its own sum and display mapping (`grid-sums.ts`).
+  A waterfall carries exact balances. Category order, stacked extents and
+  the choice of slices to gather use the amounts. A normalized stack
+  shows the raw value and flags its native share as approximate when
+  the value travels as digits. A slice, single-level
+  tree, stage, spoke or heatmap cell can carry its exact sum as a field
+  of one row, with the positions of the rows it stands for. A layout's
+  native labels and description read doubles, as do tooltips for trees
+  of several levels and flows, whose nodes can span several rows.
+  A notice names the approximation and gives up to six amounts from
+  the original values. A default native amount bears “≈” where the
+  layout rounds. The reading tests reckon sums from the input rows in
+  whole units of their finest decimal place (`test/numbers.ts`).
 - **Clicks** are read from Herceg's events by one resolver, which gives the
   column values an item stands for (a value, a range for a time bucket
   or a bin, or null for the empty group); `drills` in `@novi/query` turns

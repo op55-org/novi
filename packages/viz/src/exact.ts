@@ -193,6 +193,25 @@ export function difference(a: string, b: string): string {
   return sumDigits([a, b.startsWith("-") ? b.slice(1) : "-" + b]);
 }
 
+/** Whether the share of a positive whole is below a setting, before any rounding. */
+export function belowShare(part: string, whole: string, threshold: number): boolean {
+  const cutoff = digitsOf(threshold);
+  if (!cutoff || whole === "0") return false;
+  const scale = Math.max(places(part), places(whole));
+  return (
+    units(part, scale) * 10n ** BigInt(places(cutoff)) <
+    units(whole, scale) * units(cutoff, places(cutoff))
+  );
+}
+
+/** A share of a positive whole. Preserve which side of zero and one it lies on when rounded. */
+export function shareOf(part: string, whole: string): number {
+  const portion = ratio(part, whole);
+  if (portion === 0 && part !== "0")
+    return part.startsWith("-") ? -Number.MIN_VALUE : Number.MIN_VALUE;
+  return compareDigits(part, whole) < 0 && portion === 1 ? 1 - Number.EPSILON / 2 : portion;
+}
+
 /** A ratio rounded to 17 significant decimal digits before conversion for plotting or formatting. */
 export function ratio(a: string, b: string): number {
   const scale = Math.max(places(a), places(b));
