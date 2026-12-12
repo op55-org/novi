@@ -149,6 +149,11 @@ interface Lease {
   reading: Promise<unknown> | null;
   /** Fails the read in flight with the run's refusal of room for a row that waited for it. */
   refuse: ((error: unknown) => void) | null;
+  /**
+   * Whether the run was refused room for a row: its read goes on to its
+   * end with missing values, and its portal stays open, to be closed.
+   */
+  refused: boolean;
   /** Whether the cursor failed (the server then ended its portal). */
   failed: boolean;
   /** Whether the cursor was read to its end. */
@@ -338,6 +343,7 @@ export class WirePool {
       cursor: null,
       reading: null,
       refuse: null,
+      refused: false,
       failed: false,
       complete: false,
       cancelling: null,
@@ -542,6 +548,7 @@ export class WirePool {
           room.ask(bytes).then(
             () => lease.gate.resume(),
             (error: unknown) => {
+              lease.refused = true;
               lease.gate.drain();
               lease.refuse?.(error);
             },
@@ -589,7 +596,8 @@ export class WirePool {
         byTypes = Math.max(1, Math.min(BATCH_SIZE, Math.floor(FETCH_BYTES / Math.max(1, bound))));
       }
     } catch (error) {
-      if (control.reason === null) lease.failed = lease.cursor !== null;
+      // A read the room refused did not fail: its portal is closed as any left open is.
+      if (control.reason === null && !lease.refused) lease.failed = lease.cursor !== null;
       control.dispose();
       const finishing = this.#finish(lease);
       if (control.reason === null) await finishing;
@@ -613,7 +621,7 @@ export class WirePool {
           return next.rows.length === 0 ? COMPLETE : toBatch();
         } catch (error) {
           // The read in flight stays for the release to wait on.
-          if (control.reason === null) lease.failed = true;
+          if (control.reason === null && !lease.refused) lease.failed = true;
           throw error;
         }
       },

@@ -131,7 +131,10 @@ export class RowGate {
     if (this.#reading) {
       this.#unwatching = true;
       if (this.#waiting !== null) this.drain();
-    } else this.#left = Number.POSITIVE_INFINITY;
+    } else {
+      this.#left = Number.POSITIVE_INFINITY;
+      this.#room = null;
+    }
   }
 
   /** The rows kept out since `watch`, and forgets them. */
@@ -209,7 +212,11 @@ export class RowGate {
       }
       if (this.#have < want) break;
       const length = this.#header.readInt32BE(1);
-      if (!this.#row && this.#header[0] === DATA_ROW && Number.isFinite(this.#left)) {
+      if (
+        !this.#row &&
+        this.#header[0] === DATA_ROW &&
+        (Number.isFinite(this.#left) || this.#room !== null)
+      ) {
         // A row while watching: its field count is read before it is decided.
         this.#row = true;
         continue;
