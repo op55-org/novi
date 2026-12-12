@@ -851,9 +851,11 @@ In short:
   measure it. Where you can see a row's size before taking it in, and
   leave it at the engine by not reading on (a protocol's header, an HTTP
   stream, a native chunk), ask for its room with `room.ask(bytes)` and
-  wait; a row already in hand that `take` refuses is dropped and handed
-  over as an `OversizeValue`, its size kept (`droppedRow`), and the rows
-  end. Never hold a row through a wait. `ByteMeter.rowLimit` says how
+  wait, then take that row in without measuring it against the room
+  again (a room is granted only as far as the result's limit, and past
+  it a take is counted all the same); a row already in hand that `take`
+  refuses is dropped and handed over as an `OversizeValue`, its size kept
+  (`droppedRow`), and the rows end. Never hold a row through a wait. `ByteMeter.rowLimit` says how
   much of one row the reader may take in now: a row past it is not built
   (stop reading, and end the rows with `cutBy("bytes")`), or is handed
   over as an `OversizeValue` where its size is known without holding it.

@@ -17,9 +17,11 @@ import type { RunRoom } from "../../room.ts";
  * - **A packet the room has no space for waits at the server.** The gate
  *   stops reading the socket at its header and tells the driver (`blocked`),
  *   which asks for its room; the server meanwhile waits to send. Once the
- *   room is there the driver lets the gate go on (`resume`); if the run
- *   cannot have it, the driver ends the connection, which a result read in
- *   part cannot be left on.
+ *   room is there the driver lets the gate go on (`admit`), and the packet
+ *   is taken in without being measured against the room again: a room is
+ *   granted only as far as its result's limit, and past it what is taken
+ *   is counted all the same. If the run cannot have it, the driver ends
+ *   the connection, which a result read in part cannot be left on.
  * - **A packet longer than the run may still read** (`limit`) is not
  *   taken in: the gate stops at its header and tells the driver
  *   (`tooLong`), which ends the rows there and the connection with them.
@@ -64,6 +66,8 @@ export class PacketGate {
   #paused = false;
   /** Whether the gate waits for room for the packet at its header. */
   #wantsRoom = false;
+  /** Whether the packet at its header waited for room, and was granted it. */
+  #granted = false;
   readonly #header = Buffer.alloc(HEADER);
   #have = 0;
   /** How many of the header's bytes arrived in earlier pieces and wait to be passed on. */
@@ -93,6 +97,7 @@ export class PacketGate {
     this.settle();
     this.#watch = null;
     this.#wantsRoom = false;
+    this.#granted = false;
     this.#paused = false;
     this.#flow();
   }
@@ -126,7 +131,9 @@ export class PacketGate {
 
   /** Goes on after a packet waited for room that the run now has. */
   admit(): void {
+    if (!this.#wantsRoom) return;
     this.#wantsRoom = false;
+    this.#granted = true;
     this.#flow();
   }
 
@@ -173,7 +180,7 @@ export class PacketGate {
         if (!this.#part) this.settle();
         const room = watch?.room;
         const long = watch !== null && this.#passing + length > watch.limit();
-        const short = room !== undefined && room.held - room.taken < length;
+        const short = room !== undefined && !this.#granted && room.held - room.taken < length;
         if (this.#paused || short || long) {
           // Waits: what came before passes on, the header and the rest wait.
           if (start > from) deliver(chunk.subarray(from, start));
@@ -185,6 +192,7 @@ export class PacketGate {
           else watch?.blocked(length);
           return;
         }
+        this.#granted = false;
         if (room !== undefined) {
           room.take(length);
           this.#passing += length;

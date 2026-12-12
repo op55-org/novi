@@ -17,10 +17,12 @@ import type { RunRoom } from "../../room.ts";
  * - **A row the room has no space for waits at the server.** The gate stops
  *   reading the socket at its header and tells the driver (`blocked`),
  *   which asks for its room; the server meanwhile waits to send. Once the
- *   room is there, the driver lets the gate go on (`resume`); if the run
- *   cannot have it, the driver drains the gate (`drain`): every row after
- *   is passed on as a row of missing values, so the read ends and the
- *   connection is reused.
+ *   room is there, the driver lets the gate go on (`resume`), and the row
+ *   is taken in without being measured against the room again: a room is
+ *   granted only as far as its result's limit, and past it what is taken
+ *   is counted all the same. If the run cannot have it, the driver drains
+ *   the gate (`drain`): every row after is passed on as a row of missing
+ *   values, so the read ends and the connection is reused.
  * - **A row larger than what the read may still take in** (the result's
  *   budget) is passed on as a row of missing values instead, and its bytes
  *   are dropped as they arrive; its place and size are kept, for the driver
@@ -89,6 +91,8 @@ export class RowGate {
   #unwatching = false;
   /** While a row waits for room: what arrived from its header on, not yet passed on. */
   #waiting: Buffer[] | null = null;
+  /** Whether the next row is the one that waited, its room granted. */
+  #granted = false;
   /** Whether every row is passed on as missing values until the read ends. */
   #draining = false;
   /** The message being read: its type, its length, and for a row its field count. */
@@ -120,6 +124,7 @@ export class RowGate {
     this.#reading = true;
     this.#unwatching = false;
     this.#draining = false;
+    this.#granted = false;
   }
 
   /**
@@ -154,8 +159,10 @@ export class RowGate {
     return this.#waiting !== null;
   }
 
-  /** Goes on after a row waited for room that the run now has. */
+  /** Goes on after a row waited for room that the run now has: that row is taken in. */
   resume(): void {
+    if (this.#waiting === null) return;
+    this.#granted = true;
     this.#release();
   }
 
@@ -224,6 +231,8 @@ export class RowGate {
       let read = 5;
       if (this.#row) {
         read = 7;
+        const granted = this.#granted;
+        this.#granted = false;
         const fields = this.#header.readInt16BE(5);
         const values = length - 6 - 4 * fields;
         if (this.#draining || values > this.#left) {
@@ -239,7 +248,7 @@ export class RowGate {
         }
         const bytes = values + ROW_VALUE_BYTES * fields;
         const room = this.#room;
-        if (room !== null && room.held - room.taken < bytes) {
+        if (room !== null && !granted && room.held - room.taken < bytes) {
           // Waits at the server: what came before passes on, the header and the rest wait.
           if (start > from) deliver(chunk.subarray(from, start));
           const header = Buffer.from(this.#header.subarray(0, this.#have));

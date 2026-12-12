@@ -600,12 +600,14 @@ export async function streamStatement(
   let done = chunk === null;
   /** The next rows of `current`; a row the room has no space for waits there while the run asks. */
   const fromChunk = async (current: DuckDBDataChunk): Promise<DriverValue[][]> => {
+    let granted = false;
     for (;;) {
-      const taken = chunkRows(current, types, next, meter, room);
+      const taken = chunkRows(current, types, next, meter, room, granted);
       next = taken.next;
       if (next >= current.rowCount) chunk = null;
       if (taken.wants === undefined) return taken.rows;
       await untilStopped(room.ask(taken.wants), control);
+      granted = true;
     }
   };
   let firstRows: DriverValue[][];

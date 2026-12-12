@@ -42,8 +42,11 @@ export interface RunRoom {
   /**
    * Waits until the run holds room for `bytes` more than its rows take, up
    * to its result's limit: room for rows not taken in yet, which wait at
-   * the engine meanwhile. Rejects when the run cannot have it: the driver
-   * stops its statement, gives back what it holds, and rethrows.
+   * the engine meanwhile. Once it resolves, the driver takes in what it
+   * asked for without measuring it against the room again: past the
+   * result's limit the room does not grow, and what is taken is counted
+   * all the same. Rejects when the run cannot have it: the driver stops
+   * its statement, gives back what it holds, and rethrows.
    */
   ask(bytes: number): Promise<void>;
   /**

@@ -1987,7 +1987,9 @@ each person's runs are.
   it at the engine meanwhile (PostgreSQL's and Redshift's through their
   gate, MySQL's and MariaDB's through theirs, DuckDB's chunks, ClickHouse's
   and InfluxDB's HTTP streams), the driver asks for its room and waits,
-  its statement's rows unread at the engine (backpressure). A row already
+  its statement's rows unread at the engine (backpressure), then takes
+  that row in: room is granted as far as the result's limit, and what a
+  driver takes past it is counted all the same. A row already
   in hand (SQLite's thread hands a row over whole; a value counted
   exactly once parsed) is given room at once where the server has it now,
   or dropped where it was measured, its size kept; never held through a

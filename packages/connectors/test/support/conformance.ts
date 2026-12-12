@@ -788,6 +788,31 @@ export function describeConformance(
       expect(at(after.columns[0]?.data, 0)).toBe(6);
     });
 
+    it("reads to its result's limit with a room that grows no further than the limit", async (context) => {
+      const width = 1024 * 1024;
+      const limit = 8 * width;
+      // As the server's room: granted as far as the result's limit, a take past it counted all the same.
+      const room = new RecordingRoom(FIRST_ROOM, { cap: limit });
+      const handle = await connection.run(
+        { kind: "sql", text: engine.wideRows(16, width), params: [], kinds: [] },
+        options({ room, maxBytes: limit }),
+      );
+      // The reader keeps what it is handed, counted in the room, as the pipeline's does.
+      const result = await collect(handle, { ...limits, maxBytes: limit, room });
+      expect({
+        truncated: result.truncated,
+        overdrawn: room.overdrawn,
+        within: room.held <= limit,
+      }).toEqual({ truncated: true, overdrawn: 0, within: true });
+      expect(result.rowCount).toBeGreaterThan(0);
+      // An ask it was granted is not asked again: the run's own and its driver's, at most.
+      expect(room.mostAsksInARow).toBeLessThanOrEqual(2);
+      await context.annotate(
+        `${result.rowCount} rows, ${room.asks.length} asks, at most ${room.mostAsksInARow} in a row`,
+        "room",
+      );
+    });
+
     it("binds parameters as values, never as SQL", async (context) => {
       if (!engine.driver.capabilities.binds) {
         const error = await failure(

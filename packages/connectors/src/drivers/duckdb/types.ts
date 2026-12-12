@@ -86,7 +86,10 @@ const INFINITE_DAYS = 2_147_483_647;
  * (`RunRoom`): one the room has no space for stays in DuckDB's chunk. The
  * batch ends before it, or, when it would be the batch's first row, no row
  * is converted and `wants` says the room it needs, for the caller to ask
- * for. The meter counts each row in the room as it is converted.
+ * for. Once granted (`granted`), that row is converted without being
+ * measured against the room again: a room is granted only as far as its
+ * result's limit, and past it what is taken is counted all the same. The
+ * meter counts each row in the room as it is converted.
  */
 export function chunkRows(
   chunk: DuckDBDataChunk,
@@ -94,6 +97,7 @@ export function chunkRows(
   from: number,
   meter: ByteMeter,
   room: RunRoom,
+  granted = false,
 ): { rows: DriverValue[][]; next: number; wants?: number } {
   const lengths = types.map((type, c) => stringLengths(chunk, c, type.typeId));
   const vectors = types.map((_, c) => chunk.getColumnVector(c));
@@ -102,7 +106,7 @@ export function chunkRows(
   let r = from;
   while (r < chunk.rowCount) {
     const wants = rowEstimate(types, lengths, r);
-    if (room.held - room.taken < wants) {
+    if (!(granted && r === from) && room.held - room.taken < wants) {
       return rows.length > 0 ? { rows, next: r } : { rows, next: r, wants };
     }
     /** Bytes of this row's texts taken in so far. */
