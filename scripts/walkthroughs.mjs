@@ -244,6 +244,14 @@ const WALKTHROUGHS = [
     viewportOnly: true,
     prepare: { script: "large-tables-prepare.mjs", dataDir: true },
   },
+  {
+    name: "base-map",
+    script: "base-map.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    serve: { cwd: WEB, script: "scripts/walkthroughs/base-map-serve.mjs" },
+    prepare: { script: "base-map-prepare.mjs" },
+  },
 ];
 
 function parseArgs(argv) {
@@ -354,7 +362,7 @@ function freePort() {
  * with its address, the token of its setup link, and a way to stop it.
  */
 async function startServer(dataDir, log) {
-  const port = await freePort();
+  const port = Number(process.env.NOVI_WALKTHROUGH_PORT) || (await freePort());
   const base = `http://localhost:${port}`;
   const child = spawn(process.execPath, ["src/main.ts"], {
     cwd: SERVER,
@@ -362,6 +370,7 @@ async function startServer(dataDir, log) {
       ...process.env,
       NOVI_DATA_DIR: dataDir,
       NOVI_PORT: String(port),
+      NOVI_BASE_MAP_LOOPBACK_HTTP: "127.0.0.1:3186",
       NOVI_SITE_URL: base,
       // The sign-in walkthrough's test provider listens on a loopback address over plain http.
       NOVI_SIGN_IN_LOOPBACK_HTTP: "true",
@@ -529,6 +538,7 @@ async function installation(theme, walkthroughs, options) {
   const dataDir = join(out, "data");
   const server = await startServer(dataDir, join(out, "server.log"));
   const session = {
+    NOVI_WALKTHROUGH_THEME: theme,
     NOVI_SCREENSHOT_EMAIL: ADMIN.email,
     NOVI_SCREENSHOT_PASSWORD: ADMIN.password,
   };

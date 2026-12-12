@@ -24,6 +24,9 @@
 //          click-if-visible=<selector> (clicks it only if it shows at this
 //            size: the menu button a phone has and a desktop hides),
 //          press=<key>, type=<text>, wait=<ms>, scroll=<selector>,
+//          wheel=<pixels> or wheel=Control+<pixels> over the hovered element,
+//          stand-in=<action> (ask the walkthrough's local service to
+//            check what it saw or stop, from the driver outside the page),
 //          tab-to=<selector> (presses Tab until focus is on what it matches,
 //            as someone without a pointer reaches a control),
 //          expect-focus=<selector> (waits until focus is on what it matches),
@@ -331,7 +334,22 @@ async function runSteps(page, steps, { base, shoot, tree, expected, out }) {
       expected.push(globPattern(value));
       await page.route(value, (route) => route.abort("failed"));
     } else if (name === "expect-error") expected.push(globPattern(value));
-    else if (name === "api-hold") await page.route(value, () => {});
+    else if (name === "wheel") {
+      const control = value.startsWith("Control+");
+      if (control) await page.keyboard.down("Control");
+      try {
+        await page.mouse.wheel(0, Number(value.replace(/^Control\+/, "")));
+      } finally {
+        if (control) await page.keyboard.up("Control");
+      }
+    } else if (name === "stand-in") {
+      const response = await fetch(`${process.env.NOVI_WALKTHROUGH_STAND_IN}/${value}`, {
+        method: "POST",
+      });
+      const result = await response.text();
+      if (!response.ok) throw new Error(result);
+      console.log(result);
+    } else if (name === "api-hold") await page.route(value, () => {});
     else if (name === "api-reset") await page.unrouteAll({ behavior: "ignoreErrors" });
     else if (name === "sign-in") {
       const [email, password] = pair(value, "sign-in");

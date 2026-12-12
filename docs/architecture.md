@@ -4073,6 +4073,10 @@ address or credit.
   margin at the band, and leaves the country layer out. Without tiles,
   a world view uses Equal Earth.
 - Herceg chooses the dark address on dark surfaces if one is given.
+  The first frame of a tiled chart waits until the chart enters a
+  visible page's viewport. Preparing a nearby dashboard card fetches
+  its results without preloading tiles. Herceg tracks visibility after
+  the first frame.
   Canvas avoids a second SVG image request with the page's referrer
   policy in Safari. Below 220 CSS pixels wide the toolbar cannot fit.
   The gestures and keys still work and expanding a card gives it room.

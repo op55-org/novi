@@ -44,6 +44,28 @@ export function ChartView({
   const pendingRange = useRef<(() => void) | null>(null);
   const [failure, setFailure] = useState<{ error: unknown; drawing: ChartDrawing } | null>(null);
   const { marks, ...options } = drawing.options;
+  // Dashboards prepare nearby cards. Herceg draws its first frame
+  // synchronously, then tracks visibility itself. Wait for the viewer
+  // before that first frame can request tiles, keeping later pans intact.
+  const [seen, setSeen] = useState(false);
+  const waiting = options.basemap && !seen && typeof IntersectionObserver !== "undefined";
+  useLayoutEffect(() => {
+    if (!waiting || !box.current) return;
+    let visible = false;
+    const show = () => {
+      if (visible && !document.hidden) setSeen(true);
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry?.isIntersecting === true;
+      show();
+    });
+    observer.observe(box.current);
+    document.addEventListener("visibilitychange", show);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", show);
+    };
+  }, [waiting]);
   const brushes = drawing.brush !== undefined && onClick !== undefined;
   const context = { result, drawing, takes: takesClick };
 
@@ -77,6 +99,7 @@ export function ChartView({
     [options.interaction, brushes, clickable],
   );
 
+  if (waiting) return <div ref={box} className="viz-chart" />;
   if (failure !== null && failure.drawing === drawing) {
     return <DrawFailure error={failure.error} />;
   }
