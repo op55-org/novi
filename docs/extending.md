@@ -303,8 +303,8 @@ the input:
 
 Every kind reports clicks through the page's one callback as values of the
 result's columns and a place on screen; the page turns them into drills.
-A click the page offers nothing for (it asks `canDrill` of the kind of
-target) is not reported, and a chart's target shows no pointer.
+A click the page offers nothing for (it asks `canDrill` about the clicked
+values) is not reported, and a chart's target shows no pointer.
 
 | Kind | How a click is read |
 | --- | --- |
@@ -380,6 +380,12 @@ what hold what it draws, and what each click stands for.
   to automatic removes its key; nothing empty is stored.
 - Settings per series or per column are stored under the control's key by
   series key or column name: `{ "seriesSettings": { "Books": { "color": "#e0464f" } } }`.
+  A built-in picker that owns series settings stores version 2. It uses
+  the data's value, including private characters. A generated group has
+  a tagged key such as `[null,"(empty)"]`. Text starting with a bracket
+  is stored in a one-element JSON array, a pair as the measure and
+  value. Version 1 drawing keys are decoded when read. Field mappings
+  always refer to raw values.
 - `resolve` fills in everything else from the result, so a visualization
   adapts when its question's query changes, and drops (with an issue) a
   setting naming a column that is gone.
@@ -433,10 +439,12 @@ Whose each setting keyed by a value or a name is:
 `packages/viz/test/corpus/` keeps, for each built-in visualization,
 settings as a question stores them (none, its example's, and each option
 of its panel's choices and toggles) and the suite's account of what each
-draws on the visualization's own example: the drawing as data, with each
-table Herceg is handed written as its fields, their kinds, a digest of
-their values, and its rows; the notices in their words; and the settings
-set aside. No pixels.
+draws on the visualization's own example. The account includes the
+drawing, the notices in their words and the settings set aside. For each
+table passed to Herceg it records the row count and each field's kind
+and values. A column or typed array of up to 16 values is kept in full.
+Longer ones use the SHA-256 digest of their JSON representation. The
+reading tests check the geometry of the marks in the rendered drawing.
 
 A change that draws a stored document otherwise fails
 `test/corpus/corpus.test.ts`, naming the document and the first place

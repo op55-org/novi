@@ -354,14 +354,9 @@ function heldBy(
   table: ChartDrawing["marks"][string]["table"],
   position: number,
 ): number[] {
-  const shared = result.columns.filter((column) => {
-    try {
-      table.kind(column.name);
-      return true;
-    } catch {
-      return false;
-    }
-  });
+  // Each prepared position is at most one input row. Never turn an
+  // ambiguous projection into a union of otherwise distinct identities.
+  const shared = result.columns.filter((column) => table.has(column.name));
   const read = (name: string): unknown => {
     const value = table.value(name, position);
     if (isEmptyKey(value)) return null;
@@ -379,6 +374,7 @@ function heldBy(
     });
     if (holds) rows.push(row);
   }
+  if (rows.length > 1) throw new Error("The projection does not identify a result row");
   return rows;
 }
 
@@ -395,6 +391,23 @@ interface Clicked {
   apart: number[];
 }
 
+/** Each spoke and shape stands for the months it added, or the last retained month. */
+function radarRows(result: ResultSet, rows: number[], shape: Record<string, unknown>): number[][] {
+  const fields = [shape.category, shape.series].filter(
+    (name): name is string => typeof name === "string",
+  );
+  const groups = new Map<string, number[]>();
+  for (const row of rows) {
+    const amount = valueIn(result, String(shape.value), row);
+    if (amount == null || !Number.isFinite(Number(amount))) continue;
+    const key = JSON.stringify(fields.map((field) => valueIn(result, field, row)));
+    const held = shape.reduce === "sum" ? (groups.get(key) ?? []) : [];
+    held.push(row);
+    groups.set(key, held);
+  }
+  return [...groups.values()].sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0));
+}
+
 /** The items of a chart, each clicked: Herceg's list where it lists a mark's items, else a row each. */
 function chartClicks(
   drawing: ChartDrawing,
@@ -408,6 +421,28 @@ function chartClicks(
   for (const [id, info] of Object.entries(drawing.marks)) {
     const index = marks.findIndex((mark) => (mark as { spec?: { id?: unknown } }).spec?.id === id);
     const listed = !unlisted.some((entry) => entry.markId === id);
+    // Reconstruct positions from the result alone where a projection can
+    // discard the very fields that distinguish points or retained spokes.
+    const shape = spec(drawing, id);
+    const original = Array.from({ length: result.rowCount }, (_, row) => row);
+    const eligible =
+      shape?.type === "geopoint"
+        ? original.filter((row) => {
+            const latitude = valueIn(result, String(shape.latitude), row);
+            const longitude = valueIn(result, String(shape.longitude), row);
+            const size = typeof shape.size === "string" ? valueIn(result, shape.size, row) : 1;
+            return (
+              typeof latitude === "number" &&
+              Math.abs(latitude) <= 90 &&
+              typeof longitude === "number" &&
+              Math.abs(longitude) <= 180 &&
+              typeof size === "number" &&
+              size >= 0
+            );
+          })
+        : shape?.type === "radar"
+          ? radarRows(result, original, shape)
+          : undefined;
     const clicks: { what: string; values: ClickedValue[]; rows: number[] }[] = [];
     const own = listed
       ? items.filter((item) => item.markId === id && item.rowTable === "data")
@@ -474,7 +509,15 @@ function chartClicks(
             : []
           : bin !== undefined
             ? inRange(result, bin)
-            : [...new Set(positions.flatMap((position) => heldBy(result, info.table, position)))];
+            : [
+                ...new Set(
+                  positions.flatMap((position) =>
+                    eligible === undefined
+                      ? heldBy(result, info.table, position)
+                      : (eligible[position] ?? []),
+                  ),
+                ),
+              ];
       clicks.push({ what: `${id} ${item.key ?? `row ${item.row}`}`, values, rows });
     }
     // The result's rows the mark draws in none of its items.
@@ -525,7 +568,7 @@ function inRange(
   return rows;
 }
 
-function spec(drawing: ChartDrawing, id: string): { type?: unknown } | undefined {
+function spec(drawing: ChartDrawing, id: string): Record<string, unknown> | undefined {
   for (const mark of drawing.options.marks) {
     const own = (mark as { spec?: { id?: unknown; type?: unknown } }).spec;
     if (own?.id === id) return own;
@@ -875,6 +918,40 @@ const rows = QUESTIONS[8]?.query ?? question({});
 const firstFive = QUESTIONS[9]?.query ?? question({});
 
 describe("the clicks at the edges", () => {
+  it("a map point selects its own row with a grouping the map does not show", async () => {
+    const query = question({
+      breakouts: ["name", "latitude", "longitude", "region", "other"].map(by),
+      aggregations: [sum("amount")],
+    });
+    const points = await followed(query, "map", { name: "name", color: "region", size: "amount" });
+    for (const point of points) expect(point.got).toEqual(point.want);
+  });
+
+  it("a radar summing a city's months selects all and only those months", async () => {
+    const query = question({
+      breakouts: [by("name"), month("at")],
+      aggregations: [sum("amount")],
+    });
+    const points = await followed(query, "radar", {});
+    const paris = points.filter((point) =>
+      point.values.some((value) => "value" in value && value.value === "Paris"),
+    );
+    expect(paris).toMatchObject([{ want: [4, 5], got: [4, 5] }]);
+    for (const point of points) expect(point.got).toEqual(point.want);
+  });
+
+  it("a radar keeping the last month of a city selects that month alone", async () => {
+    const query = question({
+      breakouts: [by("name"), month("at")],
+      aggregations: [{ name: "average", expr: call("avg", [col("amount")]) }],
+    });
+    const points = await followed(query, "radar", {});
+    const paris = points.find((point) =>
+      point.values.some((value) => "value" in value && value.value === "Paris"),
+    );
+    expect(paris).toMatchObject({ want: [5], got: [5] });
+  });
+
   it("a pie's Other stands for no row, and names none", async () => {
     const clicks = await followed(byName, "pie", { maxSlices: 2 });
     const other = clicks.filter((click) => click.values.length === 0);

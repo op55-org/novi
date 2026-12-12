@@ -1,6 +1,5 @@
 import type { Json } from "@novi/core";
 import { type ChartConfig, type ColumnInput, gauge, table } from "herceg";
-import { passes } from "../../charts/bounds.ts";
 import { baseOptions, niceCeil, requireColumn } from "../../charts/common.ts";
 import {
   numberAt,
@@ -10,12 +9,14 @@ import {
   withLabel,
 } from "../../charts/single.ts";
 import { isColor } from "../../colors.ts";
+import { rowDimensions } from "../../columns.ts";
 import type {
   ChartDrawing,
   SettingIssue,
   StoredSettings,
   VisualizationImplementation,
 } from "../../contracts.ts";
+import { amountsOf, compareDigits, digitsOf } from "../../exact.ts";
 import { beyondFirst, IssueList, rowsOf } from "../../issues.ts";
 import { SettingsReader, titleSection } from "../../settings.ts";
 import { statsOf } from "../../stats.ts";
@@ -94,9 +95,7 @@ export const implementation: VisualizationImplementation<GaugeSettings> = {
     const value = numberAt(source, column.name, 0);
     // The dial's one row is the result's first, with every grouping that
     // makes it its own, so a click on it stands for that row.
-    const groupings = result.columns
-      .filter((each) => each.role === "dimension" && each.name !== column.name)
-      .map((each) => each.name);
+    const groupings = rowDimensions(result.columns).filter((name) => name !== column.name);
     // Of no rows, none: Herceg draws the dial empty.
     const none: Record<string, ColumnInput> = { [column.name]: new Float64Array(0) };
     const one = source.length > 0 ? rowsOf(source, [0], [...groupings, column.name]) : table(none);
@@ -105,7 +104,16 @@ export const implementation: VisualizationImplementation<GaugeSettings> = {
     const issues = new IssueList(input);
     beyondFirst(issues, column.name, result.rowCount);
     // A value past the dial's ends fills it to that end, written as it is: cut off.
-    if (value !== null && passes(value, value, [settings.min, settings.max])) {
+    const actual =
+      value === null || !Number.isFinite(value) ? undefined : amountsOf(result, column.name)(value);
+    const low = digitsOf(settings.min);
+    const high = digitsOf(settings.max);
+    if (
+      (value !== null && !Number.isFinite(value)) ||
+      (actual !== undefined &&
+        ((low !== undefined && compareDigits(actual, low) < 0) ||
+          (high !== undefined && compareDigits(actual, high) > 0)))
+    ) {
       issues.add("cut-off", column.name, 1, { ends: "dial" });
     }
     const options: ChartConfig = {

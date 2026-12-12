@@ -225,6 +225,10 @@ export type DrawingIssueReason =
   | "cut-off"
   | "shared"
   | "gathered"
+  | "approximate"
+  | "rounded-shares"
+  | "lossy"
+  | "size-key"
   | "unnamed"
   | "unbalanced";
 
@@ -269,6 +273,8 @@ export interface SeriesInfo {
    * name, or a pair's key (`pairKey`).
    */
   key: string;
+  /** Its stored value when the drawing uses a private key. */
+  settingKey?: string;
   label: string;
   color: string;
   /**
@@ -283,6 +289,8 @@ export interface SeriesInfo {
 export interface MarkInfo {
   /** The table the mark draws: the result's, or one reshaped from it with the same column names. */
   table: HercegTable;
+  /** Original result positions for each row of a precomputed sum. */
+  members?: readonly (readonly number[])[] | undefined;
   /** The result columns its items stand for: groupings first, then measures. */
   dimensions: readonly string[];
   measures: readonly string[];

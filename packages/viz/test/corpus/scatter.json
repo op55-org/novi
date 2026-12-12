@@ -3,7 +3,7 @@
   "documents": [
     {
       "name": "none",
-      "stored": { "type": "scatter", "settings": {} },
+      "stored": { "type": "scatter", "settings": {}, "version": 2 },
       "account": {
         "type": "scatter",
         "drawing": {
@@ -16,14 +16,38 @@
               "table": {
                 "rows": 400,
                 "fields": {
-                  "created_at": "time dbb79993",
-                  "discount": "number 532f6d99",
-                  "first_order": "category f7f988e8",
-                  "id": "number be3bef29",
-                  "product__category": "category e2f7012f",
-                  "quantity": "number 975d6613",
-                  "status": "category 31cf1d59",
-                  "total": "number 3a098ca2"
+                  "created_at": {
+                    "kind": "time",
+                    "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                  },
+                  "discount": {
+                    "kind": "number",
+                    "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                  },
+                  "first_order": {
+                    "kind": "category",
+                    "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                  },
+                  "id": {
+                    "kind": "number",
+                    "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                  },
+                  "quantity": {
+                    "kind": "number",
+                    "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                  },
+                  "status": {
+                    "kind": "category",
+                    "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                  },
+                  "total": {
+                    "kind": "number",
+                    "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                  }
                 }
               }
             }
@@ -95,14 +119,38 @@
                 "table": {
                   "rows": 400,
                   "fields": {
-                    "created_at": "time dbb79993",
-                    "discount": "number 532f6d99",
-                    "first_order": "category f7f988e8",
-                    "id": "number be3bef29",
-                    "product__category": "category e2f7012f",
-                    "quantity": "number 975d6613",
-                    "status": "category 31cf1d59",
-                    "total": "number 3a098ca2"
+                    "created_at": {
+                      "kind": "time",
+                      "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                    },
+                    "discount": {
+                      "kind": "number",
+                      "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                    },
+                    "first_order": {
+                      "kind": "category",
+                      "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                    },
+                    "id": {
+                      "kind": "number",
+                      "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                    },
+                    "quantity": {
+                      "kind": "number",
+                      "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                    },
+                    "status": {
+                      "kind": "category",
+                      "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                    },
+                    "total": {
+                      "kind": "number",
+                      "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                    }
                   }
                 }
               }
@@ -162,7 +210,8 @@
       "name": "its example's",
       "stored": {
         "type": "scatter",
-        "settings": { "x": "quantity", "y": "total", "color": "product__category" }
+        "settings": { "x": "quantity", "y": "total", "color": "product__category" },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -176,14 +225,38 @@
               "table": {
                 "rows": 400,
                 "fields": {
-                  "created_at": "time dbb79993",
-                  "discount": "number 532f6d99",
-                  "first_order": "category f7f988e8",
-                  "id": "number be3bef29",
-                  "product__category": "category e2f7012f",
-                  "quantity": "number 975d6613",
-                  "status": "category 31cf1d59",
-                  "total": "number 3a098ca2"
+                  "created_at": {
+                    "kind": "time",
+                    "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                  },
+                  "discount": {
+                    "kind": "number",
+                    "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                  },
+                  "first_order": {
+                    "kind": "category",
+                    "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                  },
+                  "id": {
+                    "kind": "number",
+                    "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                  },
+                  "quantity": {
+                    "kind": "number",
+                    "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                  },
+                  "status": {
+                    "kind": "category",
+                    "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                  },
+                  "total": {
+                    "kind": "number",
+                    "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                  }
                 }
               }
             }
@@ -255,14 +328,38 @@
                 "table": {
                   "rows": 400,
                   "fields": {
-                    "created_at": "time dbb79993",
-                    "discount": "number 532f6d99",
-                    "first_order": "category f7f988e8",
-                    "id": "number be3bef29",
-                    "product__category": "category e2f7012f",
-                    "quantity": "number 975d6613",
-                    "status": "category 31cf1d59",
-                    "total": "number 3a098ca2"
+                    "created_at": {
+                      "kind": "time",
+                      "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                    },
+                    "discount": {
+                      "kind": "number",
+                      "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                    },
+                    "first_order": {
+                      "kind": "category",
+                      "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                    },
+                    "id": {
+                      "kind": "number",
+                      "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                    },
+                    "quantity": {
+                      "kind": "number",
+                      "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                    },
+                    "status": {
+                      "kind": "category",
+                      "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                    },
+                    "total": {
+                      "kind": "number",
+                      "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                    }
                   }
                 }
               }
@@ -324,7 +421,13 @@
       "name": "legend \"top\"",
       "stored": {
         "type": "scatter",
-        "settings": { "x": "quantity", "y": "total", "color": "product__category", "legend": "top" }
+        "settings": {
+          "x": "quantity",
+          "y": "total",
+          "color": "product__category",
+          "legend": "top"
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -338,14 +441,38 @@
               "table": {
                 "rows": 400,
                 "fields": {
-                  "created_at": "time dbb79993",
-                  "discount": "number 532f6d99",
-                  "first_order": "category f7f988e8",
-                  "id": "number be3bef29",
-                  "product__category": "category e2f7012f",
-                  "quantity": "number 975d6613",
-                  "status": "category 31cf1d59",
-                  "total": "number 3a098ca2"
+                  "created_at": {
+                    "kind": "time",
+                    "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                  },
+                  "discount": {
+                    "kind": "number",
+                    "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                  },
+                  "first_order": {
+                    "kind": "category",
+                    "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                  },
+                  "id": {
+                    "kind": "number",
+                    "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                  },
+                  "quantity": {
+                    "kind": "number",
+                    "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                  },
+                  "status": {
+                    "kind": "category",
+                    "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                  },
+                  "total": {
+                    "kind": "number",
+                    "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                  }
                 }
               }
             }
@@ -417,14 +544,38 @@
                 "table": {
                   "rows": 400,
                   "fields": {
-                    "created_at": "time dbb79993",
-                    "discount": "number 532f6d99",
-                    "first_order": "category f7f988e8",
-                    "id": "number be3bef29",
-                    "product__category": "category e2f7012f",
-                    "quantity": "number 975d6613",
-                    "status": "category 31cf1d59",
-                    "total": "number 3a098ca2"
+                    "created_at": {
+                      "kind": "time",
+                      "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                    },
+                    "discount": {
+                      "kind": "number",
+                      "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                    },
+                    "first_order": {
+                      "kind": "category",
+                      "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                    },
+                    "id": {
+                      "kind": "number",
+                      "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                    },
+                    "quantity": {
+                      "kind": "number",
+                      "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                    },
+                    "status": {
+                      "kind": "category",
+                      "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                    },
+                    "total": {
+                      "kind": "number",
+                      "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                    }
                   }
                 }
               }
@@ -491,7 +642,8 @@
           "y": "total",
           "color": "product__category",
           "legend": "bottom"
-        }
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -505,14 +657,38 @@
               "table": {
                 "rows": 400,
                 "fields": {
-                  "created_at": "time dbb79993",
-                  "discount": "number 532f6d99",
-                  "first_order": "category f7f988e8",
-                  "id": "number be3bef29",
-                  "product__category": "category e2f7012f",
-                  "quantity": "number 975d6613",
-                  "status": "category 31cf1d59",
-                  "total": "number 3a098ca2"
+                  "created_at": {
+                    "kind": "time",
+                    "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                  },
+                  "discount": {
+                    "kind": "number",
+                    "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                  },
+                  "first_order": {
+                    "kind": "category",
+                    "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                  },
+                  "id": {
+                    "kind": "number",
+                    "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                  },
+                  "quantity": {
+                    "kind": "number",
+                    "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                  },
+                  "status": {
+                    "kind": "category",
+                    "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                  },
+                  "total": {
+                    "kind": "number",
+                    "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                  }
                 }
               }
             }
@@ -584,14 +760,38 @@
                 "table": {
                   "rows": 400,
                   "fields": {
-                    "created_at": "time dbb79993",
-                    "discount": "number 532f6d99",
-                    "first_order": "category f7f988e8",
-                    "id": "number be3bef29",
-                    "product__category": "category e2f7012f",
-                    "quantity": "number 975d6613",
-                    "status": "category 31cf1d59",
-                    "total": "number 3a098ca2"
+                    "created_at": {
+                      "kind": "time",
+                      "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                    },
+                    "discount": {
+                      "kind": "number",
+                      "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                    },
+                    "first_order": {
+                      "kind": "category",
+                      "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                    },
+                    "id": {
+                      "kind": "number",
+                      "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                    },
+                    "quantity": {
+                      "kind": "number",
+                      "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                    },
+                    "status": {
+                      "kind": "category",
+                      "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                    },
+                    "total": {
+                      "kind": "number",
+                      "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                    }
                   }
                 }
               }
@@ -658,7 +858,8 @@
           "y": "total",
           "color": "product__category",
           "legend": "right"
-        }
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -672,14 +873,38 @@
               "table": {
                 "rows": 400,
                 "fields": {
-                  "created_at": "time dbb79993",
-                  "discount": "number 532f6d99",
-                  "first_order": "category f7f988e8",
-                  "id": "number be3bef29",
-                  "product__category": "category e2f7012f",
-                  "quantity": "number 975d6613",
-                  "status": "category 31cf1d59",
-                  "total": "number 3a098ca2"
+                  "created_at": {
+                    "kind": "time",
+                    "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                  },
+                  "discount": {
+                    "kind": "number",
+                    "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                  },
+                  "first_order": {
+                    "kind": "category",
+                    "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                  },
+                  "id": {
+                    "kind": "number",
+                    "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                  },
+                  "quantity": {
+                    "kind": "number",
+                    "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                  },
+                  "status": {
+                    "kind": "category",
+                    "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                  },
+                  "total": {
+                    "kind": "number",
+                    "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                  }
                 }
               }
             }
@@ -751,14 +976,38 @@
                 "table": {
                   "rows": 400,
                   "fields": {
-                    "created_at": "time dbb79993",
-                    "discount": "number 532f6d99",
-                    "first_order": "category f7f988e8",
-                    "id": "number be3bef29",
-                    "product__category": "category e2f7012f",
-                    "quantity": "number 975d6613",
-                    "status": "category 31cf1d59",
-                    "total": "number 3a098ca2"
+                    "created_at": {
+                      "kind": "time",
+                      "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                    },
+                    "discount": {
+                      "kind": "number",
+                      "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                    },
+                    "first_order": {
+                      "kind": "category",
+                      "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                    },
+                    "id": {
+                      "kind": "number",
+                      "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                    },
+                    "quantity": {
+                      "kind": "number",
+                      "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                    },
+                    "status": {
+                      "kind": "category",
+                      "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                    },
+                    "total": {
+                      "kind": "number",
+                      "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                    }
                   }
                 }
               }
@@ -825,7 +1074,8 @@
           "y": "total",
           "color": "product__category",
           "legend": "none"
-        }
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -839,14 +1089,38 @@
               "table": {
                 "rows": 400,
                 "fields": {
-                  "created_at": "time dbb79993",
-                  "discount": "number 532f6d99",
-                  "first_order": "category f7f988e8",
-                  "id": "number be3bef29",
-                  "product__category": "category e2f7012f",
-                  "quantity": "number 975d6613",
-                  "status": "category 31cf1d59",
-                  "total": "number 3a098ca2"
+                  "created_at": {
+                    "kind": "time",
+                    "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                  },
+                  "discount": {
+                    "kind": "number",
+                    "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                  },
+                  "first_order": {
+                    "kind": "category",
+                    "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                  },
+                  "id": {
+                    "kind": "number",
+                    "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                  },
+                  "quantity": {
+                    "kind": "number",
+                    "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                  },
+                  "status": {
+                    "kind": "category",
+                    "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                  },
+                  "total": {
+                    "kind": "number",
+                    "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                  }
                 }
               }
             }
@@ -918,14 +1192,38 @@
                 "table": {
                   "rows": 400,
                   "fields": {
-                    "created_at": "time dbb79993",
-                    "discount": "number 532f6d99",
-                    "first_order": "category f7f988e8",
-                    "id": "number be3bef29",
-                    "product__category": "category e2f7012f",
-                    "quantity": "number 975d6613",
-                    "status": "category 31cf1d59",
-                    "total": "number 3a098ca2"
+                    "created_at": {
+                      "kind": "time",
+                      "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                    },
+                    "discount": {
+                      "kind": "number",
+                      "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                    },
+                    "first_order": {
+                      "kind": "category",
+                      "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                    },
+                    "id": {
+                      "kind": "number",
+                      "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                    },
+                    "quantity": {
+                      "kind": "number",
+                      "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                    },
+                    "status": {
+                      "kind": "category",
+                      "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                    },
+                    "total": {
+                      "kind": "number",
+                      "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                    }
                   }
                 }
               }
@@ -992,7 +1290,8 @@
           "y": "total",
           "color": "product__category",
           "showXAxis": true
-        }
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -1006,14 +1305,38 @@
               "table": {
                 "rows": 400,
                 "fields": {
-                  "created_at": "time dbb79993",
-                  "discount": "number 532f6d99",
-                  "first_order": "category f7f988e8",
-                  "id": "number be3bef29",
-                  "product__category": "category e2f7012f",
-                  "quantity": "number 975d6613",
-                  "status": "category 31cf1d59",
-                  "total": "number 3a098ca2"
+                  "created_at": {
+                    "kind": "time",
+                    "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                  },
+                  "discount": {
+                    "kind": "number",
+                    "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                  },
+                  "first_order": {
+                    "kind": "category",
+                    "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                  },
+                  "id": {
+                    "kind": "number",
+                    "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                  },
+                  "quantity": {
+                    "kind": "number",
+                    "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                  },
+                  "status": {
+                    "kind": "category",
+                    "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                  },
+                  "total": {
+                    "kind": "number",
+                    "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                  }
                 }
               }
             }
@@ -1085,14 +1408,38 @@
                 "table": {
                   "rows": 400,
                   "fields": {
-                    "created_at": "time dbb79993",
-                    "discount": "number 532f6d99",
-                    "first_order": "category f7f988e8",
-                    "id": "number be3bef29",
-                    "product__category": "category e2f7012f",
-                    "quantity": "number 975d6613",
-                    "status": "category 31cf1d59",
-                    "total": "number 3a098ca2"
+                    "created_at": {
+                      "kind": "time",
+                      "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                    },
+                    "discount": {
+                      "kind": "number",
+                      "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                    },
+                    "first_order": {
+                      "kind": "category",
+                      "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                    },
+                    "id": {
+                      "kind": "number",
+                      "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                    },
+                    "quantity": {
+                      "kind": "number",
+                      "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                    },
+                    "status": {
+                      "kind": "category",
+                      "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                    },
+                    "total": {
+                      "kind": "number",
+                      "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                    }
                   }
                 }
               }
@@ -1159,7 +1506,8 @@
           "y": "total",
           "color": "product__category",
           "showXAxis": false
-        }
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -1173,14 +1521,38 @@
               "table": {
                 "rows": 400,
                 "fields": {
-                  "created_at": "time dbb79993",
-                  "discount": "number 532f6d99",
-                  "first_order": "category f7f988e8",
-                  "id": "number be3bef29",
-                  "product__category": "category e2f7012f",
-                  "quantity": "number 975d6613",
-                  "status": "category 31cf1d59",
-                  "total": "number 3a098ca2"
+                  "created_at": {
+                    "kind": "time",
+                    "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                  },
+                  "discount": {
+                    "kind": "number",
+                    "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                  },
+                  "first_order": {
+                    "kind": "category",
+                    "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                  },
+                  "id": {
+                    "kind": "number",
+                    "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                  },
+                  "quantity": {
+                    "kind": "number",
+                    "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                  },
+                  "status": {
+                    "kind": "category",
+                    "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                  },
+                  "total": {
+                    "kind": "number",
+                    "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                  }
                 }
               }
             }
@@ -1252,14 +1624,38 @@
                 "table": {
                   "rows": 400,
                   "fields": {
-                    "created_at": "time dbb79993",
-                    "discount": "number 532f6d99",
-                    "first_order": "category f7f988e8",
-                    "id": "number be3bef29",
-                    "product__category": "category e2f7012f",
-                    "quantity": "number 975d6613",
-                    "status": "category 31cf1d59",
-                    "total": "number 3a098ca2"
+                    "created_at": {
+                      "kind": "time",
+                      "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                    },
+                    "discount": {
+                      "kind": "number",
+                      "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                    },
+                    "first_order": {
+                      "kind": "category",
+                      "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                    },
+                    "id": {
+                      "kind": "number",
+                      "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                    },
+                    "quantity": {
+                      "kind": "number",
+                      "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                    },
+                    "status": {
+                      "kind": "category",
+                      "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                    },
+                    "total": {
+                      "kind": "number",
+                      "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                    }
                   }
                 }
               }
@@ -1326,7 +1722,8 @@
           "y": "total",
           "color": "product__category",
           "showYAxis": true
-        }
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -1340,14 +1737,38 @@
               "table": {
                 "rows": 400,
                 "fields": {
-                  "created_at": "time dbb79993",
-                  "discount": "number 532f6d99",
-                  "first_order": "category f7f988e8",
-                  "id": "number be3bef29",
-                  "product__category": "category e2f7012f",
-                  "quantity": "number 975d6613",
-                  "status": "category 31cf1d59",
-                  "total": "number 3a098ca2"
+                  "created_at": {
+                    "kind": "time",
+                    "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                  },
+                  "discount": {
+                    "kind": "number",
+                    "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                  },
+                  "first_order": {
+                    "kind": "category",
+                    "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                  },
+                  "id": {
+                    "kind": "number",
+                    "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                  },
+                  "quantity": {
+                    "kind": "number",
+                    "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                  },
+                  "status": {
+                    "kind": "category",
+                    "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                  },
+                  "total": {
+                    "kind": "number",
+                    "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                  }
                 }
               }
             }
@@ -1419,14 +1840,38 @@
                 "table": {
                   "rows": 400,
                   "fields": {
-                    "created_at": "time dbb79993",
-                    "discount": "number 532f6d99",
-                    "first_order": "category f7f988e8",
-                    "id": "number be3bef29",
-                    "product__category": "category e2f7012f",
-                    "quantity": "number 975d6613",
-                    "status": "category 31cf1d59",
-                    "total": "number 3a098ca2"
+                    "created_at": {
+                      "kind": "time",
+                      "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                    },
+                    "discount": {
+                      "kind": "number",
+                      "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                    },
+                    "first_order": {
+                      "kind": "category",
+                      "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                    },
+                    "id": {
+                      "kind": "number",
+                      "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                    },
+                    "quantity": {
+                      "kind": "number",
+                      "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                    },
+                    "status": {
+                      "kind": "category",
+                      "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                    },
+                    "total": {
+                      "kind": "number",
+                      "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                    }
                   }
                 }
               }
@@ -1493,7 +1938,8 @@
           "y": "total",
           "color": "product__category",
           "showYAxis": false
-        }
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -1507,14 +1953,38 @@
               "table": {
                 "rows": 400,
                 "fields": {
-                  "created_at": "time dbb79993",
-                  "discount": "number 532f6d99",
-                  "first_order": "category f7f988e8",
-                  "id": "number be3bef29",
-                  "product__category": "category e2f7012f",
-                  "quantity": "number 975d6613",
-                  "status": "category 31cf1d59",
-                  "total": "number 3a098ca2"
+                  "created_at": {
+                    "kind": "time",
+                    "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                  },
+                  "discount": {
+                    "kind": "number",
+                    "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                  },
+                  "first_order": {
+                    "kind": "category",
+                    "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                  },
+                  "id": {
+                    "kind": "number",
+                    "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                  },
+                  "quantity": {
+                    "kind": "number",
+                    "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                  },
+                  "status": {
+                    "kind": "category",
+                    "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                  },
+                  "total": {
+                    "kind": "number",
+                    "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                  }
                 }
               }
             }
@@ -1586,14 +2056,38 @@
                 "table": {
                   "rows": 400,
                   "fields": {
-                    "created_at": "time dbb79993",
-                    "discount": "number 532f6d99",
-                    "first_order": "category f7f988e8",
-                    "id": "number be3bef29",
-                    "product__category": "category e2f7012f",
-                    "quantity": "number 975d6613",
-                    "status": "category 31cf1d59",
-                    "total": "number 3a098ca2"
+                    "created_at": {
+                      "kind": "time",
+                      "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                    },
+                    "discount": {
+                      "kind": "number",
+                      "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                    },
+                    "first_order": {
+                      "kind": "category",
+                      "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                    },
+                    "id": {
+                      "kind": "number",
+                      "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                    },
+                    "quantity": {
+                      "kind": "number",
+                      "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                    },
+                    "status": {
+                      "kind": "category",
+                      "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                    },
+                    "total": {
+                      "kind": "number",
+                      "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                    }
                   }
                 }
               }
@@ -1660,7 +2154,8 @@
           "y": "total",
           "color": "product__category",
           "yScale": "linear"
-        }
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -1674,14 +2169,38 @@
               "table": {
                 "rows": 400,
                 "fields": {
-                  "created_at": "time dbb79993",
-                  "discount": "number 532f6d99",
-                  "first_order": "category f7f988e8",
-                  "id": "number be3bef29",
-                  "product__category": "category e2f7012f",
-                  "quantity": "number 975d6613",
-                  "status": "category 31cf1d59",
-                  "total": "number 3a098ca2"
+                  "created_at": {
+                    "kind": "time",
+                    "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                  },
+                  "discount": {
+                    "kind": "number",
+                    "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                  },
+                  "first_order": {
+                    "kind": "category",
+                    "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                  },
+                  "id": {
+                    "kind": "number",
+                    "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                  },
+                  "quantity": {
+                    "kind": "number",
+                    "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                  },
+                  "status": {
+                    "kind": "category",
+                    "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                  },
+                  "total": {
+                    "kind": "number",
+                    "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                  }
                 }
               }
             }
@@ -1753,14 +2272,38 @@
                 "table": {
                   "rows": 400,
                   "fields": {
-                    "created_at": "time dbb79993",
-                    "discount": "number 532f6d99",
-                    "first_order": "category f7f988e8",
-                    "id": "number be3bef29",
-                    "product__category": "category e2f7012f",
-                    "quantity": "number 975d6613",
-                    "status": "category 31cf1d59",
-                    "total": "number 3a098ca2"
+                    "created_at": {
+                      "kind": "time",
+                      "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                    },
+                    "discount": {
+                      "kind": "number",
+                      "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                    },
+                    "first_order": {
+                      "kind": "category",
+                      "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                    },
+                    "id": {
+                      "kind": "number",
+                      "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                    },
+                    "quantity": {
+                      "kind": "number",
+                      "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                    },
+                    "status": {
+                      "kind": "category",
+                      "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                    },
+                    "total": {
+                      "kind": "number",
+                      "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                    }
                   }
                 }
               }
@@ -1822,7 +2365,13 @@
       "name": "yScale \"log\"",
       "stored": {
         "type": "scatter",
-        "settings": { "x": "quantity", "y": "total", "color": "product__category", "yScale": "log" }
+        "settings": {
+          "x": "quantity",
+          "y": "total",
+          "color": "product__category",
+          "yScale": "log"
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -1836,14 +2385,38 @@
               "table": {
                 "rows": 400,
                 "fields": {
-                  "created_at": "time dbb79993",
-                  "discount": "number 532f6d99",
-                  "first_order": "category f7f988e8",
-                  "id": "number be3bef29",
-                  "product__category": "category e2f7012f",
-                  "quantity": "number 975d6613",
-                  "status": "category 31cf1d59",
-                  "total": "number 3a098ca2"
+                  "created_at": {
+                    "kind": "time",
+                    "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                  },
+                  "discount": {
+                    "kind": "number",
+                    "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                  },
+                  "first_order": {
+                    "kind": "category",
+                    "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                  },
+                  "id": {
+                    "kind": "number",
+                    "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                  },
+                  "quantity": {
+                    "kind": "number",
+                    "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                  },
+                  "status": {
+                    "kind": "category",
+                    "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                  },
+                  "total": {
+                    "kind": "number",
+                    "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                  }
                 }
               }
             }
@@ -1915,14 +2488,38 @@
                 "table": {
                   "rows": 400,
                   "fields": {
-                    "created_at": "time dbb79993",
-                    "discount": "number 532f6d99",
-                    "first_order": "category f7f988e8",
-                    "id": "number be3bef29",
-                    "product__category": "category e2f7012f",
-                    "quantity": "number 975d6613",
-                    "status": "category 31cf1d59",
-                    "total": "number 3a098ca2"
+                    "created_at": {
+                      "kind": "time",
+                      "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                    },
+                    "discount": {
+                      "kind": "number",
+                      "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                    },
+                    "first_order": {
+                      "kind": "category",
+                      "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                    },
+                    "id": {
+                      "kind": "number",
+                      "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                    },
+                    "quantity": {
+                      "kind": "number",
+                      "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                    },
+                    "status": {
+                      "kind": "category",
+                      "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                    },
+                    "total": {
+                      "kind": "number",
+                      "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                    }
                   }
                 }
               }
@@ -1990,7 +2587,8 @@
           "y": "total",
           "color": "product__category",
           "xScale": "linear"
-        }
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -2004,14 +2602,38 @@
               "table": {
                 "rows": 400,
                 "fields": {
-                  "created_at": "time dbb79993",
-                  "discount": "number 532f6d99",
-                  "first_order": "category f7f988e8",
-                  "id": "number be3bef29",
-                  "product__category": "category e2f7012f",
-                  "quantity": "number 975d6613",
-                  "status": "category 31cf1d59",
-                  "total": "number 3a098ca2"
+                  "created_at": {
+                    "kind": "time",
+                    "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                  },
+                  "discount": {
+                    "kind": "number",
+                    "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                  },
+                  "first_order": {
+                    "kind": "category",
+                    "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                  },
+                  "id": {
+                    "kind": "number",
+                    "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                  },
+                  "quantity": {
+                    "kind": "number",
+                    "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                  },
+                  "status": {
+                    "kind": "category",
+                    "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                  },
+                  "total": {
+                    "kind": "number",
+                    "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                  }
                 }
               }
             }
@@ -2083,14 +2705,38 @@
                 "table": {
                   "rows": 400,
                   "fields": {
-                    "created_at": "time dbb79993",
-                    "discount": "number 532f6d99",
-                    "first_order": "category f7f988e8",
-                    "id": "number be3bef29",
-                    "product__category": "category e2f7012f",
-                    "quantity": "number 975d6613",
-                    "status": "category 31cf1d59",
-                    "total": "number 3a098ca2"
+                    "created_at": {
+                      "kind": "time",
+                      "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                    },
+                    "discount": {
+                      "kind": "number",
+                      "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                    },
+                    "first_order": {
+                      "kind": "category",
+                      "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                    },
+                    "id": {
+                      "kind": "number",
+                      "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                    },
+                    "quantity": {
+                      "kind": "number",
+                      "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                    },
+                    "status": {
+                      "kind": "category",
+                      "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                    },
+                    "total": {
+                      "kind": "number",
+                      "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                    }
                   }
                 }
               }
@@ -2152,7 +2798,13 @@
       "name": "xScale \"log\"",
       "stored": {
         "type": "scatter",
-        "settings": { "x": "quantity", "y": "total", "color": "product__category", "xScale": "log" }
+        "settings": {
+          "x": "quantity",
+          "y": "total",
+          "color": "product__category",
+          "xScale": "log"
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -2166,14 +2818,38 @@
               "table": {
                 "rows": 400,
                 "fields": {
-                  "created_at": "time dbb79993",
-                  "discount": "number 532f6d99",
-                  "first_order": "category f7f988e8",
-                  "id": "number be3bef29",
-                  "product__category": "category e2f7012f",
-                  "quantity": "number 975d6613",
-                  "status": "category 31cf1d59",
-                  "total": "number 3a098ca2"
+                  "created_at": {
+                    "kind": "time",
+                    "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                  },
+                  "discount": {
+                    "kind": "number",
+                    "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                  },
+                  "first_order": {
+                    "kind": "category",
+                    "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                  },
+                  "id": {
+                    "kind": "number",
+                    "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                  },
+                  "quantity": {
+                    "kind": "number",
+                    "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                  },
+                  "status": {
+                    "kind": "category",
+                    "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                  },
+                  "total": {
+                    "kind": "number",
+                    "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                  }
                 }
               }
             }
@@ -2245,14 +2921,38 @@
                 "table": {
                   "rows": 400,
                   "fields": {
-                    "created_at": "time dbb79993",
-                    "discount": "number 532f6d99",
-                    "first_order": "category f7f988e8",
-                    "id": "number be3bef29",
-                    "product__category": "category e2f7012f",
-                    "quantity": "number 975d6613",
-                    "status": "category 31cf1d59",
-                    "total": "number 3a098ca2"
+                    "created_at": {
+                      "kind": "time",
+                      "values": "8a17fdc4313cb5031859bbad6534fe2a26ca24c731bdcaca2490551b3e431f10"
+                    },
+                    "discount": {
+                      "kind": "number",
+                      "values": "e954fd06cfe0ddd94f441e020a99651cb07174703d8c7ed6a25999b176cfa97e"
+                    },
+                    "first_order": {
+                      "kind": "category",
+                      "values": "a345a33ab2e0ae784bca9779092a50d4aea2470ce8fa7c3b9a181278601661b3"
+                    },
+                    "id": {
+                      "kind": "number",
+                      "values": "3c4a14525031f5015f5295de4c149bfc20a71853b8be0b7a6da16768cfec25c5"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "cd19f69ebdc1c5962893bd5eebfdc94637d7b4d9f87fbd3a6147445b15129120"
+                    },
+                    "quantity": {
+                      "kind": "number",
+                      "values": "50b9f5302c3e78e84675328134e84be09877feed6b8453af39161ffb24c27248"
+                    },
+                    "status": {
+                      "kind": "category",
+                      "values": "acf7c1d6991cb3c2048b0e5e86052ade6989076c1a68b0e61017cddd92a84dbd"
+                    },
+                    "total": {
+                      "kind": "number",
+                      "values": "0c8192708157fa18b93f654120e6b4f45a2af8b687fbaf2944cd21f3ffb4a684"
+                    }
                   }
                 }
               }

@@ -16,9 +16,18 @@
               "table": {
                 "rows": 168,
                 "fields": {
-                  "count": "number 9a6d4b07",
-                  "created_at_day_of_week": "category 81ce253d",
-                  "created_at_hour_of_day": "number 88ecb4d7"
+                  "count": {
+                    "kind": "number",
+                    "values": "3cf4a706e5ead619c5066b5cd21130acee2ad59c91687dd5b1fff60c81322f5a"
+                  },
+                  "created_at_day_of_week": {
+                    "kind": "category",
+                    "values": "7a3469a301a1349f9806669856954eba1a2ac094b221b74de41804b9d5244bb0"
+                  },
+                  "created_at_hour_of_day": {
+                    "kind": "number",
+                    "values": "91bf48f1af5e1ff93e109473f52de9e72f611a6ce6304e04145c86c0c73f140b"
+                  }
                 }
               }
             }
@@ -54,9 +63,18 @@
                 "table": {
                   "rows": 168,
                   "fields": {
-                    "count": "number 9a6d4b07",
-                    "created_at_day_of_week": "category 81ce253d",
-                    "created_at_hour_of_day": "number 88ecb4d7"
+                    "count": {
+                      "kind": "number",
+                      "values": "3cf4a706e5ead619c5066b5cd21130acee2ad59c91687dd5b1fff60c81322f5a"
+                    },
+                    "created_at_day_of_week": {
+                      "kind": "category",
+                      "values": "7a3469a301a1349f9806669856954eba1a2ac094b221b74de41804b9d5244bb0"
+                    },
+                    "created_at_hour_of_day": {
+                      "kind": "number",
+                      "values": "91bf48f1af5e1ff93e109473f52de9e72f611a6ce6304e04145c86c0c73f140b"
+                    }
                   }
                 }
               }
@@ -105,9 +123,18 @@
               "table": {
                 "rows": 168,
                 "fields": {
-                  "count": "number 9a6d4b07",
-                  "created_at_day_of_week": "category 81ce253d",
-                  "created_at_hour_of_day": "number 88ecb4d7"
+                  "count": {
+                    "kind": "number",
+                    "values": "3cf4a706e5ead619c5066b5cd21130acee2ad59c91687dd5b1fff60c81322f5a"
+                  },
+                  "created_at_day_of_week": {
+                    "kind": "category",
+                    "values": "7a3469a301a1349f9806669856954eba1a2ac094b221b74de41804b9d5244bb0"
+                  },
+                  "created_at_hour_of_day": {
+                    "kind": "number",
+                    "values": "91bf48f1af5e1ff93e109473f52de9e72f611a6ce6304e04145c86c0c73f140b"
+                  }
                 }
               }
             }
@@ -143,9 +170,18 @@
                 "table": {
                   "rows": 168,
                   "fields": {
-                    "count": "number 9a6d4b07",
-                    "created_at_day_of_week": "category 81ce253d",
-                    "created_at_hour_of_day": "number 88ecb4d7"
+                    "count": {
+                      "kind": "number",
+                      "values": "3cf4a706e5ead619c5066b5cd21130acee2ad59c91687dd5b1fff60c81322f5a"
+                    },
+                    "created_at_day_of_week": {
+                      "kind": "category",
+                      "values": "7a3469a301a1349f9806669856954eba1a2ac094b221b74de41804b9d5244bb0"
+                    },
+                    "created_at_hour_of_day": {
+                      "kind": "number",
+                      "values": "91bf48f1af5e1ff93e109473f52de9e72f611a6ce6304e04145c86c0c73f140b"
+                    }
                   }
                 }
               }
@@ -194,9 +230,18 @@
               "table": {
                 "rows": 168,
                 "fields": {
-                  "count": "number 9a6d4b07",
-                  "created_at_day_of_week": "category 81ce253d",
-                  "created_at_hour_of_day": "number 88ecb4d7"
+                  "count": {
+                    "kind": "number",
+                    "values": "3cf4a706e5ead619c5066b5cd21130acee2ad59c91687dd5b1fff60c81322f5a"
+                  },
+                  "created_at_day_of_week": {
+                    "kind": "category",
+                    "values": "7a3469a301a1349f9806669856954eba1a2ac094b221b74de41804b9d5244bb0"
+                  },
+                  "created_at_hour_of_day": {
+                    "kind": "number",
+                    "values": "91bf48f1af5e1ff93e109473f52de9e72f611a6ce6304e04145c86c0c73f140b"
+                  }
                 }
               }
             }
@@ -233,9 +278,18 @@
                 "table": {
                   "rows": 168,
                   "fields": {
-                    "count": "number 9a6d4b07",
-                    "created_at_day_of_week": "category 81ce253d",
-                    "created_at_hour_of_day": "number 88ecb4d7"
+                    "count": {
+                      "kind": "number",
+                      "values": "3cf4a706e5ead619c5066b5cd21130acee2ad59c91687dd5b1fff60c81322f5a"
+                    },
+                    "created_at_day_of_week": {
+                      "kind": "category",
+                      "values": "7a3469a301a1349f9806669856954eba1a2ac094b221b74de41804b9d5244bb0"
+                    },
+                    "created_at_hour_of_day": {
+                      "kind": "number",
+                      "values": "91bf48f1af5e1ff93e109473f52de9e72f611a6ce6304e04145c86c0c73f140b"
+                    }
                   }
                 }
               }

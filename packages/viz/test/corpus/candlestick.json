@@ -16,11 +16,26 @@
               "table": {
                 "rows": 30,
                 "fields": {
-                  "close": "number 3f0aab51",
-                  "high": "number d9ed012e",
-                  "low": "number 54d62eae",
-                  "open": "number 546a4d4c",
-                  "week": "time b509af92"
+                  "close": {
+                    "kind": "number",
+                    "values": "2b23bc7506b1891136d9536bb3fae8c071d07d8990eb9bb01ac7785943122264"
+                  },
+                  "high": {
+                    "kind": "number",
+                    "values": "25705b7fed25e7ebd75a38ca315218e561d02d9f8f6bb664ea81c26e17b63739"
+                  },
+                  "low": {
+                    "kind": "number",
+                    "values": "5baa60159dc6a2d526c8357115c526ea850ed08a85c66f0a59cbd9dffca84c1b"
+                  },
+                  "open": {
+                    "kind": "number",
+                    "values": "8964a2b9bdc78a594a5acc9578bd33cb6c385f535cd45e11d2d56a7c93b382d6"
+                  },
+                  "week": {
+                    "kind": "time",
+                    "values": "68f5e2fc73d191b2ecaf5264d92b00f27319f4b7320fc9f48c65603a8fc905cb"
+                  }
                 }
               }
             }
@@ -54,11 +69,26 @@
                 "table": {
                   "rows": 30,
                   "fields": {
-                    "close": "number 3f0aab51",
-                    "high": "number d9ed012e",
-                    "low": "number 54d62eae",
-                    "open": "number 546a4d4c",
-                    "week": "time b509af92"
+                    "close": {
+                      "kind": "number",
+                      "values": "2b23bc7506b1891136d9536bb3fae8c071d07d8990eb9bb01ac7785943122264"
+                    },
+                    "high": {
+                      "kind": "number",
+                      "values": "25705b7fed25e7ebd75a38ca315218e561d02d9f8f6bb664ea81c26e17b63739"
+                    },
+                    "low": {
+                      "kind": "number",
+                      "values": "5baa60159dc6a2d526c8357115c526ea850ed08a85c66f0a59cbd9dffca84c1b"
+                    },
+                    "open": {
+                      "kind": "number",
+                      "values": "8964a2b9bdc78a594a5acc9578bd33cb6c385f535cd45e11d2d56a7c93b382d6"
+                    },
+                    "week": {
+                      "kind": "time",
+                      "values": "68f5e2fc73d191b2ecaf5264d92b00f27319f4b7320fc9f48c65603a8fc905cb"
+                    }
                   }
                 }
               }
@@ -108,11 +138,26 @@
               "table": {
                 "rows": 30,
                 "fields": {
-                  "close": "number 3f0aab51",
-                  "high": "number d9ed012e",
-                  "low": "number 54d62eae",
-                  "open": "number 546a4d4c",
-                  "week": "time b509af92"
+                  "close": {
+                    "kind": "number",
+                    "values": "2b23bc7506b1891136d9536bb3fae8c071d07d8990eb9bb01ac7785943122264"
+                  },
+                  "high": {
+                    "kind": "number",
+                    "values": "25705b7fed25e7ebd75a38ca315218e561d02d9f8f6bb664ea81c26e17b63739"
+                  },
+                  "low": {
+                    "kind": "number",
+                    "values": "5baa60159dc6a2d526c8357115c526ea850ed08a85c66f0a59cbd9dffca84c1b"
+                  },
+                  "open": {
+                    "kind": "number",
+                    "values": "8964a2b9bdc78a594a5acc9578bd33cb6c385f535cd45e11d2d56a7c93b382d6"
+                  },
+                  "week": {
+                    "kind": "time",
+                    "values": "68f5e2fc73d191b2ecaf5264d92b00f27319f4b7320fc9f48c65603a8fc905cb"
+                  }
                 }
               }
             }
@@ -146,11 +191,26 @@
                 "table": {
                   "rows": 30,
                   "fields": {
-                    "close": "number 3f0aab51",
-                    "high": "number d9ed012e",
-                    "low": "number 54d62eae",
-                    "open": "number 546a4d4c",
-                    "week": "time b509af92"
+                    "close": {
+                      "kind": "number",
+                      "values": "2b23bc7506b1891136d9536bb3fae8c071d07d8990eb9bb01ac7785943122264"
+                    },
+                    "high": {
+                      "kind": "number",
+                      "values": "25705b7fed25e7ebd75a38ca315218e561d02d9f8f6bb664ea81c26e17b63739"
+                    },
+                    "low": {
+                      "kind": "number",
+                      "values": "5baa60159dc6a2d526c8357115c526ea850ed08a85c66f0a59cbd9dffca84c1b"
+                    },
+                    "open": {
+                      "kind": "number",
+                      "values": "8964a2b9bdc78a594a5acc9578bd33cb6c385f535cd45e11d2d56a7c93b382d6"
+                    },
+                    "week": {
+                      "kind": "time",
+                      "values": "68f5e2fc73d191b2ecaf5264d92b00f27319f4b7320fc9f48c65603a8fc905cb"
+                    }
                   }
                 }
               }
@@ -200,11 +260,26 @@
               "table": {
                 "rows": 30,
                 "fields": {
-                  "close": "number 3f0aab51",
-                  "high": "number d9ed012e",
-                  "low": "number 54d62eae",
-                  "open": "number 546a4d4c",
-                  "week": "time b509af92"
+                  "close": {
+                    "kind": "number",
+                    "values": "2b23bc7506b1891136d9536bb3fae8c071d07d8990eb9bb01ac7785943122264"
+                  },
+                  "high": {
+                    "kind": "number",
+                    "values": "25705b7fed25e7ebd75a38ca315218e561d02d9f8f6bb664ea81c26e17b63739"
+                  },
+                  "low": {
+                    "kind": "number",
+                    "values": "5baa60159dc6a2d526c8357115c526ea850ed08a85c66f0a59cbd9dffca84c1b"
+                  },
+                  "open": {
+                    "kind": "number",
+                    "values": "8964a2b9bdc78a594a5acc9578bd33cb6c385f535cd45e11d2d56a7c93b382d6"
+                  },
+                  "week": {
+                    "kind": "time",
+                    "values": "68f5e2fc73d191b2ecaf5264d92b00f27319f4b7320fc9f48c65603a8fc905cb"
+                  }
                 }
               }
             }
@@ -239,11 +314,26 @@
                 "table": {
                   "rows": 30,
                   "fields": {
-                    "close": "number 3f0aab51",
-                    "high": "number d9ed012e",
-                    "low": "number 54d62eae",
-                    "open": "number 546a4d4c",
-                    "week": "time b509af92"
+                    "close": {
+                      "kind": "number",
+                      "values": "2b23bc7506b1891136d9536bb3fae8c071d07d8990eb9bb01ac7785943122264"
+                    },
+                    "high": {
+                      "kind": "number",
+                      "values": "25705b7fed25e7ebd75a38ca315218e561d02d9f8f6bb664ea81c26e17b63739"
+                    },
+                    "low": {
+                      "kind": "number",
+                      "values": "5baa60159dc6a2d526c8357115c526ea850ed08a85c66f0a59cbd9dffca84c1b"
+                    },
+                    "open": {
+                      "kind": "number",
+                      "values": "8964a2b9bdc78a594a5acc9578bd33cb6c385f535cd45e11d2d56a7c93b382d6"
+                    },
+                    "week": {
+                      "kind": "time",
+                      "values": "68f5e2fc73d191b2ecaf5264d92b00f27319f4b7320fc9f48c65603a8fc905cb"
+                    }
                   }
                 }
               }

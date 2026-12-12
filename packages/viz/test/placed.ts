@@ -83,6 +83,13 @@ function storedColumns(stored: StoredSettings): Record<string, ColumnSettings> {
   return out;
 }
 
+/** The stored value of a grouping, reconstructed from the suite's own keys. */
+function savedValue(key: string): string {
+  if ([EMPTY, EMPTY + "→", OTHER].includes(key)) return JSON.stringify([null, key.slice(1)]);
+  const value = heldText(key) ?? key;
+  return value.startsWith("[") ? JSON.stringify([value]) : value;
+}
+
 /** A person's title for a series, where the settings stored give one. */
 function seriesTitle(stored: StoredSettings, key: string): string | undefined {
   const title = objectAt(objectAt(stored.seriesSettings)?.[key])?.title;
@@ -105,12 +112,8 @@ export interface Naming {
   measure(name: string, series?: boolean): string;
   /** A number of a field, as its display writes it in full (a tooltip's, a cell's). */
   written(field: string, value: number): string;
-  /**
-   * A sum of a field's values, as Herceg writes a layout mark's amount (a
-   * slice's, a stage's): in the field's format, a number carried as digits
-   * at its double, for Herceg reads no digits of an amount.
-   */
-  amount(field: string, value: number): string;
+  /** An amount written in the field's format, independent of its position. */
+  amount(field: string, value: number | string): string;
   /**
    * A pair of a measure and a value of the grouping `series`: its own
    * title, else its measure's name and its value's, joined as Novi joins
@@ -141,7 +144,7 @@ export function namingOf(result: ResultSet, stored: StoredSettings): Naming {
   };
   return {
     value(field, key, series = false) {
-      const titled = series ? seriesTitle(stored, key) : undefined;
+      const titled = series ? seriesTitle(stored, savedValue(key)) : undefined;
       if (titled !== undefined) return titled;
       if (key === OTHER) return "Other";
       const display = declaredOf(field);
@@ -151,8 +154,7 @@ export function namingOf(result: ResultSet, stored: StoredSettings): Naming {
       if (kind === "category") {
         // A text held with one more private character is written as itself.
         const text = heldText(key);
-        if (text !== undefined && text !== key) return text;
-        return display.mappings.get(key) ?? key;
+        return display.mappings.get(text ?? key) ?? text ?? key;
       }
       if (kind === "time") return writeInstant(Number(key), display.format, where.timeZone);
       return writeNumber(Number(key), display.format, where.locale);
@@ -168,7 +170,7 @@ export function namingOf(result: ResultSet, stored: StoredSettings): Naming {
     },
     pair(measure, series, key) {
       return (
-        seriesTitle(stored, pairKey(measure, key)) ??
+        seriesTitle(stored, pairKey(measure, savedValue(key))) ??
         `${this.measure(measure)}, ${this.value(series, key, true)}`
       );
     },
@@ -180,6 +182,7 @@ export function namingOf(result: ResultSet, stored: StoredSettings): Naming {
     },
     amount(field, value) {
       const { format } = declaredOf(field);
+      if (typeof value === "string") return writeDigits(value, format, where.locale);
       if (kindOf(field) === "time") return writeInstant(value, format, where.timeZone);
       return writeNumber(value, format, where.locale);
     },

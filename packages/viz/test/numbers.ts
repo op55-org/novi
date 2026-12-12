@@ -153,7 +153,52 @@ export function digitsOf(result: ResultSet, name: string, value: number): string
 
 /** The digits a row of a column carried as digits holds, as the suite writes them; undefined for none. */
 export function rowDigits(result: ResultSet, name: string, row: number): string | undefined {
-  return placedColumn(result, name)?.digits[row];
+  return placedColumn(origins.get(result) ?? result, name)?.digits[row];
+}
+
+/** The unplaced result, for the actual grid model and for exact expectations. */
+export function sourceResult(result: ResultSet): ResultSet {
+  return origins.get(result) ?? result;
+}
+
+/** Put both periods on an integer scale before subtracting, even when they are a double apart. */
+export function changeOf(now: string, before: string): number | undefined {
+  const scale = Math.max(now.split(".")[1]?.length ?? 0, before.split(".")[1]?.length ?? 0);
+  const a = units(now, scale);
+  const b = units(before, scale);
+  if (a === undefined || !b) return undefined;
+  return Number(a - b) / Math.abs(Number(b));
+}
+
+/** Share against an integer goal, including an amount just shy of the goal. */
+export function shareOfGoal(text: string, goal: number): number {
+  const share = Number(text) / goal;
+  if (share !== 1 || !Number.isInteger(goal)) return share;
+  const scale = text.split(".")[1]?.length ?? 0;
+  const held = units(text, scale);
+  return held !== undefined && held < BigInt(goal) * 10n ** BigInt(scale)
+    ? 0.9999999999999999
+    : share;
+}
+
+/** Add the rows as whole units at the column's finest place, independent of chart arithmetic. */
+export function rowSum(
+  result: ResultSet,
+  field: string,
+  rows: readonly number[],
+): string | undefined {
+  const values = rows.flatMap((row) => rowDigits(result, field, row) ?? []);
+  return sumTexts(values);
+}
+
+/** Add decimal text at a common precision using the suite's integer parser. */
+export function sumTexts(values: readonly string[]): string | undefined {
+  if (!values.length) return undefined;
+  const scale = values.reduce((max, digits) => Math.max(max, digits.split(".")[1]?.length ?? 0), 0);
+  return written(
+    values.reduce((sum, value) => sum + (units(value, scale) ?? 0n), 0n),
+    scale,
+  );
 }
 
 /**
@@ -163,6 +208,54 @@ export function rowDigits(result: ResultSet, name: string, row: number): string 
  * decimals (three significant digits below one), as Herceg's default does.
  */
 export function writeDigits(digits: string, format: unknown, locale = "en-US"): string {
+  if (format && typeof format === "object") {
+    if ("si" in format || "duration" in format || "binary" in format) return digits;
+    if ("number" in format && typeof format.number === "string") {
+      const pattern = format.number;
+      const type = pattern.match(/[defgs%]$/)?.[0];
+      const precision = Number(pattern.match(/\.(\d+)/)?.[1] ?? (type ? 6 : 12));
+      const places = type === "d" ? 0 : precision;
+      const trim = pattern.includes("~") || !type;
+      const significant = type === "g" || type === "s" || !type;
+      const options: Intl.NumberFormatOptions = significant
+        ? { maximumSignificantDigits: precision, minimumSignificantDigits: trim ? 1 : precision }
+        : { minimumFractionDigits: trim ? 0 : places, maximumFractionDigits: places };
+      let raw = digits.replace("-", "");
+      let unit = "";
+      if (significant) {
+        // Count places in a rounded, ordinary decimal. In particular, a
+        // carry can take 999.9 into the next unit or across the e boundary.
+        const rounded = new Intl.NumberFormat("en-US", { ...options, useGrouping: false }).format(
+          raw as unknown as number,
+        );
+        const [whole = "", fraction = ""] = rounded.split(".");
+        const first = fraction.search(/[1-9]/);
+        const power = whole !== "0" ? whole.length - 1 : first === -1 ? 0 : -1 - first;
+        if (type === "s") {
+          const group = Math.max(-8, Math.min(8, Math.floor(power / 3)));
+          raw = `${rounded}e${-group * 3}`;
+          unit = "yzafpnµm kMGTPEZY".charAt(group + 8).trim();
+        } else if (power >= precision || power < -6) options.notation = "scientific";
+      }
+      if (type === "e") options.notation = "scientific";
+      if (type === "%") options.style = "percent";
+      options.useGrouping = pattern.includes(",");
+      const writer = new Intl.NumberFormat(locale, options);
+      const magnitude =
+        writer
+          .format(raw as unknown as number)
+          .replace(/E(-?)(\d+)/, (_, sign, power) => `e${sign || "+"}${power}`) + unit;
+      const text =
+        ("prefix" in format ? String(format.prefix) : "") +
+        magnitude +
+        ("suffix" in format ? String(format.suffix) : "");
+      if (digits.startsWith("-") && magnitude !== writer.format(0)) {
+        const minus = new Intl.NumberFormat(locale).format(-1).replace(/1$/, "");
+        return pattern.startsWith("(") ? `(${text})` : `${minus}${text}`;
+      }
+      return (/^[ +]/.test(pattern) ? pattern[0] : "") + text;
+    }
+  }
   const intl =
     format !== null &&
     typeof format === "object" &&

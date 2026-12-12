@@ -85,30 +85,16 @@ const FINER: Partial<Record<TimeUnit, TimeUnit>> = {
   hour: "minute",
 };
 
-/** A kind of target on a question's result, as `canDrill` asks of it. */
+/** The clicked values and the metadata the drill menu would use. */
 export interface DrillTarget {
-  /**
-   * What a click on the target stands for. Only its columns are read, and
-   * whether each is a value or a range: not the values themselves.
-   */
   clicked: readonly ClickedValue[];
   metadata: MetadataProvider;
-  options?: ResolveOptions | undefined;
+  options?: DrillOptions | undefined;
 }
 
 /**
- * Whether a click can lead anywhere. Given a question alone: whether
- * anything of its result can be drilled, which only a structured
- * question's can, as Novi reads what each of its columns comes from; a
- * native one's cannot, whatever is clicked.
- *
- * Given a kind of target too: whether `drills` builds anything for a click
- * on it. That is decided by the columns the click names and whether each
- * is a value or a range, so a chart asks it as the pointer moves over its
- * items; the question is resolved once for a metadata provider. A target
- * it answers yes for can still offer nothing for one value `drills` cannot
- * compare (a time not on the calendar), or on a question whose every
- * drill is broken.
+ * Whether a question supports drills, or, for a particular click, whether
+ * its menu has at least one action whose question resolves.
  */
 export function canDrill(query: Pick<Query, "type">): boolean;
 export function canDrill(query: Query, target: DrillTarget): boolean;
@@ -116,26 +102,11 @@ export function canDrill(query: Pick<Query, "type"> | Query, target?: DrillTarge
   if (query.type !== "structured") return false;
   if (target === undefined) return true;
   if (!isStructured(query)) return false;
-  return offersAny(query, clicksOf(resolvedOnce(query, target), target.clicked));
+  return drills(query, target.clicked, target.metadata, target.options).length > 0;
 }
 
 const isStructured = (query: Pick<Query, "type"> | Query): query is StructuredQuery =>
   query.type === "structured" && "stages" in query;
-
-/** Each question's resolution for the last provider it was asked with. */
-const resolutions = new WeakMap<
-  StructuredQuery,
-  { metadata: MetadataProvider; options: ResolveOptions | undefined; resolved: ResolvedQuery }
->();
-
-function resolvedOnce(query: StructuredQuery, target: DrillTarget): ResolvedQuery {
-  const known = resolutions.get(query);
-  if (known?.metadata === target.metadata && known.options === target.options)
-    return known.resolved;
-  const resolved = resolve(query, target.metadata, target.options);
-  resolutions.set(query, { metadata: target.metadata, options: target.options, resolved });
-  return resolved;
-}
 
 /** The clicked values the last stage outputs, each with where its column comes from. */
 function clicksOf(resolved: ResolvedQuery, clicked: readonly ClickedValue[]): Click[] {
@@ -154,17 +125,6 @@ function clicksOf(resolved: ResolvedQuery, clicked: readonly ClickedValue[]): Cl
     });
   }
   return clicks;
-}
-
-/**
- * Whether `drills` builds anything for these clicks, short of their values:
- * a filter by a value, the rows behind a summary (with which come its
- * zoom and breakdowns), or the rows a click on unsummarized rows stands for.
- */
-function offersAny(query: StructuredQuery, clicks: readonly Click[]): boolean {
-  if (clicks.some((click) => "value" in click.clicked)) return true;
-  if (groupingStage(clicks) !== undefined) return true;
-  return standsForRows(query, clicks);
 }
 
 /**
