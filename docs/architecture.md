@@ -2973,6 +2973,9 @@ view; the database does the work.
   dashboard's filters; the question page's holds through a run again. A
   view holds where it fits: its sort over the same order of the page's
   and of columns the answer has, its groups under the same grouping.
+  Open groups are known by key however far down the table they are: the
+  page follows each group as it opens and closes (`followOpenGroups`),
+  since Herceg's models answer whether a group is open but list none.
 - Download every row in the order on screen: a table that reads on and
   that a person sorted sends its sort with its download, which lists the
   rows as the table's windows do (Downloads, in [Running a query](#running-a-query)).

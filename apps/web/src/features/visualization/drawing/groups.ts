@@ -11,31 +11,46 @@ import { useLayoutEffect, useRef } from "react";
 
 /** What keeping open groups reads and writes of a grid's model, local or remote. */
 export interface GroupedModel {
-  readonly rowCount: number;
-  row(
-    rowIndex: number,
-  ):
-    | { readonly kind: "row" | "placeholder" }
-    | { readonly kind: "group"; readonly key: GroupKey; readonly expanded: boolean };
+  isExpanded(key: GroupKey): boolean;
   setExpanded(key: GroupKey, expanded: boolean): void;
 }
 
-/**
- * Rows looked through for open groups: a grid's first rows, where a
- * person opened what they see. A remote grid's rows not read are
- * placeholders, which cost nothing to look at.
- */
-const LOOKED_THROUGH = 20_000;
+/** The groups opened on each model followed, by their keys as JSON (`followOpenGroups`). */
+const opened = new WeakMap<GroupedModel, Map<string, GroupKey>>();
 
-/** The key paths of the groups a grid shows open, among its first rows. */
+/**
+ * Follows the groups opened and closed on a model, by key, however far
+ * down the grid they are. Herceg's models answer whether a group is open
+ * (`isExpanded`) but list none, and a table that reads on has too many
+ * rows to look through; every group is opened and closed through the
+ * model's `setExpanded`, the grid's toggles and keys included, which this
+ * hears. Following a model twice follows it once.
+ */
+export function followOpenGroups(model: GroupedModel): Map<string, GroupKey> {
+  const known = opened.get(model);
+  if (known !== undefined) return known;
+  const keys = new Map<string, GroupKey>();
+  opened.set(model, keys);
+  const setExpanded = model.setExpanded.bind(model);
+  model.setExpanded = (key, expanded) => {
+    setExpanded(key, expanded);
+    // As the model took it: it may refuse to open more groups than it holds.
+    const id = JSON.stringify(key);
+    if (model.isExpanded(key)) keys.set(id, key);
+    else keys.delete(id);
+  };
+  return keys;
+}
+
+/**
+ * The key paths of the groups a grid has open, wherever they are, each
+ * group before the groups in it. A key whose group the model no longer has
+ * open (its grouping changed, its rows read again) is left out.
+ */
 export function openGroups(model: GroupedModel): GroupKey[] {
-  const open: GroupKey[] = [];
-  const count = Math.min(model.rowCount, LOOKED_THROUGH);
-  for (let index = 0; index < count; index++) {
-    const row = model.row(index);
-    if (row.kind === "group" && row.expanded) open.push(row.key);
-  }
-  return open;
+  const keys = followOpenGroups(model);
+  for (const [id, key] of keys) if (!model.isExpanded(key)) keys.delete(id);
+  return [...keys.values()].sort((a, b) => a.length - b.length);
 }
 
 /** Opens these groups on a grid, those it has (Herceg forgets a key no group has). */
@@ -47,6 +62,7 @@ export function reopen(model: GroupedModel, keys: readonly GroupKey[]): void {
 export function useOpenGroups(model: GroupedModel): void {
   const kept = useRef<GroupKey[]>([]);
   useLayoutEffect(() => {
+    followOpenGroups(model);
     reopen(model, kept.current);
     return () => {
       kept.current = openGroups(model);

@@ -56,8 +56,8 @@ const everyOrder = {
 };
 const status = parameter("Status", "text", { id: "status", values: { source: "targets" } });
 
-/** The dashboard, its card's table drawn with `settings` (its groups, say). */
-function shop(settings: Record<string, Json> = {}) {
+/** The dashboard, its card's table drawn with `settings` (its groups, say), over `rows`. */
+function shop(settings: Record<string, Json> = {}, rows: readonly (typeof ROWS)[number][] = ROWS) {
   const api = new FakeDashboardApi();
   const saved = { ...everyOrder, visualization: { type: "table", settings } };
   api.questions.set(saved.id, saved);
@@ -79,7 +79,7 @@ function shop(settings: Record<string, Json> = {}) {
   api.answer = (_question, parameters, shown): ResultSet => {
     if (shown === undefined) throw new Error("A card's run without its card.");
     const { keeps } = cardRows(shown, parameters);
-    const kept = ROWS.filter(keeps);
+    const kept = rows.filter(keeps);
     return {
       ...resultOf(
         COLUMNS,
@@ -89,7 +89,7 @@ function shop(settings: Record<string, Json> = {}) {
       readsOn: true,
     };
   };
-  const windows = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
+  const windows = new WindowsFixture({ columns: COLUMNS, rows });
   api.windows.set(CARD, windows);
   return { api, windows };
 }
@@ -144,6 +144,21 @@ const groupsOpen = (inside: HTMLElement): string[] =>
   [...inside.querySelectorAll<HTMLElement>("[role=row][aria-expanded=true]")].map(
     (row) => (row.textContent ?? "").split(" (")[0] ?? "",
   );
+
+/** The groups a table in `inside` shows, by their first cell's text, in order. */
+const groupsOf = (inside: HTMLElement): string[] =>
+  [...inside.querySelectorAll<HTMLElement>("[role=row][aria-expanded]")].map(
+    (row) => (row.textContent ?? "").split(" (")[0] ?? "",
+  );
+
+/** The groups whose rows a grouped table in `inside` shows, by their value, each once. */
+const groupedRowsOf = (inside: HTMLElement): string[] => [
+  ...new Set(
+    [...inside.querySelectorAll("[role=row][aria-rowindex]:not([aria-expanded]):not([data-state])")]
+      .map((row) => row.querySelector("[role=gridcell]")?.textContent ?? "")
+      .filter((value) => value !== ""),
+  ),
+];
 
 /** A group's row in `inside`, by its value. */
 function groupRow(inside: HTMLElement, value: string): HTMLElement {
@@ -482,6 +497,42 @@ describe("a dashboard card's table the row limit cut", () => {
       expect(region.querySelectorAll("[role=row][aria-expanded]")).toHaveLength(1),
     );
     await waitFor(() => expect(groupsOpen(region)).toEqual(["Shipped"]));
+  });
+
+  it("keeps a group open on the card opened large however far down the card it is", async () => {
+    // Three groups of 22,000 rows: with the first open, the second's row is past row 22,000.
+    const many = Array.from({ length: 66_000 }, (_, index) => ({
+      id: index + 1,
+      status: STATUSES[index % 3] ?? null,
+    }));
+    const { api } = shop({ groupBy: ["status"] }, many);
+    openDashboard(api);
+    const region = await card();
+    await waitFor(() =>
+      expect(region.querySelectorAll("[role=row][aria-expanded]")).toHaveLength(3),
+    );
+    const [first, second] = groupsOf(region);
+    if (first === undefined || second === undefined) throw new Error("Fewer than two groups.");
+    toggleGroup(region, first);
+    await waitFor(() => expect(groupsOpen(region)).toEqual([first]));
+    scrollPast(cardGrid(region), 22_000);
+    await waitFor(() => groupRow(region, second));
+    toggleGroup(region, second);
+    await waitFor(() => expect(groupsOpen(region)).toContain(second));
+
+    // Opened large, both are open: the first at its top, the second as far down.
+    const user = userEvent.setup();
+    const dialog = await expandCard(user);
+    await waitFor(() => expect(groupsOpen(dialog)).toEqual([first]));
+    // Rows of a group show only where it is open.
+    scrollPast(cardGrid(dialog), 22_000);
+    await waitFor(() => expect(groupedRowsOf(dialog)).toContain(second));
+
+    // Back from it, the card has both open still.
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    scrollPast(cardGrid(region), 22_000);
+    await waitFor(() => expect(groupedRowsOf(region)).toContain(second));
   });
 
   it("keeps the focus on a heading the keyboard sorted by where its rows came in no particular order", async () => {
