@@ -133,8 +133,14 @@ function readCursor(
 ): Promise<{ rows: unknown[][]; fields: pg.FieldDef[] }> {
   return new Promise((resolve, reject) => {
     cursor.read(rows, (error, read, result) => {
-      if (error) reject(error);
-      else resolve({ rows: read as unknown[][], fields: result.fields });
+      if (error) {
+        reject(error);
+        return;
+      }
+      // The cursor's result keeps a read's rows until its next read. They are the run's from
+      // here: counted in its room while they wait, and let go as they are handed over.
+      result.rows = [];
+      resolve({ rows: read as unknown[][], fields: result.fields });
     });
   });
 }

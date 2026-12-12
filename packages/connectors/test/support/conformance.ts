@@ -275,19 +275,27 @@ const held = () => {
   return usage.heapUsed + usage.external;
 };
 
+/** The collector, once it has been asked for. */
+let gc: (() => void) | undefined;
+
+/**
+ * What this thread holds once what it no longer needs is collected: measured
+ * after two collections a turn apart (the collector gives back freed buffers'
+ * memory a little after it frees them).
+ */
+async function settled(): Promise<number> {
+  gc ??= collector();
+  gc();
+  await new Promise((resolve) => setImmediate(resolve));
+  gc();
+  return held();
+}
+
 /**
  * The most this thread held, above what it held before, while `work` ran:
- * measured every few milliseconds after two collections a turn apart (the
- * collector gives back freed buffers' memory a little after it frees them).
+ * measured every few milliseconds.
  */
 async function peakHeld(work: () => Promise<void>): Promise<number> {
-  const gc = collector();
-  const settled = async () => {
-    gc();
-    await new Promise((resolve) => setImmediate(resolve));
-    gc();
-    return held();
-  };
   const before = await settled();
   let peak = before;
   let running = true;
@@ -779,6 +787,51 @@ export function describeConformance(
           "room",
         );
       }
+    });
+
+    /**
+     * What a driver holds is measured here, not taken from its own account
+     * (`readAhead`): this thread's memory between batches, less the batch in
+     * hand, is no more than the room counts for the run.
+     */
+    it("holds between batches no more than its room counts, by this test's own measure", async (context) => {
+      // Rows from 8 kB to 380 kB, 9 MB in all: a first read brings more than a batch, and
+      // the rest waits in the driver for the reader.
+      const count = 48;
+      const room = new RecordingRoom(FIRST_ROOM);
+      const before = await settled();
+      const handle = await connection.run(
+        { kind: "sql", text: engine.unevenRows(count, 2_000_000), params: [], kinds: [] },
+        options({ room }),
+      );
+      const iterator = handle.batches[Symbol.asyncIterator]();
+      const seen = { rows: 0, uncounted: 0, most: 0, counted: 0 };
+      try {
+        for (;;) {
+          const next = await iterator.next();
+          if (next.done) break;
+          seen.rows += next.value.length;
+          // The batch in hand is the reader's, measured here by its text; the rest of what
+          // this thread holds is the driver's.
+          let inHand = 0;
+          for (const row of next.value) {
+            for (const value of row) inHand += typeof value === "string" ? value.length : 8;
+          }
+          const holds = (await settled()) - before - inHand;
+          seen.most = Math.max(seen.most, holds);
+          seen.counted = Math.max(seen.counted, room.taken);
+          seen.uncounted = Math.max(seen.uncounted, holds - room.taken);
+        }
+      } finally {
+        await iterator.return?.();
+      }
+      await context.annotate(
+        `held ${seen.most} bytes at most between batches, its room counting ${seen.counted} at most; ${Math.max(0, seen.uncounted)} beyond the count`,
+        "room",
+      );
+      expect(seen.rows).toBe(count);
+      expect(seen.uncounted).toBeLessThan(READ_SLACK + MEASURE_NOISE);
+      expect(room.taken).toBe(0);
     });
 
     it("holds no connection, and sends its engine nothing, while its run waits for its first room", async (context) => {
