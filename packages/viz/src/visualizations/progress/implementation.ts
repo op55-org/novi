@@ -10,6 +10,7 @@ import {
   writeValue,
 } from "../../charts/single.ts";
 import type { StoredSettings, TileDrawing, VisualizationImplementation } from "../../contracts.ts";
+import { digitsOf, shareOf } from "../../exact.ts";
 import { fieldKind } from "../../fields.ts";
 import { beyondFirst, IssueList } from "../../issues.ts";
 import { SettingsReader, titleSection } from "../../settings.ts";
@@ -71,7 +72,11 @@ export const implementation: VisualizationImplementation<ProgressSettings> = {
     const column = requireColumn(result.columns, settings.value, "a number to show");
     const value = numberAt(table, column.name, 0);
     const written = writeValue(input, fields, column, value);
-    const share = value === null ? null : value / settings.goal;
+    const goal = digitsOf(settings.goal);
+    const share =
+      value === null || !Number.isFinite(value) || goal === undefined
+        ? null
+        : shareOf(written.digits, goal);
     // A tile shows the first row: the others are counted.
     const issues = new IssueList(input);
     beyondFirst(issues, column.name, result.rowCount);

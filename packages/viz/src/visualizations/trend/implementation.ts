@@ -13,6 +13,7 @@ import {
 } from "../../charts/single.ts";
 import { isTemporal, isTimeDimension } from "../../columns.ts";
 import type { TileDrawing, VisualizationImplementation } from "../../contracts.ts";
+import { difference, ratio } from "../../exact.ts";
 import { IssueList, rowsMeeting, rowsOf } from "../../issues.ts";
 import { SettingsReader, titleSection } from "../../settings.ts";
 import { paletteColor, themeFor } from "../../theme.ts";
@@ -130,8 +131,11 @@ export const implementation: VisualizationImplementation<TrendSettings> = {
       { locale: context.locale, timeZone: result.timeZone },
     );
     const change =
-      value !== null && previous !== null && previous !== 0
-        ? (value - previous) / Math.abs(previous)
+      value !== null && writtenPrevious !== null && writtenPrevious.digits !== "0"
+        ? ratio(
+            difference(written.digits, writtenPrevious.digits),
+            writtenPrevious.digits.replace(/^-/, ""),
+          )
         : null;
     const direction =
       change === null ? null : Math.abs(change) < 0.0005 ? "flat" : change > 0 ? "up" : "down";

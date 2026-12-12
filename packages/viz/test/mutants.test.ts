@@ -1078,7 +1078,7 @@ describe("clicks made to be wrong", () => {
       const names = input.result.columns
         .filter((column) => column.kind === "breakout" && column.baseType === "string")
         .map((column) => column.name);
-      return { ...drawing, marks: { points: { ...info, dimensions: names } } };
+      return { ...drawing, marks: { points: { ...info, dimensions: names, click: () => [] } } };
     });
     expect(clicks(faultsOf(mutant, "scatter", result, {}))).toEqual([
       expect.stringMatching(/^\d+ clicks on points stand for nothing$/),
@@ -1175,7 +1175,7 @@ describe("the new kinds of drawing made to be wrong", () => {
     );
   });
 
-  it("a radar that shows a spoke's last row of a sum fails: Herceg is not asked for their sum", async () => {
+  it("a radar showing a spoke's last month in place of their sum fails", async () => {
     const settings = { spokes: "team", value: "count" };
     const own = await registry.load("radar");
     expect(faultsOf(own, "radar", twice(), settings)).toEqual([]);
@@ -1185,8 +1185,13 @@ describe("the new kinds of drawing made to be wrong", () => {
       const info = drawing.marks.radar;
       if (spec === undefined || info === undefined) throw new Error("no radar mark");
       const { reduce: _, ...rest } = optionsOf(spec);
-      const mark = radar(info.table, rest as unknown as Parameters<typeof radar>[1]);
-      return { ...drawing, options: { ...drawing.options, marks: [mark] } };
+      // Give the mark the months individually, without either reduction.
+      const mark = radar(input.table, rest as unknown as Parameters<typeof radar>[1]);
+      return {
+        ...drawing,
+        marks: { radar: { ...info, table: input.table, members: undefined } },
+        options: { ...drawing.options, marks: [mark] },
+      };
     });
     expect(faultsOf(mutant, "radar", twice(), settings)).toContain(
       "radar draws places of several rows of count as their last, not their sum",

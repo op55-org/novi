@@ -48,6 +48,11 @@ export const isTemporal = (column: Typed): boolean => family(column) === "tempor
 export const isDimension = (column: Pick<QueryColumn, "role">): boolean =>
   column.role === "dimension";
 
+/** All groupings identifying a single result row, including those with no visual channel. */
+export function rowDimensions(columns: readonly VizColumn[]): string[] {
+  return columns.filter(isDimension).map(({ name }) => name);
+}
+
 /** Something to measure: a number that is not a grouping, a key, or a coordinate. */
 export const isMeasure = (column: Pick<QueryColumn, "role"> & Typed): boolean =>
   column.role === "measure" && isNumber(column);

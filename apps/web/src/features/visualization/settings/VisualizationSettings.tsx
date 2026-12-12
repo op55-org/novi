@@ -463,7 +463,7 @@ function PerSeries({
       ) : null}
       <ul className="viz-entries" aria-labelledby={namedBy ?? labelId}>
         {context.series.map((series) => {
-          const base = [control.key, series.key];
+          const base = [control.key, series.settingKey ?? series.key];
           return (
             <Entry
               key={series.key}

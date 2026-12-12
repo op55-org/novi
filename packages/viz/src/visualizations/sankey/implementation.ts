@@ -1,6 +1,7 @@
 import { SERIES_SETTINGS_KEY } from "@novi/core";
 import { type ChartConfig, type ColumnInput, encodedCategory, sankey, table } from "herceg";
 import { displayOf, type FieldRule } from "herceg/fields";
+import { layoutAmounts } from "../../charts/amounts.ts";
 import {
   baseOptions,
   categoryValues,
@@ -154,6 +155,11 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
       target.name,
       titles,
     );
+    const approximate = layoutAmounts(input, issues, rows, value, fields, [
+      [source.name],
+      [target.name],
+      [source.name, target.name],
+    ]);
     const sources = new Set(categoryValues(rows, source.name));
     const nameFrom = valueNames(fields, source.name);
     const nameTo = valueNames(fields, target.name);
@@ -164,7 +170,7 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
     }));
     const options: ChartConfig = {
       ...baseOptions(input, settings),
-      fields,
+      fields: [...fields, ...approximate],
       scales: { color: scale },
       legend: false,
       marks: [

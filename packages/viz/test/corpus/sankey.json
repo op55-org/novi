@@ -3,7 +3,7 @@
   "documents": [
     {
       "name": "none",
-      "stored": { "type": "sankey", "settings": {} },
+      "stored": { "type": "sankey", "settings": {}, "version": 2 },
       "account": {
         "type": "sankey",
         "drawing": {
@@ -17,9 +17,44 @@
               "table": {
                 "rows": 12,
                 "fields": {
-                  "channel": "category 395455e5",
-                  "count": "number f08a3402",
-                  "product__category": "category 45646cf8"
+                  "channel": {
+                    "kind": "category",
+                    "values": [
+                      "Search",
+                      "Search",
+                      "Search",
+                      "Social",
+                      "Social",
+                      "Social",
+                      "Email",
+                      "Email",
+                      "Email",
+                      "Direct",
+                      "Direct",
+                      "Direct"
+                    ]
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": [2140, 1610, 520, 1330, 810, 640, 1210, 930, 380, 990, 450, 700]
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": [
+                      "Kitchen",
+                      "Outdoor",
+                      "Books",
+                      "Toys",
+                      "Kitchen",
+                      "Garden",
+                      "Garden",
+                      "Kitchen",
+                      "Books",
+                      "Outdoor",
+                      "Toys",
+                      "Garden"
+                    ]
+                  }
                 }
               }
             }
@@ -59,9 +94,44 @@
                 "table": {
                   "rows": 12,
                   "fields": {
-                    "channel": "category 395455e5",
-                    "count": "number f08a3402",
-                    "product__category": "category 45646cf8"
+                    "channel": {
+                      "kind": "category",
+                      "values": [
+                        "Search",
+                        "Search",
+                        "Search",
+                        "Social",
+                        "Social",
+                        "Social",
+                        "Email",
+                        "Email",
+                        "Email",
+                        "Direct",
+                        "Direct",
+                        "Direct"
+                      ]
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": [2140, 1610, 520, 1330, 810, 640, 1210, 930, 380, 990, 450, 700]
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": [
+                        "Kitchen",
+                        "Outdoor",
+                        "Books",
+                        "Toys",
+                        "Kitchen",
+                        "Garden",
+                        "Garden",
+                        "Kitchen",
+                        "Books",
+                        "Outdoor",
+                        "Toys",
+                        "Garden"
+                      ]
+                    }
                   }
                 }
               }
@@ -132,7 +202,7 @@
     },
     {
       "name": "labels true",
-      "stored": { "type": "sankey", "settings": { "labels": true } },
+      "stored": { "type": "sankey", "settings": { "labels": true }, "version": 2 },
       "account": {
         "type": "sankey",
         "drawing": {
@@ -146,9 +216,44 @@
               "table": {
                 "rows": 12,
                 "fields": {
-                  "channel": "category 395455e5",
-                  "count": "number f08a3402",
-                  "product__category": "category 45646cf8"
+                  "channel": {
+                    "kind": "category",
+                    "values": [
+                      "Search",
+                      "Search",
+                      "Search",
+                      "Social",
+                      "Social",
+                      "Social",
+                      "Email",
+                      "Email",
+                      "Email",
+                      "Direct",
+                      "Direct",
+                      "Direct"
+                    ]
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": [2140, 1610, 520, 1330, 810, 640, 1210, 930, 380, 990, 450, 700]
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": [
+                      "Kitchen",
+                      "Outdoor",
+                      "Books",
+                      "Toys",
+                      "Kitchen",
+                      "Garden",
+                      "Garden",
+                      "Kitchen",
+                      "Books",
+                      "Outdoor",
+                      "Toys",
+                      "Garden"
+                    ]
+                  }
                 }
               }
             }
@@ -188,9 +293,44 @@
                 "table": {
                   "rows": 12,
                   "fields": {
-                    "channel": "category 395455e5",
-                    "count": "number f08a3402",
-                    "product__category": "category 45646cf8"
+                    "channel": {
+                      "kind": "category",
+                      "values": [
+                        "Search",
+                        "Search",
+                        "Search",
+                        "Social",
+                        "Social",
+                        "Social",
+                        "Email",
+                        "Email",
+                        "Email",
+                        "Direct",
+                        "Direct",
+                        "Direct"
+                      ]
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": [2140, 1610, 520, 1330, 810, 640, 1210, 930, 380, 990, 450, 700]
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": [
+                        "Kitchen",
+                        "Outdoor",
+                        "Books",
+                        "Toys",
+                        "Kitchen",
+                        "Garden",
+                        "Garden",
+                        "Kitchen",
+                        "Books",
+                        "Outdoor",
+                        "Toys",
+                        "Garden"
+                      ]
+                    }
                   }
                 }
               }
@@ -261,7 +401,7 @@
     },
     {
       "name": "labels false",
-      "stored": { "type": "sankey", "settings": { "labels": false } },
+      "stored": { "type": "sankey", "settings": { "labels": false }, "version": 2 },
       "account": {
         "type": "sankey",
         "drawing": {
@@ -275,9 +415,44 @@
               "table": {
                 "rows": 12,
                 "fields": {
-                  "channel": "category 395455e5",
-                  "count": "number f08a3402",
-                  "product__category": "category 45646cf8"
+                  "channel": {
+                    "kind": "category",
+                    "values": [
+                      "Search",
+                      "Search",
+                      "Search",
+                      "Social",
+                      "Social",
+                      "Social",
+                      "Email",
+                      "Email",
+                      "Email",
+                      "Direct",
+                      "Direct",
+                      "Direct"
+                    ]
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": [2140, 1610, 520, 1330, 810, 640, 1210, 930, 380, 990, 450, 700]
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": [
+                      "Kitchen",
+                      "Outdoor",
+                      "Books",
+                      "Toys",
+                      "Kitchen",
+                      "Garden",
+                      "Garden",
+                      "Kitchen",
+                      "Books",
+                      "Outdoor",
+                      "Toys",
+                      "Garden"
+                    ]
+                  }
                 }
               }
             }
@@ -317,9 +492,44 @@
                 "table": {
                   "rows": 12,
                   "fields": {
-                    "channel": "category 395455e5",
-                    "count": "number f08a3402",
-                    "product__category": "category 45646cf8"
+                    "channel": {
+                      "kind": "category",
+                      "values": [
+                        "Search",
+                        "Search",
+                        "Search",
+                        "Social",
+                        "Social",
+                        "Social",
+                        "Email",
+                        "Email",
+                        "Email",
+                        "Direct",
+                        "Direct",
+                        "Direct"
+                      ]
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": [2140, 1610, 520, 1330, 810, 640, 1210, 930, 380, 990, 450, 700]
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": [
+                        "Kitchen",
+                        "Outdoor",
+                        "Books",
+                        "Toys",
+                        "Kitchen",
+                        "Garden",
+                        "Garden",
+                        "Kitchen",
+                        "Books",
+                        "Outdoor",
+                        "Toys",
+                        "Garden"
+                      ]
+                    }
                   }
                 }
               }

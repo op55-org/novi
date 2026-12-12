@@ -3,7 +3,7 @@
   "documents": [
     {
       "name": "none",
-      "stored": { "type": "radar", "settings": {} },
+      "stored": { "type": "radar", "settings": {}, "version": 2 },
       "account": {
         "type": "radar",
         "drawing": {
@@ -16,9 +16,54 @@
               "table": {
                 "rows": 15,
                 "fields": {
-                  "created_at_year": "category f70fe5c2",
-                  "product__category": "category 28be96f1",
-                  "sum_total": "number d3267e3d"
+                  "created_at_year": {
+                    "kind": "category",
+                    "values": [
+                      "2024",
+                      "2024",
+                      "2024",
+                      "2024",
+                      "2024",
+                      "2025",
+                      "2025",
+                      "2025",
+                      "2025",
+                      "2025",
+                      "2026",
+                      "2026",
+                      "2026",
+                      "2026",
+                      "2026"
+                    ]
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": [
+                      "Kitchen",
+                      "Outdoor",
+                      "Books",
+                      "Toys",
+                      "Garden",
+                      "Kitchen",
+                      "Outdoor",
+                      "Books",
+                      "Toys",
+                      "Garden",
+                      "Kitchen",
+                      "Outdoor",
+                      "Books",
+                      "Toys",
+                      "Garden"
+                    ]
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": [
+                      136591.28, 105796.28, 117097.04, 108706.91, 136677.36, 119270.44, 157276.46,
+                      114888.99, 80183, 138854.63, 164846.89, 119771.59, 120736.77, 176100.71,
+                      126570.26
+                    ]
+                  }
                 }
               }
             }
@@ -58,9 +103,54 @@
                 "table": {
                   "rows": 15,
                   "fields": {
-                    "created_at_year": "category f70fe5c2",
-                    "product__category": "category 28be96f1",
-                    "sum_total": "number d3267e3d"
+                    "created_at_year": {
+                      "kind": "category",
+                      "values": [
+                        "2024",
+                        "2024",
+                        "2024",
+                        "2024",
+                        "2024",
+                        "2025",
+                        "2025",
+                        "2025",
+                        "2025",
+                        "2025",
+                        "2026",
+                        "2026",
+                        "2026",
+                        "2026",
+                        "2026"
+                      ]
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": [
+                        "Kitchen",
+                        "Outdoor",
+                        "Books",
+                        "Toys",
+                        "Garden",
+                        "Kitchen",
+                        "Outdoor",
+                        "Books",
+                        "Toys",
+                        "Garden",
+                        "Kitchen",
+                        "Outdoor",
+                        "Books",
+                        "Toys",
+                        "Garden"
+                      ]
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": [
+                        136591.28, 105796.28, 117097.04, 108706.91, 136677.36, 119270.44, 157276.46,
+                        114888.99, 80183, 138854.63, 164846.89, 119771.59, 120736.77, 176100.71,
+                        126570.26
+                      ]
+                    }
                   }
                 }
               }
@@ -105,7 +195,7 @@
     },
     {
       "name": "legend \"top\"",
-      "stored": { "type": "radar", "settings": { "legend": "top" } },
+      "stored": { "type": "radar", "settings": { "legend": "top" }, "version": 2 },
       "account": {
         "type": "radar",
         "drawing": {
@@ -118,9 +208,54 @@
               "table": {
                 "rows": 15,
                 "fields": {
-                  "created_at_year": "category f70fe5c2",
-                  "product__category": "category 28be96f1",
-                  "sum_total": "number d3267e3d"
+                  "created_at_year": {
+                    "kind": "category",
+                    "values": [
+                      "2024",
+                      "2024",
+                      "2024",
+                      "2024",
+                      "2024",
+                      "2025",
+                      "2025",
+                      "2025",
+                      "2025",
+                      "2025",
+                      "2026",
+                      "2026",
+                      "2026",
+                      "2026",
+                      "2026"
+                    ]
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": [
+                      "Kitchen",
+                      "Outdoor",
+                      "Books",
+                      "Toys",
+                      "Garden",
+                      "Kitchen",
+                      "Outdoor",
+                      "Books",
+                      "Toys",
+                      "Garden",
+                      "Kitchen",
+                      "Outdoor",
+                      "Books",
+                      "Toys",
+                      "Garden"
+                    ]
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": [
+                      136591.28, 105796.28, 117097.04, 108706.91, 136677.36, 119270.44, 157276.46,
+                      114888.99, 80183, 138854.63, 164846.89, 119771.59, 120736.77, 176100.71,
+                      126570.26
+                    ]
+                  }
                 }
               }
             }
@@ -160,9 +295,54 @@
                 "table": {
                   "rows": 15,
                   "fields": {
-                    "created_at_year": "category f70fe5c2",
-                    "product__category": "category 28be96f1",
-                    "sum_total": "number d3267e3d"
+                    "created_at_year": {
+                      "kind": "category",
+                      "values": [
+                        "2024",
+                        "2024",
+                        "2024",
+                        "2024",
+                        "2024",
+                        "2025",
+                        "2025",
+                        "2025",
+                        "2025",
+                        "2025",
+                        "2026",
+                        "2026",
+                        "2026",
+                        "2026",
+                        "2026"
+                      ]
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": [
+                        "Kitchen",
+                        "Outdoor",
+                        "Books",
+                        "Toys",
+                        "Garden",
+                        "Kitchen",
+                        "Outdoor",
+                        "Books",
+                        "Toys",
+                        "Garden",
+                        "Kitchen",
+                        "Outdoor",
+                        "Books",
+                        "Toys",
+                        "Garden"
+                      ]
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": [
+                        136591.28, 105796.28, 117097.04, 108706.91, 136677.36, 119270.44, 157276.46,
+                        114888.99, 80183, 138854.63, 164846.89, 119771.59, 120736.77, 176100.71,
+                        126570.26
+                      ]
+                    }
                   }
                 }
               }
@@ -207,7 +387,7 @@
     },
     {
       "name": "legend \"bottom\"",
-      "stored": { "type": "radar", "settings": { "legend": "bottom" } },
+      "stored": { "type": "radar", "settings": { "legend": "bottom" }, "version": 2 },
       "account": {
         "type": "radar",
         "drawing": {
@@ -220,9 +400,54 @@
               "table": {
                 "rows": 15,
                 "fields": {
-                  "created_at_year": "category f70fe5c2",
-                  "product__category": "category 28be96f1",
-                  "sum_total": "number d3267e3d"
+                  "created_at_year": {
+                    "kind": "category",
+                    "values": [
+                      "2024",
+                      "2024",
+                      "2024",
+                      "2024",
+                      "2024",
+                      "2025",
+                      "2025",
+                      "2025",
+                      "2025",
+                      "2025",
+                      "2026",
+                      "2026",
+                      "2026",
+                      "2026",
+                      "2026"
+                    ]
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": [
+                      "Kitchen",
+                      "Outdoor",
+                      "Books",
+                      "Toys",
+                      "Garden",
+                      "Kitchen",
+                      "Outdoor",
+                      "Books",
+                      "Toys",
+                      "Garden",
+                      "Kitchen",
+                      "Outdoor",
+                      "Books",
+                      "Toys",
+                      "Garden"
+                    ]
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": [
+                      136591.28, 105796.28, 117097.04, 108706.91, 136677.36, 119270.44, 157276.46,
+                      114888.99, 80183, 138854.63, 164846.89, 119771.59, 120736.77, 176100.71,
+                      126570.26
+                    ]
+                  }
                 }
               }
             }
@@ -262,9 +487,54 @@
                 "table": {
                   "rows": 15,
                   "fields": {
-                    "created_at_year": "category f70fe5c2",
-                    "product__category": "category 28be96f1",
-                    "sum_total": "number d3267e3d"
+                    "created_at_year": {
+                      "kind": "category",
+                      "values": [
+                        "2024",
+                        "2024",
+                        "2024",
+                        "2024",
+                        "2024",
+                        "2025",
+                        "2025",
+                        "2025",
+                        "2025",
+                        "2025",
+                        "2026",
+                        "2026",
+                        "2026",
+                        "2026",
+                        "2026"
+                      ]
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": [
+                        "Kitchen",
+                        "Outdoor",
+                        "Books",
+                        "Toys",
+                        "Garden",
+                        "Kitchen",
+                        "Outdoor",
+                        "Books",
+                        "Toys",
+                        "Garden",
+                        "Kitchen",
+                        "Outdoor",
+                        "Books",
+                        "Toys",
+                        "Garden"
+                      ]
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": [
+                        136591.28, 105796.28, 117097.04, 108706.91, 136677.36, 119270.44, 157276.46,
+                        114888.99, 80183, 138854.63, 164846.89, 119771.59, 120736.77, 176100.71,
+                        126570.26
+                      ]
+                    }
                   }
                 }
               }
@@ -309,7 +579,7 @@
     },
     {
       "name": "legend \"right\"",
-      "stored": { "type": "radar", "settings": { "legend": "right" } },
+      "stored": { "type": "radar", "settings": { "legend": "right" }, "version": 2 },
       "account": {
         "type": "radar",
         "drawing": {
@@ -322,9 +592,54 @@
               "table": {
                 "rows": 15,
                 "fields": {
-                  "created_at_year": "category f70fe5c2",
-                  "product__category": "category 28be96f1",
-                  "sum_total": "number d3267e3d"
+                  "created_at_year": {
+                    "kind": "category",
+                    "values": [
+                      "2024",
+                      "2024",
+                      "2024",
+                      "2024",
+                      "2024",
+                      "2025",
+                      "2025",
+                      "2025",
+                      "2025",
+                      "2025",
+                      "2026",
+                      "2026",
+                      "2026",
+                      "2026",
+                      "2026"
+                    ]
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": [
+                      "Kitchen",
+                      "Outdoor",
+                      "Books",
+                      "Toys",
+                      "Garden",
+                      "Kitchen",
+                      "Outdoor",
+                      "Books",
+                      "Toys",
+                      "Garden",
+                      "Kitchen",
+                      "Outdoor",
+                      "Books",
+                      "Toys",
+                      "Garden"
+                    ]
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": [
+                      136591.28, 105796.28, 117097.04, 108706.91, 136677.36, 119270.44, 157276.46,
+                      114888.99, 80183, 138854.63, 164846.89, 119771.59, 120736.77, 176100.71,
+                      126570.26
+                    ]
+                  }
                 }
               }
             }
@@ -364,9 +679,54 @@
                 "table": {
                   "rows": 15,
                   "fields": {
-                    "created_at_year": "category f70fe5c2",
-                    "product__category": "category 28be96f1",
-                    "sum_total": "number d3267e3d"
+                    "created_at_year": {
+                      "kind": "category",
+                      "values": [
+                        "2024",
+                        "2024",
+                        "2024",
+                        "2024",
+                        "2024",
+                        "2025",
+                        "2025",
+                        "2025",
+                        "2025",
+                        "2025",
+                        "2026",
+                        "2026",
+                        "2026",
+                        "2026",
+                        "2026"
+                      ]
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": [
+                        "Kitchen",
+                        "Outdoor",
+                        "Books",
+                        "Toys",
+                        "Garden",
+                        "Kitchen",
+                        "Outdoor",
+                        "Books",
+                        "Toys",
+                        "Garden",
+                        "Kitchen",
+                        "Outdoor",
+                        "Books",
+                        "Toys",
+                        "Garden"
+                      ]
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": [
+                        136591.28, 105796.28, 117097.04, 108706.91, 136677.36, 119270.44, 157276.46,
+                        114888.99, 80183, 138854.63, 164846.89, 119771.59, 120736.77, 176100.71,
+                        126570.26
+                      ]
+                    }
                   }
                 }
               }
@@ -411,7 +771,7 @@
     },
     {
       "name": "legend \"none\"",
-      "stored": { "type": "radar", "settings": { "legend": "none" } },
+      "stored": { "type": "radar", "settings": { "legend": "none" }, "version": 2 },
       "account": {
         "type": "radar",
         "drawing": {
@@ -424,9 +784,54 @@
               "table": {
                 "rows": 15,
                 "fields": {
-                  "created_at_year": "category f70fe5c2",
-                  "product__category": "category 28be96f1",
-                  "sum_total": "number d3267e3d"
+                  "created_at_year": {
+                    "kind": "category",
+                    "values": [
+                      "2024",
+                      "2024",
+                      "2024",
+                      "2024",
+                      "2024",
+                      "2025",
+                      "2025",
+                      "2025",
+                      "2025",
+                      "2025",
+                      "2026",
+                      "2026",
+                      "2026",
+                      "2026",
+                      "2026"
+                    ]
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": [
+                      "Kitchen",
+                      "Outdoor",
+                      "Books",
+                      "Toys",
+                      "Garden",
+                      "Kitchen",
+                      "Outdoor",
+                      "Books",
+                      "Toys",
+                      "Garden",
+                      "Kitchen",
+                      "Outdoor",
+                      "Books",
+                      "Toys",
+                      "Garden"
+                    ]
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": [
+                      136591.28, 105796.28, 117097.04, 108706.91, 136677.36, 119270.44, 157276.46,
+                      114888.99, 80183, 138854.63, 164846.89, 119771.59, 120736.77, 176100.71,
+                      126570.26
+                    ]
+                  }
                 }
               }
             }
@@ -466,9 +871,54 @@
                 "table": {
                   "rows": 15,
                   "fields": {
-                    "created_at_year": "category f70fe5c2",
-                    "product__category": "category 28be96f1",
-                    "sum_total": "number d3267e3d"
+                    "created_at_year": {
+                      "kind": "category",
+                      "values": [
+                        "2024",
+                        "2024",
+                        "2024",
+                        "2024",
+                        "2024",
+                        "2025",
+                        "2025",
+                        "2025",
+                        "2025",
+                        "2025",
+                        "2026",
+                        "2026",
+                        "2026",
+                        "2026",
+                        "2026"
+                      ]
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": [
+                        "Kitchen",
+                        "Outdoor",
+                        "Books",
+                        "Toys",
+                        "Garden",
+                        "Kitchen",
+                        "Outdoor",
+                        "Books",
+                        "Toys",
+                        "Garden",
+                        "Kitchen",
+                        "Outdoor",
+                        "Books",
+                        "Toys",
+                        "Garden"
+                      ]
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": [
+                        136591.28, 105796.28, 117097.04, 108706.91, 136677.36, 119270.44, 157276.46,
+                        114888.99, 80183, 138854.63, 164846.89, 119771.59, 120736.77, 176100.71,
+                        126570.26
+                      ]
+                    }
                   }
                 }
               }

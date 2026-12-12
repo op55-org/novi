@@ -62,12 +62,12 @@ async function barAtVersion3(): Promise<VisualizationImplementation> {
 
 describe("the version of stored settings", () => {
   it("is 1 where an implementation says nothing, and not stored", async () => {
-    const pie = await registry.load("pie");
-    expect(settingsVersionOf(pie)).toBe(1);
-    expect(storedVersionOf(pie)).toBeUndefined();
-    const stored = { style: "pie" };
-    expect(upgradeSettings(pie, stored, undefined)).toBe(stored);
-    expect(upgradeSettings(pie, stored, 1)).toBe(stored);
+    const number = await registry.load("number");
+    expect(settingsVersionOf(number)).toBe(1);
+    expect(storedVersionOf(number)).toBeUndefined();
+    const stored = { compact: "on" };
+    expect(upgradeSettings(number, stored, undefined)).toBe(stored);
+    expect(upgradeSettings(number, stored, 1)).toBe(stored);
   });
 
   it("brings older settings up one step at a time, settings without a version as 1", async () => {
@@ -82,10 +82,10 @@ describe("the version of stored settings", () => {
   });
 
   it("does not read settings of a newer version, saying a newer Novi made them", async () => {
-    const pie = await registry.load("pie");
+    const number = await registry.load("number");
     let refused: unknown;
     try {
-      upgradeSettings(pie, { style: "pie" }, 2);
+      upgradeSettings(number, { compact: "on" }, 2);
     } catch (error) {
       refused = error;
     }

@@ -3,7 +3,7 @@
   "documents": [
     {
       "name": "none",
-      "stored": { "type": "funnel", "settings": {} },
+      "stored": { "type": "funnel", "settings": {}, "version": 2 },
       "account": {
         "type": "funnel",
         "drawing": {
@@ -15,7 +15,19 @@
               "measures": ["count"],
               "table": {
                 "rows": 5,
-                "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                "fields": {
+                  "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                  "step": {
+                    "kind": "category",
+                    "values": [
+                      "Visited the shop",
+                      "Viewed a product",
+                      "Added to cart",
+                      "Started checkout",
+                      "Paid"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -42,7 +54,19 @@
                 },
                 "table": {
                   "rows": 5,
-                  "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                    "step": {
+                      "kind": "category",
+                      "values": [
+                        "Visited the shop",
+                        "Viewed a product",
+                        "Added to cart",
+                        "Started checkout",
+                        "Paid"
+                      ]
+                    }
+                  }
                 }
               }
             ],
@@ -100,7 +124,7 @@
     },
     {
       "name": "labels true",
-      "stored": { "type": "funnel", "settings": { "labels": true } },
+      "stored": { "type": "funnel", "settings": { "labels": true }, "version": 2 },
       "account": {
         "type": "funnel",
         "drawing": {
@@ -112,7 +136,19 @@
               "measures": ["count"],
               "table": {
                 "rows": 5,
-                "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                "fields": {
+                  "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                  "step": {
+                    "kind": "category",
+                    "values": [
+                      "Visited the shop",
+                      "Viewed a product",
+                      "Added to cart",
+                      "Started checkout",
+                      "Paid"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -139,7 +175,19 @@
                 },
                 "table": {
                   "rows": 5,
-                  "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                    "step": {
+                      "kind": "category",
+                      "values": [
+                        "Visited the shop",
+                        "Viewed a product",
+                        "Added to cart",
+                        "Started checkout",
+                        "Paid"
+                      ]
+                    }
+                  }
                 }
               }
             ],
@@ -197,7 +245,7 @@
     },
     {
       "name": "labels false",
-      "stored": { "type": "funnel", "settings": { "labels": false } },
+      "stored": { "type": "funnel", "settings": { "labels": false }, "version": 2 },
       "account": {
         "type": "funnel",
         "drawing": {
@@ -209,7 +257,19 @@
               "measures": ["count"],
               "table": {
                 "rows": 5,
-                "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                "fields": {
+                  "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                  "step": {
+                    "kind": "category",
+                    "values": [
+                      "Visited the shop",
+                      "Viewed a product",
+                      "Added to cart",
+                      "Started checkout",
+                      "Paid"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -236,7 +296,19 @@
                 },
                 "table": {
                   "rows": 5,
-                  "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                    "step": {
+                      "kind": "category",
+                      "values": [
+                        "Visited the shop",
+                        "Viewed a product",
+                        "Added to cart",
+                        "Started checkout",
+                        "Paid"
+                      ]
+                    }
+                  }
                 }
               }
             ],
@@ -294,7 +366,7 @@
     },
     {
       "name": "sort \"input\"",
-      "stored": { "type": "funnel", "settings": { "sort": "input" } },
+      "stored": { "type": "funnel", "settings": { "sort": "input" }, "version": 2 },
       "account": {
         "type": "funnel",
         "drawing": {
@@ -306,7 +378,19 @@
               "measures": ["count"],
               "table": {
                 "rows": 5,
-                "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                "fields": {
+                  "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                  "step": {
+                    "kind": "category",
+                    "values": [
+                      "Visited the shop",
+                      "Viewed a product",
+                      "Added to cart",
+                      "Started checkout",
+                      "Paid"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -333,7 +417,19 @@
                 },
                 "table": {
                   "rows": 5,
-                  "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                    "step": {
+                      "kind": "category",
+                      "values": [
+                        "Visited the shop",
+                        "Viewed a product",
+                        "Added to cart",
+                        "Started checkout",
+                        "Paid"
+                      ]
+                    }
+                  }
                 }
               }
             ],
@@ -391,7 +487,7 @@
     },
     {
       "name": "sort \"value\"",
-      "stored": { "type": "funnel", "settings": { "sort": "value" } },
+      "stored": { "type": "funnel", "settings": { "sort": "value" }, "version": 2 },
       "account": {
         "type": "funnel",
         "drawing": {
@@ -403,7 +499,19 @@
               "measures": ["count"],
               "table": {
                 "rows": 5,
-                "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                "fields": {
+                  "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                  "step": {
+                    "kind": "category",
+                    "values": [
+                      "Visited the shop",
+                      "Viewed a product",
+                      "Added to cart",
+                      "Started checkout",
+                      "Paid"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -430,7 +538,19 @@
                 },
                 "table": {
                   "rows": 5,
-                  "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                    "step": {
+                      "kind": "category",
+                      "values": [
+                        "Visited the shop",
+                        "Viewed a product",
+                        "Added to cart",
+                        "Started checkout",
+                        "Paid"
+                      ]
+                    }
+                  }
                 }
               }
             ],
