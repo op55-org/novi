@@ -1,0 +1,184 @@
+import { fork } from "node:child_process";
+import { channel } from "node:diagnostics_channel";
+import { once } from "node:events";
+import { setTimeout as wait } from "node:timers/promises";
+import { describe, expect, it, vi } from "vitest";
+import {
+  createConnectContext,
+  hostedDriver,
+  type StopOutcome,
+  sqliteDriver,
+} from "../src/index.ts";
+import { TEST_RUN } from "./support/run-id.ts";
+
+const registration = (idleMs?: number) =>
+  hostedDriver(sqliteDriver(), {
+    entry: new URL("./support/host-engine.ts", import.meta.url),
+    languages: [],
+    configure: () => ({}),
+    idleMs,
+  });
+const context = { ...createConnectContext(), resolveFile: async (path: string) => path };
+const options = () => ({ runId: TEST_RUN, timeoutMs: 10000, signal: new AbortController().signal });
+const restarted = {
+  code: "query-failed",
+  message: expect.stringMatching(/engine was restarted.*Run the question again/),
+};
+
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe("a hosted driver", { timeout: 15000 }, () => {
+  it("receives no server environment, has its own heap and asks in both directions one batch at a time", async () => {
+    const seen: string[] = [];
+    vi.stubEnv("NOVI_HOST_CANARY", "server-only");
+    const driver = registration();
+    const connection = await driver.connect(
+      {},
+      {
+        ...context,
+        resolveFile: async (path) => {
+          seen.push(path);
+          return path;
+        },
+      },
+    );
+    try {
+      const reports: (number | null)[] = [];
+      const handle = await connection.run(
+        { kind: "fail" },
+        { ...options(), reportRead: (r) => reports.push(r.rows) },
+      );
+      const rows = handle.batches[Symbol.asyncIterator]();
+      expect(Number(handle.engineId)).not.toBe(process.pid);
+      expect(handle.columns[0]?.name).toBe("");
+      expect(Number(handle.columns[0]?.databaseType)).toBeLessThan(600 * 1024 * 1024);
+      expect(seen).toEqual(["file"]);
+      expect(await rows.next()).toEqual({
+        done: false,
+        value: [[9007199254740993n, " 1.00 ", { byteLength: 15 }, null, 1]],
+      });
+      await wait(25);
+      expect(seen).toEqual(["file", "1"]);
+      expect(reports).toEqual([1]);
+      await rows.next();
+      expect(seen).toEqual(["file", "1", "2"]);
+      expect(reports).toEqual([1, 2]);
+      await expect(rows.next()).rejects.toMatchObject({
+        code: "invalid-query",
+        message: "Check the field.",
+        details: { position: 4 },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      await connection.close();
+    }
+  });
+
+  it("retires an idle host, rechecks files and keeps a paused stream through idle time", async () => {
+    let checks = 0;
+    const connection = await registration(50).connect(
+      {},
+      {
+        ...context,
+        resolveFile: async (path) => {
+          if (path === "file") checks++;
+          return path;
+        },
+      },
+    );
+    try {
+      const handle = await connection.run({ kind: "ok" }, options());
+      const rows = handle.batches[Symbol.asyncIterator]();
+      await rows.next();
+      await wait(100);
+      expect(alive(Number(handle.engineId))).toBe(true);
+      await rows.next();
+      expect(await rows.next()).toMatchObject({
+        done: true,
+        value: { complete: false, cut: "rows" },
+      });
+      await expect.poll(() => alive(Number(handle.engineId))).toBe(false);
+      expect((await connection.test()).version).not.toBe(handle.engineId);
+      expect(checks).toBe(2);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("kills an unanswered stop, confirms exit, fails neighbouring rows and reopens", async () => {
+    const connection = await registration().connect({}, context);
+    try {
+      const other = await connection.run({ kind: "ok" }, options());
+      const rows = other.batches[Symbol.asyncIterator]();
+      await rows.next();
+      const stops: Promise<StopOutcome>[] = [];
+      await expect(
+        connection.run(
+          { kind: "hang" },
+          { ...options(), timeoutMs: 100, lingering: (stop) => stops.push(stop) },
+        ),
+      ).rejects.toMatchObject({ code: "query-timeout" });
+      expect(alive(Number(other.engineId))).toBe(true);
+      await expect(stops[0]).resolves.toEqual({ confirmed: true });
+      expect(alive(Number(other.engineId))).toBe(false);
+      await expect(rows.next()).rejects.toMatchObject(restarted);
+      expect((await connection.test()).version).not.toBe(other.engineId);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("backs off across fresh pools of a registration when its host dies during startup", async () => {
+    const events = channel("novi.engine.host");
+    const driver = registration();
+    let starts = 0;
+    const watch = () => starts++;
+    events.subscribe(watch);
+    try {
+      for (let i = 0; i < 5; i++) {
+        const connection = await driver.connect({ die: true }, context);
+        await expect(connection.test()).rejects.toMatchObject(restarted);
+        await connection.close();
+      }
+      expect(starts).toBe(1);
+      await wait(300);
+      const next = await driver.connect({}, context);
+      try {
+        await next.test();
+      } finally {
+        await next.close();
+      }
+      expect(starts).toBe(2);
+    } finally {
+      events.unsubscribe(watch);
+    }
+  });
+
+  it("leaves no process even if its parent dies during a blocking step", async () => {
+    const parent = fork(new URL("./support/host-parent.ts", import.meta.url), {
+      execArgv: [],
+      env: {},
+    });
+    const exited = once(parent, "exit");
+    let pid: number | undefined;
+    try {
+      const [child] = await once(parent, "message", { signal: AbortSignal.timeout(5000) });
+      pid = Number(child);
+      expect(alive(pid)).toBe(true);
+      parent.kill("SIGKILL");
+      await exited;
+      await expect.poll(() => alive(Number(pid)), { timeout: 3000 }).toBe(false);
+    } finally {
+      if (!parent.killed) parent.kill("SIGKILL");
+      await exited;
+      if (pid && alive(pid)) process.kill(pid, "SIGKILL");
+    }
+  });
+});

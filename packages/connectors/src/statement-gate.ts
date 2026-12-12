@@ -1,4 +1,4 @@
-import { type NativeSyntax, NoviError } from "@novi/core";
+import { type NativeSyntax, NoviError } from "@novi/core/engine";
 import { emptyStatement, multipleStatements, notReadOnly } from "./errors.ts";
 import { leadingKeyword, lex, type Statement } from "./sql-lexer.ts";
 

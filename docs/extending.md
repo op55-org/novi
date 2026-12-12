@@ -788,6 +788,36 @@ and queried through the real pipeline. [The example](#the-engines-example)
 is an engine built from the entry points alone and run through both
 packages' suites.
 
+### Running an engine in a child process
+
+For an embedded engine, register the object returned by
+`hostedDriver(description, hosting)`. The description is the driver
+without `connect`. Keep the binding and all engine work in a separate
+module whose default export is `serveDriver(settings => ({ connect }))`.
+Both helpers come from `@novi/connectors`. The entry must be a file Node
+can import directly, including when deployed.
+
+- Set `hosting.entry` to the module URL relative to the registration
+  (`new URL("./engine.ts", import.meta.url)`). List the dialect's
+  language ids in `languages`.
+- `configure(config, context)` validates the form and returns the engine's
+  native memory allowance in MiB (`nativeMb`, default zero) and any
+  serializable driver-specific `settings`. The driver in the host
+  validates the form again, uses the supplied context for every file
+  and host check, and applies the session it receives.
+- Set `exclusive` in that return value to the maximum number of hosts
+  for a pool if stopping one statement requires killing its process.
+  Otherwise one process owns the pool. It must interrupt individual
+  statements and confirm them through `lingering`. Make each
+  `batches.next()` and listing page advance only on demand and release
+  the cursor on return. A stopped read must settle before releasing its
+  connection.
+- Keep values in the driver contract's plain shapes. Child process
+  advanced serialization preserves bigint. Translate binding errors
+  inside the host into bounded `NoviError`s. Neither stacks nor native
+  exceptions go to the server. See [engine hosts](running.md#engine-hosts)
+  for process and memory limits.
+
 ### The driver
 
 The contract and its rules are written beside its types
