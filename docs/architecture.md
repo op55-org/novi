@@ -1986,10 +1986,13 @@ each person's runs are.
   a connection holds no memory, so no run holding memory waits for what
   only a run waiting for memory can give. That wait is a wait for a
   turn. At 4.25 MB a first grant, the default 256 MB holds 60 running
-  statements before the next waits. A run that reads a kept result or
-  another server's reserves that result's size whole. A result keeps
-  what it uses until every run sharing it has written it, and gives back
-  the rest as soon as its rows are read.
+  statements before the next waits. As its rows are taken in, a room
+  keeps a batch beyond them where the server has it at once, never
+  waiting for it, so a driver finds its room short, and stops reading,
+  only where the server has no room to give. A run that reads a kept
+  result or another server's reserves that result's size whole. A
+  result keeps what it uses until every run sharing it has written it,
+  and gives back the rest as soon as its rows are read.
 - **A row past the room waits at the engine, or is dropped.** Where the
   protocol lets a driver see a row's size before taking it in, and leave
   it at the engine meanwhile (PostgreSQL's and Redshift's through their

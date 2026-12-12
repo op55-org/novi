@@ -1,4 +1,4 @@
-import { type RunHandle, type RunRoom, stoppedError } from "@novi/connectors";
+import { BATCH_BYTES, type RunHandle, type RunRoom, stoppedError } from "@novi/connectors";
 import { type MemoryHold, type MemoryPerson, MemoryRefusal, type ResultMemory } from "./memory.ts";
 
 /**
@@ -13,7 +13,10 @@ import { type MemoryHold, type MemoryPerson, MemoryRefusal, type ResultMemory } 
  *   runs again with its whole limit reserves it there too (`whole`).
  * - **A row left at its engine waits for room** (`ask`): the hold grows,
  *   waiting as a hold waits, within the one budget of the result's waits
- *   (`WaitBudget`), with the run's time running.
+ *   (`WaitBudget`), with the run's time running. A room keeps a batch
+ *   beyond what it was asked for, or what was taken, where the server has
+ *   it now (`ahead`), so a driver stops reading only where the server has
+ *   no room to give.
  * - **A row in hand is taken at once or not at all** (`take`): within the
  *   hold, or by growing it at once where the server has the room now
  *   (`MemoryHold.growNow`); otherwise the driver drops it.
@@ -79,6 +82,11 @@ export interface ServerRoomOptions {
    * place of a first grant, within the budget; it then never grows.
    */
   whole?: boolean | undefined;
+  /**
+   * Bytes it grows beyond what is asked, where the server has them now: a
+   * batch (`BATCH_BYTES`) unless given.
+   */
+  ahead?: number | undefined;
   /** Told while it waits, holding nothing, for its whole limit; and once it has it, or not. */
   onWait?: (() => void) | undefined;
   onRun?: (() => void) | undefined;
@@ -152,6 +160,9 @@ export class ServerRoom implements RunRoom {
         await growing.catch(() => undefined);
         continue;
       }
+      // A batch ahead where the server has it now; else what was asked, waited for.
+      const ahead = this.#options.ahead ?? BATCH_BYTES;
+      if (ahead > 0 && hold.growNow(Math.min(this.#options.cap, want + ahead))) return;
       const grow = this.#grow(hold, want);
       this.#growing = grow;
       try {
@@ -184,6 +195,7 @@ export class ServerRoom implements RunRoom {
     const hold = this.#hold;
     if (bytes <= 0 || want <= this.held) {
       this.#taken = want;
+      if (bytes > 0) this.#keepAhead();
       return true;
     }
     // Past the result's limit, what is taken is the drivers' slack past what the result keeps
@@ -194,6 +206,7 @@ export class ServerRoom implements RunRoom {
     }
     if (this.#refusal === null && hold !== null && hold.growNow(want)) {
       this.#taken = want;
+      this.#keepAhead();
       return true;
     }
     // Dropped where it was measured: the run runs again with its whole limit reserved.
@@ -202,6 +215,20 @@ export class ServerRoom implements RunRoom {
       error: new MemoryRefusal("waited", false, this.#options.memory.waitMs),
     };
     return false;
+  }
+
+  /**
+   * Keeps a batch (`ahead`) beyond what is taken where the server has it
+   * now, once less than half of one is left, never waiting: a driver that
+   * checks its room before it takes in a row then finds it short, and stops
+   * reading for it, only where the server has no room to give.
+   */
+  #keepAhead(): void {
+    const hold = this.#hold;
+    const ahead = this.#options.ahead ?? BATCH_BYTES;
+    if (hold === null || ahead <= 0 || this.#refusal !== null || this.#growing !== null) return;
+    if (hold.bytes - this.#taken >= ahead / 2) return;
+    hold.growNow(Math.min(this.#options.cap, this.#taken + ahead));
   }
 
   /** Gives its hold back, and any it is given after; once. */

@@ -14,11 +14,12 @@ const never = new AbortController().signal;
 const makings = (
   memory: ResultMemory,
   person: MemoryPerson,
-  more: { deadline?: () => number; budget?: WaitBudget; cap?: number } = {},
+  more: { deadline?: () => number; budget?: WaitBudget; cap?: number; ahead?: number } = {},
 ) => ({
   memory,
   person,
   cap: more.cap ?? 100,
+  ahead: more.ahead ?? 0,
   signal: never,
   budget: more.budget ?? new WaitBudget(600_000),
   deadline: more.deadline ?? FAR,
@@ -93,6 +94,36 @@ describe("a refusal of room", () => {
     expect(byBudget.refusal?.again).toBe(false);
     byBudget.release();
     others.release();
+    expect(memory.held).toBe(0);
+  });
+});
+
+describe("a row left at its engine", () => {
+  it("is given its room and a batch ahead where the server has it now, and only its own where it has not", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const room = new ServerRoom(makings(memory, "ada", { cap: 60, ahead: 20 }));
+    await room.ready();
+    // 15 asked: 15 and 20 ahead, so the next rows need not ask.
+    await room.ask(15);
+    expect(room.take(15)).toBe(true);
+    expect({ held: room.held, taken: room.taken }).toEqual({ held: 35, taken: 15 });
+    // With 50 held by others, 20 ahead would pass the server's 100: it grows to what it asks.
+    const others = await memory.reserve(null, 50, never);
+    await room.ask(25);
+    expect({ held: room.held, server: memory.held }).toEqual({ held: 40, server: 90 });
+    others.release();
+    // Never past the result's limit.
+    await room.ask(40);
+    expect(room.held).toBe(60);
+    room.release();
+    // A take that leaves less than half of what it keeps ahead grows it by that, at once.
+    const taking = new ServerRoom(makings(memory, "bo", { cap: 60, ahead: 10 }));
+    await taking.ready();
+    expect(taking.take(4)).toBe(true);
+    expect(taking.held).toBe(10);
+    expect(taking.take(2)).toBe(true);
+    expect({ held: taking.held, taken: taking.taken }).toEqual({ held: 16, taken: 6 });
+    taking.release();
     expect(memory.held).toBe(0);
   });
 });

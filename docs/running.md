@@ -168,8 +168,8 @@ defaults (`NODE_OPTIONS=--max-old-space-size=1024`). The combining step
 and DuckDB sources use memory of their own, outside the heap (below).
 
 - A statement takes room for one batch of its rows and a small result
-  (4.25 MB) once it holds its connection, and asks for more before it
-  reads more. With the defaults, 60 statements run before the next waits
+  (4.25 MB) once it holds its connection, and keeps a batch of room ahead
+  of its rows as they arrive, where the server has it. With the defaults, 60 statements run before the next waits
   for room; a statement waiting for a connection holds none.
 - A row with no room waits at the data source while its run asks for
   room, where the engine allows (below). A run that cannot have room (the
