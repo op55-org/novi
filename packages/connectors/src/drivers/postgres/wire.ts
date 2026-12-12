@@ -9,7 +9,6 @@ import {
   networkMessage,
   notReadOnly,
   queryFailed,
-  redact,
   resourcesExhausted,
   TLS_REFUSED,
   tlsMessage,
@@ -193,6 +192,9 @@ class TimedClient extends pg.Client {
     // The pool keeps the password where a spread does not copy it (not enumerable, so that
     // it is not logged): it is passed on by name.
     super({ ...config, password: config?.password, connectionTimeoutMillis: CONNECT_TIMEOUT_MS });
+    // pg has installed its parser on this stream, before the startup reply.
+    const password = typeof config?.password === "string" ? config.password : undefined;
+    this.connection.once(config?.ssl ? "sslconnect" : "connect", () => rowGate(this, password));
   }
 }
 
@@ -310,12 +312,13 @@ export class WirePool {
       }
       // The server's cursor position: characters from 1 into the statement it was sent.
       const at = Number(errorField(error, "position"));
-      return queryFailed(redact(message, secrets), {
+      return queryFailed(message, {
+        secrets,
         code,
         ...(Number.isSafeInteger(at) && at >= 1 ? { position: { at, unit: "character" } } : {}),
       });
     }
-    return unavailable(redact(`Novi could not use the database: ${message}`, secrets));
+    return unavailable(`Novi could not use the database: ${message}`, secrets);
   };
 
   /**
@@ -491,7 +494,7 @@ export class WirePool {
     let first: { rows: unknown[][]; fields: pg.FieldDef[] };
     // Reads are sized from the rows read so far, so a batch holds about
     // BATCH_BYTES; rows a read brought beyond a batch wait for the next.
-    const meter = new ByteMeter(options.maxBytes);
+    const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
     const sizes = { rows: 0, bytes: 0 };
     const pending: DriverValue[][] = [];
     const take = (rows: unknown[][]): DriverValue[][] => {

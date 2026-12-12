@@ -68,6 +68,8 @@ export type WorkerRequest =
       batchSize: number;
       /** Bytes the run may read in all (`valueBytes`); Infinity for no limit. */
       maxBytes: number;
+      /** Bytes one row may hold (`valueBytes`); Infinity for no limit. */
+      maxRowBytes: number;
     }
   | { type: "next"; batchSize: number }
   | { type: "close" }
@@ -107,6 +109,8 @@ export function sqliteWorkerMain(
   let columns: WorkerColumn[] = [];
   /** Bytes the open cursor's run may still hand over. */
   let remaining = Number.POSITIVE_INFINITY;
+  /** Bytes one row of the open cursor's run may hold. */
+  let rowBytes = Number.POSITIVE_INFINITY;
 
   const database = (): Database => {
     if (db === null) throw new Error("The database is not open.");
@@ -133,16 +137,19 @@ export function sqliteWorkerMain(
       }
       const row = step.value as (WorkerValue | Uint8Array)[];
       let over = false;
+      // What this row may still hold.
+      let left = Math.min(remaining, rowBytes);
       for (let c = 0; c < row.length; c++) {
         const raw = row[c] ?? null;
         const value: WorkerValue = raw instanceof Uint8Array ? { byteLength: raw.byteLength } : raw;
         const size = measure(value);
-        if (size > remaining) {
+        if (size > left) {
           row[c] = { oversize: size };
           over = true;
           continue;
         }
         row[c] = value;
+        left -= size;
         remaining -= size;
         bytes += size;
       }
@@ -262,6 +269,7 @@ export function sqliteWorkerMain(
         const statement = database().prepare(request.sql);
         cursor = statement.iterate(...request.params) as Iterator<unknown>;
         remaining = request.maxBytes;
+        rowBytes = request.maxRowBytes;
         const batch = readBatch(request.batchSize);
         // Its columns once it has stepped: a statement prepared on a schema another connection has
         // since changed (a view replaced) is prepared again at its first step, and only then names

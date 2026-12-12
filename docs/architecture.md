@@ -2149,7 +2149,9 @@ is what was on screen.
 - Limits of their own: 1,000,000 rows (`NOVI_DOWNLOAD_MAX_ROWS`), about
   1 GB read, and 30 minutes (`NOVI_DOWNLOAD_TIMEOUT_SECONDS`) from its
   start to its client's reading of its last byte, not counting its waits
-  for a turn. The file ends at the row or byte limit. A download holds a
+  for a turn. The file ends at the row or byte limit, and before a row of
+  more than 64 MB, which is never taken in: no value is made into text
+  longer than the runtime can hold. A download holds a
   place of the download class at its data source (and its person's) until
   its last row is written; the file is closed only once nothing of it
   waits to be read.

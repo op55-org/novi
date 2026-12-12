@@ -451,6 +451,26 @@ describe("ClickHouse's error framing", () => {
     }
   };
 
+  it("counts a long error and drops its tail even after rows have begun", async () => {
+    const tag = "jvkvaqcfitdzzhur";
+    const message = `Code: 395. DB::Exception: ${"x".repeat(200_000)}`;
+    for (const [headers, body] of [
+      [{ "x-clickhouse-exception-code": "395" }, message],
+      [{}, `${META}{"row":["a"]}\n${JSON.stringify({ exception: message })}\n`],
+      [
+        { "x-clickhouse-exception-tag": tag },
+        `${META}\r\n__exception__\r\n${tag}\r\n${message}\n${message.length + 1} ${tag}\r\n__exception__\r\n`,
+      ],
+    ] as const) {
+      const outcome = await read(headers, body);
+      expect(outcome.error?.details?.databaseCode).toBe("395");
+      const text = String(outcome.error?.details?.databaseMessage);
+      expect(Buffer.byteLength(text)).toBeLessThanOrEqual(16 * 1024);
+      expect(text).toContain("cut");
+      expect(text).toContain(String(message.length));
+    }
+  });
+
   it("fails a run at the error block the response's tag frames", async () => {
     const tag = "jvkvaqcfitdzzhur";
     const message = "Code: 395. DB::Exception: boom";

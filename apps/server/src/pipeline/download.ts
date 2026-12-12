@@ -29,7 +29,9 @@ import { QUEUE_BYTES } from "./stream.ts";
  * collected or cached.
  *
  * - **Limits of its own.** At most `downloadMaxRows` rows and about
- *   `downloadMaxBytes` read; the file ends at the row or byte limit. Its
+ *   `downloadMaxBytes` read; the file ends at the row or byte limit, and
+ *   before a row of more than `downloadMaxRowBytes`, which is never taken
+ *   in (a value longer than the runtime's longest string cannot be). Its
  *   time limit, `downloadTimeoutMs`, runs from its start (less its waits
  *   for a turn) to the client's reading of its last byte. It holds a place
  *   at the data source until its last row is written. A question over

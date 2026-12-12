@@ -849,7 +849,9 @@ In short:
 - **What a run may still read bounds what the driver holds.** At most the
   batch it builds (`BATCH_BYTES`), plus `RunOptions.maxBytes`, plus
   `READ_SLACK`, plus a constant of its own. `ByteMeter.rowLimit` says how
-  much of one row the reader may take in now: a row past it is not built
+  much of one row the reader may take in now (what the run may still
+  read, or `RunOptions.maxRowBytes` where that is less: a download reads
+  a gigabyte in all and no row of more than 64 MB): a row past it is not built
   (stop reading, and end the rows with `cutBy("bytes")`), or is handed
   over as an `OversizeValue` where its size is known without holding it.
   What arrives in pieces is scanned once, not joined and split again. A
@@ -868,7 +870,13 @@ In short:
   report them late: the pipeline updates the run's record. Say nothing
   where the engine does not.
 - **Errors come from the protocol's own error messages**, never from
-  searching rows or text for words that look like one.
+  searching rows or text for words that look like one. Keep only the first
+  `MESSAGE_BYTES` of each diagnostic as it arrives (`MessageHead` or
+  `readMessage`), counting what is dropped. Pass the original length and
+  the connection's secrets to `queryFailed`, `resourcesExhausted`, or
+  `databaseDetails`. A parser failure ends its connection and fails the
+  statement. An exception thrown from a socket listener must be caught
+  there, before it can leave the event loop.
 - **Keys as the engine keeps them**: `primaryKey` only when the engine
   enforces it; a key it only declares is `declaredPrimaryKey`, and a
   foreign key it does not check has `enforced: false`; a sort key that is
@@ -907,14 +915,14 @@ statement by its label; the helpers are exported from `@novi/connectors`.
 
    <!-- held by packages/connectors/test/example/batches.ts -->
    ```ts
-   const meter = new ByteMeter(options.maxBytes);
+   const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
    let end: RunEnd | null = null;
    async function read(): Promise<DriverValue[][] | RunEnd> {
      if (end !== null) return end;
      meter.begin();
      const rows: DriverValue[][] = [];
      for (;;) {
-       // The client takes in no row longer than the run may still read.
+       // The client takes in no row longer than the run may still read, or than a row may be.
        const row = await cursor.next(meter.rowLimit);
        if (row === null || row === TOO_LONG) {
          // Null: the engine said there are no more.

@@ -85,6 +85,13 @@ export interface RunLimits {
   /** About how many bytes a download may read (as `valueBytes` counts them). */
   downloadMaxBytes: number;
   /**
+   * The most bytes one row of a download may hold (as `valueBytes` counts
+   * them); the file ends before a row past it, as at its byte limit. A
+   * row's text is at most about twice this (a quote doubled in CSV), which
+   * must stay under the longest string the runtime makes (2^29 characters).
+   */
+  downloadMaxRowBytes: number;
+  /**
    * The most rows one window of a table's reading jumps past its place,
    * and the most rows alike before it a place counts (`readings.ts`): a
    * window's statement skips at most twice this. A window that would jump
@@ -131,6 +138,7 @@ export const DEFAULT_RUN_LIMITS: RunLimits = {
   downloadMaxRows: 1_000_000,
   downloadTimeoutMs: 30 * 60_000,
   downloadMaxBytes: 2 ** 30,
+  downloadMaxRowBytes: 64 * 1024 * 1024,
   maxSkipRows: 100_000,
   combineValues: COMBINED_VALUES_DEFAULT,
   combineAtOnce: 2,
