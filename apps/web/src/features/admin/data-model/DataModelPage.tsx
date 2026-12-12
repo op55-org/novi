@@ -137,7 +137,7 @@ export function DataModelPage() {
   );
   // The table chosen, read by its id into its entry, and shown from there as saves change it.
   const opened = useQuery({
-    ...tableByIdQuery(queryClient, tableId ?? ""),
+    ...tableByIdQuery(queryClient, tableId ?? "", datasourceId),
     enabled: tableId !== undefined,
   });
   const [entry] = useTables(opened.data ? [addressOf(opened.data)] : []);

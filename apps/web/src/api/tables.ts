@@ -89,9 +89,12 @@ export function holdTable(queryClient: QueryClient, table: TableMetadata): void 
  * Query options for a table read by its id (a link names a table so), the
  * answer held in its entry too, where the screens that show it read it.
  */
-export function tableByIdQuery(queryClient: QueryClient, id: string) {
+export function tableByIdQuery(queryClient: QueryClient, id: string, datasourceId: string) {
   return queryOptions<TableMetadata | null>({
     queryKey: apiKey(metadataRoutes.table, { params: { id } }),
+    // A link is identified by id alone. Until the answer carries an address,
+    // the page's source tells us which pending reads a refusal can overtake.
+    meta: { datasourceId },
     queryFn: async ({ signal }) => {
       try {
         const table = await call(metadataRoutes.table, { params: { id } }, { signal });
@@ -99,7 +102,7 @@ export function tableByIdQuery(queryClient: QueryClient, id: string) {
         return table;
       } catch (error) {
         if (!refused(error) || signal.aborted) throw error;
-        withdrawId(queryClient, id);
+        withdrawId(queryClient, id, datasourceId);
         return null;
       }
     },
@@ -131,6 +134,17 @@ function absent(client: QueryClient, queryKey: readonly unknown[]) {
   client.setQueryData(queryKey, null);
 }
 
+/** A first read under the other key has no table to compare yet. */
+function recheckPending(client: QueryClient, datasourceId: string, by: "id" | "name") {
+  void client.resetQueries({
+    queryKey: by === "id" ? apiKey(metadataRoutes.table) : tablesKey(datasourceId),
+    predicate: (query) =>
+      (by === "name" || query.meta?.datasourceId === datasourceId) &&
+      !query.state.data &&
+      query.state.fetchStatus === "fetching",
+  });
+}
+
 /** An omitted field read is definitive for that address, even when no entry was held yet. */
 function withdrawTable(client: QueryClient, address: TableAddress) {
   const key = addressId(address);
@@ -141,6 +155,7 @@ function withdrawTable(client: QueryClient, address: TableAddress) {
   })) {
     if (table && matches(table)) absent(client, queryKey);
   }
+  recheckPending(client, address.datasourceId, "id");
   const held = client.getQueryData<TableMetadata | null>(tableKey(address));
   if (held) absent(client, apiKey(metadataRoutes.table, { params: { id: held.id } }));
   void client.resetQueries({
@@ -155,7 +170,8 @@ function withdrawTable(client: QueryClient, address: TableAddress) {
 }
 
 /** A link's first read by id may fail before the table was held by name. */
-function withdrawId(client: QueryClient, id: string) {
+function withdrawId(client: QueryClient, id: string, datasourceId: string) {
+  recheckPending(client, datasourceId, "name");
   for (const [queryKey, table] of client.getQueriesData<TableMetadata | null>({
     queryKey: tablesKey(),
   })) {
@@ -168,7 +184,15 @@ function withdrawId(client: QueryClient, id: string) {
         (table) => table.id === id,
       );
       if (row) absent(client, tableKey(addressOf(row)));
-      return !!row;
+      const params = query.queryKey[2];
+      return (
+        !!row ||
+        (query.state.fetchStatus === "fetching" &&
+          typeof params === "object" &&
+          params !== null &&
+          "id" in params &&
+          params.id === datasourceId)
+      );
     },
   });
 }
@@ -251,6 +275,7 @@ export function watchTableAccess(client: QueryClient): void {
     })) {
       if (table?.datasourceId === id) absent(client, key);
     }
+    recheckPending(client, id, "id");
     for (const route of [metadataRoutes.tableList, permissionRoutes.dataSchemas]) {
       void client.resetQueries({
         queryKey: [...apiKey(route), { id }],

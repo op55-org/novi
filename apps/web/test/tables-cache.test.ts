@@ -155,7 +155,7 @@ describe.each(["before", "after"])("a read answered %s a save", (order) => {
       params: { id: DATASOURCE },
       query: { limit: 50 },
     });
-    const opened = tableByIdQuery(client, orders.id);
+    const opened = tableByIdQuery(client, orders.id, DATASOURCE);
     const address = at(DATASOURCE, orders.name);
     const read = (
       kind === "list"
@@ -216,4 +216,48 @@ it("never reuses a fresh SQL search or fields after a refused refresh", async ()
   });
   await expect(catalog.tables("orders")).rejects.toMatchObject({ code: "forbidden" });
   expect(await catalog.fields(orders)).toHaveLength(0);
+});
+
+it.each([
+  ["list", "id"],
+  ["id", "list"],
+  ["name", "id"],
+  ["id", "name"],
+] as const)("disowns a first read by %s overtaken by a refusal by %s", async (older, newer) => {
+  const client = createQueryClient();
+  const wire = new Wire((call) =>
+    call.method === "POST"
+      ? tableFieldsAnswer([orders], call.body)
+      : call.path.endsWith("table-list")
+        ? tableListAnswer([orders], call)
+        : ok(orders),
+  );
+  vi.stubGlobal("fetch", wire.fetch);
+  const list = apiQuery(metadataRoutes.tableList, {
+    params: { id: DATASOURCE },
+    query: { limit: 50 },
+  });
+  const link = tableByIdQuery(client, orders.id, DATASOURCE);
+  const address = at(DATASOURCE, orders.name);
+  const read = {
+    list: () => client.fetchQuery(list),
+    id: () => client.fetchQuery(link),
+    name: () => fetchTables(client, [address]),
+  };
+  const held = wire.hold(
+    older === "name" ? "POST" : "GET",
+    older === "id" ? /\/tables\// : /table-list$|fields$/,
+  );
+  const pending = read[older]().catch(() => undefined);
+  await vi.waitFor(() => expect(held.count()).toBe(1));
+  wire.failWhile("GET", /./, () => refuse(404, "not-found", "No longer available."));
+  wire.failWhile("POST", /fields$/, () => ok({ tables: [] }));
+  if (newer === "id") expect(await read.id()).toBeNull();
+  else if (newer === "name") expect(await read.name()).toEqual([null]);
+  else await expect(read.list()).rejects.toMatchObject({ code: "not-found" });
+  held.end();
+  await pending;
+  expect(client.getQueryData(list.queryKey)?.tables).toBeUndefined();
+  expect(client.getQueryData(link.queryKey)?.id).toBeUndefined();
+  expect(client.getQueryData<TableMetadata>(tableKey(address))?.id).toBeUndefined();
 });
