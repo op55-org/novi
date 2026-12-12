@@ -54,7 +54,8 @@ import { FALSE_LABEL, TRUE_LABEL } from "./table.ts";
  * nearest place before what Herceg asks, skipping the rows between. A
  * snapshot of Herceg's is a reading of the server's: its token goes with
  * every window of it, and a reading the server says has expired is a
- * snapshot expired, which the grid offers to refresh.
+ * snapshot expired, which the grid offers to refresh: the page then reads
+ * what the table shows again, as opening it does (`restart`).
  *
  * A number a double cannot hold (`carriedAsDigits`) is a number with its
  * exact digits beside its double (`digits`), in rows, groups' aggregates,
@@ -117,11 +118,30 @@ export interface TableSourceOptions {
   grouped?: readonly string[] | undefined;
   /** The answer's columns sealed (`ResultSet.sealedColumns`), sent with every window. */
   sealedColumns?: string | undefined;
+  /**
+   * Begins the table again as opening the page does, for a reading begun
+   * after one ended (the notice's Refresh, a sort): the page reads what the
+   * table shows as it is now and gives the grid the new answer. This source
+   * then reads nothing until `freshen` (the answer has the same columns)
+   * or until it is let go of (they changed): its windows wait until they
+   * are stopped. Without it, that reading skips the cache.
+   */
+  restart?: (() => void) | undefined;
+  /**
+   * Whether the first reading skips the cache: the answer it reads on from
+   * was read past it (`ResultSet.fromCache` false, as after Refresh), so no
+   * window is older than the rows above it.
+   */
+  fresh?: boolean | undefined;
 }
 
 /** A source for Herceg's remote grid over windows of an answer (`tableSource`). */
 export interface TableSource extends GridSource {
-  /** Every reading begun from now on skips the cache: what Refresh reads. */
+  /**
+   * The next reading begun skips the cache: the page's answer was read
+   * again (Refresh) and its table reads on from it where it is. A source
+   * that handed a reading to the page (`restart`) reads again.
+   */
   freshen(): void;
   /**
    * The digits the number `value` of `field` stands for in the row at
@@ -292,6 +312,15 @@ function sourceError(error: unknown): unknown {
   return refuse("unavailable", error.message);
 }
 
+/** A window that never comes: it rejects as `signal` aborts. */
+function stopped(signal: AbortSignal): Promise<never> {
+  return new Promise((_, reject) => {
+    const reason = () => signal.reason ?? new DOMException("Aborted", "AbortError");
+    if (signal.aborted) reject(reason());
+    else signal.addEventListener("abort", () => reject(reason()), { once: true });
+  });
+}
+
 /**
  * A source for Herceg's remote grid over windows of an answer, which
  * `read` asks the server for. See the module's description.
@@ -304,7 +333,7 @@ export function tableSource(options: TableSourceOptions): TableSource {
   let exactRows: { snapshot: string; lists: Map<string, Map<number, Map<string, string>>> } | null =
     null;
   let made = 0;
-  let freshen = false;
+  let freshen = options.fresh === true;
   const sorted = JSON.stringify(
     (options.sorted ?? []).map((key) => ({ column: key.field, direction: direction(key) })),
   );
@@ -312,7 +341,25 @@ export function tableSource(options: TableSourceOptions): TableSource {
   const ownOrder = (view: TableView): TableView =>
     view.sort.length > 0 && JSON.stringify(view.sort) === sorted ? { ...view, sort: [] } : view;
 
+  // Whether a reading of this source ended; once the page begins the table again (`restart`),
+  // nothing more is read here.
+  let ended = false;
+  let restarted = false;
+  /** A failure as the source passes it on, noting a reading's end: the next reading is fresh. */
+  const ending = (error: unknown): unknown => {
+    if (error instanceof GridSourceError && error.code === "snapshot-expired") {
+      ended = true;
+      freshen = true;
+    }
+    return error;
+  };
   const begin = (): [string, Reading] => {
+    if (ended && options.restart !== undefined && !restarted) {
+      restarted = true;
+      const restart = options.restart;
+      // Told after the grid's request is under way, never within it.
+      queueMicrotask(restart);
+    }
     made += 1;
     const reading: Reading = { token: null, fresh: freshen, lists: new Map(), estimate: null };
     freshen = false;
@@ -337,6 +384,7 @@ export function tableSource(options: TableSourceOptions): TableSource {
     window: ViewWindow,
     signal: AbortSignal,
   ) => {
+    if (restarted) return stopped(signal);
     let answer: ViewWindowAnswer;
     try {
       answer = await options.read(
@@ -350,10 +398,8 @@ export function tableSource(options: TableSourceOptions): TableSource {
         signal,
       );
     } catch (error) {
-      const refusal = sourceError(error);
-      // The data changed: the reading Refresh begins reads past the cache.
-      if (refusal instanceof GridSourceError && refusal.code === "snapshot-expired") freshen = true;
-      throw refusal;
+      // An expired reading is noted where the source passes the refusal on (`ending`).
+      throw sourceError(error);
     }
     reading.token = answer.reading.token;
     reading.estimate = answer.reading.estimate;
@@ -410,6 +456,8 @@ export function tableSource(options: TableSourceOptions): TableSource {
     schema,
     freshen() {
       freshen = true;
+      ended = false;
+      restarted = false;
     },
     exact(place, field, value) {
       if (exactRows === null) return undefined;
@@ -426,117 +474,125 @@ export function tableSource(options: TableSourceOptions): TableSource {
       return Number(digits) === value ? digits : null;
     },
     async rows(request: RowsRequest, signal: AbortSignal): Promise<RowsWindow> {
-      const [snapshot, reading] = opened(request.snapshot);
-      const view = ownOrder(viewOfQuery(request.query));
-      const by = view.groups?.by.map((grouping) => grouping.column) ?? [];
-      const part = request.parent.length < by.length ? "groups" : "rows";
-      const parent = request.parent.map((value, level) =>
-        groupValue(value, byName.get(by[level] ?? "")),
-      );
-      const key = listKey(part, parent, view);
-      let list = reading.lists.get(key);
-      if (list === undefined) {
-        list = { places: new Map(), total: null };
-        reading.lists.set(key, list);
-      }
-
-      // From the nearest place at or before the offset asked, skipping the rows between.
-      let from = 0;
-      for (const at of list.places.keys()) if (at <= request.offset && at > from) from = at;
-      let after = from === 0 ? null : (list.places.get(from) ?? null);
-      let skip = request.offset - from;
-      const results: ResultSet[] = [];
-      const groups: { rows: number[]; children: number[] } = { rows: [], children: [] };
-      let got = 0;
-      let total = list.total;
-      // Past an end already read, there is nothing to ask.
-      while (got < request.limit && !(total !== null && request.offset >= total)) {
-        const answer = await ask(
-          reading,
-          view,
-          { part, parent, after, skip, limit: request.limit - got },
-          signal,
+      try {
+        const [snapshot, reading] = opened(request.snapshot);
+        const view = ownOrder(viewOfQuery(request.query));
+        const by = view.groups?.by.map((grouping) => grouping.column) ?? [];
+        const part = request.parent.length < by.length ? "groups" : "rows";
+        const parent = request.parent.map((value, level) =>
+          groupValue(value, byName.get(by[level] ?? "")),
         );
-        const count = answer.result.rowCount;
-        results.push(answer.result);
-        groups.rows.push(...(answer.groups?.rows ?? []));
-        groups.children.push(...(answer.groups?.children ?? []));
-        got += count;
-        const end = from + skip + count;
-        if (!answer.more || answer.stop !== undefined) {
-          // The list ends here, or cannot be read past here, which the page says. A window that
-          // skipped past the end found none: where the list ends is read on from the last place,
-          // as scrolling there would read it.
-          total =
-            count === 0 && skip > 0 && answer.stop === undefined
-              ? await endOf(reading, view, { part, parent, list, from, after }, signal)
-              : end;
-          break;
+        const key = listKey(part, parent, view);
+        let list = reading.lists.get(key);
+        if (list === undefined) {
+          list = { places: new Map(), total: null };
+          reading.lists.set(key, list);
         }
-        if (answer.next === null) {
-          // The window's rows all tie with those skipped: the next goes on from the same place.
-          skip += count;
-        } else {
-          list.places.set(end, answer.next);
-          from = end;
-          after = answer.next;
-          skip = 0;
+
+        // From the nearest place at or before the offset asked, skipping the rows between.
+        let from = 0;
+        for (const at of list.places.keys()) if (at <= request.offset && at > from) from = at;
+        let after = from === 0 ? null : (list.places.get(from) ?? null);
+        let skip = request.offset - from;
+        const results: ResultSet[] = [];
+        const groups: { rows: number[]; children: number[] } = { rows: [], children: [] };
+        let got = 0;
+        let total = list.total;
+        // Past an end already read, there is nothing to ask.
+        while (got < request.limit && !(total !== null && request.offset >= total)) {
+          const answer = await ask(
+            reading,
+            view,
+            { part, parent, after, skip, limit: request.limit - got },
+            signal,
+          );
+          const count = answer.result.rowCount;
+          results.push(answer.result);
+          groups.rows.push(...(answer.groups?.rows ?? []));
+          groups.children.push(...(answer.groups?.children ?? []));
+          got += count;
+          const end = from + skip + count;
+          if (!answer.more || answer.stop !== undefined) {
+            // The list ends here, or cannot be read past here, which the page says. A window that
+            // skipped past the end found none: where the list ends is read on from the last place,
+            // as scrolling there would read it.
+            total =
+              count === 0 && skip > 0 && answer.stop === undefined
+                ? await endOf(reading, view, { part, parent, list, from, after }, signal)
+                : end;
+            break;
+          }
+          if (answer.next === null) {
+            // The window's rows all tie with those skipped: the next goes on from the same place.
+            skip += count;
+          } else {
+            list.places.set(end, answer.next);
+            from = end;
+            after = answer.next;
+            skip = 0;
+          }
+          if (count === 0) {
+            throw refuse("invalid-response", "The server answered a window with no rows and more.");
+          }
         }
-        if (count === 0) {
-          throw refuse("invalid-response", "The server answered a window with no rows and more.");
+        if (total !== null && list.total === null) list.total = total;
+        // About how long the answer is, until its end is read: the reading's estimate, which tells
+        // only of the rows of an answer that is a table whole, not of groups.
+        const estimate =
+          total === null && part === "rows" && by.length === 0 && reading.estimate !== null
+            ? { estimate: reading.estimate }
+            : {};
+        const base = {
+          revision: request.revision,
+          snapshot,
+          parent: request.parent,
+          offset: request.offset,
+          length: got,
+          total: total ?? null,
+          ...estimate,
+        };
+        if (part === "rows") {
+          const read = rowColumns(request.fields, results, byName, schema, got);
+          if (exactRows?.snapshot === snapshot) {
+            remember(exactRows.lists, key, request.offset, read);
+          }
+          return { ...base, kind: "rows", ...read };
         }
+        const level = request.parent.length;
+        const read = groupColumns(request, by, level, results, byName, schema, got);
+        return {
+          ...base,
+          kind: "groups",
+          ...read,
+          rowCounts: Float64Array.from(groups.rows),
+          childCounts: Float64Array.from(groups.children),
+        };
+      } catch (error) {
+        throw ending(error);
       }
-      if (total !== null && list.total === null) list.total = total;
-      // About how long the answer is, until its end is read: the reading's estimate, which tells
-      // only of the rows of an answer that is a table whole, not of groups.
-      const estimate =
-        total === null && part === "rows" && by.length === 0 && reading.estimate !== null
-          ? { estimate: reading.estimate }
-          : {};
-      const base = {
-        revision: request.revision,
-        snapshot,
-        parent: request.parent,
-        offset: request.offset,
-        length: got,
-        total: total ?? null,
-        ...estimate,
-      };
-      if (part === "rows") {
-        const read = rowColumns(request.fields, results, byName, schema, got);
-        if (exactRows?.snapshot === snapshot) {
-          remember(exactRows.lists, key, request.offset, read);
-        }
-        return { ...base, kind: "rows", ...read };
-      }
-      const level = request.parent.length;
-      const read = groupColumns(request, by, level, results, byName, schema, got);
-      return {
-        ...base,
-        kind: "groups",
-        ...read,
-        rowCounts: Float64Array.from(groups.rows),
-        childCounts: Float64Array.from(groups.children),
-      };
     },
     async totals(request: TotalsRequest, signal: AbortSignal): Promise<TotalsAnswer> {
-      const [snapshot, reading] = opened(request.snapshot);
-      const view = ownOrder(viewOfQuery(request.query, request.aggregate));
-      const answer = await ask(reading, view, { part: "totals" }, signal);
-      const columns: Record<string, Float64Array> = {};
-      const digits: Record<string, (string | null)[]> = {};
-      for (const aggregate of request.aggregate) {
-        const name = aggregateName(aggregate);
-        const read = numbersOf([answer.result], name);
-        columns[name] = read.values.length === 1 ? read.values : Float64Array.of(Number.NaN);
-        if (read.digits !== undefined && read.values.length === 1) digits[name] = read.digits;
+      try {
+        const [snapshot, reading] = opened(request.snapshot);
+        const view = ownOrder(viewOfQuery(request.query, request.aggregate));
+        const answer = await ask(reading, view, { part: "totals" }, signal);
+        const columns: Record<string, Float64Array> = {};
+        const digits: Record<string, (string | null)[]> = {};
+        for (const aggregate of request.aggregate) {
+          const name = aggregateName(aggregate);
+          const read = numbersOf([answer.result], name);
+          columns[name] = read.values.length === 1 ? read.values : Float64Array.of(Number.NaN);
+          if (read.digits !== undefined && read.values.length === 1) digits[name] = read.digits;
+        }
+        return {
+          revision: request.revision,
+          snapshot,
+          columns,
+          ...(Object.keys(digits).length > 0 ? { digits } : {}),
+        };
+      } catch (error) {
+        throw ending(error);
       }
-      return {
-        revision: request.revision,
-        snapshot,
-        columns,
-        ...(Object.keys(digits).length > 0 ? { digits } : {}),
-      };
     },
     release(snapshot: string) {
       readings.delete(snapshot);
@@ -598,7 +654,12 @@ function groupValue(
   return value;
 }
 
-/** The values of one column across the windows read for a request, in order. */
+/**
+ * The values of one column across the windows read for a request, in
+ * order. A window without the column is of an answer that changed since
+ * the table was read (a field hidden, a question saved again): the reading
+ * is out of date, never drawn as missing values.
+ */
 function valuesOf(
   results: readonly ResultSet[],
   name: string,
@@ -608,13 +669,16 @@ function valuesOf(
   for (const result of results) {
     const index = result.columns.findIndex((column) => column.name === name);
     const column = result.columns[index];
-    if (column !== undefined) found ??= column;
-    const data: ColumnData = (index < 0 ? undefined : result.data[index]) ?? [];
-    for (let row = 0; row < result.rowCount; row++)
-      values.push(index < 0 ? null : valueAt(data, row));
+    if (column === undefined) throw refuse("snapshot-expired", COLUMNS_CHANGED);
+    found ??= column;
+    const data: ColumnData = result.data[index] ?? [];
+    for (let row = 0; row < result.rowCount; row++) values.push(valueAt(data, row));
   }
   return { column: found, values };
 }
+
+/** Why a window without a column the table shows is refused (`valuesOf`). */
+const COLUMNS_CHANGED = "This table's columns changed since it was read. Refresh the table.";
 
 /**
  * The doubles of a number column across the windows read for a request,

@@ -121,6 +121,12 @@ export interface HeaderSort {
 export interface TableReads {
   key: string;
   read: WindowReader;
+  /**
+   * Refresh: the page reads what the table shows again as opening it does
+   * (the question or dashboard as it is now, run past the cache), and gives
+   * the table the new answer, its columns included.
+   */
+  refresh: () => void;
 }
 
 /** A table that reads on, as a drawing is given it: its windows, and a sort a header chose first. */

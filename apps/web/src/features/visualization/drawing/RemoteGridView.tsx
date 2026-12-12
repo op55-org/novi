@@ -124,7 +124,14 @@ export function RemoteGridView({
   const groupedRef = useRef(grouped);
   groupedRef.current = grouped;
   const schema = tableSchema(result.columns, undefined, result.textEquality, grouped).version;
+  // A new answer of the same shape (the page's answer read again: Refresh) keeps the source and
+  // its grid, which read their rows again where they are; another shape (a field hidden) is
+  // another table, read from its top.
+  const shape = JSON.stringify([result.columns, result.textEquality ?? null, result.sealedColumns]);
+  const latestResult = useRef(result);
+  latestResult.current = result;
   const source = useMemo(() => {
+    const result = latestResult.current;
     const made = tableSource({
       columns: result.columns,
       textEquality: result.textEquality,
@@ -133,9 +140,11 @@ export function RemoteGridView({
       sorted: pageSort,
       grouped: groupedRef.current,
       onReading: (state) => setHeard({ source: made, state }),
+      restart: () => latestReads.current.refresh(),
+      fresh: !result.fromCache,
     });
     return made;
-  }, [result, pageSort, schema]);
+  }, [shape, pageSort, schema]);
   const reading = heard?.source === source ? heard.state : null;
   const options = useMemo(
     () =>
@@ -182,9 +191,19 @@ export function RemoteGridView({
 
   useOpenGroups(model);
 
+  // The page's answer was read again into the same table: its rows are read again, past the cache.
+  const shown = useRef({ source, result });
+  useLayoutEffect(() => {
+    const before = shown.current;
+    shown.current = { source, result };
+    if (before.source !== source || before.result === result) return;
+    source.freshen();
+    model.refresh();
+  }, [source, result, model]);
+
   const line = useLine(model, reading);
   const ended = readingEnded(line.error);
-  const clicksEnd = useClicksEnd(source, ended);
+  const clicksEnd = useClicksEnd(source, result, ended);
   // The notice says the latest failure's sentence, which Herceg's words for it do not take.
   const failure = line.error === null ? "" : errorMessage(line.error);
   useLayoutEffect(() => {
@@ -211,10 +230,8 @@ export function RemoteGridView({
     } else model.setSort(request.sort);
   };
 
-  const refresh = () => {
-    source.freshen();
-    model.refresh();
-  };
+  // The page reads the table again as opening it does: a new answer, and its columns.
+  const refresh = () => latestReads.current.refresh();
 
   const { box, onPointerDownCapture, place } = useClickPlace();
   const handleCellClick = (event: GridEvents["cellClick"]) => {
@@ -294,9 +311,9 @@ function readingEnded(error: Error | null): boolean {
 /**
  * The signal a click on a source's rows carries (`VisualizationClickEvent.ends`):
  * aborted when the reading ends, and when the view takes another source or
- * goes. A click after that carries a new one.
+ * answer, or goes. A click after that carries a new one.
  */
-function useClicksEnd(source: TableSource, ended: boolean): () => AbortSignal {
+function useClicksEnd(source: TableSource, answer: ResultSet, ended: boolean): () => AbortSignal {
   const held = useRef<AbortController | null>(null);
   useEffect(() => {
     if (!ended) return;
@@ -308,7 +325,7 @@ function useClicksEnd(source: TableSource, ended: boolean): () => AbortSignal {
       held.current?.abort();
       held.current = null;
     },
-    [source],
+    [source, answer],
   );
   return useCallback(() => {
     held.current ??= new AbortController();

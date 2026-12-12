@@ -84,6 +84,15 @@ function request(overrides: Partial<RowsRequest> = {}): RowsRequest {
 
 const signal = () => new AbortController().signal;
 
+/** What a request was refused with; it must not answer. */
+const refused = (promise: Promise<unknown>) =>
+  promise.then(
+    () => {
+      throw new Error("Answered.");
+    },
+    (error: unknown) => error,
+  );
+
 /** A window's values of one field, as numbers or labels, null for missing. */
 function values(window: RowsWindow, field: string): (string | number | null)[] {
   const data: WindowColumn | undefined = window.columns[field];
@@ -209,13 +218,7 @@ describe("a table's source", () => {
     const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS, maxSkip: 10 });
     const source = tableSource({ columns: COLUMNS, read: server.read });
     const first = await source.rows(request({ limit: 5 }), signal());
-    const refused = (promise: Promise<unknown>) =>
-      promise.then(
-        () => {
-          throw new Error("Answered.");
-        },
-        (error: unknown) => error,
-      );
+
     const far = await refused(
       source.rows(request({ snapshot: first.snapshot, offset: 30 }), signal()),
     );
@@ -265,6 +268,73 @@ describe("a table's source", () => {
     await source.rows(request({ snapshot: before.snapshot, offset: 5, limit: 5 }), signal());
     await source.rows(request({ limit: 5 }), signal());
     expect(server.asked.map((ask) => ask.fresh)).toEqual([false, true, true, false, false]);
+  });
+
+  it("asks the first reading past the cache where its answer was read past it", async () => {
+    const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
+    const source = tableSource({ columns: COLUMNS, read: server.read, fresh: true });
+    const first = await source.rows(request({ limit: 5 }), signal());
+    await source.rows(request({ snapshot: first.snapshot, offset: 5, limit: 5 }), signal());
+    await source.rows(request({ limit: 5 }), signal());
+    expect(server.asked.map((ask) => ask.fresh)).toEqual([true, true, false]);
+  });
+
+  it("refuses a window without a column the table shows as a reading out of date, never as missing values", async () => {
+    const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
+    // The answer lost a column since (a field hidden): its windows after the first have the others.
+    const reading = tableSource({
+      columns: COLUMNS,
+      read: async (ask, abort) => {
+        const answer = await server.read(ask, abort);
+        if (ask.reading === null) return answer;
+        const kept = answer.result.columns.map((each) => each.name !== "name");
+        return {
+          ...answer,
+          result: {
+            ...answer.result,
+            columns: answer.result.columns.filter((_, index) => kept[index]),
+            data: answer.result.data.filter((_, index) => kept[index]),
+          },
+        };
+      },
+    });
+    const opened = await reading.rows(request({ limit: 5 }), signal());
+    const lacking = await refused(
+      reading.rows(request({ snapshot: opened.snapshot, offset: 5, limit: 5 }), signal()),
+    );
+    expect(lacking).toMatchObject({
+      code: "snapshot-expired",
+      message: "This table's columns changed since it was read. Refresh the table.",
+    });
+  });
+
+  it("hands a reading begun after one ended to the page, which reads the table again, and asks nothing more", async () => {
+    const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
+    let restarts = 0;
+    const source = tableSource({
+      columns: COLUMNS,
+      read: server.read,
+      restart: () => {
+        restarts += 1;
+      },
+    });
+    const first = await source.rows(request({ limit: 5 }), signal());
+    server.expireAll();
+    const expired = await refused(
+      source.rows(request({ snapshot: first.snapshot, offset: 5 }), signal()),
+    );
+    expect(expired).toMatchObject({ code: "snapshot-expired" });
+    const asked = server.asked.length;
+    // The notice's Refresh begins a reading: the page is told, once, and nothing is asked.
+    const stop = new AbortController();
+    const waiting = refused(source.rows(request({ limit: 5 }), stop.signal));
+    const again = refused(source.rows(request({ limit: 5 }), stop.signal));
+    await Promise.resolve();
+    expect(restarts).toBe(1);
+    stop.abort();
+    expect(await waiting).toBeDefined();
+    expect(await again).toBeDefined();
+    expect(server.asked.length).toBe(asked);
   });
 
   it("reads groups level by level, a group's rows by its path, and totals over every row", async () => {

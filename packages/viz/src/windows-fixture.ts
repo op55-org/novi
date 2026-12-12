@@ -54,7 +54,8 @@ export interface AskedWindow extends WindowAsk {
 type Hold = { kind: "hold"; release: Promise<void> } | { kind: "fail"; error: unknown };
 
 export class WindowsFixture {
-  readonly columns: readonly ResultColumn[];
+  /** The answer's columns, which a test changes as hiding a field changes them. */
+  columns: readonly ResultColumn[];
   rows: FixtureRow[];
   readonly asked: AskedWindow[] = [];
   maxSkip: number;

@@ -1235,6 +1235,14 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
 
   // One reader per card while it reads the same: a card drawn again keeps its table.
   const cardReads = useRef(new Map<string, TableReads>());
+  // A card's table's Refresh: the dashboard as it is now is read again, and the card run past the
+  // cache; an answer for a newer revision of its question reads that too (`otherRevision`).
+  const refreshTable = useRef((cardId: string) => {
+    void queryClient.invalidateQueries({
+      queryKey: apiKey(dashboardRoutes.get, { params: { id: dashboard.id } }),
+    });
+    runner.refreshCard(cardId);
+  });
   /**
    * How a card's table reads on: windows of the card as the dashboard saved
    * it, under the filters' values its answer ran with, at the revisions the
@@ -1246,14 +1254,17 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     const saved = savedCards.get(cardId);
     const question = saved?.kind === "question" && saved.question.available ? saved.question : null;
     if (!question) return undefined;
-    const made = tableReads({
-      kind: "card",
-      dashboardId: dashboard.id,
-      cardId,
-      revision: state.revision,
-      questionRevision: question.revision,
-      parameters: runValues,
-    });
+    const made = tableReads(
+      {
+        kind: "card",
+        dashboardId: dashboard.id,
+        cardId,
+        revision: state.revision,
+        questionRevision: question.revision,
+        parameters: runValues,
+      },
+      () => refreshTable.current(cardId),
+    );
     const known = cardReads.current.get(cardId);
     if (known?.key === made.key) return known;
     cardReads.current.set(cardId, made);

@@ -93,6 +93,7 @@ describe("a dashboard card's table the row limit cut", () => {
     const { api, windows } = shop();
     openDashboard(api);
     await waitFor(() => expect(windows.asked.length).toBeGreaterThan(0));
+    // Its answer was read past the cache, so its first reading is too: no window is older.
     expect(api.windowCalls[0]).toEqual({
       cardId: CARD,
       body: {
@@ -102,6 +103,7 @@ describe("a dashboard card's table the row limit cut", () => {
         view: { version: 1, sort: [] },
         window: { part: "rows", parent: [], after: null, skip: 0, limit: 512 },
         reading: null,
+        fresh: true,
       },
     });
     expect(await within(await card()).findByText(/Opened/)).toBeDefined();
@@ -136,6 +138,53 @@ describe("a dashboard card's table the row limit cut", () => {
       ),
     );
     expect(api.windowCalls.length).toBe(calls);
+  });
+
+  it("says a window of a dashboard saved since is out of date, and its Refresh reads the dashboard as it is now", async () => {
+    const { api } = shop();
+    openDashboard(api);
+    const region = await card();
+    await waitFor(() => expect(region.textContent).toContain("1Paid"));
+    const opened = api.board.revision;
+    // Someone saves the dashboard: the card's next window is of a dashboard gone by.
+    api.board = { ...api.board, revision: opened + 1 };
+    const scroller = region.querySelector<HTMLElement>(".hg-scroller");
+    if (scroller === null) throw new Error("No grid.");
+    scroller.scrollTop = 1_500 * 40;
+    fireEvent.scroll(scroller);
+    await waitFor(() => expect(region.textContent).toContain("These rows are out of date."));
+    const notice = region.querySelector<HTMLElement>(".hg-status");
+    const refresh = notice?.querySelector("button");
+    expect(refresh?.textContent).toBe("Refresh");
+    const runs = api.runs.length;
+    fireEvent.click(refresh as HTMLElement);
+    // The dashboard as it is now, and the card run past the cache: a new reading at its revision.
+    await waitFor(() =>
+      expect(
+        api.windowCalls.some(
+          (call) => call.body?.revision === opened + 1 && call.body?.reading === null,
+        ),
+      ).toBe(true),
+    );
+    expect(api.runs.length).toBeGreaterThan(runs);
+    await waitFor(() => expect(region.textContent).not.toContain("These rows are out of date."));
+  });
+
+  it("reads the card again on Refresh under its table, and its table past the cache", async () => {
+    const { api, windows } = shop();
+    openDashboard(api);
+    const region = await card();
+    await waitFor(() => expect(region.textContent).toContain("1Paid"));
+    const runs = api.runs.length;
+    const asked = windows.asked.length;
+    const footer = region.querySelector<HTMLElement>(".viz-reading .viz__footer");
+    if (footer === null) throw new Error("No line under the table.");
+    fireEvent.click(within(footer).getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(api.runs.length).toBeGreaterThan(runs));
+    await waitFor(() => expect(windows.asked.length).toBeGreaterThan(asked));
+    const after = windows.asked.slice(asked);
+    expect(after[0]?.reading).toBeNull();
+    expect(after.every((ask) => ask.fresh)).toBe(true);
   });
 
   it("takes no clicks on rows out of date, and closes the menu a click opened when its reading ends", async () => {

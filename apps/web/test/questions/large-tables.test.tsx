@@ -363,6 +363,118 @@ describe("a table the row limit cut", () => {
     await waitFor(() => expect(answer.querySelector<HTMLElement>(".hg-status")?.hidden).toBe(true));
   });
 
+  it("reads the question again on Refresh under the table, and its table past the cache", async () => {
+    const { api, windows } = shop();
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    const answer = await answerRegion();
+    const runs = api.runs.length;
+    const asked = windows.asked.length;
+    const footer = answer.querySelector<HTMLElement>(".viz__footer");
+    if (footer === null) throw new Error("No line under the table.");
+    fireEvent.click(within(footer).getByRole("button", { name: "Refresh" }));
+    // The question runs again past the cache, and its new table reads past it too.
+    await waitFor(() => expect(api.runs.length).toBe(runs + 1));
+    expect(api.runs.at(-1)).toMatchObject({ questionId: ID, fresh: true });
+    await waitFor(() => expect(windows.asked.length).toBeGreaterThan(asked));
+    const after = windows.asked.slice(asked);
+    expect(after[0]?.reading).toBeNull();
+    expect(after.every((ask) => ask.fresh)).toBe(true);
+    expect((await idsShown()).slice(0, 2)).toEqual(["1", "2"]);
+  });
+
+  it("says a window lacking a column the table shows is out of date, and its Refresh draws the answer's columns now", async () => {
+    const { api, windows } = shop();
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    const answer = await answerRegion();
+    // Status is hidden: the question's answer, and the windows read from now on, have the ids alone.
+    const ids = COLUMNS.filter((each) => each.name === "id");
+    windows.columns = ids;
+    api.answer = () => ({
+      ...resultOf(
+        ids,
+        ALL.slice(0, LIMIT).map((row) => [row.id]),
+      ),
+      truncated: true,
+      readsOn: true,
+    });
+    const scroller = answer.querySelector<HTMLElement>(".hg-scroller");
+    if (scroller === null) throw new Error("No scroller.");
+    scroller.scrollTop = 1_500 * 40;
+    fireEvent.scroll(scroller);
+    const notice = await noticeShown();
+    expect(notice.words).toBe("These rows are out of date.");
+    // Never drawn as rows without a status.
+    expect(shown(answer, /\(empty\)/)).toEqual([]);
+    const runs = api.runs.length;
+    fireEvent.click(notice.button as HTMLElement);
+    await waitFor(() => expect(api.runs.length).toBe(runs + 1));
+    expect(api.runs.at(-1)?.fresh).toBe(true);
+    await waitFor(() =>
+      expect(
+        [...answer.querySelectorAll("[role=columnheader]")].map((each) =>
+          (each.textContent ?? "").replace(/[^A-Za-z ]/g, "").trim(),
+        ),
+      ).toEqual(["ID"]),
+    );
+    expect((await idsShown()).slice(0, 2)).toEqual(["1", "2"]);
+  });
+
+  it("says a window of a question saved since is out of date, and its Refresh reads the question as it is now", async () => {
+    const { api } = shop();
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    const answer = await answerRegion();
+    const opened = api.questions.get(ID)?.revision ?? 0;
+    api.saveAsSomeoneElse(ID, { name: "Every order, renamed" });
+    const scroller = answer.querySelector<HTMLElement>(".hg-scroller");
+    if (scroller === null) throw new Error("No scroller.");
+    scroller.scrollTop = 1_500 * 40;
+    fireEvent.scroll(scroller);
+    const notice = await noticeShown();
+    expect(notice.words).toBe("These rows are out of date.");
+    expect(notice.button?.textContent).toBe("Refresh");
+    fireEvent.click(notice.button as HTMLElement);
+    // The question as it is now: a new reading of it, at the revision saved since.
+    await waitFor(() =>
+      expect(
+        api.windowCalls.some(
+          (call) => call.body?.revision === opened + 1 && call.body?.reading === null,
+        ),
+      ).toBe(true),
+    );
+    expect((await idsShown()).slice(0, 2)).toEqual(["1", "2"]);
+    await waitFor(() => expect(answer.querySelector<HTMLElement>(".hg-status")?.hidden).toBe(true));
+  });
+
+  it("keeps the revision a draft was started from through a Refresh of its table", async () => {
+    const { api } = shop();
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    const opened = api.questions.get(ID)?.revision ?? 0;
+    // A sort through a header is a change of the question, unsaved; someone else saves it meanwhile.
+    press(header("Status"));
+    await waitFor(() =>
+      expect(api.windowCalls.some((call) => call.path === "/api/v1/queries/window")).toBe(true),
+    );
+    api.saveAsSomeoneElse(ID, { name: "Every order, renamed" });
+    const answer = await answerRegion();
+    const footer = await waitFor(() => {
+      const found = answer.querySelector<HTMLElement>(".viz__footer");
+      if (found === null || within(found).queryByRole("button", { name: "Refresh" }) === null) {
+        throw new Error("No Refresh under the table yet.");
+      }
+      return found;
+    });
+    const runs = api.runs.length;
+    fireEvent.click(within(footer).getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(api.runs.length).toBe(runs + 1));
+    fireEvent.click(await screen.findByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.updates).toHaveLength(1));
+    expect(api.updates[0]).toMatchObject({ revision: opened });
+  });
+
   it("says once why a part could not be read, its rows one word each, and Retry asks for it again", async () => {
     const { api, windows } = shop();
     const busy = "You already have 4 queries running.";

@@ -2919,9 +2919,15 @@ view; the database does the work.
   the reading is that table whole for that person ("About 300 thousand
   rows"; Counting, below), else no number; when the table was opened on a
   database ("Opened 5:41 PM"), or when a synced source's copy was taken ("Data
-  as of 5:41 PM"); and Refresh, which reads again past the cache. Where a
-  list cannot be read on past a row, the line says why, and the rows read
-  stay.
+  as of 5:41 PM"); and Refresh. Where a list cannot be read on past a
+  row, the line says why, and the rows read stay.
+- Refresh as opening the page does: the page reads what the table shows
+  again (the question, or the dashboard and its card, as they are now)
+  and runs it past the cache. An answer with the same columns keeps its
+  table, which reads its rows again past the cache where it is; another
+  (a field hidden) is another table, read from its top. A table's first
+  reading skips the cache where its answer did (`ResultSet.fromCache`
+  false), so no window is older than the rows above it.
 - Read what went wrong once, in the grid's notice under its rows, in
   Novi's words: a part that could not be read says "Some rows could not
   be read." and why, with Retry; a reading that ended says "These rows
@@ -3209,10 +3215,14 @@ and lasts at most a day whatever its source keeps
 past for good. Read after a place, a row that stays where it is never
 comes twice and is never skipped; rows added or removed meanwhile may be
 seen or not. A window of an expired reading is refused (`conflict`); the
-grid is told its snapshot expired, and Refresh starts a new reading. So
-is a window of a question or a dashboard saved again since the page read
-it ("This question changed since you opened it."), which Refresh reads
-as it is now.
+grid is told its snapshot expired, and its Refresh reads the page's
+answer again. So is a window of a question or a dashboard saved again
+since the page read it ("This question changed since you opened it."),
+which Refresh reads as it is now, and a window without a column the
+table shows (the answer changed since: a field hidden), which is never
+drawn as missing values. Its rows take no clicks, and a menu a click
+opened on them closes. A draft with unsaved changes keeps the revision
+it was started from through all of this.
 
 Why a reading ended is decided before anything else about its window,
 as soon as the window is authorized (`openWindowReading`): its source's

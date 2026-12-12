@@ -218,8 +218,10 @@ export function ResultArea({
             ...(answers.parameters === undefined ? {} : { parameters: answers.parameters }),
           }
         : queryTarget(answers.query, answers.parameters),
+      // Run again past the cache: a saved question answers as it is now, and the page reads it.
+      () => runner.retry(true),
     );
-  }, [answers, result]);
+  }, [answers, result, runner]);
   // Whether the table on screen reads on: its own line then says what the footer would.
   const [reading, setReading] = useState(false);
   const headerSort = useMemo<HeaderSort>(() => {

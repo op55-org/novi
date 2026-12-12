@@ -60,11 +60,12 @@ export function queryTarget(query: Query, parameters: ParameterValues | undefine
   return { kind: "query", query, ...(parameters === undefined ? {} : { parameters }) };
 }
 
-/** Reads windows of `target` through its window route. */
-export function tableReads(target: WindowTarget): TableReads {
+/** Reads windows of `target` through its window route; `refresh` is the page's (`TableReads`). */
+export function tableReads(target: WindowTarget, refresh: () => void): TableReads {
   return {
     key: JSON.stringify(target),
     read: (ask, signal) => readWindow(target, ask, signal),
+    refresh,
   };
 }
 
