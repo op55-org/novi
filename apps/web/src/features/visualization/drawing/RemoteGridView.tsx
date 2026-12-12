@@ -3,6 +3,7 @@ import type { ResultSet, ViewReading } from "@novi/core";
 import {
   type GridDrawing,
   hercegTheme,
+  ReadingRefused,
   type ReadingState,
   remoteCellClick,
   remoteGridModelOptions,
@@ -92,8 +93,10 @@ const leaving = new Set<object>();
  * yet says it is loading. The line under it says how many rows, when
  * the table was opened, and Refresh. What went wrong is said once, by the
  * grid's notice under its rows, in Novi's words (`gridMessages`): a part
- * that failed and why, with Retry; a reading that ended, with Refresh; a
- * window too far, and how to get there. A cell clicked stands for what
+ * that failed and why, with Retry; a reading that ended, with Refresh (one
+ * the server ended, as the person may no longer read it, is said by the
+ * line under the table in the server's words); a window too far, and how
+ * to get there. A cell clicked stands for what
  * the same cell of the bounded table does, read from its row as it is
  * when clicked, with its digits where its double is not them. The rows of
  * a reading that ended are out of date: they take no clicks, and the menu
@@ -313,7 +316,12 @@ function ReadingFooter({
 }) {
   const expired = readingEnded(line.error);
   const { rows, when } = readingLine(line.reading, line.total, timeZone);
-  const said = [line.stop, rows, when].filter((part): part is string => part !== null);
+  // A reading the server ended (access taken away, the question gone) is said in its words alone:
+  // the rows it counted and the time it was opened stand for nothing now.
+  const said =
+    line.error instanceof ReadingRefused
+      ? [line.error.message]
+      : [line.stop, rows, when].filter((part): part is string => part !== null);
   return (
     <div className="viz__footer" role="note">
       <span className="viz__notice" title={line.stop ?? undefined}>
@@ -326,7 +334,11 @@ function ReadingFooter({
   );
 }
 
-/** Whether a failure is the reading's end: Herceg's expired snapshot, which Refresh mends. */
+/**
+ * Whether a failure is the reading's end: Herceg's expired snapshot, which
+ * Refresh mends by reading the question again, whether the reading grew old
+ * or the server ended it (`ReadingRefused`).
+ */
 function readingEnded(error: Error | null): boolean {
   return error instanceof GridSourceError && error.code === "snapshot-expired";
 }

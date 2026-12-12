@@ -193,6 +193,59 @@ describe("a new SQL query", () => {
     expect(screen.queryByText("Novi could not download this question")).toBeNull();
   });
 
+  it("ends the reading of its table once the person may no longer write SQL, saying why in the server's words", async () => {
+    const api = shop();
+    const columns = [
+      column("id", "id", "breakout", "integer"),
+      column("total", "total", "aggregation", "decimal"),
+    ];
+    const rows = Array.from({ length: 3_000 }, (_, index) => ({ id: index + 1, total: index }));
+    api.answer = () => ({
+      ...resultOf(
+        columns,
+        rows.slice(0, 2_000).map((row) => [row.id, row.total]),
+      ),
+      truncated: true,
+      readsOn: true,
+    });
+    api.windows = new WindowsFixture({ columns, rows });
+    openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    type(await sqlEditor(), "SELECT id, total FROM orders");
+    await user.click(await screen.findByRole("button", { name: "Run" }));
+    const region = await answer();
+    const heading = await waitFor(() => {
+      const found = [...region.querySelectorAll<HTMLElement>("[role=columnheader]")].find(
+        (each) => each.querySelector(".hg-title")?.textContent === "total",
+      );
+      if (found === undefined) throw new Error("No heading total.");
+      return found;
+    });
+    await user.click(heading);
+    expect(await within(region).findByText(/Opened/)).toBeDefined();
+    // The right to write SQL taken away: the next window is refused as running it is.
+    api.datasource = {
+      ...datasource,
+      access: { sourceLevel: "query", canQuery: true, canWriteNative: false },
+    };
+    const scroller = region.querySelector<HTMLElement>(".viz-reading .hg-scroller");
+    if (scroller === null) throw new Error("No table that reads on.");
+    scroller.scrollTop = 2_500 * 40;
+    scroller.dispatchEvent(new Event("scroll"));
+    await waitFor(() =>
+      expect(region.querySelector(".hg-status-text")?.textContent).toBe(
+        "These rows are out of date.",
+      ),
+    );
+    expect(
+      await within(region).findByText(
+        /^You may build questions on this data source, but not write SQL on it/,
+      ),
+    ).toBeDefined();
+    expect(region.querySelector(".viz__footer")?.textContent).not.toMatch(/Opened/);
+    expect(within(region).queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
   it("runs with Ctrl or Cmd and Enter from the editor", async () => {
     const api = shop();
     openQuestion(api, NEW_SQL);

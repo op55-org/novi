@@ -684,6 +684,56 @@ describe("a table the row limit cut", () => {
     expect(screen.queryByRole("menu", { name: "Explore this value" })).toBeNull();
   });
 
+  it("ends its reading once the person may no longer read it: its menu closes, its rows take no clicks, and Refresh reads the question again", async () => {
+    const { api } = shop();
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    const answer = await answerRegion();
+    const grid = answer.querySelector<HTMLElement>("[role=grid],[role=treegrid]");
+    if (grid === null) throw new Error("No grid.");
+    grid.focus();
+    fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    fireEvent.keyDown(grid, { key: "Enter" });
+    expect(await screen.findByRole("menu", { name: "Explore this value" })).toBeDefined();
+    // An administrator takes the person's access to the table away: the server refuses the next
+    // window, as it refuses running the question.
+    api.tables = [{ ...orders, access: { level: "none", rowsLimited: false } }];
+    const scroller = answer.querySelector<HTMLElement>(".hg-scroller");
+    if (scroller === null) throw new Error("No scroller.");
+    scroller.scrollTop = 1_500 * 40;
+    fireEvent.scroll(scroller);
+    const notice = await noticeShown();
+    expect(notice.words).toBe("These rows are out of date.");
+    expect(notice.button?.textContent).toBe("Refresh");
+    await waitFor(() =>
+      expect(screen.queryByRole("menu", { name: "Explore this value" })).toBeNull(),
+    );
+    // The line under the table says why, in the server's words, and nothing offers Retry.
+    await lineSays(/^You do not have access to the data this reads\. Ask an administrator/);
+    expect(answer.querySelector(".viz__footer")?.textContent).not.toMatch(/Opened/);
+    expect(within(answer).queryByRole("button", { name: "Retry" })).toBeNull();
+    // Its rows act on nothing, from the keyboard or the pointer.
+    fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    fireEvent.keyDown(grid, { key: "Enter" });
+    const cell = [...answer.querySelectorAll<HTMLElement>("[role=gridcell]")].find(
+      (each) => each.textContent === "1",
+    );
+    if (cell === undefined) throw new Error("No cell of the first row.");
+    press(cell);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole("menu", { name: "Explore this value" })).toBeNull();
+    // Refresh reads the question again, which the server refuses: the page says so, with no rows.
+    const runs = api.runs.length;
+    fireEvent.click(notice.button as HTMLElement);
+    await waitFor(() => expect(api.runs.length).toBe(runs + 1));
+    await waitFor(() => expect(document.querySelector(".viz-reading")).toBeNull());
+    expect(
+      await screen.findByText(/^You do not have access to the data this reads\./),
+    ).toBeDefined();
+  });
+
   it("groups its rows in the database by the table's setting, and keeps a group open through Refresh", async () => {
     const amount: ResultColumn = {
       ...column("amount", "Amount", "breakout", "float", {

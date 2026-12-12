@@ -2953,6 +2953,16 @@ view; the database does the work.
   meanwhile; a window too far says why and what to do, with no button,
   and is asked again as its rows come back into view. Each is announced
   once, and a row that was not read says one word, "Unread".
+- What a refused window does is decided by its error code, in one place
+  (`REFUSALS` in `packages/viz/src/remote.ts`). A person who may no
+  longer read the table (signed out, access or the right to write SQL
+  taken away, the question gone or changed) ends its reading as an
+  expired one does: its menus close, its rows take no clicks, the line
+  under it says why in the server's words, and Refresh reads the question
+  again, which then shows the page's own state. Retry is offered only
+  where asking again may mend it: the database, the network, or the
+  server failed, timed out, or was busy. A request the server cannot
+  answer, however often asked, is said with no button.
 - Find the table as they left it: its sort, the order of its groups, and
   the groups open are its view, which the page keeps for that table
   (`TableReads.view`, `keptView`). A card's is the card's and the card

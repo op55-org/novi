@@ -14,6 +14,7 @@ import type { Drawing } from "../src/contracts.ts";
 import { canonicalDigits } from "../src/exact.ts";
 import { makeResult } from "../src/fixtures.ts";
 import {
+  ReadingRefused,
   remoteCellClick,
   remoteGridModelOptions,
   type TableSource,
@@ -249,13 +250,59 @@ describe("a table's source", () => {
       source.rows(request({ snapshot: first.snapshot, offset: 5 }), signal()),
     );
     expect(released).toMatchObject({ code: "snapshot-expired" });
-    // Any other failure is the source being unavailable, in the server's words.
+    // What asking again may mend is the source being unavailable, in the server's words.
     server.fail(new NoviError("rate-limited", "You already have 4 queries running."));
     const busy = await refused(source.rows(request(), signal()));
     expect(busy).toMatchObject({
       code: "unavailable",
       message: "You already have 4 queries running.",
     });
+  });
+
+  it("ends a reading the person may no longer read, and offers Retry only for what it may mend", async () => {
+    const outcome = async (error: NoviError) => {
+      const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
+      const source = tableSource({ columns: COLUMNS, read: server.read });
+      const first = await source.rows(request({ limit: 5 }), signal());
+      server.fail(error);
+      const found = await refused(
+        source.rows(request({ snapshot: first.snapshot, offset: 5 }), signal()),
+      );
+      if (!(found instanceof GridSourceError)) throw new Error("Not a refusal of Herceg's.");
+      return { code: found.code, ended: found instanceof ReadingRefused, said: found.message };
+    };
+    const cases: [NoviError, { code: string; ended: boolean }][] = [
+      [
+        new NoviError("forbidden", "You do not have access to this question."),
+        { code: "snapshot-expired", ended: true },
+      ],
+      [
+        new NoviError("not-found", "There is no such question."),
+        { code: "snapshot-expired", ended: true },
+      ],
+      [
+        new NoviError("unauthenticated", "Sign in to continue."),
+        { code: "snapshot-expired", ended: true },
+      ],
+      [
+        new NoviError("conflict", "This question is in the trash."),
+        { code: "snapshot-expired", ended: true },
+      ],
+      [
+        new NoviError("invalid-query", "No column total."),
+        { code: "unsupported-query", ended: false },
+      ],
+      [new NoviError("query-too-large", "Too large."), { code: "unsupported-query", ended: false }],
+      [
+        new NoviError("datasource-unavailable", "Unreachable."),
+        { code: "unavailable", ended: false },
+      ],
+      [new NoviError("query-timeout", "Too long."), { code: "unavailable", ended: false }],
+      [new NoviError("internal", "Something failed."), { code: "unavailable", ended: false }],
+    ];
+    for (const [error, expected] of cases) {
+      expect(await outcome(error)).toEqual({ ...expected, said: error.message });
+    }
   });
 
   it("is read under a target by a fixture as strict as the server: its rows only, its readings bound to it", async () => {

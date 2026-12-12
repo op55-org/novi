@@ -183,6 +183,7 @@ export {
   type VisualizationRegistry,
 } from "./registry.ts";
 export {
+  ReadingRefused,
   type ReadingState,
   remoteCellClick,
   remoteFieldKind,

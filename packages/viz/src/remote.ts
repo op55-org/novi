@@ -1,5 +1,6 @@
 import {
   type ColumnData,
+  type ErrorCode,
   isNoviError,
   type ResultColumn,
   type ResultSet,
@@ -346,20 +347,67 @@ function reachable(list: List, estimate: number, maxSkip: number | null): number
 }
 
 /**
+ * What a refusal of the server's does to a table that reads on, by its
+ * code, decided here alone:
+ * - `ends`: the person may no longer read the table (signed out, access
+ *   taken away, the question gone) or what it reads changed. Its reading
+ *   ends as an expired one does, and reading the question again shows
+ *   what the page now holds; asking for the window again cannot mend it.
+ * - `retry`: the database, the network, or the server failed or was busy,
+ *   which asking again may mend.
+ * - `refused`: the server cannot answer this request, however often asked.
+ */
+const REFUSALS: Readonly<Record<ErrorCode, "ends" | "retry" | "refused">> = {
+  unauthenticated: "ends",
+  forbidden: "ends",
+  "not-found": "ends",
+  conflict: "ends",
+  "invalid-request": "refused",
+  "invalid-query": "refused",
+  "query-too-large": "refused",
+  unsupported: "refused",
+  "rate-limited": "retry",
+  "query-failed": "retry",
+  "query-timeout": "retry",
+  "query-cancelled": "retry",
+  "datasource-unavailable": "retry",
+  unavailable: "retry",
+  internal: "retry",
+};
+
+/**
+ * A reading ended by the server's refusal rather than by its age: the
+ * person may no longer read the table, or what it reads changed. Herceg
+ * takes it as an expired snapshot (rows that take no clicks, and Refresh,
+ * which reads the question again); its message is the server's words,
+ * which the page says beside the table.
+ */
+export class ReadingRefused extends GridSourceError {
+  constructor(message: string) {
+    super("snapshot-expired", message);
+    this.name = "ReadingRefused";
+  }
+}
+
+/**
  * The server's refusal of a window as Herceg's: an expired reading is an
  * expired snapshot; a window too far past what was read, or that its
  * engine could not reach, is refused on its own, in the reading's words,
- * and served once the rows before it are read; a refusal of the query, a
- * refusal of it; anything else a failure that trying again may mend.
+ * and served once the rows before it are read; anything else as its code
+ * says (`REFUSALS`).
  */
 function sourceError(error: unknown): unknown {
   if (!isNoviError(error)) return error;
   if (error.details?.reading === "expired") return refuse("snapshot-expired", error.message);
   if (error.details?.reading === "too-far") return refuse("window-refused", error.message);
-  if (error.code === "invalid-request" || error.code === "unsupported") {
-    return refuse("unsupported-query", error.message);
+  switch (REFUSALS[error.code]) {
+    case "ends":
+      return new ReadingRefused(error.message);
+    case "refused":
+      return refuse("unsupported-query", error.message);
+    default:
+      return refuse("unavailable", error.message);
   }
-  return refuse("unavailable", error.message);
 }
 
 /** A window that never comes: it rejects as `signal` aborts. */
