@@ -813,6 +813,40 @@ export function describeConformance(
       );
     });
 
+    it("keeps nothing of a run's rows once the run has ended", async (context) => {
+      const gc = collector();
+      const settled = async () => {
+        gc();
+        await new Promise((resolve) => setImmediate(resolve));
+        gc();
+        return held();
+      };
+      const width = 1024 * 1024;
+      const limit = 8 * width;
+      /** Reads wide rows past the limit, and keeps only their count. */
+      const read = async () => {
+        const room = new RecordingRoom(FIRST_ROOM, { cap: limit });
+        const handle = await connection.run(
+          { kind: "sql", text: engine.wideRows(16, width), params: [], kinds: [] },
+          options({ room, maxBytes: limit }),
+        );
+        return (await collect(handle, { ...limits, maxBytes: limit, room })).rowCount;
+      };
+      // A statement first, so the connection is open before the measure.
+      await rowsOf(await run(connection, "SELECT 7 AS seven"));
+      const before = await settled();
+      expect(await read()).toBeGreaterThan(0);
+      // The least of a few measures: what is kept stays, what other work allocates passes.
+      let kept = Number.POSITIVE_INFINITY;
+      for (let measure = 0; measure < 3; measure++) {
+        kept = Math.min(kept, (await settled()) - before);
+        await sleep(20);
+      }
+      // A client library's buffer for the largest message it read may stay with its connection.
+      expect(kept).toBeLessThan(2 * width + MEASURE_NOISE);
+      await context.annotate(`${Math.round(kept / 1024)} kB kept after a run`, "room");
+    });
+
     it("binds parameters as values, never as SQL", async (context) => {
       if (!engine.driver.capabilities.binds) {
         const error = await failure(

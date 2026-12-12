@@ -283,7 +283,11 @@ export class BatchStream implements AsyncIterator<DriverValue[][], RunEnd> {
 
   next(): Promise<IteratorResult<DriverValue[][], RunEnd>> {
     const result = this.#queue.then(() => this.#next());
-    this.#queue = result.catch(() => undefined);
+    // Settles with nothing: the stream outlives its reads, and must not keep their rows.
+    this.#queue = result.then(
+      () => undefined,
+      () => undefined,
+    );
     return result;
   }
 

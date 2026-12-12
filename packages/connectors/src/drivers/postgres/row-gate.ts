@@ -75,11 +75,13 @@ export interface GateSocket {
   resume(): void;
 }
 
+const ignore = (): void => undefined;
+
 export class RowGate {
   /** Bytes of rows the read in progress may still take in; unlimited when not watching. */
   #left = Number.POSITIVE_INFINITY;
   #room: RunRoom | null = null;
-  #blocked: (bytes: number) => void = () => undefined;
+  #blocked: (bytes: number) => void = ignore;
   /** Rows seen since `watch`. */
   #rows = 0;
   #oversize: OversizeRow[] = [];
@@ -136,10 +138,19 @@ export class RowGate {
     if (this.#reading) {
       this.#unwatching = true;
       if (this.#waiting !== null) this.drain();
-    } else {
-      this.#left = Number.POSITIVE_INFINITY;
-      this.#room = null;
-    }
+    } else this.#forget();
+  }
+
+  /**
+   * Lets go of what the last watch gave: the gate lives as long as its
+   * connection, and the driver's callback reaches the run's rows.
+   */
+  #forget(): void {
+    this.#left = Number.POSITIVE_INFINITY;
+    this.#room = null;
+    this.#blocked = ignore;
+    this.#oversize = [];
+    this.#granted = false;
   }
 
   /** The rows kept out since `watch`, and forgets them. */
@@ -266,8 +277,7 @@ export class RowGate {
         this.#reading = false;
         if (this.#unwatching) {
           this.#unwatching = false;
-          this.#left = Number.POSITIVE_INFINITY;
-          this.#room = null;
+          this.#forget();
         }
       }
       if (this.#carried > 0) {

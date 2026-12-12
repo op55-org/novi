@@ -855,7 +855,10 @@ In short:
   again (a room is granted only as far as the result's limit, and past
   it a take is counted all the same); a row already in hand that `take`
   refuses is dropped and handed over as an `OversizeValue`, its size kept
-  (`droppedRow`), and the rows end. Never hold a row through a wait. `ByteMeter.rowLimit` says how
+  (`droppedRow`), and the rows end. Never hold a row through a wait, and
+  keep nothing of a run once it is released: what lives with a connection
+  (a gate, a parser, a cursor's last read) lets go of the run's rows and
+  callbacks. `ByteMeter.rowLimit` says how
   much of one row the reader may take in now: a row past it is not built
   (stop reading, and end the rows with `cutBy("bytes")`), or is handed
   over as an `OversizeValue` where its size is known without holding it.

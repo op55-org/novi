@@ -393,6 +393,8 @@ export class WirePool {
       client.off("error", ignore);
       client.release(true);
     } finally {
+      // The cursor keeps its last read's rows (`pg-cursor`'s result).
+      lease.cursor = null;
       this.#leases.delete(lease);
       // A statement whose connection was cut is not known to have ended
       // before the engine's own time limit for it has passed.
@@ -625,7 +627,12 @@ export class WirePool {
           throw error;
         }
       },
-      release: () => this.#finish(lease),
+      release: () => {
+        // Given back with the room: nothing of the run's rows outlives it.
+        pending.length = 0;
+        pendingBytes = 0;
+        return this.#finish(lease);
+      },
       translate: this.translate,
     };
     return {
