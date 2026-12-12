@@ -32,6 +32,23 @@ describe("the column's number format on exact digits", () => {
       expect(writeDigits(tiny, format)).toBe(want);
     });
   }
+  for (const [value, pattern, want] of [
+    ["9876543210987654321", ".3g", "9.88e+18"],
+    ["9876543210987654321", ".4s", "9.877E"],
+    ["9999999999999999999999999.999999", ".3s", "10.0Y"],
+    ["0.00000099999999999999999999999", ".3~g", "0.000001"],
+    ["0.12345678901234567890123456789", ",", "0.123456789012"],
+    ["-0.0000000000000000000000000123", "(.2f", "0.00"],
+    ["-9007199254740993.5000000000000000001", ",d", "-9,007,199,254,740,994"],
+  ] as const) {
+    it(`writes ${value} with the pattern ${pattern}`, async () => {
+      const format = { number: pattern };
+      const result = makeResult([{ ...amount, display: { format } }], [[value]]);
+      const { drawing } = await draw("table", result);
+      expect(render(drawing, result).split("\n")[1]).toBe(want);
+      expect(writeDigits(value, format)).toBe(want);
+    });
+  }
   it("puts a grouped number's affixes inside its sign", async () => {
     const format = { number: "(,.2f", prefix: "$", suffix: " ea" };
     const result = makeResult([{ ...amount, display: { format } }], [["-9007199254740993.345"]]);

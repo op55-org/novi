@@ -212,25 +212,47 @@ export function writeDigits(digits: string, format: unknown, locale = "en-US"): 
     if ("si" in format || "duration" in format || "binary" in format) return digits;
     if ("number" in format && typeof format.number === "string") {
       const pattern = format.number;
-      const type = pattern.at(-1);
-      const precision = Number(pattern.match(/\.(\d+)/)?.[1] ?? 6);
+      const type = pattern.match(/[defgs%]$/)?.[0];
+      const precision = Number(pattern.match(/\.(\d+)/)?.[1] ?? (type ? 6 : 12));
       const places = type === "d" ? 0 : precision;
-      const minimum = pattern.includes("~") ? 0 : places;
-      const options: Intl.NumberFormatOptions =
-        type === "g" || type === "s" || !/[def%]$/.test(pattern)
-          ? { maximumSignificantDigits: precision, minimumSignificantDigits: minimum || 1 }
-          : { minimumFractionDigits: minimum, maximumFractionDigits: places };
+      const trim = pattern.includes("~") || !type;
+      const significant = type === "g" || type === "s" || !type;
+      const options: Intl.NumberFormatOptions = significant
+        ? { maximumSignificantDigits: precision, minimumSignificantDigits: trim ? 1 : precision }
+        : { minimumFractionDigits: trim ? 0 : places, maximumFractionDigits: places };
+      let raw = digits.replace("-", "");
+      let unit = "";
+      if (significant) {
+        // Count places in a rounded, ordinary decimal. In particular, a
+        // carry can take 999.9 into the next unit or across the e boundary.
+        const rounded = new Intl.NumberFormat("en-US", { ...options, useGrouping: false }).format(
+          raw as unknown as number,
+        );
+        const [whole = "", fraction = ""] = rounded.split(".");
+        const first = fraction.search(/[1-9]/);
+        const power = whole !== "0" ? whole.length - 1 : first === -1 ? 0 : -1 - first;
+        if (type === "s") {
+          const group = Math.max(-8, Math.min(8, Math.floor(power / 3)));
+          raw = `${rounded}e${-group * 3}`;
+          unit = "yzafpnµm kMGTPEZY".charAt(group + 8).trim();
+        } else if (power >= precision || power < -6) options.notation = "scientific";
+      }
       if (type === "e") options.notation = "scientific";
       if (type === "%") options.style = "percent";
       options.useGrouping = pattern.includes(",");
-      const magnitude = new Intl.NumberFormat(locale, options)
-        .format(digits.replace("-", "") as unknown as number)
-        .replace(/E(-?)(\d+)/, (_, sign, power) => "e" + (sign || "+") + power);
+      const writer = new Intl.NumberFormat(locale, options);
+      const magnitude =
+        writer
+          .format(raw as unknown as number)
+          .replace(/E(-?)(\d+)/, (_, sign, power) => `e${sign || "+"}${power}`) + unit;
       const text =
         ("prefix" in format ? String(format.prefix) : "") +
         magnitude +
         ("suffix" in format ? String(format.suffix) : "");
-      if (digits.startsWith("-")) return pattern.startsWith("(") ? `(${text})` : "-" + text;
+      if (digits.startsWith("-") && magnitude !== writer.format(0)) {
+        const minus = new Intl.NumberFormat(locale).format(-1).replace(/1$/, "");
+        return pattern.startsWith("(") ? `(${text})` : `${minus}${text}`;
+      }
       return (/^[ +]/.test(pattern) ? pattern[0] : "") + text;
     }
   }
