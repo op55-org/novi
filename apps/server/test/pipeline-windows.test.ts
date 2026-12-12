@@ -1163,7 +1163,7 @@ describe("what one window may cost", () => {
       ).toEqual({
         code: "invalid-request",
         message:
-          "This table can jump at most 100 rows past the last rows it read. Scroll down to these rows, sort the other way, or filter the table.",
+          "These rows are more than 100 rows past the last ones read. Scroll to them from the rows above, sort the other way, or filter the table.",
         details: { reading: "too-far" },
       });
       // From a place, the rows it skips include those tied with it that were read already.

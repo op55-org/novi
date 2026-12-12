@@ -3171,11 +3171,14 @@ to 2.1 s after a place). So:
   `NOVI_TABLE_MAX_SKIP_ROWS` rows past its place (100,000 unless set, at most
   10,000,000; a million costs from three to ninety times a first window,
   as measured below). A list of rows whose length is estimated never
-  reaches past it (above); a group's rows, as many as its group counted,
-  can, and a jump that far into a group meets it. Past it the window is
-  refused, Herceg's `window-refused`: its rows say "Unread", and the grid's notice says why
-  and what to do (scroll to the rows, sort the other way, or filter),
-  with no Retry, since asking again cannot change it; the rows are asked
+  reaches past it (above). Within a group a jump reaches as far as in a
+  table and no further: a group's rows are as many as its group counted,
+  and its bar stands for all of them, so in a group of more than one
+  jump, a drag to its end meets the bound. Past it the window is
+  refused, Herceg's `window-refused`: its rows say "Unread", and the
+  grid's notice says why and what to do ("These rows are more than
+  100,000 rows past the last ones read. Scroll to them from the rows
+  above, sort the other way, or filter the table."), with no Retry, since asking again cannot change it; the rows are asked
   for again as they come back into view, from a place nearer then. Never
   a wrong row, never a silent stop. A window within the
   bound that its engine cannot reach for want of memory or disk (its
@@ -3537,8 +3540,9 @@ a fifth of the rows and, where the rows skipped and kept pass 0.7% of
 that, sorts them all rather than keeping the first; its first windows
 take 15, 574, and 551 ms. With "Use disk when memory runs out", the
 windows above. Without it, a person who jumps that far reads the
-reading's refusal: the data source cannot skip this far, and to scroll
-down to the rows, sort the other way, or filter.
+reading's refusal: the data source cannot reach these rows from the
+last ones read, and to scroll to them from the rows above, sort the
+other way, or filter.
 
 ### Summary tables
 

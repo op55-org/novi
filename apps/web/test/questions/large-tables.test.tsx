@@ -596,7 +596,7 @@ describe("a table the row limit cut", () => {
     await waitFor(async () =>
       expect(Math.max(...(await idsShown()).map(Number))).toBeGreaterThan(2_000),
     );
-    expect(shown(answer, /jump at most/)).toHaveLength(0);
+    expect(shown(answer, /past the last ones read/)).toHaveLength(0);
     expect(await unreadRows()).toEqual([]);
     expect(described()).toContain("About 3 thousand rows");
   });
@@ -604,7 +604,7 @@ describe("a table the row limit cut", () => {
   it("says once why a window too far is not read, offering no Retry", async () => {
     const { api, windows } = shop();
     const far =
-      "This table can jump at most 100,000 rows past the last rows it read. Scroll down to these rows, sort the other way, or filter the table.";
+      "These rows are more than 100,000 rows past the last ones read. Scroll to them from the rows above, sort the other way, or filter the table.";
     windows.fail(new NoviError("invalid-request", far, { details: { reading: "too-far" } }));
     const said = announcements();
     openQuestion(api, `/question/${ID}`);
@@ -613,7 +613,7 @@ describe("a table the row limit cut", () => {
     expect(notice.button).toBeNull();
     expect(new Set(await unreadRows())).toEqual(new Set(["Unread"]));
     const answer = await answerRegion();
-    expect(shown(answer, /jump at most/)).toHaveLength(1);
+    expect(shown(answer, /past the last ones read/)).toHaveLength(1);
     expect(said.filter((text) => text.includes(far))).toEqual([far]);
   });
 

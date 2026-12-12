@@ -162,7 +162,7 @@ export class WindowsFixture {
     if (window.skip > this.maxSkip) {
       throw new NoviError(
         "invalid-request",
-        `This table can jump at most ${this.maxSkip.toLocaleString("en-US")} rows past the last rows it read. Scroll down to these rows, sort the other way, or filter the table.`,
+        `These rows are more than ${this.maxSkip.toLocaleString("en-US")} rows past the last ones read. Scroll to them from the rows above, sort the other way, or filter the table.`,
         { details: { reading: "too-far" } },
       );
     }

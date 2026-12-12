@@ -95,7 +95,7 @@ describe("a window DuckDB cannot reach for want of memory", { timeout: 120_000 }
     expect(refused?.type === "error" ? (refused.error as ErrorBody["error"]) : far).toEqual({
       code: "invalid-request",
       message:
-        "The data source cannot skip this far past the last rows it read. Scroll down to these rows, sort the other way, or filter the table.",
+        "The data source cannot reach these rows from the last ones read. Scroll to them from the rows above, sort the other way, or filter the table.",
       details: { reading: "too-far" },
     });
   });

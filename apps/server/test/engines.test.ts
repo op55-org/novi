@@ -418,7 +418,7 @@ describe("an engine registered from outside", () => {
     expect(refused?.type === "error" ? refused.error : null).toEqual({
       code: "invalid-request",
       message:
-        "The data source cannot skip this far past the last rows it read. Scroll down to these rows, sort the other way, or filter the table.",
+        "The data source cannot reach these rows from the last ones read. Scroll to them from the rows above, sort the other way, or filter the table.",
       details: { reading: "too-far" },
     });
     // The same failure of a statement that is no window's is the engine's, as its driver said.

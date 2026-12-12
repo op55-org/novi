@@ -417,7 +417,7 @@ export function openPlace(
 export function tooFar(maxSkipRows: number): NoviError {
   return new NoviError(
     "invalid-request",
-    `This table can jump at most ${maxSkipRows.toLocaleString("en-US")} rows past the last rows it read. Scroll down to these rows, sort the other way, or filter the table.`,
+    `These rows are more than ${maxSkipRows.toLocaleString("en-US")} rows past the last ones read. Scroll to them from the rows above, sort the other way, or filter the table.`,
     { details: { reading: "too-far" } },
   );
 }
@@ -432,7 +432,7 @@ export function tooFar(maxSkipRows: number): NoviError {
 export function outOfReach(): NoviError {
   return new NoviError(
     "invalid-request",
-    "The data source cannot skip this far past the last rows it read. Scroll down to these rows, sort the other way, or filter the table.",
+    "The data source cannot reach these rows from the last ones read. Scroll to them from the rows above, sort the other way, or filter the table.",
     { details: { reading: "too-far" } },
   );
 }

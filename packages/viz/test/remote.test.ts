@@ -226,7 +226,7 @@ describe("a table's source", () => {
     expect(far).toBeInstanceOf(GridSourceError);
     expect(far).toMatchObject({
       code: "window-refused",
-      message: expect.stringMatching(/can jump at most 10 rows/),
+      message: expect.stringMatching(/more than 10 rows past the last ones read/),
     });
     server.expireAll();
     const expired = await refused(
@@ -933,13 +933,13 @@ describe("a reading's length", () => {
     server.fail(
       new NoviError(
         "invalid-request",
-        "The data source cannot skip this far past the last rows it read. Scroll down to these rows, sort the other way, or filter the table.",
+        "The data source cannot reach these rows from the last ones read. Scroll to them from the rows above, sort the other way, or filter the table.",
         { details: { reading: "too-far" } },
       ),
     );
     model.scrollTo({ top: 200 * model.rowHeight });
     await until(() => model.status.refused !== null);
-    expect(model.status.refused?.message).toMatch(/cannot skip this far/);
+    expect(model.status.refused?.message).toMatch(/cannot reach these rows/);
     const at = Math.ceil(model.top / model.rowHeight);
     expect(model.row(at)).toMatchObject({ kind: "placeholder", state: "refused" });
     // Not a failure: nothing offers to try again.
