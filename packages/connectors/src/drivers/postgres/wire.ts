@@ -150,8 +150,10 @@ interface Lease {
   /** Fails the read in flight with the run's refusal of room for a row that waited for it. */
   refuse: ((error: unknown) => void) | null;
   /**
-   * Whether the run was refused room for a row: its read goes on to its
-   * end with missing values, and its portal stays open, to be closed.
+   * Whether the run was refused room for a row: its statement is stopped
+   * as a stopped run's is, and its read goes on with missing values to its
+   * end; where that is not the engine's error, its portal stays open, to
+   * be closed.
    */
   refused: boolean;
   /** Whether the cursor failed (the server then ended its portal). */
@@ -551,7 +553,8 @@ export class WirePool {
             () => lease.gate.resume(),
             (error: unknown) => {
               lease.refused = true;
-              lease.gate.drain();
+              // Stopped at the server, so the rest of its read is not sent to be dropped.
+              this.#stop(lease);
               lease.refuse?.(error);
             },
           );
