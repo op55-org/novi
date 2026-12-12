@@ -342,7 +342,7 @@ describe("the data model", () => {
 
     // The end of what is read: the next part.
     await user.click(screen.getByRole("button", { name: "Show more" }));
-    await waitFor(() => expect(parts()).toEqual([null, "at-100"]));
+    await waitFor(() => expect(parts()).toEqual([null, expect.stringMatching(/@at-100$/)]));
 
     await user.type(screen.getByRole("searchbox", { name: "Search tables" }), "events 4321");
     expect(await screen.findByText("1 table matches")).toBeTruthy();
@@ -417,7 +417,7 @@ describe("the data model", () => {
     await waitFor(() =>
       expect(api.callsTo("GET", /table-list$/).map((call) => call.query?.get("cursor"))).toEqual([
         null,
-        "at-100",
+        expect.stringMatching(/@at-100$/),
       ]),
     );
     await waitFor(() =>

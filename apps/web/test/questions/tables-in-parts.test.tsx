@@ -77,11 +77,11 @@ describe("New question", () => {
     seen.show(endOf(2));
     await waitFor(() => expect(listed("Warehouse")).toHaveLength(70));
     expect(listed("Warehouse").at(-1)).toBe("Event 070");
-    expect(asked(api, WAREHOUSE)).toEqual([null, "buildable@at-50"]);
+    expect(asked(api, WAREHOUSE)).toEqual([null, expect.stringMatching(/@at-50$/)]);
     expect(asked(api, DATASOURCE)).toEqual([null]);
     seen.show(endOf(1));
     await waitFor(() => expect(listed("Sample data")).toHaveLength(62));
-    expect(asked(api, DATASOURCE)).toEqual([null, "buildable@at-50"]);
+    expect(asked(api, DATASOURCE)).toEqual([null, expect.stringMatching(/@at-50$/)]);
 
     // A search asks every source again, from its first part, for what is typed.
     const user = userEvent.setup();

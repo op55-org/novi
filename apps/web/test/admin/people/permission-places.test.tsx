@@ -102,8 +102,8 @@ describe("the tables data permissions read", () => {
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
     expect(tableReads(api).map((call) => call.query?.get("cursor") ?? null)).toEqual([
       null,
-      "at-50",
-      "at-100",
+      expect.stringMatching(/@at-50$/),
+      expect.stringMatching(/@at-100$/),
     ]);
   });
 

@@ -331,7 +331,11 @@ describe("the saved questions offered as data", () => {
     seen.show(".ui-load-more");
     await waitFor(() => expect(listed()).toHaveLength(121));
     expect(listed().at(-1)).toBe("Customers 120");
-    expect(asked()).toEqual([null, "at-50", "at-100"]);
+    expect(asked()).toEqual([
+      null,
+      expect.stringMatching(/@at-50$/),
+      expect.stringMatching(/@at-100$/),
+    ]);
     expect(within(popover).queryByRole("button", { name: "Show more" })).toBeNull();
 
     // A search asks the server, from its first part again.
@@ -365,7 +369,7 @@ describe("the saved questions offered as data", () => {
       api
         .callsTo("GET", /\/datasources\/[^/]+\/questions/)
         .map((call) => call.query?.get("cursor") ?? null),
-    ).toEqual([null, "at-0"]);
+    ).toEqual([null, expect.stringMatching(/@at-0$/)]);
 
     const restore = api.wire.failWhile("GET", /\/datasources\/[^/]+\/questions/, () =>
       refuse(500, "internal", "Something went wrong."),

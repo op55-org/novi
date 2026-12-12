@@ -41,7 +41,7 @@ import { BO, PASSWORD } from "../people.ts";
 import { tableFieldsAnswer, tableListAnswer } from "../tables.ts";
 import { registry } from "../visualization/harness.tsx";
 import { readOf, windowAsk, windowStream } from "../windows.ts";
-import { type Answer, type Call, messageOf, ok, partOf, refuse, Wire } from "../wire.ts";
+import { type Answer, type Call, listScope, messageOf, ok, partOf, refuse, Wire } from "../wire.ts";
 import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
 
 /**
@@ -628,7 +628,7 @@ export class FakeQuestionApi {
       return tableFieldsAnswer(other.tables, call.body);
     }
     if (other && route === `GET /api/v1/datasources/${other.source.id}/questions`) {
-      const part = partOf([], call.query);
+      const part = partOf([], call.query, listScope(call.path, call.query));
       return part
         ? ok({ questions: part.items, nextCursor: part.nextCursor })
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
@@ -653,7 +653,9 @@ export class FakeQuestionApi {
           native: question.query.type === "native",
           columnsKnown: question.query.type !== "native" || question.resultColumns.length > 0,
         }));
-      const part = partOf(listed, call.query, undefined, { emptyFirst: this.savedEmptyFirst });
+      const part = partOf(listed, call.query, listScope(call.path, call.query), {
+        emptyFirst: this.savedEmptyFirst,
+      });
       return part
         ? ok({ questions: part.items, nextCursor: part.nextCursor })
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");

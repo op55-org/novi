@@ -40,7 +40,7 @@ import { customers, DATASOURCE, datasource, orders } from "../questions/fixtures
 import { tableFieldsAnswer, tableListAnswer } from "../tables.ts";
 import { registry } from "../visualization/harness.tsx";
 import { readOf, windowAsk, windowStream } from "../windows.ts";
-import { partOf } from "../wire.ts";
+import { invalidRequest, partOf } from "../wire.ts";
 import { DASHBOARD_ID, dashboard } from "./fixtures.ts";
 
 /**
@@ -507,7 +507,9 @@ export class FakeDashboardApi {
     if (route === `POST /api/v1/datasources/${DATASOURCE}/tables/fields`) {
       await this.fieldReadsGate.pass(signal);
     }
-    const answer = this.route(method, url, route, body ?? {});
+    const answer =
+      invalidRequest({ method, path: url.pathname, body, query: url.searchParams }) ??
+      this.route(method, url, route, body ?? {});
     return new Response(JSON.stringify(answer.body), {
       status: answer.status,
       headers: { "Content-Type": "application/json" },

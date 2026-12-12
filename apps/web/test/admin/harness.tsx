@@ -184,7 +184,7 @@ export class FakeNovi {
     }
     if (call.method === "GET" && byId) {
       const table = this.findTable(byId);
-      return table && table.access.level !== "none"
+      return table?.active && table.access.level !== "none"
         ? ok(table)
         : refuse(404, "not-found", "There is no such table, or you do not have access to it.");
     }
