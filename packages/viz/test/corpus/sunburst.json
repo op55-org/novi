@@ -3,7 +3,7 @@
   "documents": [
     {
       "name": "none",
-      "stored": { "type": "sunburst", "settings": {} },
+      "stored": { "type": "sunburst", "settings": {}, "version": 2 },
       "account": {
         "type": "sunburst",
         "drawing": {
@@ -130,7 +130,7 @@
     },
     {
       "name": "labels true",
-      "stored": { "type": "sunburst", "settings": { "labels": true } },
+      "stored": { "type": "sunburst", "settings": { "labels": true }, "version": 2 },
       "account": {
         "type": "sunburst",
         "drawing": {
@@ -257,7 +257,7 @@
     },
     {
       "name": "labels false",
-      "stored": { "type": "sunburst", "settings": { "labels": false } },
+      "stored": { "type": "sunburst", "settings": { "labels": false }, "version": 2 },
       "account": {
         "type": "sunburst",
         "drawing": {

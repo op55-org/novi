@@ -3,7 +3,7 @@
   "documents": [
     {
       "name": "none",
-      "stored": { "type": "map", "settings": {} },
+      "stored": { "type": "map", "settings": {}, "version": 2 },
       "account": {
         "type": "map",
         "drawing": {
@@ -213,7 +213,7 @@
     },
     {
       "name": "legend \"top\"",
-      "stored": { "type": "map", "settings": { "legend": "top" } },
+      "stored": { "type": "map", "settings": { "legend": "top" }, "version": 2 },
       "account": {
         "type": "map",
         "drawing": {
@@ -423,7 +423,7 @@
     },
     {
       "name": "legend \"bottom\"",
-      "stored": { "type": "map", "settings": { "legend": "bottom" } },
+      "stored": { "type": "map", "settings": { "legend": "bottom" }, "version": 2 },
       "account": {
         "type": "map",
         "drawing": {
@@ -633,7 +633,7 @@
     },
     {
       "name": "legend \"right\"",
-      "stored": { "type": "map", "settings": { "legend": "right" } },
+      "stored": { "type": "map", "settings": { "legend": "right" }, "version": 2 },
       "account": {
         "type": "map",
         "drawing": {
@@ -843,7 +843,7 @@
     },
     {
       "name": "legend \"none\"",
-      "stored": { "type": "map", "settings": { "legend": "none" } },
+      "stored": { "type": "map", "settings": { "legend": "none" }, "version": 2 },
       "account": {
         "type": "map",
         "drawing": {

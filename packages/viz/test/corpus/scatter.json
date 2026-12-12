@@ -3,7 +3,7 @@
   "documents": [
     {
       "name": "none",
-      "stored": { "type": "scatter", "settings": {} },
+      "stored": { "type": "scatter", "settings": {}, "version": 2 },
       "account": {
         "type": "scatter",
         "drawing": {
@@ -210,7 +210,8 @@
       "name": "its example's",
       "stored": {
         "type": "scatter",
-        "settings": { "x": "quantity", "y": "total", "color": "product__category" }
+        "settings": { "x": "quantity", "y": "total", "color": "product__category" },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -420,7 +421,13 @@
       "name": "legend \"top\"",
       "stored": {
         "type": "scatter",
-        "settings": { "x": "quantity", "y": "total", "color": "product__category", "legend": "top" }
+        "settings": {
+          "x": "quantity",
+          "y": "total",
+          "color": "product__category",
+          "legend": "top"
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -635,7 +642,8 @@
           "y": "total",
           "color": "product__category",
           "legend": "bottom"
-        }
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -850,7 +858,8 @@
           "y": "total",
           "color": "product__category",
           "legend": "right"
-        }
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -1065,7 +1074,8 @@
           "y": "total",
           "color": "product__category",
           "legend": "none"
-        }
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -1280,7 +1290,8 @@
           "y": "total",
           "color": "product__category",
           "showXAxis": true
-        }
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -1495,7 +1506,8 @@
           "y": "total",
           "color": "product__category",
           "showXAxis": false
-        }
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -1710,7 +1722,8 @@
           "y": "total",
           "color": "product__category",
           "showYAxis": true
-        }
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -1925,7 +1938,8 @@
           "y": "total",
           "color": "product__category",
           "showYAxis": false
-        }
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -2140,7 +2154,8 @@
           "y": "total",
           "color": "product__category",
           "yScale": "linear"
-        }
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -2350,7 +2365,13 @@
       "name": "yScale \"log\"",
       "stored": {
         "type": "scatter",
-        "settings": { "x": "quantity", "y": "total", "color": "product__category", "yScale": "log" }
+        "settings": {
+          "x": "quantity",
+          "y": "total",
+          "color": "product__category",
+          "yScale": "log"
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -2566,7 +2587,8 @@
           "y": "total",
           "color": "product__category",
           "xScale": "linear"
-        }
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",
@@ -2776,7 +2798,13 @@
       "name": "xScale \"log\"",
       "stored": {
         "type": "scatter",
-        "settings": { "x": "quantity", "y": "total", "color": "product__category", "xScale": "log" }
+        "settings": {
+          "x": "quantity",
+          "y": "total",
+          "color": "product__category",
+          "xScale": "log"
+        },
+        "version": 2
       },
       "account": {
         "type": "scatter",

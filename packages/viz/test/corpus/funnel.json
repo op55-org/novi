@@ -3,7 +3,7 @@
   "documents": [
     {
       "name": "none",
-      "stored": { "type": "funnel", "settings": {} },
+      "stored": { "type": "funnel", "settings": {}, "version": 2 },
       "account": {
         "type": "funnel",
         "drawing": {
@@ -124,7 +124,7 @@
     },
     {
       "name": "labels true",
-      "stored": { "type": "funnel", "settings": { "labels": true } },
+      "stored": { "type": "funnel", "settings": { "labels": true }, "version": 2 },
       "account": {
         "type": "funnel",
         "drawing": {
@@ -245,7 +245,7 @@
     },
     {
       "name": "labels false",
-      "stored": { "type": "funnel", "settings": { "labels": false } },
+      "stored": { "type": "funnel", "settings": { "labels": false }, "version": 2 },
       "account": {
         "type": "funnel",
         "drawing": {
@@ -366,7 +366,7 @@
     },
     {
       "name": "sort \"input\"",
-      "stored": { "type": "funnel", "settings": { "sort": "input" } },
+      "stored": { "type": "funnel", "settings": { "sort": "input" }, "version": 2 },
       "account": {
         "type": "funnel",
         "drawing": {
@@ -487,7 +487,7 @@
     },
     {
       "name": "sort \"value\"",
-      "stored": { "type": "funnel", "settings": { "sort": "value" } },
+      "stored": { "type": "funnel", "settings": { "sort": "value" }, "version": 2 },
       "account": {
         "type": "funnel",
         "drawing": {

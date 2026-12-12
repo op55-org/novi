@@ -3,7 +3,7 @@
   "documents": [
     {
       "name": "none",
-      "stored": { "type": "row", "settings": {} },
+      "stored": { "type": "row", "settings": {}, "version": 2 },
       "account": {
         "type": "row",
         "drawing": {
@@ -167,7 +167,7 @@
     },
     {
       "name": "stack \"none\"",
-      "stored": { "type": "row", "settings": { "stack": "none" } },
+      "stored": { "type": "row", "settings": { "stack": "none" }, "version": 2 },
       "account": {
         "type": "row",
         "drawing": {
@@ -331,7 +331,7 @@
     },
     {
       "name": "stack \"stacked\"",
-      "stored": { "type": "row", "settings": { "stack": "stacked" } },
+      "stored": { "type": "row", "settings": { "stack": "stacked" }, "version": 2 },
       "account": {
         "type": "row",
         "drawing": {
@@ -496,7 +496,7 @@
     },
     {
       "name": "stack \"normalized\"",
-      "stored": { "type": "row", "settings": { "stack": "normalized" } },
+      "stored": { "type": "row", "settings": { "stack": "normalized" }, "version": 2 },
       "account": {
         "type": "row",
         "drawing": {
@@ -661,7 +661,7 @@
     },
     {
       "name": "sort \"data\"",
-      "stored": { "type": "row", "settings": { "sort": "data" } },
+      "stored": { "type": "row", "settings": { "sort": "data" }, "version": 2 },
       "account": {
         "type": "row",
         "drawing": {
@@ -802,7 +802,7 @@
     },
     {
       "name": "sort \"descending\"",
-      "stored": { "type": "row", "settings": { "sort": "descending" } },
+      "stored": { "type": "row", "settings": { "sort": "descending" }, "version": 2 },
       "account": {
         "type": "row",
         "drawing": {
@@ -966,7 +966,7 @@
     },
     {
       "name": "sort \"ascending\"",
-      "stored": { "type": "row", "settings": { "sort": "ascending" } },
+      "stored": { "type": "row", "settings": { "sort": "ascending" }, "version": 2 },
       "account": {
         "type": "row",
         "drawing": {
@@ -1130,7 +1130,7 @@
     },
     {
       "name": "labels true",
-      "stored": { "type": "row", "settings": { "labels": true } },
+      "stored": { "type": "row", "settings": { "labels": true }, "version": 2 },
       "account": {
         "type": "row",
         "drawing": {
@@ -1295,7 +1295,7 @@
     },
     {
       "name": "labels false",
-      "stored": { "type": "row", "settings": { "labels": false } },
+      "stored": { "type": "row", "settings": { "labels": false }, "version": 2 },
       "account": {
         "type": "row",
         "drawing": {
@@ -1459,7 +1459,7 @@
     },
     {
       "name": "legend \"top\"",
-      "stored": { "type": "row", "settings": { "legend": "top" } },
+      "stored": { "type": "row", "settings": { "legend": "top" }, "version": 2 },
       "account": {
         "type": "row",
         "drawing": {
@@ -1623,7 +1623,7 @@
     },
     {
       "name": "legend \"bottom\"",
-      "stored": { "type": "row", "settings": { "legend": "bottom" } },
+      "stored": { "type": "row", "settings": { "legend": "bottom" }, "version": 2 },
       "account": {
         "type": "row",
         "drawing": {
@@ -1787,7 +1787,7 @@
     },
     {
       "name": "legend \"right\"",
-      "stored": { "type": "row", "settings": { "legend": "right" } },
+      "stored": { "type": "row", "settings": { "legend": "right" }, "version": 2 },
       "account": {
         "type": "row",
         "drawing": {
@@ -1951,7 +1951,7 @@
     },
     {
       "name": "legend \"none\"",
-      "stored": { "type": "row", "settings": { "legend": "none" } },
+      "stored": { "type": "row", "settings": { "legend": "none" }, "version": 2 },
       "account": {
         "type": "row",
         "drawing": {
@@ -2111,7 +2111,7 @@
     },
     {
       "name": "showXAxis true",
-      "stored": { "type": "row", "settings": { "showXAxis": true } },
+      "stored": { "type": "row", "settings": { "showXAxis": true }, "version": 2 },
       "account": {
         "type": "row",
         "drawing": {
@@ -2275,7 +2275,7 @@
     },
     {
       "name": "showXAxis false",
-      "stored": { "type": "row", "settings": { "showXAxis": false } },
+      "stored": { "type": "row", "settings": { "showXAxis": false }, "version": 2 },
       "account": {
         "type": "row",
         "drawing": {
@@ -2439,7 +2439,7 @@
     },
     {
       "name": "showYAxis true",
-      "stored": { "type": "row", "settings": { "showYAxis": true } },
+      "stored": { "type": "row", "settings": { "showYAxis": true }, "version": 2 },
       "account": {
         "type": "row",
         "drawing": {
@@ -2603,7 +2603,7 @@
     },
     {
       "name": "showYAxis false",
-      "stored": { "type": "row", "settings": { "showYAxis": false } },
+      "stored": { "type": "row", "settings": { "showYAxis": false }, "version": 2 },
       "account": {
         "type": "row",
         "drawing": {

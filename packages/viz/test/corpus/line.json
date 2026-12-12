@@ -3,7 +3,7 @@
   "documents": [
     {
       "name": "none",
-      "stored": { "type": "line", "settings": {} },
+      "stored": { "type": "line", "settings": {}, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -141,7 +141,7 @@
     },
     {
       "name": "missing \"gap\"",
-      "stored": { "type": "line", "settings": { "missing": "gap" } },
+      "stored": { "type": "line", "settings": { "missing": "gap" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -279,7 +279,7 @@
     },
     {
       "name": "missing \"zero\"",
-      "stored": { "type": "line", "settings": { "missing": "zero" } },
+      "stored": { "type": "line", "settings": { "missing": "zero" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -420,7 +420,7 @@
     },
     {
       "name": "missing \"connect\"",
-      "stored": { "type": "line", "settings": { "missing": "connect" } },
+      "stored": { "type": "line", "settings": { "missing": "connect" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -557,7 +557,7 @@
     },
     {
       "name": "curve \"linear\"",
-      "stored": { "type": "line", "settings": { "curve": "linear" } },
+      "stored": { "type": "line", "settings": { "curve": "linear" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -695,7 +695,7 @@
     },
     {
       "name": "curve \"monotone\"",
-      "stored": { "type": "line", "settings": { "curve": "monotone" } },
+      "stored": { "type": "line", "settings": { "curve": "monotone" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -833,7 +833,7 @@
     },
     {
       "name": "curve \"step\"",
-      "stored": { "type": "line", "settings": { "curve": "step" } },
+      "stored": { "type": "line", "settings": { "curve": "step" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -971,7 +971,7 @@
     },
     {
       "name": "markers true",
-      "stored": { "type": "line", "settings": { "markers": true } },
+      "stored": { "type": "line", "settings": { "markers": true }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -1109,7 +1109,7 @@
     },
     {
       "name": "markers false",
-      "stored": { "type": "line", "settings": { "markers": false } },
+      "stored": { "type": "line", "settings": { "markers": false }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -1247,7 +1247,7 @@
     },
     {
       "name": "labels true",
-      "stored": { "type": "line", "settings": { "labels": true } },
+      "stored": { "type": "line", "settings": { "labels": true }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -1413,7 +1413,7 @@
     },
     {
       "name": "labels false",
-      "stored": { "type": "line", "settings": { "labels": false } },
+      "stored": { "type": "line", "settings": { "labels": false }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -1551,7 +1551,7 @@
     },
     {
       "name": "legend \"top\"",
-      "stored": { "type": "line", "settings": { "legend": "top" } },
+      "stored": { "type": "line", "settings": { "legend": "top" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -1689,7 +1689,7 @@
     },
     {
       "name": "legend \"bottom\"",
-      "stored": { "type": "line", "settings": { "legend": "bottom" } },
+      "stored": { "type": "line", "settings": { "legend": "bottom" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -1827,7 +1827,7 @@
     },
     {
       "name": "legend \"right\"",
-      "stored": { "type": "line", "settings": { "legend": "right" } },
+      "stored": { "type": "line", "settings": { "legend": "right" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -1965,7 +1965,7 @@
     },
     {
       "name": "legend \"none\"",
-      "stored": { "type": "line", "settings": { "legend": "none" } },
+      "stored": { "type": "line", "settings": { "legend": "none" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -2103,7 +2103,7 @@
     },
     {
       "name": "showXAxis true",
-      "stored": { "type": "line", "settings": { "showXAxis": true } },
+      "stored": { "type": "line", "settings": { "showXAxis": true }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -2241,7 +2241,7 @@
     },
     {
       "name": "showXAxis false",
-      "stored": { "type": "line", "settings": { "showXAxis": false } },
+      "stored": { "type": "line", "settings": { "showXAxis": false }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -2379,7 +2379,7 @@
     },
     {
       "name": "showYAxis true",
-      "stored": { "type": "line", "settings": { "showYAxis": true } },
+      "stored": { "type": "line", "settings": { "showYAxis": true }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -2517,7 +2517,7 @@
     },
     {
       "name": "showYAxis false",
-      "stored": { "type": "line", "settings": { "showYAxis": false } },
+      "stored": { "type": "line", "settings": { "showYAxis": false }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -2655,7 +2655,7 @@
     },
     {
       "name": "yScale \"linear\"",
-      "stored": { "type": "line", "settings": { "yScale": "linear" } },
+      "stored": { "type": "line", "settings": { "yScale": "linear" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -2793,7 +2793,7 @@
     },
     {
       "name": "yScale \"log\"",
-      "stored": { "type": "line", "settings": { "yScale": "log" } },
+      "stored": { "type": "line", "settings": { "yScale": "log" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
