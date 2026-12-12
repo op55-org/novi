@@ -604,14 +604,15 @@ export interface OpenDownload {
   /** Stops the statement. */
   stop(): void;
   /**
-   * Gives back what it holds once every row it writes has been read: its
-   * place at the data source (once the engine's work has ended), and a
-   * combined answer's memory. Once; `finish` does it too.
+   * Gives back its place at the data source once every row it writes has
+   * been read from it (once the engine's work has ended). Once; `finish`
+   * does it too.
    */
   release(): void;
   /**
    * Ends the download, once: `error` when it failed or was stopped. Gives
-   * back what it holds (`release`) and records the run with the rows
+   * back what it holds (`release`, and a combined answer's memory, held
+   * until then, while its file is read) and records the run with the rows
    * written.
    */
   finish(rows: number, error?: unknown): Promise<void>;
@@ -636,6 +637,13 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
   const lingering: Promise<unknown>[] = [];
   let release: (() => void) | null = null;
   let pool: PoolLease | null = null;
+  /** A combined answer's memory: held until its file has been read, or the download ends. */
+  let answer: (() => void) | null = null;
+  const letGo = () => {
+    const held = answer;
+    answer = null;
+    held?.();
+  };
   const giveBack = () => {
     const place = release;
     const leased = pool;
@@ -659,7 +667,7 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
         // One more than kept, so a file cut by the limit is known to be.
         maxRows: statement.maxRows + 1,
       });
-      release = combining.close;
+      answer = combining.close;
       handle = combining.handle;
       statement = combining.statement;
       context.statement = statement;
@@ -716,11 +724,13 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
         context.downloaded = rows;
         if (error !== undefined) context.error = await publicError(context, error);
         giveBack();
+        letGo();
         await record(context);
       },
     };
   } catch (error) {
     giveBack();
+    letGo();
     context.error = await publicError(context, error);
     await record(context);
     throw context.error;

@@ -1922,9 +1922,16 @@ completes, and ends with `done`. A card the person may not see answers
   in `result-values` lines, then its `result` without values. No line, and
   no step of the server, holds the whole result; `ResultAssembler` in
   `@novi/core` puts it together. A small result comes whole.
-- Writing waits for the client: at most 256 KB wait to be read. A client
-  that reads nothing for 30 seconds has its runs cancelled; a dashboard
-  whose client stopped reading starts no more cards.
+- Writing waits for the client: at most 256 KB wait to be read, and a line
+  longer than 64 KB (one large value) is queued 64 KB at a time, each
+  piece once the client has read enough, so whatever a value's size, at
+  most 256 KB and a piece wait in the server. The response's writer takes
+  the next piece only once the socket has taken the last. A client that
+  reads nothing for 30 seconds has its runs cancelled; a dashboard whose
+  client stopped reading starts no more cards.
+- A result is written once its client has taken all of it, and only then
+  is its memory given back: its bytes have left the process, but for the
+  last piece.
 
 **Shared executions.** A statement whose cache key equals one already
 executing joins it, whichever request started it and on whichever server:
@@ -2226,8 +2233,9 @@ is what was on screen.
   start to its client's reading of its last byte, not counting its waits
   for a turn. The file ends at the row or byte limit. A download holds a
   place of the download class at its data source (and its person's) until
-  its last row is written; the file is closed only once nothing of it
-  waits to be read.
+  its last row is read from it; the file is queued 64 KB at a time as its
+  client reads, and is closed only once nothing of it waits to be read. A
+  combined download's answer is held until then.
 - A refusal before the file starts answers as any route does. After that a
   failure, the time limit, or a client that reads nothing for 30 seconds
   breaks the stream, so the file is not taken for whole, and everything

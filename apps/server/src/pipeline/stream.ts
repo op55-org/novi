@@ -25,6 +25,13 @@ import type { Logger } from "../platform/logger.ts";
  * in pieces of about `PIECE_BYTES` (`result-values` events, then its
  * `result` without values), each its own line, with the event loop free
  * between them: no line, and no step of the server, holds the whole result.
+ * A line longer than a piece (one large value) is queued a piece of bytes
+ * at a time, each once the client has read enough, so what waits to be
+ * read is `QUEUE_BYTES` and a piece at most, whatever a value's size. A
+ * result is written once the client has taken all of it (`result`
+ * resolves then): the response's writer takes the next bytes only once
+ * the socket has taken the last, so its memory is given back once its
+ * bytes have left the process, but for the last piece.
  */
 
 /** Bytes written and not yet read by the client before a write waits. */
@@ -72,8 +79,11 @@ export function eventStream(
   let open = true;
   let heartbeat: NodeJS.Timeout | undefined;
   let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
-  /** Resolves when the client has read enough for another write. */
-  let room: (() => void) | null = null;
+  /** What waits for the client to read: each is told when it reads, or when the stream stops. */
+  const waiting = new Set<() => void>();
+  const read = () => {
+    for (const wake of [...waiting]) wake();
+  };
   /** Writes in order, one at a time. */
   let writing: Promise<void> = Promise.resolve();
   const onRequestAbort = () => stop();
@@ -84,39 +94,56 @@ export function eventStream(
     clearInterval(heartbeat);
     options.requestSignal.removeEventListener("abort", onRequestAbort);
     abort.abort();
-    room?.();
+    read();
   };
 
   const full = () => (controller?.desiredSize ?? 0) <= 0;
+  /** Whether the client has taken everything queued. */
+  const taken = () => (controller?.desiredSize ?? QUEUE_BYTES) >= QUEUE_BYTES;
 
-  /** Queues one line, then waits while the client has not read what is queued. */
-  const write = async (line: string): Promise<void> => {
-    if (!open || controller === undefined) return;
-    try {
-      controller.enqueue(encoder.encode(line));
-    } catch {
-      // The stream was closed under us: the client went away.
-      stop();
-      return;
-    }
-    if (!full()) return;
-    const waited = await new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => resolve(false), options.stallMs);
-      timer.unref?.();
-      room = () => {
-        clearTimeout(timer);
-        room = null;
-        resolve(true);
-      };
-    });
-    if (!waited && open) {
-      options.logger.info("A run's client stopped reading; its runs were cancelled.", {});
-      stop();
-      try {
-        controller.error(new Error("The client stopped reading."));
-      } catch {
-        // Already closed.
+  /**
+   * Waits until `ready()`, checking each time the client reads, or until
+   * the client has read nothing for `stallMs`: then its runs are cancelled.
+   */
+  const waitFor = async (ready: () => boolean): Promise<void> => {
+    while (open && controller !== undefined && !ready()) {
+      const waited = await new Promise<boolean>((resolve) => {
+        const wake = () => {
+          clearTimeout(timer);
+          waiting.delete(wake);
+          resolve(true);
+        };
+        const timer = setTimeout(() => {
+          waiting.delete(wake);
+          resolve(false);
+        }, options.stallMs);
+        timer.unref?.();
+        waiting.add(wake);
+      });
+      if (!waited && open) {
+        options.logger.info("A run's client stopped reading; its runs were cancelled.", {});
+        stop();
+        try {
+          controller.error(new Error("The client stopped reading."));
+        } catch {
+          // Already closed.
+        }
       }
+    }
+  };
+
+  /** Queues one line a piece of bytes at a time, each once the client has read enough for it. */
+  const write = async (line: string): Promise<void> => {
+    for (const piece of textPieces(line)) {
+      if (!open || controller === undefined) return;
+      try {
+        controller.enqueue(encoder.encode(piece));
+      } catch {
+        // The stream was closed under us: the client went away.
+        stop();
+        return;
+      }
+      await waitFor(() => !full());
     }
   };
 
@@ -136,6 +163,9 @@ export function eventStream(
         // The event loop turns between pieces, whatever the client's pace.
         await nextTurn();
       }
+      // Written once the client has taken it all: its memory is given back after.
+      await writing;
+      await waitFor(taken);
     },
     state(key, state) {
       if (state === null) states.delete(key);
@@ -186,7 +216,7 @@ export function eventStream(
         })();
       },
       pull() {
-        room?.();
+        read();
       },
       cancel() {
         stop();
@@ -203,6 +233,27 @@ export function eventStream(
       "x-content-type-options": "nosniff",
     },
   });
+}
+
+/** Characters of text queued at once: at most `PIECE_BYTES` in UTF-8. */
+const PIECE_CHARACTERS = Math.floor(PIECE_BYTES / 3);
+
+/**
+ * `text` in pieces of at most `PIECE_BYTES` once encoded, none splitting a
+ * character written as two code units.
+ */
+export function* textPieces(text: string): Generator<string> {
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(text.length, start + PIECE_CHARACTERS);
+    // A high surrogate at the end keeps its pair together in the next piece.
+    if (end < text.length) {
+      const last = text.charCodeAt(end - 1);
+      if (last >= 0xd800 && last <= 0xdbff) end--;
+    }
+    yield text.slice(start, end);
+    start = end;
+  }
 }
 
 /**

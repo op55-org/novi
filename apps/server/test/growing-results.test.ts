@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
 import { executionWaiters, sharedExecutions } from "../src/db/schema.ts";
+import { PIECE_BYTES } from "../src/pipeline/stream.ts";
 import {
   type Cluster,
   type ClusterOptions,
@@ -308,6 +309,46 @@ describe("results that grow", () => {
     expect(whole(after)).toEqual([null, 6, false]);
     await reader.cancel().catch(() => undefined);
     expect(await nothingHeld(server, [admin])).toEqual(NOTHING);
+  });
+});
+
+describe("a result as it is written", () => {
+  it("is queued a piece at a time, and holds its memory until its client has taken its last piece", {
+    timeout: 120_000,
+  }, async () => {
+    cluster = await startCluster({
+      servers: 1,
+      statementLimit: 16,
+      delayMs: 20,
+      runLimits: { maxResultBytes: 16 * MB, heldResultBytes: 32 * MB },
+    });
+    const on = cluster;
+    const server = on.servers[0]?.novi;
+    if (!server) throw new Error("No server.");
+    const { memory } = server.services.pipeline;
+    const analyst = await idOf(on, "analyst");
+    // One value of 6 MB: one line of the answer.
+    answerLarge(on, { wide: { batches: 1, bytes: 6 * MB } });
+    const reader = await open(on, 0, "analyst", on.native("select 'wide' as n"));
+    await waitFor(() => on.source.completed === 1);
+    const read = { pieces: 0, largest: 0, bytes: 0, releasedEarly: 0 };
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      read.pieces++;
+      read.largest = Math.max(read.largest, value.byteLength);
+      read.bytes += value.byteLength;
+      // Until its value has been read whole, its memory is held.
+      if (read.bytes < 6 * MB && memory.heldBy(analyst) === 0) read.releasedEarly++;
+    }
+    expect({
+      many: read.pieces > (6 * MB) / PIECE_BYTES,
+      withinPiece: read.largest <= PIECE_BYTES,
+      whole: read.bytes > 6 * MB,
+      releasedEarly: read.releasedEarly,
+    }).toEqual({ many: true, withinPiece: true, whole: true, releasedEarly: 0 });
+    await waitFor(() => memory.heldBy(analyst) === 0);
+    expect(await nothingHeld(server, [])).toEqual(NOTHING);
   });
 });
 

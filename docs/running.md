@@ -157,8 +157,9 @@ grown to, not what it might grow to.
 
 | A server holds at most | Set by |
 | --- | --- |
-| Results as sent (each value's JSON text), counted as they grow: running statements' rows, those their drivers read ahead included, results being written, and open downloads' answers; in memory, about twice that at most | `NOVI_QUERY_HELD_RESULTS_MB`: four times `NOVI_QUERY_MAX_RESULT_MB` (256 MB) by default. One person holds at most half. |
+| Results as sent (each value's JSON text), counted as they grow: running statements' rows, those their drivers read ahead included, results being written until their client has taken them, and open downloads' answers until their file is read; in memory, about twice that at most | `NOVI_QUERY_HELD_RESULTS_MB`: four times `NOVI_QUERY_MAX_RESULT_MB` (256 MB) by default. One person holds at most half. |
 | Beyond that, for each statement running: what its driver holds uncounted (below) | The engine |
+| For each answer or file being written: what waits for its client to read, 256 kB and a piece of 64 kB, and the response's piece the socket has not taken yet | Fixed |
 | Cached results in its own memory | `NOVI_QUERY_CACHE_MB` (128 MB) |
 
 Give Node's heap at least twice `NOVI_QUERY_HELD_RESULTS_MB`, plus

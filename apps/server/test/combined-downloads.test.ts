@@ -4,6 +4,7 @@ import { call, col, type Join, runRoutes, type StructuredQuery } from "@novi/cor
 import { desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { queryExecutions } from "../src/db/schema.ts";
+import { PIECE_BYTES } from "../src/pipeline/stream.ts";
 import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world.ts";
 import { NOTHING, nothingHeld } from "./support/held.ts";
 import { createHolds, type Holds } from "./support/holds.ts";
@@ -144,6 +145,38 @@ describe("one person's combined downloads", () => {
       message: OWN_SHARE,
     });
     for (const reader of readers) await reader.cancel();
+    expect(await nothingHeld(world.server, [builder])).toEqual(NOTHING);
+  });
+});
+
+describe("a combined download's file", () => {
+  let world: CombinedWorld;
+  beforeAll(async () => {
+    world = await buildCombinedWorld({ numbers: 5_000 });
+  }, 120_000);
+  afterAll(() => world?.stop());
+
+  it("is queued a piece at a time, and its answer is held until the client has taken its last piece", async () => {
+    const { memory } = world.server.services.pipeline;
+    const builder = (await world.clients.builder.me()).user.id;
+    const response = await download(world, withNames(world));
+    expect(response.status).toBe(200);
+    const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+    const read = { pieces: 0, largest: 0 };
+    /** What the person held as each piece was taken: their answer, until the last. */
+    const heldAt: number[] = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      read.pieces++;
+      read.largest = Math.max(read.largest, value.byteLength);
+      heldAt.push(memory.heldBy(builder));
+    }
+    expect({
+      many: read.pieces > 4,
+      withinPiece: read.largest <= PIECE_BYTES,
+      releasedEarly: heldAt.slice(0, -1).filter((held) => held === 0).length,
+    }).toEqual({ many: true, withinPiece: true, releasedEarly: 0 });
     expect(await nothingHeld(world.server, [builder])).toEqual(NOTHING);
   });
 });
