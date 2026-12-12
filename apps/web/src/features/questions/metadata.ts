@@ -336,10 +336,10 @@ export function withReadQuestions(queryClient: QueryClient, context: EditContext
       question: (id) => {
         const known = before.question(id);
         if (known) return known;
-        const read = queryClient.getQueryData(
+        const read = queryClient.getQueryState(
           apiQuery(questionRoutes.get, { params: { id } }).queryKey,
         );
-        return read ? questionInfo(read) : undefined;
+        return read?.status === "success" && read.data ? questionInfo(read.data) : undefined;
       },
       source: (id) => before.source?.(id),
     },

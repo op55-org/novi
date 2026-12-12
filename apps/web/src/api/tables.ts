@@ -12,8 +12,7 @@ import {
 } from "@novi/core";
 import { requiredMetadata } from "@novi/query";
 import { type QueryClient, queryOptions, useQueries, useQueryClient } from "@tanstack/react-query";
-import { call } from "./api.ts";
-import { apiKey } from "./queries.ts";
+import { apiKey, call } from "./api.ts";
 
 /**
  * Tables with their fields, one entry for each table in the page's cache,
@@ -228,13 +227,21 @@ export function watchTableAccess(client: QueryClient): void {
       return;
     const { queryKey, state } = event.query;
     const [, path, params] = queryKey;
+    if (
+      path !== questionRoutes.get.path &&
+      path !== metadataRoutes.tableList.path &&
+      path !== permissionRoutes.dataSchemas.path
+    )
+      return;
+    // An errored query can still hold its last success. No imperative
+    // fetch (completion, for example) may take it as a fresh answer.
+    if (state.data !== undefined)
+      void client.invalidateQueries({ queryKey, exact: true, refetchType: "none" });
     if (path === questionRoutes.get.path) {
       const question = state.data as Question | undefined;
       if (question) failedTableRun(client, question.query, event.action.error);
       return;
     }
-    if (path !== metadataRoutes.tableList.path && path !== permissionRoutes.dataSchemas.path)
-      return;
     if (!params || typeof params !== "object" || !("id" in params) || typeof params.id !== "string")
       return;
     const id = params.id;

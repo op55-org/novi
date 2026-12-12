@@ -132,12 +132,13 @@ export class ModelSaves {
    * when next shown, since a change that was on its way may have been made.
    */
   end(): void {
-    const pending = this.#saves.length > 0;
+    const pending = new Set(this.#saves.map((save) => save.tableId));
     this.#leaving.abort(new DOMException("The data model was left.", "AbortError"));
     this.#set([]);
     // Marked, not asked for: the screen that shows them next reads them.
-    if (pending) {
-      for (const queryKey of this.#keys()) {
+    if (pending.size) {
+      const tables = [...pending].map((id) => apiKey(metadataRoutes.table, { params: { id } }));
+      for (const queryKey of [...this.#keys(), ...tables]) {
         void this.#queryClient.invalidateQueries({ queryKey, refetchType: "none" });
       }
     }

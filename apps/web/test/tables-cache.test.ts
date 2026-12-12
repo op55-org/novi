@@ -192,3 +192,28 @@ it("reads searches again when a rename changes which lists include the table", a
   expect((await catalog.tables("Incoming")).tables).toHaveLength(0);
   expect((await catalog.tables("Outgoing")).tables).toHaveLength(1);
 });
+
+it("never reuses a fresh SQL search or fields after a refused refresh", async () => {
+  const client = createQueryClient();
+  const wire = new Wire((call) =>
+    call.method === "POST"
+      ? tableFieldsAnswer([orders], call.body)
+      : tableListAnswer([orders], call),
+  );
+  vi.stubGlobal("fetch", wire.fetch);
+  const catalog = sqlCatalog(client, DATASOURCE);
+  expect((await catalog.tables("orders")).tables).toHaveLength(1);
+  expect((await catalog.fields(orders)).length).toBeGreaterThan(0);
+  const query = apiQuery(metadataRoutes.tableList, {
+    params: { id: DATASOURCE },
+    query: { limit: 50, q: "orders" },
+  });
+  wire.failWhile("GET", /table-list$/, () =>
+    refuse(403, "forbidden", "You cannot see this source."),
+  );
+  await expect(client.fetchQuery({ ...query, staleTime: 0 })).rejects.toMatchObject({
+    code: "forbidden",
+  });
+  await expect(catalog.tables("orders")).rejects.toMatchObject({ code: "forbidden" });
+  expect(await catalog.fields(orders)).toHaveLength(0);
+});
