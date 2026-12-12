@@ -1,5 +1,7 @@
+import { PassThrough } from "node:stream";
+import type pg from "pg";
 import { describe, expect, it } from "vitest";
-import { RowGate } from "../src/drivers/postgres/row-gate.ts";
+import { RowGate, rowGate } from "../src/drivers/postgres/row-gate.ts";
 
 /**
  * The gate that keeps a PostgreSQL client from taking in a row larger than
@@ -160,4 +162,44 @@ describe("the PostgreSQL row gate", () => {
     gate.feed(large, (piece) => out.push(Buffer.from(piece)));
     expect(Buffer.concat(out).equals(large)).toBe(true);
   });
+});
+
+describe("the other messages on the PostgreSQL connection", () => {
+  it.each(["E", "N"])(
+    "shortens %s while preserving the next frame across arbitrary splits",
+    (kind) => {
+      const next = dataRow(["42"]);
+      const words = "bad " + "é".repeat(60_000);
+      const packet = message(kind, Buffer.from(`SERROR\0C22003\0M${words}\0D${words}\0\0`));
+      for (const seed of [1, 2, 3]) {
+        const output = feed(new RowGate(), Buffer.concat([packet, next]), random(seed));
+        const size = output.readInt32BE(1) + 1;
+        expect(size).toBeLessThanOrEqual(16 * 1024 + 64);
+        expect(output.subarray(size)).toEqual(next);
+        const body = output.toString("utf8", 5, size);
+        expect(body).toContain("C22003\0Mbad é");
+        expect(body).toMatch(/cut.*120004 bytes.*\0\0$/);
+        expect(body).not.toContain("�");
+      }
+    },
+  );
+  it("refuses impossible lengths and oversized control messages before the parser", () => {
+    for (const length of [0, -1, 3, 20_000_000]) {
+      const header = Buffer.from("S0000");
+      header.writeInt32BE(length, 1);
+      expect(() => new RowGate().feed(header, () => undefined)).toThrow(/database/i);
+    }
+  });
+});
+
+it("ends only the connection if its parser throws on a data event", async () => {
+  const stream = new PassThrough();
+  stream.on("data", () => {
+    throw new RangeError("parser failed");
+  });
+  const failed = new Promise<unknown>((resolve) => stream.on("error", resolve));
+  rowGate({ connection: { stream } } as unknown as pg.PoolClient);
+  expect(() => stream.write(SUSPENDED)).not.toThrow();
+  await expect(failed).resolves.toMatchObject({ code: "datasource-unavailable" });
+  expect(stream.destroyed).toBe(true);
 });

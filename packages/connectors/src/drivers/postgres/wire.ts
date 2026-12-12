@@ -192,6 +192,9 @@ class TimedClient extends pg.Client {
     // The pool keeps the password where a spread does not copy it (not enumerable, so that
     // it is not logged): it is passed on by name.
     super({ ...config, password: config?.password, connectionTimeoutMillis: CONNECT_TIMEOUT_MS });
+    // pg has installed its parser on this stream, before the startup reply.
+    const password = typeof config?.password === "string" ? config.password : undefined;
+    this.connection.once(config?.ssl ? "sslconnect" : "connect", () => rowGate(this, password));
   }
 }
 

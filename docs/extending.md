@@ -860,7 +860,13 @@ In short:
   report them late: the pipeline updates the run's record. Say nothing
   where the engine does not.
 - **Errors come from the protocol's own error messages**, never from
-  searching rows or text for words that look like one.
+  searching rows or text for words that look like one. Keep only the first
+  `MESSAGE_BYTES` of each diagnostic as it arrives (`MessageHead` or
+  `readMessage`), counting what is dropped. Pass the original length and
+  the connection's secrets to `queryFailed`, `resourcesExhausted`, or
+  `databaseDetails`. A parser failure ends its connection and fails the
+  statement. An exception thrown from a socket listener must be caught
+  there, before it can leave the event loop.
 - **Keys as the engine keeps them**: `primaryKey` only when the engine
   enforces it; a key it only declares is `declaredPrimaryKey`, and a
   foreign key it does not check has `enforced: false`; a sort key that is
