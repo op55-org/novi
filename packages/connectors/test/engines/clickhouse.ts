@@ -154,7 +154,7 @@ async function start(): Promise<Engine | Lacking> {
       "SELECT number AS x, throwIf(number = 300000, 'Stopped on purpose') AS failed FROM numbers(1000000)",
     running: async (runId) => {
       const output = await admin(
-        `SELECT read_rows FROM system.processes WHERE query_id = '${runLabel(runId)}' FORMAT TSV`,
+        `SELECT read_rows FROM system.processes WHERE startsWith(query_id, '${runLabel(runId)}') FORMAT TSV`,
       );
       return output.trim() === "" ? null : Number(output.trim());
     },

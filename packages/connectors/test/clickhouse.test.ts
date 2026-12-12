@@ -200,7 +200,7 @@ if (server.url === null) {
       const label = runLabel(id);
       for (let waited = 0; waited < 5000; waited += 50) {
         const reading = await admin(
-          `SELECT read_rows FROM system.processes WHERE query_id = '${label}' FORMAT TSV`,
+          `SELECT read_rows FROM system.processes WHERE startsWith(query_id, '${label}') FORMAT TSV`,
         );
         if (Number(reading.trim()) > 0) break;
         await new Promise((resolve) => setTimeout(resolve, 50));
@@ -212,13 +212,15 @@ if (server.url === null) {
       await admin("SYSTEM FLUSH LOGS");
       const logged = await admin(
         `SELECT type, exception_code, read_rows > 0 FROM system.query_log
-         WHERE query_id = '${label}' AND type != 'QueryStart' FORMAT TSV`,
+         WHERE startsWith(query_id, '${label}') AND type != 'QueryStart' FORMAT TSV`,
       );
       // Cancelled (394) while it was reading, and nothing of it runs any more.
       expect(logged.trim()).toBe("ExceptionWhileProcessing\t394\t1");
       expect(
         (
-          await admin(`SELECT count() FROM system.processes WHERE query_id = '${label}' FORMAT TSV`)
+          await admin(
+            `SELECT count() FROM system.processes WHERE startsWith(query_id, '${label}') FORMAT TSV`,
+          )
         ).trim(),
       ).toBe("0");
     });
@@ -234,7 +236,7 @@ if (server.url === null) {
       const handle = await run(connection, "SELECT count() FROM numbers(100000)", id, (read) =>
         reads.push(read),
       );
-      expect(handle.engineId).toBe(runLabel(id));
+      expect(handle.engineId).toMatch(new RegExp(`^${runLabel(id)}-[0-9a-f]{8}$`));
       for await (const _ of handle.batches) {
         // Read everything.
       }
@@ -246,9 +248,52 @@ if (server.url === null) {
       });
       await admin("SYSTEM FLUSH LOGS");
       const logged = await admin(
-        `SELECT read_rows FROM system.query_log WHERE query_id = '${runLabel(id)}' AND type = 'QueryFinish' FORMAT TSV`,
+        `SELECT read_rows FROM system.query_log WHERE query_id = '${handle.engineId}' AND type = 'QueryFinish' FORMAT TSV`,
       );
       expect(logged.trim()).toBe("100000");
+    });
+
+    it("sends a run's statement again apart from the first, which its stop does not end", async () => {
+      const source = await clickhouseDriver().connect(
+        settings(database, user, { maxConnections: 2 }),
+        contextFor("clickhouse", { session: { settings: { session_timezone: "UTC" } } }),
+      );
+      const id = runId();
+      const controller = new AbortController();
+      const first = source.run(
+        {
+          kind: "sql",
+          text: "SELECT sum(sipHash64(number)) FROM numbers(5000000000)",
+          params: [],
+          kinds: [],
+        },
+        { runId: id, signal: controller.signal, timeoutMs: 60_000 },
+      );
+      first.catch(() => undefined);
+      const label = runLabel(id);
+      const running = async () =>
+        Number(
+          (
+            await admin(
+              `SELECT count() FROM system.processes WHERE startsWith(query_id, '${label}') FORMAT TSV`,
+            )
+          ).trim(),
+        );
+      for (let waited = 0; (await running()) === 0 && waited < 5000; waited += 50) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      // Sent again while the first still runs, as a run that could not have its room is;
+      // the first is stopped meanwhile.
+      const again = run(source, "SELECT sleep(1) AS s, 7 AS n", id);
+      again.catch(() => undefined);
+      for (let waited = 0; (await running()) < 2 && waited < 5000; waited += 50) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      controller.abort();
+      await expect(first).rejects.toMatchObject({ code: "query-cancelled" });
+      const result = await collect(await again, limits);
+      expect([result.rowCount, valueAt(result.columns[1]?.data ?? [], 0)]).toEqual([1, 7]);
+      await source.close();
     });
 
     it("reuses its connections without adding to them for each statement", async () => {

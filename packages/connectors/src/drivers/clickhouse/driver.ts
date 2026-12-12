@@ -67,7 +67,11 @@ import { clickhouseBaseType, clickhouseTemporalStorage, innerType, valueReader }
  * ClickHouse over HTTP or HTTPS, through `@clickhouse/client`. Each run is
  * one statement in its own request, with the dialect's settings, the read-
  * only mode at level 2 (reads, and settings may be sent), the run's limits
- * as the server's own, and Novi's run label as its query id. Rows stream as
+ * as the server's own, and Novi's run label as its query id, followed by a
+ * part of the statement's own: a run may send its statement again while
+ * the first is still being stopped (to run with its whole room), and
+ * ClickHouse refuses a second statement under a running one's id, and
+ * stops every statement of an id it is asked to stop. Rows stream as
  * `JSONCompactEachRowWithProgress`, which keeps exact values as text and
  * reports what the statement read as it goes. Parameters travel in the
  * request's body (`multipart/form-data`), never in its URL.
@@ -843,7 +847,7 @@ class ClickHouseConnection implements Connection {
         refusedWords: REFUSED,
       }),
     );
-    const label = runLabel(options.runId);
+    const label = `${runLabel(options.runId)}-${randomUUID().slice(0, 8)}`;
     const startedAt = Date.now();
     const control = new RunControl(options);
     control.throwIfStopped();

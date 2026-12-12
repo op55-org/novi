@@ -1226,7 +1226,8 @@ written in, registered with the server as one entry
   time, rows, bytes, and optionally the most the statement may read. A
   driver gives the run's id to the engine as the statement's id, label,
   or comment where the engine has one (`novi-run-<id>` in PostgreSQL's
-  `application_name` and MySQL's process list), so an administrator finds
+  `application_name` and MySQL's process list; ClickHouse's query id
+  begins with it, each statement's its own), so an administrator finds
   the run in the engine's own log and cancelling reaches exactly that
   statement; the handle says what the engine called it.
 - A limit the engine can enforce is set as the engine's own as well, never

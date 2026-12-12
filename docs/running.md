@@ -551,9 +551,11 @@ time (a wall clock with no zone): to keep one, store it in
 date and time in the data model. Novi then reads it as its wall clock in
 UTC.
 
-**Finding Novi's statements.** Each runs with the query id
-`novi-run-<run id>`, so `system.processes` and `system.query_log` show
-which question it was. Cancelling a question kills its statement
+**Finding Novi's statements.** Each runs with a query id that begins
+`novi-run-<run id>-`, followed by a part of the statement's own (a run
+may send its statement again, and ClickHouse runs one statement per id),
+so `system.processes` and `system.query_log` show which question it was:
+`WHERE startsWith(query_id, 'novi-run-<run id>')`. Cancelling a question kills its statement
 (`KILL QUERY`), which a user may do to its own; see
 [Stopping queries](#stopping-queries).
 
