@@ -2945,7 +2945,10 @@ view; the database does the work.
   table, which reads its rows again past the cache where it is; another
   (a field hidden) is another table, read from its top. A table's first
   reading skips the cache where its answer did (`ResultSet.fromCache`
-  false), so no window is older than the rows above it.
+  false), so no window is older than the rows above it. The columns stay
+  where the person moved, widened, pinned, or hid them; only a column
+  whose drawing changed one of those (a saved width, a column hidden in
+  the settings), or that came or went, is given anew (`keptColumns`).
 - Read what went wrong once, in the grid's notice under its rows, in
   Novi's words: a part that could not be read says "Some rows could not
   be read." and why, with Retry; a reading that ended says "These rows

@@ -734,6 +734,70 @@ describe("a table the row limit cut", () => {
     ).toBeDefined();
   });
 
+  it("keeps the columns where the person moved, widened, and hid them through Refresh", async () => {
+    const amount = column("amount", "Amount", "breakout", "float", {
+      schema: null,
+      table: "orders",
+      column: "amount",
+    });
+    const columns = [...COLUMNS, amount];
+    const rows = ALL.map((row) => ({ ...row, amount: row.id / 4 }));
+    const { api } = shop();
+    api.answer = () => ({
+      ...resultOf(
+        columns,
+        rows.slice(0, LIMIT).map((row) => [row.id, row.status ?? "", row.amount]),
+      ),
+      truncated: true,
+      readsOn: true,
+    });
+    api.windows = new WindowsFixture({ columns, rows, estimate: ROWS });
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    const answer = await answerRegion();
+    const grid = answer.querySelector<HTMLElement>("[role=grid],[role=treegrid]");
+    if (grid === null) throw new Error("No grid.");
+    /** The headings shown, in order, each with its width. */
+    const headings = () =>
+      [...answer.querySelectorAll<HTMLElement>("[role=columnheader]")].map(
+        (heading) => `${heading.querySelector(".hg-title")?.textContent} ${heading.style.width}`,
+      );
+    const first = headings();
+    // From the keyboard: ID moved after Status and widened twice, and Amount hidden from its menu.
+    grid.focus();
+    fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
+    expect(headingFocused()).toBe("ID");
+    fireEvent.keyDown(grid, { key: "ArrowRight", shiftKey: true });
+    fireEvent.keyDown(grid, { key: "ArrowRight", altKey: true });
+    fireEvent.keyDown(grid, { key: "ArrowRight", altKey: true });
+    fireEvent.keyDown(grid, { key: "ArrowRight" });
+    expect(headingFocused()).toBe("Amount");
+    fireEvent.keyDown(grid, { key: "ArrowDown", altKey: true });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Hide column" }));
+    const left = await waitFor(() => {
+      const now = headings();
+      expect(now).toHaveLength(2);
+      return now;
+    });
+    expect(left).not.toEqual(first.slice(0, 2));
+    expect(left[0]?.startsWith("Status")).toBe(true);
+    // Refresh reads the question again, and the table its rows: the columns stay as they were left.
+    const runs = api.runs.length;
+    const footer = answer.querySelector<HTMLElement>(".viz__footer");
+    if (footer === null) throw new Error("No line under the table.");
+    fireEvent.click(within(footer).getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(api.runs.length).toBe(runs + 1));
+    await lineSays(/Opened/);
+    await waitFor(() =>
+      expect(
+        [...answer.querySelectorAll("[role=row] [role=gridcell]")].some((cell) =>
+          STATUSES.includes(cell.textContent ?? ""),
+        ),
+      ).toBe(true),
+    );
+    expect(headings()).toEqual(left);
+  });
+
   it("groups its rows in the database by the table's setting, and keeps a group open through Refresh", async () => {
     const amount: ResultColumn = {
       ...column("amount", "Amount", "breakout", "float", {

@@ -31,6 +31,7 @@ import type {
 } from "../contracts.ts";
 import { focusedRect, pointAt } from "./anchor.ts";
 import { clickEvent } from "./clicks.ts";
+import { keptColumns } from "./columnLayout.ts";
 import { openGroups, reopen, useOpenGroups } from "./groups.ts";
 import { noteHeadingFocus, useHeadingFocus } from "./headingFocus.ts";
 import { gridMessages } from "./readingWords.ts";
@@ -174,7 +175,8 @@ export function GridView({
  * label, and groups. The model refuses columns naming an aggregate its
  * totals and groups lack, so where the new columns name one those in place
  * lack (a column that adds up, shown again), the totals and groups go
- * first, and the new ones come with the rest. Groups are given anew only
+ * first, and the new ones come with the rest. Columns keep what the person
+ * did to them where the drawing did not change it (`keptColumns`). Groups are given anew only
  * where what they group by or total changed, and those open stay open
  * where the grouping is the same. Totals and groups replaced stop
  * following the view.
@@ -199,7 +201,7 @@ function applyOptions(
     model.update({ totals: null });
     model.setGroups(null);
   }
-  model.setColumns(options.columns);
+  model.setColumns(keptColumns(before?.columns, options.columns, model.columns));
   model.update({
     fields: options.fields,
     totals: options.totals ?? null,

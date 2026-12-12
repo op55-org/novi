@@ -40,6 +40,7 @@ import type {
 } from "../contracts.ts";
 import { type LeftView, orderKey, type ViewDrawer } from "../keptView.ts";
 import { clickEvent } from "./clicks.ts";
+import { keptColumns } from "./columnLayout.ts";
 import { useClickPlace } from "./GridView.tsx";
 import { openGroups, reopen, useOpenGroups } from "./groups.ts";
 import { noteHeadingFocus, useHeadingFocus } from "./headingFocus.ts";
@@ -200,7 +201,8 @@ export function RemoteGridView({
     if (JSON.stringify(groupingOf(group)) !== JSON.stringify(groupingOf(held))) {
       model.setQuery(group === undefined ? query : { ...query, group });
     }
-    model.setColumns(options.columns);
+    // Each column the drawing gives as before keeps the place, width, and hiding the person gave it.
+    model.setColumns(keptColumns(before?.columns, options.columns, model.columns));
     model.update({
       fields: options.fields,
       totals: options.totals ?? null,
