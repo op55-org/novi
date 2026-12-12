@@ -281,20 +281,23 @@ class SqliteConnection implements Connection {
     /** What the next batch may take: the room left, the thread's batch ending past it. */
     const left = () => Math.max(0, room.held - room.taken);
     /**
-     * Counts a batch's rows in the room as they arrive, in hand: the thread
-     * ends a batch at the room it was given, past it by one row at most. A
-     * row the room cannot take at once is dropped, and the rows end there.
+     * Counts a batch's rows in the room as they arrive, in hand, by the
+     * sizes the thread measured them at: the thread ends a batch at the room
+     * it was given, past it by one row at most. A row the room cannot take
+     * at once is dropped, and the rows end there.
      */
-    const counted = (rows: DriverValue[][]): DriverValue[][] => {
+    const counted = (rows: DriverValue[][], sizes: readonly number[]): DriverValue[][] => {
+      let taken = 0;
       for (let r = 0; r < rows.length; r++) {
         const row = rows[r] as DriverValue[];
-        const bytes = rowBytes(row);
+        const bytes = sizes[r] ?? rowBytes(row);
         if (!room.take(bytes)) {
           droppedRow(row, bytes);
-          return rows.slice(0, r + 1);
+          return control.counted(rows.slice(0, r + 1), taken);
         }
+        taken += bytes;
       }
-      return rows;
+      return control.counted(rows, taken);
     };
     let reply: Awaited<ReturnType<SqliteWorker["request"]>>;
     try {
@@ -318,7 +321,7 @@ class SqliteConnection implements Connection {
       this.#pool.release(worker, false);
       throw new NoviError("internal", "The SQLite worker answered out of turn.");
     }
-    const first = counted(reply.rows as DriverValue[][]);
+    const first = counted(reply.rows as DriverValue[][], reply.sizes);
     const columns: RunColumn[] = reply.columns.map((column, index) => {
       if (column.declaredType === null) {
         const baseType = inferredType(first.map((row) => row[index] ?? null));
@@ -340,7 +343,9 @@ class SqliteConnection implements Connection {
         if (next.type !== "rows")
           throw new NoviError("internal", "The SQLite worker answered out of turn.");
         done = next.done;
-        return next.rows.length === 0 && done ? COMPLETE : counted(next.rows as DriverValue[][]);
+        return next.rows.length === 0 && done
+          ? COMPLETE
+          : counted(next.rows as DriverValue[][], next.sizes);
       },
       async release(complete) {
         if (worker.stopped) {

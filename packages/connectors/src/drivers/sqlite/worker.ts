@@ -89,7 +89,15 @@ export interface WorkerFailure {
 export type WorkerReply =
   | WorkerFailure
   | { ok: true; type: "opened"; version: string }
-  | { ok: true; type: "rows"; columns: WorkerColumn[]; rows: WorkerValue[][]; done: boolean }
+  | {
+      ok: true;
+      type: "rows";
+      columns: WorkerColumn[];
+      rows: WorkerValue[][];
+      /** Each row's bytes as `rowBytes` counts them, measured here so they are not measured again. */
+      sizes: number[];
+      done: boolean;
+    }
   | { ok: true; type: "closed" }
   | { ok: true; type: "tables"; tables: { name: string; kind: string }[] }
   | { ok: true; type: "described"; tables: WorkerTable[] };
@@ -125,19 +133,24 @@ export function sqliteWorkerMain(
     }
   };
 
-  const readBatch = (batchSize: number, room: number): { rows: WorkerValue[][]; done: boolean } => {
+  const readBatch = (
+    batchSize: number,
+    room: number,
+  ): { rows: WorkerValue[][]; sizes: number[]; done: boolean } => {
     const rows: WorkerValue[][] = [];
-    if (cursor === null) return { rows, done: true };
+    const sizes: number[] = [];
+    if (cursor === null) return { rows, sizes, done: true };
     let bytes = 0;
     const most = Math.min(batchBytes, room);
     while (rows.length < batchSize && (rows.length === 0 || bytes < most)) {
       const step = cursor.next();
       if (step.done) {
         cursor = null;
-        return { rows, done: true };
+        return { rows, sizes, done: true };
       }
       const row = step.value as (WorkerValue | Uint8Array)[];
       let over = false;
+      let rowBytes = 0;
       for (let c = 0; c < row.length; c++) {
         const raw = row[c] ?? null;
         const value: WorkerValue = raw instanceof Uint8Array ? { byteLength: raw.byteLength } : raw;
@@ -149,13 +162,15 @@ export function sqliteWorkerMain(
         }
         row[c] = value;
         remaining -= size;
-        bytes += size;
+        rowBytes += size;
       }
+      bytes += rowBytes;
       rows.push(row as WorkerValue[]);
+      sizes.push(rowBytes);
       // The reader stops at an oversized value: nothing after it is needed.
-      if (over) return { rows, done: false };
+      if (over) return { rows, sizes, done: false };
     }
-    return { rows, done: false };
+    return { rows, sizes, done: false };
   };
 
   const all = (sql: string, ...params: (string | number)[]): unknown[][] =>
