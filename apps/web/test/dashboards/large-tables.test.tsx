@@ -267,17 +267,24 @@ describe("a dashboard card's table the row limit cut", () => {
     expect(new Set(statusesShown(cardGrid(region)))).toEqual(new Set(["Shipped"]));
   });
 
-  it("refuses a window as the card's run refuses it, and says why under its rows", async () => {
+  it("refuses a window as the card's run refuses it, ending its reading and saying why under it", async () => {
     const { api } = shop();
     openDashboard(api);
     const region = await card();
     await waitFor(() => expect(region.textContent).toContain("1Paid"));
     // The person may no longer read the question's data: its run would be refused, and so is
-    // the next window.
+    // the next window. The reading ends: its rows are out of date, with Refresh and no Retry,
+    // and the line under the card says why in the server's words.
     const refusal = "You do not have access to this question's data.";
     api.answer = () => ({ code: "forbidden", message: refusal });
     scrollPast(cardGrid(region), 2_500);
-    await waitFor(() => expect(region.querySelector(".hg-status")?.textContent).toContain(refusal));
+    await waitFor(() =>
+      expect(region.querySelector(".hg-status-text")?.textContent).toBe(
+        "These rows are out of date.",
+      ),
+    );
+    expect(region.querySelector(".hg-status button")?.textContent).toBe("Refresh");
+    expect(region.querySelector(".viz__footer")?.textContent).toBe(refusal);
     const unread = [...region.querySelectorAll("[role=row][data-state]")];
     expect(unread.length).toBeGreaterThan(0);
   });
