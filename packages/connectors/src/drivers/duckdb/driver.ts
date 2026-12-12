@@ -605,7 +605,7 @@ export async function streamStatement(
       const taken = chunkRows(current, types, next, meter, room, granted);
       next = taken.next;
       if (next >= current.rowCount) chunk = null;
-      if (taken.wants === undefined) return taken.rows;
+      if (taken.wants === undefined) return control.counted(taken.rows, meter.batchBytes);
       await untilStopped(room.ask(taken.wants), control);
       granted = true;
     }

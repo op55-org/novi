@@ -91,6 +91,10 @@ export function binaryText(byteLength: number): string {
   return `<${byteLength} bytes>`;
 }
 
+/** Whether `value` is one not taken in (`OversizeValue`). */
+const isOversize = (value: DriverValue): boolean =>
+  value !== null && typeof value === "object" && "oversize" in value;
+
 /**
  * The bytes of `row` a driver counts for it, as `valueBytes` counts them:
  * a value it did not take in (an `OversizeValue`) counts nothing.
@@ -159,7 +163,13 @@ export class ByteMeter {
    * after it is needed), or once the room is too short for another row as
    * large as the largest so far.
    */
-  add(row: DriverValue[]): boolean {
+  add(row: DriverValue[], measured?: number): boolean {
+    // Measured already (`rowBytes`), with nothing kept out, and within what remains whole: no
+    // value of it can pass what remains, so it is not measured again.
+    if (measured !== undefined && measured <= this.#remaining && !row.some(isOversize)) {
+      this.#remaining -= measured;
+      return this.#counted(row, measured, true);
+    }
     let more = true;
     let bytes = 0;
     for (let c = 0; c < row.length; c++) {
@@ -178,6 +188,11 @@ export class ByteMeter {
       this.#remaining -= size;
       bytes += size;
     }
+    return this.#counted(row, bytes, more);
+  }
+
+  /** Counts `bytes` of `row`, taken from what remains, in the batch and the room. */
+  #counted(row: DriverValue[], bytes: number, more: boolean): boolean {
     if (this.#room !== null && bytes > 0 && !this.#room.take(bytes)) {
       this.#remaining += bytes;
       droppedRow(row, bytes);

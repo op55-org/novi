@@ -835,7 +835,7 @@ class InfluxdbConnection implements Connection {
           batch.push(values);
           if (!meter.add(values)) break;
         }
-        return batch.length > 0 ? batch : (end ?? COMPLETE);
+        return batch.length > 0 ? control.counted(batch, meter.batchBytes) : (end ?? COMPLETE);
       },
       release: async () => this.#release(lease),
       translate: this.#translate,

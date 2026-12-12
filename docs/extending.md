@@ -942,7 +942,10 @@ statement by its label; the helpers are exported from `@novi/connectors`.
    ```
 
    Where the engine's row limit is set at `maxRows`, rows that reach it
-   end with `cutBy("rows")`.
+   end with `cutBy("rows")`. A batch you counted in the room as you built
+   it can be returned as `control.counted(rows, meter.batchBytes)`, so the
+   stream does not measure it again as it hands it over; a row measured
+   already goes to `meter.add(row, bytes)` with its size.
 4. **End.** `BatchStream` calls `release(complete)` once, whatever ended
    the rows: the cursor closes, a statement still running is stopped (and
    that stop handed to `lingering`), and the connection goes back, or is

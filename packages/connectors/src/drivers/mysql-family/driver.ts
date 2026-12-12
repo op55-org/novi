@@ -765,7 +765,7 @@ class MysqlFamilyConnection implements Connection {
       rows.listen(command);
       fields = await untilStopped(fieldsReady, control);
       const batch = await untilStopped(readRows(rows, BATCH_SIZE, meter), control);
-      first = batch.rows;
+      first = control.counted(batch.rows, meter.batchBytes);
       done = batch.done;
     } catch (error) {
       ended();
@@ -789,7 +789,7 @@ class MysqlFamilyConnection implements Connection {
         const batch = await untilStopped(readRows(rows, BATCH_SIZE, meter), control);
         done = batch.done;
         if (batch.rows.length === 0) return COMPLETE;
-        return batch.rows;
+        return control.counted(batch.rows, meter.batchBytes);
       },
       release: async () => {
         ended();

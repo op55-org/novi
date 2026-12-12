@@ -1,7 +1,7 @@
 import { NoviError, SQL_LANGUAGE } from "@novi/core";
 import pg from "pg";
 import Cursor from "pg-cursor";
-import { BATCH_BYTES, ByteMeter, batchBytes, droppedRow } from "../../batch-bytes.ts";
+import { BATCH_BYTES, ByteMeter, droppedRow, rowBytes } from "../../batch-bytes.ts";
 import {
   errorField,
   messageOf,
@@ -494,21 +494,25 @@ export class WirePool {
     const meter = new ByteMeter(options.maxBytes);
     const sizes = { rows: 0, bytes: 0 };
     const pending: DriverValue[][] = [];
+    /** Each pending row's bytes, as counted in the room (`rowBytes`): measured once. */
+    const pendingSizes: number[] = [];
     /** Bytes of `pending`, as counted in the room. */
     let pendingBytes = 0;
     const toBatch = (): DriverValue[][] => {
       meter.begin();
       let count = 0;
       while (count < pending.length) {
-        const more = meter.add(pending[count] as DriverValue[]);
+        const more = meter.add(pending[count] as DriverValue[], pendingSizes[count]);
         count++;
         if (!more) break;
       }
       sizes.rows += count;
       sizes.bytes += meter.batchBytes;
       const batch = pending.splice(0, count);
-      pendingBytes -= batchBytes(batch);
-      return batch;
+      pendingSizes.splice(0, count);
+      // What the meter counted is what leaves the room as the batch is handed over.
+      pendingBytes -= meter.batchBytes;
+      return control.counted(batch, meter.batchBytes);
     };
     /**
      * Counts a read's rows exactly, in place of what the gate counted as
@@ -517,10 +521,13 @@ export class WirePool {
      */
     const counted = (rows: unknown[][]): void => {
       const read = rows as DriverValue[][];
-      const exact = batchBytes(read);
+      const each = read.map(rowBytes);
+      let exact = 0;
+      for (const bytes of each) exact += bytes;
       const gated = lease.gate.counted;
       if (room.take(exact - gated)) {
         pending.push(...read);
+        pendingSizes.push(...each);
         pendingBytes += exact;
         return;
       }
@@ -529,6 +536,7 @@ export class WirePool {
       if (head === undefined) return;
       droppedRow(head, exact);
       pending.push(head);
+      pendingSizes.push(0);
     };
     /** Rows a read may bring by the bound of the columns' types; set once they are known. */
     let byTypes = BATCH_SIZE;
@@ -633,6 +641,7 @@ export class WirePool {
       release: () => {
         // Given back with the room: nothing of the run's rows outlives it.
         pending.length = 0;
+        pendingSizes.length = 0;
         pendingBytes = 0;
         return this.#finish(lease);
       },

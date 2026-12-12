@@ -963,7 +963,7 @@ class ClickHouseConnection implements Connection {
           batch.push(row);
           if (!meter.add(row)) break;
         }
-        return batch.length > 0 ? batch : (end ?? COMPLETE);
+        return batch.length > 0 ? control.counted(batch, meter.batchBytes) : (end ?? COMPLETE);
       },
       release: () => this.#release(lease),
       translate: this.#translate,

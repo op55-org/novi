@@ -51,6 +51,8 @@ export class RunControl {
    * a wait for its turn.
    */
   readonly room: RunRoom;
+  /** The batch built last, with the bytes it was counted in the room as; until it is handed over. */
+  #counted: { batch: DriverValue[][]; bytes: number } | null = null;
 
   constructor(options: RunOptions) {
     this.#signal = options.signal;
@@ -164,8 +166,26 @@ export class RunControl {
     return this.#reason !== null ? stoppedError(this.#reason) : error;
   }
 
+  /**
+   * Says what `batch` was counted in the room as when it was built (its
+   * meter's `batchBytes`), so it is not measured again as it is handed
+   * over (`BatchStream`); returns it.
+   */
+  counted(batch: DriverValue[][], bytes: number): DriverValue[][] {
+    this.#counted = { batch, bytes };
+    return batch;
+  }
+
+  /** What `batch` was counted as (`counted`), measured where it was not said; said once. */
+  countedBytes(batch: DriverValue[][]): number {
+    const counted = this.#counted;
+    this.#counted = null;
+    return counted?.batch === batch ? counted.bytes : batchBytes(batch);
+  }
+
   /** Stops watching. The run goes on to finish or fail by itself. */
   dispose(): void {
+    this.#counted = null;
     clearTimeout(this.#timer);
     this.#timer = undefined;
     this.#signal.removeEventListener("abort", this.#onAbort);
@@ -362,7 +382,7 @@ export class BatchStream implements AsyncIterator<DriverValue[][], RunEnd> {
    * value too large to hand over ends the rows after it.
    */
   #deliver(batch: DriverValue[][]): IteratorResult<DriverValue[][], RunEnd> {
-    this.#control.room.take(-batchBytes(batch));
+    this.#control.room.take(-this.#control.countedBytes(batch));
     if (endsOversize(batch)) {
       this.#ended = true;
       this.#end = cutBy("bytes");
