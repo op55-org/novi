@@ -3,7 +3,6 @@ import {
   newId,
   type ParameterValues,
   type Query,
-  type QueryColumn,
   type TableView,
   type ViewWindow,
 } from "@novi/core";
@@ -11,7 +10,7 @@ import type { ParameterWiring } from "@novi/query";
 import { and, eq } from "drizzle-orm";
 import { dashboardCards } from "../db/schema.ts";
 import { requireQuestionAt, visibleDashboard } from "./operations.ts";
-import { changedSince, readingTarget } from "./readings.ts";
+import { changedSince, readerOf, readingTarget } from "./readings.ts";
 import { type RunEnvironment, type RunSpec, runHeld } from "./run.ts";
 import { errorEvent, type RunStream } from "./stream.ts";
 
@@ -35,6 +34,8 @@ export interface WindowRequest {
   /** Skip the cache (Refresh). */
   fresh?: boolean | undefined;
   values: ParameterValues;
+  /** For a table of SQL: its columns as the run that answered the page read them, sealed. */
+  columns?: string | undefined;
 }
 
 /** Begins a window's stream as a run's begins, before anything is checked; returns its run's id. */
@@ -52,7 +53,6 @@ async function runWindow(
   spec: Omit<RunSpec, "runId" | "window" | "values" | "fresh">,
   target: string,
   request: WindowRequest,
-  columns: QueryColumn[] | null = null,
 ): Promise<void> {
   stream.state("", "running");
   try {
@@ -71,8 +71,8 @@ async function runWindow(
           view: request.view,
           window: request.window,
           token: request.reading,
-          columns,
-          binding: { reader: `user:${subject.userId}`, target },
+          columns: request.columns ?? null,
+          binding: { reader: readerOf(subject.userId), target },
         },
       },
     );
@@ -182,15 +182,11 @@ export async function cardWindow(
   );
 }
 
-/**
- * A window of the table of a query the client composed; for a query
- * written in SQL, with its columns as its run described them.
- */
+/** A window of the table of a query the client composed. */
 export async function queryWindow(
   env: RunEnvironment,
   stream: RunStream,
   query: Query,
-  columns: QueryColumn[] | undefined,
   request: WindowRequest,
 ): Promise<void> {
   await runWindow(
@@ -200,6 +196,5 @@ export async function queryWindow(
     { kind: "ad-hoc", origin: "composed", source: { type: "query", query } },
     readingTarget({ type: "query", query, values: request.values }),
     request,
-    columns ?? null,
   );
 }

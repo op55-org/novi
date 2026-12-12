@@ -158,10 +158,9 @@ describe("a new SQL query", () => {
     const sent = api.windowCalls[0];
     expect(sent?.path).toBe("/api/v1/queries/window");
     expect(sent?.body?.query).toMatchObject({ text: "SELECT id, total FROM orders" });
-    // Its columns as the run described them, without how their values travelled.
-    expect(sent?.body?.columns).toEqual(
-      columns.map(({ encoding: _encoding, ...described }) => described),
-    );
+    // Its columns as the run's answer carried them, sealed by the server, never as the page has them.
+    expect(sent?.body?.columns).toEqual(expect.stringMatching(/^sealed:/));
+    expect(sent?.body?.columns).toContain("SELECT id, total FROM orders");
     expect(await within(await answer()).findByText(/Read since/)).toBeDefined();
   });
 

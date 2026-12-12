@@ -12,6 +12,12 @@ import {
 export const RESULT_VERSION = 1;
 
 /**
+ * The longest a sealed list of an answer's columns may be, in characters
+ * (`ResultSet.sealedColumns`): a thousand columns' names and types, sealed.
+ */
+export const SEALED_COLUMNS_LENGTH = 1_048_576;
+
+/**
  * How one column's values travel. The encoding is chosen per column, never
  * per value, from the column's base type:
  *
@@ -161,6 +167,14 @@ export const resultSetSchema = z.object({
    * made by it. Absent, a table takes it to be the database's own.
    */
   textEquality: z.enum(["identical", "source"]).optional(),
+  /**
+   * Beside `readsOn` for an answer of SQL: its columns as the server read
+   * them, sealed for the person and the statement that ran. A window of
+   * its table sends it back (`columns` of the window routes), so the
+   * columns a window reads are the statement's own, never what a page
+   * says they are.
+   */
+  sealedColumns: z.string().min(1).max(SEALED_COLUMNS_LENGTH).optional(),
   /** How long the data source took, in milliseconds. */
   durationMs: z.number().min(0),
   /**

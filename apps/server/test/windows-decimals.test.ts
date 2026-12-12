@@ -4,7 +4,6 @@ import { join } from "node:path";
 import {
   datasourceRoutes,
   type NativeQuery,
-  type QueryColumn,
   type ResultSet,
   type RunEvent,
   resultRows,
@@ -36,7 +35,8 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "novi-decimals-"));
   const file = join(dir, "one.csv");
   writeFileSync(file, "a\n1\n");
-  server = await createTestServer({ engines: builtinEngines() });
+  // An answer of more rows than three is cut, and its table reads on in windows of up to three.
+  server = await createTestServer({ engines: builtinEngines(), runLimits: { maxRows: 3 } });
   admin = await server.setupAdmin();
   source = (
     await admin.ok(datasourceRoutes.create, {
@@ -66,9 +66,8 @@ const decimals = (rows: [number, string][]): NativeQuery => ({
 /** Every window of the query's table in windows of `limit`, and how the last one ended. */
 async function readOn(query: NativeQuery, view: TableView, limit: number) {
   const run = await runResult(admin, runRoutes.adHoc, { body: { query } });
-  const columns: QueryColumn[] = run.columns.map(
-    ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
-  );
+  const columns = run.sealedColumns;
+  if (columns === undefined) throw new Error("The answer was not cut, or carries no columns.");
   let reading: string | null = null;
   let after: string | null = null;
   const rows: Record<string, unknown>[] = [];

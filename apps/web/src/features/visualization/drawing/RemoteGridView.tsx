@@ -118,6 +118,7 @@ export function RemoteGridView({
     const made = tableSource({
       columns: result.columns,
       textEquality: result.textEquality,
+      sealedColumns: result.sealedColumns,
       read: (ask, signal) => latestReads.current.read(ask, signal),
       sorted: pageSort,
       grouped: groupedRef.current,

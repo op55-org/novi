@@ -2972,9 +2972,9 @@ stops the statement.
 
 | Route | Takes | Needs |
 | --- | --- | --- |
-| `POST /api/v1/questions/:id/window` | `revision`, the question's parameters, view, window, reading | What running the question as saved needs; `conflict` at another revision |
-| `POST /api/v1/dashboards/:id/cards/:cardId/window` | `revision`, `questionRevision`, the filters' values, view, window, reading | What running the card needs; `conflict` at other revisions |
-| `POST /api/v1/queries/window` | The query (structured or SQL), its parameters, view, window, reading; for SQL, its columns as its run described them (`columns`) | What running the query needs |
+| `POST /api/v1/questions/:id/window` | `revision`, the question's parameters, view, window, reading; for SQL, the answer's sealed columns (`columns`) | What running the question as saved needs; out of date (`conflict`) at another revision |
+| `POST /api/v1/dashboards/:id/cards/:cardId/window` | `revision`, `questionRevision`, the filters' values, view, window, reading; for SQL, the answer's sealed columns | What running the card needs; out of date at other revisions |
+| `POST /api/v1/queries/window` | The query (structured or SQL), its parameters, view, window, reading; for SQL, the answer's sealed columns | What running the query needs |
 
 **The order**
 
@@ -3039,10 +3039,18 @@ missing.
 - The question inside keeps a limit of its own and drops the run's row
   limit; the window's limit bounds the statement.
 - A question in SQL is the stage's source, as it is for a question built
-  on it. Its columns are those its run described: a saved question's as
-  saved, a composed query's as the browser sends them with each window.
-  The reading holds a digest of those its first window took, and a window
-  with others is refused as expired.
+  on it. Its columns are those the run that answered the page read: an
+  answer of SQL the limit cut carries them sealed with the installation's
+  key for the person and the statement (its data source, its text, and
+  its tags' values; `ResultSet.sealedColumns`), and each window sends
+  them back. A window opens them only for the same person and statement,
+  so a page cannot name or type a column otherwise than the statement
+  returns it, and a saved question with tags reads on under each set of
+  values, for anyone who runs it. Without them, a saved question's
+  remembered columns serve (its last run without values); without
+  either, the window says to run the SQL first. The reading holds a
+  digest of those its first window took, and a window with others is
+  refused as expired.
 - A place is compiled as the order's keys compared with its values, key by
   key, each in its key's direction with missing values last (`k1 > v1 OR
   (k1 = v1 AND k2 > v2)`, and so on), every value bound. A time is

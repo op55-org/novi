@@ -5,7 +5,6 @@ import {
   datasourceRoutes,
   type ErrorBody,
   type NativeQuery,
-  type QueryColumn,
   type RunEvent,
   runRoutes,
   SQL_LANGUAGE,
@@ -32,7 +31,7 @@ const BY_H: TableView = { version: 1, sort: [{ column: "h", direction: "asc" }] 
 let server: TestServer;
 let admin: TestClient;
 let query: NativeQuery;
-let columns: QueryColumn[];
+let columns: string;
 
 let dir: string;
 
@@ -63,9 +62,7 @@ beforeAll(async () => {
   // Run once, as the SQL editor runs it; cut by the row limit. Its windows carry its columns.
   const run = await runResult(admin, runRoutes.adHoc, { body: { query } });
   expect(run.truncated).toBe(true);
-  columns = run.columns.map(
-    ({ encoding: _encoding, lossy: _lossy, nonFinite: _nonFinite, ...column }) => column,
-  );
+  columns = run.sealedColumns ?? "";
 });
 
 afterAll(async () => {

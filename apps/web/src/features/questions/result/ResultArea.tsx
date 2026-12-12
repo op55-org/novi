@@ -212,7 +212,7 @@ export function ResultArea({
             revision: answers.revision,
             ...(answers.parameters === undefined ? {} : { parameters: answers.parameters }),
           }
-        : queryTarget(answers.query, answers.parameters, result),
+        : queryTarget(answers.query, answers.parameters),
     );
   }, [answers, result]);
   // Whether the table on screen reads on: its own line then says what the footer would.

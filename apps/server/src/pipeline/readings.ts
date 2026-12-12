@@ -3,8 +3,11 @@ import {
   BASE_TYPES,
   type BaseType,
   NoviError,
+  type Query,
   type QueryColumn,
+  queryColumnSchema,
   type ResultSet,
+  SEALED_COLUMNS_LENGTH,
   SQL_LANGUAGE,
   TABLE_VIEW_VERSION,
   type TableAccess,
@@ -30,6 +33,7 @@ import {
   type WindowQuery,
   wholeTable,
 } from "@novi/query";
+import { z } from "zod";
 import { seesAllRows } from "../access/checker.ts";
 import type { SecretBox } from "../platform/secret-box.ts";
 
@@ -83,8 +87,12 @@ export interface WindowRun {
    * null for a reading's first window. The run opens it once authorized.
    */
   token: string | null;
-  /** For a question written in SQL: its columns, as the client sent them; null when not sent. */
-  columns: QueryColumn[] | null;
+  /**
+   * For a question written in SQL: its columns as the run that answered
+   * the page read them, sealed (`sealColumns`), as the client sent them;
+   * null when not sent.
+   */
+  columns: string | null;
   /** What the reading is bound to: its token is sealed for it. */
   binding: ReadingBinding;
 }
@@ -172,6 +180,61 @@ export function changedSince(what: string): NoviError {
     `${what} changed since you opened it. Refresh the table to read it as it is now.`,
     { details: { reading: "expired" } },
   );
+}
+
+/** Who reads a table, as a reading and its columns are bound to them. */
+export const readerOf = (userId: string): string => `user:${userId}`;
+
+/**
+ * What a statement written in SQL is, as its columns are bound to it: its
+ * data source, its text, and the values its tags were given. A window of
+ * the same reads it again.
+ */
+export const writtenStatement = (
+  datasourceId: string,
+  query: Query,
+  tagValues: Record<string, unknown>,
+): string => digestOf(datasourceId, query, tagValues);
+
+const columnsSeal = (reader: string, statement: string) => ({
+  entity: "table-columns",
+  id: reader,
+  field: statement,
+});
+
+const sealedColumnsSchema = z.array(queryColumnSchema).min(1).max(1000);
+
+/**
+ * The columns a run of SQL read, sealed for the person and the statement
+ * (`writtenStatement`): what its table's windows read them as. Null where
+ * they are too many or too long to send.
+ */
+export function sealColumns(
+  secrets: Pick<SecretBox, "seal">,
+  reader: string,
+  statement: string,
+  columns: readonly QueryColumn[],
+): string | null {
+  if (!sealedColumnsSchema.safeParse(columns).success) return null;
+  const sealed = secrets.seal(JSON.stringify(columns), columnsSeal(reader, statement));
+  return sealed.length > SEALED_COLUMNS_LENGTH ? null : sealed;
+}
+
+/** The columns sealed for this person and statement; null where they were sealed for others. */
+export function openColumns(
+  secrets: Pick<SecretBox, "open">,
+  reader: string,
+  statement: string,
+  sealed: string,
+): QueryColumn[] | null {
+  try {
+    const held = sealedColumnsSchema.safeParse(
+      JSON.parse(secrets.open(sealed, columnsSeal(reader, statement))),
+    );
+    return held.success ? held.data : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A reading as its token, for the person and target it is bound to. */

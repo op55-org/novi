@@ -426,16 +426,19 @@ export class FakeDashboardApi {
             "There is no such card, or you do not have access to it.",
           );
         }
+        // Saved again since: out of date, as an expired reading is.
         if (body?.revision !== this.board.revision) {
           throw new NoviError(
             "conflict",
-            "This dashboard changed since you opened it. Reload it to read what it is now.",
+            "This dashboard changed since you opened it. Refresh the table to read it as it is now.",
+            { details: { reading: "expired" } },
           );
         }
         if (body?.questionRevision !== this.questions.get(card.questionId)?.revision) {
           throw new NoviError(
             "conflict",
-            "This card's question changed since you opened it. Reload the dashboard to read it.",
+            "This card's question changed since you opened it. Refresh the table to read it as it is now.",
+            { details: { reading: "expired" } },
           );
         }
         const fixture = this.windows.get(cardId);

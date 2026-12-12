@@ -77,6 +77,11 @@ export interface WindowAsk {
   reading: string | null;
   /** Skip the cache: every window of a reading begun by Refresh. */
   fresh: boolean;
+  /**
+   * For a table of SQL: the answer's columns as the server sealed them
+   * (`ResultSet.sealedColumns`), which its windows read.
+   */
+  columns?: string | undefined;
 }
 
 /**
@@ -110,6 +115,8 @@ export interface TableSourceOptions {
   sorted?: readonly SortKey[] | undefined;
   /** The columns the table groups by (`GridDrawing.groupBy`), which key its groups exactly. */
   grouped?: readonly string[] | undefined;
+  /** The answer's columns sealed (`ResultSet.sealedColumns`), sent with every window. */
+  sealedColumns?: string | undefined;
 }
 
 /** A source for Herceg's remote grid over windows of an answer (`tableSource`). */
@@ -333,7 +340,13 @@ export function tableSource(options: TableSourceOptions): TableSource {
     let answer: ViewWindowAnswer;
     try {
       answer = await options.read(
-        { view, window, reading: reading.token, fresh: reading.fresh },
+        {
+          view,
+          window,
+          reading: reading.token,
+          fresh: reading.fresh,
+          ...(options.sealedColumns === undefined ? {} : { columns: options.sealedColumns }),
+        },
         signal,
       );
     } catch (error) {

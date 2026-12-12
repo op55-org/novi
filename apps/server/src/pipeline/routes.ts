@@ -89,12 +89,14 @@ export function registerPipeline(router: Router, services: Services): void {
     reading: string | null;
     fresh?: boolean | undefined;
     parameters?: WindowRequest["values"] | undefined;
+    columns?: string | undefined;
   }): WindowRequest => ({
     view: body.view,
     window: body.window,
     reading: body.reading,
     fresh: body.fresh,
     values: body.parameters ?? {},
+    columns: body.columns,
   });
   router.streamRoute(runRoutes.questionWindow, async ({ subject, params, body, c }) =>
     stream(c.req.raw.signal, (writer, signal) =>
@@ -121,13 +123,7 @@ export function registerPipeline(router: Router, services: Services): void {
   );
   router.streamRoute(runRoutes.queryWindow, async ({ subject, body, c }) =>
     stream(c.req.raw.signal, (writer, signal) =>
-      queryWindow(
-        environment(subject, signal),
-        writer,
-        body.query,
-        body.columns,
-        windowRequest(body),
-      ),
+      queryWindow(environment(subject, signal), writer, body.query, windowRequest(body)),
     ),
   );
   router.streamRoute(runRoutes.downloadQuestion, async ({ subject, params, body, c }) =>

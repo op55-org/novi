@@ -124,13 +124,16 @@ import {
   INDISTINCT,
   listOf,
   NOT_SQL,
+  openColumns,
   openPlace,
   openReading,
   outOfReach,
   type Reading,
+  readerOf,
   readingExpired,
   readingOf,
   readsOnOf,
+  sealColumns,
   sealReading,
   severalSources,
   tooFar,
@@ -138,6 +141,7 @@ import {
   wholeTableEstimate,
   windowAnswer,
   windowOrder,
+  writtenStatement,
 } from "./readings.ts";
 import type { QueryScope } from "./scope.ts";
 import { DEFAULT_STATEMENT_LIMIT, type WorkClass } from "./shares.ts";
@@ -1303,12 +1307,26 @@ function nativeOfWindow(
   return { type: "native", query: root, values: need(context.bound, "load").tagValues };
 }
 
-/** The columns of a question written in SQL that a window reads, checked against its reading. */
+/**
+ * The columns of a question written in SQL that a window reads, checked
+ * against its reading: those the run that answered the page read, sealed
+ * for the person and the statement (`sealColumns`), or else those its
+ * saved question remembers. Never what the page says they are.
+ */
 function writtenColumns(context: RunContext): QueryColumn[] {
   const window = context.spec.window as WindowRun;
+  const sealed =
+    window.columns === null
+      ? null
+      : openColumns(
+          context.env.services.secrets,
+          window.binding.reader,
+          statementOf(context),
+          window.columns,
+        );
   const saved = context.question?.resultColumns ?? null;
-  const columns = saved !== null && saved.length > 0 ? saved : window.columns;
-  if (columns === null || columns.length === 0) {
+  const columns = sealed ?? (saved !== null && saved.length > 0 ? saved : null);
+  if (columns === null) {
     throw new NoviError(
       "invalid-request",
       "Run this SQL once before its table reads on, so Novi knows its columns.",
@@ -1318,6 +1336,38 @@ function writtenColumns(context: RunContext): QueryColumn[] {
   const reading = context.reading;
   if (reading !== null && reading.columns !== digest) throw expired();
   return columns;
+}
+
+/** What the run's statement written in SQL is, as its columns are sealed for it (`writtenStatement`). */
+function statementOf(context: RunContext): string {
+  return writtenStatement(
+    need(context.datasource, "load").id,
+    need(context.prepared, "prepare").root,
+    need(context.bound, "load").tagValues,
+  );
+}
+
+/**
+ * The answer's columns sealed for the person, where its table is of SQL,
+ * which reads on as it is or once a header sorts it
+ * (`ResultSet.sealedColumns`); nothing otherwise.
+ */
+function sealedColumnsOf(
+  context: RunContext,
+  columns: readonly ResultColumn[],
+): { sealedColumns?: string } {
+  const { subject } = context.env;
+  const root = need(context.prepared, "prepare").root;
+  if (subject.type !== "user" || root.type !== "native" || root.language !== SQL_LANGUAGE) {
+    return {};
+  }
+  const sealed = sealColumns(
+    context.env.services.secrets,
+    readerOf(subject.userId),
+    statementOf(context),
+    columns.map(({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column),
+  );
+  return sealed === null ? {} : { sealedColumns: sealed };
 }
 
 /**
@@ -2218,31 +2268,42 @@ async function normalize(context: RunContext): Promise<void> {
     rowCount: collected.rowCount,
     truncated: collected.truncated,
     ...(statement.someRows === undefined ? {} : { someRows: statement.someRows }),
-    // A result the limit cut says whether its table reads on: a question written by hand by its
-    // columns as they came, which only its language and a header's sort decide; and how its
-    // database finds texts equal, which its groups follow.
-    ...(collected.truncated && context.window === null
-      ? {
-          readsOn:
-            statement.readsOn ??
-            readsOnOf(
-              {
-                resolved: null,
-                columns,
-                unconditioned: unconditioned(need(context.prepared, "prepare")),
-              },
-              viewEngine(need(context.dialect, "load")),
-              context.language?.id ?? null,
-            ),
-          textEquality: need(context.dialect, "load").textOrderTotal ? "identical" : "source",
-        }
-      : {}),
+    ...(collected.truncated && context.window === null ? readsOnAnswer(context, columns) : {}),
     durationMs: executed.durationMs,
     computedAt: new Date(executed.computedAt).toISOString(),
     fromCache: context.fromCache,
     ...(executed.asOf === undefined ? {} : { asOf: new Date(executed.asOf).toISOString() }),
   };
   if (context.window !== null) answerWindow(context, executed.asOf ?? null);
+}
+
+/**
+ * What a result the limit cut says of its table: whether it reads on (a
+ * question written by hand by its columns as they came, which only its
+ * language and a header's sort decide), how its database finds texts
+ * equal, which its groups follow, and for SQL its columns, sealed.
+ */
+function readsOnAnswer(
+  context: RunContext,
+  columns: readonly ResultColumn[],
+): Pick<ResultSet, "readsOn" | "textEquality" | "sealedColumns"> {
+  const dialect = need(context.dialect, "load");
+  const readsOn =
+    need(context.statement, "compile").readsOn ??
+    readsOnOf(
+      {
+        resolved: null,
+        columns,
+        unconditioned: unconditioned(need(context.prepared, "prepare")),
+      },
+      viewEngine(dialect),
+      context.language?.id ?? null,
+    );
+  return {
+    readsOn,
+    textEquality: dialect.textOrderTotal ? "identical" : "source",
+    ...sealedColumnsOf(context, columns),
+  };
 }
 
 /**

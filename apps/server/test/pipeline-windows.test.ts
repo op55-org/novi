@@ -11,6 +11,7 @@ import {
   metadataRoutes,
   newId,
   type ParameterValues,
+  type Query,
   type QueryColumn,
   questionRoutes,
   type ResultSet,
@@ -28,6 +29,7 @@ import {
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { queryExecutions } from "../src/db/schema.ts";
+import { readerOf, sealColumns, writtenStatement } from "../src/pipeline/readings.ts";
 import {
   buildSampleWorld,
   type Person,
@@ -180,6 +182,18 @@ const smallQuery = (): StructuredQuery => ({
 /** The sample's rows for an SQL text, for expected answers. */
 const sample = (text: string, ...values: (string | number)[]): Row[] =>
   world.sample.prepare(text).all(...values) as Row[];
+
+/** Runs `work` with the server keeping at most `rows` rows of a run, as an answer the limit cuts. */
+async function withMaxRows<T>(rows: number, work: () => Promise<T>): Promise<T> {
+  const limits = world.server.services.pipeline.limits;
+  const before = limits.maxRows;
+  limits.maxRows = rows;
+  try {
+    return await work();
+  } finally {
+    limits.maxRows = before;
+  }
+}
 
 const questionAt = async (id: string) =>
   (await world.clients.admin.ok(questionRoutes.get, { params: { id } })).revision;
@@ -353,53 +367,148 @@ describe("a table read in windows", () => {
     );
   });
 
-  it("of SQL composed in the editor, with the columns its run described, and refused without them", async () => {
+  it("of SQL composed in the editor, with the columns its run read, sealed, and never the page's", async () => {
     const query = world.native("SELECT id, status, total FROM orders WHERE id <= 500");
-    const whole = outcome(
-      await runEvents(world.clients.analyst, runRoutes.adHoc, { body: { query } }),
-    );
-    if (!("result" in whole)) throw new Error(JSON.stringify(whole));
-    const columns: QueryColumn[] = whole.result.columns.map(
-      ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
-    );
     const view: TableView = {
       version: 1,
       sort: [{ column: "status", direction: "asc" }],
     };
     const ask =
-      (sent: QueryColumn[] | undefined): Target["window"] =>
+      (sent: string | undefined): Target["window"] =>
       (client, view, window, reading) =>
         runEvents(client, runRoutes.queryWindow, {
           body: { query, ...(sent ? { columns: sent } : {}), view, window, reading },
         });
-    const table: Target = { whole: async () => [], window: ask(columns) };
-    const read = await readAll(table, world.clients.analyst, view, 120);
-    if ("error" in read) throw new Error(JSON.stringify(read.error));
-    // No key, so rows that tie on the status go by every column after it.
-    expect(read.rows).toEqual(
-      sample("SELECT id, status, total FROM orders WHERE id <= 500 ORDER BY status, id, total"),
-    );
-    const none = refusalOf(
-      await ask(undefined)(world.clients.analyst, view, rowsAfter(null, 10), null),
-    );
-    expect(none).toMatchObject({
-      code: "invalid-request",
-      message: expect.stringMatching(/Run this SQL once/),
+    await withMaxRows(120, async () => {
+      // Cut by the row limit, the answer carries its columns sealed; its windows send them back.
+      const whole = outcome(
+        await runEvents(world.clients.analyst, runRoutes.adHoc, { body: { query } }),
+      );
+      if (!("result" in whole)) throw new Error(JSON.stringify(whole));
+      const sealed = whole.result.sealedColumns;
+      if (sealed === undefined) throw new Error("The answer carries no columns.");
+      const table: Target = { whole: async () => [], window: ask(sealed) };
+      const read = await readAll(table, world.clients.analyst, view, 120);
+      if ("error" in read) throw new Error(JSON.stringify(read.error));
+      // No key, so rows that tie on the status go by every column after it.
+      expect(read.rows).toEqual(
+        sample("SELECT id, status, total FROM orders WHERE id <= 500 ORDER BY status, id, total"),
+      );
+      const runFirst = {
+        code: "invalid-request",
+        message: expect.stringMatching(/Run this SQL once/),
+      };
+      // Without them, with columns the page wrote, with another statement's, and with another person's.
+      expect(
+        refusalOf(await ask(undefined)(world.clients.analyst, view, rowsAfter(null, 10), null)),
+      ).toMatchObject(runFirst);
+      const written = JSON.stringify(
+        whole.result.columns.map(({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => ({
+          ...column,
+          name: column.name === "id" ? "total" : column.name === "total" ? "id" : column.name,
+        })),
+      );
+      expect(
+        refusalOf(await ask(written)(world.clients.analyst, view, rowsAfter(null, 10), null)),
+      ).toMatchObject(runFirst);
+      const other = world.native("SELECT id, status, total FROM orders WHERE id <= 501");
+      const otherRun = outcome(
+        await runEvents(world.clients.analyst, runRoutes.adHoc, { body: { query: other } }),
+      );
+      if (!("result" in otherRun)) throw new Error(JSON.stringify(otherRun));
+      expect(
+        refusalOf(
+          await ask(otherRun.result.sealedColumns)(
+            world.clients.analyst,
+            view,
+            rowsAfter(null, 10),
+            null,
+          ),
+        ),
+      ).toMatchObject(runFirst);
+      expect(
+        refusalOf(await ask(sealed)(world.clients.admin, view, rowsAfter(null, 10), null)),
+      ).toMatchObject(runFirst);
+      // An answer the limit did not cut carries none: its table does not read on.
+      const small = outcome(
+        await runEvents(world.clients.analyst, runRoutes.adHoc, {
+          body: { query: world.native("SELECT id FROM orders WHERE id <= 3") },
+        }),
+      );
+      expect("result" in small && small.result.sealedColumns).toBeUndefined();
     });
-    // Other columns than its reading's: that reading no longer stands.
-    const first = answerOf(
-      await ask(columns)(world.clients.analyst, view, rowsAfter(null, 10), null),
-    );
-    const renamed = columns.map((column) => ({ ...column, displayName: `${column.displayName}!` }));
-    const other = refusalOf(
-      await ask(renamed)(
-        world.clients.analyst,
-        view,
-        rowsAfter(first.end.next, 10),
-        first.end.reading.token,
-      ),
-    );
-    expect(other).toMatchObject({ code: "conflict", details: { reading: "expired" } });
+  });
+
+  it("of a saved question in SQL with a tag, for its editor and a viewer, under each value", async () => {
+    const text = "SELECT id, status, total FROM orders WHERE status = {{status}}";
+    const id = (
+      await world.clients.admin.ok(questionRoutes.create, {
+        body: {
+          name: "Orders of a status, in SQL",
+          collectionId: world.ids.shared,
+          query: world.native(text, [{ name: "status", kind: "value", type: "text" }]),
+        },
+      })
+    ).id;
+    const revision = await questionAt(id);
+    const view: TableView = { version: 1, sort: [{ column: "id", direction: "desc" }] };
+    await withMaxRows(20, async () => {
+      for (const who of ["admin", "viewer"] as const) {
+        const sealedOf: Record<string, string> = {};
+        for (const status of ["Shipped", "Processing"]) {
+          const parameters = { status };
+          const whole = outcome(
+            await runEvents(world.clients[who], runRoutes.question, {
+              params: { id },
+              body: { parameters },
+            }),
+          );
+          if (!("result" in whole)) throw new Error(JSON.stringify(whole));
+          // In no order of its own: it reads on once a header sorts it.
+          expect(whole.result).toMatchObject({ truncated: true, readsOn: { code: "no-order" } });
+          const sealed = whole.result.sealedColumns;
+          if (sealed === undefined) throw new Error("The answer carries no columns.");
+          sealedOf[status] = sealed;
+          const table: Target = {
+            whole: async () => [],
+            window: (client, view, window, reading) =>
+              runEvents(client, runRoutes.questionWindow, {
+                params: { id },
+                body: { revision, parameters, columns: sealed, view, window, reading },
+              }),
+          };
+          const read = await readAll(table, world.clients[who], view, 20);
+          if ("error" in read) throw new Error(JSON.stringify({ who, status, ...read.error }));
+          expect({ who, status, rows: read.rows }).toEqual({
+            who,
+            status,
+            rows: sample(
+              "SELECT id, status, total FROM orders WHERE status = ? ORDER BY id DESC",
+              status,
+            ),
+          });
+        }
+        // Columns sealed under one value are not another's.
+        expect(
+          refusalOf(
+            await runEvents(world.clients[who], runRoutes.questionWindow, {
+              params: { id },
+              body: {
+                revision,
+                parameters: { status: "Processing" },
+                columns: sealedOf.Shipped,
+                view,
+                window: rowsAfter(null, 10),
+                reading: null,
+              },
+            }),
+          ),
+        ).toMatchObject({
+          code: "invalid-request",
+          message: expect.stringMatching(/Run this SQL once/),
+        });
+      }
+    });
   });
 
   it("in groups, a group's rows, and totals, each counted in the database", async () => {
@@ -1230,11 +1339,12 @@ describe("rows the database finds alike that are not the same", () => {
         stages: [{}],
       };
       const written = { ...world.native(`SELECT n, name FROM ${table}`), datasourceId: source };
-      const ran = outcome(await runEvents(admin, runRoutes.adHoc, { body: { query: written } }));
-      if (!("result" in ran)) throw new Error(JSON.stringify(ran));
-      const columns = ran.result.columns.map(
-        ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
+      // Cut by the row limit, as the editor's answer is where its table reads on.
+      const ran = outcome(
+        await withMaxRows(3, () => runEvents(admin, runRoutes.adHoc, { body: { query: written } })),
       );
+      if (!("result" in ran)) throw new Error(JSON.stringify(ran));
+      const columns = ran.result.sealedColumns;
       for (const [query, more] of [
         [built, {}],
         [written, { columns }],
@@ -1276,6 +1386,22 @@ describe("one person scrolling", () => {
     role: "dimension",
   });
 
+  /**
+   * The columns of `query`, one whole number `n`, sealed for the analyst as
+   * a run of it the limit cut seals them: these statements answer one row.
+   */
+  async function sealedFor(query: Query): Promise<string> {
+    const me = await world.clients.analyst.me();
+    const sealed = sealColumns(
+      world.server.services.secrets,
+      readerOf(me.user.id),
+      writtenStatement(world.ids.source, query, {}),
+      [integer("n")],
+    );
+    if (sealed === null) throw new Error("The columns were not sealed.");
+    return sealed;
+  }
+
   async function waitFor(check: () => boolean, ms = 30_000): Promise<void> {
     const until = Date.now() + ms;
     while (!check()) {
@@ -1291,10 +1417,11 @@ describe("one person scrolling", () => {
     const source = `source:${world.ids.source}`;
     await waitFor(() => pipeline.gate.running(source) === 0);
     const sent = pipeline.stops.sent;
+    const query = world.native(SECONDS(0, 40_000_000));
     const response = await rawRequest(world.server, world.clients.analyst, runRoutes.queryWindow, {
       body: {
-        query: world.native(SECONDS(0, 40_000_000)),
-        columns: [integer("n")],
+        query,
+        columns: await sealedFor(query),
         view: { version: 1, sort: [{ column: "n", direction: "asc" }] },
         window: rowsAfter(null, 100),
         reading: null,
@@ -1330,11 +1457,13 @@ describe("one person scrolling", () => {
     Object.assign(limits, { perUser: 1, userQueueLength: 3 });
     try {
       let settled = 0;
-      const flood = Array.from({ length: 20 }, (_, n) =>
+      const queries = Array.from({ length: 20 }, (_, n) => world.native(SECONDS(n)));
+      const sealed = await Promise.all(queries.map(sealedFor));
+      const flood = queries.map((query, n) =>
         runEvents(world.clients.analyst, runRoutes.queryWindow, {
           body: {
-            query: world.native(SECONDS(n)),
-            columns: [integer("n")],
+            query,
+            columns: sealed[n],
             view: { version: 1, sort: [{ column: "n", direction: "asc" }] },
             window: rowsAfter(null, 10),
             reading: null,

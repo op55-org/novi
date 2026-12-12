@@ -6,7 +6,7 @@ import {
   querySchema,
   structuredQuerySchema,
 } from "../query.ts";
-import { queryColumnSchema, runEventSchema } from "../result.ts";
+import { runEventSchema, SEALED_COLUMNS_LENGTH } from "../result.ts";
 import { defineRoute } from "../route.ts";
 import { tableViewSchema, viewWindowSchema } from "../view.ts";
 import { idParamsSchema } from "./common.ts";
@@ -132,13 +132,16 @@ export type DashboardDraftRun = z.infer<typeof dashboardDraftRunSchema>;
 /**
  * What every window route takes: the view, the window, and the reading's
  * token from an earlier window's answer (null starts a reading). `fresh`
- * skips the cache, for Refresh, which starts a reading.
+ * skips the cache, for Refresh, which starts a reading. For a table of
+ * SQL, `columns` is the answer's `sealedColumns`, as its run gave it: the
+ * columns its windows read, which the reading holds from its first window.
  */
 const windowShape = {
   view: tableViewSchema,
   window: viewWindowSchema,
   reading: z.string().min(1).max(4096).nullable(),
   fresh: z.boolean().optional(),
+  columns: z.string().min(1).max(SEALED_COLUMNS_LENGTH).optional(),
 };
 
 export const runRoutes = {
@@ -237,12 +240,6 @@ export const runRoutes = {
       query: querySchema,
       /** Values for a native query's tags, by tag name. */
       parameters: parameterValuesSchema.optional(),
-      /**
-       * For a query written in SQL: its columns, as its run described them.
-       * The reading holds them from its first window; a window with others
-       * is refused.
-       */
-      columns: z.array(queryColumnSchema).max(1000).optional(),
       ...windowShape,
     }),
     response: runEventSchema,

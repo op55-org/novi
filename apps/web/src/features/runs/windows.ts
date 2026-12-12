@@ -3,8 +3,6 @@ import {
   NoviError,
   type ParameterValues,
   type Query,
-  type QueryColumn,
-  type ResultColumn,
   type ResultSet,
   routeUrl,
   runRoutes,
@@ -31,8 +29,10 @@ import { runError } from "./events.ts";
  * - `question`: a saved question as saved, at the revision the page shows.
  * - `card`: a dashboard's card as the dashboard saved it, under the
  *   filters' values its answer ran with, at the revisions the page read.
- * - `query`: a query the page composed; for SQL, with the columns its run
- *   described, which the reading holds.
+ * - `query`: a query the page composed.
+ *
+ * A table of SQL sends its answer's columns as the server sealed them
+ * (`WindowAsk.columns`), which the reading holds.
  */
 export type WindowTarget =
   | {
@@ -53,31 +53,11 @@ export type WindowTarget =
       kind: "query";
       query: Query;
       parameters?: ParameterValues | undefined;
-      columns?: QueryColumn[] | undefined;
     };
 
-/** A composed SQL query's columns as its run described them, as a window route takes them. */
-export function queryColumns(columns: readonly ResultColumn[]): QueryColumn[] {
-  return columns.map(({ encoding: _encoding, lossy: _lossy, nonFinite: _nonFinite, ...column }) => {
-    return column;
-  });
-}
-
-/**
- * The target of a composed query's table: a SQL query's carries its
- * result's columns, which the server holds the reading to.
- */
-export function queryTarget(
-  query: Query,
-  parameters: ParameterValues | undefined,
-  result: ResultSet,
-): WindowTarget {
-  return {
-    kind: "query",
-    query,
-    ...(parameters === undefined ? {} : { parameters }),
-    ...(query.type === "native" ? { columns: queryColumns(result.columns) } : {}),
-  };
+/** The target of a composed query's table. */
+export function queryTarget(query: Query, parameters: ParameterValues | undefined): WindowTarget {
+  return { kind: "query", query, ...(parameters === undefined ? {} : { parameters }) };
 }
 
 /** Reads windows of `target` through its window route. */
@@ -104,6 +84,7 @@ export async function readWindow(
     window: ask.window,
     reading: ask.reading,
     ...(ask.fresh ? { fresh: true } : {}),
+    ...(ask.columns === undefined ? {} : { columns: ask.columns }),
   };
   const values = target.parameters === undefined ? {} : { parameters: target.parameters };
   let url: string;
@@ -127,7 +108,6 @@ export async function readWindow(
       body = {
         query: target.query as unknown as Json,
         ...values,
-        ...(target.columns === undefined ? {} : { columns: target.columns as unknown as Json }),
         ...shape,
       };
       break;

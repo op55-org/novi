@@ -116,6 +116,14 @@ function runOf(
   };
 }
 
+/**
+ * The columns of an answer of SQL as the fake seals them: for its text and
+ * values, as the server's seal opens only for the same statement.
+ */
+function sealedColumnsOf(sql: NativeQuery, parameters: ParameterValues | undefined): string {
+  return `sealed:${JSON.stringify({ text: sql.text, parameters: parameters ?? {} })}`;
+}
+
 /** The server's words for a query the person may see saved questions on but not build. */
 const NOT_YOURS_TO_BUILD =
   "You may see saved questions on this data, but not build your own on it. Ask an administrator for query access.";
@@ -274,7 +282,8 @@ export class FakeQuestionApi {
         parameters: body?.parameters as ParameterValues | undefined,
       });
       // As the server: a window is refused what running its question is refused, at another
-      // revision than the question's, and, for SQL composed in the editor, without its columns.
+      // revision than the question's (out of date), and, for SQL, without the columns a run of
+      // the same statement under the same values sealed, or else those its saved question keeps.
       return windowStream(async () => {
         const refused = this.refusal(run);
         if (refused) {
@@ -287,11 +296,19 @@ export class FakeQuestionApi {
         if (saved && body?.revision !== saved.revision) {
           throw new NoviError(
             "conflict",
-            "This question changed since you opened it. Reload it to read what it is now.",
+            "This question changed since you opened it. Refresh the table to read it as it is now.",
+            { details: { reading: "expired" } },
           );
         }
-        if (run.sql && !Array.isArray(body?.columns)) {
-          throw new NoviError("invalid-request", "A table of SQL reads on with its columns.");
+        const sql = run.sql ?? (saved?.query.type === "native" ? saved.query : null);
+        if (sql !== null && body?.columns !== sealedColumnsOf(sql, run.parameters)) {
+          const kept = saved !== undefined && saved.resultColumns.length > 0;
+          if (!kept) {
+            throw new NoviError(
+              "invalid-request",
+              "Run this SQL once before its table reads on, so Novi knows its columns.",
+            );
+          }
         }
         if (this.windows === null) {
           throw new NoviError("unsupported", "This data source's engine cannot read a table on.");
@@ -326,9 +343,13 @@ export class FakeQuestionApi {
         ) {
           this.questions.set(saved.id, { ...saved, resultColumns: answered.columns });
         }
-        return [
-          { type: "result", result: answered, ...(saved ? { revision: saved.revision } : {}) },
-        ];
+        // As the server: an answer of SQL the limit cut carries its columns, sealed.
+        const sql = run.sql ?? (saved?.query.type === "native" ? saved.query : null);
+        const result =
+          sql !== null && answered.truncated
+            ? { ...answered, sealedColumns: sealedColumnsOf(sql, run.parameters) }
+            : answered;
+        return [{ type: "result", result, ...(saved ? { revision: saved.revision } : {}) }];
       };
       return stream(events, this.runsGate, signal, [
         { type: "started", runId: `run-${this.runs.length}` },
