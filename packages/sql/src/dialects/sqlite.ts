@@ -323,6 +323,8 @@ export const sqlite: Dialect = {
   limit: limitClause,
   offset: offsetClause,
   textOrderTotal: true,
+  // `BINARY` compares the bytes of the text, whatever the column's collation (`NOCASE`, `RTRIM`).
+  textBytes: { order: (text) => sql`CAST(${text} AS TEXT) COLLATE BINARY` },
   // A rowid table is kept in rowid order, which an integer primary key is,
   // and any other key has an index; SQLite reads either in order and drops
   // the sort ("Sorting By Rowid", the query planner's documentation).

@@ -22,6 +22,7 @@ import {
   isViewRefusal,
   type Place,
   placeAfter,
+  placeStands,
   type ReadingOrder,
   type ResolvedQuery,
   readingOrder,
@@ -332,6 +333,14 @@ export const INDISTINCT =
   "This table cannot read on past these rows: the rows after them are alike in everything it is sorted by, so nothing tells them apart. Add a column that tells them apart, or summarize the table.";
 
 /**
+ * Why a list stops where a window ends at the place it was read from
+ * (`placeStands`): the database finds rows alike that Novi does not, so
+ * reading on would read the same rows again.
+ */
+export const UNTOLD =
+  "This table cannot read on past these rows: the database finds some of them alike, so they cannot be told apart. Filter the table, or download it.";
+
+/**
  * The order a window's list is read in, or why a table cannot read on. A
  * window of groups or totals needs no order of rows: only a question whose
  * rows a limit of its own picks in no particular order refuses those.
@@ -447,7 +456,8 @@ function withoutHidden(result: ResultSet, hidden: readonly string[]): ResultSet 
  * of groups, each group's counts, taken out of the result. The columns its
  * place alone reads are taken out too. A place that would count more rows
  * alike in every key than a window may skip ends the list in words of its
- * own (`INDISTINCT`).
+ * own (`INDISTINCT`), as does a window that ends where it was read from
+ * (`UNTOLD`): a list always moves on, or says why it cannot.
  */
 export function windowAnswer(
   input: WindowAnswerInput,
@@ -473,7 +483,8 @@ export function windowAnswer(
         at.map((index) => valueAt(read.data[index] ?? [], row)),
       );
       const place = placeAfter(rows, types, input.place, window.skip, built.exact);
-      if (place !== null && place.equal > input.maxSkipRows) stop = INDISTINCT;
+      if (placeStands(rows, types, input.place, built.exact)) stop = UNTOLD;
+      else if (place !== null && place.equal > input.maxSkipRows) stop = INDISTINCT;
       else if (place !== null) {
         next = sealPlace(input.secrets, input.readingId, input.list, place);
         if (next === null)

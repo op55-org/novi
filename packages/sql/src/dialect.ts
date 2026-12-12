@@ -343,6 +343,22 @@ export interface ReadContext {
  * is its first occurrence, and one it skips is read with the offset before
  * the change (02:30 on a night clocks go from 02:00 to 03:00 is 03:30).
  */
+/**
+ * A dialect's comparison of text by its bytes (`Dialect.textBytes`).
+ * `order` gives text, a column's or bound text, as a value that sorts and
+ * compares by the bytes of its UTF-8 text: two values of it are equal
+ * exactly when the texts are the same. Where the text a column's value is
+ * compared as differs from the value as the driver reads it (PostgreSQL's
+ * `char(n)`, read with its trailing blanks and cast to text without them),
+ * `text` gives that text, which a window reads beside the column and a
+ * place holds; where absent, a place holds the column's value, and
+ * `order` of it bound as text compares as `order` of the column does.
+ */
+export interface TextBytes {
+  order(text: Sql): Sql;
+  text?: ((value: Sql) => Sql) | undefined;
+}
+
 /** A dialect's exact text of a time and its reading back (`TimeDialect.exactTime`). */
 export interface ExactTime {
   write(value: Compiled): Sql;
@@ -696,13 +712,25 @@ export interface Dialect extends RenderTarget {
    */
   offset: ((rows: number) => Sql) | null;
   /**
-   * Whether the engine's text compares equal only when it is the same text
-   * (its order is of bytes or code points, not a collation that sets case,
-   * accents, or blanks aside), so rows of a table without a key that tie on
-   * every column are the same rows. Where it is not, such a table does not
-   * read on.
+   * Whether the engine's text, as its columns hold it unless they say
+   * otherwise, compares equal only when it is the same text (its order is
+   * of bytes or code points, not a collation that sets case, accents, or
+   * blanks aside): what a result tells a table of its equality
+   * (`ResultSet.textEquality`). A column may still say otherwise (SQLite's
+   * `COLLATE NOCASE`, PostgreSQL's `citext`), so a table's reading does not
+   * rest on it (`textBytes`).
    */
   textOrderTotal: boolean;
+  /**
+   * How text is compared by its bytes, whatever a column's collation: what
+   * breaks ties between rows of a table without a key that are alike as the
+   * engine compares them but not the same text, so that rows Novi counts as
+   * tied are those the database does (`ReadingKey.bytes` of `@novi/query`).
+   * `own` where the engine compares text so always (no column has a
+   * collation of its own); null where it cannot be written, so such a
+   * table does not read on.
+   */
+  textBytes: TextBytes | "own" | null;
   /**
    * The columns, in order, by which the engine reads a table's rows at no
    * more cost than in no order, from what its driver reports of the table

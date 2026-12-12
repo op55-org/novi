@@ -2989,11 +2989,31 @@ always one that was asked for (`readingOrder`):
   column of the key is in the answer. Only a key the engine enforces
   (`primaryKey`) is trusted to be unique, as for joins.
 - Without a key, by every other column of the answer, ascending. Each
-  must sort, and text only where the engine's order of text is total;
-  otherwise the table does not read on (`unsortable`), and says so. Rows
-  equal in every column are told apart by how many of them a place has
-  passed. So ClickHouse, Redshift, InfluxDB, a join, and a question in
-  SQL read on.
+  must sort; otherwise the table does not read on (`unsortable`), and
+  says so. Rows equal in every column are told apart by how many of them
+  a place has passed, so Novi and the database must agree on which rows
+  are equal. A collation can call text equal that is not the same (`a`
+  and `A` under SQLite's `NOCASE`, PostgreSQL's `citext` or a
+  nondeterministic collation; `a` and `a ` where trailing blanks pad;
+  `é` and `e` with its accent apart under DuckDB's `NFC`), so text is
+  sorted, and a place compares it, by its bytes (`Dialect.textBytes`,
+  `PLACE_BYTES`): after the column where the person sorts by it, which
+  still sorts as the database sorts it, and alone where it only breaks
+  ties. ClickHouse's and InfluxDB's text is its bytes already. Redshift's
+  dialect writes no comparison by bytes, so there a table without a key
+  and with text does not read on. So a join and a question in SQL read on
+  everywhere else.
+- Where a place stops at the first time (Redshift and InfluxDB, below),
+  it counts the rows that share the keys before it, so text among them is
+  followed by its bytes too, and on Redshift such an order is refused.
+- Doubles a person cannot tell apart are equal to the database too: zero
+  and minus zero; not a number, the infinities, and missing, which a
+  dialect makes missing where they are compared (`finite`). An exact
+  decimal is compared with a place's value as its digits, bound exactly,
+  not as a double, which an engine would compare a decimal with as two
+  doubles (so `0.10000000000000000001` would be equal to `0.1` there and
+  left unread); a window that holds a decimal a double does not stops
+  (below).
 - No sort is added to a run that asked for none, but for one case: a
   statement with no condition at all (no filter, no row policy) reading
   one table whole, on an engine whose files say it reads that table in
@@ -3061,6 +3081,13 @@ to 2.1 s after a place). So:
   longer, or a number the place would hold has more digits than the
   answer carries exactly, the list stops there with `stop`, and the table
   says why and what to do (sort by another column, or filter).
+- A reading always moves on or says why it cannot. A window whose last
+  row is at the place it was read from, past a row that is not
+  (`placeStands`), which no order can give, would read the same rows
+  again: the list stops there (`stop`), saying the rows cannot be told
+  apart, and to filter the table or download it. The order above keeps
+  it from happening; this keeps a database that disagrees from reading
+  without end.
 - The table's source in the browser keeps each place by the offset it
   stands at, and reads a window from the nearest place before it,
   skipping the difference. While a list's length is not known, the
@@ -3203,8 +3230,10 @@ version. A question and each card keep their own.
 - In the database, text groups as the engine compares it. Where a dialect
   says its text compares as more than its bytes (`textOrderTotal: false`:
   MySQL's and MariaDB's usual collations set case and trailing blanks
-  aside), "a" and "A" can be one group, where a table drawn from its
-  answer keeps them apart.
+  aside), or a column's collation says so (SQLite's `NOCASE`,
+  PostgreSQL's `citext`), "a" and "A" can be one group, where a table
+  drawn from its answer keeps them apart. A group's value is one as the
+  database groups it, so no two groups of a level tie.
 
 **Values**
 

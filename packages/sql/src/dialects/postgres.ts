@@ -309,6 +309,12 @@ export const postgres: Dialect = {
   limit: limitClause,
   offset: offsetClause,
   textOrderTotal: true,
+  // "C" compares bytes, past `citext`'s folding and a nondeterministic collation's equality, once
+  // the value is text: which drops a `char(n)`'s trailing blanks, so a place holds the text.
+  textBytes: {
+    order: (text) => sql`CAST(${text} AS TEXT) COLLATE "C"`,
+    text: (value) => sql`CAST(${value} AS TEXT)`,
+  },
   // A primary key has a B-tree index, which gives the first rows in its
   // order without reading the rest ("Indexes and ORDER BY").
   freeOrder: singleKeyOrder,

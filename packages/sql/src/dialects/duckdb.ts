@@ -487,6 +487,8 @@ export const duckdb: Dialect = {
   limit: limitClause,
   offset: offsetClause,
   textOrderTotal: true,
+  // A blob compares by its bytes; a cast to text keeps a column's collation (`NOCASE`, `NFC`).
+  textBytes: { order: (text) => sql`encode(CAST(${text} AS VARCHAR))` },
   // No order is free: a key's index serves lookups and joins, not order.
   // A limit with no order takes rows in the order they were inserted.
   mapError(error) {

@@ -587,6 +587,8 @@ export const clickhouse: Dialect = {
   limit: limitClause,
   offset: offsetClause,
   textOrderTotal: true,
+  // Strings compare by their bytes, and no column has a collation of its own.
+  textBytes: "own",
   // A MergeTree table is read in its sorting key's order, and stops at a
   // limit, where the order starts with the key (`optimize_read_in_order`,
   // on by default; "Optimization of Data Reading" under ORDER BY).

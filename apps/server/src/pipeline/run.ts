@@ -39,6 +39,7 @@ import {
   type WeekStart,
 } from "@novi/core";
 import {
+  isViewRefusal,
   type Listing,
   listingQuery,
   outputColumns,
@@ -64,6 +65,7 @@ import {
   renderNative,
   type SqlParam,
   templatePlace,
+  viewEngine,
 } from "@novi/sql";
 import { and, eq } from "drizzle-orm";
 import { unseen, unseenSource } from "../access/checker.ts";
@@ -1254,12 +1256,6 @@ function tableAccessOf(context: RunContext, table: TableSource): TableAccess | u
 const unconditioned = (prepared: PreparedRun): boolean =>
   [...prepared.policies.values()].every((policy) => policy === undefined);
 
-/** What reading a view of a question needs of its dialect. */
-const viewEngine = (dialect: Dialect) => ({
-  freeOrder: dialect.freeOrder ?? (() => []),
-  textOrderTotal: dialect.textOrderTotal,
-});
-
 /**
  * A question written by hand, as the question a window's view is of: SQL
  * only, as for a question built on it. Its columns are the saved
@@ -1361,8 +1357,11 @@ function compileWindow(
     order,
     window,
     place,
-    exactTimes: dialect.time.exactTime !== null,
+    engine: viewEngine(dialect),
   });
+  if (isViewRefusal(built)) {
+    throw new NoviError("unsupported", built.message, { details: { reading: built.code } });
+  }
   if (built === null) {
     throw new NoviError(
       "invalid-request",

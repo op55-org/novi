@@ -584,6 +584,9 @@ export const redshift: Dialect = {
   limit: limitClause,
   offset: offsetClause,
   textOrderTotal: false,
+  // A collation may set case aside, and text compares without its trailing blanks; it is not
+  // written by its bytes here.
+  textBytes: null,
   // No order is free: a sort key's order is still a sort of every row
   // read, where a limit with no order stops the scan.
   mapError(error) {

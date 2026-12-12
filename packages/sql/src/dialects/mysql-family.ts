@@ -731,6 +731,9 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     offset: offsetClause,
     // Its collations set case, accents, and trailing blanks aside.
     textOrderTotal: false,
+    // A binary string compares by its bytes, trailing blanks too (no collation pads it), once the
+    // text is in one character set whatever the column's.
+    textBytes: { order: (text) => sql`CAST(CONVERT(${text} USING utf8mb4) AS BINARY)` },
     // InnoDB keeps a table in its primary key's order (its clustered index),
     // and other engines' keys have an index read in order.
     freeOrder: singleKeyOrder,

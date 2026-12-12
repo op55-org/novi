@@ -1,5 +1,6 @@
 import { copyFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
   call,
   col,
@@ -1087,6 +1088,87 @@ describe("what one window may cost", () => {
       );
     } finally {
       Object.assign(limits, before);
+    }
+  });
+});
+
+describe("rows the database finds alike that are not the same", () => {
+  // Text that ignores case and trailing blanks, with no key: the database ties rows Novi must
+  // not count as one, or a reading repeats them without end.
+  const ROWS: [number, string][] = [
+    [1, "A"],
+    [1, "a"],
+    [1, "A"],
+    [1, "a"],
+    [1, "a "],
+    [2, "b"],
+    [2, "B"],
+    [3, "c"],
+  ];
+  let source: string;
+  beforeAll(async () => {
+    const path = join(dirname(world.samplePath), "windows-alike.sqlite");
+    const db = new DatabaseSync(path);
+    db.exec(
+      "CREATE TABLE folded (n INTEGER NOT NULL, name TEXT COLLATE NOCASE NOT NULL); CREATE TABLE trimmed (n INTEGER NOT NULL, name TEXT COLLATE RTRIM NOT NULL)",
+    );
+    for (const table of ["folded", "trimmed"]) {
+      const insert = db.prepare(`INSERT INTO ${table} VALUES (?, ?)`);
+      for (const [n, name] of ROWS) insert.run(n, name);
+    }
+    db.close();
+    const created = await world.clients.admin.ok(datasourceRoutes.create, {
+      body: { name: "Alike", engine: "sqlite", settings: { path }, access: "none" },
+    });
+    source = created.id;
+    await world.server.services.jobs.runDue();
+  });
+
+  /** Rows in an order of their own, to compare as the rows held. */
+  const held = (rows: Row[]) => rows.map((row) => JSON.stringify(row)).sort();
+
+  it("reads every row once, in windows of 1, 2, and 3, sorted by each column both ways, as built and in SQL", async () => {
+    const admin = world.clients.admin;
+    const expected = held(ROWS.map(([n, name]) => ({ n, name })));
+    for (const table of ["folded", "trimmed"]) {
+      const built: StructuredQuery = {
+        type: "structured",
+        version: 1,
+        datasourceId: source,
+        source: { type: "table", schema: null, table },
+        stages: [{}],
+      };
+      const written = { ...world.native(`SELECT n, name FROM ${table}`), datasourceId: source };
+      const ran = outcome(await runEvents(admin, runRoutes.adHoc, { body: { query: written } }));
+      if (!("result" in ran)) throw new Error(JSON.stringify(ran));
+      const columns = ran.result.columns.map(
+        ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
+      );
+      for (const [query, more] of [
+        [built, {}],
+        [written, { columns }],
+      ] as const) {
+        for (const column of ["n", "name"])
+          for (const direction of ["asc", "desc"] as const)
+            for (const limit of [1, 2, 3]) {
+              const view: TableView = { version: 1, sort: [{ column, direction }] };
+              const read = await readAll(
+                {
+                  whole: (client) => runEvents(client, runRoutes.adHoc, { body: { query } }),
+                  window: (client, view, window, reading) =>
+                    runEvents(client, runRoutes.queryWindow, {
+                      body: { query, view, window, reading, ...more },
+                    }),
+                },
+                admin,
+                view,
+                limit,
+              );
+              const label = { table, sql: query.type, column, direction, limit };
+              if ("error" in read) throw new Error(JSON.stringify({ label, ...read }));
+              expect({ label, rows: held(read.rows) }).toEqual({ label, rows: expected });
+            }
+      }
     }
   });
 });

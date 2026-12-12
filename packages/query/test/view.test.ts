@@ -2,13 +2,18 @@ import type { Expr, QueryColumn, StructuredQuery, TableView } from "@novi/core";
 import { call, col, lit, metadataFrom, TABLE_VIEW_VERSION } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
+  GROUP_VALUE,
   isViewRefusal,
   outputColumns,
+  PLACE_BYTES,
+  PLACE_BYTES_COMPARE,
+  PLACE_BYTES_TEXT,
   PLACE_COMPARE,
   PLACE_TEXT,
   type Place,
   placeAfter,
   placeCondition,
+  placeStands,
   type ReadingOrder,
   type ResolvedQuery,
   readingOrder,
@@ -34,8 +39,11 @@ const view = (more: Partial<TableView> = {}): TableView => ({
   ...more,
 });
 
-/** An engine whose text order is total and which reads no table in an order for nothing. */
-const ENGINE: ViewEngine = { freeOrder: () => [], textOrderTotal: true };
+/**
+ * An engine whose text compares by its bytes, which gives times back exactly,
+ * and which reads no table in an order for nothing.
+ */
+const ENGINE: ViewEngine = { freeOrder: () => [], textBytes: "own", exactTimes: true };
 
 const orderOf = (
   query: StructuredQuery,
@@ -244,7 +252,7 @@ describe("the order a reading's windows share", () => {
 
   it("is not added to a question that asked for none, unless the engine reads the whole table in it for nothing", () => {
     expect(codeOf(orderOf(ordersQuery(), view()))).toBe("no-order");
-    const free: ViewEngine = { freeOrder: () => ["id"], textOrderTotal: true };
+    const free: ViewEngine = { ...ENGINE, freeOrder: () => ["id"] };
     expect(orderOf(ordersQuery(), view(), free)).toEqual({
       keys: [{ column: "id", direction: "asc" }],
       unique: true,
@@ -304,7 +312,7 @@ describe("the order a reading's windows share", () => {
       source: { type: "question", questionId: QUESTION },
       stages: [{}],
     };
-    const loose: ViewEngine = { freeOrder: () => [], textOrderTotal: false };
+    const loose: ViewEngine = { ...ENGINE, textBytes: null };
     const refused = orderOf(
       query,
       view({ sort: [{ column: "sum_total", direction: "desc" }] }),
@@ -317,6 +325,70 @@ describe("the order a reading's windows share", () => {
         orderOf(ordersQuery(), view({ sort: [{ column: "status", direction: "asc" }] }), loose),
       ),
     ).toBe("read");
+  });
+
+  it("breaks ties in text by its bytes, after however it is sorted, where the engine compares text by a collation", () => {
+    const query: StructuredQuery = {
+      type: "structured",
+      version: 1,
+      datasourceId: DATASOURCE,
+      source: { type: "question", questionId: QUESTION },
+      stages: [{}],
+    };
+    const collated: ViewEngine = { ...ENGINE, textBytes: "written" };
+    expect(
+      orderOf(query, view({ sort: [{ column: "sum_total", direction: "desc" }] }), collated),
+    ).toEqual({
+      keys: [
+        { column: "sum_total", direction: "desc" },
+        { column: "category", direction: "asc", bytes: true },
+      ],
+      unique: false,
+    });
+    // A person's sort of text is the database's; its bytes come right after it.
+    expect(
+      orderOf(query, view({ sort: [{ column: "category", direction: "desc" }] }), collated),
+    ).toEqual({
+      keys: [
+        { column: "category", direction: "desc" },
+        { column: "category", direction: "desc", bytes: true },
+        { column: "sum_total", direction: "asc" },
+      ],
+      unique: false,
+    });
+  });
+
+  it("tells text before a time apart by its bytes where a place stops at the time, or refuses where it cannot", () => {
+    const sorted = view({
+      sort: [
+        { column: "status", direction: "asc" },
+        { column: "created_at", direction: "desc" },
+      ],
+    });
+    const cut: ViewEngine = { ...ENGINE, exactTimes: false, textBytes: "written" };
+    expect(orderOf(ordersQuery(), sorted, cut)).toEqual({
+      keys: [
+        { column: "status", direction: "asc" },
+        { column: "status", direction: "asc", bytes: true },
+        { column: "created_at", direction: "desc" },
+        { column: "id", direction: "asc", present: true },
+      ],
+      unique: true,
+    });
+    expect(codeOf(orderOf(ordersQuery(), sorted, { ...cut, textBytes: null }))).toBe("unsortable");
+    // Where times are held exactly, or text is its bytes, the key alone tells rows apart.
+    for (const engine of [
+      { ...cut, exactTimes: true },
+      { ...cut, textBytes: "own" as const },
+    ])
+      expect(orderOf(ordersQuery(), sorted, engine)).toEqual({
+        keys: [
+          { column: "status", direction: "asc" },
+          { column: "created_at", direction: "desc" },
+          { column: "id", direction: "asc", present: true },
+        ],
+        unique: true,
+      });
   });
 
   it("breaks ties in a question written in SQL by its columns, each of which must sort", () => {
@@ -337,6 +409,35 @@ describe("the order a reading's windows share", () => {
 });
 
 describe("places", () => {
+  it("stand where a window ends at the place it was read from past rows that are not", () => {
+    const before: Place = { values: [1, "a"], types: ["integer", "string"], equal: 1 };
+    const types = ["integer", "string"] as const;
+    // The database found "A" alike "a", and listed it between: no order can.
+    expect(
+      placeStands(
+        [
+          [1, "A"],
+          [1, "a"],
+        ],
+        [...types],
+        before,
+      ),
+    ).toBe(true);
+    // On through rows alike the place, or past it: a reading moves on.
+    expect(placeStands([[1, "a"]], [...types], before)).toBe(false);
+    expect(
+      placeStands(
+        [
+          [1, "a"],
+          [2, "b"],
+        ],
+        [...types],
+        before,
+      ),
+    ).toBe(false);
+    expect(placeStands([[1, "a"]], [...types], null)).toBe(false);
+  });
+
   it("are after the last row, by every key where none is a time", () => {
     const rows = [
       ["a", 1],
@@ -513,10 +614,10 @@ describe("a window's query", () => {
       order,
       window,
       place,
-      exactTimes: false,
+      engine: { textBytes: "own", exactTimes: false },
     });
     expect(built).not.toBeNull();
-    if (built === null) throw new Error("No window.");
+    if (built === null || isViewRefusal(built)) throw new Error("No window.");
     expect(resolve(built.query, sources).diagnostics).toEqual([]);
     return built;
   };
@@ -574,9 +675,86 @@ describe("a window's query", () => {
         order,
         window: { part: "rows", parent: [], after: null, skip: 0, limit: 5 },
         place: { values: ["paid", "forty"], types: ["string", "integer"], equal: 1 },
-        exactTimes: false,
+        engine: { textBytes: "own", exactTimes: false },
       }),
     ).toBeNull();
+  });
+
+  it("orders text by its bytes where a key says so, compares a place so, and holds the text the engine compares where it reads other text", () => {
+    const byBytes: ReadingOrder = {
+      keys: [
+        { column: "status", direction: "asc" },
+        { column: "status", direction: "asc", bytes: true },
+        { column: "id", direction: "asc" },
+      ],
+      unique: false,
+    };
+    const subject = {
+      datasourceId: DATASOURCE,
+      columns,
+      view: view(),
+      order: byBytes,
+      window: { part: "rows" as const, parent: [], after: null, skip: 0, limit: 5 },
+      place: { values: ["Paid", "Paid", 4], types: ["string", "string", "integer"], equal: 1 },
+      engine: { textBytes: "written" as const, exactTimes: false },
+    } satisfies Parameters<typeof windowQuery>[0];
+    const built = windowQuery(subject);
+    if (built === null || isViewRefusal(built)) throw new Error("No window.");
+    const stage = built.query.stages[0];
+    expect(stage?.orderBy?.[1]).toEqual({
+      by: call(PLACE_BYTES, [col("status")]),
+      direction: "asc",
+    });
+    expect(JSON.stringify(stage?.filters)).toContain(PLACE_BYTES_COMPARE);
+    expect(built.placeColumns).toEqual(["status", "status", "id"]);
+    expect(built.hidden).toEqual([]);
+    expect(resolve(built.query, sources, windowResolveOptions()).diagnostics).toEqual([]);
+
+    const read = windowQuery({ ...subject, engine: { textBytes: "read", exactTimes: false } });
+    if (read === null || isViewRefusal(read)) throw new Error("No window.");
+    expect(read.placeColumns).toEqual(["status", "__place1", "id"]);
+    expect(read.hidden).toEqual(["__place1"]);
+    expect(read.query.stages[0]?.custom).toEqual([
+      { name: "__place1", expr: call(PLACE_BYTES_TEXT, [col("status")]) },
+    ]);
+  });
+
+  it("refuses a level of groups sorted by text before a time where a place stops at the time and text is compared loosely", () => {
+    const sortedGroups = view({
+      groups: {
+        by: [{ kind: "value", column: "product_id" }],
+        aggregates: [
+          { name: "first_status", of: { kind: "column", function: "min", column: "status" } },
+          { name: "first", of: { kind: "column", function: "min", column: "created_at" } },
+        ],
+        sort: [
+          { by: { kind: "aggregate", name: "first_status" }, direction: "asc" },
+          { by: { kind: "aggregate", name: "first" }, direction: "asc" },
+        ],
+      },
+    });
+    const subject = {
+      datasourceId: DATASOURCE,
+      columns,
+      view: sortedGroups,
+      order,
+      window: { part: "groups" as const, parent: [], after: null, skip: 0, limit: 5 },
+      place: null,
+      engine: { textBytes: null, exactTimes: false },
+    } satisfies Parameters<typeof windowQuery>[0];
+    expect(codeOf(windowQuery(subject))).toBe("unsortable");
+    const told = windowQuery({ ...subject, engine: { textBytes: "written", exactTimes: false } });
+    if (told === null || isViewRefusal(told)) throw new Error("No window.");
+    expect(told.keys).toEqual([
+      { column: "first_status", direction: "asc" },
+      { column: "first_status", direction: "asc", bytes: true },
+      { column: "first", direction: "asc" },
+      { column: GROUP_VALUE, direction: "asc" },
+    ]);
+    // Held exactly, the place counts no ties to tell apart.
+    expect(codeOf(windowQuery({ ...subject, engine: { textBytes: null, exactTimes: true } }))).toBe(
+      "read",
+    );
   });
 
   it("reads each time it is sorted by as the engine holds it, in a column the page is not sent", () => {
@@ -594,10 +772,10 @@ describe("a window's query", () => {
       order: byTime,
       window: { part: "rows" as const, parent: [], after: null, skip: 0, limit: 5 },
       place: null,
-      exactTimes: true,
+      engine: { textBytes: "own" as const, exactTimes: true },
     };
     const built = windowQuery(subject);
-    if (built === null) throw new Error("No window.");
+    if (built === null || isViewRefusal(built)) throw new Error("No window.");
     expect(built.exact).toBe(true);
     expect(built.placeColumns).toEqual(["__place0", "id"]);
     expect(built.hidden).toEqual(["__place0"]);
@@ -618,10 +796,12 @@ describe("a window's query", () => {
       exact: true,
     };
     const after = windowQuery({ ...subject, place });
-    if (after === null) throw new Error("No window.");
+    if (after === null || isViewRefusal(after)) throw new Error("No window.");
     expect(after.offset).toBe(1);
     expect(resolve(after.query, sources, windowResolveOptions()).diagnostics).toEqual([]);
     // A place of the other kind does not go on in this reading.
-    expect(windowQuery({ ...subject, exactTimes: false, place })).toBeNull();
+    expect(
+      windowQuery({ ...subject, engine: { textBytes: "own", exactTimes: false }, place }),
+    ).toBeNull();
   });
 });

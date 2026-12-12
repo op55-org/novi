@@ -20,6 +20,7 @@ import { builtinFunctions } from "./functions/index.ts";
 import type { FunctionDef, FunctionRegistry } from "./functions/registry.ts";
 import type { ResolveOptions } from "./resolve.ts";
 import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
+import { literalProblem } from "./types.ts";
 
 /**
  * Views of a question's answer, read a window at a time ("Large tables" in
@@ -154,6 +155,14 @@ export interface ReadingKey {
   direction: "asc" | "desc";
   /** Set where the column holds no missing value (a primary key's). */
   present?: boolean | undefined;
+  /**
+   * Set where the column's text is compared by its bytes (`PLACE_BYTES`),
+   * not as the engine compares it: so rows alike as a collation compares
+   * them (case, accents, blanks, or forms set aside) but not the same text
+   * are told apart, and the rows a place counts as tied are those the
+   * database finds tied.
+   */
+  bytes?: true | undefined;
 }
 
 /** The total order a reading's windows of rows share. */
@@ -167,12 +176,27 @@ export interface ReadingOrder {
   unique: boolean;
 }
 
+/**
+ * How an engine compares text by its bytes (`Dialect.textBytes` of
+ * `@novi/sql`): always (`own`: no column has a collation of its own); where
+ * a window writes it (`written`), a place holding the column's value; so,
+ * with the text it compares read beside the column for a place to hold
+ * (`read`, `TextBytes.text`); or not at all (null).
+ */
+export type TextBytesSupport = "own" | "written" | "read" | null;
+
 /** What the library needs to know of the engine, from its own files. */
 export interface ViewEngine {
   /** The columns the engine reads a table in for nothing (`Dialect.freeOrder`). */
   freeOrder: (table: RelationInfo) => readonly string[];
-  /** Whether its text compares equal only when identical, so text is a total order. */
-  textOrderTotal: boolean;
+  /** How it compares text by its bytes. */
+  textBytes: TextBytesSupport;
+  /**
+   * Whether it gives a time back exactly (`TimeDialect.exactTime` of
+   * `@novi/sql`), so a place holds every key of its order rather than
+   * stopping at the first time (`placeLength`).
+   */
+  exactTimes: boolean;
 }
 
 /**
@@ -313,6 +337,7 @@ export function readingOrder(
       );
   }
   const taken = new Set(keys.map((sortKey) => sortKey.column));
+  const typeOf = (sortKey: ReadingKey) => byName.get(sortKey.column)?.baseType;
   if (key?.every((name) => byName.has(name))) {
     // A table's primary key is never missing; a grouping may be.
     const present =
@@ -321,23 +346,70 @@ export function readingOrder(
       if (!taken.has(name))
         keys.push({ column: name, direction: "asc", ...(present ? { present } : {}) });
     }
-    return { keys, unique: true };
+    const counted = tiedText(keys, typeOf, engine);
+    if (isViewRefusal(counted)) return counted;
+    return { keys: counted, unique: true };
   }
-  // No key: rows equal in every column are told apart by none, and need not be.
+  // No key: rows equal in every column are told apart by none, and need not be. Text is told
+  // apart by its bytes after however it is sorted, so rows the database finds alike in every key
+  // are the same rows.
   for (const column of columns) {
     if (!viewSorts(column))
       return refuse(
         "unsortable",
         `This table has no key, and “${column.displayName}” cannot be sorted, so rows that tie cannot be told apart. Filter it, or download it.`,
       );
-    if (column.baseType === "string" && !engine.textOrderTotal)
+    if (column.baseType === "string" && engine.textBytes === null)
       return refuse(
         "unsortable",
         `This table has no key, and this database compares text such as “${column.displayName}” loosely, so rows that tie cannot be told apart. Filter it, or download it.`,
       );
-    if (!taken.has(column.name)) keys.push({ column: column.name, direction: "asc" });
   }
-  return { keys, unique: false };
+  const told = engine.textBytes !== "own";
+  const ordered = keys.flatMap((sortKey) =>
+    told && typeOf(sortKey) === "string" ? [sortKey, bytesKey(sortKey)] : [sortKey],
+  );
+  for (const column of columns) {
+    if (taken.has(column.name)) continue;
+    const tie: ReadingKey = { column: column.name, direction: "asc" };
+    ordered.push(told && column.baseType === "string" ? bytesKey(tie) : tie);
+  }
+  return { keys: ordered, unique: false };
+}
+
+/** A key of a column's text compared by its bytes, in the direction of `key`. */
+const bytesKey = (key: ReadingKey): ReadingKey => ({
+  column: key.column,
+  direction: key.direction,
+  ...(key.present === true ? { present: true } : {}),
+  bytes: true,
+});
+
+/**
+ * The keys of a list whose last are unique, with text told apart by its
+ * bytes where a place counts the rows that tie on it: where the engine
+ * does not give a time back exactly, a place stops at the first time and
+ * counts the rows that share the keys before it (`placeLength`), so text
+ * among those is followed by its bytes. Why the list cannot be read on,
+ * where the engine compares text loosely and cannot write its bytes.
+ */
+function tiedText(
+  keys: ReadingKey[],
+  typeOf: (key: ReadingKey) => BaseType | undefined,
+  engine: Pick<ViewEngine, "textBytes" | "exactTimes">,
+): ReadingKey[] | ViewRefusal {
+  if (engine.exactTimes || engine.textBytes === "own") return keys;
+  const time = keys.findIndex((key) => typeOf(key) === "datetime");
+  const text = keys.slice(0, Math.max(time, 0)).filter((key) => typeOf(key) === "string");
+  if (text.length === 0) return keys;
+  if (engine.textBytes === null)
+    return refuse(
+      "unsortable",
+      "This database compares text loosely, and this table is sorted by text before a time, so rows that tie cannot be told apart. Sort it by one column, or filter it.",
+    );
+  return keys.flatMap((key, index) =>
+    index < time && typeOf(key) === "string" && key.bytes !== true ? [key, bytesKey(key)] : [key],
+  );
 }
 
 /** The comparisons a place's condition makes. */
@@ -347,6 +419,12 @@ export type PlaceOperator = "<" | "<=" | "=" | ">=" | ">";
 export const PLACE_TEXT = "novi-place-text";
 /** A time compared with what `PLACE_TEXT` wrote of it, read back as the engine holds it. */
 export const PLACE_COMPARE = "novi-place-compare";
+/** Text as a value that sorts by its bytes (`TextBytes.order` of `@novi/sql`). */
+export const PLACE_BYTES = "novi-place-bytes";
+/** The text a column's value is compared by its bytes as (`TextBytes.text`), for a place to hold. */
+export const PLACE_BYTES_TEXT = "novi-place-bytes-text";
+/** Text compared by its bytes with text a place holds. */
+export const PLACE_BYTES_COMPARE = "novi-place-bytes-compare";
 
 /**
  * The functions only a window's query calls, which no question names:
@@ -372,6 +450,40 @@ export const PLACE_FUNCTIONS: readonly FunctionDef[] = [
     params: [
       { name: "time", type: "temporal" },
       { name: "text", type: "string", literal: true },
+    ],
+    options: z.strictObject({ operator: z.enum(["<", "<=", "=", ">=", ">"]) }),
+    returns: "boolean",
+    missing: "never",
+  },
+  {
+    name: PLACE_BYTES,
+    kind: "scalar",
+    category: "text",
+    displayName: "By its bytes",
+    description: "Text as a value that sorts by its bytes, whatever its collation.",
+    params: [{ name: "text", type: "string" }],
+    returns: "string",
+    missing: "any",
+  },
+  {
+    name: PLACE_BYTES_TEXT,
+    kind: "scalar",
+    category: "text",
+    displayName: "As compared by its bytes",
+    description: "The text a value is compared by its bytes as.",
+    params: [{ name: "text", type: "string" }],
+    returns: "string",
+    missing: "any",
+  },
+  {
+    name: PLACE_BYTES_COMPARE,
+    kind: "scalar",
+    category: "comparison",
+    displayName: "Compared by its bytes",
+    description: "Whether text compares so with other text, by their bytes.",
+    params: [
+      { name: "text", type: "string" },
+      { name: "other", type: "string", literal: true },
     ],
     options: z.strictObject({ operator: z.enum(["<", "<=", "=", ">=", ">"]) }),
     returns: "boolean",
@@ -466,11 +578,35 @@ export function placeAfter(
 }
 
 /**
+ * Whether a window read from `before` ends at it, as no order of rows can:
+ * its last row has the values `before` holds, but a row before it in the
+ * window does not, where every row between two alike in the keys a place
+ * holds is alike too. The database then finds rows tied that Novi does
+ * not, and a place after the window would read the same rows again.
+ * `rows` and `types` are as `placeAfter` takes them.
+ */
+export function placeStands(
+  rows: readonly (readonly (string | number | boolean | null)[])[],
+  types: readonly BaseType[],
+  before: Place | null,
+  exact = false,
+): boolean {
+  const last = rows.at(-1);
+  if (before === null || last === undefined) return false;
+  if ((before.exact === true) !== exact || before.values.length !== placeLength(types, exact))
+    return false;
+  const same = (row: readonly (string | number | boolean | null)[]) =>
+    before.values.every((value, index) => row[index] === value);
+  return same(last) && !rows.every(same);
+}
+
+/**
  * The condition of the rows at or after a place's values, in the order of
  * `keys` (missing values last in either direction): at each key before the
  * last held, after it, or equal and on to the next; at the last, at or
  * after it. A time of an exact place is compared with the text the engine
- * wrote of it (`PLACE_COMPARE`). Undefined where a value is not one of its
+ * wrote of it (`PLACE_COMPARE`), and text by its bytes where its key says
+ * so (`PLACE_BYTES_COMPARE`). Undefined where a value is not one of its
  * type.
  */
 export function placeCondition(keys: readonly ReadingKey[], place: Place): Expr | undefined {
@@ -491,17 +627,18 @@ export function placeCondition(keys: readonly ReadingKey[], place: Place): Expr 
     const ascending = key.direction === "asc";
     const orMissing = (compared: Expr): Expr =>
       key.present === true ? compared : call("or", [compared, missing]);
-    if (type === "datetime" && place.exact === true) {
+    const exactly = type === "datetime" && place.exact === true;
+    if (exactly || key.bytes === true) {
       if (typeof value !== "string") return undefined;
       const compare = (operator: PlaceOperator): Expr =>
-        call(PLACE_COMPARE, [column, lit(value)], { operator });
+        call(exactly ? PLACE_COMPARE : PLACE_BYTES_COMPARE, [column, lit(value)], { operator });
       const at = orMissing(compare(ascending ? ">=" : "<="));
       const after = orMissing(compare(ascending ? ">" : "<"));
       condition =
         condition === undefined ? at : call("or", [after, call("and", [compare("="), condition])]);
       continue;
     }
-    const constant = valueConstant(value, type);
+    const constant = placeConstant(value, type);
     if (constant === undefined) return undefined;
     let at: Expr;
     let after: Expr;
@@ -524,6 +661,35 @@ export function placeCondition(keys: readonly ReadingKey[], place: Place): Expr 
         : call("or", [after, call("and", [call("=", [column, constant]), condition])]);
   }
   return condition;
+}
+
+/**
+ * A place's value as the constant its condition compares with: an exact
+ * decimal as its digits, bound exactly, since an engine compares a decimal
+ * with a double as two doubles, which would find a decimal a double does
+ * not hold equal to the place and leave it unread between two windows;
+ * any other as a value of its type (`valueConstant`). A place holds no
+ * decimal a double does not, since such a window stops (`windowAnswer` of
+ * the server), so its digits are the double's.
+ */
+function placeConstant(value: string | number | boolean, type: BaseType): Expr | undefined {
+  if (type !== "decimal" || typeof value !== "number" || !Number.isFinite(value))
+    return valueConstant(value, type);
+  const exact = lit(decimalDigits(value), "number");
+  return literalProblem(exact) === undefined ? exact : valueConstant(value, type);
+}
+
+/** A double's shortest digits, without an exponent (`1e-7` is `0.0000001`). */
+function decimalDigits(value: number): string {
+  const text = String(value);
+  const scientific = /^(-?)(\d+)(?:\.(\d+))?e([+-]\d+)$/.exec(text);
+  if (scientific === null) return text;
+  const [, sign = "", whole = "", fraction = "", exponent = "0"] = scientific;
+  const digits = whole + fraction;
+  const point = whole.length + Number(exponent);
+  if (point <= 0) return `${sign}0.${"0".repeat(-point)}${digits}`;
+  if (point >= digits.length) return `${sign}${digits}${"0".repeat(point - digits.length)}`;
+  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
 }
 
 /** The condition of the rows of the group at `path`: each level's column equal to its value. */
@@ -562,7 +728,9 @@ export interface WindowQuery {
   /**
    * For each key, the column of the window's statement the place after it
    * is made from: the key's own, or for a time held exactly, the column
-   * with the engine's text of it (`PLACE_TEXT`).
+   * with the engine's text of it (`PLACE_TEXT`), and for text compared by
+   * its bytes where the engine reads the text it compares beside the
+   * value (`TextBytesSupport` `read`), that text (`PLACE_BYTES_TEXT`).
    */
   placeColumns: string[];
   /** Whether its places hold times exactly (`Place.exact`). */
@@ -585,20 +753,22 @@ export interface WindowSubject {
   /** The place the window reads after, as the server unsealed it. */
   place: Place | null;
   /**
-   * Whether the engine writes a time as text it reads back as the same
-   * time (`TimeDialect.exactTime` of `@novi/sql`), so places hold times
-   * exactly and go on past them.
+   * What the window needs of the engine: whether it writes a time as text
+   * it reads back as the same time, so places hold times exactly and go on
+   * past them, and how it compares text by its bytes.
    */
-  exactTimes: boolean;
+  engine: Pick<ViewEngine, "textBytes" | "exactTimes">;
 }
 
-/** The prefix of the columns a window's statement holds a key's exact time in. */
+/** The prefix of the columns a window's statement holds a key's place value in, beside its own. */
 const PLACE_COLUMN = "__place";
 
 /**
  * The order's keys as a place reads them: for each key that is a time
  * (`isTime`), where the engine gives times back exactly, a column of the
- * statement's last stage with the engine's text of it, added to `stage`.
+ * statement's last stage with the engine's text of it; and for each key of
+ * text compared by its bytes, where the engine compares other text than
+ * the value it reads (`read`), a column with that text; added to `stage`.
  */
 function placeColumnsOf(
   subject: WindowSubject,
@@ -608,14 +778,22 @@ function placeColumnsOf(
   taken: readonly string[],
 ): Pick<WindowQuery, "placeColumns" | "exact" | "hidden"> {
   const placeColumns = keys.map((key) => key.column);
-  if (!subject.exactTimes) return { placeColumns, exact: false, hidden: [] };
+  const exact = subject.engine.exactTimes;
+  const readText = subject.engine.textBytes === "read";
   const hidden: string[] = [];
   const custom: NamedExpr[] = [];
   keys.forEach((key, index) => {
-    if (!isTime(key)) return;
+    const column = col(key.column);
+    const expr =
+      exact && isTime(key)
+        ? call(PLACE_TEXT, [column])
+        : readText && key.bytes === true
+          ? call(PLACE_BYTES_TEXT, [column])
+          : undefined;
+    if (expr === undefined) return;
     let name = `${PLACE_COLUMN}${index}`;
     while (taken.includes(name)) name = `_${name}`;
-    custom.push({ name, expr: call(PLACE_TEXT, [col(key.column)]) });
+    custom.push({ name, expr });
     placeColumns[index] = name;
     hidden.push(name);
   });
@@ -626,8 +804,14 @@ function placeColumnsOf(
       ...custom.map((each) => ({ type: "custom" as const, name: each.name })),
     ];
   }
-  return { placeColumns, exact: true, hidden };
+  return { placeColumns, exact, hidden };
 }
+
+/** A key as a statement orders by it: its column, or its text by its bytes. */
+const orderOf = (key: ReadingKey): OrderBy => ({
+  by: key.bytes === true ? call(PLACE_BYTES, [col(key.column)]) : col(key.column),
+  direction: key.direction,
+});
 
 const sourceOf = (subject: WindowSubject, stages: Stage[]): StructuredQuery => ({
   type: "structured",
@@ -647,9 +831,11 @@ function aggregateExpr(aggregate: ViewAggregate): Expr {
  * The query a window is: the view as a stage over the question (`VIEW_SOURCE`,
  * which the caller supplies), its order, the group it is in, and the place it
  * reads after. The caller compiles it with the window's limit (and one row
- * more) and `offset`. Null where the place's values are not of their types.
+ * more) and `offset`. Null where the place's values are not of their types;
+ * why not, where the groups' order cannot be read on in the engine
+ * (`tiedText`).
  */
-export function windowQuery(subject: WindowSubject): WindowQuery | null {
+export function windowQuery(subject: WindowSubject): WindowQuery | ViewRefusal | null {
   const { view, window, columns } = subject;
   if (window.part === "totals") {
     const aggregations: NamedExpr[] = [
@@ -669,7 +855,8 @@ export function windowQuery(subject: WindowSubject): WindowQuery | null {
     };
   }
   // A reading's places are all of one kind: one made otherwise does not go on here.
-  if (subject.place !== null && (subject.place.exact === true) !== subject.exactTimes) return null;
+  if (subject.place !== null && (subject.place.exact === true) !== subject.engine.exactTimes)
+    return null;
   const by = (view.groups?.by ?? []).map((grouping) => grouping.column);
   const filters = groupCondition(columns, by, window.parent);
   if (filters === undefined) return null;
@@ -680,7 +867,7 @@ export function windowQuery(subject: WindowSubject): WindowQuery | null {
     const keys = subject.order.keys;
     const stage: Stage = {
       fields: columns.map((column) => col(column.name)),
-      orderBy: keys.map((key) => ({ by: col(key.column), direction: key.direction })),
+      orderBy: keys.map(orderOf),
     };
     const where = [...filters];
     if (subject.place) {
@@ -774,7 +961,7 @@ export function windowQuery(subject: WindowSubject): WindowQuery | null {
     });
   }
   // The order of the level's groups: the view's keys that order it, then the groups' own value.
-  const keys: ReadingKey[] = [];
+  let keys: ReadingKey[] = [];
   for (const sort of groups.sort) {
     const name =
       sort.by.kind === "aggregate"
@@ -787,6 +974,17 @@ export function windowQuery(subject: WindowSubject): WindowQuery | null {
   }
   if (!keys.some((key) => key.column === GROUP_VALUE))
     keys.push({ column: GROUP_VALUE, direction: "asc" });
+  // A group's value is one as the database groups it: no two tie on it, whatever its type.
+  const grouping = columns.find((each) => each.name === column)?.baseType;
+  const typeOf = (key: ReadingKey): BaseType | undefined => {
+    if (key.column === GROUP_VALUE) return grouping === "string" ? undefined : grouping;
+    const of = aggregates.find((aggregate) => aggregate.name === key.column)?.of;
+    if (of?.kind !== "column" || (of.function !== "min" && of.function !== "max")) return undefined;
+    return columns.find((each) => each.name === of.column)?.baseType;
+  };
+  const told = tiedText(keys, typeOf, subject.engine);
+  if (isViewRefusal(told)) return told;
+  keys = told;
   const outputs = [
     GROUP_VALUE,
     GROUP_ROWS,
@@ -795,7 +993,7 @@ export function windowQuery(subject: WindowSubject): WindowQuery | null {
   ];
   const ordered: Stage = {
     fields: outputs.map((name) => col(name)),
-    orderBy: keys.map((key): OrderBy => ({ by: col(key.column), direction: key.direction })),
+    orderBy: keys.map(orderOf),
   };
   if (subject.place) {
     const condition = placeCondition(keys, subject.place);

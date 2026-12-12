@@ -1064,6 +1064,8 @@ export const influxdb: Dialect = {
   limit: limitClause,
   offset: offsetClause,
   textOrderTotal: true,
+  // Strings compare by their bytes, and no column has a collation of its own.
+  textBytes: "own",
   // No order is free: files are sorted by tags and time, but an order is
   // a sort merged across them, and rows still in memory are not sorted.
   mapError,
