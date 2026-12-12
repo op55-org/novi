@@ -41,7 +41,7 @@ import type {
 import { type LeftView, orderKey, type ViewDrawer } from "../keptView.ts";
 import { clickEvent } from "./clicks.ts";
 import { keptColumns } from "./columnLayout.ts";
-import { useClickPlace } from "./GridView.tsx";
+import { titleIfCut, useClickPlace } from "./GridView.tsx";
 import { openGroups, reopen, useOpenGroups } from "./groups.ts";
 import { noteHeadingFocus, useHeadingFocus } from "./headingFocus.ts";
 import { gridMessages, readingLine } from "./readingWords.ts";
@@ -285,6 +285,7 @@ export function RemoteGridView({
           data-kind="reading"
           ref={box}
           onPointerDownCapture={onPointerDownCapture}
+          onPointerOver={titleIfCut}
         >
           <RemoteGrid
             model={model}

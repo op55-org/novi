@@ -73,6 +73,21 @@ export function useClickPlace() {
 }
 
 /**
+ * Gives a cell its whole text as its title as the pointer comes over it,
+ * where its column is too narrow for it (a number past a column's first
+ * width is cut there, as its copy holds it whole), and none where it fits.
+ * Herceg's cells carry no title of their own.
+ */
+export function titleIfCut(event: PointerEvent<HTMLElement>): void {
+  const target = event.target;
+  const cell = target instanceof Element ? target.closest("[role=gridcell]") : null;
+  if (!(cell instanceof HTMLElement)) return;
+  const text = cell.textContent ?? "";
+  if (text !== "" && cell.scrollWidth > cell.clientWidth) cell.title = text;
+  else cell.removeAttribute("title");
+}
+
+/**
  * A table drawing in Herceg's grid. The model is made once per result (and
  * zone and locale) and kept: new settings change its columns, fields,
  * totals, and totals label in place, so its sort and scroll stay. Rows are
@@ -155,7 +170,12 @@ export function GridView({
   };
 
   return (
-    <div className="viz-grid" ref={box} onPointerDownCapture={onPointerDownCapture}>
+    <div
+      className="viz-grid"
+      ref={box}
+      onPointerDownCapture={onPointerDownCapture}
+      onPointerOver={titleIfCut}
+    >
       <Grid
         model={model}
         ariaLabel={label ?? t("Results")}

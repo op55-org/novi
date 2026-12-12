@@ -1,8 +1,10 @@
 import type { ResultSet } from "@novi/core";
 import {
+  estimateText,
   type GroupAggregate,
   type GroupKey,
   groupRows,
+  type MeasureText,
   only,
   type RowView,
   rowTotals,
@@ -18,6 +20,7 @@ import type { VizColumn } from "./columns.ts";
 import type { GridDrawing, PivotDrawing } from "./contracts.ts";
 import { carriedAsDigits, exactColumn } from "./exact.ts";
 import type { HercegTable } from "./table.ts";
+import { STATIC_FONT } from "./theme.ts";
 
 /** One column of a table drawing, as the web app lays it out. */
 export interface GridColumnDescription {
@@ -57,6 +60,55 @@ export function columnWidth(column: Pick<VizColumn, "baseType" | "semanticType">
     default:
       return column.semanticType === "description" ? 320 : 180;
   }
+}
+
+/**
+ * The most CSS pixels a number column is first given (`numberWidth`): a
+ * number wider is cut in its cell, and its cell's title and its copy hold
+ * it whole.
+ */
+export const NUMBER_WIDTH_MOST = 240;
+
+/** A grid's cells and headings as widths are reckoned: the theme's text at its larger size. */
+const CELL_FONT = `13px ${STATIC_FONT}`;
+const HEADING_FONT = `600 13px ${STATIC_FONT}`;
+/** A cell's padding, 8 pixels a side, and its rule. */
+const CELL_ROOM = 17;
+/** A heading's sort mark and its number beside its title ("▲2"). */
+const SORT_ROOM = 24;
+/** A group row's toggle and its gap at each level, as a 13-pixel font draws them (1em and 6 pixels). */
+const TOGGLE_ROOM = 19;
+/** A group row's count after its value, as wide as ten million: " (9999999)". */
+const COUNT_ROOM = " (0000000)";
+
+/**
+ * The first width of a number column no one set a width for: its widest
+ * value as the table writes it and its heading, at least `columnWidth`'s
+ * and at most `NUMBER_WIDTH_MOST`. `values` are the rows the table opens
+ * with. A column the rows are grouped by (at `level`, from 1) also fits
+ * its group rows: their toggle, the value, and its count. Each different
+ * shape of text is measured once (digits are drawn as wide as each other),
+ * with Herceg's estimate of the theme's font, which errs wide.
+ */
+export function numberWidth(
+  column: VizColumn,
+  values: Iterable<number | string | null>,
+  write: (value: number | string | null) => string,
+  heading: string,
+  level?: number,
+  measure: MeasureText = estimateText,
+): number {
+  const shapes = new Set<string>();
+  for (const value of values) shapes.add(write(value).replace(/[0-9]/g, "0"));
+  let widest = measure(heading, HEADING_FONT) + SORT_ROOM;
+  for (const shape of shapes) {
+    widest = Math.max(widest, measure(shape, CELL_FONT));
+    if (level !== undefined) {
+      widest = Math.max(widest, measure(shape + COUNT_ROOM, CELL_FONT) + TOGGLE_ROOM * level);
+    }
+  }
+  const fitted = Math.ceil(widest + CELL_ROOM);
+  return Math.min(NUMBER_WIDTH_MOST, Math.max(columnWidth(column), fitted));
 }
 
 /**

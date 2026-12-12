@@ -3370,6 +3370,14 @@ reached a larger value), and the reverse.
 - Decimals arrive as doubles, marked `lossy` where a value had more
   digits than a double holds (Results, above), in a table that reads on
   as in a bounded one.
+- A number column no one gave a width fits, at first, its widest value
+  as the table writes it among the rows it opens with (a bounded table's
+  rows; the rows a table that reads on was cut to) and its heading, with
+  its sort mark and, where the rows are grouped by it, a group row's
+  toggle and count: at least 120 pixels and at most 240
+  (`numberWidth`), so two neighbours past 2^53 show whole. A wider
+  number is cut in its cell, and the cell's title and its copy hold it
+  whole. A width a person or a saved setting gave wins.
 
 **Clicks**
 

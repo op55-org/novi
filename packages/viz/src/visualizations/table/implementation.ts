@@ -1,7 +1,8 @@
 import { COLUMN_SETTINGS_KEY, VIEW_GROUP_LEVELS, viewGroups } from "@novi/core";
 import { columnNamed, isAdditive, isMeasure, isNumber, type VizColumn } from "../../columns.ts";
 import type { GridDrawing, VisualizationImplementation } from "../../contracts.ts";
-import { columnWidth, type GridColumnDescription } from "../../grid.ts";
+import { valueWriter } from "../../fields.ts";
+import { columnWidth, type GridColumnDescription, numberWidth } from "../../grid.ts";
 import { type CommonSettings, columnTitle, readCommon, SettingsReader } from "../../settings.ts";
 import { wordsOf } from "../../words.ts";
 
@@ -140,12 +141,28 @@ export const implementation: VisualizationImplementation<TableSettings> = {
     };
   },
 
-  build({ result, fields, settings, context }): GridDrawing {
+  build({ result, table, fields, settings, context }): GridDrawing {
     // A group's row names its group and counts its rows in the first column: the grouping
     // columns lead, outermost first, so the name stands in its own column, as wide as its
     // values are, and not in whatever column the order puts first (an id too narrow for it).
     const grouping = settings.groupBy;
     const order = [...grouping, ...settings.order.filter((name) => !grouping.includes(name))];
+    /** A column's width where no one set one: a number's fits the rows it opens with (`numberWidth`). */
+    const firstWidth = (column: VizColumn): number => {
+      if (!isNumber(column)) return columnWidth(column);
+      const writer = valueWriter(fields, column, {
+        locale: context.locale,
+        timeZone: result.timeZone,
+      });
+      const values = Array.from({ length: table.length }, (_, row) =>
+        table.value(column.name, row),
+      );
+      const level = grouping.indexOf(column.name);
+      const heading = settings.columns[column.name]?.title?.trim()
+        ? columnTitle(result.columns, settings.columns, column.name)
+        : writer.label;
+      return numberWidth(column, values, writer.text, heading, level < 0 ? undefined : level + 1);
+    };
     const columns: GridColumnDescription[] = order.flatMap((name) => {
       const column = columnNamed(result.columns, name);
       if (!column) return [];
@@ -155,7 +172,7 @@ export const implementation: VisualizationImplementation<TableSettings> = {
           title: settings.columns[name]?.title?.trim()
             ? columnTitle(result.columns, settings.columns, name)
             : undefined,
-          width: settings.widths[name] ?? columnWidth(column),
+          width: settings.widths[name] ?? firstWidth(column),
           hidden: settings.hidden.includes(name),
           measure: isMeasure(column),
           bar: settings.bars.includes(name),

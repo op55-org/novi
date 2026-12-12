@@ -127,6 +127,8 @@ export {
   gridCellClick,
   gridGroupClick,
   gridModelOptions,
+  NUMBER_WIDTH_MOST,
+  numberWidth,
   pivotCellClick,
   pivotModelOptions,
 } from "./grid.ts";

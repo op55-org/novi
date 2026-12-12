@@ -9,6 +9,7 @@ import {
   type GridDrawing,
   gridGroupClick,
   gridModelOptions,
+  NUMBER_WIDTH_MOST,
   remoteGridModelOptions,
   tableSource,
   toHercegTable,
@@ -23,6 +24,70 @@ describeVisualization(table, {
   stored: { order: ["status", "id"], hidden: ["discount"], totals: true, groupBy: ["status"] },
   resolvesTo: { hidden: ["discount"], totals: true, groupBy: ["status"] },
   gone: { order: [GONE, "id"], hidden: [GONE], groupBy: [GONE] },
+});
+
+describe("a number column's first width", () => {
+  const result = fixtures.makeResult(
+    [
+      {
+        name: "exact",
+        displayName: "Exact",
+        baseType: "integer",
+        encoding: "string",
+        role: "measure",
+      },
+      { name: "code", displayName: "Code", baseType: "integer", encoding: "string" },
+      { name: "small", displayName: "Small", baseType: "integer" },
+      { name: "huge", displayName: "Huge", baseType: "decimal", encoding: "string" },
+      { name: "named", displayName: "Orders shipped late this quarter", baseType: "integer" },
+      { name: "label", displayName: "Label", baseType: "string" },
+    ],
+    [
+      ["9007199254740993", "9007199254740993", 1, "123456789012345678901234567890123456.5", 2, "a"],
+      ["9007199254740994", "9007199254740994", 22, "1", 3, "b"],
+    ],
+  );
+  const widths = (drawing: Drawing) =>
+    Object.fromEntries(
+      (drawing as GridDrawing).columns.map((column) => [column.column, column.width]),
+    );
+
+  it("fits the widest number of the rows and the heading, up to a most, the same for a table that reads on", async () => {
+    const shown = widths((await draw("table", result)).drawing);
+    // Two neighbours past 2^53 are not cut where they first show ("9,007,199,254,740,993" needs
+    // 150 pixels), where a number's first width was 120.
+    expect(shown.exact).toBeGreaterThanOrEqual(150);
+    expect(shown.exact).toBeLessThan(NUMBER_WIDTH_MOST);
+    // A dimension's whole numbers are written without separators ("9007199254740993").
+    expect(shown.code).toBeGreaterThan(120);
+    expect(shown.code).toBeLessThan(shown.exact ?? 0);
+    expect(shown.small).toBe(120);
+    // Past the most, a number is cut; its title and its copy hold it whole.
+    expect(shown.huge).toBe(NUMBER_WIDTH_MOST);
+    // A heading wider than the numbers under it.
+    expect(shown.named).toBeGreaterThan(200);
+    expect(shown.label).toBe(180);
+    const cut = { ...result, truncated: true, readsOn: true as const };
+    expect(widths((await draw("table", cut)).drawing)).toEqual(shown);
+    // Written in the column's format: places past what a number's 120 holds, a wider column.
+    const placed = await draw("table", result, {
+      columns: {
+        small: { display: { format: { minimumFractionDigits: 16, maximumFractionDigits: 16 } } },
+      },
+    });
+    expect(widths(placed.drawing).small).toBeGreaterThan(120);
+  });
+
+  it("is the width a person or a saved setting gave", async () => {
+    const saved = await draw("table", result, { widths: { exact: 90, huge: 400 } });
+    expect(widths(saved.drawing)).toMatchObject({ exact: 90, huge: 400 });
+  });
+
+  it("fits a column the rows are grouped by to its group rows: toggle, value, and count", async () => {
+    const plain = widths((await draw("table", result)).drawing);
+    const grouped = widths((await draw("table", result, { groupBy: ["exact"] })).drawing);
+    expect(grouped.exact).toBeGreaterThan(plain.exact ?? 0);
+  });
 });
 
 describe("a table's totals row", () => {
