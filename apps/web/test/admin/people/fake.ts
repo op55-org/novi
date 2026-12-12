@@ -756,10 +756,14 @@ export class FakePeopleNovi {
     if (route === "GET /api/v1/datasources") return ok({ datasources: this.sources });
     const tableList = /^\/api\/v1\/datasources\/([^/]+)\/table-list$/.exec(path);
     if (method === "GET" && tableList?.[1]) {
+      if (!this.sources.some((s) => s.id === tableList[1]))
+        return refuse(404, "not-found", "There is no such data source.");
       return tableListAnswer(this.tables.get(tableList[1]) ?? [], { method, path, query, body });
     }
     const tableFields = /^\/api\/v1\/datasources\/([^/]+)\/tables\/fields$/.exec(path);
     if (method === "POST" && tableFields?.[1]) {
+      if (!this.sources.some((s) => s.id === tableFields[1]))
+        return refuse(404, "not-found", "There is no such data source.");
       return tableFieldsAnswer(this.tables.get(tableFields[1]) ?? [], body);
     }
     if (route === "GET /api/v1/collections") {

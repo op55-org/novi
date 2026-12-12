@@ -1,7 +1,8 @@
-import type { Field } from "@novi/core";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { type Field, metadataRoutes } from "@novi/core";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiKey } from "../../src/api/index.ts";
 import {
   rowEstimateText,
   undoFieldChange,
@@ -503,4 +504,33 @@ it("withdraws the last search before Enter and separates a failed key search fro
   expect(await screen.findByText("No table matches.")).toBeTruthy();
   expect(screen.queryByRole("option")).toBeNull();
   expect(api.callsTo("PATCH", /fields\//)).toHaveLength(0);
+});
+
+describe.each(["model", "foreign key"])("a change while the %s list is open", (mode) => {
+  it.each(["revoke", "hide", "sync", "delete"])(
+    "reconciles its tables after %s",
+    async (change) => {
+      const user = userEvent.setup();
+      const { api, source, customers, orders } = shop();
+      const { queryClient } = openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+      await screen.findByRole("link", { name: /^Customers/ });
+      if (mode === "foreign key") {
+        await user.click(await screen.findByRole("button", { name: "More about Customer ID" }));
+        await user.click(screen.getByRole("combobox", { name: "What Customer ID points to" }));
+        await screen.findByRole("option", { name: /^Customers/ });
+      }
+      if (change === "delete") api.sources.delete(source.id);
+      if (change === "revoke") customers.access = { level: "none", rowsLimited: false };
+      if (change === "hide") customers.visible = false;
+      if (change === "sync") customers.active = false;
+      await act(() =>
+        queryClient.invalidateQueries({ queryKey: apiKey(metadataRoutes.tableList) }),
+      );
+      await waitFor(() =>
+        expect(
+          !!screen.queryByRole(mode === "model" ? "link" : "option", { name: /^Customers/ }),
+        ).toBe(change === "hide"),
+      );
+    },
+  );
 });

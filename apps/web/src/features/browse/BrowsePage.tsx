@@ -13,6 +13,7 @@ import {
   LinkListItem,
   Loading,
   LoadMore,
+  listEnd,
   PageHeader,
   SkeletonText,
 } from "../../ui/index.ts";
@@ -101,13 +102,7 @@ function Source({ source }: { source: DatasourceSummary }) {
           <SkeletonText lines={3} />
         </Loading>
       ) : tables.firstError ? (
-        <ErrorState
-          size="compact"
-          title={t("Novi could not list this data source's tables")}
-          error={tables.firstError}
-          onRetry={tables.refetch}
-          headingLevel={3}
-        />
+        listEnd({ list: tables, failure: t("Novi could not list this data source's tables") })
       ) : listed.length === 0 ? (
         <p className="browse__note">
           {source.sync.status === "pending" || source.sync.status === "running"

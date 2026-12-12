@@ -8,6 +8,7 @@ import {
   ErrorState,
   Loading,
   LoadMore,
+  listEnd,
   Skeleton,
   SkeletonText,
   TextField,
@@ -55,13 +56,7 @@ export function TableList({ datasourceId, onTable, onField, label, fieldFilter }
           <SkeletonText lines={4} />
         </Loading>
       ) : tables.firstError && tables.items.length === 0 ? (
-        <ErrorState
-          size="compact"
-          title={t("Novi could not list the tables")}
-          error={tables.firstError}
-          onRetry={tables.refetch}
-          headingLevel={3}
-        />
+        listEnd({ list: tables, failure: t("Novi could not list the tables") })
       ) : tables.items.length === 0 ? (
         <p className="sql-tables__none">
           {search === "" ? t("No tables you can see.") : t("No table matches.")}
@@ -150,6 +145,8 @@ function TableEntry({
               onRetry={() => void fields.refetch()}
               headingLevel={3}
             />
+          ) : fields.data === null ? (
+            <p className="sql-tables__none">{t("This table is not here or you cannot see it.")}</p>
           ) : shown.length === 0 ? (
             <p className="sql-tables__none">{t("No fields to choose.")}</p>
           ) : (

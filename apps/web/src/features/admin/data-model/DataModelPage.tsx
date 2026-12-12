@@ -236,7 +236,7 @@ export function DataModelPage() {
   // Not there: the link names no table of this source, or the table is gone since.
   const missing =
     tableId !== undefined &&
-    ((opened.isError && isNotFound(opened.error)) ||
+    (opened.data === null ||
       (opened.data !== undefined && opened.data.datasourceId !== datasourceId) ||
       entry?.data === null);
 

@@ -181,6 +181,8 @@ export interface DashboardRunnerOptions {
    * page read the dashboard, which the page reads again.
    */
   onGone?: (cardId: string) => void;
+  /** A failed run may withdraw cached table choices. */
+  onFailure?: (cardId: string, error: unknown) => void;
 }
 
 /** A dashboard's card runs. One per page; `dispose` when the page goes. */
@@ -189,6 +191,7 @@ export class DashboardRunner {
   readonly #stream: Stream;
   readonly #nearBatch: number;
   readonly #onOtherRevision: ((cardId: string) => void) | undefined;
+  readonly #onFailure: ((cardId: string, error: unknown) => void) | undefined;
   readonly #onGone: ((cardId: string) => void) | undefined;
   #entries = new Map<string, Entry>();
   #values: ParameterValues = {};
@@ -212,6 +215,7 @@ export class DashboardRunner {
     this.#nearBatch = options.nearBatch ?? 4;
     this.#onOtherRevision = options.onOtherRevision;
     this.#onGone = options.onGone;
+    this.#onFailure = options.onFailure;
   }
 
   // -- What cards read -----------------------------------------------------
@@ -526,6 +530,7 @@ export class DashboardRunner {
       if (!entry || !batch.pending.has(id)) return;
       batch.pending.delete(id);
       entry.runningKey = null;
+      if (next.run?.status === "failed") this.#onFailure?.(id, next.run.error);
       entry.doneKey = batch.keys.get(id) ?? null;
       entry.doneAt = generation;
       this.#set(entry, {

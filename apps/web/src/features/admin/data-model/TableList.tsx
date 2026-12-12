@@ -5,7 +5,7 @@ import { Search, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ListParts } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
-import { Button, IconButton, Link, LoadMore, Skeleton, TextField } from "../../../ui/index.ts";
+import { IconButton, Link, LoadMore, listEnd, Skeleton, TextField } from "../../../ui/index.ts";
 import { tableWords } from "../datasources/index.ts";
 import { usePendingSaves } from "./saves.tsx";
 import { rowEstimateText } from "./words.ts";
@@ -101,7 +101,7 @@ export function TableList({
     const observer = new ResizeObserver(() => setHeight(element.clientHeight));
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [rows.length > 0]);
 
   const view = height > 0 ? height : FALLBACK_HEIGHT;
   const first = Math.max(0, firstAt(offsets, scrollTop) - OVERSCAN);
@@ -255,12 +255,7 @@ export function TableList({
           ))}
         </div>
       ) : rows.length === 0 && list.firstError !== null ? (
-        <p className="dm-list__none" role="status">
-          {t("Tables could not be listed.")}{" "}
-          <Button size="compact" variant="quiet" onClick={list.refetch}>
-            {t("Retry")}
-          </Button>
-        </p>
+        listEnd({ list, failure: t("Tables could not be listed.") })
       ) : rows.length === 0 ? (
         <p className="dm-list__none">
           {searching

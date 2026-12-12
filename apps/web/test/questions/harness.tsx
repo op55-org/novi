@@ -429,7 +429,7 @@ export class FakeQuestionApi {
     if (query.type === "native") return this.nativeRefusal(query, run.parameters ?? {}, !!saved);
     // As the server judges it: every table it reads, of its data source and of the others it joins.
     const visible = (tables: readonly TableMetadata[]) =>
-      tables.filter((table) => table.access.level !== "none");
+      tables.filter((table) => table.active && table.access.level !== "none");
     const known = questionMetadata(
       this.datasource,
       [...visible(this.tables), ...this.others.flatMap((other) => visible(other.tables))],
@@ -919,7 +919,7 @@ export class FakeQuestionApi {
     }
     const known = questionMetadata(
       this.datasource,
-      this.tables.filter((table) => table.access.level !== "none"),
+      this.tables.filter((table) => table.active && table.access.level !== "none"),
       {},
     );
     return requiredMetadata(question.query, known.provider).tables.every(

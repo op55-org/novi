@@ -1,7 +1,8 @@
-import { EVERYONE_GROUP_ID } from "@novi/core";
-import { screen, waitFor, within } from "@testing-library/react";
+import { EVERYONE_GROUP_ID, metadataRoutes } from "@novi/core";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { apiKey } from "../../../src/api/index.ts";
 import { openApp, refuse } from "../harness.tsx";
 import { FakePeopleNovi } from "./fake.ts";
 import { choose, grantsSent, warehouse } from "./helpers.ts";
@@ -224,3 +225,27 @@ it("keeps a table active when schemas arrive, and never submits a previous searc
   await user.keyboard("{Enter}");
   expect(trigger.textContent).toContain("T115");
 });
+
+it.each(["revoke", "hide", "sync", "delete"])(
+  "reconciles an open permission picker after %s",
+  async (change) => {
+    const { api, source } = lake();
+    const { queryClient } = openApp("/admin/permissions", api);
+    await screen.findByRole("list", { name: "Groups on Lake" });
+    await openPicker(userEvent.setup(), "Analysts");
+    await screen.findByRole("option", { name: "T000 mart" });
+    const target = api.tables.get(source.id)?.[0];
+    if (!target) throw new Error("No table");
+    if (change === "delete") {
+      api.sources = [];
+      api.dataGrants.delete(source.id);
+    }
+    if (change === "revoke") target.access = { level: "none", rowsLimited: false };
+    if (change === "hide") target.visible = false;
+    if (change === "sync") target.active = false;
+    await act(() => queryClient.invalidateQueries({ queryKey: apiKey(metadataRoutes.tableList) }));
+    await waitFor(() =>
+      expect(!!screen.queryByRole("option", { name: "T000 mart" })).toBe(change === "hide"),
+    );
+  },
+);

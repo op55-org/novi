@@ -1554,6 +1554,13 @@ entry with reads by id. A save stops older reads before updating both
 keys and the listed summaries. It reads pending parts again, and searches
 after a rename, since a table can enter a search as well as leave it.
 
+A field read that omits a table withdraws it under both keys. A refusal
+on a list, a saved question or a run also ends the affected offers,
+including recent choices and SQL searches. A run can name several inputs
+without saying which one was refused, so the page rechecks the sources
+it reads. Active lists read again, and an inactive list must read before
+it can offer a choice. A transient failure does not revoke access.
+
 The editor and dashboard plan each question’s metadata independently.
 They share reads of saved inputs by id and use the revision of each
 answer for its name and columns. A failed input holds up only its

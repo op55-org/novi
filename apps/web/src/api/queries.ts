@@ -10,6 +10,7 @@ import {
 import { QueryClient, queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { call } from "./api.ts";
 import type { CallArgs } from "./client.ts";
+import { watchTableAccess } from "./tables.ts";
 
 /**
  * Server state, cached by TanStack Query. Each contract's answers are kept
@@ -74,6 +75,7 @@ export function createQueryClient(): QueryClient {
     refetchOnReconnect: false,
     structuralSharing: false,
   });
+  watchTableAccess(client);
   return client;
 }
 

@@ -443,6 +443,10 @@ their database name if the schema is the same too. New rows keep the active choi
 place, even when a slower group arrives above it. On a touch screen a
 choice and its expand button each have at least 44 px to press.
 
+A refusal withdraws the table’s fields and any list offering it, including
+recent choices, until the server answers again. A result kept on screen
+from before the refusal is out of date and cannot be used.
+
 When a saved question supplies columns for another, a failed read says
 why and offers Retry in the editor or the affected card’s menu. Other
 cards keep their own choices.

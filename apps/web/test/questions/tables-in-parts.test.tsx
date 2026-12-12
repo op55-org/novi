@@ -1,14 +1,15 @@
-import type { DatasourceSummary, TableMetadata } from "@novi/core";
-import { screen, waitFor, within } from "@testing-library/react";
+import { type DatasourceSummary, metadataRoutes, type TableMetadata } from "@novi/core";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiKey } from "../../src/api/index.ts";
 import { forgetRecentTables, rememberTable } from "../../src/features/questions/recent.ts";
 import { observers } from "../observers.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { refuse } from "../wire.ts";
 import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion } from "./harness.tsx";
-import { add, onOrders, ran, said, shop } from "./shop.tsx";
+import { add, ORDERS, onOrders, ran, said, shop } from "./shop.tsx";
 
 /**
  * The tables a question is built on, read in parts: "New question" lists
@@ -180,6 +181,9 @@ describe("New question", () => {
     await waitFor(() =>
       expect(listed("Recently used")).toEqual(["Orders (Sample data)", "Event 002 (Warehouse)"]),
     );
+    expect(
+      screen.getByRole("listbox", { name: "Data" }).querySelector("[role=group]")?.textContent,
+    ).toContain("Recently used");
     // Each source's remembered tables are read by name, together.
     const reads = api.callsTo("POST", /\/tables\/fields$/).map((call) => [call.path, call.body]);
     expect(reads).toEqual(
@@ -325,4 +329,67 @@ describe("a failed part", () => {
       expect(requests).toEqual([null, requests[1], requests[1]]);
     },
   );
+});
+
+describe.each(["browse", "picker", "join", "sql"])("a change while %s is open", (mode) => {
+  useBoxes(1200, 800);
+  it.each(["revoke", "hide", "sync", "delete"])(
+    "reconciles the open choices after %s",
+    async (change) => {
+      const api = shop();
+      const [target] = many(1, DATASOURCE, "stock", "Stock");
+      if (!target) throw new Error("No table");
+      api.tables.push(target);
+      const user = userEvent.setup();
+      const { queryClient } = openQuestion(
+        api,
+        mode === "join"
+          ? ORDERS
+          : mode === "browse"
+            ? "/browse"
+            : mode === "sql"
+              ? "/question/new?mode=sql"
+              : "/question/new",
+      );
+      if (mode === "join") await add(user, "Data from another table");
+      if (mode === "sql") await user.click(await screen.findByRole("button", { name: "Tables" }));
+      const name = mode === "sql" ? "stock001" : "Stock 001";
+      await screen.findByText(name);
+      if (change === "delete")
+        api.wire.failWhile("GET", /table-list$/, () =>
+          refuse(404, "not-found", "There is no such data source."),
+        );
+      if (change === "revoke") target.access = { level: "none", rowsLimited: false };
+      if (change === "hide") target.visible = false;
+      if (change === "sync") target.active = false;
+      await act(() =>
+        queryClient.invalidateQueries({ queryKey: apiKey(metadataRoutes.tableList) }),
+      );
+      await waitFor(() =>
+        expect(!!screen.queryByText(name)).toBe(change === "hide" && mode === "sql"),
+      );
+      if (change === "delete")
+        expect(await screen.findByText("There is no such data source.")).toBeTruthy();
+    },
+  );
+});
+
+it("withdraws a refused table from the sentence, the picker and recently used before Back", async () => {
+  const api = shop();
+  const user = userEvent.setup();
+  const { router } = openQuestion(api, "/question/new");
+  await user.click(await screen.findByRole("option", { name: "Orders" }));
+  await waitFor(() => expect(api.runs).toHaveLength(1));
+  await act(() => router.history.back());
+  await screen.findByRole("option", { name: "Orders (Sample data)" });
+  api.tables = api.tables.filter((table) => table.name !== orders.name);
+  await user.click(screen.getByRole("option", { name: "Orders" }));
+  await waitFor(() => expect(api.callsTo("POST", /tables\/fields$/).length).toBeGreaterThan(1));
+  await screen.findByText(/does not exist or you cannot see it/);
+  await user.click(screen.getByRole("button", { name: "Add a grouping" }));
+  expect(screen.queryByRole("option", { name: /^Status/ })).toBeNull();
+  await user.keyboard("{Escape}");
+  await act(() => router.history.back());
+  await screen.findByRole("option", { name: "Customers" });
+  expect(screen.queryByRole("option", { name: /^Orders/ })).toBeNull();
 });
