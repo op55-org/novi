@@ -5,6 +5,7 @@ import { GATE_SQL_MODE } from "../../src/drivers/mysql-family/driver.ts";
 import { type Driver, mariadbDriver, mysqlDriver, runLabel } from "../../src/index.ts";
 import type { Engine, Lacking } from "../support/conformance.ts";
 import { contextFor } from "../support/languages.ts";
+import { localhostLookup } from "../support/loopback.ts";
 
 /**
  * The MySQL family's part in the drivers' tests: the MariaDB server started
@@ -213,16 +214,32 @@ export async function running(admin: mysql.Connection, id: string): Promise<numb
 
 /**
  * The conformance suite on a server of the family: the fixture in a database
- * of its own, and a reader that may only read it.
+ * of its own, and a reader that may only read it. `encrypted` runs it over
+ * TLS, verified against the server's authority: what the driver reads then is
+ * what the encryption hands it, which is where its packet gate has to count.
  */
-export async function startFamily(found: Target | string): Promise<Engine | Lacking> {
+export async function startFamily(
+  found: Target | string,
+  encrypted = false,
+): Promise<Engine | Lacking> {
   if (typeof found === "string") return { lacking: found };
   const target = found;
-  const context = () => contextFor(target.id, { session: target.session });
+  if (encrypted && target.ca === null) return { lacking: `The ${target.name} here offers no TLS.` };
+  const context = () =>
+    contextFor(target.id, {
+      session: target.session,
+      // The certificate names the server localhost.
+      ...(encrypted ? { lookup: localhostLookup } : {}),
+    });
   const { database, user, admin, drop } = await fixture(target, "conformance", CONFORMANCE);
   return {
     driver: target.driver(),
-    config: settings(target, database, user),
+    config: settings(
+      target,
+      database,
+      user,
+      encrypted ? { tls: "verify", host: "localhost", caCertificate: target.ca ?? "" } : {},
+    ),
     context: context(),
     param: () => "?",
     // Ten thousand million rows of a join, counted: no row before it ends.
