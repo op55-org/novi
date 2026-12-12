@@ -189,7 +189,7 @@ export function TableList({
   };
 
   const countText = searching
-    ? list.isPending
+    ? list.isPending || list.firstError
       ? ""
       : list.boundary
         ? t("More than {count} tables match", { count: tables.length })

@@ -123,7 +123,8 @@ export function DataModelPage() {
   const source = useQuery(datasourceQuery(datasourceId));
   const sources = useQuery(datasourcesQuery());
   // The tables a part at a time, searched on the server for what is typed.
-  const [search, setSearch] = useState("");
+  const [typed, setSearch] = useState<string>();
+  const search = typed ?? "";
 
   const tables = useListParts(
     metadataRoutes.tableList,
@@ -151,7 +152,7 @@ export function DataModelPage() {
     name,
   ];
   // A list that fails once a search is typed says so in its own place, with the page around it.
-  const firstRead = search.trim() === "" && tables.items.length === 0;
+  const firstRead = typed === undefined && tables.items.length === 0;
   const error = source.error ?? (firstRead && !tables.isPending ? tables.firstError : null);
 
   const header = (

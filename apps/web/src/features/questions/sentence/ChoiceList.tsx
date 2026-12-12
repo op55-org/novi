@@ -23,10 +23,8 @@ export interface Choice {
 export interface ChoiceGroup {
   group: string | undefined;
   /**
-   * After its choices: placeholders while more of it is on its way, and the
-   * place that asks for them. Hidden from assistive technology, which hears
-   * the list's state from its footer. A group with an end is shown even
-   * while none of its choices are.
+   * The group's loading state, boundary or Retry control. A group with
+   * an end is shown even while none of its choices are.
    */
   end?: ReactNode;
 }

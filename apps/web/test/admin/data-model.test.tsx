@@ -490,6 +490,10 @@ it("withdraws the last search before Enter and separates a failed key search fro
     screen.getByRole("textbox", { name: "Display name of the table public.orders" }),
   ).toBeTruthy();
   await screen.findByText("1 table matches");
+  await user.clear(search);
+  expect(document.activeElement).toBe(search);
+  await screen.findByRole("link", { name: /^Customers/ });
+  expect(document.activeElement).toBe(search);
   await user.click(await screen.findByRole("button", { name: "More about Customer ID" }));
   await user.click(screen.getByRole("combobox", { name: "What Customer ID points to" }));
   const box = screen.getByRole("combobox", { name: "Search tables" });

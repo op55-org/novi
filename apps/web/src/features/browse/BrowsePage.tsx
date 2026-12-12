@@ -1,6 +1,6 @@
-import { tableNames } from "@novi/query";
 import "./browse.css";
 import { type DatasourceSummary, metadataRoutes } from "@novi/core";
+import { tableNames } from "@novi/query";
 import { useListParts, useMe } from "../../api/index.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
