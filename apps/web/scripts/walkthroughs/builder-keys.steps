@@ -11,6 +11,7 @@
   expect=role=option[name="Orders"]
   expect-focus=role=combobox[name="Search tables and saved questions"]
   type=Orders
+  expect=role=option[name="Orders"]
   press=Enter
   expect=role=button[name="Data: Orders"]
   expect=css=.viz-grid
@@ -23,6 +24,7 @@
   press=Enter
   expect-focus=role=combobox[name="Search tables and saved questions"]
   type=Reviews
+  expect=role=option[name="Reviews"]
   press=Enter
   tab-to=role=combobox[name="Column of Orders"]
   press=Enter
