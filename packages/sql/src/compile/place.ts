@@ -111,6 +111,7 @@ export function viewEngine(dialect: Dialect): ViewEngine {
     textBytes:
       bytes === null || bytes === "own" ? bytes : bytes.text === undefined ? "written" : "read",
     exactTimes: dialect.time.exactTime !== null,
+    exactDecimals: dialect.doubleDecimals !== true,
   };
 }
 

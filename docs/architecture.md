@@ -3105,9 +3105,14 @@ to 2.1 s after a place). So:
   many. A place is sealed, and bound to its reading and its list (the
   part, the open group and the groupings its path is of, the order): a
   group's values under other groupings are another group.
-- A time in a place is held as the engine wrote it, to its own precision,
-  not as shown (to the millisecond): each dialect's files write it as text
-  and read it back (`TimeDialect.exactTime`). So a place goes on past a
+- A time or a date in a place is held as the engine wrote it, to its own
+  precision, not as shown (to the millisecond), a date before the year 1
+  included: each dialect's files write it as text and read it back
+  (`TimeDialect.exactTime`). A number is bound as the engine holds it: an
+  exact decimal as its digits, and a decimal column the engine holds as
+  doubles (SQLite's `DECIMAL`, `Dialect.doubleDecimals`) as the double the
+  answer carried, so a value a window showed always binds as a place and
+  compares there as stored. So a place goes on past a
   time many rows share (a load that stamped every row with one `now()`, a
   time column holding days) to the keys after it, and counts only rows
   alike in every key: rows of an answer with no key that are equal in

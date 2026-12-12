@@ -197,6 +197,14 @@ export interface ViewEngine {
    * stopping at the first time (`placeLength`).
    */
   exactTimes: boolean;
+  /**
+   * Whether a decimal it reads is exact (undefined: it is), so a place's
+   * decimal compares as its shortest digits; false where it holds a column
+   * of a decimal type as doubles (`Dialect.doubleDecimals` of `@novi/sql`),
+   * so a decimal read from it is the double it held and a place compares
+   * with that double.
+   */
+  exactDecimals?: boolean | undefined;
 }
 
 /**
@@ -618,7 +626,11 @@ export function placeStands(
  * so (`PLACE_BYTES_COMPARE`). Undefined where a value is not one of its
  * type.
  */
-export function placeCondition(keys: readonly ReadingKey[], place: Place): Expr | undefined {
+export function placeCondition(
+  keys: readonly ReadingKey[],
+  place: Place,
+  engine: Pick<ViewEngine, "exactDecimals"> = {},
+): Expr | undefined {
   // Built from the last key held outwards.
   let condition: Expr | undefined;
   for (let index = place.values.length - 1; index >= 0; index--) {
@@ -647,7 +659,7 @@ export function placeCondition(keys: readonly ReadingKey[], place: Place): Expr 
         condition === undefined ? at : call("or", [after, call("and", [compare("="), condition])]);
       continue;
     }
-    const constant = placeConstant(value, type);
+    const constant = placeConstant(value, type, engine.exactDecimals !== false);
     if (constant === undefined) return undefined;
     let at: Expr;
     let after: Expr;
@@ -673,16 +685,22 @@ export function placeCondition(keys: readonly ReadingKey[], place: Place): Expr 
 }
 
 /**
- * A place's value as the constant its condition compares with: an exact
- * decimal as its digits, bound exactly, since an engine compares a decimal
- * with a double as two doubles, which would find a decimal a double does
- * not hold equal to the place and leave it unread between two windows;
- * any other as a value of its type (`valueConstant`). A place holds no
- * decimal a double does not, since such a window stops (`windowAnswer` of
- * the server), so its digits are the double's.
+ * A place's value as the constant its condition compares with, as the
+ * engine held it: a decimal of an engine whose decimals are exact as its
+ * digits, bound exactly, since an engine compares a decimal with a double
+ * as two doubles, which would find a decimal a double does not hold equal
+ * to the place and leave it unread between two windows (such a place holds
+ * no decimal a double does not, since such a window stops: `windowAnswer`
+ * of the server, so its digits are the double's); a decimal of an engine
+ * that holds them as doubles (`exactDecimals`), and any other value, as a
+ * value of its type (`valueConstant`), which a number is the double of.
  */
-function placeConstant(value: string | number | boolean, type: BaseType): Expr | undefined {
-  if (type !== "decimal" || typeof value !== "number" || !Number.isFinite(value))
+function placeConstant(
+  value: string | number | boolean,
+  type: BaseType,
+  exactDecimals: boolean,
+): Expr | undefined {
+  if (type !== "decimal" || typeof value !== "number" || !Number.isFinite(value) || !exactDecimals)
     return valueConstant(value, type);
   const exact = lit(decimalDigits(value), "number");
   return literalProblem(exact) === undefined ? exact : valueConstant(value, type);
@@ -766,7 +784,7 @@ export interface WindowSubject {
    * it reads back as the same time, so places hold times exactly and go on
    * past them, and how it compares text by its bytes.
    */
-  engine: Pick<ViewEngine, "textBytes" | "exactTimes">;
+  engine: Pick<ViewEngine, "textBytes" | "exactTimes" | "exactDecimals">;
 }
 
 /** The prefix of the columns a window's statement holds a key's place value in, beside its own. */
@@ -902,7 +920,7 @@ export function windowQuery(subject: WindowSubject): WindowQuery | ViewRefusal |
     };
     const where = [...filters];
     if (subject.place) {
-      const condition = placeCondition(keys, subject.place);
+      const condition = placeCondition(keys, subject.place, subject.engine);
       if (condition === undefined) return null;
       where.push(condition);
     }
@@ -1027,7 +1045,7 @@ export function windowQuery(subject: WindowSubject): WindowQuery | ViewRefusal |
     orderBy: keys.map(orderOf),
   };
   if (subject.place) {
-    const condition = placeCondition(keys, subject.place);
+    const condition = placeCondition(keys, subject.place, subject.engine);
     if (condition === undefined) return null;
     ordered.filters = [condition];
   }

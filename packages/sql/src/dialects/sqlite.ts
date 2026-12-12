@@ -170,6 +170,8 @@ export const sqlite: Dialect = {
     ],
   },
   quoteIdentifier: quoteWith('"'),
+  // A `DECIMAL` column holds whole numbers of 64 bits and doubles.
+  doubleDecimals: true,
   // `?N` names the parameter, so one value can be written twice.
   namesParams: true,
   bind(index, value, type) {

@@ -737,6 +737,14 @@ export interface Dialect extends RenderTarget {
    */
   textBytes: TextBytes | "own" | null;
   /**
+   * Set where the engine holds a column of a decimal type as a double, or
+   * a whole number of 64 bits (SQLite): a decimal read from it is the
+   * value it held, so a table's place compares with that double rather
+   * than its shortest digits, which name another number the engine may
+   * not hold. Undefined where its decimals are exact.
+   */
+  doubleDecimals?: true | undefined;
+  /**
    * The columns, in order, by which the engine reads a table's rows at no
    * more cost than in no order, from what its driver reports of the table
    * (its primary key's columns, `RelationInfo.sortKey`): the order the
