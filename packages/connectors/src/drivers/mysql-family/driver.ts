@@ -1,8 +1,9 @@
 import { isIP } from "node:net";
-import { type Json, NoviError, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
+import { NoviError, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
 import mysql from "mysql2";
 import { ByteMeter } from "../../batch-bytes.ts";
 import {
+  databaseDetails,
   errorField,
   invalidSetting,
   messageOf,
@@ -10,7 +11,6 @@ import {
   networkMessage,
   notReadOnly,
   queryFailed,
-  redact,
   resourcesExhausted,
   tlsMessage,
   unavailable,
@@ -462,10 +462,7 @@ class MysqlFamilyConnection implements Connection {
     switch (errno) {
       // ER_DATA_OUT_OF_RANGE: a whole number or a double past its range.
       case 1690: {
-        const details: Record<string, Json> = {
-          databaseMessage: redact(message, secrets),
-          databaseCode: String(code ?? errno),
-        };
+        const details = databaseDetails(message, { secrets, code: code ?? errno });
         return new NoviError("query-failed", NUMBER_OVERFLOW, { details });
       }
       // ER_QUERY_INTERRUPTED: KILL QUERY.
@@ -521,9 +518,9 @@ class MysqlFamilyConnection implements Connection {
         break;
     }
     if (errorField(error, "sqlState") !== undefined || typeof code === "string") {
-      return queryFailed(redact(message, secrets), { code });
+      return queryFailed(message, { secrets, code });
     }
-    return unavailable(redact(`Novi could not use the database: ${message}`, secrets));
+    return unavailable(`Novi could not use the database: ${message}`, secrets);
   };
 
   /**
@@ -725,7 +722,7 @@ class MysqlFamilyConnection implements Connection {
     let first: DriverValue[][];
     let done: boolean;
     let readings: Reading[] = [];
-    const meter = new ByteMeter(options.maxBytes);
+    const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
     try {
       await untilStopped(this.#check(connection), control);
       // Set on the session (the reset on release undoes it).

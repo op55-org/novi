@@ -8,8 +8,11 @@ import {
   type Connection,
   collect,
   isExhausted,
+  POSTGRES_WIRE,
   postgresDriver,
+  readServerSettings,
   type StopOutcome,
+  WirePool,
 } from "../src/index.ts";
 import {
   type Fixture,
@@ -69,6 +72,48 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
     afterAll(async () => {
       await connection?.close();
       await fixture?.stop();
+    });
+
+    it("replaces a connection whose row parser threw and keeps the next run usable", async () => {
+      let broken = true;
+      const pool = new WirePool(
+        readServerSettings(fixture.settings(), { port: 5432 }),
+        contextFor("postgres"),
+        {
+          ...POSTGRES_WIRE,
+          parser: (oid) => (value) => {
+            if (broken) throw new RangeError("bad value");
+            return POSTGRES_WIRE.parser(oid)(value);
+          },
+        },
+      );
+      const read = async () =>
+        collect(
+          await pool.run(
+            { kind: "sql", text: "SELECT 42", params: [] },
+            { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
+          ),
+          limits,
+        );
+      try {
+        await expect(read()).rejects.toMatchObject({ code: "datasource-unavailable" });
+        broken = false;
+        expect((await read()).rowCount).toBe(1);
+      } finally {
+        await pool.close();
+      }
+    });
+
+    it("reuses the connection after a long error and keeps its SQLSTATE", async () => {
+      const pid = await value("SELECT pg_backend_pid()");
+      await expect(value("SELECT repeat('x',100000)::int")).rejects.toMatchObject({
+        code: "query-failed",
+        details: {
+          databaseCode: "22P02",
+          databaseMessage: expect.stringMatching(/cut.*1000[0-9]+ bytes/),
+        },
+      });
+      expect(await value("SELECT pg_backend_pid()")).toBe(pid);
     });
 
     it("resets the session between runs", async () => {

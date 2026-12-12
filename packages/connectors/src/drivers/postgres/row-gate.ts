@@ -1,4 +1,6 @@
 import type pg from "pg";
+import { MESSAGE_BYTES } from "../../message.ts";
+import { Report, unreadable } from "./report.ts";
 
 /**
  * Keeps a client of PostgreSQL's protocol from taking in a row larger than a
@@ -6,8 +8,8 @@ import type pg from "pg";
  * row of one 1 GB value would be held whole before the driver could measure
  * it. The gate sits between the client's connection and its parser, sees
  * each message the server sends by its header (a type byte and a length),
- * and passes every message through as it arrives, holding at most the
- * seven bytes of a header. A row message (`DataRow`) larger than what the
+ * and checks it before passing it on. Errors and notices are bounded
+ * separately (`Report`). A row message (`DataRow`) larger than what the
  * read in progress may still take in is passed on as a row of missing
  * values instead, and its bytes are dropped as they arrive; its place and
  * size are kept, for the driver to hand that row over as an
@@ -58,6 +60,12 @@ export class RowGate {
   /** Bytes of the current message still to pass on, or to drop. */
   #pass = 0;
   #drop = 0;
+  #report: Report | null = null;
+  readonly #password: string | undefined;
+
+  constructor(password?: string) {
+    this.#password = password;
+  }
 
   /** Starts a read that may take in `limit` bytes of rows. Call it before the read is asked for. */
   watch(limit: number): void {
@@ -89,6 +97,18 @@ export class RowGate {
     let from = 0;
     let i = 0;
     while (i < chunk.length) {
+      const report = this.#report;
+      if (report !== null) {
+        const n = Math.min(report.left, chunk.length - i);
+        report.add(chunk.subarray(i, i + n));
+        i += n;
+        from = i;
+        if (report.left === 0) {
+          this.#report = null;
+          deliver(report.frame(this.#password));
+        }
+        continue;
+      }
       if (this.#drop > 0) {
         const n = Math.min(this.#drop, chunk.length - i);
         i += n;
@@ -111,7 +131,9 @@ export class RowGate {
       }
       if (this.#have < want) break;
       const length = this.#header.readInt32BE(1);
-      if (!this.#row && this.#header[0] === DATA_ROW && Number.isFinite(this.#left)) {
+      const kind = this.#header[0] as number;
+      if (length < 4 || (kind === DATA_ROW && length < 6)) throw unreadable();
+      if (!this.#row && kind === DATA_ROW && Number.isFinite(this.#left)) {
         // A row while watching: its field count is read before it is decided.
         this.#row = true;
         continue;
@@ -122,6 +144,7 @@ export class RowGate {
         this.#rows++;
         const fields = this.#header.readInt16BE(5);
         const values = length - 6 - 4 * fields;
+        if (fields < 0 || values < 0) throw unreadable();
         if (values > this.#left) {
           // Kept out: a row of as many missing values passes in its place.
           if (start > from) deliver(chunk.subarray(from, start));
@@ -141,6 +164,22 @@ export class RowGate {
           this.#left = Number.POSITIVE_INFINITY;
         }
       }
+      if (kind === 0x45 || kind === 0x4e) {
+        if (length < 5) throw unreadable();
+        if (start > from) deliver(chunk.subarray(from, start));
+        this.#report = new Report(kind, length - 4);
+        this.#reset();
+        from = i;
+        continue;
+      }
+      // A wide RowDescription (T) carries every name and type. A DataRow
+      // outside a watch belongs to a catalog read or a connection test.
+      if (
+        !this.#row &&
+        length - 4 >
+          (kind === DATA_ROW ? 64 * 1024 * 1024 : kind === 0x54 ? 1024 * 1024 : MESSAGE_BYTES)
+      )
+        throw unreadable();
       if (this.#carried > 0) {
         if (start > from) deliver(chunk.subarray(from, start));
         deliver(Buffer.from(this.#header.subarray(0, this.#carried)));
@@ -172,7 +211,7 @@ function missingRow(fields: number): Buffer {
   return row;
 }
 
-const gates = new WeakMap<pg.PoolClient, RowGate>();
+const gates = new WeakMap<pg.Client, RowGate>();
 
 /**
  * The gate between `client`'s connection and its parser, put there the
@@ -180,17 +219,26 @@ const gates = new WeakMap<pg.PoolClient, RowGate>();
  * through its `data` events (`pg-protocol`'s `parse`); the gate takes those
  * listeners' place and hands them what it lets through.
  */
-export function rowGate(client: pg.PoolClient): RowGate {
+export function rowGate(client: pg.Client, password?: string): RowGate {
   const existing = gates.get(client);
   if (existing !== undefined) return existing;
-  const gate = new RowGate();
+  const gate = new RowGate(password);
   const stream = client.connection.stream;
   const listeners = stream.listeners("data") as ((chunk: Buffer) => void)[];
   stream.removeAllListeners("data");
   const deliver = (bytes: Buffer) => {
     for (const listener of listeners) listener.call(stream, bytes);
   };
-  stream.on("data", (chunk: Buffer) => gate.feed(chunk, deliver));
+  // pg handles a socket error by failing every outstanding request and
+  // removing the client from its pool. A parser throw inside the data
+  // listener would otherwise escape both the query and the pool.
+  stream.on("data", (chunk: Buffer) => {
+    try {
+      gate.feed(chunk, deliver);
+    } catch {
+      stream.destroy(unreadable());
+    }
+  });
   gates.set(client, gate);
   return gate;
 }

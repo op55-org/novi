@@ -1,24 +1,25 @@
 import { type Json, NoviError } from "@novi/core";
 
-/**
- * Error helpers every driver shares, so that a person sees the same kind of
- * message whatever the engine, and no secret leaves a driver in a message.
- */
+import { engineText } from "./message.ts";
 
-/**
- * `text` with every occurrence of each secret replaced by `[hidden]`.
- * Secrets shorter than four characters are left alone: replacing them would
- * hide ordinary words and add nothing (a three-character password is not
- * protected by redaction).
- */
-export function redact(text: string, secrets: readonly (string | null | undefined)[]): string {
-  let result = text;
-  for (const secret of secrets) {
-    if (typeof secret !== "string" || secret.length < 4) continue;
-    result = result.split(secret).join("[hidden]");
-  }
-  // Connection strings carry passwords between `:` and `@`.
-  return result.replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^:/@\s]+:)[^@\s]+@/gi, "$1[hidden]@");
+export { redact } from "./message.ts";
+
+interface MessageOptions {
+  code?: string | number | undefined;
+  secrets?: readonly (string | undefined)[];
+  bytes?: number | undefined;
+}
+
+/** The engine's part of any refusal, including ones with driver-specific advice. */
+export function databaseDetails(
+  message: string,
+  options: MessageOptions = {},
+): Record<string, Json> {
+  const details: Record<string, Json> = {
+    databaseMessage: engineText(message, options.secrets, options.bytes),
+  };
+  if (options.code !== undefined) details.databaseCode = String(options.code);
+  return details;
 }
 
 /** The message of anything thrown, as text. */
@@ -56,16 +57,9 @@ export interface DatabasePosition {
  */
 export function queryFailed(
   databaseMessage: string,
-  options: {
-    code?: string | number | undefined;
-    secrets?: readonly (string | undefined)[];
-    position?: DatabasePosition | undefined;
-  } = {},
+  options: MessageOptions & { position?: DatabasePosition | undefined } = {},
 ): NoviError {
-  const details: Record<string, Json> = {
-    databaseMessage: redact(databaseMessage, options.secrets ?? []),
-  };
-  if (options.code !== undefined) details.databaseCode = String(options.code);
+  const details = databaseDetails(databaseMessage, options);
   const position = options.position;
   if (position && Number.isSafeInteger(position.at) && position.at >= 1) {
     details.databasePosition = position.at;
@@ -90,13 +84,12 @@ export function queryFailed(
 export function resourcesExhausted(
   message: string,
   databaseMessage?: string,
-  options: { code?: string | number | undefined; secrets?: readonly (string | undefined)[] } = {},
+  options: MessageOptions = {},
 ): NoviError {
-  const details: Record<string, Json> = { exhausted: true };
-  if (databaseMessage !== undefined) {
-    details.databaseMessage = redact(databaseMessage, options.secrets ?? []);
-  }
-  if (options.code !== undefined) details.databaseCode = String(options.code);
+  const details = {
+    exhausted: true,
+    ...(databaseMessage === undefined ? {} : databaseDetails(databaseMessage, options)),
+  };
   return new NoviError("query-failed", message, { details });
 }
 
@@ -138,8 +131,12 @@ export function invalidSetting(message: string): NoviError {
  * error is not attached as a cause: it can hold values from queries, which
  * must not reach logs.
  */
-export function unavailable(message: string): NoviError {
-  return new NoviError("datasource-unavailable", message);
+export function unavailable(
+  message: string,
+  secrets: readonly (string | undefined)[] = [],
+  bytes?: number,
+): NoviError {
+  return new NoviError("datasource-unavailable", engineText(message, secrets, bytes));
 }
 
 /**

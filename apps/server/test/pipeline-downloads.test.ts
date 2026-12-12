@@ -603,3 +603,23 @@ describe("a download for a revision", () => {
     expect(recorded.filter((run) => run.questionId === question.id)).toHaveLength(4);
   });
 });
+
+it("ends a download before a row too large to write, without reducing the file budget", async () => {
+  const limits = world.server.services.pipeline.limits;
+  const previous = limits.downloadMaxRowBytes;
+  limits.downloadMaxRowBytes = 100;
+  try {
+    const query = world.native(
+      "SELECT printf('%070d', 1) AS a UNION ALL SELECT printf('%070d', 2) UNION ALL SELECT printf('%0100d', 3)",
+    );
+    for (const format of ["csv", "jsonl"]) {
+      const result = await download(world.clients.analyst, runRoutes.downloadAdHoc, {
+        body: { query, format },
+      });
+      expect(result.status).toBe(200);
+      expect(result.body.trim().split("\n")).toHaveLength(format === "csv" ? 3 : 2);
+    }
+  } finally {
+    limits.downloadMaxRowBytes = previous;
+  }
+});

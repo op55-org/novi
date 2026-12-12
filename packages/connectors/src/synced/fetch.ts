@@ -1,4 +1,5 @@
 import { isNoviError, NoviError } from "@novi/core";
+import { engineText, MessageHead } from "../message.ts";
 import {
   type LoopbackHttp,
   OutboundError,
@@ -183,6 +184,17 @@ function serviceError(error: unknown, signal: AbortSignal): unknown {
 }
 
 /** Sends one request to the checked address and reads its answer within the limits. */
+/**
+ * An answer's body as text. A refusal's is a message, kept as an engine's
+ * is (`engineText`): its head, and how long it was.
+ */
+function answerText(status: number, body: Buffer): string {
+  if (status < 400) return body.toString("utf8");
+  const head = new MessageHead();
+  head.add(body);
+  return engineText(head.text(), [], head.bytes);
+}
+
 async function sendOnce(
   prepared: Awaited<ReturnType<typeof prepareOutbound>>,
   init: ServiceRequest,
@@ -205,7 +217,7 @@ async function sendOnce(
     );
     const out: Record<string, string> = {};
     for (const [key, values] of Object.entries(answer.headers)) out[key] = values.join(", ");
-    return { status: answer.status, headers: out, text: answer.body.toString("utf8") };
+    return { status: answer.status, headers: out, text: answerText(answer.status, answer.body) };
   } catch (error) {
     throw serviceError(error, init.signal);
   }

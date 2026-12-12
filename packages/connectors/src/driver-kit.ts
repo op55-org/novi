@@ -32,6 +32,7 @@ export {
 } from "./drivers/server-settings.ts";
 export {
   type DatabasePosition,
+  databaseDetails,
   emptyStatement,
   errorField,
   invalidSetting,
@@ -49,6 +50,7 @@ export {
 } from "./errors.ts";
 export { type CheckedAgentOptions, checkedAgent } from "./http-agent.ts";
 export { Lines, TOO_LONG } from "./lines.ts";
+export { MESSAGE_BYTES, MessageHead, readMessage } from "./message.ts";
 export { checkedSocket, connectChecked } from "./net.ts";
 export { type PoolHooks, ResourcePool } from "./pool.ts";
 export {

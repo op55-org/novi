@@ -325,3 +325,14 @@ describe("requests to a service", () => {
     expect(retryAfterSeconds(undefined, 0)).toBeNull();
   });
 });
+
+it("limits a service's error separately from a page, after decompression", async () => {
+  const fetch = createServiceFetch(loopback, { loopbackHttp: "any" });
+  handlers.set("/huge-error", (_request, response) => {
+    response.writeHead(400, { "content-encoding": "gzip" }).end(gzipSync("bad ".repeat(100_000)));
+  });
+  const answer = await fetch(`${base}/huge-error`, { signal: signal() });
+  expect(answer.status).toBe(400);
+  expect(Buffer.byteLength(answer.text)).toBeLessThanOrEqual(16 * 1024);
+  expect(answer.text).toMatch(/cut.*400000 bytes/);
+});

@@ -1,10 +1,10 @@
-import { type FormValue, type Json, NoviError, type SessionNeeds } from "@novi/core";
+import { type FormValue, NoviError, type SessionNeeds } from "@novi/core";
 import {
+  databaseDetails,
   errorField,
   invalidSetting,
   messageOf,
   networkMessage,
-  redact,
   unavailable,
 } from "../../errors.ts";
 import {
@@ -170,9 +170,12 @@ export function readRedshiftSettings(config: FormValue): ServerSettings {
 const SORT_AGGREGATES = /within group ORDER BY clauses for aggregate functions must be the same/i;
 
 const details = (message: string, code: unknown, secrets: readonly (string | undefined)[]) => {
-  const result: Record<string, Json> = { databaseMessage: redact(message, secrets) };
-  if (typeof code === "string" || typeof code === "number") result.databaseCode = String(code);
-  return { details: result };
+  return {
+    details: databaseDetails(message, {
+      secrets,
+      code: typeof code === "string" || typeof code === "number" ? code : undefined,
+    }),
+  };
 };
 
 /**
