@@ -112,7 +112,7 @@ export interface Config {
     downloadMaxRows: number;
     /** How long a download may take, in milliseconds. */
     downloadTimeoutMs: number;
-    /** The most rows one window of a table's reading skips. */
+    /** The most rows one window of a table's reading jumps past its place (`RunLimits.maxSkipRows`). */
     maxSkipRows: number;
     /** The values all inputs of one question over several data sources may hand to the combining step. */
     combineValues: number;

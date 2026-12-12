@@ -85,9 +85,11 @@ export interface RunLimits {
   /** About how many bytes a download may read (as `valueBytes` counts them). */
   downloadMaxBytes: number;
   /**
-   * The most rows one window of a table's reading skips: past its place,
-   * those tied with it and those jumped over (`readings.ts`). A window that
-   * would skip more is refused in words.
+   * The most rows one window of a table's reading jumps past its place,
+   * and the most rows alike before it a place counts (`readings.ts`): a
+   * window's statement skips at most twice this. A window that would jump
+   * further is refused in words; a list whose rows are alike past it
+   * stops there, in words.
    */
   maxSkipRows: number;
   /**

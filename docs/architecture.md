@@ -3103,8 +3103,8 @@ to 2.1 s after a place). So:
   about 150 drags to the bottom.
 - A list whose length is known (its last window was read, or it is a
   group, whose rows its window of groups counted) or estimated can be
-  jumped into, and a window then skips from the nearest place. A window skips at most
-  `NOVI_TABLE_MAX_SKIP_ROWS` rows (100,000 unless set, at most
+  jumped into, and a window then skips from the nearest place. A jump skips at most
+  `NOVI_TABLE_MAX_SKIP_ROWS` rows past its place (100,000 unless set, at most
   10,000,000; a million costs from three to ninety times a first window,
   as measured below). Past it the window is refused, Herceg's
   `window-refused`: its rows say "Unread", and the grid's notice says why
@@ -5523,7 +5523,7 @@ startup.
 | `NOVI_STOP_NOT_READY_SECONDS` | `2` in PostgreSQL mode, `0` in embedded mode | How long a stopping server answers not ready, still serving, before it stops. |
 | `NOVI_DOWNLOAD_MAX_ROWS` | `1000000` | The most rows a download writes. |
 | `NOVI_DOWNLOAD_TIMEOUT_SECONDS` | `1800` | How long a download may take, from its start to its client's reading of its last byte. |
-| `NOVI_TABLE_MAX_SKIP_ROWS` | `100000` | The most rows one window of a table's reading skips past the last rows read (a jump down the scrollbar); past it the window is refused with words that say to scroll, sort the other way, or filter. See [Large tables](#large-tables). |
+| `NOVI_TABLE_MAX_SKIP_ROWS` | `100000` | The most rows one window of a table's reading jumps past the place it reads from (a drag down the scrollbar); past it the window is refused with words that say to scroll, sort the other way, or filter. A place also counts at most as many rows alike before it, so a window's statement skips at most twice this. See [Large tables](#large-tables). |
 | `NOVI_VALUES_TIMEOUT_SECONDS` | `10` | How long listing a filter's values may take; past it the list is incomplete and the widget a search box. |
 | `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests; a run executes only when its result limit fits, and what one person keeps takes at most half. |
 | `NOVI_COMBINE_MAX_VALUES` | `100000` | The values (rows times columns) all inputs of one question over several data sources may hand to the step that combines them, together; past it the run is refused. At most `5000000`. |
