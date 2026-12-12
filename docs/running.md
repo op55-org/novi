@@ -167,10 +167,19 @@ Give Node's heap at least twice `NOVI_QUERY_HELD_RESULTS_MB`, plus
 defaults (`NODE_OPTIONS=--max-old-space-size=1024`). The combining step
 and DuckDB sources use memory of their own, outside the heap (below).
 
+Measured with the defaults, on sixty statements at once over five
+engines (values of 1 to 60 MB, rows of 1 MB): a server with a 1 GB heap
+answered or refused each and lived; its heap after collection stayed
+under 500 MB, and Node's memory outside the heap (buffers being read and
+written) under 450 MB. The process at its peak used up to 1.8 GB more
+than when idle, garbage not yet collected included: give the machine or
+container the heap and about 1 GB more.
+
 - A statement takes room for one batch of its rows and a small result
   (4.25 MB) once it holds its connection, and keeps a batch of room ahead
-  of its rows as they arrive, where the server has it. With the defaults, 60 statements run before the next waits
-  for room; a statement waiting for a connection holds none.
+  of its rows as they arrive, where the server has it. With the defaults,
+  60 statements run before the next waits for room; a statement waiting
+  for a connection holds none.
 - A row with no room waits at the data source while its run asks for
   room, where the engine allows (below). A run that cannot have room (the
   server's memory is all held by results waiting to grow, or a row in
