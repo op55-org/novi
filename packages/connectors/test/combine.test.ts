@@ -437,8 +437,8 @@ describe("counting kept values in the run's room", () => {
       handleOf([["c0", "VARCHAR"]], [rows(0, 2)]).handle,
       options([{ baseType: "string" }]),
     );
-    // Room for the first batch only.
-    const room = new RecordingRoom(whole.bytes);
+    // Room for the first batch only, which it does not grow past.
+    const room = new RecordingRoom(whole.bytes, { grant: "wait" });
     const kept = await keep(input.handle, options([{ baseType: "string" }], { room }));
     expect([kept.rowCount, kept.ended, room.refusedTakes]).toEqual([2, "bytes", 1]);
     expect(input.released()).toBe(true);
@@ -446,7 +446,7 @@ describe("counting kept values in the run's room", () => {
     const held = await holdRows(answer.handle, {
       maxRows: 10,
       maxBytes: 1_000_000,
-      room: new RecordingRoom(whole.bytes),
+      room: new RecordingRoom(whole.bytes, { grant: "wait" }),
     });
     expect([held.rowCount, held.ended]).toEqual([2, "bytes"]);
     expect(answer.released()).toBe(true);
