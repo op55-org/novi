@@ -29,7 +29,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { t } from "../../../i18n/index.ts";
-import { errorMessage, LinkButton } from "../../../ui/index.ts";
+import { LinkButton } from "../../../ui/index.ts";
 import type {
   ColumnSort,
   HeaderSort,
@@ -155,14 +155,13 @@ export function RemoteGridView({
       }),
     [drawing, source, sort, pageSort],
   );
-  // Made once per source, zone, and locale; later options and words are applied below.
+  // Made once per source, zone, and locale; later options are applied below.
   const model = useMemo(() => {
     const made = createRemoteGridModel({
       ...options,
       messages: gridMessages({ estimate: source.estimate }),
     });
     madeWith.set(made, options);
-    failureSaid.set(made, "");
     return made;
   }, [source, timeZone, locale]);
   useEffect(() => {
@@ -210,13 +209,6 @@ export function RemoteGridView({
   const line = useLine(model, reading);
   const ended = readingEnded(line.error);
   const clicksEnd = useClicksEnd(source, result, ended);
-  // The notice says the latest failure's sentence, which Herceg's words for it do not take.
-  const failure = line.error === null ? "" : errorMessage(line.error);
-  useLayoutEffect(() => {
-    if (failureSaid.get(model) === failure) return;
-    failureSaid.set(model, failure);
-    model.update({ messages: gridMessages({ failure, estimate: source.estimate }) });
-  }, [model, failure, source]);
 
   const onSortRequest = (request: GridSortRequest) => {
     // Asked of a grid that has changed since: not about what it shows now.
@@ -424,6 +416,3 @@ const groupingOf = (group: GridQuery["group"]) =>
 
 /** The options a remote grid model was made with or last given. */
 const madeWith = new WeakMap<object, RemoteGridModelOptions>();
-
-/** The failure's sentence a remote grid model's words were last given (`gridMessages`). */
-const failureSaid = new WeakMap<object, string>();

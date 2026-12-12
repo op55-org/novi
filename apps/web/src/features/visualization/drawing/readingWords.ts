@@ -77,11 +77,9 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
 
 /**
  * The words Herceg's grids write themselves, in Novi's: every one of
- * them, so none is left in Herceg's English. `failure` is the sentence
- * of the latest failure of a table that reads on, which the notice under
- * its rows says beside Retry; Herceg's notice takes no reason of its own
- * (it announces one), so the view gives these words anew as it changes.
- * `estimate` is the table's own estimate of its rows, which its
+ * them, so none is left in Herceg's English. A failure's sentence holds
+ * its reason, in the server's words, which the notice under the rows says
+ * beside Retry. `estimate` is the table's own estimate of its rows, which its
  * description says where the grid is given fewer (no more than a jump
  * reaches: `TableSource.estimate`).
  *
@@ -89,10 +87,8 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
  * says why, once.
  */
 export function gridMessages({
-  failure = "",
   estimate,
 }: {
-  failure?: string;
   estimate?: () => number | null;
 } = {}): Required<GridMessages> {
   return {
@@ -162,6 +158,12 @@ export function gridMessages({
       if (count === 0) return t("No rows selected");
       return t("{count} rows selected", { count });
     },
+    groupSelection: (state) =>
+      state === "all"
+        ? t("All of its rows selected")
+        : state === "some"
+          ? t("Some of its rows selected")
+          : t("None of its rows selected"),
     columnMenu: (column) => t("{column} column", { column }),
     moveLeft: t("Move left"),
     moveRight: t("Move right"),
@@ -230,12 +232,10 @@ export function gridMessages({
     notLoaded: t("Unread"),
     tryAgain: t("Retry"),
     refresh: t("Refresh"),
-    someRowsFailed: failedText(failure),
-    totalsFailed: totalsFailedText(failure),
+    someRowsFailed: failedText,
+    totalsFailed: totalsFailedText,
     rowsChanged: t("These rows are out of date."),
     queryRefused: failedText,
-    rowsCouldNotLoad: failedText,
-    totalsCouldNotLoad: totalsFailedText,
     estimate: ({ count, of }) =>
       of === "rows"
         ? t("About {amount} rows", { amount: roughly(estimate?.() ?? count) })

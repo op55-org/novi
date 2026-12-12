@@ -60,6 +60,13 @@ export function columnWidth(column: Pick<VizColumn, "baseType" | "semanticType">
 }
 
 /**
+ * Selecting rows in Novi's tables only copies them (Ctrl+C): a group's row
+ * carries no checkbox, and is still selected by a click, Space, or Ctrl+A,
+ * its description saying how many of its rows are selected.
+ */
+export const QUIET_GROUPS = { groupCheckboxes: false } as const;
+
+/**
  * The options of a Herceg grid model for a table drawing over a result's
  * table: its view of the rows, its columns, field rules, and totals. The
  * caller owns the view (to sort and filter) and makes the model with
@@ -116,6 +123,7 @@ export function gridModelOptions(
         .filter((description) => !description.measure)
         .map((description) => description.column),
     },
+    selection: QUIET_GROUPS,
   };
   const ops: Record<string, GroupAggregate> = {};
   for (const name of Object.keys(drawing.totals ?? {})) ops[name] = sum(name);

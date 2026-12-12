@@ -39,7 +39,7 @@ import {
 import type { RowClick } from "./click.ts";
 import type { GridDrawing } from "./contracts.ts";
 import { carriedAsDigits, digitsOf } from "./exact.ts";
-import type { GridCellAt } from "./grid.ts";
+import { type GridCellAt, QUIET_GROUPS } from "./grid.ts";
 import { FALSE_LABEL, TRUE_LABEL } from "./table.ts";
 
 /**
@@ -967,6 +967,7 @@ export function remoteGridModelOptions(
     },
     blockSize: options.blockSize,
     sortMode: "manual",
+    selection: QUIET_GROUPS,
     ...(options.messages === undefined ? {} : { messages: options.messages }),
   };
 }

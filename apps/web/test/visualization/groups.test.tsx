@@ -89,6 +89,25 @@ describe("a table's groups", () => {
     expect(teams(grid)).toEqual([]);
   });
 
+  it("gives a group's row no checkbox, and says how many of its rows are selected", async () => {
+    const view = renderWithRegistry(table(first));
+    const grid = await screen.findByRole("treegrid");
+    const north = await waitFor(() => group(grid, "North"));
+    // Selecting rows only copies them: nothing to check on a group's row.
+    expect(grid.querySelector(".hg-check, [role=checkbox]")).toBeNull();
+    const described = () => group(grid, "North").getAttribute("aria-description");
+    expect(described()).toBe("None of its rows selected");
+    // A click on the group's row selects its rows.
+    const cell = north.querySelector<HTMLElement>("[role=gridcell]");
+    if (cell === null) throw new Error("No cell on the group's row.");
+    const at = { button: 0, clientX: 10, clientY: 10 };
+    fireEvent.pointerDown(cell, at);
+    fireEvent.pointerUp(cell, at);
+    fireEvent.click(cell, at);
+    await waitFor(() => expect(described()).toBe("All of its rows selected"));
+    view.unmount();
+  });
+
   it("opens and closes a group by its toggle and by Enter", async () => {
     renderWithRegistry(table(first));
     const grid = await screen.findByRole("treegrid");

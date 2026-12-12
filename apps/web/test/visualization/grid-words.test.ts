@@ -33,14 +33,12 @@ describe("the words of Novi's grids", () => {
 
   it("says a failure once, in Novi's sentence, and a row that was not read in one word", () => {
     const busy = "You already have 4 queries running.";
-    const words = gridMessages({ failure: busy });
+    const words = gridMessages();
     const sentence = `Some rows could not be read. ${busy}`;
-    expect(words.someRowsFailed).toBe(sentence);
-    expect(words.rowsCouldNotLoad(busy)).toBe(sentence);
+    expect(words.someRowsFailed(busy)).toBe(sentence);
     expect(words.queryRefused(busy)).toBe(sentence);
-    expect(words.totalsFailed).toBe(`The totals could not be read. ${busy}`);
-    expect(words.totalsCouldNotLoad(busy)).toBe(words.totalsFailed);
-    expect(gridMessages().someRowsFailed).toBe("Some rows could not be read.");
+    expect(words.totalsFailed(busy)).toBe(`The totals could not be read. ${busy}`);
+    expect(words.someRowsFailed("")).toBe("Some rows could not be read.");
     expect(words.rowsChanged).toBe("These rows are out of date.");
     for (const word of [words.rowsFailed, words.notLoaded]) expect(word).toMatch(/^\p{L}+$/u);
     expect([words.tryAgain, words.refresh]).toEqual(["Retry", "Refresh"]);
