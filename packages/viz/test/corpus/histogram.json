@@ -15,7 +15,20 @@
               "measures": ["count"],
               "table": {
                 "rows": 16,
-                "fields": { "count": "number 004fc27a", "total_bins": "number 704e6f55" }
+                "fields": {
+                  "count": {
+                    "kind": "number",
+                    "values": [
+                      412, 1650, 2380, 2104, 1588, 1102, 760, 498, 330, 214, 140, 88, 51, 30, 17, 9
+                    ]
+                  },
+                  "total_bins": {
+                    "kind": "number",
+                    "values": [
+                      10, 30, 50, 70, 90, 110, 130, 150, 170, 190, 210, 230, 250, 270, 290, 310
+                    ]
+                  }
+                }
               }
             }
           },
@@ -45,7 +58,21 @@
                 },
                 "table": {
                   "rows": 16,
-                  "fields": { "count": "number 004fc27a", "total_bins": "number 704e6f55" }
+                  "fields": {
+                    "count": {
+                      "kind": "number",
+                      "values": [
+                        412, 1650, 2380, 2104, 1588, 1102, 760, 498, 330, 214, 140, 88, 51, 30, 17,
+                        9
+                      ]
+                    },
+                    "total_bins": {
+                      "kind": "number",
+                      "values": [
+                        10, 30, 50, 70, 90, 110, 130, 150, 170, 190, 210, 230, 250, 270, 290, 310
+                      ]
+                    }
+                  }
                 }
               }
             ],

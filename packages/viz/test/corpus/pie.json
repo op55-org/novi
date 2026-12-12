@@ -18,8 +18,14 @@
               "table": {
                 "rows": 5,
                 "fields": {
-                  "product__category": "category 9c805e2d",
-                  "sum_total": "number e9264e1d"
+                  "product__category": {
+                    "kind": "category",
+                    "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                  }
                 }
               }
             }
@@ -55,8 +61,14 @@
                 "table": {
                   "rows": 5,
                   "fields": {
-                    "product__category": "category 9c805e2d",
-                    "sum_total": "number e9264e1d"
+                    "product__category": {
+                      "kind": "category",
+                      "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                    }
                   }
                 }
               },
@@ -143,8 +155,14 @@
               "table": {
                 "rows": 5,
                 "fields": {
-                  "product__category": "category 9c805e2d",
-                  "sum_total": "number e9264e1d"
+                  "product__category": {
+                    "kind": "category",
+                    "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                  }
                 }
               }
             }
@@ -180,8 +198,14 @@
                 "table": {
                   "rows": 5,
                   "fields": {
-                    "product__category": "category 9c805e2d",
-                    "sum_total": "number e9264e1d"
+                    "product__category": {
+                      "kind": "category",
+                      "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                    }
                   }
                 }
               },
@@ -267,8 +291,14 @@
               "table": {
                 "rows": 5,
                 "fields": {
-                  "product__category": "category 9c805e2d",
-                  "sum_total": "number e9264e1d"
+                  "product__category": {
+                    "kind": "category",
+                    "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                  }
                 }
               }
             }
@@ -304,8 +334,14 @@
                 "table": {
                   "rows": 5,
                   "fields": {
-                    "product__category": "category 9c805e2d",
-                    "sum_total": "number e9264e1d"
+                    "product__category": {
+                      "kind": "category",
+                      "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                    }
                   }
                 }
               }
@@ -373,8 +409,14 @@
               "table": {
                 "rows": 5,
                 "fields": {
-                  "product__category": "category 9c805e2d",
-                  "sum_total": "number e9264e1d"
+                  "product__category": {
+                    "kind": "category",
+                    "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                  }
                 }
               }
             }
@@ -410,8 +452,14 @@
                 "table": {
                   "rows": 5,
                   "fields": {
-                    "product__category": "category 9c805e2d",
-                    "sum_total": "number e9264e1d"
+                    "product__category": {
+                      "kind": "category",
+                      "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                    }
                   }
                 }
               },
@@ -498,8 +546,14 @@
               "table": {
                 "rows": 5,
                 "fields": {
-                  "product__category": "category 9c805e2d",
-                  "sum_total": "number e9264e1d"
+                  "product__category": {
+                    "kind": "category",
+                    "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                  }
                 }
               }
             }
@@ -535,8 +589,14 @@
                 "table": {
                   "rows": 5,
                   "fields": {
-                    "product__category": "category 9c805e2d",
-                    "sum_total": "number e9264e1d"
+                    "product__category": {
+                      "kind": "category",
+                      "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                    }
                   }
                 }
               },
@@ -623,8 +683,14 @@
               "table": {
                 "rows": 5,
                 "fields": {
-                  "product__category": "category 9c805e2d",
-                  "sum_total": "number e9264e1d"
+                  "product__category": {
+                    "kind": "category",
+                    "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                  }
                 }
               }
             }
@@ -660,8 +726,14 @@
                 "table": {
                   "rows": 5,
                   "fields": {
-                    "product__category": "category 9c805e2d",
-                    "sum_total": "number e9264e1d"
+                    "product__category": {
+                      "kind": "category",
+                      "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                    }
                   }
                 }
               },
@@ -747,8 +819,14 @@
               "table": {
                 "rows": 5,
                 "fields": {
-                  "product__category": "category 9c805e2d",
-                  "sum_total": "number e9264e1d"
+                  "product__category": {
+                    "kind": "category",
+                    "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                  }
                 }
               }
             }
@@ -784,8 +862,14 @@
                 "table": {
                   "rows": 5,
                   "fields": {
-                    "product__category": "category 9c805e2d",
-                    "sum_total": "number e9264e1d"
+                    "product__category": {
+                      "kind": "category",
+                      "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                    }
                   }
                 }
               }
@@ -853,8 +937,14 @@
               "table": {
                 "rows": 5,
                 "fields": {
-                  "product__category": "category 9c805e2d",
-                  "sum_total": "number e9264e1d"
+                  "product__category": {
+                    "kind": "category",
+                    "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                  }
                 }
               }
             }
@@ -890,8 +980,14 @@
                 "table": {
                   "rows": 5,
                   "fields": {
-                    "product__category": "category 9c805e2d",
-                    "sum_total": "number e9264e1d"
+                    "product__category": {
+                      "kind": "category",
+                      "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                    }
                   }
                 }
               },
@@ -978,8 +1074,14 @@
               "table": {
                 "rows": 5,
                 "fields": {
-                  "product__category": "category 9c805e2d",
-                  "sum_total": "number e9264e1d"
+                  "product__category": {
+                    "kind": "category",
+                    "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                  }
                 }
               }
             }
@@ -1015,8 +1117,14 @@
                 "table": {
                   "rows": 5,
                   "fields": {
-                    "product__category": "category 9c805e2d",
-                    "sum_total": "number e9264e1d"
+                    "product__category": {
+                      "kind": "category",
+                      "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                    }
                   }
                 }
               },
@@ -1103,8 +1211,14 @@
               "table": {
                 "rows": 5,
                 "fields": {
-                  "product__category": "category 9c805e2d",
-                  "sum_total": "number e9264e1d"
+                  "product__category": {
+                    "kind": "category",
+                    "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                  }
                 }
               }
             }
@@ -1140,8 +1254,14 @@
                 "table": {
                   "rows": 5,
                   "fields": {
-                    "product__category": "category 9c805e2d",
-                    "sum_total": "number e9264e1d"
+                    "product__category": {
+                      "kind": "category",
+                      "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                    }
                   }
                 }
               },
@@ -1228,8 +1348,14 @@
               "table": {
                 "rows": 5,
                 "fields": {
-                  "product__category": "category 9c805e2d",
-                  "sum_total": "number e9264e1d"
+                  "product__category": {
+                    "kind": "category",
+                    "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                  }
                 }
               }
             }
@@ -1265,8 +1391,14 @@
                 "table": {
                   "rows": 5,
                   "fields": {
-                    "product__category": "category 9c805e2d",
-                    "sum_total": "number e9264e1d"
+                    "product__category": {
+                      "kind": "category",
+                      "values": ["Kitchen", "Outdoor", "Garden", "Toys", "Books"]
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": [412870.4, 318402.15, 287115.9, 231660.05, 118204.6]
+                    }
                   }
                 }
               },

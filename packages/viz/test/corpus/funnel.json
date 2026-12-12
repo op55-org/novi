@@ -15,7 +15,19 @@
               "measures": ["count"],
               "table": {
                 "rows": 5,
-                "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                "fields": {
+                  "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                  "step": {
+                    "kind": "category",
+                    "values": [
+                      "Visited the shop",
+                      "Viewed a product",
+                      "Added to cart",
+                      "Started checkout",
+                      "Paid"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -42,7 +54,19 @@
                 },
                 "table": {
                   "rows": 5,
-                  "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                    "step": {
+                      "kind": "category",
+                      "values": [
+                        "Visited the shop",
+                        "Viewed a product",
+                        "Added to cart",
+                        "Started checkout",
+                        "Paid"
+                      ]
+                    }
+                  }
                 }
               }
             ],
@@ -112,7 +136,19 @@
               "measures": ["count"],
               "table": {
                 "rows": 5,
-                "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                "fields": {
+                  "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                  "step": {
+                    "kind": "category",
+                    "values": [
+                      "Visited the shop",
+                      "Viewed a product",
+                      "Added to cart",
+                      "Started checkout",
+                      "Paid"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -139,7 +175,19 @@
                 },
                 "table": {
                   "rows": 5,
-                  "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                    "step": {
+                      "kind": "category",
+                      "values": [
+                        "Visited the shop",
+                        "Viewed a product",
+                        "Added to cart",
+                        "Started checkout",
+                        "Paid"
+                      ]
+                    }
+                  }
                 }
               }
             ],
@@ -209,7 +257,19 @@
               "measures": ["count"],
               "table": {
                 "rows": 5,
-                "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                "fields": {
+                  "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                  "step": {
+                    "kind": "category",
+                    "values": [
+                      "Visited the shop",
+                      "Viewed a product",
+                      "Added to cart",
+                      "Started checkout",
+                      "Paid"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -236,7 +296,19 @@
                 },
                 "table": {
                   "rows": 5,
-                  "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                    "step": {
+                      "kind": "category",
+                      "values": [
+                        "Visited the shop",
+                        "Viewed a product",
+                        "Added to cart",
+                        "Started checkout",
+                        "Paid"
+                      ]
+                    }
+                  }
                 }
               }
             ],
@@ -306,7 +378,19 @@
               "measures": ["count"],
               "table": {
                 "rows": 5,
-                "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                "fields": {
+                  "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                  "step": {
+                    "kind": "category",
+                    "values": [
+                      "Visited the shop",
+                      "Viewed a product",
+                      "Added to cart",
+                      "Started checkout",
+                      "Paid"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -333,7 +417,19 @@
                 },
                 "table": {
                   "rows": 5,
-                  "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                    "step": {
+                      "kind": "category",
+                      "values": [
+                        "Visited the shop",
+                        "Viewed a product",
+                        "Added to cart",
+                        "Started checkout",
+                        "Paid"
+                      ]
+                    }
+                  }
                 }
               }
             ],
@@ -403,7 +499,19 @@
               "measures": ["count"],
               "table": {
                 "rows": 5,
-                "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                "fields": {
+                  "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                  "step": {
+                    "kind": "category",
+                    "values": [
+                      "Visited the shop",
+                      "Viewed a product",
+                      "Added to cart",
+                      "Started checkout",
+                      "Paid"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -430,7 +538,19 @@
                 },
                 "table": {
                   "rows": 5,
-                  "fields": { "count": "number f6b112db", "step": "category 182bc6ac" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [48210, 31877, 9642, 5903, 4418] },
+                    "step": {
+                      "kind": "category",
+                      "values": [
+                        "Visited the shop",
+                        "Viewed a product",
+                        "Added to cart",
+                        "Started checkout",
+                        "Paid"
+                      ]
+                    }
+                  }
                 }
               }
             ],

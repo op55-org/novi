@@ -13,7 +13,10 @@
             "gauge": {
               "dimensions": [],
               "measures": ["on_time_share"],
-              "table": { "rows": 1, "fields": { "on_time_share": "number 7d4afe82" } }
+              "table": {
+                "rows": 1,
+                "fields": { "on_time_share": { "kind": "number", "values": [0.874] } }
+              }
             }
           },
           "options": {
@@ -38,7 +41,10 @@
                   "type": "gauge",
                   "value": "on_time_share"
                 },
-                "table": { "rows": 1, "fields": { "on_time_share": "number 7d4afe82" } }
+                "table": {
+                  "rows": 1,
+                  "fields": { "on_time_share": { "kind": "number", "values": [0.874] } }
+                }
               }
             ],
             "theme": {
@@ -91,7 +97,10 @@
             "gauge": {
               "dimensions": [],
               "measures": ["on_time_share"],
-              "table": { "rows": 1, "fields": { "on_time_share": "number 7d4afe82" } }
+              "table": {
+                "rows": 1,
+                "fields": { "on_time_share": { "kind": "number", "values": [0.874] } }
+              }
             }
           },
           "options": {
@@ -121,7 +130,10 @@
                   "type": "gauge",
                   "value": "on_time_share"
                 },
-                "table": { "rows": 1, "fields": { "on_time_share": "number 7d4afe82" } }
+                "table": {
+                  "rows": 1,
+                  "fields": { "on_time_share": { "kind": "number", "values": [0.874] } }
+                }
               }
             ],
             "theme": {

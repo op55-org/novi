@@ -16,9 +16,18 @@
               "table": {
                 "rows": 19,
                 "fields": {
-                  "product__category": "category 63588f94",
-                  "product__title": "category 92078b14",
-                  "sum_total": "number f7134daf"
+                  "product__category": {
+                    "kind": "category",
+                    "values": "63e079eaf4725b83e49ad76cf7ebceeefc79900a5408ea33da3a32c616c970a5"
+                  },
+                  "product__title": {
+                    "kind": "category",
+                    "values": "514a944fcb4ceaed752ee997a00b164850188368013b59eed2c8384bbc3e44e7"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "daa7bcf49a8267fd17a85f778235dce888be051c250ce426cc01357c5bdfa049"
+                  }
                 }
               }
             }
@@ -57,9 +66,18 @@
                 "table": {
                   "rows": 19,
                   "fields": {
-                    "product__category": "category 63588f94",
-                    "product__title": "category 92078b14",
-                    "sum_total": "number f7134daf"
+                    "product__category": {
+                      "kind": "category",
+                      "values": "63e079eaf4725b83e49ad76cf7ebceeefc79900a5408ea33da3a32c616c970a5"
+                    },
+                    "product__title": {
+                      "kind": "category",
+                      "values": "514a944fcb4ceaed752ee997a00b164850188368013b59eed2c8384bbc3e44e7"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "daa7bcf49a8267fd17a85f778235dce888be051c250ce426cc01357c5bdfa049"
+                    }
                   }
                 }
               }
@@ -125,9 +143,18 @@
               "table": {
                 "rows": 19,
                 "fields": {
-                  "product__category": "category 63588f94",
-                  "product__title": "category 92078b14",
-                  "sum_total": "number f7134daf"
+                  "product__category": {
+                    "kind": "category",
+                    "values": "63e079eaf4725b83e49ad76cf7ebceeefc79900a5408ea33da3a32c616c970a5"
+                  },
+                  "product__title": {
+                    "kind": "category",
+                    "values": "514a944fcb4ceaed752ee997a00b164850188368013b59eed2c8384bbc3e44e7"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "daa7bcf49a8267fd17a85f778235dce888be051c250ce426cc01357c5bdfa049"
+                  }
                 }
               }
             }
@@ -166,9 +193,18 @@
                 "table": {
                   "rows": 19,
                   "fields": {
-                    "product__category": "category 63588f94",
-                    "product__title": "category 92078b14",
-                    "sum_total": "number f7134daf"
+                    "product__category": {
+                      "kind": "category",
+                      "values": "63e079eaf4725b83e49ad76cf7ebceeefc79900a5408ea33da3a32c616c970a5"
+                    },
+                    "product__title": {
+                      "kind": "category",
+                      "values": "514a944fcb4ceaed752ee997a00b164850188368013b59eed2c8384bbc3e44e7"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "daa7bcf49a8267fd17a85f778235dce888be051c250ce426cc01357c5bdfa049"
+                    }
                   }
                 }
               }
@@ -234,9 +270,18 @@
               "table": {
                 "rows": 19,
                 "fields": {
-                  "product__category": "category 63588f94",
-                  "product__title": "category 92078b14",
-                  "sum_total": "number f7134daf"
+                  "product__category": {
+                    "kind": "category",
+                    "values": "63e079eaf4725b83e49ad76cf7ebceeefc79900a5408ea33da3a32c616c970a5"
+                  },
+                  "product__title": {
+                    "kind": "category",
+                    "values": "514a944fcb4ceaed752ee997a00b164850188368013b59eed2c8384bbc3e44e7"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "daa7bcf49a8267fd17a85f778235dce888be051c250ce426cc01357c5bdfa049"
+                  }
                 }
               }
             }
@@ -275,9 +320,18 @@
                 "table": {
                   "rows": 19,
                   "fields": {
-                    "product__category": "category 63588f94",
-                    "product__title": "category 92078b14",
-                    "sum_total": "number f7134daf"
+                    "product__category": {
+                      "kind": "category",
+                      "values": "63e079eaf4725b83e49ad76cf7ebceeefc79900a5408ea33da3a32c616c970a5"
+                    },
+                    "product__title": {
+                      "kind": "category",
+                      "values": "514a944fcb4ceaed752ee997a00b164850188368013b59eed2c8384bbc3e44e7"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "daa7bcf49a8267fd17a85f778235dce888be051c250ce426cc01357c5bdfa049"
+                    }
                   }
                 }
               }

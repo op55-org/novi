@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Drawn } from "../../src/index.ts";
 import { noticeTexts } from "../../src/index.ts";
 
@@ -5,9 +6,9 @@ import { noticeTexts } from "../../src/index.ts";
  * The suite's account of what a stored document draws, as data and never
  * as pixels: the drawing the visualization made, walked whole, with each
  * table Herceg is handed reduced to its rows, its fields and their kinds,
- * and a digest of each field's values; the notices beside it, in their
- * words; and the settings it set aside. Two drawings with one account
- * draw the same marks from the same values with the same options.
+ * and each field’s values (a digest for long columns); the notices beside it, in their
+ * words; and the settings it set aside. The reading tests check that
+ * the marks draw what their specifications say.
  */
 export function accountOf(drawn: Drawn): Json {
   return {
@@ -53,12 +54,15 @@ function walk(value: unknown, within = new Set<object>()): Json {
     const fields: { [key: string]: Json } = {};
     for (const field of [...value.fields()].sort()) {
       const values = Array.from({ length: value.length }, (_, row) => value.value(field, row));
-      fields[field] = `${value.kind(field)} ${digest(values)}`;
+      fields[field] = { kind: value.kind(field), values: series(values) };
     }
     return { rows: value.length, fields };
   }
   if (ArrayBuffer.isView(value)) {
-    return `(${value.constructor.name} ${digest(Array.from(value as unknown as ArrayLike<number>))})`;
+    return {
+      kind: value.constructor.name,
+      values: series(Array.from(value as unknown as ArrayLike<number>)),
+    };
   }
   if (within.has(value)) return "(itself)";
   within.add(value);
@@ -80,19 +84,10 @@ function walk(value: unknown, within = new Set<object>()): Json {
   }
 }
 
-/** A short digest of values, as JSON writes them (FNV-1a, 32 bits, in hex). */
-function digest(values: readonly unknown[]): string {
-  const text = JSON.stringify(values, (_, own) =>
-    typeof own === "bigint"
-      ? `${own}n`
-      : typeof own === "number" && !Number.isFinite(own)
-        ? String(own)
-        : own,
-  );
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < text.length; index++) {
-    hash ^= text.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(16).padStart(8, "0");
+/** Keep short columns readable. Hash the same representation for longer ones. */
+function series(values: readonly unknown[]): Json {
+  const data = values.map((value) => walk(value));
+  return values.length <= 16
+    ? data
+    : createHash("sha256").update(JSON.stringify(data)).digest("hex");
 }

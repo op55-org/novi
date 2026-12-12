@@ -16,7 +16,13 @@
               "measures": ["count"],
               "table": {
                 "rows": 6,
-                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                "fields": {
+                  "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                  "status": {
+                    "kind": "category",
+                    "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                  }
+                }
               }
             }
           },
@@ -43,7 +49,13 @@
                 },
                 "table": {
                   "rows": 6,
-                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                    "status": {
+                      "kind": "category",
+                      "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                    }
+                  }
                 }
               }
             ],
@@ -94,7 +106,13 @@
               "measures": ["count"],
               "table": {
                 "rows": 6,
-                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                "fields": {
+                  "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                  "status": {
+                    "kind": "category",
+                    "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                  }
+                }
               }
             }
           },
@@ -121,7 +139,13 @@
                 },
                 "table": {
                   "rows": 6,
-                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                    "status": {
+                      "kind": "category",
+                      "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                    }
+                  }
                 }
               }
             ],
@@ -172,7 +196,13 @@
               "measures": ["count"],
               "table": {
                 "rows": 6,
-                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                "fields": {
+                  "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                  "status": {
+                    "kind": "category",
+                    "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                  }
+                }
               }
             }
           },
@@ -199,7 +229,13 @@
                 },
                 "table": {
                   "rows": 6,
-                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                    "status": {
+                      "kind": "category",
+                      "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                    }
+                  }
                 }
               }
             ],
@@ -250,7 +286,13 @@
               "measures": ["count"],
               "table": {
                 "rows": 6,
-                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                "fields": {
+                  "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                  "status": {
+                    "kind": "category",
+                    "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                  }
+                }
               }
             }
           },
@@ -277,7 +319,13 @@
                 },
                 "table": {
                   "rows": 6,
-                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                    "status": {
+                      "kind": "category",
+                      "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                    }
+                  }
                 }
               }
             ],
@@ -332,7 +380,13 @@
               "measures": ["count"],
               "table": {
                 "rows": 6,
-                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                "fields": {
+                  "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                  "status": {
+                    "kind": "category",
+                    "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                  }
+                }
               }
             }
           },
@@ -359,7 +413,13 @@
                 },
                 "table": {
                   "rows": 6,
-                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                    "status": {
+                      "kind": "category",
+                      "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                    }
+                  }
                 }
               }
             ],
@@ -410,7 +470,13 @@
               "measures": ["count"],
               "table": {
                 "rows": 6,
-                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                "fields": {
+                  "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                  "status": {
+                    "kind": "category",
+                    "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                  }
+                }
               }
             }
           },
@@ -437,7 +503,13 @@
                 },
                 "table": {
                   "rows": 6,
-                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                    "status": {
+                      "kind": "category",
+                      "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                    }
+                  }
                 }
               }
             ],
@@ -492,7 +564,13 @@
               "measures": ["count"],
               "table": {
                 "rows": 6,
-                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                "fields": {
+                  "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                  "status": {
+                    "kind": "category",
+                    "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                  }
+                }
               }
             }
           },
@@ -519,7 +597,13 @@
                 },
                 "table": {
                   "rows": 6,
-                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                    "status": {
+                      "kind": "category",
+                      "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                    }
+                  }
                 }
               }
             ],
@@ -574,7 +658,13 @@
               "measures": ["count"],
               "table": {
                 "rows": 6,
-                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                "fields": {
+                  "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                  "status": {
+                    "kind": "category",
+                    "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                  }
+                }
               }
             }
           },
@@ -601,7 +691,13 @@
                 },
                 "table": {
                   "rows": 6,
-                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                    "status": {
+                      "kind": "category",
+                      "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                    }
+                  }
                 }
               }
             ],
@@ -652,7 +748,13 @@
               "measures": ["count"],
               "table": {
                 "rows": 6,
-                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                "fields": {
+                  "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                  "status": {
+                    "kind": "category",
+                    "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                  }
+                }
               }
             }
           },
@@ -678,7 +780,13 @@
                 },
                 "table": {
                   "rows": 6,
-                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                    "status": {
+                      "kind": "category",
+                      "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                    }
+                  }
                 }
               }
             ],
@@ -729,7 +837,13 @@
               "measures": ["count"],
               "table": {
                 "rows": 6,
-                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                "fields": {
+                  "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                  "status": {
+                    "kind": "category",
+                    "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                  }
+                }
               }
             }
           },
@@ -756,7 +870,13 @@
                 },
                 "table": {
                   "rows": 6,
-                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                    "status": {
+                      "kind": "category",
+                      "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                    }
+                  }
                 }
               }
             ],
@@ -807,7 +927,13 @@
               "measures": ["count"],
               "table": {
                 "rows": 6,
-                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                "fields": {
+                  "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                  "status": {
+                    "kind": "category",
+                    "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                  }
+                }
               }
             }
           },
@@ -834,7 +960,13 @@
                 },
                 "table": {
                   "rows": 6,
-                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                    "status": {
+                      "kind": "category",
+                      "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                    }
+                  }
                 }
               }
             ],
@@ -885,7 +1017,13 @@
               "measures": ["count"],
               "table": {
                 "rows": 6,
-                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                "fields": {
+                  "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                  "status": {
+                    "kind": "category",
+                    "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                  }
+                }
               }
             }
           },
@@ -912,7 +1050,13 @@
                 },
                 "table": {
                   "rows": 6,
-                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                    "status": {
+                      "kind": "category",
+                      "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                    }
+                  }
                 }
               }
             ],
@@ -963,7 +1107,13 @@
               "measures": ["count"],
               "table": {
                 "rows": 6,
-                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                "fields": {
+                  "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                  "status": {
+                    "kind": "category",
+                    "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                  }
+                }
               }
             }
           },
@@ -990,7 +1140,13 @@
                 },
                 "table": {
                   "rows": 6,
-                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                    "status": {
+                      "kind": "category",
+                      "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                    }
+                  }
                 }
               }
             ],
@@ -1041,7 +1197,13 @@
               "measures": ["count"],
               "table": {
                 "rows": 6,
-                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                "fields": {
+                  "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                  "status": {
+                    "kind": "category",
+                    "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                  }
+                }
               }
             }
           },
@@ -1068,7 +1230,13 @@
                 },
                 "table": {
                   "rows": 6,
-                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                    "status": {
+                      "kind": "category",
+                      "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                    }
+                  }
                 }
               }
             ],
@@ -1119,7 +1287,13 @@
               "measures": ["count"],
               "table": {
                 "rows": 6,
-                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                "fields": {
+                  "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                  "status": {
+                    "kind": "category",
+                    "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                  }
+                }
               }
             }
           },
@@ -1146,7 +1320,13 @@
                 },
                 "table": {
                   "rows": 6,
-                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                    "status": {
+                      "kind": "category",
+                      "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                    }
+                  }
                 }
               }
             ],
@@ -1197,7 +1377,13 @@
               "measures": ["count"],
               "table": {
                 "rows": 6,
-                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                "fields": {
+                  "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                  "status": {
+                    "kind": "category",
+                    "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                  }
+                }
               }
             }
           },
@@ -1224,7 +1410,13 @@
                 },
                 "table": {
                   "rows": 6,
-                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                    "status": {
+                      "kind": "category",
+                      "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                    }
+                  }
                 }
               }
             ],
@@ -1275,7 +1467,13 @@
               "measures": ["count"],
               "table": {
                 "rows": 6,
-                "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                "fields": {
+                  "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                  "status": {
+                    "kind": "category",
+                    "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                  }
+                }
               }
             }
           },
@@ -1302,7 +1500,13 @@
                 },
                 "table": {
                   "rows": 6,
-                  "fields": { "count": "number 95f782ce", "status": "category 0edf2d57" }
+                  "fields": {
+                    "count": { "kind": "number", "values": [9412, 1186, 742, 318, 441, 203] },
+                    "status": {
+                      "kind": "category",
+                      "values": ["Delivered", "Shipped", "Paid", "Pending", "Cancelled", "Refunded"]
+                    }
+                  }
                 }
               }
             ],
