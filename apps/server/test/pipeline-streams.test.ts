@@ -13,7 +13,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dataSources, queryExecutions } from "../src/db/schema.ts";
 import { type MemoryHold, ResultMemory } from "../src/pipeline/memory.ts";
-import { PIECE_BYTES, QUEUE_BYTES } from "../src/pipeline/stream.ts";
+import { bytePieces, eventLine, PIECE_BYTES, QUEUE_BYTES } from "../src/pipeline/stream.ts";
 import {
   buildSampleWorld,
   rawRequest,
@@ -256,6 +256,27 @@ describe("a client that does not read", () => {
     expect(assembled === null ? null : resultRows(assembled)).toEqual(resultRows(whole));
     expect(whole.rowCount).toBe(2000);
     expect(QUEUE_BYTES).toBeGreaterThan(PIECE_BYTES);
+  });
+
+  it("makes a large value's line as it writes it, from the value itself, as JSON writes it", () => {
+    // Characters JSON escapes, ones of three bytes, and a pair of code units at the end.
+    const large = `${'é"\n\u0001'.repeat(400_000)}😀`;
+    const event: RunEvent = {
+      type: "result-values",
+      key: "k",
+      column: 1,
+      start: 7,
+      values: ["a", large, "b"],
+    };
+    const parts = [...eventLine(event)];
+    const line = parts.join("");
+    expect(line).toBe(`${JSON.stringify(event)}\n`);
+    // No part holds the value whole: each is a part of it, escaped (six characters at most for one).
+    expect(Math.max(...parts.map((part) => part.length))).toBeLessThanOrEqual(6 * PIECE_BYTES);
+    // Its bytes, a piece at a time, are the line's, no piece past a piece's size.
+    const pieces = parts.flatMap((part) => [...bytePieces(part)]);
+    expect(Buffer.concat(pieces).equals(Buffer.from(line))).toBe(true);
+    expect(pieces.every((piece) => piece.length > 0 && piece.length <= PIECE_BYTES)).toBe(true);
   });
 });
 

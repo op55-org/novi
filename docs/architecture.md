@@ -1923,9 +1923,10 @@ completes, and ends with `done`. A card the person may not see answers
   no step of the server, holds the whole result; `ResultAssembler` in
   `@novi/core` puts it together. A small result comes whole.
 - Writing waits for the client: at most 256 KB wait to be read, and a line
-  longer than 64 KB (one large value) is queued 64 KB at a time, each
-  piece once the client has read enough, so whatever a value's size, at
-  most 256 KB and a piece wait in the server. The response's writer takes
+  longer than 64 KB (one large value) is made as it is written, from the
+  value itself, and queued 64 KB at a time, each piece once the client
+  has read enough, so whatever a value's size, at most 256 KB and a piece
+  wait in the server, and no copy of a value is made whole. The response's writer takes
   the next piece only once the socket has taken the last. A client that
   reads nothing for 30 seconds has its runs cancelled; a dashboard whose
   client stopped reading starts no more cards.

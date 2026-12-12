@@ -12,7 +12,7 @@ import {
   type RunEnvironment,
   type RunSpec,
 } from "./run.ts";
-import { QUEUE_BYTES, textPieces } from "./stream.ts";
+import { bytePieces, QUEUE_BYTES } from "./stream.ts";
 
 /**
  * Downloads: every row of a saved question, a dashboard card, or a query
@@ -191,7 +191,7 @@ function fileResponse(
   /** Every row the file holds is read from the data source: its place is given back. */
   let written = false;
   /** The rest of the last batch's text, queued a piece at a time as the client reads. */
-  let rest: Generator<string> | null = null;
+  let rest: Generator<Uint8Array> | null = null;
   let released = false;
   let ended = false;
   /**
@@ -244,7 +244,7 @@ function fileResponse(
             if (rest !== null) {
               const piece = rest.next();
               if (!piece.done) {
-                controller.enqueue(encoder.encode(piece.value));
+                controller.enqueue(piece.value);
                 break;
               }
               rest = null;
@@ -281,7 +281,7 @@ function fileResponse(
               written = true;
               release(false);
             }
-            if (text !== "") rest = textPieces(text);
+            if (text !== "") rest = bytePieces(text);
           }
           // The queue is full and the client reads nothing: stop rather than hold what it holds.
           if ((controller.desiredSize ?? 1) <= 0) {
