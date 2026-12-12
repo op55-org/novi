@@ -1890,7 +1890,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
                 cards={questionCards}
                 targets={targetsByCard(panelFilter.type)}
                 failures={cardFailures}
-                onRetry={cardQuestions.retry}
+                onRetry={() => cardQuestions.retry()}
                 error={saveErrors.get(panelFilter.id)}
                 source={sourceFor(panelFilter)}
                 dispatch={dispatch}
@@ -1974,7 +1974,13 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
           waiting={menuOffers?.waiting === true}
           failure={
             menuOffers && !menuOffers.waiting && menuOffers.failed !== undefined
-              ? { message: messageOf(menuOffers.failed), onRetry: cardQuestions.retry }
+              ? {
+                  message: messageOf(menuOffers.failed),
+                  onRetry: () => {
+                    const card = draft.cards.find((each) => each.id === menu?.cardId);
+                    if (card?.kind === "question") cardQuestions.retry(card.questionId);
+                  },
+                }
               : undefined
           }
           actions={

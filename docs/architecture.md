@@ -1554,6 +1554,11 @@ entry with reads by id. A save stops older reads before updating both
 keys and the listed summaries. It reads pending parts again, and searches
 after a rename, since a table can enter a search as well as leave it.
 
+The editor and dashboard plan each question’s metadata independently.
+They share reads of saved inputs by id and use the revision of each
+answer for its name and columns. A failed input holds up only its
+dependants. Retry asks only for failed reads.
+
 ### Synced sources
 
 Some services hold data people want to chart but cannot answer Novi's

@@ -368,6 +368,7 @@ export class FakeDashboardApi {
   readsGate = new Gate();
   /** Closed: reads of a question answer once it is released. */
   questionReadsGate = new Gate();
+  readonly inputs = new Map<string, { gate: Gate; failure: Answer | null }>();
   /** The data source's tables, as the person may see them. */
   tables: TableMetadata[] = [orders, customers];
   /** Closed: reads of tables with their fields answer once it is released. */
@@ -503,6 +504,7 @@ export class FakeDashboardApi {
     if (route === `GET /api/v1/dashboards/${DASHBOARD_ID}`) await this.readsGate.pass(signal);
     if (/^GET \/api\/v1\/questions\/[^/]+$/.test(route)) {
       await this.questionReadsGate.pass(signal);
+      await this.inputs.get(url.pathname.split("/").at(-1) ?? "")?.gate.pass(signal);
     }
     if (route === `POST /api/v1/datasources/${DATASOURCE}/tables/fields`) {
       await this.fieldReadsGate.pass(signal);
@@ -841,6 +843,8 @@ export class FakeDashboardApi {
     }
     const questionGet = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (questionGet?.[1]) {
+      const failure = this.inputs.get(questionGet[1])?.failure;
+      if (failure) return failure;
       if (this.refuseQuestionReads) return this.refuseQuestionReads;
       const found = this.questions.get(questionGet[1]);
       return found

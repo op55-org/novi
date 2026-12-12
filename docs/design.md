@@ -443,6 +443,10 @@ their database name if the schema is the same too. New rows keep the active choi
 place, even when a slower group arrives above it. On a touch screen a
 choice and its expand button each have at least 44 px to press.
 
+When a saved question supplies columns for another, a failed read says
+why and offers Retry in the editor or the affected card’s menu. Other
+cards keep their own choices.
+
 A list read a part at a time is never drawn as empty because a part
 failed: a first part that failed is the Error state, and a later one says
 "The rest of the list could not be loaded." under what was read, with

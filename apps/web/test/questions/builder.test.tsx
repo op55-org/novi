@@ -1,8 +1,10 @@
 import type { Question, StructuredQuery, TableMetadata } from "@novi/core";
-import { call, col, lit } from "@novi/core";
-import { screen, waitFor, within } from "@testing-library/react";
+import { call, col, lit, questionRoutes } from "@novi/core";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiKey } from "../../src/api/index.ts";
+import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { observers } from "../observers.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { refuse } from "../wire.ts";
@@ -388,6 +390,32 @@ describe("the saved questions offered as data", () => {
 
 describe("a saved question as the data", () => {
   useBoxes(1200, 800);
+
+  it("retries a failed input alone and follows its revision when its name changes", async () => {
+    const api = shop();
+    const restore = api.wire.failWhile("GET", new RegExp(`/questions/${BIG}$`), () =>
+      refuse(503, "unavailable", "The input could not load."),
+    );
+    const { queryClient } = openQuestion(
+      api,
+      `/question/new?${new URLSearchParams(newQuestionSearch(DATASOURCE, { questionId: BIG }))}`,
+    );
+    await screen.findByText("The input could not load.");
+    const reads = api.callsTo("GET", /\/datasources$/).length;
+    restore();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByRole("button", { name: "Data: Big customers" });
+    expect(api.callsTo("GET", /\/datasources$/)).toHaveLength(reads);
+    const input = api.questions.get(BIG);
+    if (!input) throw new Error("Missing fixture");
+    api.questions.set(BIG, { ...input, name: "Wholesale", revision: input.revision + 1 });
+    await act(() =>
+      queryClient.invalidateQueries({
+        queryKey: apiKey(questionRoutes.get, { params: { id: BIG } }),
+      }),
+    );
+    await screen.findByRole("button", { name: "Data: Wholesale" });
+  });
 
   it("is chosen where a question starts, and the question reads from it", async () => {
     const api = shop();
