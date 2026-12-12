@@ -803,6 +803,43 @@ describe("a table drawn from an answer, read on", () => {
   });
 });
 
+describe("a table drawn from an answer, grouped by a whole number past 2^53", () => {
+  it("draws each group as its digits, its own group, in the order the database lists them", async () => {
+    // Neighbours past 2^53 share doubles: as numbers, two groups would read as one.
+    const columns = [column("id", "integer", "f64"), column("key", "integer", "string")];
+    const rows: FixtureRow[] = Array.from({ length: 9 }, (_, index) => ({
+      id: index + 1,
+      key: (PAST + 1n + BigInt(index % 3)).toString(),
+    }));
+    const answer = {
+      ...makeResult(
+        columns,
+        rows.map((row) => [row.id ?? null, row.key ?? null]),
+        { truncated: true },
+      ),
+      readsOn: true as const,
+    };
+    const drawn = await draw("table", answer, { groupBy: ["key"] }, interactiveContext());
+    if (drawn.drawing.kind !== "grid") throw new Error("A table is a grid.");
+    const server = new WindowsFixture({ columns, rows });
+    const source = tableSource({ columns, read: server.read, grouped: ["key"] });
+    expect(source.schema.fields.key).toBe("category");
+    // The rules it is given fit the kind its schema gives the column, or Herceg refuses them.
+    const model = createRemoteGridModel({
+      ...remoteGridModelOptions(drawn.drawing, source, { blockSize: 10 }),
+      settleDelay: 0,
+    });
+    model.setViewport(800, 400);
+    await until(() => model.rowCount === 3 && model.row(2).kind === "group");
+    const keys = [0, 1, 2].map((row) => {
+      const group = model.row(row);
+      return group.kind === "group" ? group.key[0] : undefined;
+    });
+    expect(keys).toEqual([1n, 2n, 3n].map((step) => (PAST + step).toString()));
+    model.dispose();
+  });
+});
+
 describe("a reading's length", () => {
   it("is the estimate until its end is read, of rows and not of groups", async () => {
     const server = new WindowsFixture({ columns: KEYS, rows: KEY_ROWS, estimate: 300 });

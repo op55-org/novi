@@ -186,6 +186,7 @@ export {
   type ReadingState,
   remoteCellClick,
   remoteFieldKind,
+  remoteFieldRules,
   remoteGridModelOptions,
   type TableSource,
   type TableSourceOptions,

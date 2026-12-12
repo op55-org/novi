@@ -3340,7 +3340,11 @@ reached a larger value), and the reverse.
   digits is held as its digits' text where it groups the rows, so each
   group is keyed exactly; a number column that groups the rows and whose
   values a later window brings as digits a double would change is
-  refused, with words to group by another column.
+  refused, with words to group by another column. Such a column is a
+  category to the grid, so it is given only the settings a category
+  takes (its title, missing text, link, and mappings of text), and not
+  its number format, range, or thresholds: each group is said in its
+  own digits (`remoteFieldRules`).
 - A click on a row read on stands for the digits its window gave with
   the row (Herceg's `rowDigits`) where its double is not the number, or
   the number is past 2^53; elsewhere for the double.

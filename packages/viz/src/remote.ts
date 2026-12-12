@@ -15,6 +15,7 @@ import {
   valueAt,
 } from "@novi/core";
 import type { SortKey } from "herceg";
+import type { FieldRule } from "herceg/fields";
 import type { GridColumn } from "herceg/grid/model";
 import {
   type GridAggregate,
@@ -168,6 +169,47 @@ export function remoteFieldKind(
   if (column.encoding === "f64") return "number";
   if (column.encoding === "epoch-ms") return "time";
   return "category";
+}
+
+/** What a category's display takes (`CategoryFieldDisplay`) but its mappings: no number's format, bounds, or steps. */
+const CATEGORY_SETTINGS = [
+  "match",
+  "label",
+  "description",
+  "missing",
+  "several",
+  "link",
+  "includeMissingCategory",
+] as const satisfies readonly (keyof FieldRule)[];
+
+/**
+ * A remote grid's field rules, fitted to the kinds its schema gives its
+ * fields (`remoteFieldKind`): a number that keys groups is a category
+ * there, written as its digits, so its rules keep what a category takes
+ * (its title, its missing text, its link, and mappings of text) and leave
+ * out a number's format, bounds, colors by step, and mappings of numbers,
+ * which Herceg refuses for a category. Every other rule is as given.
+ */
+export function remoteFieldRules(
+  rules: readonly FieldRule[],
+  kinds: Readonly<Record<string, GridFieldKind>>,
+): FieldRule[] {
+  return rules.map((rule) => {
+    if (typeof rule.match !== "string" || kinds[rule.match] !== "category") return rule;
+    const fitted: Record<string, unknown> = {};
+    for (const setting of CATEGORY_SETTINGS) {
+      if (rule[setting] !== undefined) fitted[setting] = rule[setting];
+    }
+    const { mappings } = rule;
+    if (mappings === false) fitted.mappings = false;
+    else if (mappings !== undefined) {
+      // A category maps text by value or by pattern, not a number nor a range of them.
+      fitted.mappings = mappings.filter(
+        (mapping) => typeof mapping.value === "string" || typeof mapping.regex === "string",
+      );
+    }
+    return fitted as FieldRule;
+  });
 }
 
 /**
@@ -884,7 +926,7 @@ export function remoteGridModelOptions(
     ...(sort.length > 0 || groupBy.length > 0
       ? { query: { ...(sort.length > 0 ? { sort } : {}), ...group } }
       : {}),
-    fields: drawing.sourceFields ?? drawing.fields,
+    fields: remoteFieldRules(drawing.sourceFields ?? drawing.fields, kinds),
     timeZone: drawing.timeZone,
     locale: drawing.locale,
     totals: totals.length > 0 ? totals : null,

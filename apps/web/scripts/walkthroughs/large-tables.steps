@@ -14,7 +14,8 @@
 # each other place a table reads on: a dashboard's card, sorted, and the
 # card opened large in its order, Browse data, and the SQL editor; "Events by region and
 # kind", a table of 30 rows grouped with its totals; and "Every ticket",
-# whose ids are past 2^53, where rows read on show and copy their own.
+# whose ids are past 2^53, where rows read on show and copy their own, and
+# grouped by its id, each id is its own group, said in its own digits.
 # Prepare the installation first:
 #
 #   node scripts/walkthroughs/large-tables-prepare.mjs --base <url> --data-dir <dir>
@@ -244,3 +245,16 @@
   eval=(() => { const copied = window.noviCopied.map((text) => text.replace(/[^0-9]/g, "")); if (JSON.stringify(copied) !== JSON.stringify(window.noviShown)) throw new Error("Copied " + JSON.stringify(window.noviCopied) + " of rows showing " + JSON.stringify(window.noviShown) + "."); })()
   wait=400
   shot=17-tickets
+  # Grouped by its id in the database: each id past 2^53 is its own group, in order, said in its
+  # own digits.
+  click=role=button[name="Settings"]
+  click=role=button[name="Columns"]
+  click=role=combobox[name=/^Add a column to Group rows by/]
+  click=role=option[name=/^id$/i]
+  expect=css=.viz-reading [role=treegrid]
+  expect-none=text=Novi could not draw this visualization
+  expect-none=css=.viz-reading [aria-busy="true"]
+  click=role=button[name="Close Settings"]
+  eval=(async () => { const box = document.querySelector(".viz-reading"); const groups = () => [...box.querySelectorAll(".hg-body [role=row][aria-expanded]")].sort((a, b) => Number(a.getAttribute("aria-rowindex")) - Number(b.getAttribute("aria-rowindex"))); for (let round = 0; round < 100 && groups().length < 3; round++) await new Promise((done) => setTimeout(done, 100)); const first = groups().slice(0, 3); if (first.length < 3) throw new Error("Fewer than three groups are shown."); const said = (row, digits) => (/[0-9][0-9,.\u00a0\u202f ]*/.exec(row.textContent) ?? [""])[0].trim().replace(/[^0-9]/g, "") === digits; first.forEach((row, index) => { const expected = String(9007199254740992n + BigInt(index + 1)); if (!said(row, expected)) throw new Error("Group " + (index + 1) + " says " + JSON.stringify(row.textContent) + ", not " + expected + "."); }); })()
+  wait=400
+  shot=18-tickets-grouped
