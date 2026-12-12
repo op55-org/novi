@@ -1035,7 +1035,9 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         )}
       </p>
     );
-  } else if (structured && metadata && broken) {
+  } else if (structured && metadata && broken && !(request && runner.refused(request))) {
+    // A refusal has its own explanation in the answer. The subsequent
+    // metadata check can only say the table is missing.
     stageNotice = (
       <p className="question-problem" id={problemId}>
         {problems.find((problem) => problem.severity === "error")?.message ?? ""}

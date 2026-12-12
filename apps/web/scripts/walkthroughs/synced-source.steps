@@ -27,17 +27,18 @@
 /question/new|expect=role=option[name=/Work items/]|click=role=option[name=/Work items/]
   |expect=css=.viz-grid|expect=text=/^Data as of/|shot=question
 # Saved, on a dashboard of its own: its card says how old its data is in its menu and when
-# expanded, in the same words as the question's.
+# expanded, in the same words as the question's. Each viewport saves its own
+# question. A question from another viewport reads a removed data source.
   |click=role=button[name="Save"]|expect=role=dialog[name="Save question"]
-  |fill=role=dialog >> role=textbox[name="Name" s]::Board items
+  |fill=role=dialog >> role=textbox[name="Name" s]::Board items ${NOVI_WALKTHROUGH_SIZE}
   |click=role=dialog >> role=button[name="Save"]|expect-none=role=dialog[name="Save question"]
   |eval=(async () => { const me = await (await fetch("/api/v1/me")).json(); const made = await (await fetch("/api/v1/dashboards", { method: "POST", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ name: "Boards", collectionId: me.user.personalCollectionId }) })).json(); location.assign(`/dashboard/${made.id}`); })()
   |expect=text=Nothing here yet.|click=role=button[name="Add a question"]
-  |fill=role=combobox[name="Search questions"]::Board items|click=role=option[name="Board items" s]
-  |click=role=dialog >> role=button[name="Add 1"]|expect=role=region[name="Board items" s]
+  |fill=role=combobox[name="Search questions"]::Board items ${NOVI_WALKTHROUGH_SIZE}|click=role=option[name="Board items ${NOVI_WALKTHROUGH_SIZE}" s]
+  |click=role=dialog >> role=button[name="Add 1"]|expect=role=region[name="Board items ${NOVI_WALKTHROUGH_SIZE}" s]
   |click=role=button[name="Save" s]|expect-none=role=button[name="Discard"]
-  |expect=role=region[name="Board items" s] >> css=.viz-grid
-  |click=role=button[name="Options for Board items"]|expect=role=menu >> text=/^Data as of/
+  |expect=role=region[name="Board items ${NOVI_WALKTHROUGH_SIZE}" s] >> css=.viz-grid
+  |click=role=button[name="Options for Board items ${NOVI_WALKTHROUGH_SIZE}"]|expect=role=menu >> text=/^Data as of/
   |wait=300|shot=card-menu
   |click=role=menuitem[name="Expand"]|expect=role=dialog >> text=/^Data as of/|wait=300|shot=card-expanded
   |press=Escape|expect-none=role=dialog

@@ -336,10 +336,10 @@ export function withReadQuestions(queryClient: QueryClient, context: EditContext
       question: (id) => {
         const known = before.question(id);
         if (known) return known;
-        const read = queryClient.getQueryData(
+        const read = queryClient.getQueryState(
           apiQuery(questionRoutes.get, { params: { id } }).queryKey,
         );
-        return read ? questionInfo(read) : undefined;
+        return read?.status === "success" && read.data ? questionInfo(read.data) : undefined;
       },
       source: (id) => before.source?.(id),
     },
@@ -357,65 +357,106 @@ export function questionInfo(
   };
 }
 
-/**
- * The metadata of a query's data source, of the tables its editor reads
- * (`tablesToRead`, read in rounds through the page's cache), and of the
- * saved questions it reads; undefined until every one is answered, so the
- * editor never shows columns that are still arriving. `error` is the first
- * failure; a table the person may not see is absent, not a failure.
- */
-export function useQuestionMetadata(query: StructuredQuery | null): {
+/** A question's metadata, or the specific reads keeping it from being ready. */
+interface MetadataReading {
   metadata: QuestionMetadata | undefined;
   error: unknown;
   retry: () => void;
-} {
-  const queryClient = useQueryClient();
-  const datasourceId = query?.datasourceId ?? null;
+}
+
+/**
+ * Read the dependencies of each question independently. A shared input
+ * has one observer, but only its dependants wait for it or retry it.
+ */
+export function useMetadataReadings(
+  queries: ReadonlyMap<string, StructuredQuery>,
+): ReadonlyMap<string, MetadataReading> {
+  const client = useQueryClient();
   const datasources = useDatasources();
-  const questionIds = useMemo(
-    () => (query ? [...new Set(requiredMetadata(query).questions)].sort() : []),
-    [query],
+  const dependencies = useMemo(
+    () => new Map([...queries].map(([key, query]) => [key, requiredMetadata(query).questions])),
+    [queries],
   );
+  const ids = [...new Set([...dependencies.values()].flat())].sort();
   const questions = useQueries({
-    queries: questionIds.map((id) => apiQuery(questionRoutes.get, { params: { id } })),
+    queries: ids.map((id) => apiQuery(questionRoutes.get, { params: { id } })),
   });
-  const questionData = questions.map((entry) => entry.data);
-  const questionsReady = questions.every((entry) => entry.data !== undefined || entry.isError);
-  const questionsKey = questionData.map((entry) => entry?.id ?? "").join(",");
+  const questionAt = new Map(ids.map((id, index) => [id, questions[index]]));
+  const revisions = questions
+    .map((entry) =>
+      entry.isError ? "" : entry.data ? `${entry.data.id}@${entry.data.revision}` : "",
+    )
+    .join(",");
   const sources = useMemo(() => {
     const found: Record<string, QuestionInfo> = {};
-    for (const question of questionData) {
-      if (question) found[question.id] = questionInfo(question);
-    }
+    for (const entry of questions)
+      if (entry.data && !entry.isError) found[entry.data.id] = questionInfo(entry.data);
     return found;
-  }, [questionsKey]);
-
-  // Planned from what the cache holds at each render; the entries it names are watched, so
-  // each answer plans again and the next round is asked for.
-  const plan =
-    query && questionsReady ? planTables(queryClient, query, (id) => sources[id]) : undefined;
-  const entries = useTables(plan?.named ?? []);
-  // Tables read in one request share a time: what is planned is part of the key too.
-  const entriesKey = `${(plan?.named ?? []).map(addressId).join("|")};${entries
-    .map((entry) => entry.dataUpdatedAt)
-    .join(",")}`;
-  const complete = plan !== undefined && plan.missing.length === 0;
-
-  const metadata = useMemo(() => {
-    if (!complete || !plan || !datasources.data) return undefined;
+  }, [revisions]);
+  const plans = new Map<string, TablePlan>();
+  const named = new Map<string, TableAddress>();
+  for (const [key, query] of queries) {
+    if (dependencies.get(key)?.some((id) => !sources[id])) continue;
+    const plan = planTables(client, query, (id) => sources[id]);
+    plans.set(key, plan);
+    for (const address of plan.named) named.set(addressId(address), address);
+  }
+  const entries = useTables([...named.values()]);
+  const entryAt = new Map([...named.keys()].map((id, i) => [id, entries[i]]));
+  const entriesKey = JSON.stringify(
+    [...named.keys()].map((id, i) => [
+      id,
+      entries[i]?.dataUpdatedAt,
+      entries[i]?.data === null,
+      entries[i]?.isError,
+    ]),
+  );
+  const ready = useMemo(() => {
+    const result = new Map<string, QuestionMetadata>();
+    if (!datasources.data || datasources.isError) return result;
     const listed = datasources.data.datasources;
-    const datasource = listed.find((entry) => entry.id === datasourceId);
-    return questionMetadata(datasource, plan.held, sources, listed);
-  }, [complete, entriesKey, datasources.data, datasourceId, sources]);
+    for (const [key, plan] of plans) {
+      if (
+        plan.missing.length ||
+        plan.named.some((address) => entryAt.get(addressId(address))?.isError)
+      )
+        continue;
+      const datasource = listed.find((source) => source.id === queries.get(key)?.datasourceId);
+      result.set(key, questionMetadata(datasource, plan.held, sources, listed));
+    }
+    return result;
+  }, [queries, sources, entriesKey, datasources.data, datasources.isError]);
 
-  const failed = entries.find((entry) => entry.isError && entry.data === undefined);
-  const error = failed?.error ?? datasources.error ?? null;
-  return {
-    metadata,
-    error,
-    retry: () => {
-      for (const entry of entries) if (entry.isError) void entry.refetch();
-      void datasources.refetch();
-    },
-  };
+  const readings = new Map<string, MetadataReading>();
+  for (const key of queries.keys()) {
+    const inputs = [
+      datasources,
+      ...(dependencies.get(key) ?? []).map((id) => questionAt.get(id)),
+      ...(plans.get(key)?.named ?? []).map((address) => entryAt.get(addressId(address))),
+    ];
+    const failed = inputs.filter((entry) => entry?.isError && !entry.isFetching);
+    readings.set(key, {
+      metadata: ready.get(key),
+      error: failed[0]?.error ?? null,
+      retry: () => {
+        for (const entry of failed) void entry?.refetch({ cancelRefetch: false });
+      },
+    });
+  }
+  return readings;
+}
+
+/** The editor's one reading, shared with the questions a dashboard shows. */
+export function useQuestionMetadata(query: StructuredQuery | null): MetadataReading {
+  const queries = useMemo(
+    () => new Map<string, StructuredQuery>(query ? [["editor", query]] : []),
+    [query],
+  );
+  return (
+    useMetadataReadings(queries).get("editor") ?? {
+      metadata: undefined,
+      error: null,
+      retry: () => {},
+    }
+  );
 }

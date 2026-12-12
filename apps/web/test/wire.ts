@@ -1,3 +1,10 @@
+import {
+  metadataRoutes,
+  permissionRoutes,
+  type RouteContract,
+  searchRoutes,
+  userRoutes,
+} from "@novi/core";
 import { vi } from "vitest";
 
 /**
@@ -42,6 +49,35 @@ export interface Call {
   /** The address's query; fakes that keep their own calls may leave it out. */
   query?: URLSearchParams;
   body: Record<string, unknown> | undefined;
+}
+
+// Apply the same contracts before dispatch in each transport, including fakes with their own gates.
+const checked = [
+  ...Object.values(metadataRoutes),
+  ...Object.values(permissionRoutes),
+  ...Object.values(searchRoutes),
+  userRoutes.list,
+].map((route: RouteContract) => ({
+  route,
+  path: new RegExp(`^${route.path.replace(/:(\w+)/g, "(?<$1>[^/]+)")}$`),
+}));
+
+/** The refusal for a malformed metadata, permissions or search request, before a fake acts on it. */
+export function invalidRequest(call: Call): Answer | undefined {
+  for (const { route, path } of checked) {
+    if (route.method !== call.method) continue;
+    const match = path.exec(call.path);
+    if (!match) continue;
+    if (
+      (route.params && !route.params.safeParse(match.groups).success) ||
+      (route.query && !route.query.safeParse(Object.fromEntries(call.query ?? [])).success) ||
+      (route.body && !route.body.safeParse(call.body).success)
+    ) {
+      return refuse(400, "invalid-request", "The request is not valid.");
+    }
+    break;
+  }
+  return undefined;
 }
 
 /** Answers held on one route, for a test to send when it chooses. */
@@ -126,7 +162,7 @@ export class Wire {
         ? (this.interrupts.splice(interrupt, 1)[0]?.answer() ?? ok({}))
         : failing
           ? failing.answer()
-          : this.serve(call);
+          : (invalidRequest(call) ?? this.serve(call));
     const hold = this.holds.find((each) => each.method === method && each.path.test(url.pathname));
     if (hold) {
       await new Promise<void>((resolve, reject) => {
@@ -149,6 +185,19 @@ export class Wire {
   });
 }
 
+/** Sizes to serve in turn, including empty parts. A cursor still advances over an empty part. */
+export interface PartOptions {
+  emptyFirst?: boolean;
+  sizes?: readonly number[];
+}
+
+/** Binds a cursor to the route, source and search it came from. */
+export function listScope(path: string, query: URLSearchParams | undefined): string {
+  return Buffer.from(
+    JSON.stringify([path, query?.get("q")?.trim(), query?.get("buildable"), query?.get("type")]),
+  ).toString("base64url");
+}
+
 /**
  * One part of a list as the server gives it: from the cursor the query
  * names, at most its `limit` (1 to 100; the server's 50 otherwise), and
@@ -164,20 +213,24 @@ export function partOf<T>(
   all: readonly T[],
   query: URLSearchParams | undefined,
   order?: string,
-  options: { emptyFirst?: boolean } = {},
+  options: PartOptions = {},
 ): { items: T[]; nextCursor: string | null } | null {
   const cursor = query?.get("cursor") ?? null;
   const limit = Number(query?.get("limit") ?? 50);
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) return null;
   const prefix = order === undefined ? "at-" : `${order}@at-`;
   if (cursor === null && options.emptyFirst) return { items: [], nextCursor: `${prefix}0` };
-  const offset = cursor?.startsWith(prefix) ? cursor.slice(prefix.length) : null;
-  if (cursor !== null && (offset === null || !/^\d+$/.test(offset))) return null;
-  const start = offset === null ? 0 : Number(offset);
-  if (start > all.length) return null;
-  const end = start + limit;
+  const sizes = options.sizes ?? [];
+  const suffix = cursor?.startsWith(prefix) ? cursor.slice(prefix.length) : "";
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(suffix);
+  if (cursor !== null && !match) return null;
+  const start = Number(match?.[1] ?? 0);
+  const page = Number(match?.[2] ?? 0);
+  if (start > all.length || page > sizes.length) return null;
+  const end = start + Math.min(limit, sizes[page] ?? limit);
   return {
     items: all.slice(start, end),
-    nextCursor: end < all.length ? `${prefix}${end}` : null,
+    nextCursor:
+      end < all.length ? `${prefix}${end}${page < sizes.length ? `.${page + 1}` : ""}` : null,
   };
 }

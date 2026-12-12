@@ -29,7 +29,7 @@ import {
   SyncSummary,
   useSyncEnd,
 } from "../datasources/index.ts";
-import { useSettled } from "../people/data.ts";
+
 import { ModelSavesProvider } from "./saves.tsx";
 import { TableDetail } from "./TableDetail.tsx";
 import { TableList } from "./TableList.tsx";
@@ -123,19 +123,21 @@ export function DataModelPage() {
   const source = useQuery(datasourceQuery(datasourceId));
   const sources = useQuery(datasourcesQuery());
   // The tables a part at a time, searched on the server for what is typed.
-  const [search, setSearch] = useState("");
-  const words = useSettled(search.trim().slice(0, 200));
+  const [typed, setSearch] = useState<string>();
+  const search = typed ?? "";
+
   const tables = useListParts(
     metadataRoutes.tableList,
     {
       params: { id: datasourceId },
-      query: { limit: TABLES_PART, ...(words === "" ? {} : { q: words }) },
+      query: { limit: TABLES_PART },
     },
     (answer) => answer.tables,
+    { search },
   );
   // The table chosen, read by its id into its entry, and shown from there as saves change it.
   const opened = useQuery({
-    ...tableByIdQuery(queryClient, tableId ?? ""),
+    ...tableByIdQuery(queryClient, tableId ?? "", datasourceId),
     enabled: tableId !== undefined,
   });
   const [entry] = useTables(opened.data ? [addressOf(opened.data)] : []);
@@ -150,8 +152,8 @@ export function DataModelPage() {
     name,
   ];
   // A list that fails once a search is typed says so in its own place, with the page around it.
-  const firstRead = words === "" && tables.items.length === 0;
-  const error = source.error ?? (firstRead && !tables.isPending ? tables.error : null);
+  const firstRead = typed === undefined && tables.items.length === 0;
+  const error = source.error ?? (firstRead && !tables.isPending ? tables.firstError : null);
 
   const header = (
     <PageHeader
@@ -235,7 +237,7 @@ export function DataModelPage() {
   // Not there: the link names no table of this source, or the table is gone since.
   const missing =
     tableId !== undefined &&
-    ((opened.isError && isNotFound(opened.error)) ||
+    (opened.data === null ||
       (opened.data !== undefined && opened.data.datasourceId !== datasourceId) ||
       entry?.data === null);
 
@@ -246,7 +248,7 @@ export function DataModelPage() {
       width="full"
     >
       {header}
-      {firstRead && !tables.hasMore ? (
+      {firstRead && !tables.boundary ? (
         <EmptyState
           title={isFollowing(detail.sync) ? t("Sync is reading the tables") : t("No tables yet")}
           description={
@@ -272,7 +274,7 @@ export function DataModelPage() {
             tableCount={detail.tableCount}
             list={tables}
             search={search}
-            searching={words !== "" || search.trim() !== ""}
+            searching={search.trim() !== ""}
             onSearch={setSearch}
             grouped={grouped}
             selectedId={tableId}

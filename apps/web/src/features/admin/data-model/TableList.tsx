@@ -1,13 +1,14 @@
 import type { TableSummary } from "@novi/core";
+import { databaseName } from "@novi/query";
 import { useNavigate } from "@tanstack/react-router";
 import { Search, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ListParts } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
-import { Button, IconButton, Link, LoadMore, Skeleton, TextField } from "../../../ui/index.ts";
+import { IconButton, Link, LoadMore, listEnd, Skeleton, TextField } from "../../../ui/index.ts";
 import { tableWords } from "../datasources/index.ts";
 import { usePendingSaves } from "./saves.tsx";
-import { databaseName, rowEstimateText } from "./words.ts";
+import { rowEstimateText } from "./words.ts";
 
 /**
  * The tables of a source, searched on the server and read a part at a
@@ -100,7 +101,7 @@ export function TableList({
     const observer = new ResizeObserver(() => setHeight(element.clientHeight));
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [rows.length > 0]);
 
   const view = height > 0 ? height : FALLBACK_HEIGHT;
   const first = Math.max(0, firstAt(offsets, scrollTop) - OVERSCAN);
@@ -114,7 +115,8 @@ export function TableList({
   const selectedIndex = rows.findIndex(
     (row) => row.kind === "table" && row.table.id === selectedId,
   );
-  const [active, setActive] = useState<number>(-1);
+  const [activeKey, setActive] = useState<string>();
+  const active = rows.findIndex((row) => row.key === activeKey);
   const preferred =
     active >= 0 && active < rows.length && rows[active]?.kind === "table"
       ? active
@@ -164,7 +166,7 @@ export function TableList({
 
   const moveTo = (index: number | undefined) => {
     if (index === undefined) return;
-    setActive(index);
+    setActive(rows[index]?.key);
     focusNext.current = index;
     reveal(index);
   };
@@ -187,16 +189,16 @@ export function TableList({
   };
 
   const countText = searching
-    ? list.isPending
+    ? list.isPending || list.firstError
       ? ""
-      : list.hasMore
+      : list.boundary
         ? t("More than {count} tables match", { count: tables.length })
         : t("{count} tables match", { count: tables.length })
     : tableCount === undefined
       ? ""
       : tableWords(tableCount, schemas);
   // How many there are, where all are read; unknown (-1) while more remain.
-  const setSize = list.hasMore ? -1 : tableIndexes.length;
+  const setSize = list.boundary ? -1 : tableIndexes.length;
 
   return (
     <div className="dm-list">
@@ -207,7 +209,7 @@ export function TableList({
           value={search}
           onChange={(event) => {
             onSearch(event.target.value);
-            setActive(-1);
+            setActive(undefined);
             if (scroller.current) scroller.current.scrollTop = 0;
             setScrollTop(0);
           }}
@@ -252,13 +254,8 @@ export function TableList({
             <Skeleton key={index} height={56} />
           ))}
         </div>
-      ) : rows.length === 0 && list.error !== null ? (
-        <p className="dm-list__none" role="status">
-          {t("Tables could not be listed.")}{" "}
-          <Button size="compact" variant="quiet" onClick={list.refetch}>
-            {t("Retry")}
-          </Button>
-        </p>
+      ) : rows.length === 0 && list.firstError !== null ? (
+        listEnd({ list, failure: t("Tables could not be listed.") })
       ) : rows.length === 0 ? (
         <p className="dm-list__none">
           {searching
@@ -301,7 +298,7 @@ export function TableList({
                     quiet
                     tabIndex={index === current ? 0 : -1}
                     aria-current={table.id === selectedId ? "page" : undefined}
-                    onFocus={() => setActive(index)}
+                    onFocus={() => setActive(row.key)}
                     onKeyDown={onKeyDown}
                     preload={false}
                   >
@@ -322,12 +319,7 @@ export function TableList({
               );
             })}
           </ul>
-          <LoadMore
-            hasMore={list.hasMore}
-            onMore={list.loadMore}
-            loading={list.loadingMore}
-            failed={list.moreFailed}
-          />
+          <LoadMore boundary={list.boundary} />
         </div>
       )}
     </div>

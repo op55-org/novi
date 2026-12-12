@@ -148,8 +148,3 @@ export function rowEstimateText(estimate: number | null): string | null {
   }).format(estimate);
   return t("about {amount} rows", { amount });
 }
-
-/** A table's name in the database, with its schema where it has one. */
-export function databaseName(table: { schema: string | null; name: string }): string {
-  return table.schema === null ? table.name : `${table.schema}.${table.name}`;
-}

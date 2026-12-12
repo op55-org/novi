@@ -1,11 +1,11 @@
 import { metadataRoutes, type SourceQuestion, type TableSummary } from "@novi/core";
+import { tableNames } from "@novi/query";
 import { ChartColumnBig, Table2 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { type ListParts, useListsParts } from "../../api/index.ts";
+import { type ReactNode, useState } from "react";
+import { useListsParts } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
-import { Button, LoadMore, Skeleton } from "../../ui/index.ts";
+import { listEnd } from "../../ui/index.ts";
 import { type Choice, type ChoiceGroup, ChoiceList } from "./sentence/ChoiceList.tsx";
-import { useSavedQuestions, useSettled } from "./sources.ts";
 
 /** Data a question can read: a table, or a saved question, of a data source. */
 export type DataOption =
@@ -77,142 +77,118 @@ export function DataList({
   className,
 }: DataListProps) {
   const [search, setSearch] = useState("");
-  const settled = useSettled(search);
-  const words = settled.trim().slice(0, 200);
-  const ids = useMemo(() => sources.map((source) => source.id), [sources]);
   const tables = useListsParts(
     metadataRoutes.tableList,
     sources.map((source) => ({
       params: { id: source.id },
-      query: { buildable: "true" as const, limit: TABLES_PART, ...(words ? { q: words } : {}) },
+      query: { buildable: "true" as const, limit: TABLES_PART },
     })),
     (answer) => answer.tables,
+    { search },
   );
-  const saved = useSavedQuestions(ids, settled);
+  const saved = useListsParts(
+    metadataRoutes.questions,
+    sources.map((source) => ({ params: { id: source.id }, query: { limit: TABLES_PART } })),
+    (answer) => answer.questions,
+    { search },
+  );
+  const savedGroup = (source: DataListSource) =>
+    sources.length > 1
+      ? t("Saved questions in {source}", { source: source.name })
+      : t("Saved questions");
   const several = sources.length > 1;
   const groupOf = (source: DataListSource) => (several || headed ? source.name : undefined);
   const workingId = working ? dataOptionId(working) : undefined;
-  const tablesKey = tables.map((list) => list.items);
 
-  const { choices, byId } = useMemo(() => {
-    const byId = new Map<string, DataOption>();
-    const choices: Choice[] = [];
-    const add = (option: DataOption, choice: Omit<Choice, "id">, prefix = "") => {
-      if (include && !include(option)) return;
-      const id = `${prefix}${dataOptionId(option)}`;
-      byId.set(id, option);
-      choices.push({
-        ...choice,
-        id,
-        selected: selected?.(option) ?? false,
-        end: workingId === dataOptionId(option) ? <Working /> : undefined,
-      });
-    };
-    const tableChoice = (table: TableSummary, group: string | undefined) => ({
-      label: table.displayName,
-      description: table.description ?? undefined,
-      group,
-      keywords: `${table.name} ${table.schema ?? ""}`,
-      icon: <Table2 aria-hidden />,
+  const byId = new Map<string, DataOption>();
+  const choices: Choice[] = [];
+  const add = (option: DataOption, choice: Omit<Choice, "id">, prefix = "") => {
+    if (include && !include(option)) return;
+    const id = `${prefix}${dataOptionId(option)}`;
+    byId.set(id, option);
+    choices.push({
+      ...choice,
+      id,
+      selected: selected?.(option) ?? false,
+      end: workingId === dataOptionId(option) ? <Working /> : undefined,
     });
-    for (const option of leading) {
-      if (option.kind !== "table") continue;
-      add(option, tableChoice(option.table, t("Recently used")), "recent:");
-    }
-    sources.forEach((source, index) => {
-      for (const table of tables[index]?.items ?? []) {
-        add({ kind: "table", datasourceId: source.id, table }, tableChoice(table, groupOf(source)));
-      }
-    });
-    for (const source of sources) {
-      for (const question of saved.bySource.get(source.id) ?? []) {
-        add(
-          { kind: "question", datasourceId: source.id, question },
-          {
-            label: question.name,
-            description: question.columnsKnown
-              ? (question.description ?? undefined)
-              : t("Written in SQL and not run since it changed. Run it first."),
-            group: several
-              ? t("Saved questions in {source}", { source: source.name })
-              : t("Saved questions"),
-            icon: <ChartColumnBig aria-hidden />,
-          },
-        );
-      }
-    }
-    return { choices, byId };
-  }, [
-    sources,
-    leading,
-    ...tablesKey,
-    saved.bySource,
-    selected,
-    include,
-    several,
-    headed,
-    workingId,
-  ]);
-
-  // Each source's tables end with what is still to come of them: placeholders while a part is
-  // on its way, and the place that asks for the next part as it comes into view.
-  const groups: ChoiceGroup[] = sources.map((source, index) => {
-    const list = tables[index];
-    const coming =
-      list !== undefined &&
-      (list.isPending || list.loadingMore || list.hasMore || list.error !== null);
-    return { group: groupOf(source), end: coming ? <PartEnd list={list} /> : undefined };
+  };
+  const tableChoice = (
+    name: ReturnType<typeof tableNames>,
+    table: TableSummary,
+    group: string | undefined,
+  ) => ({
+    label: name(table).label,
+    description: table.description ?? undefined,
+    group,
+    keywords: `${table.name} ${table.schema ?? ""}`,
+    icon: <Table2 aria-hidden />,
   });
-
-  // While the lists for what is typed are on their way, the list says so in a line; a list that
-  // could not be read says so with Retry.
-  const waiting = settled !== search || saved.pending || tables.some((list) => list.isPending);
-  const failedTables = sources.flatMap((source, index) => {
-    const list = tables[index];
-    return list && list.error !== null && (list.items.length === 0 || list.moreFailed)
-      ? [{ source, list }]
-      : [];
+  const recentName = tableNames(
+    leading.flatMap((option) => (option.kind === "table" ? [option.table] : [])),
+    { sources },
+  );
+  for (const option of search.trim() ? [] : leading) {
+    if (option.kind !== "table") continue;
+    add(option, tableChoice(recentName, option.table, t("Recently used")), "recent:");
+  }
+  sources.forEach((source, index) => {
+    const listed = tables[index]?.items ?? [];
+    const name = tableNames(listed);
+    for (const table of listed) {
+      add(
+        { kind: "table", datasourceId: source.id, table },
+        tableChoice(name, table, groupOf(source)),
+      );
+    }
   });
-  const footer =
-    failedTables.length > 0 || saved.failed ? (
-      <>
-        {failedTables.map(({ source, list }) => (
-          <p className="question-data__state" role="status" key={source.id}>
-            {several || headed
+  for (const [index, source] of sources.entries()) {
+    for (const question of saved[index]?.items ?? []) {
+      add(
+        { kind: "question", datasourceId: source.id, question },
+        {
+          label: question.name,
+          description: question.columnsKnown
+            ? (question.description ?? undefined)
+            : t("Written in SQL and not run since it changed. Run it first."),
+          group: savedGroup(source),
+          icon: <ChartColumnBig aria-hidden />,
+        },
+      );
+    }
+  }
+  const groups: ChoiceGroup[] = [{ group: t("Recently used") }];
+  for (const [index, source] of sources.entries()) {
+    const list = tables[index];
+    if (list)
+      groups.push({
+        group: groupOf(source),
+        end: listEnd({
+          list,
+          failure:
+            several || headed
               ? t("Tables of {source} could not be listed.", { source: source.name })
-              : t("Tables could not be listed.")}{" "}
-            <Button
-              size="compact"
-              variant="quiet"
-              onClick={() => (list.moreFailed ? list.loadMore() : list.refetch())}
-            >
-              {t("Retry")}
-            </Button>
-          </p>
-        ))}
-        {saved.failed ? (
-          <p className="question-data__state" role="status">
-            {t("Saved questions could not be listed.")}{" "}
-            <Button size="compact" variant="quiet" onClick={saved.retry}>
-              {t("Retry")}
-            </Button>
-          </p>
-        ) : null}
-      </>
-    ) : waiting ? (
-      <p className="question-data__state" role="status">
-        {t("Looking for tables and saved questions…")}
-      </p>
-    ) : undefined;
-
+              : t("Tables could not be listed."),
+          className: "question-data__part-end",
+        }),
+      });
+  }
+  for (const [index, source] of sources.entries()) {
+    const list = saved[index];
+    if (list && !list.isPending)
+      groups.push({
+        group: savedGroup(source),
+        end: listEnd({ list, failure: t("Saved questions could not be listed.") }),
+      });
+  }
+  const waiting = [...tables, ...saved].some((list) => list.isPending);
+  const footer = waiting ? (
+    <p className="question-data__state" role="status">
+      {t("Looking for tables and saved questions…")}
+    </p>
+  ) : undefined;
   const nothing =
-    search === "" &&
-    !waiting &&
-    choices.length === 0 &&
-    failedTables.length === 0 &&
-    !saved.failed &&
-    !saved.hasMore &&
-    tables.every((list) => !list.hasMore);
+    search === "" && !waiting && choices.length === 0 && !groups.some((group) => group.end);
   if (nothing && empty !== undefined) return <>{empty}</>;
 
   return (
@@ -226,16 +202,6 @@ export function DataList({
       onSearch={setSearch}
       footer={footer}
       busy={working !== undefined}
-      more={
-        saved.hasMore && !waiting ? (
-          <LoadMore
-            hasMore
-            onMore={saved.loadMore}
-            loading={saved.loadingMore}
-            failed={saved.moreFailed}
-          />
-        ) : undefined
-      }
       onChoose={(choice) => {
         if (working !== undefined) return;
         const option = byId.get(choice.id);
@@ -248,47 +214,4 @@ export function DataList({
 /** Said at the end of a choice whose tables are being read before it is made. */
 function Working() {
   return <span className="question-data__working">{t("Opening…")}</span>;
-}
-
-/**
- * The end of one source's tables: placeholders while a part is on its way,
- * and, while more remain, the place that asks for the next part as it comes
- * into view. Hidden from assistive technology, which hears the list's
- * state in its footer; the keyboard reaches it by moving to the group's
- * last table, which scrolls it into view.
- */
-function PartEnd({ list }: { list: ListParts<TableSummary> }) {
-  const sentinel = useRef<HTMLDivElement>(null);
-  const latest = useRef(list.loadMore);
-  latest.current = list.loadMore;
-  const asking = list.hasMore && !list.loadingMore && !list.moreFailed && !list.isPending;
-  useEffect(() => {
-    const element = sentinel.current;
-    if (!asking || !element || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) latest.current();
-      },
-      { rootMargin: "240px 0px" },
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [asking]);
-  if (list.error !== null && (list.items.length === 0 || list.moreFailed)) {
-    return (
-      <div className="question-data__part-end" aria-hidden="true">
-        {t("Could not be listed.")}
-      </div>
-    );
-  }
-  if (list.isPending || list.loadingMore) {
-    return (
-      <div className="question-data__part-end" aria-hidden="true">
-        <Skeleton height={28} />
-        <Skeleton height={28} />
-      </div>
-    );
-  }
-  if (!list.hasMore) return null;
-  return <div className="question-data__part-end" aria-hidden="true" ref={sentinel} />;
 }

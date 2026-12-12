@@ -1,6 +1,7 @@
 import { type ParameterValues, type Query, type ResultSet, routeUrl, runRoutes } from "@novi/core";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { runStream } from "../../api/index.ts";
+import { failedTableRun, runStream } from "../../api/index.ts";
 import { type RunPhase, runError, runPhaseAfter } from "../runs/events.ts";
 import type { VisualizationRun } from "../visualization/index.ts";
 
@@ -97,6 +98,19 @@ export class QuestionRunner {
   #listeners = new Set<() => void>();
   #controller: AbortController | null = null;
   #last: { request: RunRequest; fresh: boolean } | null = null;
+  onFailure: ((request: RunRequest, error: unknown) => boolean) | undefined;
+  #refused: string | null = null;
+
+  /** A metadata refresh after a refusal must not start the same refused run again. */
+  refused(request: RunRequest): boolean {
+    return this.#refused === requestKey(request);
+  }
+
+  /** An answer's next window is a run with the same inputs. */
+  failedRead(request: RunRequest, error: unknown): void {
+    if (this.onFailure?.(request, error)) this.#refused = requestKey(request);
+  }
+
   /**
    * Called when a saved question's run answered for another revision than
    * it asked about: the page reads the question again. The answer is kept,
@@ -122,6 +136,7 @@ export class QuestionRunner {
     const controller = new AbortController();
     this.#controller = controller;
     this.#last = { request, fresh };
+    this.#refused = null;
     const previous = this.#snapshot.result;
     this.#set({
       run: previous ? { status: "running", result: previous } : { status: "running" },
@@ -131,6 +146,18 @@ export class QuestionRunner {
       cancelled: false,
     });
     const live = () => this.#controller === controller;
+    const fail = (error: unknown) => {
+      this.#controller = null;
+      this.failedRead(request, error);
+      this.#set({
+        run: { status: "failed", error },
+        answers: null,
+        ...(this.refused(request) ? { result: null, finishedAt: null } : {}),
+        busy: false,
+        startedAt: null,
+        phase: null,
+      });
+    };
     runStream(urlOf(request), runBody(request, fresh), {
       signal: controller.signal,
       onEvent: (event) => {
@@ -152,13 +179,7 @@ export class QuestionRunner {
           });
           if (other && event.revision !== undefined) this.onOtherRevision?.(event.revision);
         } else if (event.type === "error") {
-          this.#controller = null;
-          this.#set({
-            run: { status: "failed", error: runError(event) },
-            busy: false,
-            startedAt: null,
-            phase: null,
-          });
+          fail(runError(event));
         } else {
           const phase = runPhaseAfter(event, this.#snapshot.phase);
           if (phase !== this.#snapshot.phase) this.#set({ phase });
@@ -166,13 +187,7 @@ export class QuestionRunner {
       },
     }).catch((error: unknown) => {
       if (!live() || controller.signal.aborted) return;
-      this.#controller = null;
-      this.#set({
-        run: { status: "failed", error },
-        busy: false,
-        startedAt: null,
-        phase: null,
-      });
+      fail(error);
     });
   }
 
@@ -237,13 +252,15 @@ export function useQuestionRun(
   snapshot: RunSnapshot;
 } {
   const [runner] = useState(() => new QuestionRunner());
+  const client = useQueryClient();
+  runner.onFailure = (sent, error) => failedTableRun(client, sent.query, error);
   runner.onOtherRevision = onOtherRevision ?? null;
   const snapshot = useSyncExternalStore(runner.subscribe, runner.getSnapshot);
   const key = request === null ? null : requestKey(request);
   useEffect(() => () => runner.dispose(), [runner]);
   useEffect(() => {
     runner.abandon();
-    if (request === null) return;
+    if (request === null || runner.refused(request)) return;
     const timer = window.setTimeout(() => runner.run(request), RUN_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [runner, key]);

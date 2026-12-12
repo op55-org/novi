@@ -17,7 +17,7 @@ export function Drafts() {
   const queryClient = useQueryClient();
   const list = useListParts(draftRoutes.list, { query: {} }, (answer) => answer.drafts);
   const [discarding, setDiscarding] = useState<DraftSummary | null>(null);
-  if (list.isPending || (list.items.length === 0 && list.error === null)) return null;
+  if (list.isPending || (list.items.length === 0 && list.firstError === null)) return null;
   return (
     <section className="account__group" aria-label={t("Drafts from agents")}>
       {list.items.length === 0 ? (
@@ -25,7 +25,7 @@ export function Drafts() {
           size="compact"
           align="start"
           title={t("Novi could not load your drafts from agents")}
-          error={list.error}
+          error={list.firstError}
           onRetry={list.refetch}
           retrying={list.refetching}
           headingLevel={2}
@@ -52,12 +52,7 @@ export function Drafts() {
           ))}
         </ul>
       )}
-      <LoadMore
-        hasMore={list.hasMore}
-        onMore={list.loadMore}
-        loading={list.loadingMore}
-        failed={list.moreFailed}
-      />
+      <LoadMore boundary={list.boundary} />
       <ConfirmDialog
         open={discarding !== null}
         onOpenChange={(open) => (open ? null : setDiscarding(null))}

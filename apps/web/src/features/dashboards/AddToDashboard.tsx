@@ -37,25 +37,20 @@ export function AddToDashboardDialog({
   const navigate = useNavigate();
   const me = useMe();
   const [text, setText] = useState("");
-  const [search, setSearch] = useState("");
+  const search = text.trim();
   const [making, setMaking] = useState(false);
   const listId = useId();
   useEffect(() => {
-    const timer = window.setTimeout(() => setSearch(text.trim()), 200);
-    return () => window.clearTimeout(timer);
-  }, [text]);
-  useEffect(() => {
     if (!open) {
       setText("");
-      setSearch("");
     }
   }, [open]);
 
   const found = useListParts(
     searchRoutes.search,
-    { query: { ...(search === "" ? {} : { q: search }), type: "dashboard", limit: 50 } },
+    { query: { type: "dashboard", limit: 50 } },
     (answer) => answer.items,
-    { enabled: open },
+    { enabled: open, search },
   );
   const items = useMemo(
     () => found.items.filter((item) => item.type === "dashboard" && item.actions.edit),
@@ -71,6 +66,8 @@ export function AddToDashboardDialog({
   };
   const nav = useListNavigation({
     items,
+    itemKey: (item) => item.id,
+    search,
     onChoose: choose,
     optionId: (index) => `${listId}-${index}`,
   });
@@ -131,20 +128,15 @@ export function AddToDashboardDialog({
                   <span className="ui-item__label">{item.name}</span>
                 </div>
               ))}
-              <LoadMore
-                hasMore={found.hasMore}
-                onMore={found.loadMore}
-                loading={found.loadingMore}
-                failed={found.moreFailed}
-              />
-              {found.error && found.items.length === 0 ? (
+              <LoadMore boundary={found.boundary} />
+              {found.firstError && found.items.length === 0 ? (
                 <ErrorState
                   size="small"
                   title={t("Novi could not load the dashboards")}
-                  error={found.error}
+                  error={found.firstError}
                   onRetry={found.refetch}
                 />
-              ) : items.length === 0 && !found.hasMore ? (
+              ) : items.length === 0 && !found.boundary ? (
                 <p className="dash-picker__none">
                   {search === ""
                     ? t("No dashboards you can edit yet.")
