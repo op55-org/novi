@@ -53,25 +53,6 @@ const FORM: FormSpec = {
           visibleWhen: { key: "where", in: ["server"] },
         },
         {
-          key: "projects",
-          kind: "choice",
-          label: "Projects",
-          options: [
-            { value: "all", label: "Every project the account can read" },
-            { value: "chosen", label: "Chosen projects" },
-          ],
-          default: "all",
-        },
-        {
-          key: "projectNames",
-          kind: "text",
-          label: "Project names",
-          help: "One per line.",
-          multiline: true,
-          required: true,
-          visibleWhen: { key: "projects", in: ["chosen"] },
-        },
-        {
           key: "signIn",
           kind: "choice",
           label: "Sign in with",
@@ -110,6 +91,27 @@ const FORM: FormSpec = {
           help: "Everyone Novi lets see this data source sees all the service principal can read: Azure DevOps area permissions do not carry over.",
           required: true,
           visibleWhen: { key: "signIn", in: ["entra"] },
+        },
+        {
+          key: "projects",
+          kind: "choice",
+          label: "Projects",
+          options: [
+            { value: "all", label: "Every project the account can read" },
+            { value: "chosen", label: "Chosen projects" },
+          ],
+          default: "all",
+        },
+        {
+          key: "projectNames",
+          kind: "listed",
+          label: "Project names",
+          list: "projects",
+          requires: ["organization", "serverUrl", "token", "tenantId", "clientId", "clientSecret"],
+          multiple: true,
+          commas: true,
+          required: true,
+          visibleWhen: { key: "projects", in: ["chosen"] },
         },
         {
           key: "where",
@@ -322,6 +324,14 @@ class AzureDevOpsConnection implements SyncedConnection {
 
 /** Azure DevOps Boards, read from Analytics. */
 export function azureDevOpsBoards(options: AzureDevOpsOptions = {}): SyncedKind {
+  const clientFor = (read: Settings, context: SyncedContext) =>
+    new ODataClient({
+      base: read.base,
+      login: options.loginOrigin ?? "https://login.microsoftonline.com",
+      credentials: read.credentials,
+      service: context,
+      server: read.server,
+    });
   return {
     id: "azure-devops-boards",
     displayName: "Azure DevOps Boards",
@@ -345,15 +355,23 @@ export function azureDevOpsBoards(options: AzureDevOpsOptions = {}): SyncedKind 
           : null;
       return { where, place, projects: chosen };
     },
+    async listChoices(config, context, { search, limit, signal }) {
+      const read = settings({ ...config, projects: "all" }, options);
+      const client = clientFor(read, context);
+      const query: Record<string, string> = { $select: "ProjectName" };
+      if (search !== "") query.$filter = `contains(ProjectName,${literal(search)})`;
+      const page = await client.get(null, "Projects", query, signal, 500);
+      const names = page.value.flatMap((project) =>
+        typeof project.ProjectName === "string" ? [project.ProjectName] : [],
+      );
+      return {
+        choices: names.slice(0, limit),
+        more: page.nextLink === null ? Math.max(0, names.length - limit) : null,
+      };
+    },
     async connect(config, context: SyncedContext) {
       const read = settings(config, options);
-      const client = new ODataClient({
-        base: read.base,
-        login: options.loginOrigin ?? "https://login.microsoftonline.com",
-        credentials: read.credentials,
-        service: context,
-        server: read.server,
-      });
+      const client = clientFor(read, context);
       return new AzureDevOpsConnection(read, client, options.now ?? Date.now);
     },
   };

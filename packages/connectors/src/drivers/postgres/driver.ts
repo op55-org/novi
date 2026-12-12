@@ -37,6 +37,33 @@ export function postgresDriver(): Driver {
     id: "postgres",
     displayName: "PostgreSQL",
     form: serverForm(FORM_OPTIONS),
+    schemaChoices: { list: "schemas", requires: ["host", "database", "user"] },
+    async listChoices(config, context, { search, signal, limit }) {
+      signal.throwIfAborted();
+      const wire = new WirePool(readServerSettings(config, FORM_OPTIONS), context, POSTGRES_WIRE);
+      try {
+        return await wire.session(8000, async (client) => {
+          signal.throwIfAborted();
+          // This connection belongs only to the open picker. Stop reading when it closes.
+          const stop = () => client.connection.stream.destroy();
+          signal.addEventListener("abort", stop, { once: true });
+          try {
+            const { rows } = await client.query<{ name: string; total: string }>(SCHEMA_CHOICES, [
+              search,
+              limit,
+            ]);
+            return {
+              choices: rows.map((row) => row.name),
+              more: Number(rows[0]?.total ?? 0) - rows.length,
+            };
+          } finally {
+            signal.removeEventListener("abort", stop);
+          }
+        });
+      } finally {
+        await wire.close();
+      }
+    },
     // A server, which every server of an installation shares.
     defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,
     statementLimitPerServer: false,
@@ -179,14 +206,25 @@ class PostgresConnection implements Connection {
   }
 }
 
-/** The schemas people's tables may live in, in order, from `$2` on. */
-const NAMESPACES = `
-SELECT n.oid::int8 AS oid, n.nspname AS name
+/** Schema choices and sync list exactly the same accessible namespaces. */
+const READABLE_SCHEMAS = `
 FROM pg_catalog.pg_namespace n
 WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
   AND n.nspname NOT LIKE 'pg\\_toast%'
   AND n.nspname NOT LIKE 'pg\\_temp\\_%'
-  AND has_schema_privilege(n.oid, 'USAGE')
+  AND has_schema_privilege(n.oid, 'USAGE')`;
+
+const SCHEMA_CHOICES = `
+SELECT n.nspname AS name, count(*) OVER () AS total
+${READABLE_SCHEMAS}
+  AND strpos(lower(n.nspname::text), lower($1::text)) > 0
+ORDER BY n.nspname
+LIMIT $2`;
+
+/** The schemas people's tables may live in, in order, from `$2` on. */
+const NAMESPACES = `
+SELECT n.oid::int8 AS oid, n.nspname AS name
+${READABLE_SCHEMAS}
   AND ($1::text[] IS NULL OR n.nspname = ANY($1::text[]))
   AND n.nspname >= $2::name
 ORDER BY n.nspname`;

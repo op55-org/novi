@@ -74,6 +74,49 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
       await fixture?.stop();
     });
 
+    it("searches accessible schema names literally, including a percent sign", async () => {
+      const list = postgresDriver().listChoices;
+      if (!list) throw new Error("No schema list");
+      const ask = (search: string) =>
+        list(fixture.settings(), contextFor("postgres"), {
+          list: "schemas",
+          search,
+          limit: 1,
+          signal: AbortSignal.timeout(10_000),
+          heldSecret: () => {},
+        });
+      expect(await ask("PubL")).toEqual({ choices: ["public"], more: 0 });
+      expect(await ask("%")).toEqual({ choices: [], more: 0 });
+      expect(await ask("pg_catalog")).toEqual({ choices: [], more: 0 });
+    });
+
+    // On PGlite the relay can recognize a schema read because the connection has no TLS.
+    if (!server)
+      it("stops a schema read on closing the form without waiting for the reply", async () => {
+        const list = postgresDriver().listChoices;
+        if (!list) throw new Error("No schema list");
+        const relay = await holdingRelay(
+          Number(fixture.settings().port),
+          "pg_catalog.pg_namespace",
+        );
+        try {
+          relay.arm();
+          const controller = new AbortController();
+          const answer = list(fixture.settings({ port: relay.port }), contextFor("postgres"), {
+            list: "schemas",
+            search: "",
+            limit: 1,
+            signal: controller.signal,
+            heldSecret: () => {},
+          });
+          await relay.holding;
+          controller.abort();
+          await expect(answer).rejects.toThrow();
+        } finally {
+          await relay.close();
+        }
+      });
+
     it("replaces a connection whose row parser threw and keeps the next run usable", async () => {
       let broken = true;
       const pool = new WirePool(

@@ -72,6 +72,7 @@
         }
       ]
     },
+    "schemaChoices": { "list": "schemas", "requires": ["host", "database", "user"] },
     "capabilities": {
       "structured": true,
       "native": true,
@@ -685,25 +686,6 @@
               "visibleWhen": { "key": "where", "in": ["server"] }
             },
             {
-              "key": "projects",
-              "kind": "choice",
-              "label": "Projects",
-              "options": [
-                { "value": "all", "label": "Every project the account can read" },
-                { "value": "chosen", "label": "Chosen projects" }
-              ],
-              "default": "all"
-            },
-            {
-              "key": "projectNames",
-              "kind": "text",
-              "label": "Project names",
-              "help": "One per line.",
-              "multiline": true,
-              "required": true,
-              "visibleWhen": { "key": "projects", "in": ["chosen"] }
-            },
-            {
               "key": "signIn",
               "kind": "choice",
               "label": "Sign in with",
@@ -742,6 +724,34 @@
               "help": "Everyone Novi lets see this data source sees all the service principal can read: Azure DevOps area permissions do not carry over.",
               "required": true,
               "visibleWhen": { "key": "signIn", "in": ["entra"] }
+            },
+            {
+              "key": "projects",
+              "kind": "choice",
+              "label": "Projects",
+              "options": [
+                { "value": "all", "label": "Every project the account can read" },
+                { "value": "chosen", "label": "Chosen projects" }
+              ],
+              "default": "all"
+            },
+            {
+              "key": "projectNames",
+              "kind": "listed",
+              "label": "Project names",
+              "list": "projects",
+              "requires": [
+                "organization",
+                "serverUrl",
+                "token",
+                "tenantId",
+                "clientId",
+                "clientSecret"
+              ],
+              "multiple": true,
+              "commas": true,
+              "required": true,
+              "visibleWhen": { "key": "projects", "in": ["chosen"] }
             },
             {
               "key": "where",
@@ -851,20 +861,23 @@
             },
             {
               "key": "tableNames",
-              "kind": "text",
+              "kind": "listed",
+              "list": "tables",
+              "multiple": true,
+              "requires": ["region", "accessKeyId", "secretAccessKey"],
               "label": "Table names",
-              "help": "One per line, as DynamoDB names them.",
-              "multiline": true,
+              "commas": true,
               "required": true,
               "visibleWhen": { "key": "tables", "in": ["chosen"] }
             },
             {
               "key": "splits",
-              "kind": "text",
+              "kind": "listed",
+              "list": "tables",
+              "multiple": true,
+              "requires": ["region", "accessKeyId", "secretAccessKey"],
               "label": "Split tables",
-              "placeholder": "AppData: type",
-              "help": "A table and the attribute that tells its kinds of item apart, one per line: each kind becomes a table.",
-              "multiline": true
+              "detailLabel": "Split by attribute"
             },
             {
               "key": "readCeiling",

@@ -190,6 +190,7 @@ const WALKTHROUGHS = [
   {
     name: "dynamodb-source",
     script: "dynamodb-source.steps",
+    viewportOnly: true,
     sizes: "desktop,phone",
     serve: { cwd: join(ROOT, "packages/connectors"), script: "test/support/dynamodb-serve.ts" },
   },

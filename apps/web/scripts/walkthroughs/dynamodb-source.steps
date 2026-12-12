@@ -9,7 +9,7 @@
 
 # Adding it: the form; the server's own role, refused since the operator has not allowed it;
 # an access key; a table name DynamoDB does not have, refused on its field with no way around
-# it; every table, one split by type; and the stand-in's address under Advanced options.
+# it; two listed tables, one split by type; and the stand-in's address under Advanced options.
 /admin/datasources|click=role=link[name="Add a data source"]|expect=text=Amazon DynamoDB
   |click=role=link[name=/Amazon DynamoDB/]|expect=role=textbox[name=/Region/]|shot=form
   |fill=role=textbox[name="Name" s]::Shop data
@@ -23,12 +23,18 @@
   |click=role=radio[name="Access key"]|expect=role=textbox[name=/Access key ID/]
   |fill=role=textbox[name=/Access key ID/]::${NOVI_WALKTHROUGH_DYNAMODB_KEY_ID}
   |fill=css=input[type="password"]::${NOVI_WALKTHROUGH_DYNAMODB_SECRET}
-  |click=role=radio[name="Chosen tables"]|fill=role=textbox[name=/Table names/]::Shopp
+  |click=role=radio[name="Chosen tables"]|click=role=combobox[name="Table names"]
+  |fill=role=combobox[name="Search or type a name"]::Shopp|press=Enter
   |click=role=button[name="Connect" s]
   |expect=text=/Novi cannot describe the table Shopp in eu-west-1/
   |expect-none=role=button[name="Connect anyway"]|shot=misnamed
-  |click=role=radio[name="Every table in the region"]
-  |fill=role=textbox[name=/Split tables/]::Shop: type
+  |click=role=button[name="Remove Shopp"]
+  |click=role=combobox[name="Table names"]|expect=role=option[name="Events"]
+  |expect=role=option[name="Shop"]|shot=table-list|click=role=option[name="Shop"]
+  |click=role=combobox[name="Table names"]|click=role=option[name="Events"]
+  |expect=role=button[name="Remove Shop"]|expect=role=button[name="Remove Events"]
+  |click=role=combobox[name=/Split tables/]|click=role=option[name="Shop"]
+  |fill=role=textbox[name=/Split by attribute.*Shop/]::type|shot=chosen-tables
   |click=role=button[name="Test connection"]|expect=text=Connected
   |expect=text=/A sync reads about/|shot=test-passed
   |click=role=button[name="Connect" s]|expect=role=heading[name="Shop data" s]

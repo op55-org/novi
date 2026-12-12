@@ -806,3 +806,20 @@ describe("AWS's errors", () => {
     }
   });
 });
+
+it("offers filtered table names from later pages with a split still unfinished", async () => {
+  for (let index = 0; index < 105; index++)
+    standIn.define(`A${String(index).padStart(3, "0")}`, { partition: { name: "id", type: "S" } });
+  const list = kind().listChoices;
+  if (!list) throw new Error("No tables list");
+  const ask = (search: string) =>
+    list({ ...KEYS(), tables: "chosen", splits: "orders:" }, service(), {
+      list: "tables",
+      search,
+      limit: 2,
+      signal: AbortSignal.timeout(10_000),
+      heldSecret: () => {},
+    });
+  expect(await ask("")).toEqual({ choices: ["A000", "A001"], more: 104 });
+  expect(await ask("RDE")).toEqual({ choices: ["orders"], more: 0 });
+});
