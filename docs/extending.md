@@ -439,10 +439,12 @@ Whose each setting keyed by a value or a name is:
 `packages/viz/test/corpus/` keeps, for each built-in visualization,
 settings as a question stores them (none, its example's, and each option
 of its panel's choices and toggles) and the suite's account of what each
-draws on the visualization's own example: the drawing as data, with each
-table Herceg is handed written as its fields, their kinds, a digest of
-their values, and its rows; the notices in their words; and the settings
-set aside. No pixels.
+draws on the visualization's own example. The account includes the
+drawing, the notices in their words and the settings set aside. For each
+table passed to Herceg it records the row count and each field's kind
+and values. A column or typed array of up to 16 values is kept in full.
+Longer ones use the SHA-256 digest of their JSON representation. The
+reading tests check the geometry of the marks in the rendered drawing.
 
 A change that draws a stored document otherwise fails
 `test/corpus/corpus.test.ts`, naming the document and the first place
