@@ -254,6 +254,22 @@ as it was given, never the address a name resolved to.
 What each engine's connection form asks for. Settings marked *advanced*
 are under the form's "Advanced options".
 
+Novi keeps at most 16 KiB of a database error or notice, measured in
+UTF-8. A shortened message says it was cut and gives its original size
+in bytes. Only someone allowed to write native queries on a source may
+see the database's own query error.
+
+A download's file ends before a row of more than 64 MB, as it does at its
+limit of rows or bytes.
+
+SQLite and DuckDB run inside the server's own process, and a synced
+source's copy is a DuckDB file. There, a statement that builds one text
+longer than the runtime's longest string (about 512 MB), as a value on
+SQLite or as an error's message on DuckDB, ends the server process: the
+engine's binding fails before Novi can refuse it. Until these engines run
+in a process of their own (planned), let only people you would trust with
+the server write SQL on such a source.
+
 ### Encryption
 
 PostgreSQL, MySQL, MariaDB, ClickHouse, Redshift, and InfluxDB offer the same choices, and
@@ -315,6 +331,14 @@ their own time limit.
 | Queries at once (advanced) | 2 | How many queries may read the file at the same time. Each runs in a background thread of its own. |
 
 Novi opens the file read-only, with extensions off.
+
+SQLite cannot stop a statement once it has begun, nor hold it to a time
+limit: a question that is cancelled or reaches its time limit ends for
+the person at once, but SQLite finishes its step (a whole sort, say)
+and the query keeps its place until then. Anyone who may view a table
+can sort it and scroll it, which on a large table makes SQLite scan or
+sort the whole of it. Keep data of that size in an engine that can stop
+a statement (PostgreSQL, MySQL, MariaDB, ClickHouse, DuckDB).
 
 ### DuckDB
 

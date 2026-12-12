@@ -25,16 +25,16 @@ export interface RowCursor {
  */
 export function cursorReader(
   cursor: RowCursor,
-  options: Pick<RunOptions, "maxBytes">,
+  options: Pick<RunOptions, "maxBytes" | "maxRowBytes">,
 ): () => Promise<DriverValue[][] | RunEnd> {
-  const meter = new ByteMeter(options.maxBytes);
+  const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
   let end: RunEnd | null = null;
   async function read(): Promise<DriverValue[][] | RunEnd> {
     if (end !== null) return end;
     meter.begin();
     const rows: DriverValue[][] = [];
     for (;;) {
-      // The client takes in no row longer than the run may still read.
+      // The client takes in no row longer than the run may still read, or than a row may be.
       const row = await cursor.next(meter.rowLimit);
       if (row === null || row === TOO_LONG) {
         // Null: the engine said there are no more.

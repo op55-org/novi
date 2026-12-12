@@ -582,6 +582,8 @@ describe("with the server's own limits", () => {
       });
       // A person's run: no token, client, or tool.
       expect(row).toMatchObject({ agentTokenId: null, agentClient: null, agentTool: null });
+      // A run of the whole answer, not a window of a table's reading.
+      expect(row?.readingId).toBeNull();
       expect(Object.keys(row ?? {}).sort()).toEqual(
         [
           "agentClient",
@@ -600,6 +602,7 @@ describe("with the server's own limits", () => {
           "id",
           "queryHash",
           "questionId",
+          "readingId",
           "rowCount",
           "startedAt",
           "userId",

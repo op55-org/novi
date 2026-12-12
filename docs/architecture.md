@@ -669,7 +669,13 @@ filter's, and each subquery that passes the column on. A double stored as
 an infinity or as not a number (PostgreSQL, Redshift, DuckDB, ClickHouse;
 SQLite stores not a number as missing) is missing wherever a statement
 would tell it apart: found by "is missing", false in comparisons, grouped
-with the missing, and missing in an answer. A comparison with a constant
+with the missing, and missing in an answer. So is PostgreSQL's `numeric`
+not a number or infinite, which its driver hands over as missing: it is a
+number where `SCALE` says so, and is compared as stored only with that
+check beside it, since a `numeric` past a double's range cannot be
+compared with a double's infinity. So is a date stored as infinite
+(PostgreSQL's and DuckDB's `infinity`), a number where `ISFINITE` says so.
+A comparison with a constant
 compares the column as stored, bounded by the infinity on the far side
 (`x > 0` is `x > 0 AND x < +∞`), so indexes, sort keys, and zone maps
 still apply. Two such columns compared for equality (a join's key)
@@ -1049,7 +1055,7 @@ Engine requirements the dialects rely on:
 | Engine | Needs |
 | --- | --- |
 | SQLite | Functions registered on every connection, implemented in `@novi/core`'s `sqlite-functions.ts` from the same code as `time.ts`: `novi_to_zone`, `novi_from_zone`, `novi_iso_instant`, `novi_iso_day` (times in a zone and ISO text), `novi_fold`, `novi_lower`, `novi_upper` (case), `novi_to_number`, `novi_round`, `novi_add`, `novi_sub`, `novi_mul`, `novi_neg` (whole-number arithmetic that fails past 64 bits, where SQLite's turns the result into a double), and the aggregates `novi_var_samp` and `novi_stddev_samp`. The driver binds whole-number parameters as integers. The dialect declares the list (`session.functions`, from `SQLITE_FUNCTIONS`) and the driver registers exactly that list. SQLite has no exact decimals: an exact number with a fraction is a double there, as its own values are. |
-| PostgreSQL | Nothing beyond the server. `lower`, `upper`, and case folding follow the database's character tables, but for `ß`, which `upper` makes `ẞ` on every database (databases differ on it), and text is ordered by the database's collation: the tests run on a database of PostgreSQL 17's built-in `C.UTF-8` (code point order, Unicode's simple case mappings), where both agree with the other engines; on one of `en_US.UTF-8` text orders as that locale does, and macOS's tables also map titlecase letters and some Greek ones otherwise. Whole-number arithmetic and bins are computed as `bigint`s, so a narrow column's result fails only past 64 bits; a `real` is read as the double that is exactly its value. A type offered as text that is not one of PostgreSQL's text types (an enum, `uuid`, `inet`, `citext`, `xml`) is read as `text`, and `character(n)` without its padding; a `citext` column therefore compares with case. A filter for one value compares a `uuid` or `character(n)` column as stored, and an enum as text, since text naming no value of the enum would fail. |
+| PostgreSQL | Nothing beyond the server. `lower`, `upper`, and case folding follow the database's character tables, but for `ß`, which `upper` makes `ẞ` on every database (databases differ on it), and text is ordered by the database's collation: the tests run on a database of PostgreSQL 17's built-in `C.UTF-8` (code point order, Unicode's simple case mappings), where both agree with the other engines; on one of `en_US.UTF-8` text orders as that locale does, and macOS's tables also map titlecase letters and some Greek ones otherwise. Whole-number arithmetic and bins are computed as `bigint`s, so a narrow column's result fails only past 64 bits; a `real` is read as the double that is exactly its value. A type offered as text that is not one of PostgreSQL's text types (an enum, `uuid`, `inet`, `citext`, `xml`) is read as `text`, and a table's `character(n)` without its padding (a question in SQL keeps it, as its run shows it, in its windows too); a `citext` column therefore compares with case. A filter for one value compares a `uuid` or `character(n)` column as stored, and an enum as text, since text naming no value of the enum would fail. |
 | MySQL, MariaDB | One family module writes both dialects (`dialects/mysql-family.ts`), and one the drivers (`drivers/mysql-family/`); each product's own file says what differs. MySQL 8.0.28 or later on a 64-bit server, MariaDB 10.6 or later, and the server's time zone tables; `test()` tells the products apart by what each answers, not by its version string: probes only one answers (MySQL's `ICU_VERSION()`, `REGEXP_LIKE` with `c`, and `CONVERT_TZ` past 2038, which needs 8.0.28 on 64 bits; MariaDB's dynamic columns and `utf8mb4_nopad_bin`), with the version as a second opinion where it names MariaDB. It refuses the other product's server (naming the engine to choose), a server neither vouches for (saying the version it reported), an older version, and a server without the tables (with the command that loads them). Each run sets the session to UTC, the SQL mode `ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION` (backslash escapes and double-quoted strings are as the statement gate reads them; a mode that changes them is refused), and a binary collation that keeps trailing spaces (`utf8mb4_0900_bin`, `utf8mb4_nopad_bin`). Comments the server runs (`/*! … */`, `/*M! … */`) are refused. Text is read as `utf8mb4` under that collation whatever the column's character set and collation, so comparison, grouping, sorting, and distinct counts are by code point with trailing spaces, as on the other engines; `ENUM` and `SET` sort by their text, not their number. A filter for one value compares the stored column first, so its index serves it, then the text exactly; for a column in another character set the value is converted to it. Case is mapped with the tables of a collation fixed by name, plus `ß` to `ẞ` and the fold's exceptions, so it does not depend on a column's collation or the server's version: neither product has `TRANSLATE`, and a chain of `REPLACE` the size of the shared tables overflows MariaDB's stack. That is a difference from the other engines, accepted: MySQL's case follows Unicode 9.0 (`utf8mb4_0900_bin`), so a letter given a case later keeps its own (`upper('ა')` is `ა`, where the others give `Ა`); MariaDB's follows Unicode 5.2 (`utf8mb4_unicode_520_ci`), so `contains('Ɦ', 'ɦ')` ignoring case is false there and true elsewhere. `packages/sql/test/engines/mysql-family.ts` lists every such letter of the shared tables (each product's `differences.caseDiffers`), which `text.test.ts` reads. A regular expression's `$` is written so it matches only at the end (both products' match before a final newline). Exact numbers are bound as a `DECIMAL` of their own digits up to the product's scale (30, 38) and refused past it. Both servers multiply decimals in nine words of nine digits counted from each operand's declared digits, and where a product needs more words, or more than 65 digits or the product's places, they drop digits without an error (`12345678901234567890.12345678901234567891` squared in a `DECIMAL(40, 20)` is wrong in its whole part). A sum or a difference is computed in words too (the larger whole part's, one for a carry, and the places'), and drops places past nine without an error: `0.9999999999` plus 65 nines loses its last place. A result past 65 digits is given whole, but a select that passes it on keeps the type's largest value instead, without an error (the largest `DECIMAL(65, 30)` doubled in a subquery comes back unchanged). So the dialect works out the digits each product, sum, difference, and total of decimals needs from its operands' declared precision and scale (`dialects/mysql-exact.ts`: a product's whole digits in words and each operand's places in words, a sum's larger whole part, a carry, and its places, at most nine words, 65 digits, and the product's places; a total with 15 more whole digits, for up to 10^15 rows) and refuses before it runs one it cannot compute exactly, naming the columns whose declared digits add up past it (Numbers past what an engine holds): a `DECIMAL(38, 10)` squared, and a `DECIMAL(65, 30)` doubled or totalled, are refused whatever their values. The servers count the digits of the type they declare for a value, which for a computed one (a total, a rounded or floored value, a choice between values) may be more than it can hold, so such a value is cast to the digits the dialect worked out for it before it is multiplied or added. On MariaDB the rule was held against the server for every pair of 116 types (`decimals.test.ts` keeps a generated sample): it never allowed a near number; of the products it refuses, 1,284 of 7,535 were exact for the values tried, and of the sums 2,322 of 3,420. A hand-written question's decimal column has the digits the protocol reports for it; one whose digits are not reported is not computed with; whole-number arithmetic on unsigned columns is computed as `DECIMAL(20, 0)`; doubles are rounded through their shortest text as a decimal below 1e35, and kept as they are above it. `CONVERT_TZ` converts with a named zone only within a range (MariaDB 10.6: 1970 to 2038-01-19; MySQL 8.0.28 on 64 bits: 1970 to 3000) and returns its input unchanged outside it: there, a time read in a zone is missing (the instant is checked with `UNIX_TIMESTAMP` and `FROM_UNIXTIME` once, so a moved time grows the statement by a step), and so is its bucket. A filter on a bucket or a day that reaches outside the span every server converts (`ZONED_EVERYWHERE`, 1970 to 2038-01-19) keeps the server's range as bounds on the stored column (`TimeDialect.zoneRange`), and a click on such a bucket filters the bucket, so both select exactly the rows whose bucket is shown. A bucket that holds the first instant the servers convert but starts before it (Berlin's 1 January 1970 begins an hour earlier) keeps the first moment core works out for it, so it is shown, moved, compared, filtered on, and clicked as on the other engines. A wall-clock reading is read as an instant from the offset a day before and a day after (R2), since neither product documents what a conversion from a zone gives at a clock change; where the two offsets agree (away from a change) the reading is read with that one and the checks of which reading each candidate shows are skipped; a day before or after past an end of the range is probed at that end, so a reading is missing only where its own instant is outside the range. `TIMESTAMP` is an instant and `DATETIME` a wall clock, through hand-written questions too (`nativeTimes`); a `TIMESTAMP` or `DATETIME` of four to six digits of a second is compared with a shown time by its millisecond (`TimeDialect.finerThanMilliseconds`). `ORDER BY` refers to outputs by their expressions (`orderByOutputs`): MariaDB reads an alias inside an expression as the input's column. Median and percentiles are not offered: MySQL has no such aggregate, and MariaDB's are window functions only. MariaDB's dialect runs against a server in the tests; MySQL's is written from its documentation and has not. |
 | ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit, and text read as the nearest double), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text, each as a field of the request's form beside the statement's; ClickHouse's HTTP interface takes 1,000 values and fields of 128 KiB (its server settings `http_max_fields` and `http_max_field_value_size`, which a request cannot raise), so the dialect states those limits (`maxParams`, `maxStatementBytes`) and the driver refuses past them before sending; the choices of a list (`in`, `not-in`) are one `Array` value (`x IN {p1:Array(Int64)}`), so a list of any length is one of the 1,000, and one longer than 128 KiB of text is refused in the person's words; numbers compared with a column of a known number type are written in the column's own type (`Array(UInt64)`, `Array(Decimal(19, 4))`; `Float64` for doubles), so the index serves them and a large identifier is compared exactly, and a choice that is no value of the type (a fraction against whole numbers, a number past the type's range, more places than its scale) is left out, since it matches nothing and ClickHouse would read it as another value (300 as an `Int8` is 44; 1.00005 as a `Decimal(19, 4)` is 1.0000); days and times are lists of `Date32` and `DateTime64(3, 'UTC')` against the stored column, which ClickHouse converts to the column's type exactly or leaves out; a whole number compared with a double column is bound as a `Float64`, since ClickHouse uses a `Float64` sort key only against one. Aggregates use the `-OrNull` forms; whole-number and decimal arithmetic, sums, rounding, and bins are computed in a type that holds every result they can have (from `Int64` to `Int256`, `Decimal64` to `Decimal256`, by the operands' digits), and refused past 76 digits, since ClickHouse's own wraps; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
 | Redshift | Provisioned clusters and serverless workgroups alike, over the PostgreSQL protocol; `test()` checks that the server is Redshift. Every run's transaction sets the session zone to UTC, `extra_float_digits` to 2 (a double arrives as it is stored; rounding and text work on its 15 significant digits, as Redshift shows it, apart from that setting), `enable_numeric_rounding` (a decimal cast to a whole number rounds rather than truncates), and `enable_case_sensitive_identifier` (a quoted name keeps its case). Functions that run only on the leader node (`SUBSTR`, `LOG`, `NOW`, `GENERATE_SERIES`) are not used, nor `IS TRUE`, which Redshift takes only in a `WHERE` clause. A wall-clock time is read as an instant with `CONVERT_TIMEZONE` from UTC only (the offset a day before and a day after, checked), since Redshift does not document what a conversion from a zone gives at a clock change. Case is mapped, and text matched ignoring case, with Unicode tables written into the statement (`TRANSLATE`), and text matched with case under the `case_sensitive` collation, so neither depends on the database's collation. Equality, grouping, and ordering of text follow Redshift's rules, which Novi does not override: trailing spaces are not significant, and a database or column created `CASE_INSENSITIVE` ignores case. Whole-number sums, differences, products, and bins are computed as `BIGINT`s; a result past that fails. Variance and standard deviation are not offered (Redshift promises no stable computation, and its results vary between clusters); medians and percentiles are `PERCENTILE_CONT` of doubles, and Redshift computes only those of one value in a statement, and none beside a distinct count, which is refused before it runs. Text is matched under one collation on both sides, with no length cast that could cut a pattern; a `CHAR` column is read as text without its padding. A `REAL` is sent as the double that is exactly its value, since its eight digits do not always identify it. An exact number is bound as a `DECIMAL` that holds it (20 digits where 19 exceed 64 bits). An approximate distinct count is `APPROXIMATE COUNT(DISTINCT …)`. The dialect is tested on PostgreSQL with stand-ins for Redshift's functions (`packages/sql/test/redshift-stand-ins.ts`) and has not run against a cluster. |
@@ -1331,7 +1337,13 @@ written in, registered with the server as one entry
   the source's "queries at once", and the run still holds its places for
   its person and its source: stopping and restarting a query cannot grow
   threads without bound, and a run stopped at its time limit can keep a
-  place past that limit for as long as the step takes.
+  place past that limit for as long as the step takes. So a statement on
+  SQLite can be neither stopped nor timed: a large table there lets
+  anyone who may view it start a scan with each window and a whole sort
+  with a download in the order on screen, which ends only when SQLite
+  does, holding a place meanwhile. The person's and the source's places
+  bound how many run at once, nothing bounds how long; data of that size
+  belongs in an engine that can stop a statement.
 - DuckDB uses no disk when a query outgrows its memory limit, unless its
   form turns that on: queries may then write to the source's work folder
   under Novi's data directory, within DuckDB's own cap on temporary space,
@@ -1505,8 +1517,9 @@ After a source is added, and on a schedule, Novi:
      stopped. A table that fails or runs out of time is skipped.
    - Someone whose rows of a table are limited by a row policy is given
      nothing learnt from all its rows: no row estimate of the table and no
-     profile of its fields (decided where a table's metadata is given out,
-     for the app's routes and the agents' tools alike; automatic bins for
+     profile of its fields (decided by the access module, `seesAllRows`,
+     for a table's metadata, the app's routes and the agents' tools alike,
+     and for an answer that is the table whole; automatic bins for
      them are made without a profile: they give a bin width). A foreign
      key to a table the person may not see is left out, by the metadata
      API and in what the query library resolves their queries against, so
@@ -2231,6 +2244,12 @@ is what was on screen.
 - `format` is `csv` (RFC 4180, UTF-8 with a byte order mark, headed by
   display names) or `jsonl` (one object per row, keyed by column names).
   The file is named after the question, or the card's title.
+- A table that reads on and that a person sorted downloads in the order on
+  screen: the route takes its `sort` (and for SQL its answer's
+  `sealedColumns`), and the file lists every row as the table's windows
+  list them, made total by the result's key, refused where a window in
+  that order would be (`compileOrdered`). Groups and totals stay the
+  screen's: the file is the rows.
 - Values are written as the data source gave them: numbers sent as digits
   stay those digits (never rounded through a double), text and times sent
   as text as written; a time sent as a number is written in ISO 8601.
@@ -2239,7 +2258,9 @@ is what was on screen.
 - Limits of their own: 1,000,000 rows (`NOVI_DOWNLOAD_MAX_ROWS`), about
   1 GB read, and 30 minutes (`NOVI_DOWNLOAD_TIMEOUT_SECONDS`) from its
   start to its client's reading of its last byte, not counting its waits
-  for a turn. The file ends at the row or byte limit. A download holds a
+  for a turn. The file ends at the row or byte limit, and before a row of
+  more than 64 MB, which is never taken in: no value is made into text
+  longer than the runtime can hold. A download holds a
   place of the download class at its data source (and its person's) until
   its last row is read from it; the file is queued 64 KB at a time as its
   client reads, and is closed only once nothing of it waits to be read. A
@@ -2847,6 +2868,9 @@ query may be joined from a question of another source.
   input, as for a question built on a question today.
 - Inputs appended one under another.
 - Metrics over several sources, which follow with the semantic layer.
+- A table that reads on past the row limit ([Large tables](#large-tables)):
+  the answer is combined in the server's memory, and each window would read
+  every input again. Its table shows what the row limit gives, and says so.
 - Times stored without a zone, from sources whose zones differ, where
   the rest computes with them: refused, naming both sources and saying
   to set both to one zone or use a time with a zone (passed through, they
@@ -2892,9 +2916,11 @@ person is.
 
 A result whose rows come in no particular order (a structured question
 whose last stage has no order: [Some rows](#structured-queries)) carries
-`someRows`, with `of`, the table's estimated rows where the question reads
-one table whole (one stage, no filter, join, or grouping) and no row
-policy narrows it, and null otherwise. Where a limit cut it, the answer's
+`someRows`, with `of`, the table's estimated rows where the answer is one
+table whole (`wholeTable`: one stage, no filter of the question's, a
+dashboard's, or a drill's, no join, grouping, or limit) and the person
+sees every row of it (`seesAllRows`), and null otherwise, as a reading's
+estimate ([Large tables](#large-tables)). Where a limit cut it, the answer's
 footer says "2,000 of about 1.2 billion rows, in no particular order"
 where the estimate is more than the rows shown, and "The first 2,000 rows
 the database returned" where none is known; a drawing's notice says the
@@ -2929,6 +2955,7 @@ bounded.
 | Cost is visible | Where an engine bills by data read: the bytes each run read and was billed for, and, where the engine can enforce one, a limit on what a statement may read. | Planned |
 | Lists are read in parts | Search, a collection's items, the collection tree, the trash, people, and a data source's tables come a part at a time (`cursor` and `limit` in, `nextCursor` out), from where the part before ended in a total order (keyset paging, `db/pages.ts`), each order served by an index that the part's read starts at. Names are ordered as people read them, the same on every database: a name's sort key (`core`'s `nameSortKey`, stored beside the name) sets case and accents aside and compares runs of digits by their value ("Report 9" before "Report 10"), as [Names in order](#names-in-order) describes; ties go by the name itself, then the id. What a part holds and where it stops depend only on what the person may see: it holds the next `limit` things they may see, and its `nextCursor` says that another follows. Lists decide access in their statements, from what the access module gives them (`access/statements.ts`): for a person, each collection that carries a grant of their groups with whether they have the level there (a collection's level is that of the nearest such collection on its stored path, `collections.path`), their own tree, and each data source, schema, and table their data grants name; and every table each question reads, so a question on data the person may not see, at any depth of what it is built on, is not read either ([Lists](#lists) under Access says how). What is read is judged again with the access module, read in batches until the part is full and one more visible thing is found, or candidates run out. Search with words matches part of a name or description, which no index serves in either database without an extension an administrator would install, so it reads each kind's rows not in the trash for each part: at 70,000 collections and 200,000 questions on PostgreSQL, a part took about 0.04 s for an administrator and 0.13 s for others. A list that comes in more than one order is ordered by the server: a collection's items take `sort` (`name`, collections first; `type`; `updated`) and `direction` (`asc`, `desc`), and the web app starts the list again when the order changes. A cursor is sealed with the installation's key, padded to one length whatever it holds, and bound to its list, its order, and the person it was given to: it holds the key of the last candidate judged, which can be something the person may not see, so nobody can read it, and it goes on in no other list or order and for nobody else. Nothing that comes in parts is sorted in the browser, and a part arriving never moves what the person is looking at or where their focus is: a list scrolls only when the keyboard moves its choice. A listing reads only the columns it shows and judges access on, never a dashboard's documents or a question's drawing. A data source's tables are listed without their fields; one table, or a batch of them, comes with its fields. The collection tree comes a level at a time: its tops (the root, each collection whose parent the person may not see, and their own personal collection), then what a collection holds, in parts, each node saying whether it holds one the person may see; the sidebar and the collection picker open it so. Other people's personal collections, and what is in them, are never a list's candidates: search, the trash, and the tree leave them out in the database's own reading, and an administrator opens one by going to it. A list of ids goes to the database as one array, never one parameter each, whatever its length. | Exists |
 | Documents are bounded | A name holds only characters that are shown, in the direction they are written: no control characters (line breaks, tabs), line or paragraph separators, characters that change the direction of text (embeddings, overrides, isolates, marks), or other format characters (a zero-width space, a soft hyphen), except the joiners scripts and emoji need (U+200C, U+200D) and a subdivision flag's tags; one rule in `core` (`names.ts`) for every name, whose refusal names each character to remove. The rule holds names written inside documents too: a filter's label, a tab's name, a card's title, a heading, a column's or a series' name in a chart, a table's and a field's name, and the refusal says which of these it is. Names saved before the rule are kept, run, and shown as text; saving one again asks for it to be changed. A name's sort key is at most 512 bytes, so a cursor always fits. A question's query and drawing may take up to 256 KB as JSON (someone who may change a question but not see its data is held to the chart settings they send alone, so with its query it may take twice that), a dashboard's document 1 MB (its own questions held to the question's limit), and collections nest at most 30 deep; past a limit, a save is refused saying what the limit is. History is bounded too: a hundred snapshots of one thing, none older than a year but its last, and a dashboard's snapshot holds its own questions by id and revision, so a save of its layout writes about a kilobyte. | Exists |
+| Tables read on in the database | A table the row limit cut reads on as a person scrolls, a window at a time, each window a run through the pipeline; it sorts and totals in the database, never counts unasked, and bounds how far one window skips ([Large tables](#large-tables)). Groups are read in the database too, and wait for a control to choose them. | Exists |
 | Repeated answers are prepared | [Summary tables](#summary-tables) and scheduled refresh of dashboards, spread out so that refreshes do not arrive together. | Planned, after the first release |
 
 ### Names in order
@@ -2983,10 +3010,11 @@ before it answers (`apps/server/src/db/sort-keys.ts`).
   canvas and WebGL as they grow, draws only the charts in view, and reads
   one table per result however many charts show it.
 - The limits in [Running a query](#running-a-query) cap what any one
-  answer may hold. Larger answers are not a larger limit: a pivot has a
-  limit on cells and groups the bounded result in the browser (grouping
-  and paging it in the database, through Herceg's remote grid, is
-  planned, as is bucketing a long series to its chart); all rows are a
+  answer may hold. Larger answers are not a larger limit: a table the
+  limit cut reads on a window at a time, each window a run
+  ([Large tables](#large-tables)); a pivot has a limit on cells and
+  groups the bounded result in the browser (grouping it in the database
+  is planned, as is bucketing a long series to its chart); all rows are a
   download.
   A binary encoding of result columns comes with the first of these that
   needs it.
@@ -2994,6 +3022,663 @@ before it answers (`apps/server/src/db/sort-keys.ts`).
   the rules above ("a statement runs once", "limits hold however many
   servers run") are what keep more servers from meaning more load on the
   warehouse ([Several servers](#several-servers)).
+
+### Large tables
+
+Exists, for the first release. A table whose answer the row limit cut
+reads on from the database as a person scrolls, and sorts, groups, and
+totals there, through Herceg's remote grid (`herceg/grid/remote`). The page holds the rows in
+view; the database does the work.
+
+**What a person can do**
+
+- Scroll a table of any size: rows arrive as they come into view, a row
+  not yet read says it is loading, and the place and the focus never
+  move.
+- Sort by a header, and the database sorts every row. Where the page
+  edits the question (a structured question, a person who may compose),
+  the header writes the question's sort and the question runs again, as
+  for any table; elsewhere (a person who may only see the question, a
+  dashboard's card, a question in SQL) the header sorts the table alone.
+- Turn on the table's totals row, and the database totals every row.
+- Group the rows by up to four columns ("Group rows by" in the table's
+  settings), and the database groups every row: each group's row says its
+  value, how many rows it holds, and their totals (Groups, below).
+- Read in one line under the table what it shows: how many rows once the
+  last was read ("300,000 rows"), else the table's stored estimate where
+  the reading is that table whole for that person ("About 300 thousand
+  rows"; Counting, below), else no number; when the table was opened on a
+  database ("Opened 5:41 PM"), or when a synced source's copy was taken ("Data
+  as of 5:41 PM"); and Refresh. Where a list cannot be read on past a
+  row, the line says why, and the rows read stay.
+- Refresh as opening the page does: the page reads what the table shows
+  again (the question, or the dashboard and its card, as they are now)
+  and runs it past the cache. An answer with the same columns keeps its
+  table, which reads its rows again past the cache where it is; another
+  (a field hidden) is another table, read from its top. A table's first
+  reading skips the cache where its answer did (`ResultSet.fromCache`
+  false), so no window is older than the rows above it. The columns stay
+  where the person moved, widened, pinned, or hid them; only a column
+  whose drawing changed one of those (a saved width, a column hidden in
+  the settings), or that came or went, is given anew (`keptColumns`).
+- Read what went wrong once, in the grid's notice under its rows, in
+  Novi's words: a part that could not be read says "Some rows could not
+  be read." and why, with Retry; a reading that ended says "These rows
+  are out of date." with Refresh, and the line offers no second Refresh
+  meanwhile; a window too far says why and what to do, with no button,
+  and is asked again as its rows come back into view. Each is announced
+  once, and a row that was not read says one word, "Unread".
+- What a refused window does is decided by its error code, in one place
+  (`REFUSALS` in `packages/viz/src/remote.ts`). A person who may no
+  longer read the table (signed out, access or the right to write SQL
+  taken away, the question gone or changed) ends its reading as an
+  expired one does: its menus close, its rows take no clicks, the line
+  under it says why in the server's words, and Refresh reads the question
+  again, which then shows the page's own state. Retry is offered only
+  where asking again may mend it: the database, the network, or the
+  server failed, timed out, or was busy. A request the server cannot
+  answer, however often asked, is said with no button.
+- Find the table as they left it: its sort, the order of its groups, and
+  the groups open are its view, which the page keeps for that table
+  (`TableReads.view`, `keptView`). A card's is the card's and the card
+  opened large's, and holds back from it and under another value of the
+  dashboard's filters; the question page's holds through a run again. A
+  view holds where it fits: its sort over the same order of the page's
+  and of columns the answer has, its groups under the same grouping.
+  Open groups are known by key however far down the table they are: the
+  page follows each group as it opens and closes (`followOpenGroups`),
+  since Herceg's models answer whether a group is open but list none.
+- Download every row in the order on screen: a table that reads on and
+  that a person sorted sends its sort with its download, which lists the
+  rows as the table's windows do (Downloads, in [Running a query](#running-a-query)).
+- Do so on the question page, a dashboard's card and the card opened
+  large, Browse data, and the SQL editor. A table whose answer holds every
+  row is drawn from that answer, with everything the table does.
+
+**Which tables read on**
+
+A run's answer says whether its table may read on (`ResultSet.readsOn`:
+`true`, or a code and words for the person), decided from the question as
+it ran (`readsOnOf`, from the query library's `readingOrder`).
+
+| A table | Is drawn |
+| --- | --- |
+| Whose answer holds every row | From the answer. |
+| Cut by the row limit, in an order (below) | By the remote grid, reading on. |
+| Cut, in no particular order (`no-order`) | From the answer; the notice of the cut says that sorting a column reads on, and a header's sort does. |
+| Cut, whose rows cannot be put in one order (`unsortable`), of which a limit keeps some (`limited`), or written in a language other than SQL (`language`) | From the answer; the notice of the cut says why it does not read on. |
+| Cut, of a question over several data sources (`several-sources`) | From the answer; the notice of the cut says why. Its answer is combined in the server's memory under a cap, and each window would read every input again, so a window of it is refused in the same words on every window route, once the person is found to be allowed to run it. |
+| A dashboard's card being edited, or out of date with its question | From the answer. |
+| Of a public link or a signed embed, when they are built | From the answer: neither has a window route. |
+
+An engine says what it can do in its own files: it writes an offset
+(`Dialect.offset`), it reads a table in its key's order at no cost
+(`Dialect.freeOrder`), its order of text is total
+(`Dialect.textOrderTotal`). Shared code names no engine.
+
+**The view and the window**
+
+The contract is `core`'s `view.ts` and `reading.ts`.
+
+| Part | Holds |
+| --- | --- |
+| View (`TableView`, `version` 1) | `sort`: columns of the result, each ascending or descending, missing values last. `groups`: levels (`by`), each a grouping with a kind (`value`, a column's values as shown; a time's `bucket` and a number's `bin` are to come, in the words of `time.ts` and `bins.ts`), aggregates by name, and the groups' order. `totals`: aggregates by name. An aggregate is how many rows, or `count`, `sum`, `avg`, `min`, or `max` of a column; an aggregation of the question's own by its name (an average, a distinct count, recomputed from the rows it was made of) is to come. |
+| Window (`ViewWindow`) | `rows` or `groups`, of the whole answer or of an open group (`parent`, its groupings' values), from the top or `after` a place the server gave, skipping `skip`, at most `limit` (10,000, and the run's own limits); or `totals`. |
+| Reading (`ViewReading`) | The windows of one answer, read one after another: a token the server seals, when the reading began, when a synced source's copy was taken, the engine's estimate of the rows, and the most rows a window may skip past a place (`maxSkip`, the server's `NOVI_TABLE_MAX_SKIP_ROWS`). |
+| Answer | The window's rows as a result set (for groups, the grouping and the aggregates; for totals, one row), then where it leaves its list (`ViewWindowEnd`): whether more follow (`more`), the place the next window starts after (`next`), why the list cannot be read on past it (`stop`), and for groups each group's rows and how many rows or groups opening it lists. |
+
+Each run route has a window route beside it, streamed as a run is:
+`started`, heartbeats, the window's rows as a `result`, then a `window`
+event with where it leaves its list (or an `error`). Closing the request
+stops the statement.
+
+| Route | Takes | Needs |
+| --- | --- | --- |
+| `POST /api/v1/questions/:id/window` | `revision`, the question's parameters, view, window, reading; for SQL, the answer's sealed columns (`columns`) | What running the question as saved needs; out of date (`conflict`) at another revision |
+| `POST /api/v1/dashboards/:id/cards/:cardId/window` | `revision`, `questionRevision`, the filters' values, view, window, reading; for SQL, the answer's sealed columns | What running the card needs; out of date at other revisions |
+| `POST /api/v1/queries/window` | The query (structured or SQL), its parameters, view, window, reading; for SQL, the answer's sealed columns | What running the query needs |
+
+**The order**
+
+A window is stable only under a total order, and a reading's order is
+always one that was asked for (`readingOrder`):
+
+- The view's sort (a header's), else the question's own sort, each key a
+  column of the answer.
+- Made total by the answer's key: a summarized question's groupings, or
+  the primary key of the one table whose rows the last stage lists, not
+  summarized and joined to nothing that may repeat them, when every
+  column of the key is in the answer. Only a key the engine enforces
+  (`primaryKey`) is trusted to be unique, as for joins.
+- Without a key, by every other column of the answer, ascending. Each
+  must sort; otherwise the table does not read on (`unsortable`), and
+  says so. Rows equal in every column are told apart by how many of them
+  a place has passed, so Novi and the database must agree on which rows
+  are equal. A collation can call text equal that is not the same (`a`
+  and `A` under SQLite's `NOCASE`, PostgreSQL's `citext` or a
+  nondeterministic collation; `a` and `a ` where trailing blanks pad;
+  `é` and `e` with its accent apart under DuckDB's `NFC`), so text is
+  sorted, and a place compares it, by its bytes (`Dialect.textBytes`,
+  `PLACE_BYTES`): after the column where the person sorts by it, which
+  still sorts as the database sorts it, and alone where it only breaks
+  ties. ClickHouse's and InfluxDB's text is its bytes already. Redshift's
+  dialect writes no comparison by bytes, so there a table without a key
+  and with text does not read on. So a join and a question in SQL read on
+  everywhere else.
+- Where a place stops at the first time (Redshift and InfluxDB, below),
+  it counts the rows that share the keys before it, so text among them is
+  followed by its bytes too, and on Redshift such an order is refused.
+- Doubles a person cannot tell apart are equal to the database too: zero
+  and minus zero; not a number, the infinities, and missing, which a
+  dialect makes missing where they are compared (`finite`). An exact
+  decimal is compared with a place's value as its digits, bound exactly,
+  not as a double, which an engine would compare a decimal with as two
+  doubles (so `0.10000000000000000001` would be equal to `0.1` there and
+  left unread); a window that holds a decimal a double does not stops
+  (below).
+- No sort is added to a run that asked for none, but for one case: a
+  statement with no condition at all (no filter, no row policy) reading
+  one table whole, on an engine whose files say it reads that table in
+  its key's order at no cost (`Dialect.freeOrder`). Elsewhere a sort by
+  the key could cost the first rows their speed: `WHERE created_at > …
+  ORDER BY id LIMIT n` walks the key's index past every row the filter
+  refuses where the matches lie at one end. So a question that asks for
+  no order is `no-order`, at the cost it had, until a header sorts it.
+
+Text sorts as the engine collates it, and missing values come last in
+both directions, as every sort in Novi; a double's infinities are
+missing.
+
+**Where the view goes in the query**
+
+`packages/query` says what query a question with a view is, and
+`packages/sql` compiles it in every dialect.
+
+- The view is a stage over the question's last stage: its order, its
+  place, its groups, and its totals read the result's columns. Engines
+  flatten such a stage, so indexes and sort keys serve it as they serve
+  the question (measured below).
+- The question inside keeps a limit of its own and drops the run's row
+  limit; the window's limit bounds the statement.
+- A question in SQL is the stage's source, as it is for a question built
+  on it. Its columns are those the run that answered the page read: an
+  answer of SQL the limit cut carries them sealed with the installation's
+  key for the person and the statement (its data source, its text, and
+  its tags' values; `ResultSet.sealedColumns`), and each window sends
+  them back. A window opens them only for the same person and statement,
+  so a page cannot name or type a column otherwise than the statement
+  returns it, and a saved question with tags reads on under each set of
+  values, for anyone who runs it. Without them, a saved question's
+  remembered columns serve (its last run without values); without
+  either, the window says to run the SQL first. The reading holds a
+  digest of those its first window took, and a window with others is
+  refused as expired. What the database returns can change under the
+  same text (a view replaced, a column dropped), so before a window's or
+  a download's statement runs, the same connection runs the text as a
+  subquery limited to no rows (`describeNative`), which the engine plans
+  and does not read, and its columns are compared with those it is read
+  with (`columnsStand`): as many, by the same names, and of the same
+  type where the engine declares one (SQLite types an expression by its
+  values, which such a statement has none of). A difference, or text
+  that no longer runs, ends the reading as out of date, and Refresh runs
+  the SQL again. Where its columns share a name, which MariaDB and MySQL
+  refuse in a subquery, they are told by position, as the window reads
+  them: their number and types.
+- A place is compiled as the order's keys compared with its values, key by
+  key, each in its key's direction with missing values last (`k1 > v1 OR
+  (k1 = v1 AND k2 > v2)`, and so on), every value bound. A time is
+  compared with the engine's own text of it, read back as the engine
+  holds it (`k1 > CAST($1 AS timestamptz)`); the statement reads that
+  text of each time it sorts by in a column of its own (`PLACE_TEXT`),
+  which the server takes out of the answer before it is sent.
+- What a stage over the result cannot compute (an aggregation of the
+  question's own over a group) will make the view part of the last stage.
+  Nothing today does.
+
+**Depth**
+
+An offset costs its depth on every engine: ten million rows deep by the
+key, PostgreSQL took 461 ms and ClickHouse 370 ms, against under 6 ms
+after a place. On a sort no index serves, every window sorts the whole
+table again, and an offset adds to it (PostgreSQL 6.8 to 8 s, against 1.5
+to 2.1 s after a place). So:
+
+- A window after another is read from where the last ended (`after`), not
+  by counting from the top. The answer's `next` is that place: the values
+  of its last row's keys, and how many rows read so far have those values.
+  The next window reads from the first row at or after them, past that
+  many. A place is sealed, and bound to its reading and its list (the
+  part, the open group and the groupings its path is of, the order): a
+  group's values under other groupings are another group.
+- A time or a date in a place is held as the engine wrote it, to its own
+  precision, not as shown (to the millisecond), a date before the year 1
+  included: each dialect's files write it as text and read it back
+  (`TimeDialect.exactTime`). A number is bound as the engine holds it: an
+  exact decimal as its digits, and a decimal column the engine holds as
+  doubles (SQLite's `DECIMAL`, `Dialect.doubleDecimals`) as the double the
+  answer carried, so a value a window showed always binds as a place and
+  compares there as stored. So a place goes on past a
+  time many rows share (a load that stamped every row with one `now()`, a
+  time column holding days) to the keys after it, and counts only rows
+  alike in every key: rows of an answer with no key that are equal in
+  every column. Redshift's and InfluxDB's files give no time back so (the
+  first is not run against a server here, the second's is not written):
+  there a place stops at the first time and counts the rows that share it.
+- A place's values take at most 2,900 bytes as JSON. Where a row's are
+  longer, or a number the place would hold has more digits than the
+  answer carries exactly, the list stops there with `stop`, and the table
+  says why and what to do (sort by another column, or filter).
+- A reading always moves on or says why it cannot. A window whose last
+  row is at the place it was read from, past a row that is not
+  (`placeStands`), which no order can give, would read the same rows
+  again: the list stops there (`stop`), saying the rows cannot be told
+  apart, and to filter the table or download it. The order above keeps
+  it from happening; this keeps a database that disagrees from reading
+  without end.
+- The table's source in the browser keeps each place by the offset it
+  stands at, and reads a window from the nearest place before it,
+  skipping the difference. While a list's length is not known, the
+  remote grid shows as far as it has read and a block more, so scrolling
+  reads on a window at a time and skips nothing; reading on so has no
+  depth bound, since each window costs what the one before did. Where the
+  reading holds an estimate (Counting, below), each window of the
+  ungrouped list carries it (`RowsWindow.estimate`) until the last says
+  the length, and the grid is as long as the estimate, but never longer
+  than one jump reaches: the furthest place read and the most a window
+  skips past it (`ViewReading.maxSkip`, the server's setting, below). Its
+  scrollbar stands for those rows, so a drag anywhere on it jumps into
+  the list as below and is never refused for the distance, and the bar
+  grows by a jump as each is read. The line under the table and the
+  grid's description say the table's own estimate. Without one the
+  scrollbar grows as rows are read: its thumb stands for the rows read so
+  far and a block, and reaching the middle of 300,000 rows takes about 150
+  drags to the bottom.
+- A list whose length is known (its last window was read, or it is a
+  group, whose rows its window of groups counted) or estimated can be
+  jumped into, and a window then skips from the nearest place. A jump skips at most
+  `NOVI_TABLE_MAX_SKIP_ROWS` rows past its place (100,000 unless set, at most
+  10,000,000; a million costs from three to ninety times a first window,
+  as measured below). A list of rows whose length is estimated never
+  reaches past it (above). Within a group a jump reaches as far as in a
+  table and no further: a group's rows are as many as its group counted,
+  and its bar stands for all of them, so in a group of more than one
+  jump, a drag to its end meets the bound. Past it the window is
+  refused, Herceg's `window-refused`: its rows say "Unread", and the
+  grid's notice says why and what to do ("These rows are more than
+  100,000 rows past the last ones read. Scroll to them from the rows
+  above, sort the other way, or filter the table."), with no Retry, since asking again cannot change it; the rows are asked
+  for again as they come back into view, from a place nearer then. Never
+  a wrong row, never a silent stop. A window within the
+  bound that its engine cannot reach for want of memory or disk (its
+  driver declares the error so, `resourcesExhausted`) is refused the same
+  way, in the reading's words, with none of the engine's; a window that
+  skips nothing keeps the engine's failure.
+- A place counts at most as many rows. Where more rows than that are
+  alike in everything the list is sorted by, reading on through them
+  would cost their depth, so the list stops there (`stop`) and says that
+  nothing tells these rows apart, and to add a column that does or
+  summarize the table. Someone scrolling never meets the jump's words. A
+  window's statement so skips at most twice the bound: the rows its place
+  counts and its jump.
+- A window asked from past a list's end, which skipped and found no rows,
+  reads on from the last place to where the list ends, so the grid is
+  told the list's length, never the offset it asked from.
+
+**Window size**
+
+The table asks 512 rows a window (Herceg's `blockSize`). A window costs
+about what its sort costs, and a larger one costs little more until the
+rows sent do: on a table of 100 columns and a million rows with no key,
+sorted by one column, then (as the order above makes it total) by every
+other, the median of five runs on this machine:
+
+| Rows a window | DuckDB, first / after a place deep in | ClickHouse, first / after a place deep in |
+| --- | --- | --- |
+| 128 | 32 / 37 ms | 85 / 207 ms |
+| 512 | 35 / 41 ms | 92 / 211 ms |
+| 2,000 | 52 / 56 ms | 126 / 256 ms |
+| 10,000 | 157 / 137 ms | 239 / 342 ms |
+
+So 512 costs within a few milliseconds of 128, and a screen scrolled fast
+is one statement where 128 would be four. Sorted by the one column alone,
+the same windows took 29 / 24 to 129 / 114 ms on DuckDB and 35 / 35 to
+209 / 197 ms on ClickHouse: the columns breaking ties add little on
+DuckDB, and on ClickHouse cost most deep in, where every column of every
+row is read. That place held 82 values, 1,479 bytes as JSON.
+
+**Counting**
+
+- No `COUNT(*)` runs unasked. The line's number is the exact number once
+  the last window was read, else the table's stored row estimate, else
+  none. An estimate tells a table's size, so a reading holds one only
+  where its answer is one table whole (`wholeTable` in the query library:
+  no filter of the question's, a dashboard's, or a drill's, no join,
+  summary, limit, or later step) and the person sees every row of that
+  table (`seesAllRows` in the access module, which decides it for the
+  table's metadata too: may see it, and no row policy narrows it). It is
+  taken when the reading begins and sealed in its token. Every other
+  reading has none, and the line says no number until the end is read.
+
+  | Reading | Told an estimate |
+  | --- | --- |
+  | A question, a card, or a composed query that is one table whole, by someone who sees all its rows | Yes |
+  | The same, under a row policy | No |
+  | A filtered question, a card under a dashboard's filter, a drill, a join, a summary, a later step | No |
+  | A question with a limit | No (its table does not read on) |
+- A window reads one row more than it holds, to know whether more follow.
+  The last window says its list's length. Until then a window of a
+  reading that holds an estimate carries it, and only of the ungrouped
+  list: a window of groups counts each group's rows and children in its
+  own statement, and a list of groups has no estimate.
+- Totals are a statement of their own, a window of the same reading, run
+  while totals are on and stopped when they are turned off or the person
+  leaves. Their count of rows is never given to the grid as a list's
+  length: on a live source it can differ from what the windows find.
+
+**What a snapshot is**
+
+Herceg's contract speaks of a snapshot: rows that do not shift between
+windows. A reading is Novi's, and it claims only what Novi holds.
+
+| Source | A reading's rows are | It expires when | The line says |
+| --- | --- | --- | --- |
+| Synced | The copy it read, exactly | A sync replaces the copy | "Data as of 5:41 PM" |
+| A database with a cache lifetime | Each window as it was read, the same while its cache entry lives (a window read again is the same statement) | The lifetime or a day has passed since the reading began, or the source's settings or metadata change | "Opened 5:41 PM", and Refresh |
+| A database without one | Each window as the database was when it was read | A day has passed since the reading began, or the source's settings or metadata change | "Opened 5:41 PM", and Refresh |
+
+A live database is read over the minutes a person scrolls, so the line
+says when the table was opened, never one instant for every row. A
+reading also expires when the row policies its first window applied
+change (a grant's policy, a person's attribute), so no table shows rows
+read under two. A reading fixes the instant its relative periods are
+computed from, so "the previous 30 days" does not move between windows,
+and lasts at most a day whatever its source keeps
+(`READING_MAX_AGE_MS`), so a page left open does not hold them in the
+past for good; one that began more than a minute ahead of the server's
+clock, which was moved back since, has ended too, since its age would
+not grow (`READING_CLOCK_SKEW_MS`; a moment ahead, as servers' clocks
+differ, stands). Read after a place, a row that stays where it is never
+comes twice and is never skipped; rows added or removed meanwhile may be
+seen or not. A window of an expired reading is refused (`conflict`); the
+grid is told its snapshot expired, and its Refresh reads the page's
+answer again. So is a window of a question or a dashboard saved again
+since the page read it ("This question changed since you opened it."),
+which Refresh reads as it is now, and a window without a column the
+table shows (the answer changed since: a field hidden), which is never
+drawn as missing values. Its rows take no clicks, and a menu a click
+opened on them closes. A draft with unsaved changes keeps the revision
+it was started from through all of this.
+
+Why a reading ended is decided before anything else about its window,
+as soon as the window is authorized (`openWindowReading`): its source's
+settings or metadata, the row policies, its age, and the revisions the
+page read. A window of a reading that ended is out of date, never refused
+for what its question or order would meet now (a policy that began
+between two windows of rows in no particular order says the rows are out
+of date, not "Sort a column"). Two things a window can only learn at the
+source are checked once its connection is leased, before its statement
+runs, and end the reading the same way: a synced source's copy published
+while the window waited for its turn (`copyStands`), and, for a question
+in SQL, columns its text no longer returns (below).
+
+**Groups**
+
+"Group rows by", among the table's column settings, names up to four
+columns of the answer, in order (`VIEW_GROUP_LEVELS`), from those a view
+may group by (`viewGroups` in `core`): a value shown as it is stored; a
+time only where it is a bucket, since a time's own values can be finer
+than it is shown. It is a setting of the table, stored with its other
+settings; absent, nothing is grouped, so stored settings keep their
+version. A question and each card keep their own.
+
+- A table drawn from its answer groups in the page (Herceg's
+  `groupRows`); a table that reads on groups in the database, level by
+  level (the view's `groups`, with the totals' aggregates).
+- A group's row says its value and how many rows it holds, and where the
+  totals row is on, its rows' totals in the same columns. Herceg writes a
+  group's name in the first column, so while the rows are grouped the
+  grouping columns are drawn first, outermost first: the name stands in
+  its own column, as wide as its values. The stored order is kept, and
+  comes back when the grouping is taken off.
+- A group opens and closes by its toggle, or by Enter (or Right and Left
+  Arrow) on its row. A large group's rows read on as the table's do.
+- What is open stays open as windows arrive, through Refresh, through a
+  new answer, and through settings that keep the grouping, where the group
+  is still there (`drawing/groups.ts` of the web app; Herceg keeps a
+  model's own).
+- A click on a group's row stands for its groupings' values
+  (`gridGroupClick`, `remoteCellClick`).
+- In the database, text groups as the engine compares it. Where a dialect
+  says its text compares as more than its bytes (`textOrderTotal: false`:
+  MySQL's and MariaDB's usual collations set case and trailing blanks
+  aside), or a column's collation says so (SQLite's `NOCASE`,
+  PostgreSQL's `citext`), "a" and "A" can be one group, where a table
+  drawn from its answer keeps them apart. A group's value is one as the
+  database groups it, so no two groups of a level tie.
+
+**Values**
+
+Whole numbers past 2^53 travel as their digits, and the database sorts,
+groups, and totals them. A window gives the remote grid each such value
+as a number with its digits (`RowsWindow.digits`), and so do a group's
+totals and the totals row: the column is a number column, and its
+cells, totals, and copies say the digits. A window may carry a column as
+digits where the cut answer carried it as doubles (a later window
+reached a larger value), and the reverse.
+
+- Herceg's group keys are doubles, and two groups of one parent whose
+  digits share a double are refused. A column the cut answer carries as
+  digits is held as its digits' text where it groups the rows, so each
+  group is keyed exactly; a number column that groups the rows and whose
+  values a later window brings as digits a double would change is
+  refused, with words to group by another column. Such a column is a
+  category to the grid, so it is given only the settings a category
+  takes (its title, missing text, link, and mappings of text), and not
+  its number format, range, or thresholds: each group is said in its
+  own digits (`remoteFieldRules`).
+- A click on a row read on stands for the digits its window gave with
+  the row (Herceg's `rowDigits`) where its double is not the number, or
+  the number is past 2^53; elsewhere for the double.
+- Decimals arrive as doubles, marked `lossy` where a value had more
+  digits than a double holds (Results, above), in a table that reads on
+  as in a bounded one.
+- A number column no one gave a width fits, at first, its widest value
+  as the table writes it among the rows it opens with (a bounded table's
+  rows; the rows a table that reads on was cut to) and its heading, with
+  its sort mark and, where the rows are grouped by it, a group row's
+  toggle and count: at least 120 pixels and at most 240
+  (`numberWidth`), so two neighbours past 2^53 show whole. A wider
+  number is cut in its cell, and the cell's title and its copy hold it
+  whole. A width a person or a saved setting gave wins.
+
+**Clicks**
+
+A cell of a row read on offers what the same cell offers in a table
+drawn from the answer: the query library's drills of its value (in a
+summary, with its row's groupings), from the row as its window gave it (a
+number carried as digits as its digits), and only where the question
+offers a drill for it (`canDrill`). A group's row offers the drill its
+groupings' values give. A click is read while it is heard
+(`remoteCellClick` of `packages/viz`), so a window or an answer that
+arrives before its menu opens changes nothing of what the menu is about.
+`apps/server/test/window-clicks.test.ts` follows clicks on a row read far
+on, on a summary's row, and on a group's row through the drill and the
+server to the rows they select.
+
+**Load**
+
+- Each window is a run: one of the person's turns to prepare and places at
+  sources (`perUser`), the time limit, shared executions, and the cache.
+  The grid asks at most two windows at once and waits for scrolling to
+  settle; a window no longer needed is aborted, which closes its request
+  and stops its statement at the source.
+- What a window reads of the application database before its run (the
+  question at its revision; the dashboard, the card, and its question)
+  is read in a turn of the person's, as a dashboard's run reads its cards,
+  and so is a download's: no request reads it outside the person's turns.
+- So a person dragging a scrollbar takes at most what one person may have,
+  and their other tabs get the turns left; other people are not slowed.
+- Every window and totals statement writes its `query_executions` row and
+  is counted at its source as any run is. The rows of one reading carry
+  its id (`reading_id`), so a record of a person's runs can show a
+  reading as one line; no screen shows that record yet, and nothing reads
+  by it, so it has no index: one comes with the first thing that does,
+  since building it blocks the runs a large installation records
+  meanwhile.
+
+**Where each part runs**
+
+| Part | Does |
+| --- | --- |
+| `core` (`view.ts`, `reading.ts`) | The view, the window, the reading, the answer; `ResultSet.readsOn`; which columns a view sorts and groups by (`viewSorts`, `viewGroups`), which the query library and the table's settings both read. |
+| `packages/query` | Which columns aggregate, by type; the reading's order; the query a question with a view is; places. |
+| `packages/sql` | A window in every dialect (the place, the offset, the limit), groups with their counts, totals. |
+| A dialect | Whether it writes an offset, reads a table in its key's order at no cost, and orders text totally. |
+| The server | The window routes; access; the reading's token and places, sealed; the skip bound; the record. |
+| `packages/viz` (`remote.ts`) | The table's source of windows for the remote grid, over any function that reads a window; the grid's options from the table's drawing, its groups included; what a click on its rows stands for; a fake server of windows for tests (`windows-fixture.ts`). |
+| The web app | The function that asks the window routes; the line under the table; loading, failure with Retry, expiry with Refresh; on the question page, a dashboard's card, Browse data, and the SQL editor. |
+
+**What access asks**
+
+- A window is authorized as running what it reads: the question as saved
+  at `revision`, the card under its filters at the dashboard's and the
+  question's revisions, the composed query. Authorization comes before the
+  cache, so a person who lost access between two windows is refused at the
+  next.
+- Row policies and hidden fields are inside the question's statement, and
+  the view is over its result: a window never returns a row or a column
+  the whole run would not.
+- A view names only columns of the result as the person gets it; a column
+  hidden from them is not there to name, and naming it is refused.
+- The reading's token is sealed with the installation's key for the person
+  and for what is read (the question at its revision with its values, the
+  card at its revisions under its filters, the query with its values), and
+  opened only once the window is authorized, before anything else about
+  the window is decided. A token that does not open
+  is refused as expired, and nothing says why. It holds a digest of the
+  row policies its first window applied, with the person's attributes,
+  and for SQL a digest of the columns.
+- A place is sealed for its reading and its list. It holds values as the
+  answer shows them, which the person read; nobody reads it, and it works
+  nowhere else.
+- Every value, a place's included, is a bound parameter; every identifier
+  is quoted by the dialect.
+
+**Herceg's conformance**
+
+The table's source declares what the database does otherwise than
+Herceg's defaults (`tableSchema` in `packages/viz`): text in the
+database's order, whatever its engine (`textOrder: "source"`); text equal
+as the dialect declares (`textEquality`: `identical` where its text
+orders totally, `textOrderTotal`, else `source`), which the answer the row
+limit cut carries (`ResultSet.textEquality`); and no infinities
+(`infinities: false`), since the server sends a double's as missing.
+
+`apps/server/test/windows-conformance.test.ts` runs Herceg's fixtures for
+a remote source (`herceg/grid/conformance`) against that source, reading
+through the query window route of a test server on SQLite. Of their 107
+steps, 24 are checked, and pass; 8 do not apply, since they assume UTF-16
+order or infinities; 21 are pivot steps, which Herceg skips; and 54 are
+left out:
+
+| Left out | Why |
+| --- | --- |
+| Steps that filter | A table is filtered by the page's filters; the source refuses a filter of the grid's (`unsupported-query`). |
+| The check of a source's own text order and equality | It filters by each group's key, which the source refuses: Herceg's fixtures do not check the order and equality the source declares. |
+| Steps grouping by a time's bucket or a number's bin, or naming the zone or week start that shape them | The database groups a table by its columns' values only (below); the source refuses buckets and bins. |
+| Steps that insert rows | They expect a snapshot to hide rows added after it; a reading of a live database claims no such thing (What a snapshot is, above). |
+
+**Not in this piece**
+
+- Pivots, and groups by a time's bucket or a number's bin, in the
+  database. The view leaves room for both (grouping kinds, aggregates by
+  name, a version), and the build of Herceg Novi vendors has both
+  (`createRemotePivotModel`, buckets and bins in a remote grid's groups);
+  the table's source refuses them until they are taken up.
+- A combined question over several data sources, public links, and signed
+  embeds: their tables stay bounded.
+- Filtering in a table's headers, beyond the page's filters and drills.
+- Agents' tools: `run_query` takes no window.
+
+**Measured**
+
+On a table of 50 million rows made for it (an id that is the key; a time,
+a text column of 100 values, a double, a whole number, and a text column),
+the same rows on each engine: PostgreSQL 17 (with its key as an index,
+default `work_mem`, two parallel workers), DuckDB (stored in key order,
+and shuffled), and ClickHouse (`MergeTree` ordered by the id). Windows of
+128 rows compiled by Novi's compiler, the median of three warm runs;
+ClickHouse's rows read by its own account.
+
+| Window | PostgreSQL 17 | DuckDB, in key order | DuckDB, shuffled | ClickHouse |
+| --- | --- | --- | --- | --- |
+| Some rows, no order | 0.8 ms | 1.5 ms | 4.0 ms | 4.5 ms (8,192 rows read) |
+| First, by the key | 0.5 ms | 2.2 ms | 39 ms | 3.6 ms (8,192) |
+| By the key, offset 100,000 / 1 million / 10 million | 4.1 / 42 / 461 ms | 25 / 6.4 / 13 ms | 283 / 793 / 930 ms | 9 / 44 / 370 ms (to 10,010,624) |
+| By the key, after a place at those depths | 0.5 ms | 1.3 to 2.6 ms | 98 to 164 ms | 4.9 to 5.3 ms (16,384) |
+| First, by a column no index serves | 1.8 s | 134 ms | | 268 ms (51 million) |
+| By it, offset 100,000 / 1 million / 10 million | 8.0 / 6.8 / 7.8 s | 256 ms / 1.0 s / 1.4 s | | 485 / 706 / 1,260 ms |
+| By it, after a place at those depths | 1.5 to 2.1 s | 183 to 203 ms | | 262 to 311 ms |
+| By it, then by every other column | 1.6 s | 189 ms | | 506 ms |
+| Groups of the text column with their counts | 1.4 s | 25 ms | 20 ms | 60 ms (50 million) |
+| One group's rows (500,000), first / offset 100,000 | 1.7 / 656 ms | 2.8 / 60 ms | 91 / 99 ms | 3.6 / 88 ms |
+| Totals: count, sum, average, earliest, latest | 1.2 s | 27 ms | | 193 ms |
+| Count alone | 551 ms | 0.5 ms | | 1.6 ms (from its parts' counts) |
+| A stage over the question, by the key: first / after a place 1 million deep / offset 1 million | 0.5 / 0.6 / 66 ms | 2.4 / 3.5 / 7.1 ms | | 1.8 / 1.9 / 22 ms |
+
+A window of 2,000 rows by the column no index serves took 1.1 s on
+PostgreSQL and 321 ms on ClickHouse, against 1.6 s and 185 ms for 128:
+the sort, not the window, is the cost.
+
+A million rows at one instant, read on by it a window at a time from the
+place after each (`windows.test.ts` of `packages/sql`, by the key and
+without one, both ways, windows of 7,777 to 10,000 rows): every row once,
+each window skipping only the row its place is at, and each at about the
+cost of the one before. No index serves the order, so each window sorts
+what is left.
+
+| Engine | First window | Median | Last |
+| --- | --- | --- | --- |
+| PostgreSQL 17 | 52 to 57 ms | 101 to 109 ms | 80 to 93 ms |
+| PGlite | 239 to 272 ms | 470 to 493 ms | 344 to 445 ms |
+| ClickHouse | 9 to 20 ms | 10 to 12 ms | 3 to 11 ms |
+| DuckDB | 20 to 30 ms | 17 to 19 ms | 1 to 8 ms |
+| SQLite (milliseconds stored as a whole number) | 23 to 25 ms | 37 to 39 ms | 27 to 28 ms |
+
+The skip bound, through the server: on the same 50 million rows, a
+table's windows of 512 rows asked of the window route, each of a reading
+of its own past the cache, the median of three after one to warm. The
+first window of an order, then one 100,000, 1 million, and 10 million
+rows past the place after it. Memory by the engine's own account:
+ClickHouse's `memory_usage`, and PostgreSQL's temporary files
+(`log_temp_files`); DuckDB runs inside the server, whose memory does not
+tell its statements apart.
+
+| Order, engine | First | 100,000 past | 1 million past | 10 million past | Memory, first / past |
+| --- | --- | --- | --- | --- | --- |
+| By the key, PostgreSQL 17 | 7 ms | 13 ms | 65 ms | 603 ms | within `work_mem` |
+| By the key, ClickHouse | 18 ms | 26 ms | 58 ms | 464 ms | 0.3 / 26 to 75 MiB |
+| By the key, DuckDB with disk | 15 ms | 1.2 s | 1.3 s | 2.0 s | |
+| By a column no index serves, PostgreSQL 17 | 4.0 s | 17.4 s | 17.4 s | 19.0 s | none / 2.5 GB of temporary files |
+| By it, ClickHouse | 464 ms | 907 ms | 1.7 s | 2.5 s | 97 MiB / 0.9 to 1.4 GiB |
+| By it, DuckDB with disk | 679 ms | 3.0 s | 3.0 s | 4.4 s | |
+| By it, then every column (no key), PostgreSQL 17 | 6.1 s | 20.3 s | 21.4 s | 21.0 s | none / 3.2 GB of temporary files |
+| By it, then every column, ClickHouse | 324 ms | 622 ms | 1.0 s | 1.7 s | 79 MiB / 1.0 to 1.3 GiB |
+| By it, then every column, DuckDB with disk | 525 ms | 2.0 s | 2.0 s | 2.9 s | |
+
+A million rows past a place costs from three to ninety times the first
+window of its order on every engine, so the bound stays 100,000. Past
+what a top-N sort keeps in memory, PostgreSQL sorts every row on disk
+however far the window is. DuckDB as a data source is set up by default
+(2,048 MB, no disk) refuses every window 100,000 or more past a place on
+50 million rows for memory: its planner takes a place's condition to keep
+a fifth of the rows and, where the rows skipped and kept pass 0.7% of
+that, sorts them all rather than keeping the first; its first windows
+take 15, 574, and 551 ms. With "Use disk when memory runs out", the
+windows above. Without it, a person who jumps that far reads the
+reading's refusal: the data source cannot reach these rows from the
+last ones read, and to scroll to them from the rows above, sort the
+other way, or filter.
 
 ### Summary tables
 
@@ -5063,6 +5748,7 @@ startup.
 | `NOVI_STOP_NOT_READY_SECONDS` | `2` in PostgreSQL mode, `0` in embedded mode | How long a stopping server answers not ready, still serving, before it stops. |
 | `NOVI_DOWNLOAD_MAX_ROWS` | `1000000` | The most rows a download writes. |
 | `NOVI_DOWNLOAD_TIMEOUT_SECONDS` | `1800` | How long a download may take, from its start to its client's reading of its last byte. |
+| `NOVI_TABLE_MAX_SKIP_ROWS` | `100000` | The most rows one window of a table's reading jumps past the place it reads from (a drag down the scrollbar); past it the window is refused with words that say to scroll, sort the other way, or filter. A place also counts at most as many rows alike before it, so a window's statement skips at most twice this. See [Large tables](#large-tables). |
 | `NOVI_VALUES_TIMEOUT_SECONDS` | `10` | How long listing a filter's values may take; past it the list is incomplete and the widget a search box. |
 | `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests, counted as they grow, running statements' included; one person holds at most half. It does not bound how many statements run at once. |
 | `NOVI_COMBINE_MAX_VALUES` | `100000` | The values (rows times columns) all inputs of one question over several data sources may hand to the step that combines them, together; past it the run is refused. At most `5000000`. |

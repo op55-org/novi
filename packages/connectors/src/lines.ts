@@ -1,5 +1,6 @@
 import type { Readable } from "node:stream";
 import { READ_SLACK } from "./batch-bytes.ts";
+import { MessageHead } from "./message.ts";
 import type { RunRoom } from "./room.ts";
 
 /** What `Lines` gives for a line longer than it was allowed to take in. */
@@ -10,18 +11,28 @@ export const NO_ROOM = Symbol("no room");
 
 const NEWLINE = 0x0a;
 
+/** A line read as a message: its head as text, and the bytes the whole line held. */
+export interface MessageLine {
+  text: string;
+  bytes: number;
+}
+
 /**
  * A response's lines, for drivers whose servers answer with a line per row.
  * Each read takes in at most `limit` bytes of a line: a longer one is not
  * built (its pieces are dropped as they arrive past the limit) and the
  * reader stops there, destroying the stream. Each piece of the response is
  * scanned once, so a line that arrives in many pieces costs time in
- * proportion to its length.
+ * proportion to its length. A line that is a message and not a row (an
+ * error the server wrote into the response) is read with `message`, which
+ * keeps its head only; `peek` tells which a line is before it is read.
  *
  * Given its run's room (`RunRoom`), a line is counted in it as its pieces
  * are kept, and the stream is read on only with room for another piece
  * (`READ_SLACK`): until then the rest waits at the server, unread. A line
- * is given back as it is returned, for the driver to count its row.
+ * is given back as it is returned, for the driver to count its row. A
+ * message is read on without room: only its head is kept, so what it holds
+ * does not grow with it.
  */
 export class Lines {
   readonly #stream: Readable;
@@ -84,24 +95,86 @@ export class Lines {
         }
       }
       if (this.#done) return this.#held === 0 ? null : this.#take(Buffer.alloc(0));
-      // Read on only with room for another piece; meanwhile the rest waits unread.
-      const room = this.#room;
-      if (room !== null && room.held - room.taken < READ_SLACK) {
-        try {
-          await room.ask(READ_SLACK);
-        } catch (error) {
-          this.refused = true;
-          this.destroy();
-          throw error;
+      await this.#readOn(true);
+    }
+  }
+
+  /**
+   * The first `bytes` bytes of the next line, or all of it where it is
+   * shorter, without reading it; null once the stream has ended. What it
+   * takes in to look stays, unread, for the read that follows: it is of the
+   * piece being scanned, which no room counts.
+   */
+  async peek(bytes: number): Promise<Buffer | null> {
+    for (;;) {
+      const piece = this.#piece;
+      const unread = piece === null ? 0 : piece.length - this.#offset;
+      if (piece !== null) {
+        const newline = piece.indexOf(NEWLINE, this.#offset);
+        const end = newline < 0 ? piece.length : newline;
+        if (newline >= 0 || unread >= bytes)
+          return piece.subarray(this.#offset, Math.min(end, this.#offset + bytes));
+      }
+      if (this.#done) return piece === null || unread === 0 ? null : piece.subarray(this.#offset);
+      await this.#readOn(true);
+    }
+  }
+
+  /**
+   * The next line as a message: at most `MESSAGE_BYTES` of it are kept,
+   * the rest is counted and dropped as it arrives, so a line of any length
+   * is read; null once the stream has ended.
+   */
+  async message(): Promise<MessageLine | null> {
+    const head = new MessageHead();
+    for (const held of this.#pieces) head.add(held);
+    let read = this.#held > 0;
+    this.#drop();
+    for (;;) {
+      const piece = this.#piece;
+      if (piece !== null) {
+        const newline = piece.indexOf(NEWLINE, this.#offset);
+        const end = newline < 0 ? piece.length : newline;
+        head.add(piece.subarray(this.#offset, end));
+        read = true;
+        if (newline < 0) this.#piece = null;
+        else {
+          this.#offset = newline + 1;
+          return { text: head.text(), bytes: head.bytes };
         }
       }
-      const { done, value } = await this.#iterator.next();
-      if (done) this.#done = true;
-      else {
-        this.#piece = value;
-        this.#offset = 0;
+      if (this.#done) return read ? { text: head.text(), bytes: head.bytes } : null;
+      await this.#readOn(false);
+    }
+  }
+
+  /**
+   * Reads the next piece off the stream, after what is unread of the piece
+   * being scanned. With `wait` and a room, only once the room has room for
+   * another piece; a refusal of that room ends the reading and rejects.
+   */
+  async #readOn(wait: boolean): Promise<void> {
+    const room = this.#room;
+    if (wait && room !== null && room.held - room.taken < READ_SLACK) {
+      try {
+        await room.ask(READ_SLACK);
+      } catch (error) {
+        this.refused = true;
+        this.destroy();
+        throw error;
       }
     }
+    const { done, value } = await this.#iterator.next();
+    if (done) {
+      this.#done = true;
+      return;
+    }
+    const piece = this.#piece;
+    this.#piece =
+      piece !== null && this.#offset < piece.length
+        ? Buffer.concat([piece.subarray(this.#offset), value])
+        : value;
+    this.#offset = 0;
   }
 
   /** The line made of the pieces held and `last`, which ends it; given back in the room. */

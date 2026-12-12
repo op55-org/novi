@@ -147,6 +147,8 @@ describe("the guide to adding a data source engine", () => {
     if (drifted?.heldBy === undefined) throw new Error("No block read.");
     const file = readFileSync(`${ROOT}${drifted.heldBy}`, "utf8");
     expect(holds(file, drifted.lines)).toBe(false);
-    expect(holds(file, ["const meter = new ByteMeter(options.maxBytes);"])).toBe(true);
+    expect(
+      holds(file, ["const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);"]),
+    ).toBe(true);
   });
 });

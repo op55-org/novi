@@ -92,6 +92,18 @@ function digitsOfDouble(value: number): string | undefined {
   return canonicalDigits(negative ? `-${written}` : written);
 }
 
+/**
+ * A value's digits as a column carried as digits holds it (`carriedAsDigits`):
+ * canonical, from its text or, for a double among them, its shortest
+ * decimal (whose nearest double is it); undefined where the value is missing
+ * or no number.
+ */
+export function digitsOf(value: unknown): string | undefined {
+  if (typeof value === "string") return canonicalDigits(value);
+  if (typeof value === "number" && Number.isFinite(value)) return digitsOfDouble(value);
+  return undefined;
+}
+
 const made = new WeakMap<object, ExactColumn>();
 
 /** The doubles and digits of a column carried as digits (`carriedAsDigits`), made once per column's data. */
@@ -106,13 +118,7 @@ export function exactColumn(data: ColumnData | undefined, rowCount: number): Exa
       : data === undefined
         ? undefined
         : data.dictionary[data.codes[row] ?? -1];
-    texts.push(
-      typeof value === "string"
-        ? canonicalDigits(value)
-        : typeof value === "number" && Number.isFinite(value)
-          ? digitsOfDouble(value)
-          : undefined,
-    );
+    texts.push(digitsOf(value));
   }
   // Distinct values in their exact order, each at the nearest double above
   // the one before it.

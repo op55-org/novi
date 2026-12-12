@@ -72,6 +72,8 @@ export type WorkerRequest =
       maxBytes: number;
       /** Bytes the batch may take: the run's room left (`RunRoom`); Infinity for no limit. */
       room: number;
+      /** Bytes one row may hold (`valueBytes`); Infinity for no limit. */
+      maxRowBytes: number;
     }
   | { type: "next"; batchSize: number; room: number }
   | { type: "close" }
@@ -119,6 +121,8 @@ export function sqliteWorkerMain(
   let columns: WorkerColumn[] = [];
   /** Bytes the open cursor's run may still hand over. */
   let remaining = Number.POSITIVE_INFINITY;
+  /** Bytes one row of the open cursor's run may hold. */
+  let rowLimit = Number.POSITIVE_INFINITY;
 
   const database = (): Database => {
     if (db === null) throw new Error("The database is not open.");
@@ -151,16 +155,19 @@ export function sqliteWorkerMain(
       const row = step.value as (WorkerValue | Uint8Array)[];
       let over = false;
       let rowBytes = 0;
+      // What this row may still hold.
+      let left = Math.min(remaining, rowLimit);
       for (let c = 0; c < row.length; c++) {
         const raw = row[c] ?? null;
         const value: WorkerValue = raw instanceof Uint8Array ? { byteLength: raw.byteLength } : raw;
         const size = measure(value);
-        if (size > remaining) {
+        if (size > left) {
           row[c] = { oversize: size };
           over = true;
           continue;
         }
         row[c] = value;
+        left -= size;
         remaining -= size;
         rowBytes += size;
       }
@@ -280,13 +287,17 @@ export function sqliteWorkerMain(
       case "run": {
         closeCursor();
         const statement = database().prepare(request.sql);
+        cursor = statement.iterate(...request.params) as Iterator<unknown>;
+        remaining = request.maxBytes;
+        rowLimit = request.maxRowBytes;
+        const batch = readBatch(request.batchSize, request.room);
+        // Its columns once it has stepped: a statement prepared on a schema another connection has
+        // since changed (a view replaced) is prepared again at its first step, and only then names
+        // and types its columns as it reads them.
         columns = statement.columns().map((column) => ({
           name: column.name,
           declaredType: column.type ?? null,
         }));
-        cursor = statement.iterate(...request.params) as Iterator<unknown>;
-        remaining = request.maxBytes;
-        const batch = readBatch(request.batchSize, request.room);
         return { ok: true, type: "rows", columns, ...batch };
       }
       case "next":

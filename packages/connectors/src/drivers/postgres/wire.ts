@@ -9,7 +9,7 @@ import {
   networkMessage,
   notReadOnly,
   queryFailed,
-  redact,
+  resourcesExhausted,
   TLS_REFUSED,
   tlsMessage,
   unavailable,
@@ -145,7 +145,10 @@ interface Lease {
   /** Keeps the client from taking in a row larger than the run may still read. */
   gate: RowGate;
   cursor: Cursor | null;
-  /** The read in flight, if any. */
+  /**
+   * The statement in flight, if any: the preamble, or a read of the cursor. Nothing else is
+   * sent on the client until it has been answered.
+   */
   reading: Promise<unknown> | null;
   /** Fails the read in flight with the run's refusal of room for a row that waited for it. */
   refuse: ((error: unknown) => void) | null;
@@ -198,6 +201,9 @@ class TimedClient extends pg.Client {
     // The pool keeps the password where a spread does not copy it (not enumerable, so that
     // it is not logged): it is passed on by name.
     super({ ...config, password: config?.password, connectionTimeoutMillis: CONNECT_TIMEOUT_MS });
+    // pg has installed its parser on this stream, before the startup reply.
+    const password = typeof config?.password === "string" ? config.password : undefined;
+    this.connection.once(config?.ssl ? "sslconnect" : "connect", () => rowGate(this, password));
   }
 }
 
@@ -295,6 +301,17 @@ export class WirePool {
         case "42601":
           if (/multiple commands/i.test(message)) return multipleStatements();
           break;
+        // Insufficient resources: memory, disk, or a limit such as `temp_file_limit` on what a
+        // statement's sorts may write. (Too many connections, 53300, is above.)
+        case "53000":
+        case "53100":
+        case "53200":
+        case "53400":
+          return resourcesExhausted(
+            "The query needed more memory or temporary disk than the database server gives it. Narrow it with filters, or ask an administrator to raise the server's limits.",
+            message,
+            { code, secrets },
+          );
         default:
           if (code.startsWith("08")) {
             return unavailable(
@@ -304,12 +321,13 @@ export class WirePool {
       }
       // The server's cursor position: characters from 1 into the statement it was sent.
       const at = Number(errorField(error, "position"));
-      return queryFailed(redact(message, secrets), {
+      return queryFailed(message, {
+        secrets,
         code,
         ...(Number.isSafeInteger(at) && at >= 1 ? { position: { at, unit: "character" } } : {}),
       });
     }
-    return unavailable(redact(`Novi could not use the database: ${message}`, secrets));
+    return unavailable(`Novi could not use the database: ${message}`, secrets);
   };
 
   /**
@@ -368,8 +386,9 @@ export class WirePool {
     // Takes effect once the read in flight, if there is one, has ended: its rows are still kept out.
     lease.gate.unwatch();
     try {
-      // A read still in flight (the run was stopped) ends once the cancel
+      // A statement still in flight (the run was stopped) ends once the cancel
       // request or the grace timer has acted; a failed read leaves no portal.
+      // Until it has, the client is sent nothing else.
       if (lease.reading !== null) {
         await lease.reading.then(ignore, (error: unknown) => {
           lease.failed = true;
@@ -412,7 +431,7 @@ export class WirePool {
    * Stops the statement on `lease`: a cancel request through the protocol,
    * on a connection of its own (not one of the pool's), and, where the
    * engine says so, the connection destroyed if the statement is still
-   * running after a grace period. Between reads nothing runs in the
+   * running after a grace period. Between statements nothing runs in the
    * database, so nothing is sent: the run is simply released.
    */
   #stop(lease: Lease): void {
@@ -491,7 +510,7 @@ export class WirePool {
     // BATCH_BYTES; rows a read brought beyond a batch wait for the next,
     // counted in the run's room.
     const { room } = control;
-    const meter = new ByteMeter(options.maxBytes);
+    const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
     const sizes = { rows: 0, bytes: 0 };
     const pending: DriverValue[][] = [];
     /** Each pending row's bytes, as counted in the room (`rowBytes`): measured once. */
@@ -590,7 +609,11 @@ export class WirePool {
       // Its room's first grant, now that it holds its connection.
       await untilStopped(room.ready(), control);
       const limit = control.engineLimit();
-      await untilStopped(lease.client.query(engine.preamble(limit, label)), control);
+      // In flight like a read: a stop now gives the client back only once it is answered.
+      const opening = lease.client.query(engine.preamble(limit, label));
+      lease.reading = opening;
+      await untilStopped(opening, control);
+      lease.reading = null;
       // No await between this check and the read, so a stop either came
       // before (and this throws) or finds the read in flight (and cancels it).
       control.throwIfStopped();

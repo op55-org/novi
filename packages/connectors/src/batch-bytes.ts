@@ -134,18 +134,21 @@ export function droppedRow(row: DriverValue[], bytes: number): void {
  */
 export class ByteMeter {
   #remaining: number;
+  readonly #row: number;
   #batch = 0;
   readonly #room: RunRoom | null;
   /** The largest row taken in so far, in bytes. */
   #largest = 0;
 
   /**
-   * `maxBytes`: what the run may read in all; unlimited when undefined.
+   * `maxBytes`: what the run may read in all; `maxRowBytes`: what one row
+   * may hold (`RunOptions.maxRowBytes`). Each is unlimited when undefined.
    * `room`: where rows are counted as they are added; none where the
    * driver counts them as it reads them in.
    */
-  constructor(maxBytes: number | undefined, room?: RunRoom) {
+  constructor(maxBytes: number | undefined, maxRowBytes?: number | undefined, room?: RunRoom) {
     this.#remaining = maxBytes ?? Number.POSITIVE_INFINITY;
+    this.#row = maxRowBytes ?? Number.POSITIVE_INFINITY;
     this.#room = room ?? null;
   }
 
@@ -156,22 +159,29 @@ export class ByteMeter {
 
   /**
    * Counts a row, putting an `OversizeValue` in place of each value larger
-   * than what remains; with a room, counts the row in it, or drops the row
-   * (`droppedRow`) where the room cannot take it. Returns whether the batch
-   * may take another row after it: false once it is full, once a value was
-   * too large or the row was dropped (the reader stops there, so nothing
-   * after it is needed), or once the room is too short for another row as
-   * large as the largest so far.
+   * than what remains of the run's bytes or of the row's; with a room,
+   * counts the row in it, or drops the row (`droppedRow`) where the room
+   * cannot take it. Returns whether the batch may take another row after
+   * it: false once it is full, once a value was too large or the row was
+   * dropped (the reader stops there, so nothing after it is needed), or
+   * once the room is too short for another row as large as the largest so
+   * far.
    */
   add(row: DriverValue[], measured?: number): boolean {
-    // Measured already (`rowBytes`), with nothing kept out, and within what remains whole: no
-    // value of it can pass what remains, so it is not measured again.
-    if (measured !== undefined && measured <= this.#remaining && !row.some(isOversize)) {
+    // Measured already (`rowBytes`), with nothing kept out, and within what remains and what a
+    // row may hold whole: no value of it can pass either, so it is not measured again.
+    if (
+      measured !== undefined &&
+      measured <= Math.min(this.#remaining, this.#row) &&
+      !row.some(isOversize)
+    ) {
       this.#remaining -= measured;
       return this.#counted(row, measured, true);
     }
     let more = true;
     let bytes = 0;
+    // What this row may still hold.
+    let left = Math.min(this.#remaining, this.#row);
     for (let c = 0; c < row.length; c++) {
       const value = row[c] ?? null;
       // One not taken in already (a row dropped, a value kept out) ends the batch.
@@ -180,11 +190,12 @@ export class ByteMeter {
         continue;
       }
       const size = valueBytes(value);
-      if (size > this.#remaining) {
+      if (size > left) {
         row[c] = { oversize: size };
         more = false;
         continue;
       }
+      left -= size;
       this.#remaining -= size;
       bytes += size;
     }
@@ -208,17 +219,18 @@ export class ByteMeter {
     return this.#room === null || this.#room.held - this.#room.taken >= bytes;
   }
 
-  /** Whether a value of `bytes` would fit what remains. */
+  /** Whether a value of `bytes` would fit what remains, in a row of its own. */
   fits(bytes: number): boolean {
-    return bytes <= this.#remaining;
+    return bytes <= Math.min(this.#remaining, this.#row);
   }
 
   /**
    * The most bytes of one row a reader may take in now, as the engine
-   * sends it: what remains plus `READ_SLACK`. A row past it is not read.
+   * sends it: what remains, or what one row may hold if that is less, plus
+   * `READ_SLACK`. A row past it is not read.
    */
   get rowLimit(): number {
-    return this.#remaining + READ_SLACK;
+    return Math.min(this.#remaining, this.#row) + READ_SLACK;
   }
 
   /** About how many bytes the batch holds so far. */

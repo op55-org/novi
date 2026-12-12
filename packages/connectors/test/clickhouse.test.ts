@@ -6,6 +6,7 @@ import {
   type Connection,
   clickhouseDriver,
   collect,
+  isExhausted,
   type ReadReport,
   type RunRead,
   runLabel,
@@ -345,6 +346,37 @@ if (server.url === null) {
       }
     });
 
+    it("declares a statement past the memory its user may use a statement past its resources", async () => {
+      const small = `novi_small_${process.pid}`;
+      await admin(`DROP USER IF EXISTS \`${small}\``);
+      await admin(
+        `CREATE USER \`${small}\` IDENTIFIED WITH plaintext_password BY '${PASSWORD}' SETTINGS readonly = 2, max_memory_usage = 20000000`,
+      );
+      const on = await clickhouseDriver().connect(
+        settings(database, small),
+        contextFor("clickhouse"),
+      );
+      try {
+        // A window far down a sort of more rows than 20 MB holds.
+        const failed = await value(
+          "SELECT number FROM numbers(20000000) ORDER BY cityHash64(number) LIMIT 10 OFFSET 15000000",
+          on,
+        ).then(
+          () => null,
+          (error: unknown) => error,
+        );
+        expect(failed).toMatchObject({
+          code: "query-failed",
+          message: /more memory or disk than the ClickHouse server gives one query/,
+          details: { databaseCode: "241" },
+        });
+        expect(isExhausted(failed)).toBe(true);
+      } finally {
+        await on.close();
+        await admin(`DROP USER IF EXISTS \`${small}\``);
+      }
+    });
+
     it("reports what a stopped statement had read, not as final, where it may not read the query log", async () => {
       const unlogged = `novi_unlogged_${process.pid}`;
       await admin(`DROP USER IF EXISTS \`${unlogged}\``);
@@ -463,6 +495,26 @@ describe("ClickHouse's error framing", () => {
       await connection.close();
     }
   };
+
+  it("counts a long error and drops its tail even after rows have begun", async () => {
+    const tag = "jvkvaqcfitdzzhur";
+    const message = `Code: 395. DB::Exception: ${"x".repeat(200_000)}`;
+    for (const [headers, body] of [
+      [{ "x-clickhouse-exception-code": "395" }, message],
+      [{}, `${META}{"row":["a"]}\n${JSON.stringify({ exception: message })}\n`],
+      [
+        { "x-clickhouse-exception-tag": tag },
+        `${META}\r\n__exception__\r\n${tag}\r\n${message}\n${message.length + 1} ${tag}\r\n__exception__\r\n`,
+      ],
+    ] as const) {
+      const outcome = await read(headers, body);
+      expect(outcome.error?.details?.databaseCode).toBe("395");
+      const text = String(outcome.error?.details?.databaseMessage);
+      expect(Buffer.byteLength(text)).toBeLessThanOrEqual(16 * 1024);
+      expect(text).toContain("cut");
+      expect(text).toContain(String(message.length));
+    }
+  });
 
   it("fails a run at the error block the response's tag frames", async () => {
     const tag = "jvkvaqcfitdzzhur";

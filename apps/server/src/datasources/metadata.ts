@@ -16,7 +16,7 @@ import {
   temporalStorageSchema,
 } from "@novi/core";
 import { and, asc, eq, getTableColumns, ilike, or, sql } from "drizzle-orm";
-import { type AccessChecker, dataAllows, unseenSource } from "../access/checker.ts";
+import { type AccessChecker, dataAllows, seesAllRows, unseenSource } from "../access/checker.ts";
 import { tableAllows } from "../access/statements.ts";
 import { queueReads } from "../content/reads.ts";
 import { inIds, inTexts } from "../db/arrays.ts";
@@ -75,8 +75,9 @@ export function describeFieldForAdmin(row: FieldRow): Field {
 /**
  * A table as `access` lets it be told. What is learnt from all its rows
  * (how many there are, and each field's profile of values) is told only to
- * someone who sees all its rows: under a row policy, neither, whatever the
- * list or tool asking. The one place a table's metadata is given out from.
+ * someone who sees all its rows (`seesAllRows`): under a row policy,
+ * neither, whatever the list or tool asking. The one place a table's
+ * metadata is given out from.
  */
 function describeTable(
   row: TableRow,
@@ -154,7 +155,7 @@ async function seenAccess(
     schema: row.schema,
   });
   if (!dataAllows(access.level, "view")) return null;
-  return { level: access.level, rowsLimited: access.rows !== "all" };
+  return { level: access.level, rowsLimited: !seesAllRows(access) };
 }
 
 /**
@@ -525,7 +526,7 @@ export async function updateTable(
   return describeTable(
     row,
     byTable.get(row.id) ?? [],
-    { level: access.level, rowsLimited: access.rows !== "all" },
+    { level: access.level, rowsLimited: !seesAllRows(access) },
     true,
   );
 }

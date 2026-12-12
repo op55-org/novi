@@ -19,6 +19,7 @@ import {
   multipleStatements,
   notReadOnly,
   queryFailed,
+  resourcesExhausted,
   unavailable,
 } from "../../errors.ts";
 import { ResourcePool } from "../../pool.ts";
@@ -291,9 +292,9 @@ export function translate(error: unknown): unknown {
   if (/^INTERRUPT/i.test(message))
     return new NoviError("query-cancelled", "The query was cancelled.");
   if (/^Out of Memory Error/i.test(message)) {
-    return new NoviError(
-      "query-failed",
+    return resourcesExhausted(
       "The query needed more memory than this data source may use. Narrow it with filters, or raise the data source's memory limit.",
+      message,
     );
   }
   return queryFailed(message.replace(/^Failed to extract statements: /, ""));
@@ -594,7 +595,7 @@ export async function streamStatement(
   // A chunk's rows are converted a batch at a time; what a batch leaves of
   // the chunk stays in DuckDB's memory and is converted for the next. Each
   // is counted in the room as it is converted.
-  const meter = new ByteMeter(options.maxBytes, room);
+  const meter = new ByteMeter(options.maxBytes, options.maxRowBytes, room);
   let chunk = first === null || first.rowCount === 0 ? null : first;
   let next = 0;
   let done = chunk === null;

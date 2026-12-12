@@ -173,6 +173,7 @@ export function ExpandedCard({
               takesClick={takesClick}
               onRetry={() => runner.retry(card.id)}
               onDownload={downloads ? () => actions.download(card.id, "csv") : undefined}
+              reads={downloads ? actions.reads(card.id) : undefined}
               emptyDescription={filtered || undefined}
               onPicture={setPicture}
             />

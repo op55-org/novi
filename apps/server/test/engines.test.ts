@@ -6,6 +6,7 @@ import {
   type DriverValue,
   type IntrospectedTable,
   type RunHandle,
+  resourcesExhausted,
 } from "@novi/connectors";
 import {
   call,
@@ -27,7 +28,7 @@ import { rowsOf } from "../src/db/database.ts";
 import { queryExecutions } from "../src/db/schema.ts";
 import { builtinEngines, createEngineRegistry, type EngineDefinition } from "../src/engines.ts";
 import { cacheKey } from "../src/pipeline/cache.ts";
-import { runError, runResult } from "./support/sample-world.ts";
+import { runError, runEvents, runResult } from "./support/sample-world.ts";
 import { createTestServer, type TestServer } from "./support/server.ts";
 import { tablesWithFields } from "./support/tables.ts";
 
@@ -84,6 +85,8 @@ interface ToyOptions {
   kinds?: readonly string[];
   /** Each request's kind, as it arrived. */
   received?: string[];
+  /** Statements it cannot finish within its memory, failing as its driver declares that. */
+  exhausted?: (text: string) => boolean;
 }
 
 /** A driver over rows in memory, as small as the contract allows. */
@@ -194,6 +197,12 @@ function toyDriver(id: string, options: ToyOptions): Driver {
                     }),
               },
             });
+          }
+          if (options.exhausted?.(request.text)) {
+            throw resourcesExhausted(
+              "The toy needed more memory than it has. Narrow the query.",
+              "Out of Memory Error: the toy could not allocate 268435456 bytes",
+            );
           }
           statement.setReturnArrays(true);
           const rows = statement.all(...(params as never[])) as unknown as DriverValue[][];
@@ -346,6 +355,121 @@ describe("an engine registered from outside", () => {
       bytesRead: 128,
       bytesBilled: 128,
       readFinal: true,
+    });
+  });
+
+  it("says its answers' text compares as its dialect declares, which a table's groups follow", async () => {
+    // The toy's SQL, declared as an engine whose collation sets case aside would declare it.
+    const { server, admin, source } = await withToy({
+      driver: toyDriver("toy", { binds: true, sessions: [] }),
+      dialect: { ...toyDialect, textOrderTotal: false },
+    });
+    const limits = server.services.pipeline.limits;
+    limits.defaultRows = 2;
+    const query: StructuredQuery = {
+      type: "structured",
+      version: 1,
+      datasourceId: source.id,
+      source: { type: "table", schema: null, table: "sales" },
+      stages: [{}],
+    };
+    const cut = await runResult(admin, runRoutes.adHoc, { body: { query } });
+    expect(cut).toMatchObject({ truncated: true, textEquality: "source" });
+    // An answer that holds every row says nothing of it.
+    limits.defaultRows = 100;
+    const whole = await runResult(admin, runRoutes.adHoc, { body: { query } });
+    expect(whole.truncated).toBe(false);
+    expect(whole.textEquality).toBeUndefined();
+  });
+
+  it("refuses a window its engine cannot skip to as the reading's own refusal, in the reading's words", async () => {
+    // An engine that runs out of memory on any statement that skips rows (`OFFSET`), as DuckDB
+    // with no disk does past a place far into 50 million rows.
+    const { admin, source } = await withToy({
+      driver: toyDriver("toy", {
+        binds: true,
+        sessions: [],
+        exhausted: (text) => /OFFSET [1-9]/.test(text),
+      }),
+      dialect: toyDialect,
+    });
+    const query: StructuredQuery = {
+      type: "structured",
+      version: 1,
+      datasourceId: source.id,
+      source: { type: "table", schema: null, table: "sales" },
+      stages: [{}],
+    };
+    const view = { version: 1 as const, sort: [{ column: "id", direction: "asc" as const }] };
+    const window = (skip: number) =>
+      runEvents(admin, runRoutes.queryWindow, {
+        body: {
+          query,
+          view,
+          window: { part: "rows", parent: [], after: null, skip, limit: 2 },
+          reading: null,
+        },
+      });
+    // A window that skips nothing is read.
+    const first = (await window(0)).find((event) => event.type === "result");
+    expect(first?.type === "result" ? first.result.rowCount : null).toBe(2);
+    // One that skips rows meets the engine's memory: the reading's refusal, which nothing offers
+    // to try again, and none of the engine's words, even for someone who may write SQL on it.
+    const refused = (await window(2)).find((event) => event.type === "error");
+    expect(refused?.type === "error" ? refused.error : null).toEqual({
+      code: "invalid-request",
+      message:
+        "The data source cannot reach these rows from the last ones read. Scroll to them from the rows above, sort the other way, or filter the table.",
+      details: { reading: "too-far" },
+    });
+    // The same failure of a statement that is no window's is the engine's, as its driver said.
+    const run = await runError(admin, runRoutes.adHoc, {
+      body: {
+        query: {
+          type: "native",
+          version: 1,
+          datasourceId: source.id,
+          text: "SELECT id FROM sales LIMIT 2 OFFSET 2",
+          tags: [],
+        },
+      },
+    });
+    expect(run).toMatchObject({
+      code: "query-failed",
+      message: "The toy needed more memory than it has. Narrow the query.",
+      details: {
+        exhausted: true,
+        databaseMessage: "Out of Memory Error: the toy could not allocate 268435456 bytes",
+      },
+    });
+  });
+
+  it("keeps the engine's failure on a window that skips nothing, where no jump could be the cause", async () => {
+    const { admin, source } = await withToy({
+      driver: toyDriver("toy", {
+        binds: true,
+        sessions: [],
+        exhausted: (text) => /LIMIT/.test(text),
+      }),
+      dialect: toyDialect,
+    });
+    const refused = await runError(admin, runRoutes.queryWindow, {
+      body: {
+        query: {
+          type: "structured",
+          version: 1,
+          datasourceId: source.id,
+          source: { type: "table", schema: null, table: "sales" },
+          stages: [{}],
+        },
+        view: { version: 1, sort: [{ column: "id", direction: "asc" }] },
+        window: { part: "rows", parent: [], after: null, skip: 0, limit: 2 },
+        reading: null,
+      },
+    });
+    expect(refused).toMatchObject({
+      code: "query-failed",
+      message: "The toy needed more memory than it has. Narrow the query.",
     });
   });
 

@@ -332,6 +332,15 @@ export interface GridDrawing {
   /** Every column in the order shown, hidden ones included. */
   columns: GridColumnDescription[];
   fields: FieldRule[];
+  /**
+   * The rules of a table that reads on, whose rows come from its source
+   * and not from the result (`remoteGridModelOptions`): the person's, the
+   * metadata's, and the defaults, without those written for the result's
+   * own values (a number carried as digits written as them, a text held as
+   * another key written as itself), which would write another row's value
+   * there. `fields` where absent.
+   */
+  sourceFields?: FieldRule[] | undefined;
   timeZone: string;
   locale: string;
   /** Aggregates the totals row shows, by column name; null for no totals row. */
@@ -342,6 +351,12 @@ export interface GridDrawing {
    * not totalled") is its accessible name, which the page gives it.
    */
   untotalled?: readonly { column: string; name: string }[] | undefined;
+  /**
+   * The columns its rows are grouped by, outermost first; absent for rows
+   * alone. A group's row says its value, how many rows it holds, and the
+   * totals' aggregates of its rows where there is a totals row.
+   */
+  groupBy?: readonly string[] | undefined;
   rowCount: number;
   /** Whether rows were cut short: the app says so, and sorts by asking again. */
   truncated: boolean;

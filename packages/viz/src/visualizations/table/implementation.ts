@@ -1,7 +1,8 @@
-import { COLUMN_SETTINGS_KEY } from "@novi/core";
+import { COLUMN_SETTINGS_KEY, VIEW_GROUP_LEVELS, viewGroups } from "@novi/core";
 import { columnNamed, isAdditive, isMeasure, isNumber, type VizColumn } from "../../columns.ts";
 import type { GridDrawing, VisualizationImplementation } from "../../contracts.ts";
-import { columnWidth, type GridColumnDescription } from "../../grid.ts";
+import { valueWriter } from "../../fields.ts";
+import { columnWidth, type GridColumnDescription, numberWidth } from "../../grid.ts";
 import { type CommonSettings, columnTitle, readCommon, SettingsReader } from "../../settings.ts";
 import { wordsOf } from "../../words.ts";
 
@@ -9,7 +10,10 @@ import { wordsOf } from "../../words.ts";
  * The table: every column of the result in a Herceg grid, in the order and
  * with the titles, formats, and widths a person chose, hidden columns kept
  * so they can be shown again, conditional colors from a column's display
- * thresholds, and a totals row of the columns that add up.
+ * thresholds, a totals row of the columns that add up, and the rows
+ * grouped by the columns a person chose, each group's row with its value,
+ * how many rows it holds, and its totals. While the rows are grouped, the
+ * grouping columns are drawn first.
  */
 export interface TableSettings extends CommonSettings {
   /** Every column, in the order shown. */
@@ -22,6 +26,13 @@ export interface TableSettings extends CommonSettings {
   bars: string[];
   /** A totals row under the rows: sums of the columns that add up. */
   totals: boolean;
+  /**
+   * The columns the rows are grouped by, outermost first; none for rows
+   * alone. Only columns a view may group by (`viewGroups`), so a table
+   * that reads on groups in the database as one that does not groups in
+   * the page.
+   */
+  groupBy: string[];
 }
 
 const MIN_WIDTH = 48;
@@ -47,6 +58,14 @@ export const implementation: VisualizationImplementation<TableSettings> = {
             accepts: {},
             min: 0,
             max: 2000,
+          },
+          {
+            kind: "column",
+            key: "groupBy",
+            label: "Group rows by",
+            accepts: { groupsRows: true },
+            min: 0,
+            max: VIEW_GROUP_LEVELS,
           },
           {
             kind: "column",
@@ -85,6 +104,7 @@ export const implementation: VisualizationImplementation<TableSettings> = {
     const ordered = reader.columnList("order", any, () => names, 0);
     const order = [...ordered, ...names.filter((name) => !ordered.includes(name))];
     const hidden = reader.columnList("hidden", any, () => [], 0);
+    const groupBy = reader.columnList("groupBy", viewGroups, () => [], 0, VIEW_GROUP_LEVELS);
     const bars = reader.columnList(
       "bars",
       (column) => isMeasure(column),
@@ -115,13 +135,35 @@ export const implementation: VisualizationImplementation<TableSettings> = {
         widths,
         bars,
         totals: reader.boolean("totals", false),
+        groupBy,
       },
       issues: reader.issues,
     };
   },
 
-  build({ result, fields, settings, context }): GridDrawing {
-    const columns: GridColumnDescription[] = settings.order.flatMap((name) => {
+  build({ result, table, fields, settings, context }): GridDrawing {
+    // A group's row names its group and counts its rows in the first column: the grouping
+    // columns lead, outermost first, so the name stands in its own column, as wide as its
+    // values are, and not in whatever column the order puts first (an id too narrow for it).
+    const grouping = settings.groupBy;
+    const order = [...grouping, ...settings.order.filter((name) => !grouping.includes(name))];
+    /** A column's width where no one set one: a number's fits the rows it opens with (`numberWidth`). */
+    const firstWidth = (column: VizColumn): number => {
+      if (!isNumber(column)) return columnWidth(column);
+      const writer = valueWriter(fields, column, {
+        locale: context.locale,
+        timeZone: result.timeZone,
+      });
+      const values = Array.from({ length: table.length }, (_, row) =>
+        table.value(column.name, row),
+      );
+      const level = grouping.indexOf(column.name);
+      const heading = settings.columns[column.name]?.title?.trim()
+        ? columnTitle(result.columns, settings.columns, column.name)
+        : writer.label;
+      return numberWidth(column, values, writer.text, heading, level < 0 ? undefined : level + 1);
+    };
+    const columns: GridColumnDescription[] = order.flatMap((name) => {
       const column = columnNamed(result.columns, name);
       if (!column) return [];
       return [
@@ -130,7 +172,7 @@ export const implementation: VisualizationImplementation<TableSettings> = {
           title: settings.columns[name]?.title?.trim()
             ? columnTitle(result.columns, settings.columns, name)
             : undefined,
-          width: settings.widths[name] ?? columnWidth(column),
+          width: settings.widths[name] ?? firstWidth(column),
           hidden: settings.hidden.includes(name),
           measure: isMeasure(column),
           bar: settings.bars.includes(name),
@@ -163,6 +205,7 @@ export const implementation: VisualizationImplementation<TableSettings> = {
       locale: context.locale,
       totals,
       ...(untotalled.length > 0 ? { untotalled } : {}),
+      ...(settings.groupBy.length > 0 ? { groupBy: settings.groupBy } : {}),
       rowCount: result.rowCount,
       truncated: result.truncated,
     };

@@ -1,5 +1,7 @@
 import type pg from "pg";
+import { MESSAGE_BYTES } from "../../message.ts";
 import type { RunRoom } from "../../room.ts";
+import { Report, unreadable } from "./report.ts";
 
 /**
  * Keeps a client of PostgreSQL's protocol from taking in a row its run has
@@ -7,8 +9,11 @@ import type { RunRoom } from "../../room.ts";
  * one 1 GB value would be held whole before the driver could measure it.
  * The gate sits between the client's connection and its parser, sees each
  * message the server sends by its header (a type byte and a length), and
- * passes every message through as it arrives, holding at most the seven
+ * checks it before passing it on as it arrives, holding at most the seven
  * bytes of a header and, while it waits, the rest of the socket's read.
+ * Errors and notices are bounded separately (`Report`), and a message no
+ * server sends (an impossible length, one far larger than its kind is)
+ * ends the connection (`unreadable`).
  *
  * - **A row is counted as it passes**, in its run's room (`RunRoom.take`),
  *   by the bytes its values come to with `ROW_VALUE_BYTES` for each value,
@@ -69,11 +74,20 @@ export interface Watch {
   blocked(bytes: number): void;
 }
 
-/** How the gate reaches the socket it reads, to stop and go on reading it. */
+/** How the gate reaches the socket it reads: to stop and go on reading it, and to end it. */
 export interface GateSocket {
   pause(): void;
   resume(): void;
+  destroy(error?: Error): unknown;
 }
+
+/** The most a row outside a watch may hold: a catalog read's, a connection test's. */
+const UNWATCHED_ROW_BYTES = 64 * 1024 * 1024;
+/** The most a `RowDescription` may hold: every column's name and type. */
+const DESCRIPTION_BYTES = 1024 * 1024;
+const ROW_DESCRIPTION = 0x54;
+const ERROR_RESPONSE = 0x45;
+const NOTICE_RESPONSE = 0x4e;
 
 const ignore = (): void => undefined;
 
@@ -107,12 +121,17 @@ export class RowGate {
   /** Bytes of the current message still to pass on, or to drop. */
   #pass = 0;
   #drop = 0;
+  /** The error or notice being read, which passes on shortened once it is whole. */
+  #report: Report | null = null;
   readonly #socket: GateSocket;
   readonly #deliver: (bytes: Buffer) => void;
+  readonly #password: string | undefined;
 
-  constructor(socket: GateSocket, deliver: (bytes: Buffer) => void) {
+  /** `password`: the connection's, kept out of an error cut short. */
+  constructor(socket: GateSocket, deliver: (bytes: Buffer) => void, password?: string) {
     this.#socket = socket;
     this.#deliver = deliver;
+    this.#password = password;
   }
 
   /** Starts a read watched as `watch` says. Call it before the read is asked for. */
@@ -194,11 +213,29 @@ export class RowGate {
     if (waiting === null) return;
     this.#waiting = null;
     this.#reset();
-    this.feed(waiting.length === 1 ? (waiting[0] as Buffer) : Buffer.concat(waiting));
+    this.receive(waiting.length === 1 ? (waiting[0] as Buffer) : Buffer.concat(waiting));
     if (this.#waiting === null) this.#socket.resume();
   }
 
-  /** Reads one piece of what the server sent, and passes on what the client may see. */
+  /**
+   * Takes one piece of what the server sent (`feed`), and ends the
+   * connection where it cannot be read or the client's parser throws on
+   * what was passed on: `pg` then fails what was asked of the connection
+   * and drops it from its pool, where a throw out of the socket's listener
+   * would escape both.
+   */
+  receive(chunk: Buffer): void {
+    try {
+      this.feed(chunk);
+    } catch {
+      this.#socket.destroy(unreadable());
+    }
+  }
+
+  /**
+   * Reads one piece of what the server sent, and passes on what the client
+   * may see. Throws (`unreadable`) for a message no server sends.
+   */
   feed(chunk: Buffer): void {
     if (this.#waiting !== null) {
       this.#waiting.push(chunk);
@@ -208,6 +245,18 @@ export class RowGate {
     let from = 0;
     let i = 0;
     while (i < chunk.length) {
+      const report = this.#report;
+      if (report !== null) {
+        const n = Math.min(report.left, chunk.length - i);
+        report.add(chunk.subarray(i, i + n));
+        i += n;
+        from = i;
+        if (report.left === 0) {
+          this.#report = null;
+          deliver(report.frame(this.#password));
+        }
+        continue;
+      }
       if (this.#drop > 0) {
         const n = Math.min(this.#drop, chunk.length - i);
         i += n;
@@ -230,11 +279,9 @@ export class RowGate {
       }
       if (this.#have < want) break;
       const length = this.#header.readInt32BE(1);
-      if (
-        !this.#row &&
-        this.#header[0] === DATA_ROW &&
-        (Number.isFinite(this.#left) || this.#room !== null)
-      ) {
+      const kind = this.#header[0] as number;
+      if (length < 4 || (kind === DATA_ROW && length < 6)) throw unreadable();
+      if (!this.#row && kind === DATA_ROW && (Number.isFinite(this.#left) || this.#room !== null)) {
         // A row while watching: its field count is read before it is decided.
         this.#row = true;
         continue;
@@ -246,6 +293,7 @@ export class RowGate {
         this.#granted = false;
         const fields = this.#header.readInt16BE(5);
         const values = length - 6 - 4 * fields;
+        if (fields < 0 || values < 0) throw unreadable();
         if (this.#draining || values > this.#left) {
           // Kept out: a row of as many missing values passes in its place.
           this.#rows++;
@@ -272,7 +320,7 @@ export class RowGate {
         room?.take(bytes);
         this.#counted += bytes;
         this.#left -= values;
-      } else if (ENDS_READ.has(this.#header[0] as number)) {
+      } else if (ENDS_READ.has(kind)) {
         // The read's answer ends with this message; what follows it belongs to other work.
         this.#reading = false;
         if (this.#unwatching) {
@@ -280,6 +328,25 @@ export class RowGate {
           this.#forget();
         }
       }
+      if (kind === ERROR_RESPONSE || kind === NOTICE_RESPONSE) {
+        // Read whole before any of it passes on, and passed on shortened where it is long.
+        if (length < 5) throw unreadable();
+        if (start > from) deliver(chunk.subarray(from, start));
+        this.#report = new Report(kind, length - 4);
+        this.#reset();
+        from = i;
+        continue;
+      }
+      if (
+        !this.#row &&
+        length - 4 >
+          (kind === DATA_ROW
+            ? UNWATCHED_ROW_BYTES
+            : kind === ROW_DESCRIPTION
+              ? DESCRIPTION_BYTES
+              : MESSAGE_BYTES)
+      )
+        throw unreadable();
       if (this.#carried > 0) {
         if (start > from) deliver(chunk.subarray(from, start));
         deliver(Buffer.from(this.#header.subarray(0, this.#carried)));
@@ -311,7 +378,7 @@ function missingRow(fields: number): Buffer {
   return row;
 }
 
-const gates = new WeakMap<pg.PoolClient, RowGate>();
+const gates = new WeakMap<pg.Client, RowGate>();
 
 /**
  * The gate between `client`'s connection and its parser, put there the
@@ -319,16 +386,20 @@ const gates = new WeakMap<pg.PoolClient, RowGate>();
  * through its `data` events (`pg-protocol`'s `parse`); the gate takes those
  * listeners' place and hands them what it lets through.
  */
-export function rowGate(client: pg.PoolClient): RowGate {
+export function rowGate(client: pg.Client, password?: string): RowGate {
   const existing = gates.get(client);
   if (existing !== undefined) return existing;
   const stream = client.connection.stream;
   const listeners = stream.listeners("data") as ((chunk: Buffer) => void)[];
   stream.removeAllListeners("data");
-  const gate = new RowGate(stream, (bytes) => {
-    for (const listener of listeners) listener.call(stream, bytes);
-  });
-  stream.on("data", (chunk: Buffer) => gate.feed(chunk));
+  const gate = new RowGate(
+    stream,
+    (bytes) => {
+      for (const listener of listeners) listener.call(stream, bytes);
+    },
+    password,
+  );
+  stream.on("data", (chunk: Buffer) => gate.receive(chunk));
   gates.set(client, gate);
   return gate;
 }

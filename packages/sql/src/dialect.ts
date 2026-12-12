@@ -61,9 +61,10 @@ export interface StoredText {
 
 /**
  * A column a data source stores read through an expression
- * (`Dialect.storedRead`): a double that is infinite or not a number read as
- * missing, a number offered as true or false read as "not zero", or a date
- * that names no day read as missing, for some. Every operation reads `sql`;
+ * (`Dialect.storedRead`): a double (or a decimal) that is infinite or not a
+ * number read as missing, a number offered as true or false read as "not
+ * zero", or a date that names no day or is infinite read as missing, for
+ * some: each as its driver hands it over. Every operation reads `sql`;
  * a comparison with a constant compares the column as stored where
  * `compare` or `present` says how, so the engine can still use its
  * indexes, sort keys, and zone maps.
@@ -114,7 +115,8 @@ export interface StoredRead {
   presentBetween?: ((from: string | undefined, to: string | undefined) => boolean) | undefined;
   /**
    * Set where `sql` is the stored column itself and may hold an infinity
-   * or not a number (a double): the compiler makes it missing
+   * or not a number (a double, or a decimal that holds them, as
+   * PostgreSQL's `numeric` does): the compiler makes it missing
    * (`Dialect.finite`) only where it is used in a way that would tell such
    * a value from missing (`Compiled.nonFinite`).
    */
@@ -343,6 +345,28 @@ export interface ReadContext {
  * is its first occurrence, and one it skips is read with the offset before
  * the change (02:30 on a night clocks go from 02:00 to 03:00 is 03:30).
  */
+/**
+ * A dialect's comparison of text by its bytes (`Dialect.textBytes`).
+ * `order` gives text, a column's or bound text, as a value that sorts and
+ * compares by the bytes of its UTF-8 text: two values of it are equal
+ * exactly when the texts are the same. Where the text a column's value is
+ * compared as differs from the value as the driver reads it (PostgreSQL's
+ * `char(n)`, read with its trailing blanks and cast to text without them),
+ * `text` gives that text, which a window reads beside the column and a
+ * place holds; where absent, a place holds the column's value, and
+ * `order` of it bound as text compares as `order` of the column does.
+ */
+export interface TextBytes {
+  order(text: Sql): Sql;
+  text?: ((value: Sql) => Sql) | undefined;
+}
+
+/** A dialect's exact text of a time and its reading back (`TimeDialect.exactTime`). */
+export interface ExactTime {
+  write(value: Compiled): Sql;
+  read(text: string, value: Compiled): Sql;
+}
+
 export interface TimeDialect {
   /**
    * A column as it is stored, as a time value. `iso-text` is read value by
@@ -394,6 +418,19 @@ export interface TimeDialect {
   storedInstant:
     | ((at: number, databaseType: string | undefined) => Sql | "before" | "after")
     | null;
+  /**
+   * A time or a date as the engine holds it, written as text that reads
+   * back as the same value, so a place in a table's reading stands exactly
+   * at a time the engine may hold finer than the millisecond it is shown to,
+   * and at a day a browser's calendar may name otherwise (one before
+   * Christ) (`Place` of `@novi/query`). `write` gives `value` as text; `read` gives text
+   * `write` gave as a value of `value`'s own kind, which `value` compares
+   * with as with itself. `value` is a time as an order sorts it
+   * (`TimeOps.sortable`): its `databaseType` is set only where it is the
+   * column itself. Null where the engine cannot give a time back exactly:
+   * a place then stops at a time and counts the rows that share it.
+   */
+  exactTime: ExactTime | null;
   /**
    * Where a conversion with a zone other than UTC holds only a range of
    * instants (MySQL's and MariaDB's `CONVERT_TZ`, InfluxDB's zone data),
@@ -590,8 +627,10 @@ export interface Dialect extends RenderTarget {
       ) => StoredRead | undefined)
     | undefined;
   /**
-   * A double made missing where it is infinite or not a number. By the
-   * rules a value past a double's range is missing; the compiler passes a
+   * A number made missing where it is infinite or not a number: a double,
+   * or a decimal that may hold one (`StoredRead.nonFinite`), which it must
+   * not compare with a double's infinity. By the rules a value past a
+   * double's range is missing; the compiler passes a
    * value that may be one (`Compiled.nonFinite`) through this where it is
    * used, not at every step of arithmetic.
    */
@@ -671,6 +710,40 @@ export interface Dialect extends RenderTarget {
   output(value: Compiled): Sql;
   /** The row limit clause. `rows` is a checked whole number. */
   limit(rows: number): Sql;
+  /**
+   * The clause that skips `rows` rows, written after the limit clause: how
+   * a table is read a window at a time. Null where the engine has none; its
+   * tables then show their first rows only.
+   */
+  offset: ((rows: number) => Sql) | null;
+  /**
+   * Whether the engine's text, as its columns hold it unless they say
+   * otherwise, compares equal only when it is the same text (its order is
+   * of bytes or code points, not a collation that sets case, accents, or
+   * blanks aside): what a result tells a table of its equality
+   * (`ResultSet.textEquality`). A column may still say otherwise (SQLite's
+   * `COLLATE NOCASE`, PostgreSQL's `citext`), so a table's reading does not
+   * rest on it (`textBytes`).
+   */
+  textOrderTotal: boolean;
+  /**
+   * How text is compared by its bytes, whatever a column's collation: what
+   * breaks ties between rows of a table without a key that are alike as the
+   * engine compares them but not the same text, so that rows Novi counts as
+   * tied are those the database does (`ReadingKey.bytes` of `@novi/query`).
+   * `own` where the engine compares text so always (no column has a
+   * collation of its own); null where it cannot be written, so such a
+   * table does not read on.
+   */
+  textBytes: TextBytes | "own" | null;
+  /**
+   * Set where the engine holds a column of a decimal type as a double, or
+   * a whole number of 64 bits (SQLite): a decimal read from it is the
+   * value it held, so a table's place compares with that double rather
+   * than its shortest digits, which name another number the engine may
+   * not hold. Undefined where its decimals are exact.
+   */
+  doubleDecimals?: true | undefined;
   /**
    * The columns, in order, by which the engine reads a table's rows at no
    * more cost than in no order, from what its driver reports of the table

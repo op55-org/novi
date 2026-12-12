@@ -1,0 +1,45 @@
+# The large tables on a phone (large-tables-prepare.mjs): "Every event",
+# 300,000 rows read on a window at a time; the card of it on "Shop floor",
+# reading on as it is scrolled; the rows grouped in the database from the
+# settings, a group opened; and "Events by region and kind", a table of 30
+# rows grouped with its totals. Prepare the installation first:
+#
+#   node scripts/walkthroughs/large-tables-prepare.mjs --base <url> --data-dir <dir>
+#   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
+#     --sizes phone --script scripts/walkthroughs/large-tables-phone.steps
+
+/question/${LARGE_QUESTION}
+  expect=css=.viz-reading [role=row][aria-rowindex="2"]
+  expect=text=/Opened/
+  wait=800
+  shot=01-reading
+  # Grouped by region from the settings, and a group opened.
+  click=role=button[name="Settings"]
+  expect=css=.question-result__panel--settings
+  click=role=button[name="Columns"]
+  click=role=combobox[name=/^Add a column to Group rows by/]
+  click=role=option[name="Region"]
+  click=role=button[name="Close Settings"]
+  expect=css=.viz-reading [role=treegrid]
+  click=css=.viz-reading [role=row][aria-expanded="false"] .hg-toggle >> nth=0
+  expect=css=.viz-reading [role=row][aria-expanded="true"]
+  expect-none=css=.viz-reading [aria-busy="true"]
+  wait=600
+  shot=02-grouped
+
+# The card reads on as it is scrolled.
+/dashboard/${LARGE_DASHBOARD}
+  expect=css=[data-card-id] .viz-reading [role=row][aria-rowindex="2"]
+  eval=(async () => { const box = document.querySelector("[data-card-id] .viz-reading"); const scroller = box.querySelector(".hg-scroller"); const read = () => Math.max(0, ...[...box.querySelectorAll(".hg-body [role=row][aria-rowindex]:not([data-state])")].map((row) => Number(row.getAttribute("aria-rowindex")))); const height = box.querySelector(".hg-body [role=row][aria-rowindex]").getBoundingClientRect().height; for (let round = 0; round < 600 && read() < 12000; round++) { const notice = box.querySelector(".hg-status"); if (notice !== null && !notice.hidden) throw new Error("The card says: " + notice.textContent); if (box.querySelector(".hg-body [role=row][data-state]") === null) scroller.scrollTop += 500 * height; await new Promise((done) => setTimeout(done, 100)); } if (read() < 12000) throw new Error("The card stopped at row " + read() + "."); })()
+  expect-none=css=[data-card-id] .viz-reading .hg-body [aria-busy="true"]
+  expect=css=[data-card-id] >> text=/Opened/
+  wait=600
+  shot=03-card
+
+# A table of 30 rows, grouped by region with its totals.
+/question/${LARGE_SUMMARY}
+  expect=css=.viz-grid [role=treegrid]
+  click=css=.viz-grid [role=row][aria-expanded="false"] .hg-toggle >> nth=1
+  expect=css=.viz-grid [role=row][aria-expanded="true"]
+  wait=600
+  shot=04-groups-here

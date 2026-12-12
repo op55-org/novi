@@ -636,6 +636,38 @@ export function describeConformance(
       expect(at(after.columns[0]?.data, 0)).toBe(4);
     });
 
+    it("does not hand over a row larger than a row may be, whatever the run may still read", async () => {
+      const read = async (maxRowBytes: number) =>
+        collect(
+          await connection.run(
+            { kind: "sql", text: engine.wideRows(5, 2000), params: [], kinds: [] },
+            options({ maxBytes: 10_000_000, maxRowBytes }),
+          ),
+          limits,
+        );
+      // Every row fits a row's bound: none counts against the next one's.
+      const fits = await read(2500);
+      expect([fits.rowCount, fits.truncated]).toEqual([5, false]);
+      // The first row's text is past it: the rows end there, cut, with the run's bytes unspent.
+      const handle = await connection.run(
+        { kind: "sql", text: engine.wideRows(5, 2000), params: [], kinds: [] },
+        options({ maxBytes: 10_000_000, maxRowBytes: 1500 }),
+      );
+      const iterator = handle.batches[Symbol.asyncIterator]();
+      let batch: DriverValue[][] = [];
+      try {
+        const first = await iterator.next();
+        batch = first.done ? [] : first.value;
+      } finally {
+        await iterator.return?.();
+      }
+      expect(batch[0]?.[1]).toEqual({ oversize: 2003 });
+      const cut = await read(1500);
+      expect([cut.rowCount, cut.truncated]).toEqual([0, true]);
+      const after = await rowsOf(await run(connection, "SELECT 4 AS four"));
+      expect(at(after.columns[0]?.data, 0)).toBe(4);
+    });
+
     it("ends a result complete, or saying it was cut, whatever bytes the engine counts", async () => {
       // A budget the rows fit exactly, by Novi's measure, as the pipeline sets one.
       const count = 1_000_000;

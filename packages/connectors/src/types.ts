@@ -411,6 +411,15 @@ export interface RunOptions {
    */
   maxBytes?: number | undefined;
   /**
+   * The most bytes (as `valueBytes` counts them) one row may hold;
+   * unlimited when absent. A row past it is treated as a row past
+   * `maxBytes`: the value that passes it is not handed over, an
+   * `OversizeValue` stands in for it, and the rows end there, cut by
+   * bytes. It keeps a reader with a large budget (a download) from taking
+   * in a value longer than the runtime's longest string.
+   */
+  maxRowBytes?: number | undefined;
+  /**
    * The most data the statement may read in the engine, in bytes as the
    * engine counts them; unlimited when absent. Only engines that enforce
    * it (`capabilities.limits.read`) use it: the statement then fails rather

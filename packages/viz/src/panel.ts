@@ -1,4 +1,4 @@
-import type { FormControl, Json, TypeFamily } from "@novi/core";
+import { type FormControl, type Json, type TypeFamily, viewGroups } from "@novi/core";
 import { family, isAdditive, isBinned, isTemporal, type VizColumn } from "./columns.ts";
 import { type ResultStats, statsOf } from "./stats.ts";
 import { covering, onePerPlace } from "./suitability.ts";
@@ -98,6 +98,12 @@ export interface ColumnFilter {
    * times: a bar at each single time is too thin to see (`barsAlong`).
    */
   grouped?: boolean | undefined;
+  /**
+   * Only columns a table's rows may be grouped by, in the page or in the
+   * database (`viewGroups`): values shown as they are stored, a time only
+   * where it is a period.
+   */
+  groupsRows?: boolean | undefined;
   /** Only columns with at least this many values in the result: a radar's spokes. */
   minValues?: number | undefined;
   /**
@@ -271,9 +277,12 @@ export function accepts(
     binned?: boolean | undefined;
     /** Whether its values are single times: times grouped by no unit. */
     single?: boolean | undefined;
+    /** Whether a table's rows may be grouped by it (`viewGroups`). */
+    groups?: boolean | undefined;
   },
 ): boolean {
   if (filter.role !== undefined && filter.role !== column.role) return false;
+  if (filter.groupsRows === true && column.groups !== true) return false;
   if (filter.grouped === true && column.single === true) return false;
   if (filter.binnable === true && column.role === "dimension" && column.binned !== true) {
     return false;
@@ -380,6 +389,7 @@ function fitting<C extends VizColumn>(control: ColumnControl, state: PanelState<
         additive: isAdditive(column),
         binned: isBinned(column),
         single: isTemporal(column) && column.unit === undefined,
+        groups: viewGroups(column),
       }) &&
       (filter.minValues === undefined || valuesOf(state.stats, column) >= filter.minValues) &&
       (filter.rowsPlaced === undefined ||

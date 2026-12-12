@@ -767,7 +767,7 @@ outside the repository needs no import by source path:
 | Statements | `checkStatement` (one statement, reading only, read by the language's declared syntax), `lex`, `leadingKeyword`, `hasWord` |
 | PostgreSQL's protocol | `WirePool`, `WireEngine`, `POSTGRES_WIRE` (PostgreSQL's own differences, to spread), `postgresTypeParser`, `postgresTypeName`, `postgresBaseType`, `postgresTemporalStorage` |
 | Servers and their forms | `serverForm`, `readServerSettings`, `ServerSettings`, `tlsOptions`, `connectChecked`, `checkedSocket`, `checkedAgent`, `ResourcePool` |
-| Settings and errors | `textSetting`, `requiredText`, `secretSetting`, `integerSetting`, `choiceSetting`, `queryFailed`, `unavailable`, `invalidSetting`, `multipleStatements`, `notReadOnly`, `emptyStatement`, `networkMessage`, `tlsMessage`, `TLS_REFUSED`, `redact`, `messageOf`, `errorField` |
+| Settings and errors | `textSetting`, `requiredText`, `secretSetting`, `integerSetting`, `choiceSetting`, `queryFailed`, `resourcesExhausted`, `isExhausted`, `unavailable`, `invalidSetting`, `multipleStatements`, `notReadOnly`, `emptyStatement`, `networkMessage`, `tlsMessage`, `TLS_REFUSED`, `redact`, `messageOf`, `errorField` |
 | Limits | `DEFAULT_STATEMENT_LIMIT` |
 
 A dialect is built from `@novi/sql`'s entry point, and the server for a
@@ -859,7 +859,9 @@ In short:
   keep nothing of a run once it is released: what lives with a connection
   (a gate, a parser, a cursor's last read) lets go of the run's rows and
   callbacks. `ByteMeter.rowLimit` says how
-  much of one row the reader may take in now: a row past it is not built
+  much of one row the reader may take in now (what the run may still
+  read, or `RunOptions.maxRowBytes` where that is less: a download reads
+  a gigabyte in all and no row of more than 64 MB): a row past it is not built
   (stop reading, and end the rows with `cutBy("bytes")`), or is handed
   over as an `OversizeValue` where its size is known without holding it.
   What arrives in pieces is scanned once, not joined and split again.
@@ -880,7 +882,13 @@ In short:
   report them late: the pipeline updates the run's record. Say nothing
   where the engine does not.
 - **Errors come from the protocol's own error messages**, never from
-  searching rows or text for words that look like one.
+  searching rows or text for words that look like one. Keep only the first
+  `MESSAGE_BYTES` of each diagnostic as it arrives (`MessageHead` or
+  `readMessage`), counting what is dropped. Pass the original length and
+  the connection's secrets to `queryFailed`, `resourcesExhausted`, or
+  `databaseDetails`. A parser failure ends its connection and fails the
+  statement. An exception thrown from a socket listener must be caught
+  there, before it can leave the event loop.
 - **Keys as the engine keeps them**: `primaryKey` only when the engine
   enforces it; a key it only declares is `declaredPrimaryKey`, and a
   foreign key it does not check has `enforced: false`; a sort key that is
@@ -919,14 +927,14 @@ statement by its label; the helpers are exported from `@novi/connectors`.
 
    <!-- held by packages/connectors/test/example/batches.ts -->
    ```ts
-   const meter = new ByteMeter(options.maxBytes);
+   const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
    let end: RunEnd | null = null;
    async function read(): Promise<DriverValue[][] | RunEnd> {
      if (end !== null) return end;
      meter.begin();
      const rows: DriverValue[][] = [];
      for (;;) {
-       // The client takes in no row longer than the run may still read.
+       // The client takes in no row longer than the run may still read, or than a row may be.
        const row = await cursor.next(meter.rowLimit);
        if (row === null || row === TOO_LONG) {
          // Null: the engine said there are no more.
@@ -962,6 +970,16 @@ statement by its label; the helpers are exported from `@novi/connectors`.
 | The caller's `return()` | `{ complete: false, cut: "stopped" }` | the stop of what still runs | the totals |
 | A cancel or the time limit | the error `query-cancelled` or `query-timeout` | the stop | the totals, once the engine has them |
 | An error from the engine | that error, translated | nothing | the totals, where the engine records them for failed statements |
+
+An error the engine gives because a statement needed more than it gives
+one (memory, or the disk its sorts may write) is `resourcesExhausted`,
+not `queryFailed`: the server reads that kind, never the engine, and a
+window of a large table that skips rows and fails so is told as the
+reading's own refusal (sort or filter to reach those rows), with none of
+the engine's words. Each driver names its engine's codes: PostgreSQL's
+and Redshift's class 53 (but too many connections), ClickHouse's 241 and
+243, the MySQL family's 1021, 1037, 1038, 1041, and 1114, DuckDB's and
+InfluxDB's messages.
 
 The connection form has a label for each setting and a placeholder where
 the format helps. Help under a control is the exception, a few words

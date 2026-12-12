@@ -41,21 +41,25 @@ export {
 } from "./drivers/server-settings.ts";
 export {
   type DatabasePosition,
+  databaseDetails,
   emptyStatement,
   errorField,
   invalidSetting,
+  isExhausted,
   messageOf,
   multipleStatements,
   networkMessage,
   notReadOnly,
   queryFailed,
   redact,
+  resourcesExhausted,
   TLS_REFUSED,
   tlsMessage,
   unavailable,
 } from "./errors.ts";
 export { type CheckedAgentOptions, checkedAgent } from "./http-agent.ts";
 export { Lines, NO_ROOM, TOO_LONG } from "./lines.ts";
+export { MESSAGE_BYTES, MessageHead, readMessage } from "./message.ts";
 export { checkedSocket, connectChecked } from "./net.ts";
 export { type PoolHooks, ResourcePool } from "./pool.ts";
 export { type RunRoom, unboundedRoom } from "./room.ts";

@@ -310,6 +310,7 @@ class SqliteConnection implements Connection {
         batchSize: BATCH_SIZE,
         maxBytes: options.maxBytes ?? Number.POSITIVE_INFINITY,
         room: left(),
+        maxRowBytes: options.maxRowBytes ?? Number.POSITIVE_INFINITY,
       });
     } catch (error) {
       control.dispose();
@@ -380,6 +381,12 @@ class SqliteConnection implements Connection {
 }
 
 function introspected(table: WorkerTable): IntrospectedTable {
+  // SQLite lets a table's primary key hold missing values, several of them, unless each of
+  // its columns is declared NOT NULL (as a table without row ids has them); one column
+  // declared INTEGER is the row's id itself, which is never missing.
+  const key = table.columns.filter((column) => column.primaryKey > 0);
+  const rowId = key.length === 1 && /^integer$/i.test(key[0]?.declaredType.trim() ?? "");
+  const enforced = key.length > 0 && (rowId || key.every((column) => column.notNull));
   return {
     schema: null,
     name: table.name,
@@ -393,9 +400,9 @@ function introspected(table: WorkerTable): IntrospectedTable {
         databaseType: column.declaredType,
         baseType: type.baseType,
         temporalStorage: type.temporalStorage,
-        nullable: !column.notNull && column.primaryKey === 0,
-        primaryKey: column.primaryKey > 0,
-        declaredPrimaryKey: false,
+        nullable: !column.notNull && !(rowId && column.primaryKey > 0),
+        primaryKey: column.primaryKey > 0 && enforced,
+        declaredPrimaryKey: column.primaryKey > 0 && !enforced,
         position,
         description: null,
       };

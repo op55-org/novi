@@ -1,7 +1,7 @@
 import { configDefaults, defineConfig } from "vitest/config";
 
 /** The tests that also read ClickHouse and MariaDB servers: those start only when one of them runs. */
-const ENGINES = ["test/combined-engines.test.ts"];
+const ENGINES = ["test/combined-engines.test.ts", "test/windows-engines.test.ts"];
 
 export default defineConfig({
   test: {
@@ -22,7 +22,8 @@ export default defineConfig({
       },
       {
         extends: true,
-        // A ClickHouse and a MariaDB server, for questions over several data sources on them.
+        // A ClickHouse and a MariaDB server, for questions over several data sources on them and
+        // tables read on in windows over each engine's values.
         test: {
           name: "engines",
           include: ENGINES,

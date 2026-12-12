@@ -50,6 +50,7 @@ import type { CachedResult } from "./cache.ts";
 import { type Executed, type ExecutionControl, OwnRefusal, TurnClock } from "./executions.ts";
 import type { MemoryHold } from "./memory.ts";
 import { type QuestionColumns, readKey } from "./metadata.ts";
+import { SEVERAL_SOURCES_READS_ON } from "./readings.ts";
 import { type Attempt, readied, WaitBudget, withRoom } from "./room.ts";
 import {
   type CompiledStatement,
@@ -532,6 +533,7 @@ function compileRest(
     decoding: compiled.decoding,
     maxRows: prepared.maxRows,
     ...(rowsOf(combined.root).order === "none" ? { someRows: { of: null } } : {}),
+    readsOn: SEVERAL_SOURCES_READS_ON,
   };
 }
 

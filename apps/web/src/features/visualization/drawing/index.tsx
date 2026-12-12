@@ -10,11 +10,17 @@ import {
   type VisualizationImplementation,
   type VizContext,
 } from "@novi/viz";
-import type { HeaderSort, TakesClick, VisualizationClickEvent } from "../contracts.ts";
+import type {
+  HeaderSort,
+  TableReading,
+  TakesClick,
+  VisualizationClickEvent,
+} from "../contracts.ts";
 import { ChartView } from "./ChartView.tsx";
 import { DrawBoundary } from "./DrawFailure.tsx";
 import { ElementView } from "./ElementView.tsx";
 import { GridView, PivotView } from "./GridView.tsx";
+import { RemoteGridView } from "./RemoteGridView.tsx";
 import { TileView } from "./TileView.tsx";
 
 export { drawsAsPicture } from "@novi/viz";
@@ -81,6 +87,8 @@ export interface DrawingViewProps {
   onRender: (() => void) | undefined;
   /** How a table's headers sort; tables only. */
   headerSort?: HeaderSort | undefined;
+  /** For a table the row limit cut that reads on: its windows. Tables only. */
+  reading?: TableReading | undefined;
   /**
    * The id of the notice beside the drawing, which describes a tile and a
    * drawing that draws itself. A chart's own description says what it does
@@ -99,6 +107,7 @@ export function DrawingView({
   takesClick,
   onRender,
   headerSort,
+  reading,
   describedBy,
 }: DrawingViewProps) {
   const { drawing } = drawn;
@@ -111,6 +120,20 @@ export function DrawingView({
     <DrawBoundary guarding={drawing}>
       {drawing.kind === "chart" ? (
         <ChartView drawing={drawing} {...common} />
+      ) : drawing.kind === "grid" && reading !== undefined ? (
+        <RemoteGridView
+          key={reading.reads.key}
+          drawing={drawing}
+          result={result}
+          reads={reading.reads}
+          sort={reading.sort}
+          label={label}
+          onClick={onClick}
+          takesClick={takesClick}
+          onRender={onRender}
+          headerSort={headerSort}
+          description={description}
+        />
       ) : drawing.kind === "grid" ? (
         <GridView drawing={drawing} headerSort={headerSort} description={description} {...common} />
       ) : drawing.kind === "pivot" ? (

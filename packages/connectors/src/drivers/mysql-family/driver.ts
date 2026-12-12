@@ -1,8 +1,9 @@
 import { isIP } from "node:net";
-import { type Json, NoviError, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
+import { NoviError, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
 import mysql from "mysql2";
 import { ByteMeter } from "../../batch-bytes.ts";
 import {
+  databaseDetails,
   errorField,
   invalidSetting,
   messageOf,
@@ -10,7 +11,7 @@ import {
   networkMessage,
   notReadOnly,
   queryFailed,
-  redact,
+  resourcesExhausted,
   tlsMessage,
   unavailable,
 } from "../../errors.ts";
@@ -462,10 +463,7 @@ class MysqlFamilyConnection implements Connection {
     switch (errno) {
       // ER_DATA_OUT_OF_RANGE: a whole number or a double past its range.
       case 1690: {
-        const details: Record<string, Json> = {
-          databaseMessage: redact(message, secrets),
-          databaseCode: String(code ?? errno),
-        };
+        const details = databaseDetails(message, { secrets, code: code ?? errno });
         return new NoviError("query-failed", NUMBER_OVERFLOW, { details });
       }
       // ER_QUERY_INTERRUPTED: KILL QUERY.
@@ -474,6 +472,18 @@ class MysqlFamilyConnection implements Connection {
       // ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION.
       case 1792:
         return notReadOnly();
+      // ER_DISK_FULL, ER_OUTOFMEMORY, ER_OUT_OF_SORTMEMORY, ER_OUT_OF_RESOURCES, and
+      // ER_RECORD_FILE_FULL, which a read-only statement meets only in its temporary tables.
+      case 1021:
+      case 1037:
+      case 1038:
+      case 1041:
+      case 1114:
+        return resourcesExhausted(
+          "The query needed more memory or temporary space than the database server gives it. Narrow it with filters, or ask an administrator to raise the server's limits.",
+          message,
+          { code: code ?? errno, secrets },
+        );
     }
     switch (code) {
       case "ER_ACCESS_DENIED_ERROR":
@@ -509,9 +519,9 @@ class MysqlFamilyConnection implements Connection {
         break;
     }
     if (errorField(error, "sqlState") !== undefined || typeof code === "string") {
-      return queryFailed(redact(message, secrets), { code });
+      return queryFailed(message, { secrets, code });
     }
-    return unavailable(redact(`Novi could not use the database: ${message}`, secrets));
+    return unavailable(`Novi could not use the database: ${message}`, secrets);
   };
 
   /**
@@ -712,7 +722,7 @@ class MysqlFamilyConnection implements Connection {
     let first: DriverValue[][];
     let done: boolean;
     let readings: Reading[] = [];
-    const meter = new ByteMeter(options.maxBytes);
+    const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
     const room = control.room;
     const gate = packetGate(connection);
     const rows = new RowQueue(gate, room, (row) => convert(row, readings));

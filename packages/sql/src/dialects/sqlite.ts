@@ -13,6 +13,7 @@ import {
   limitClause,
   nullsLast,
   numberOverflow,
+  offsetClause,
   plainOutput,
   quoteWith,
   quotientOf,
@@ -169,6 +170,8 @@ export const sqlite: Dialect = {
     ],
   },
   quoteIdentifier: quoteWith('"'),
+  // A `DECIMAL` column holds whole numbers of 64 bits and doubles.
+  doubleDecimals: true,
   // `?N` names the parameter, so one value can be written twice.
   namesParams: true,
   bind(index, value, type) {
@@ -230,6 +233,15 @@ export const sqlite: Dialect = {
     // No instant is compared as stored (`ordered`).
     finerThanMilliseconds: null,
     storedInstant: null,
+    // An instant is a number of milliseconds, which travels as the shortest text that reads back
+    // as it; a wall-clock time or a day is text already.
+    exactTime: {
+      write: (value) => value.sql,
+      read: (text, value) =>
+        value.time === "instant" && Number.isFinite(Number(text))
+          ? param(Number(text), "number")
+          : param(text, "text"),
+    },
     zoneRange: null,
     toLocal: (instant, zone) =>
       zone === "UTC"
@@ -311,6 +323,10 @@ export const sqlite: Dialect = {
   joinText: (parts) => sql`(${join(parts, " || ")})`,
   output: (value) => plainOutput(sqlite, value),
   limit: limitClause,
+  offset: offsetClause,
+  textOrderTotal: true,
+  // `BINARY` compares the bytes of the text, whatever the column's collation (`NOCASE`, `RTRIM`).
+  textBytes: { order: (text) => sql`CAST(${text} AS TEXT) COLLATE BINARY` },
   // A rowid table is kept in rowid order, which an integer primary key is,
   // and any other key has an index; SQLite reads either in order and drops
   // the sort ("Sorting By Rowid", the query planner's documentation).

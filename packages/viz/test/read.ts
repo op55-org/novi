@@ -2056,10 +2056,13 @@ function gridFaults(
   stored: StoredSettings,
 ): string[] {
   const model = createGridModel(gridModelOptions(drawing, toHercegTable(result)));
-  if (model.rowCount !== result.rowCount) {
-    return [`the table shows ${model.rowCount} rows of ${result.rowCount}`];
+  // A grouped table, every group open, shows each row once under its groups' rows.
+  if (model.groups !== null) model.expandAll();
+  const records = [...Array(model.rowCount).keys()].filter((row) => model.row(row).kind === "row");
+  if (records.length !== result.rowCount) {
+    return [`the table shows ${records.length} rows of ${result.rowCount}`];
   }
-  const faults: string[] = [];
+  const faults: string[] = groupFaults(model, result);
   // Numbers and times, each written as the column's display writes the result's value.
   model.columnLayout.forEach((column, index) => {
     const field = column.field;
@@ -2069,7 +2072,7 @@ function gridFaults(
     const display = declared(found, stored);
     const where = { locale: drawing.locale ?? "en-US", timeZone: drawing.timeZone ?? "UTC" };
     const values = numbersOf(result, field);
-    for (let row = 0; row < model.rowCount; row++) {
+    for (const row of records) {
       const value = values[model.rowAt(row)] ?? Number.NaN;
       // A missing value is written as the grid writes them all.
       if (!Number.isFinite(value)) continue;
@@ -2086,6 +2089,34 @@ function gridFaults(
       }
     }
   });
+  return faults;
+}
+
+/**
+ * Faults of a grouped table's group rows, every group open: each says how
+ * many rows it holds, and that many rows stand below it before the next
+ * group of its level or above.
+ */
+function groupFaults(model: ReturnType<typeof createGridModel>, result: ResultSet): string[] {
+  if (model.groups === null) return [];
+  const faults: string[] = [];
+  let top = 0;
+  for (let row = 0; row < model.rowCount; row++) {
+    const header = model.row(row);
+    if (header.kind !== "group") continue;
+    if (header.level === 1) top += header.rows;
+    let below = 0;
+    for (let next = row + 1; next < model.rowCount; next++) {
+      const shown = model.row(next);
+      if (shown.kind === "group" && shown.level <= header.level) break;
+      if (shown.kind === "row") below++;
+    }
+    if (below !== header.rows) {
+      faults.push(`the group ${JSON.stringify(header.key)} says ${header.rows} rows over ${below}`);
+      break;
+    }
+  }
+  if (top !== result.rowCount) faults.push(`the groups hold ${top} rows of ${result.rowCount}`);
   return faults;
 }
 

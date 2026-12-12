@@ -31,6 +31,7 @@ import {
   noList,
   nullsLast,
   numberOverflow,
+  offsetClause,
   PAST_MILLISECONDS,
   quoted,
   quoteWith,
@@ -982,6 +983,8 @@ export const influxdb: Dialect = {
     ordered: new Set(["instant", "date", "epoch-seconds", "epoch-ms"]),
     finerThanMilliseconds,
     storedInstant,
+    // Not written for InfluxDB: a place stops at a time and counts the rows at it.
+    exactTime: null,
     // Every instant stored converts up to `ZONES_END`; `fromLocal` reads a
     // day either side of a reading, so the span sure to be read in full
     // ends two days before it.
@@ -1059,6 +1062,10 @@ export const influxdb: Dialect = {
   output: (value) =>
     value.time === undefined ? value.sql : influxdb.time.output(value.sql, value.time),
   limit: limitClause,
+  offset: offsetClause,
+  textOrderTotal: true,
+  // Strings compare by their bytes, and no column has a collation of its own.
+  textBytes: "own",
   // No order is free: files are sorted by tags and time, but an order is
   // a sort merged across them, and rows still in memory are not sorted.
   mapError,

@@ -1,4 +1,6 @@
 import type { ClickedValue, ResultSet } from "@novi/core";
+import type { WindowReader } from "@novi/viz";
+import type { KeptView } from "./keptView.ts";
 
 /**
  * What the page knows of a query's run, as a `Visualization` is given it.
@@ -50,6 +52,12 @@ export interface VisualizationClickEvent {
    */
   anchor: ScreenRect;
   cause: "pointer" | "keyboard";
+  /**
+   * Aborts once the values clicked stop standing for what is on screen (a
+   * table's reading that ended): the page closes the menu it opened for
+   * the click. Absent where they stand as long as the answer does.
+   */
+  ends?: AbortSignal | undefined;
 }
 
 /**
@@ -103,4 +111,35 @@ export interface ColumnSort {
 export interface HeaderSort {
   sorted: readonly ColumnSort[];
   onSort?: ((sorted: ColumnSort[]) => void) | undefined;
+}
+
+/**
+ * How a table the row limit cut reads on: windows of the answer shown,
+ * which the page asks the server for. `key` names what is read (the
+ * question, card, or query, at what revision and with what values);
+ * another key is another table, read from its start.
+ */
+export interface TableReads {
+  key: string;
+  read: WindowReader;
+  /**
+   * Refresh: the page reads what the table shows again as opening it does
+   * (the question or dashboard as it is now, run past the cache), and gives
+   * the table the new answer, its columns included.
+   */
+  refresh: () => void;
+  /**
+   * How a person left the table, which the page keeps beyond one key (the
+   * dashboard's filters' values) and shares between the grids that show
+   * it (a card, and the card opened large); its download follows the order
+   * on screen (`KeptView.downloadSort`). Without it, each table starts as
+   * the page orders it.
+   */
+  view?: KeptView | undefined;
+}
+
+/** A table that reads on, as a drawing is given it: its windows, and a sort a header chose first. */
+export interface TableReading {
+  reads: TableReads;
+  sort?: readonly ColumnSort[] | undefined;
 }

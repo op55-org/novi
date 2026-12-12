@@ -17,6 +17,7 @@ import {
   textSetting,
 } from "../../config.ts";
 import {
+  databaseDetails,
   emptyStatement,
   errorField,
   invalidSetting,
@@ -25,12 +26,13 @@ import {
   networkMessage,
   notReadOnly,
   queryFailed,
-  redact,
+  resourcesExhausted,
   tlsMessage,
   unavailable,
 } from "../../errors.ts";
 import { checkedAgent } from "../../http-agent.ts";
 import { Lines, NO_ROOM, TOO_LONG } from "../../lines.ts";
+import { MESSAGE_BYTES, readMessage } from "../../message.ts";
 import {
   type BatchSource,
   BatchStream,
@@ -90,8 +92,6 @@ import {
 const ROWS_PER_BATCH = 2000;
 /** The longest line of a statement of Novi's own (the catalog, the version) the driver reads. */
 const OWN_LINE_BYTES = 16 * 1024 * 1024;
-/** The most of an error's text the driver reads. */
-const ERROR_BYTES = 64 * 1024;
 /** A pooled connection unused this long is closed, before the server's own idle limit. */
 const IDLE_SOCKET_MS = 2500;
 /** The time limit for reading the catalog and testing the connection. */
@@ -356,9 +356,12 @@ export function influxdbDriver(): Driver {
 /** A response the server refused, with its status and the error it wrote. */
 class ServerError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** The bytes of the whole body, where the message is only its head. */
+  readonly bytes: number | undefined;
+  constructor(status: number, message: string, bytes?: number) {
     super(message);
     this.status = status;
+    this.bytes = bytes;
   }
 }
 
@@ -427,7 +430,7 @@ class InfluxdbConnection implements Connection {
       );
     }
     if (/aborted|socket hang up|ECONNRESET/i.test(message)) return endedEarly();
-    return unavailable(redact(`Novi could not use InfluxDB: ${message}`, secrets));
+    return unavailable(`Novi could not use InfluxDB: ${message}`, secrets);
   };
 
   /**
@@ -485,8 +488,8 @@ class InfluxdbConnection implements Connection {
       request.end(payload);
     });
     if (response.statusCode === 200) return response;
-    const text = await readError(response);
-    throw new ServerError(response.statusCode ?? 0, text);
+    const refused = await readError(response);
+    throw new ServerError(response.statusCode ?? 0, refused.text, refused.bytes);
   }
 
   /**
@@ -751,7 +754,7 @@ class InfluxdbConnection implements Connection {
     });
     // Each row is counted in the run's room as it is read.
     const { room } = control;
-    const meter = new ByteMeter(options.maxBytes, room);
+    const meter = new ByteMeter(options.maxBytes, options.maxRowBytes, room);
     let lines: Lines;
     let response: http.IncomingMessage;
     let columns: RunColumn[];
@@ -1123,17 +1126,26 @@ async function readText(response: http.IncomingMessage, limit: number): Promise<
   return Buffer.concat(pieces).subarray(0, limit).toString("utf8");
 }
 
-/** The error a refused response carries: `{"error": "…"}`, or plain text. */
-async function readError(response: http.IncomingMessage): Promise<string> {
-  const text = (await readText(response, ERROR_BYTES).catch(() => "")).trim();
+/**
+ * The error a refused response carries: `{"error": "…"}`, or plain text.
+ * At most `MESSAGE_BYTES` of the body are kept; the rest is counted and
+ * dropped as it arrives, and `bytes` then says how long it was.
+ */
+async function readError(
+  response: http.IncomingMessage,
+): Promise<{ text: string; bytes?: number }> {
+  const head = await readMessage(response as AsyncIterable<Buffer>).catch(() => null);
+  if (head === null) return { text: "" };
+  const text = head.text().trim();
+  if (head.bytes > MESSAGE_BYTES) return { text, bytes: head.bytes };
   try {
     const value: unknown = JSON.parse(text);
     const error = errorField(value, "error");
-    if (typeof error === "string") return error;
+    if (typeof error === "string") return { text: error };
   } catch {
     // Plain text.
   }
-  return text;
+  return { text };
 }
 
 /** A refusal from the server as a `NoviError`, by its status and what it wrote. */
@@ -1142,7 +1154,7 @@ function serverFailure(
   settings: Settings,
   secrets: readonly string[],
 ): NoviError {
-  const message = redact(error.message, secrets);
+  const message = error.message;
   switch (error.status) {
     case 401:
     case 403:
@@ -1175,16 +1187,21 @@ function serverFailure(
         return new NoviError(
           "query-failed",
           "This question reaches more of the table's files than InfluxDB reads in one query: InfluxDB 3 Core reads about three days of a table by default. Filter it to a shorter time, or ask an administrator to raise InfluxDB's --query-file-limit.",
-          { details: { databaseMessage: message, reason: "file-limit" } },
+          {
+            details: {
+              ...databaseDetails(message, { secrets, bytes: error.bytes }),
+              reason: "file-limit",
+            },
+          },
         );
       }
       if (/Resources exhausted/i.test(message)) {
-        return new NoviError(
-          "query-failed",
+        return resourcesExhausted(
           "InfluxDB ran out of the memory it gives one query. Narrow the question with filters, or group it into fewer rows.",
-          { details: { databaseMessage: message } },
+          message,
+          { secrets, bytes: error.bytes },
         );
       }
-      return queryFailed(message, { code: error.status });
+      return queryFailed(message, { secrets, code: error.status, bytes: error.bytes });
   }
 }
