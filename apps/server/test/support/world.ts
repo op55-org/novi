@@ -1,3 +1,5 @@
+import { PGlite } from "@electric-sql/pglite";
+import type { BaseType } from "@novi/core";
 import {
   attr,
   call,
@@ -15,7 +17,7 @@ import {
   ROOT_COLLECTION_ID,
   type StructuredQuery,
 } from "@novi/core";
-import type { FakeTable } from "./fake-driver.ts";
+import type { FakeAnswer, FakeTable } from "./fake-driver.ts";
 import {
   changePerson,
   createTestServer,
@@ -44,6 +46,10 @@ import { listedTables } from "./tables.ts";
  * Collections under the root (Everyone `view`, Analysts `edit`): Shared
  * (inherits), Finance (Everyone `none`, Analysts `view`), and Sales team
  * (Everyone `none`, Sales `edit`).
+ *
+ * The fake engine runs no statement unless the world is built with `rows`:
+ * then the tables hold `ROWS` in an embedded PostgreSQL (PGlite), and every
+ * statement runs there, windows of a table included.
  */
 export interface World {
   server: TestServer;
@@ -119,8 +125,103 @@ const TABLES: FakeTable[] = [
   },
 ];
 
-export async function buildWorld(options: TestServerOptions = {}): Promise<World> {
-  const server = await createTestServer(options);
+/** The rows the tables hold in a world built with `rows`, in PostgreSQL. */
+const ROWS = `
+  create schema hr;
+  create table public.customers (id integer primary key, name text);
+  create table public.orders (
+    id integer primary key,
+    customer_id integer references public.customers (id),
+    region text,
+    total numeric
+  );
+  create table hr.salaries (id integer primary key, amount numeric);
+  insert into public.customers values (1, 'Ada'), (2, 'Bo');
+  insert into public.orders values
+    (1, 1, 'EMEA', 120.50), (2, 2, 'APAC', 80), (3, 1, 'EMEA', 15.25), (4, 2, 'AMER', 300);
+  insert into hr.salaries values (1, 52000), (2, 61000), (3, 74500.50);
+`;
+
+/** PostgreSQL's types a statement over `ROWS` answers, by OID: their names and base types. */
+const TYPES: Record<number, { name: string; baseType: BaseType }> = {
+  16: { name: "bool", baseType: "boolean" },
+  20: { name: "int8", baseType: "integer" },
+  21: { name: "int2", baseType: "integer" },
+  23: { name: "int4", baseType: "integer" },
+  25: { name: "text", baseType: "string" },
+  701: { name: "float8", baseType: "float" },
+  1043: { name: "varchar", baseType: "string" },
+  1700: { name: "numeric", baseType: "decimal" },
+};
+
+/**
+ * Values as the PostgreSQL driver hands them over (`DriverValue`): booleans,
+ * small integers, and doubles as JavaScript values, the rest as PostgreSQL's
+ * text, so a statement's answer here is the answer the driver would give.
+ */
+const PARSERS = {
+  16: (value: string) => value === "t",
+  20: (value: string) => value,
+  21: Number,
+  23: Number,
+  701: Number,
+  1700: (value: string) => value,
+};
+
+/** A value of `PARSERS`' making, as a driver hands it over. */
+function driverValue(value: unknown): FakeAnswer["rows"][number][number] {
+  if (value === null || ["string", "number", "boolean"].includes(typeof value)) {
+    return value as string | number | boolean | null;
+  }
+  throw new Error(`The world's engine answered a value it cannot hand over: ${String(value)}.`);
+}
+
+/** Runs statements over `ROWS` in PGlite, as `FakeState.runs`; `close` ends it. */
+async function rowsEngine(): Promise<{
+  runs: (text: string, params: readonly unknown[]) => Promise<FakeAnswer>;
+  close: () => Promise<void>;
+}> {
+  const database = await PGlite.create();
+  await database.exec(ROWS);
+  return {
+    async runs(text, params) {
+      const answer = await database.query<unknown[]>(text, [...params], {
+        rowMode: "array",
+        parsers: PARSERS,
+      });
+      return {
+        columns: answer.fields.map((field) => {
+          const type = TYPES[field.dataTypeID];
+          if (type === undefined) {
+            throw new Error(`The world's engine answers no column of type ${field.dataTypeID}.`);
+          }
+          return { name: field.name, databaseType: type.name, baseType: type.baseType };
+        }),
+        rows: answer.rows.map((row) => row.map(driverValue)),
+      };
+    },
+    close: () => database.close(),
+  };
+}
+
+/** How a world is built: its server's options, and whether its tables hold `ROWS`. */
+export interface WorldOptions extends TestServerOptions {
+  /** Whether the fake engine runs statements over `ROWS` in PGlite; it runs none when absent. */
+  rows?: boolean;
+}
+
+export async function buildWorld(options: WorldOptions = {}): Promise<World> {
+  const { rows = false, ...serverOptions } = options;
+  const server = await createTestServer(serverOptions);
+  if (rows) {
+    const engine = await rowsEngine();
+    server.fake.runs = engine.runs;
+    const stop = server.stop;
+    server.stop = async () => {
+      await stop();
+      await engine.close();
+    };
+  }
   const admin = await server.setupAdmin();
   const analysts = await makeGroup(admin, "Analysts");
   const sales = await makeGroup(admin, "Sales");

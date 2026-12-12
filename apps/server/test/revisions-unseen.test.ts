@@ -8,7 +8,7 @@ import {
 } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { revisionOf } from "./support/server.ts";
+import { revisionOf, type TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
@@ -27,6 +27,17 @@ import { buildWorld, type World } from "./support/world.ts";
  * ends in an `error` event and holds no `result` or `window` event before
  * it; and the two revisions are answered alike when the streams are the
  * same but for the run's id, which differs between any two runs.
+ *
+ * A refusal counts only as the access module gives it, by its code
+ * (`forbidden`, `not-found`): a route refused for anything else (a request
+ * it cannot read, an engine that runs nothing) would pass the walk however
+ * it treats access. So each request is also sent by someone who may see
+ * the thing, the administrator, who must get past access: at a stale
+ * revision, which a route that changes something refuses after access
+ * without changing it, and, for a route that only reads (a download, a
+ * window), at the current one, which it answers. The world's engine runs
+ * statements, a run keeps two rows, and the windows' view sorts by the
+ * key, so a window route answers a window of rows read on past the run's.
  *
  * Someone who may change a question but not see its data is told its
  * revision: every change they may make answers with its outline, which
@@ -48,105 +59,118 @@ interface Thing {
   revision: () => Promise<number>;
 }
 
-/** A window route's view and first window: the table in its own order, its first rows. */
-const TABLE_VIEW = { version: 1, sort: [] };
+/** A window route's view and first window: the table sorted by its key, its first rows. */
+const TABLE_VIEW = { version: 1, sort: [{ column: "id", direction: "asc" }] };
 const FIRST_WINDOW = { part: "rows", parent: [], after: null, skip: 0, limit: 10 };
 
-/** Each route whose request carries a revision: what its revision is of, and the request. */
-const SAMPLES: Record<string, { kind: Kind; input: (thing: Thing, revision: number) => unknown }> =
-  {
-    "PATCH /api/v1/collections/:id": {
-      kind: "collection",
-      input: (thing, revision) => ({ params: { id: thing.id }, body: { revision, name: "x" } }),
-    },
-    "POST /api/v1/collections/:id/move": {
-      kind: "collection",
-      input: (thing, revision) => ({
-        params: { id: thing.id },
-        body: { revision, parentId: viewerPersonal },
-      }),
-    },
-    "POST /api/v1/collections/:id/trash": {
-      kind: "collection",
-      input: (thing, revision) => ({ params: { id: thing.id }, body: { revision } }),
-    },
-    "POST /api/v1/collections/:id/restore": {
-      kind: "collection",
-      input: (thing, revision) => ({ params: { id: thing.id }, body: { revision } }),
-    },
-    "PUT /api/v1/dashboards/:id": {
-      kind: "dashboard",
-      input: (thing, revision) => ({
-        params: { id: thing.id },
-        body: { revision, name: "x", description: null, parameters: [], tabs: [], cards: [] },
-      }),
-    },
-    "POST /api/v1/dashboards/:id/move": {
-      kind: "dashboard",
-      input: (thing, revision) => ({
-        params: { id: thing.id },
-        body: { revision, collectionId: viewerPersonal },
-      }),
-    },
-    "POST /api/v1/dashboards/:id/trash": {
-      kind: "dashboard",
-      input: (thing, revision) => ({ params: { id: thing.id }, body: { revision } }),
-    },
-    "POST /api/v1/dashboards/:id/restore": {
-      kind: "dashboard",
-      input: (thing, revision) => ({ params: { id: thing.id }, body: { revision } }),
-    },
-    "PATCH /api/v1/questions/:id": {
-      kind: "question",
-      input: (thing, revision) => ({ params: { id: thing.id }, body: { revision, name: "x" } }),
-    },
-    "POST /api/v1/questions/:id/move": {
-      kind: "question",
-      input: (thing, revision) => ({
-        params: { id: thing.id },
-        body: { revision, collectionId: viewerPersonal },
-      }),
-    },
-    "POST /api/v1/questions/:id/trash": {
-      kind: "question",
-      input: (thing, revision) => ({ params: { id: thing.id }, body: { revision } }),
-    },
-    "POST /api/v1/questions/:id/restore": {
-      kind: "question",
-      input: (thing, revision) => ({ params: { id: thing.id }, body: { revision } }),
-    },
-    "POST /api/v1/questions/:id/download": {
-      kind: "question",
-      input: (thing, revision) => ({ params: { id: thing.id }, body: { format: "csv", revision } }),
-    },
-    "POST /api/v1/questions/:id/window": {
-      kind: "question",
-      input: (thing, revision) => ({
-        params: { id: thing.id },
-        body: { revision, view: TABLE_VIEW, window: FIRST_WINDOW, reading: null },
-      }),
-    },
-    "POST /api/v1/dashboards/:id/cards/:cardId/window": {
-      kind: "card",
-      input: (thing, revision) => ({
-        params: { id: thing.id, cardId: thing.cardId },
-        body: {
-          revision: overviewRevision,
-          questionRevision: revision,
-          view: TABLE_VIEW,
-          window: FIRST_WINDOW,
-          reading: null,
-        },
-      }),
-    },
-    "POST /api/v1/dashboards/:id/cards/:cardId/download": {
-      kind: "card",
-      input: (thing, revision) => ({
-        params: { id: thing.id, cardId: thing.cardId },
-        body: { format: "csv", revision: overviewRevision, questionRevision: revision },
-      }),
-    },
-  };
+/** The codes the access module refuses with. */
+const ACCESS_REFUSALS = ["forbidden", "not-found"];
+
+/**
+ * Each route whose request carries a revision: what its revision is of, the
+ * request, and whether the route only reads (changes nothing), so someone
+ * who may see the thing is answered at the current revision.
+ */
+const SAMPLES: Record<
+  string,
+  { kind: Kind; reads?: true; input: (thing: Thing, revision: number) => unknown }
+> = {
+  "PATCH /api/v1/collections/:id": {
+    kind: "collection",
+    input: (thing, revision) => ({ params: { id: thing.id }, body: { revision, name: "x" } }),
+  },
+  "POST /api/v1/collections/:id/move": {
+    kind: "collection",
+    input: (thing, revision) => ({
+      params: { id: thing.id },
+      body: { revision, parentId: viewerPersonal },
+    }),
+  },
+  "POST /api/v1/collections/:id/trash": {
+    kind: "collection",
+    input: (thing, revision) => ({ params: { id: thing.id }, body: { revision } }),
+  },
+  "POST /api/v1/collections/:id/restore": {
+    kind: "collection",
+    input: (thing, revision) => ({ params: { id: thing.id }, body: { revision } }),
+  },
+  "PUT /api/v1/dashboards/:id": {
+    kind: "dashboard",
+    input: (thing, revision) => ({
+      params: { id: thing.id },
+      body: { revision, name: "x", description: null, parameters: [], tabs: [], cards: [] },
+    }),
+  },
+  "POST /api/v1/dashboards/:id/move": {
+    kind: "dashboard",
+    input: (thing, revision) => ({
+      params: { id: thing.id },
+      body: { revision, collectionId: viewerPersonal },
+    }),
+  },
+  "POST /api/v1/dashboards/:id/trash": {
+    kind: "dashboard",
+    input: (thing, revision) => ({ params: { id: thing.id }, body: { revision } }),
+  },
+  "POST /api/v1/dashboards/:id/restore": {
+    kind: "dashboard",
+    input: (thing, revision) => ({ params: { id: thing.id }, body: { revision } }),
+  },
+  "PATCH /api/v1/questions/:id": {
+    kind: "question",
+    input: (thing, revision) => ({ params: { id: thing.id }, body: { revision, name: "x" } }),
+  },
+  "POST /api/v1/questions/:id/move": {
+    kind: "question",
+    input: (thing, revision) => ({
+      params: { id: thing.id },
+      body: { revision, collectionId: viewerPersonal },
+    }),
+  },
+  "POST /api/v1/questions/:id/trash": {
+    kind: "question",
+    input: (thing, revision) => ({ params: { id: thing.id }, body: { revision } }),
+  },
+  "POST /api/v1/questions/:id/restore": {
+    kind: "question",
+    input: (thing, revision) => ({ params: { id: thing.id }, body: { revision } }),
+  },
+  "POST /api/v1/questions/:id/download": {
+    kind: "question",
+    reads: true,
+    input: (thing, revision) => ({ params: { id: thing.id }, body: { format: "csv", revision } }),
+  },
+  "POST /api/v1/questions/:id/window": {
+    kind: "question",
+    reads: true,
+    input: (thing, revision) => ({
+      params: { id: thing.id },
+      body: { revision, view: TABLE_VIEW, window: FIRST_WINDOW, reading: null },
+    }),
+  },
+  "POST /api/v1/dashboards/:id/cards/:cardId/window": {
+    kind: "card",
+    reads: true,
+    input: (thing, revision) => ({
+      params: { id: thing.id, cardId: thing.cardId },
+      body: {
+        revision: overviewRevision,
+        questionRevision: revision,
+        view: TABLE_VIEW,
+        window: FIRST_WINDOW,
+        reading: null,
+      },
+    }),
+  },
+  "POST /api/v1/dashboards/:id/cards/:cardId/download": {
+    kind: "card",
+    reads: true,
+    input: (thing, revision) => ({
+      params: { id: thing.id, cardId: thing.cardId },
+      body: { format: "csv", revision: overviewRevision, questionRevision: revision },
+    }),
+  },
+};
 
 let world: World;
 let viewerPersonal = "";
@@ -154,7 +178,8 @@ let overviewRevision = 1;
 const things: Thing[] = [];
 
 beforeAll(async () => {
-  world = await buildWorld();
+  // Two rows a run, so a window of a table of more reads on past them.
+  world = await buildWorld({ rows: true, runLimits: { maxRows: 2 } });
   const { admin, ids } = world;
   viewerPersonal = (await world.viewer.me()).user.personalCollectionId;
   const board = await admin.ok(dashboardRoutes.create, {
@@ -212,28 +237,40 @@ function told(body: unknown): string {
 }
 
 /**
- * Whether an answer refused: an error status, or, for a route that streams
- * its answer as a run does, a stream that ends in an `error` event with no
- * answer (`result`, `window`) before it.
+ * The code of an answer's refusal, or null when it answered: an error
+ * status's code, or, for a route that streams its answer as a run does, the
+ * code of the `error` event its stream ends in with no answer (`result`,
+ * `window`) before it.
  */
-function refused(answer: { status: number; body: string }): boolean {
-  if (answer.status !== 200) return true;
-  const text: unknown = JSON.parse(answer.body);
-  if (typeof text !== "string") return false;
-  const types = text
+function refusal(answer: { status: number; body: string }): string | null {
+  const body: unknown = JSON.parse(answer.body);
+  if (answer.status !== 200) return codeOf(body) ?? `status ${answer.status}`;
+  if (typeof body !== "string") return null;
+  const events = body
     .trim()
     .split("\n")
     .map((line): unknown => {
       try {
-        const event: unknown = JSON.parse(line);
-        return typeof event === "object" && event !== null && "type" in event
-          ? event.type
-          : undefined;
+        return JSON.parse(line);
       } catch {
         return undefined;
       }
     });
-  return types.at(-1) === "error" && !types.includes("result") && !types.includes("window");
+  const types = events.map((event) =>
+    typeof event === "object" && event !== null && "type" in event ? event.type : undefined,
+  );
+  if (types.at(-1) !== "error" || types.includes("result") || types.includes("window")) {
+    return null;
+  }
+  return codeOf(events.at(-1)) ?? "an error without a code";
+}
+
+/** The code of an error body or an `error` event: `{ error: { code } }`. */
+function codeOf(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null || !("error" in value)) return undefined;
+  const error = value.error;
+  if (typeof error !== "object" || error === null || !("code" in error)) return undefined;
+  return typeof error.code === "string" ? error.code : undefined;
 }
 
 /** Every route contract the API has. */
@@ -289,14 +326,15 @@ describe("a revision, to someone who may not see what it is of", () => {
       }
       for (const thing of things.filter((each) => each.kind === sample.kind)) {
         const current = await thing.revision();
-        const answers = [];
-        for (const sent of [current, current + 7]) {
-          const answer = await world.viewer.call(
+        const ask = async (client: TestClient, sent: number) => {
+          const answer = await client.call(
             route,
             sample.input(thing, sent) as RouteInput<RouteContract>,
           );
-          answers.push({ status: answer.status, body: told(answer.body) });
-        }
+          return { status: answer.status, body: told(answer.body) };
+        };
+        const answers = [];
+        for (const sent of [current, current + 7]) answers.push(await ask(world.viewer, sent));
         compared++;
         const [now, stale] = answers;
         if (JSON.stringify(now) !== JSON.stringify(stale)) {
@@ -304,11 +342,32 @@ describe("a revision, to someone who may not see what it is of", () => {
             `${key}, ${thing.label}: ${JSON.stringify(now)} at the current revision, ${JSON.stringify(stale)} at a stale one`,
           );
         }
-        expect({ key, thing: thing.label, refused: now !== undefined && refused(now) }).toEqual({
+        const refused = now === undefined ? "no answer" : refusal(now);
+        expect({
           key,
           thing: thing.label,
-          refused: true,
+          refused: ACCESS_REFUSALS.includes(refused ?? ""),
+        }).toEqual({ key, thing: thing.label, refused: true });
+        // Someone who may see it gets past access: a stale revision is refused for
+        // being stale, and a route that only reads answers the current one.
+        const allowedStale = refusal(await ask(world.admin, current + 7));
+        expect({ key, thing: thing.label, stale: allowedStale }).toEqual({
+          key,
+          thing: thing.label,
+          stale: "conflict",
         });
+        if (sample.reads) {
+          const answer = await ask(world.admin, current);
+          // A window route answers with a window of rows read on past the run's.
+          const windowed =
+            !route.path.endsWith("/window") || /"type\\":\\"window\\"/.test(answer.body);
+          expect({ key, thing: thing.label, answered: refusal(answer), windowed }).toEqual({
+            key,
+            thing: thing.label,
+            answered: null,
+            windowed: true,
+          });
+        }
       }
     }
     expect(differences).toEqual([]);

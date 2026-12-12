@@ -4,8 +4,11 @@ import {
   createConnectContext,
   DEFAULT_STATEMENT_LIMIT,
   type Driver,
+  type DriverValue,
   type IntrospectedColumn,
   type IntrospectedTable,
+  type RunColumn,
+  type RunEnd,
 } from "@novi/connectors";
 import { type FormValue, type NativeSyntax, NoviError, type SessionNeeds } from "@novi/core";
 
@@ -76,6 +79,18 @@ export interface FakeState {
   resumes?: boolean;
   /** Where each listing was asked to begin (`after`), newest last. */
   starts: ({ schema: string | null; name: string } | undefined)[];
+  /**
+   * Runs a statement, for a test whose tables hold rows (`buildWorld` with
+   * `rows`): its columns and every row. When absent, a statement is
+   * refused as `unsupported`.
+   */
+  runs?: (text: string, params: readonly unknown[]) => Promise<FakeAnswer>;
+}
+
+/** A statement's answer, from `FakeState.runs`. */
+export interface FakeAnswer {
+  columns: RunColumn[];
+  rows: DriverValue[][];
 }
 
 export function fakeState(tables: FakeTable[] = []): FakeState {
@@ -199,11 +214,22 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
             yield tables.slice(start, start + size);
           }
         },
-        async run() {
+        async run(request, options) {
           if (state.unreachable !== undefined) {
             throw new NoviError("datasource-unavailable", state.unreachable);
           }
-          throw new NoviError("unsupported", "The fake driver does not run queries.");
+          if (state.runs === undefined || request.kind !== "sql") {
+            throw new NoviError("unsupported", "The fake driver does not run queries.");
+          }
+          const answer = await state.runs(
+            String(request.text),
+            request.params as readonly unknown[],
+          );
+          async function* batches(): AsyncGenerator<DriverValue[][], RunEnd> {
+            if (answer.rows.length > 0) yield answer.rows;
+            return { complete: true };
+          }
+          return { columns: answer.columns, batches: batches(), engineId: options.runId };
         },
         async close() {
           state.closes++;
