@@ -1,3 +1,4 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { valueAt } from "@novi/core";
@@ -135,6 +136,45 @@ describe("SQLite specifics", () => {
       "decimal",
       "datetime",
     ]);
+  });
+
+  it("names and types a statement's columns as it reads them, after another connection replaced a view", async () => {
+    const dir = mkdtempSync(join(root, "replaced-"));
+    const file = join(dir, "replaced.sqlite");
+    const writer = new DatabaseSync(file);
+    writer.exec(
+      "CREATE TABLE facts (id INTEGER, status TEXT, total REAL); INSERT INTO facts VALUES (1, 'a', 1.5); CREATE VIEW shown AS SELECT id, status, total FROM facts",
+    );
+    const connection = await sqliteDriver().connect({ path: file }, context);
+    try {
+      const columns = async () => {
+        const handle = await connection.run(
+          { kind: "sql", text: "SELECT * FROM shown", params: [] },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
+        );
+        for await (const _ of handle.batches) {
+          // Read to the end, so the connection is given back.
+        }
+        return handle.columns.map(({ name, databaseType }) => [name, databaseType]);
+      };
+      expect(await columns()).toEqual([
+        ["id", "INTEGER"],
+        ["status", "TEXT"],
+        ["total", "REAL"],
+      ]);
+      writer.exec(
+        "DROP VIEW shown; CREATE VIEW shown AS SELECT id, total AS status, status AS label FROM facts",
+      );
+      expect(await columns()).toEqual([
+        ["id", "INTEGER"],
+        ["status", "REAL"],
+        ["label", "TEXT"],
+      ]);
+    } finally {
+      await connection.close();
+      writer.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("refuses ATTACH, temporary tables, and settings even through a read-only connection", async () => {

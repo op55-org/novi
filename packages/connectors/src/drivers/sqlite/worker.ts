@@ -260,13 +260,16 @@ export function sqliteWorkerMain(
       case "run": {
         closeCursor();
         const statement = database().prepare(request.sql);
+        cursor = statement.iterate(...request.params) as Iterator<unknown>;
+        remaining = request.maxBytes;
+        const batch = readBatch(request.batchSize);
+        // Its columns once it has stepped: a statement prepared on a schema another connection has
+        // since changed (a view replaced) is prepared again at its first step, and only then names
+        // and types its columns as it reads them.
         columns = statement.columns().map((column) => ({
           name: column.name,
           declaredType: column.type ?? null,
         }));
-        cursor = statement.iterate(...request.params) as Iterator<unknown>;
-        remaining = request.maxBytes;
-        const batch = readBatch(request.batchSize);
         return { ok: true, type: "rows", columns, ...batch };
       }
       case "next":
