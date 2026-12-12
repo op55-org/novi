@@ -58,9 +58,10 @@ describe("losing an engine during a request", { timeout: 60_000 }, () => {
         expect((await run(sql(id, "SELECT 1 AS one"))).rowCount).toBe(1);
       } finally {
         held.release();
+        // A later case can ask the same question. Never leave it joined to this run.
+        expect((await other).rowCount).toBe(7);
+        await free();
       }
-      expect((await other).rowCount).toBe(7);
-      await free();
     },
   );
 
