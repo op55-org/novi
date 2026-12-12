@@ -91,6 +91,35 @@ export function renderNative(
 }
 
 /**
+ * A statement that reads none of a question in SQL's rows and returns its
+ * columns as its text names and types them now: the text as a subquery,
+ * limited to no rows, which the engine plans and does not read. Where
+ * `positional` gives how many columns the question was run with, they are
+ * renamed by position, as a question built on it reads them, for text
+ * whose columns share a name (which MariaDB and MySQL refuse in a
+ * subquery): then the engine refuses another number of columns, and their
+ * names say nothing.
+ */
+export function describeNative(
+  query: NativeQuery,
+  values: ParameterValues,
+  dialect: Dialect,
+  options: NativeOptions,
+  positional?: number,
+): RenderedSql {
+  const text = nativeFragment(query, values, dialect, { ...options, nested: true });
+  const limit = dialect.limit(0);
+  if (positional === undefined) {
+    return render(sql`SELECT * FROM (\n${text}\n) AS d0\n${limit}`, dialect);
+  }
+  const names = Array.from({ length: positional }, (_, index) => raw(`c${index}`));
+  return render(
+    sql`WITH d0 (${join(names, ", ")}) AS (\n${text}\n)\nSELECT * FROM d0\n${limit}`,
+    dialect,
+  );
+}
+
+/**
  * `renderNative` as a fragment, so a native question can be inlined in
  * another statement. A field filter is written by the language's dialect;
  * a language without one refuses field filters.

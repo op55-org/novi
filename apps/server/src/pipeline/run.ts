@@ -2,14 +2,17 @@ import { createHash } from "node:crypto";
 import {
   type Collected,
   type CollectedColumn,
+  type Connection,
   collect,
   type Driver,
   type DriverValue,
   isExhausted,
   type Kept,
   keep as keepValues,
+  type RunColumn,
   type RunEnd,
   type RunHandle,
+  type RunOptions,
   type RunRead,
   stoppedError,
 } from "@novi/connectors";
@@ -62,6 +65,7 @@ import {
 import {
   compile,
   type Dialect,
+  describeNative,
   type NativeLanguage,
   type NestedQuestion,
   type RenderedSql,
@@ -311,6 +315,21 @@ export interface CompiledStatement {
   someRows?: { of: number | null } | undefined;
   /** Whether its answer's table reads on, where a limit cuts it: `ResultSet.readsOn`. */
   readsOn?: ResultSet["readsOn"];
+  /**
+   * For a window or a download in the order on screen of a question in
+   * SQL: the statement that tells its columns as its text returns them now
+   * (`describeNative`), run before this one (`columnsStand`), and the
+   * columns it is read with.
+   */
+  described?: DescribedColumns | undefined;
+}
+
+/** A question in SQL's columns as it is read, and the statement that tells them as it returns them now. */
+interface DescribedColumns {
+  request: CompiledStatement["request"];
+  columns: readonly QueryColumn[];
+  /** False where its columns share a name: then they are told by position, and their names say nothing. */
+  named: boolean;
 }
 
 /** What `prepare` makes: queries ready to compile, and each authorized table's row policy. */
@@ -748,10 +767,22 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
       const waitStarted = Date.now();
       release = await gate.enter(admission(context), { signal });
       context.deadline += Date.now() - waitStarted;
+      const linger = (stopped: Parameters<NonNullable<RunOptions["lingering"]>>[0]) =>
+        lingering.push(
+          stops.track(stopped, services.logger, { runId: context.runId, datasourceId: source.id }),
+        );
       handle = await reach(async () => {
-        pool = await services.connections.lease(source.id);
+        const leased = await services.connections.lease(source.id);
+        pool = leased;
         checkTime(context);
-        return pool.connection.run(statement.request, {
+        const { described } = statement;
+        if (
+          described !== undefined &&
+          !(await columnsStand(context, leased.connection, described, signal, linger))
+        ) {
+          throw expired();
+        }
+        return leased.connection.run(statement.request, {
           runId: context.runId,
           signal,
           timeoutMs: Math.max(1, context.deadline - Date.now()),
@@ -759,13 +790,7 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
           maxRows: statement.maxRows + 1,
           maxBytes: limits.downloadMaxBytes,
           reportRead: readReporter(context),
-          lingering: (stopped) =>
-            lingering.push(
-              stops.track(stopped, services.logger, {
-                runId: context.runId,
-                datasourceId: source.id,
-              }),
-            ),
+          lingering: linger,
         });
       });
     }
@@ -1478,6 +1503,7 @@ function compileWindow(
     columns: compiled.columns,
     decoding: compiled.decoding,
     maxRows: prepared.maxRows,
+    described: describing(context, own, columns, options),
   };
 }
 
@@ -1520,6 +1546,50 @@ function compileOrdered(
     columns: compiled.columns,
     decoding: compiled.decoding,
     maxRows: prepared.maxRows,
+    described: describing(context, own, columns, options),
+  };
+}
+
+/**
+ * For a window or a download in the order on screen of a question in SQL,
+ * read with `columns` (sealed for its run, or remembered by its saved
+ * question): the statement that tells its columns as its text returns
+ * them now, so a table whose SQL now returns others is not read with
+ * them (`columnsStand`). Undefined for a question built from tables.
+ */
+function describing(
+  context: RunContext,
+  own: NestedQuestion,
+  columns: readonly QueryColumn[],
+  options: Omit<Parameters<typeof compile>[2], "maxRows" | "offset" | "questions">,
+): DescribedColumns | undefined {
+  if (own.type !== "native") return undefined;
+  const dialect = need(context.dialect, "load");
+  const names = columns.map((column) => column.displayName ?? column.name);
+  const named = new Set(names).size === names.length;
+  const rendered = describeNative(
+    own.query,
+    own.values,
+    dialect,
+    {
+      reportTimeZone: options.reportTimeZone,
+      sourceTimeZone: options.sourceTimeZone,
+      weekStart: options.weekStart,
+      now: options.now ?? runNow(context),
+      field: options.field,
+      functions: optionsFor(context, dialect).functions,
+    },
+    named ? undefined : columns.length,
+  );
+  return {
+    request: {
+      kind: "sql",
+      text: rendered.text,
+      params: rendered.params,
+      kinds: rendered.kinds,
+    },
+    columns,
+    named,
   };
 }
 
@@ -2151,9 +2221,22 @@ async function executeStatement(
     // The claim's deadline moves with the run's, past its waits for a turn.
     await claim?.running(context.deadline);
     const started = performance.now();
+    const linger = (stopped: Parameters<NonNullable<RunOptions["lingering"]>>[0]) =>
+      lingering.push(
+        stops.track(stopped, services.logger, { runId: context.runId, datasourceId: source.id }),
+      );
     const handle = await reach(async () => {
       pool = await services.connections.lease(source.id);
       checkWork(context, signal);
+      // A refusal of the run's own: another run sharing the statement goes on, and checks for itself.
+      if (!copyStands(context, pool.asOf)) throw new OwnRefusal(expired());
+      const { described } = statement;
+      if (
+        described !== undefined &&
+        !(await columnsStand(context, pool.connection, described, signal, linger))
+      ) {
+        throw new OwnRefusal(expired());
+      }
       const timeoutMs = Math.max(1, context.deadline - Date.now());
       return pool.connection.run(statement.request, {
         runId: context.runId,
@@ -2163,13 +2246,7 @@ async function executeStatement(
         maxRows: statement.maxRows + 1,
         maxBytes: limits.maxResultBytes,
         reportRead: readReporter(context),
-        lingering: (stopped) =>
-          lingering.push(
-            stops.track(stopped, services.logger, {
-              runId: context.runId,
-              datasourceId: source.id,
-            }),
-          ),
+        lingering: linger,
       });
     });
     const asOf = (pool as PoolLease | undefined)?.asOf ?? null;
@@ -2218,6 +2295,79 @@ async function executeStatement(
     if (lingering.length === 0) done();
     else void Promise.allSettled(lingering).then(done);
   }
+}
+
+/**
+ * Whether a window's reading may go on with the synced copy the connection
+ * reads (`asOf`), before its statement runs: only with the copy its first
+ * window read. A sync that keeps the same tables does not move the
+ * source's metadata generation, which the reading's own check reads
+ * (`readingExpired`).
+ */
+function copyStands(context: RunContext, asOf: Date | null): boolean {
+  const reading = context.reading;
+  const run = context.spec.window;
+  if (reading === null || run === undefined || run.token === null) return true;
+  return reading.asOf === (asOf?.getTime() ?? null);
+}
+
+/**
+ * Whether a question in SQL still returns the columns its window or
+ * download is read with: runs the statement that tells them as it returns
+ * them now (`describeNative`) on the connection the window or download
+ * runs on, before its own statement, and compares them (`sameColumns`).
+ * Text that no longer runs as a statement (a column or a table gone, a
+ * view replaced so) does not; the caller ends the reading as out of date
+ * (`expired`), and Refresh runs it again and says why.
+ */
+async function columnsStand(
+  context: RunContext,
+  connection: Connection,
+  described: DescribedColumns,
+  signal: AbortSignal,
+  linger: NonNullable<RunOptions["lingering"]>,
+): Promise<boolean> {
+  let handle: RunHandle;
+  try {
+    handle = await connection.run(described.request, {
+      runId: context.runId,
+      signal,
+      timeoutMs: Math.max(1, context.deadline - Date.now()),
+      maxRows: 1,
+      maxBytes: context.env.services.pipeline.limits.maxResultBytes,
+      lingering: linger,
+    });
+  } catch (error) {
+    if (isNoviError(error) && (error.code === "query-failed" || error.code === "invalid-query")) {
+      return false;
+    }
+    throw error;
+  }
+  // It reads no rows; reading them to their end gives its connection back.
+  for await (const _ of handle.batches) {
+    // Nothing: a statement limited to no rows.
+  }
+  return sameColumns(described, handle.columns);
+}
+
+/**
+ * Whether a question in SQL returns the columns it is read with: as many;
+ * by the same names, where they are told (`DescribedColumns.named`), as a
+ * run names them (`nativeName`); and each of the same type where the
+ * engine declares it both now and in the run. An engine that declares no
+ * type for a column (an expression of SQLite's) tells it by its values,
+ * which a statement reading no rows has none of.
+ */
+function sameColumns(described: DescribedColumns, found: readonly RunColumn[]): boolean {
+  const { columns, named } = described;
+  if (columns.length !== found.length) return false;
+  return columns.every((column, index) => {
+    const now = found[index];
+    if (now === undefined) return false;
+    if (named && nativeName(now.name, index) !== (column.displayName ?? column.name)) return false;
+    if (now.databaseType === "" || column.databaseType === undefined) return true;
+    return now.baseType === column.baseType;
+  });
 }
 
 /**
@@ -2272,6 +2422,7 @@ async function reach(work: () => Promise<RunHandle>): Promise<RunHandle> {
   try {
     handle = await work();
   } catch (error) {
+    if (error instanceof OwnRefusal) throw error;
     if (isNoviError(error) && error.code === "forbidden") {
       throw new NoviError("datasource-unavailable", error.message);
     }
@@ -2430,11 +2581,16 @@ function withEncoding(column: QueryColumn, collected: CollectedColumn): ResultCo
   return out;
 }
 
+/** A native query's column as a run names it before names are made unique: a blank one by its place. */
+function nativeName(name: string, index: number): string {
+  return name.trim() === "" ? `column_${index + 1}` : name;
+}
+
 /** A native query's columns, as the driver reported them, with names made unique. */
 function nativeColumns(collected: Collected): ResultColumn[] {
   const used = new Set<string>();
   return collected.columns.map((column, index) => {
-    const base = column.name.trim() === "" ? `column_${index + 1}` : column.name;
+    const base = nativeName(column.name, index);
     let name = base;
     for (let n = 2; used.has(name); n++) name = `${base}_${n}`;
     used.add(name);

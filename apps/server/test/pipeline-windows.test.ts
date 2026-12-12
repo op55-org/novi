@@ -1536,3 +1536,124 @@ describe("one person scrolling", () => {
     }
   });
 });
+
+describe("a question in SQL whose columns changed since its run", () => {
+  let path: string;
+  let source: string;
+  beforeAll(async () => {
+    path = join(dirname(world.samplePath), "windows-changed.sqlite");
+    const db = new DatabaseSync(path);
+    db.exec(
+      "CREATE TABLE facts (id INTEGER PRIMARY KEY, status TEXT NOT NULL, total REAL NOT NULL); CREATE VIEW shown AS SELECT id, status, total FROM facts",
+    );
+    const insert = db.prepare("INSERT INTO facts VALUES (?, ?, ?)");
+    for (let id = 1; id <= 30; id++) insert.run(id, `s${id % 4}`, id * 1.5);
+    db.close();
+    const created = await world.clients.admin.ok(datasourceRoutes.create, {
+      body: { name: "Changed", engine: "sqlite", settings: { path }, access: "none" },
+    });
+    source = created.id;
+    await world.server.services.jobs.runDue();
+  });
+
+  /** Replaces the view the SQL reads, as someone with the database may between two windows. */
+  const replace = (select: string) => {
+    const db = new DatabaseSync(path);
+    db.exec(`DROP VIEW shown; CREATE VIEW shown AS ${select}`);
+    db.close();
+  };
+  const OUT_OF_DATE = {
+    code: "conflict",
+    message: expect.stringMatching(/changed since it was read/),
+    details: { reading: "expired" },
+  };
+
+  it("ends its reading as out of date: the next window, a new reading, and a download in the order on screen", async () => {
+    const admin = world.clients.admin;
+    const query = { ...world.native("SELECT * FROM shown"), datasourceId: source };
+    const ran = outcome(
+      await withMaxRows(5, () => runEvents(admin, runRoutes.adHoc, { body: { query } })),
+    );
+    if (!("result" in ran)) throw new Error(JSON.stringify(ran));
+    const columns = ran.result.sealedColumns;
+    const view: TableView = { version: 1, sort: [{ column: "status", direction: "asc" }] };
+    const sort = [{ column: "status", direction: "asc" as const }];
+    const window = (after: string | null, reading: string | null) =>
+      runEvents(admin, runRoutes.queryWindow, {
+        body: { query, columns, view, window: rowsAfter(after, 5), reading },
+      });
+    const download = () =>
+      rawRequest(world.server, admin, runRoutes.downloadAdHoc, {
+        body: { query, columns, format: "jsonl", sort },
+      });
+    const first = answerOf(await window(null, null));
+    expect(first.result.rowCount).toBe(5);
+    const next = first.end.next;
+    const token = first.end.reading.token;
+    try {
+      for (const [change, select] of [
+        // Two columns swapped under their names: the text holds numbers, the number text.
+        ["types swapped", "SELECT id, total AS status, status AS total FROM facts"],
+        ["a column gone", "SELECT id, total FROM facts"],
+        ["a column renamed", "SELECT id, status AS state, total FROM facts"],
+        ["a column more", "SELECT id, status, total, total AS again FROM facts"],
+      ] as const) {
+        replace(select);
+        expect({ change, next: refusalOf(await window(next, token)) }).toMatchObject({
+          change,
+          next: OUT_OF_DATE,
+        });
+        expect({ change, begun: refusalOf(await window(null, null)) }).toMatchObject({
+          change,
+          begun: OUT_OF_DATE,
+        });
+        const file = await download();
+        expect({ change, status: file.status, body: await file.json() }).toMatchObject({
+          change,
+          status: 409,
+          body: { error: OUT_OF_DATE },
+        });
+      }
+    } finally {
+      replace("SELECT id, status, total FROM facts");
+    }
+    // As it was, the reading goes on from where it was.
+    const after = answerOf(await window(next, token));
+    expect(after.result.rowCount).toBe(5);
+  });
+
+  it("reads on where its columns share a name, and is told by their places and types", async () => {
+    const admin = world.clients.admin;
+    const query = {
+      ...world.native("SELECT id, status, status, total FROM shown"),
+      datasourceId: source,
+    };
+    const ran = outcome(
+      await withMaxRows(5, () => runEvents(admin, runRoutes.adHoc, { body: { query } })),
+    );
+    if (!("result" in ran)) throw new Error(JSON.stringify(ran));
+    expect(ran.result.columns.map((column) => column.name)).toEqual([
+      "id",
+      "status",
+      "status_2",
+      "total",
+    ]);
+    const columns = ran.result.sealedColumns;
+    const view: TableView = { version: 1, sort: [{ column: "id", direction: "desc" }] };
+    const window: Target["window"] = (client, view, window, reading) =>
+      runEvents(client, runRoutes.queryWindow, {
+        body: { query, columns, view, window, reading },
+      });
+    const read = await readAll({ whole: async () => [], window }, admin, view, 7);
+    if ("error" in read) throw new Error(JSON.stringify(read.error));
+    expect(read.rows.map((row) => row.id)).toEqual(Array.from({ length: 30 }, (_, n) => 30 - n));
+    replace("SELECT id, total AS status, status AS total FROM facts");
+    try {
+      expect(refusalOf(await window(admin, view, rowsAfter(null, 5), null))).toMatchObject(
+        OUT_OF_DATE,
+      );
+    } finally {
+      replace("SELECT id, status, total FROM facts");
+    }
+  });
+});

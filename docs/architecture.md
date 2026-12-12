@@ -3078,7 +3078,18 @@ missing.
   remembered columns serve (its last run without values); without
   either, the window says to run the SQL first. The reading holds a
   digest of those its first window took, and a window with others is
-  refused as expired.
+  refused as expired. What the database returns can change under the
+  same text (a view replaced, a column dropped), so before a window's or
+  a download's statement runs, the same connection runs the text as a
+  subquery limited to no rows (`describeNative`), which the engine plans
+  and does not read, and its columns are compared with those it is read
+  with (`columnsStand`): as many, by the same names, and of the same
+  type where the engine declares one (SQLite types an expression by its
+  values, which such a statement has none of). A difference, or text
+  that no longer runs, ends the reading as out of date, and Refresh runs
+  the SQL again. Where its columns share a name, which MariaDB and MySQL
+  refuse in a subquery, they are told by position, as the window reads
+  them: their number and types.
 - A place is compiled as the order's keys compared with its values, key by
   key, each in its key's direction with missing values last (`k1 > v1 OR
   (k1 = v1 AND k2 > v2)`, and so on), every value bound. A time is
@@ -3264,7 +3275,11 @@ settings or metadata, the row policies, its age, and the revisions the
 page read. A window of a reading that ended is out of date, never refused
 for what its question or order would meet now (a policy that began
 between two windows of rows in no particular order says the rows are out
-of date, not "Sort a column").
+of date, not "Sort a column"). Two things a window can only learn at the
+source are checked once its connection is leased, before its statement
+runs, and end the reading the same way: a synced source's copy published
+while the window waited for its turn (`copyStands`), and, for a question
+in SQL, columns its text no longer returns (below).
 
 **Groups**
 
