@@ -13,6 +13,7 @@ import type {
 } from "./contracts.ts";
 import { exactRules } from "./exact.ts";
 import { type ColumnSettings, fieldRules, fieldRulesWithIssues } from "./fields.ts";
+import { IssueList } from "./issues.ts";
 import {
   GONE,
   noticesOf,
@@ -126,7 +127,12 @@ export function drawWith(
     settings: resolved.settings,
     context,
   };
-  const drawing = fitSizeKeys(implementation.build(input), input);
+  let drawing = fitSizeKeys(implementation.build(input), input);
+  const losses = new IssueList(input);
+  for (const column of result.columns)
+    if (column.lossy) losses.add("lossy", column.name, result.rowCount);
+  if (losses.issues.length)
+    drawing = { ...drawing, issues: [...(drawing.issues ?? []), ...losses.issues] };
   const changed = resolved.issues.filter((issue) => issue.reason !== "dropped");
   const notices = noticesOf(drawing, changed, result, say);
   let drawn = drawing;

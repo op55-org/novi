@@ -9,7 +9,7 @@ import {
   type ViewGroupValue,
   type ViewWindowAnswer,
 } from "@novi/core";
-import { canonicalDigits, compareDigits, digitsOf } from "./exact.ts";
+import { compareDigits, digitsOf, sumDigits } from "./exact.ts";
 import type { WindowAsk, WindowReader } from "./remote.ts";
 
 /**
@@ -428,19 +428,4 @@ function aggregate(of: ViewAggregate, rows: readonly FixtureRow[]): number | str
     case "max":
       return values.length === 0 ? null : Math.max(...values);
   }
-}
-
-/** The exact sum of numbers written as their digits. */
-function sumDigits(texts: readonly string[]): string {
-  const scale = Math.max(0, ...texts.map((text) => (text.split(".")[1] ?? "").length));
-  let total = 0n;
-  for (const text of texts) {
-    const [whole = "0", fraction = ""] = text.replace("-", "").split(".");
-    const units = BigInt(whole + fraction.padEnd(scale, "0"));
-    total += text.startsWith("-") ? -units : units;
-  }
-  const negative = total < 0n;
-  const digits = (negative ? -total : total).toString().padStart(scale + 1, "0");
-  const written = scale === 0 ? digits : `${digits.slice(0, -scale)}.${digits.slice(-scale)}`;
-  return canonicalDigits(`${negative ? "-" : ""}${written}`) ?? written;
 }

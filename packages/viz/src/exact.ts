@@ -65,7 +65,7 @@ export function compareDigits(a: string, b: string): number {
 }
 
 /** The least double above `value`. */
-function above(value: number): number {
+export function above(value: number): number {
   if (value === 0) return Number.MIN_VALUE;
   const bits = new Float64Array([value]);
   const word = new BigInt64Array(bits.buffer);
@@ -144,6 +144,75 @@ export function exactColumn(data: ColumnData | undefined, rowCount: number): Exa
 }
 
 const EMPTY_DATA: string[] = [];
+
+/** Recover an amount from a coordinate of this column, even after filtering or sorting rows. */
+export function amountsOf(result: ResultSet, name: string): (coordinate: number) => string {
+  const index = result.columns.findIndex((column) => column.name === name);
+  const column = result.columns[index];
+  const exact =
+    column && carriedAsDigits(column)
+      ? exactColumn(result.data[index], result.rowCount).digits
+      : undefined;
+  return (coordinate) => {
+    const amount = exact?.get(coordinate) ?? digitsOf(coordinate);
+    if (amount === undefined) throw new RangeError("An amount needs a finite value.");
+    return amount;
+  };
+}
+
+function units(text: string, scale: number): bigint {
+  const [whole = "0", fraction = ""] = text.split(".");
+  return BigInt(whole + fraction.padEnd(scale, "0"));
+}
+
+function places(text: string): number {
+  const dot = text.indexOf(".");
+  return dot < 0 ? 0 : text.length - dot - 1;
+}
+
+/** Sum canonical decimals in integer units of the finest place present. */
+export function sumDigits(texts: Iterable<string>): string {
+  let scale = 0;
+  let total = 0n;
+  for (const text of texts) {
+    const precision = places(text);
+    if (precision > scale) {
+      total *= 10n ** BigInt(precision - scale);
+      scale = precision;
+    }
+    total += units(text, scale);
+  }
+  if (!scale) return String(total);
+  const digits = (total < 0n ? -total : total).toString().padStart(scale + 1, "0");
+  const fraction = digits.slice(-scale).replace(/0+$/, "");
+  return (total < 0n ? "-" : "") + digits.slice(0, -scale) + (fraction ? "." + fraction : "");
+}
+
+/** Exact difference of canonical decimals. */
+export function difference(a: string, b: string): string {
+  return sumDigits([a, b.startsWith("-") ? b.slice(1) : "-" + b]);
+}
+
+/** A ratio rounded to 17 significant decimal digits before conversion for plotting or formatting. */
+export function ratio(a: string, b: string): number {
+  const scale = Math.max(places(a), places(b));
+  let numerator = units(a, scale);
+  let denominator = units(b, scale);
+  if (!denominator) throw new RangeError("A ratio needs a nonzero denominator.");
+  if (!numerator) return 0;
+  const negative = numerator < 0n !== denominator < 0n;
+  if (numerator < 0n) numerator = -numerator;
+  if (denominator < 0n) denominator = -denominator;
+  let exponent = String(numerator).length - String(denominator).length;
+  if (exponent < 0) numerator *= 10n ** BigInt(-exponent);
+  else denominator *= 10n ** BigInt(exponent);
+  if (numerator < denominator) {
+    numerator *= 10n;
+    exponent--;
+  }
+  const rounded = (numerator * 10n ** 16n + denominator / 2n) / denominator;
+  return Number(`${negative ? "-" : ""}${rounded}e${exponent - 16}`);
+}
 
 /** Exact decimal input to Intl.NumberFormat, whose TypeScript signature only names numbers. */
 function decimal(digits: string, options: Intl.NumberFormatOptions, locale?: string): string {

@@ -3904,7 +3904,14 @@ says how.
   text alternative, cells, and tiles. A click gives the digits. Number
   patterns keep their precision, grouping, sign, prefix and suffix,
   including percent. For unit conversions (`si`, `binary`, `duration`),
-  an exact value is written as its digits, as on a remote grid. Sums are
+  an exact value is written as its digits, as on a remote grid.
+  Sums and differences use integers at the finest decimal place present.
+  A ratio is rounded to 17 significant digits before placement or formatting.
+  A trend compares the amounts, and a goal or a dial end is compared to
+  the amount even where the two coincide on screen. A result marked
+  lossy carries a notice naming the approximate column. For a bounded
+  table or pivot, each group, cell and total of a measure carried as
+  digits has its own sum and display mapping (`grid-sums.ts`). Chart sums are
   written at their doubles, and Herceg writes the amounts of slices,
   stages, rectangles, and flows (sums of rows) in the column's format
   without mappings, so those read at their doubles too. Statistics read
