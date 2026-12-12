@@ -1123,8 +1123,49 @@ function splits(text: string, separator: string): [string, string][] {
   return cuts;
 }
 
+/** Read the written units back into the column's unit, to half its last written place. */
+function durationReading(text: string, format: unknown) {
+  if (!format || typeof format !== "object" || !("duration" in format)) return undefined;
+  const lengths = new Map<string, number>([
+    ["day", 86400],
+    ["hour", 3600],
+    ["minute", 60],
+    ["second", 1],
+    ["millisecond", 1e-3],
+    ["microsecond", 1e-6],
+    ["nanosecond", 1e-9],
+  ] as const);
+  const unit = lengths.get(String(format.duration));
+  if (!unit) return undefined;
+  const sizes: Record<string, number> = {
+    d: 86400,
+    h: 3600,
+    m: 60,
+    s: 1,
+    ms: 1e-3,
+    µs: 1e-6,
+    ns: 1e-9,
+  };
+  let value = 0;
+  let half = 0;
+  for (const word of text.replace(/^[−-]/, "").split(" ")) {
+    const part = /^([0-9,.]+)([a-zµ]+)$/.exec(word);
+    const amount = writtenNumber(part?.[1] ?? "");
+    const size = sizes[part?.[2] ?? ""];
+    if (!size || !amount) return undefined;
+    value += (amount.value * size) / unit;
+    half = (amount.half * size) / unit;
+  }
+  return { value: /^[−-]/.test(text) ? -value : value, half };
+}
+
 /** Faults of a tile's words: the number it writes is the value it shows, to the digits written. */
-export function tileTextFaults(text: string, value: number | null, what: string): string[] {
+export function tileTextFaults(
+  text: string,
+  value: number | null,
+  what: string,
+  format?: unknown,
+): string[] {
   if (value === null) return [];
   // An endless value is written as one.
   if (!Number.isFinite(value)) {
@@ -1135,7 +1176,7 @@ export function tileTextFaults(text: string, value: number | null, what: string)
   // A share too near none or the whole for its digits is written as a bound.
   const bound = shareBound(text);
   if (bound !== undefined) return bound(value) ? [] : [`${what} writes “${text}” for ${value}`];
-  const number = writtenNumber(text);
+  const number = durationReading(text, format) ?? writtenNumber(text);
   if (number === undefined) return [`${what} writes “${text}” for ${value}`];
   return says(number, value) ? [] : [`${what} writes “${text}” for ${value}`];
 }

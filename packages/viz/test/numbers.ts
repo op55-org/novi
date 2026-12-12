@@ -156,6 +156,26 @@ export function rowDigits(result: ResultSet, name: string, row: number): string 
   return placedColumn(result, name)?.digits[row];
 }
 
+/** Put both periods on an integer scale before subtracting, even when they are a double apart. */
+export function changeOf(now: string, before: string): number | undefined {
+  const scale = Math.max(now.split(".")[1]?.length ?? 0, before.split(".")[1]?.length ?? 0);
+  const a = units(now, scale);
+  const b = units(before, scale);
+  if (a === undefined || !b) return undefined;
+  return Number(a - b) / Math.abs(Number(b));
+}
+
+/** Share against an integer goal, including an amount just shy of the goal. */
+export function shareOfGoal(text: string, goal: number): number {
+  const share = Number(text) / goal;
+  if (share !== 1 || !Number.isInteger(goal)) return share;
+  const scale = text.split(".")[1]?.length ?? 0;
+  const held = units(text, scale);
+  return held !== undefined && held < BigInt(goal) * 10n ** BigInt(scale)
+    ? 0.9999999999999999
+    : share;
+}
+
 /**
  * Digits as a number format writes them, by the suite's own reading of the
  * format: `Intl.NumberFormat`, which writes a number given as a string

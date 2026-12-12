@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { type ColumnSpec, makeResult } from "../src/fixtures.ts";
 import { draw, render, staticContext } from "./helpers.ts";
 import { writeDigits } from "./numbers.ts";
+import { drawingFaults } from "./read.ts";
 
 const amount: ColumnSpec = {
   name: "amount",
@@ -64,9 +65,25 @@ describe("two values beside a change", () => {
           const { text, previousText } = drawing.tile;
           expect(text).not.toEqual(previousText);
           if ("number" in format) expect(text).toContain("$");
-          if ("duration" in format) expect(text).toMatch(/s/);
+          if ("duration" in format) {
+            expect(text).toMatch(/s/);
+            expect(drawingFaults(drawing, result)).toEqual([]);
+          }
         });
       }
     }
   }
+});
+
+it("writes both durations in full when finer units still read alike", async () => {
+  const result = makeResult(
+    [at, { ...amount, encoding: "f64", display: { format: { duration: "second" } } }],
+    [
+      [0, 1e-26],
+      [86400000, 2e-26],
+    ],
+  );
+  const { drawing } = await draw("trend", result);
+  if (drawing.kind !== "tile" || drawing.tile.type !== "trend") throw new Error("no trend");
+  expect(drawing.tile.text).not.toEqual(drawing.tile.previousText);
 });
