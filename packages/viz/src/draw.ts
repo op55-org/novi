@@ -1,5 +1,6 @@
 import { COLUMN_SETTINGS_KEY, type Json, NoviError, type ResultSet } from "@novi/core";
 import { ChartError, type MeasureText, renderToSVG } from "herceg";
+import type { FieldRule } from "herceg/fields";
 import { columnNamed } from "./columns.ts";
 import type {
   Drawing,
@@ -24,7 +25,7 @@ import {
 import { columnPickers, type SettingsPanel } from "./panel.ts";
 import type { VisualizationRegistry } from "./registry.ts";
 import { type ResultStats, resultStats } from "./stats.ts";
-import { chartTable, keyRules } from "./table.ts";
+import { chartTable, EMPTY, keyRules } from "./table.ts";
 import { drawingColors } from "./theme.ts";
 import { upgradeSettings } from "./versions.ts";
 import { english, type Translate, wordsOf } from "./words.ts";
@@ -127,6 +128,7 @@ export function drawWith(
   });
   const changed = resolved.issues.filter((issue) => issue.reason !== "dropped");
   const notices = noticesOf(drawing, changed, result, say);
+  const drawn = drawing.kind === "grid" ? { ...drawing, sourceFields: sourceRules(own) } : drawing;
   return {
     type,
     settings: resolved.settings,
@@ -134,8 +136,26 @@ export function drawWith(
     changed,
     notices,
     stats,
-    drawing: described(drawing, notices),
+    drawing: described(drawn, notices),
   };
+}
+
+/**
+ * The rules of a table whose rows come from its source: `own`, without
+ * the empty group's key, which only a chart's table holds. A text read on
+ * is itself, and one of the key's own characters stays that text.
+ */
+function sourceRules(own: readonly FieldRule[]): FieldRule[] {
+  return own.map((rule) =>
+    rule.mappings === undefined || rule.mappings === false
+      ? rule
+      : {
+          ...rule,
+          mappings: rule.mappings.filter(
+            (mapping) => !("value" in mapping && mapping.value === EMPTY),
+          ),
+        },
+  );
 }
 
 /**

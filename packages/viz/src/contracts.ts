@@ -332,6 +332,15 @@ export interface GridDrawing {
   /** Every column in the order shown, hidden ones included. */
   columns: GridColumnDescription[];
   fields: FieldRule[];
+  /**
+   * The rules of a table that reads on, whose rows come from its source
+   * and not from the result (`remoteGridModelOptions`): the person's, the
+   * metadata's, and the defaults, without those written for the result's
+   * own values (a number carried as digits written as them, a text held as
+   * another key written as itself), which would write another row's value
+   * there. `fields` where absent.
+   */
+  sourceFields?: FieldRule[] | undefined;
   timeZone: string;
   locale: string;
   /** Aggregates the totals row shows, by column name; null for no totals row. */

@@ -12,14 +12,18 @@ import { describe, expect, it } from "vitest";
 import { clickedValues } from "../src/click.ts";
 import type { Drawing } from "../src/contracts.ts";
 import { canonicalDigits } from "../src/exact.ts";
+import { makeResult } from "../src/fixtures.ts";
 import {
   remoteCellClick,
+  remoteGridModelOptions,
   type TableSource,
   tableSchema,
   tableSource,
   viewOfQuery,
 } from "../src/remote.ts";
+import { EMPTY, MARK } from "../src/table.ts";
 import { type FixtureRow, WindowsFixture } from "../src/windows-fixture.ts";
+import { draw, interactiveContext } from "./helpers.ts";
 
 /**
  * A table that reads on: Herceg's remote grid asks for rows by offset, and
@@ -652,6 +656,55 @@ describe("exact numbers read on", () => {
     await expect(
       unknown.rows(request({ query, fields: ["key"], limit: 40 }), signal()),
     ).rejects.toMatchObject({ code: "unsupported-query" });
+  });
+});
+
+describe("a table drawn from an answer, read on", () => {
+  it("writes each row's own value, not what the answer's own values were written as", async () => {
+    // Neighbours past 2^53 share doubles; texts that begin as Novi's own keys are held as others in a chart's table.
+    const texts = [EMPTY, `${MARK}x`, `${MARK}${MARK}x`, "plain", "(empty)"];
+    const columns = [
+      column("id", "integer", "f64"),
+      column("key", "integer", "string"),
+      column("label", "string", "string"),
+    ];
+    const rows: FixtureRow[] = texts.map((label, index) => ({
+      id: index + 1,
+      key: (PAST + 1n + BigInt(index)).toString(),
+      label,
+    }));
+    const answer = {
+      ...makeResult(
+        columns,
+        rows.map((row) => [row.id ?? null, row.key ?? null, row.label ?? null]),
+        { truncated: true },
+      ),
+      readsOn: true as const,
+    };
+    const drawn = await draw("table", answer, {}, interactiveContext());
+    if (drawn.drawing.kind !== "grid") throw new Error("A table is a grid.");
+    const server = new WindowsFixture({ columns, rows });
+    const source = tableSource({ columns, read: server.read });
+    const model = createRemoteGridModel({
+      ...remoteGridModelOptions(drawn.drawing, source, { blockSize: 10 }),
+      settleDelay: 0,
+    });
+    model.setViewport(800, 400);
+    await until(loaded(model, rows.length - 1));
+    const shown = rows.map((_, row) => [
+      model.textAt(row, 1).replace(/[^\d]/g, ""),
+      model.textAt(row, 2),
+    ]);
+    expect(shown).toEqual(rows.map((row) => [row.key, row.label]));
+    // What is copied and downloaded is what the cells show.
+    const text = await (await exportGrid(model, { values: "text", headers: false })).text();
+    expect(
+      text
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => line.split(",")[1]?.replace(/[^\d]/g, "")),
+    ).toEqual(rows.map((row) => row.key));
+    model.dispose();
   });
 });
 

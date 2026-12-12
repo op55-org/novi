@@ -843,7 +843,7 @@ export function remoteGridModelOptions(
     ...(sort.length > 0 || groupBy.length > 0
       ? { query: { ...(sort.length > 0 ? { sort } : {}), ...group } }
       : {}),
-    fields: drawing.fields,
+    fields: drawing.sourceFields ?? drawing.fields,
     timeZone: drawing.timeZone,
     locale: drawing.locale,
     totals: totals.length > 0 ? totals : null,
