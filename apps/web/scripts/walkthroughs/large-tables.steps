@@ -11,8 +11,8 @@
 # sorts every row in the database; the settings turn on the totals row and
 # group the rows in the database, and a group opens, reads on, and stays
 # open through Refresh. Then
-# each other place a table reads on: a dashboard's card and the card
-# opened large, Browse data, and the SQL editor; "Events by region and
+# each other place a table reads on: a dashboard's card, sorted, and the
+# card opened large in its order, Browse data, and the SQL editor; "Events by region and
 # kind", a table of 30 rows grouped with its totals; and "Every ticket",
 # whose ids are past 2^53, where rows read on show and copy their own.
 # Prepare the installation first:
@@ -154,10 +154,15 @@
   expect-none=css=[data-card-id] .viz-reading .hg-body [aria-busy="true"]
   wait=600
   shot=11-card
+  # Sorted by a heading, the card reads in that order, and opened large it is in the same order.
+  click=css=[data-card-id] .viz-reading [role=columnheader]:has-text("Amount")
+  expect=css=[data-card-id] .viz-reading [role=columnheader][aria-sort="ascending"]:has-text("Amount")
+  expect-none=css=[data-card-id] .viz-reading .hg-body [aria-busy="true"]
   # Opened large: the whole screen, reading on as well.
   click=role=button[name="Options for Every event"]
   click=role=menuitem[name="Expand"]
   expect=role=dialog >> css=.viz-reading [role=row][aria-rowindex="2"]
+  expect=role=dialog >> css=.viz-reading [role=columnheader][aria-sort="ascending"]:has-text("Amount")
   eval=(async () => { const box = document.querySelector("[role=dialog] .viz-reading"); const scroller = box.querySelector(".hg-scroller"); const read = () => Math.max(0, ...[...box.querySelectorAll(".hg-body [role=row][aria-rowindex]:not([data-state])")].map((row) => Number(row.getAttribute("aria-rowindex")))); const height = box.querySelector(".hg-body [role=row][aria-rowindex]").getBoundingClientRect().height; for (let round = 0; round < 600 && read() < 12000; round++) { const notice = box.querySelector(".hg-status"); if (notice !== null && !notice.hidden) throw new Error("The large card says: " + notice.textContent); if (box.querySelector(".hg-body [role=row][data-state]") === null) scroller.scrollTop += 500 * height; await new Promise((done) => setTimeout(done, 100)); } if (read() < 12000) throw new Error("The large card stopped at row " + read() + "."); })()
   expect-none=css=[role=dialog] .viz-reading .hg-body [aria-busy="true"]
   wait=600
