@@ -171,6 +171,13 @@ function seed() {
   );
 }
 
+/**
+ * Room for a test that writes several copies, each through an engine host of
+ * its own: one to two seconds on an idle machine, and past the usual five
+ * on a busy one.
+ */
+const SEVERAL_COPIES = { timeout: 30_000 };
+
 describe("a first sync", () => {
   it("copies every table with its types, keys, relations, and looked-up names", async () => {
     seed();
@@ -496,54 +503,62 @@ describe("a full read of items of several shapes", () => {
     ]);
   });
 
-  it("splits a table into one for each value of a column, each with the columns its rows hold", async () => {
-    feed.declare({ ...THINGS, splitBy: "kind" }, "full");
-    feed.pageSize = 10;
-    feed.put(
-      "things",
-      { pk: "a", kind: "cat", lives: 9 },
-      { pk: "b", kind: "dog", barks: true },
-      { pk: "c", kind: "cat", lives: 7, name: "Tom" },
-      { pk: "d", colour: "red" },
-    );
-    await pass();
-    const tables = published?.declaration.tables ?? [];
-    expect(
-      tables.map((table) => [table.name, table.partOf, table.columns.map((column) => column.name)]),
-    ).toEqual([
-      ["things cat", "things", ["pk", "lives", "name"]],
-      ["things dog", "things", ["pk", "barks"]],
-      ["things without kind", "things", ["pk", "colour"]],
-    ]);
-    expect(tables[0]?.description).toBe("The rows of things whose kind is cat.");
-    expect(await query('SELECT pk, lives, name FROM "things cat" ORDER BY pk')).toEqual([
-      ["a", 9n, null],
-      ["c", 7n, "Tom"],
-    ]);
-    expect(await query('SELECT pk, barks FROM "things dog"')).toEqual([["b", true]]);
-    // The table itself is kept only as its parts.
-    await expect(query("SELECT * FROM things")).rejects.toThrow();
+  it(
+    "splits a table into one for each value of a column, each with the columns its rows hold",
+    SEVERAL_COPIES,
+    async () => {
+      feed.declare({ ...THINGS, splitBy: "kind" }, "full");
+      feed.pageSize = 10;
+      feed.put(
+        "things",
+        { pk: "a", kind: "cat", lives: 9 },
+        { pk: "b", kind: "dog", barks: true },
+        { pk: "c", kind: "cat", lives: 7, name: "Tom" },
+        { pk: "d", colour: "red" },
+      );
+      await pass();
+      const tables = published?.declaration.tables ?? [];
+      expect(
+        tables.map((table) => [
+          table.name,
+          table.partOf,
+          table.columns.map((column) => column.name),
+        ]),
+      ).toEqual([
+        ["things cat", "things", ["pk", "lives", "name"]],
+        ["things dog", "things", ["pk", "barks"]],
+        ["things without kind", "things", ["pk", "colour"]],
+      ]);
+      expect(tables[0]?.description).toBe("The rows of things whose kind is cat.");
+      expect(await query('SELECT pk, lives, name FROM "things cat" ORDER BY pk')).toEqual([
+        ["a", 9n, null],
+        ["c", 7n, "Tom"],
+      ]);
+      expect(await query('SELECT pk, barks FROM "things dog"')).toEqual([["b", true]]);
+      // The table itself is kept only as its parts.
+      await expect(query("SELECT * FROM things")).rejects.toThrow();
 
-    // The dogs are gone and a bird came: its part is made, theirs dropped, the cats' kept.
-    feed.remove("things", { pk: "b" });
-    feed.put("things", { pk: "e", kind: "bird", wings: 2 });
-    await pass();
-    expect(published?.declaration.tables.map((table) => table.name).sort()).toEqual([
-      "things bird",
-      "things cat",
-      "things without kind",
-    ]);
-    expect(await query('SELECT pk, wings FROM "things bird"')).toEqual([["e", 2n]]);
-    await expect(query('SELECT * FROM "things dog"')).rejects.toThrow();
+      // The dogs are gone and a bird came: its part is made, theirs dropped, the cats' kept.
+      feed.remove("things", { pk: "b" });
+      feed.put("things", { pk: "e", kind: "bird", wings: 2 });
+      await pass();
+      expect(published?.declaration.tables.map((table) => table.name).sort()).toEqual([
+        "things bird",
+        "things cat",
+        "things without kind",
+      ]);
+      expect(await query('SELECT pk, wings FROM "things bird"')).toEqual([["e", 2n]]);
+      await expect(query('SELECT * FROM "things dog"')).rejects.toThrow();
 
-    // Split no longer: one table with every column, and no parts.
-    feed.declare(THINGS, "full");
-    await pass();
-    expect(published?.declaration.tables.map((table) => table.name)).toEqual(["things"]);
-    expect(await query("SELECT count(*), count(kind), count(lives) FROM things")).toEqual([
-      [4n, 3n, 2n],
-    ]);
-  });
+      // Split no longer: one table with every column, and no parts.
+      feed.declare(THINGS, "full");
+      await pass();
+      expect(published?.declaration.tables.map((table) => table.name)).toEqual(["things"]);
+      expect(await query("SELECT count(*), count(kind), count(lives) FROM things")).toEqual([
+        [4n, 3n, 2n],
+      ]);
+    },
+  );
 
   it("keeps a split table's parts from one pass to the next, and goes on with its read", async () => {
     feed.declare({ ...THINGS, splitBy: "kind" }, "full");
@@ -571,77 +586,81 @@ describe("a full read of items of several shapes", () => {
     expect(await query('SELECT count(*) FROM "things cat"')).toEqual([[2n]]);
   });
 
-  it("keeps every row in a part, by its value, whatever the value looks like", async () => {
-    feed.declare({ ...THINGS, splitBy: "kind" }, "full");
-    feed.pageSize = 50;
-    const long = "z".repeat(10_000);
-    feed.put(
-      "things",
-      { pk: "a" },
-      { pk: "b", kind: "without kind" },
-      { pk: "c", kind: "" },
-      { pk: "d", kind: "   " },
-      { pk: "e", kind: "Orders" },
-      { pk: "f", kind: "orders" },
-      { pk: "g", kind: long },
-      { pk: "h", kind: `${long}y` },
-      { pk: "i", kind: "line\nbreak\ttab " },
-    );
-    await pass();
-    const parts = () =>
-      (published?.declaration.tables ?? []).map((table) => ({
-        name: table.name,
-        label: table.label ?? table.name,
-        value: table.partValue,
-      }));
-    const first = parts();
-    const shown = first.map((part) => part.label).sort();
-    expect(shown).toEqual(
-      [
-        "things (blank)",
-        "things (blank) (2)",
-        "things line break tab",
-        "things Orders",
-        "things orders (2)",
-        "things without kind",
-        "things without kind (2)",
-        `things ${"z".repeat(59)}…`,
-        `things ${"z".repeat(59)}… (2)`,
-      ].sort(),
-    );
-    // Names and labels are each told apart, bounded, and never end in a space.
-    const lower = (list: string[]) => new Set(list.map((each) => each.toLowerCase())).size;
-    expect(lower(first.map((part) => part.name))).toBe(9);
-    expect(lower(shown)).toBe(9);
-    for (const part of first) {
-      expect(part.name).toBe(part.name.trim());
-      expect(part.name.length).toBeLessThanOrEqual(80);
-      expect(part.label.length).toBeLessThanOrEqual(80);
-    }
-    // Every row is in its own part: the one without a value, and the one whose value reads alike.
-    const rowsOf = async (value: string | null) => {
-      const part = first.find((each) => each.value === value);
-      return part === undefined ? [] : await query(`SELECT pk FROM "${part.name}" ORDER BY pk`);
-    };
-    expect(await rowsOf(null)).toEqual([["a"]]);
-    expect(await rowsOf("without kind")).toEqual([["b"]]);
-    expect(await rowsOf("")).toEqual([["c"]]);
-    expect(await rowsOf("   ")).toEqual([["d"]]);
-    expect(first.find((part) => part.value?.startsWith("sha256:") === true)).toBeDefined();
+  it(
+    "keeps every row in a part, by its value, whatever the value looks like",
+    SEVERAL_COPIES,
+    async () => {
+      feed.declare({ ...THINGS, splitBy: "kind" }, "full");
+      feed.pageSize = 50;
+      const long = "z".repeat(10_000);
+      feed.put(
+        "things",
+        { pk: "a" },
+        { pk: "b", kind: "without kind" },
+        { pk: "c", kind: "" },
+        { pk: "d", kind: "   " },
+        { pk: "e", kind: "Orders" },
+        { pk: "f", kind: "orders" },
+        { pk: "g", kind: long },
+        { pk: "h", kind: `${long}y` },
+        { pk: "i", kind: "line\nbreak\ttab " },
+      );
+      await pass();
+      const parts = () =>
+        (published?.declaration.tables ?? []).map((table) => ({
+          name: table.name,
+          label: table.label ?? table.name,
+          value: table.partValue,
+        }));
+      const first = parts();
+      const shown = first.map((part) => part.label).sort();
+      expect(shown).toEqual(
+        [
+          "things (blank)",
+          "things (blank) (2)",
+          "things line break tab",
+          "things Orders",
+          "things orders (2)",
+          "things without kind",
+          "things without kind (2)",
+          `things ${"z".repeat(59)}…`,
+          `things ${"z".repeat(59)}… (2)`,
+        ].sort(),
+      );
+      // Names and labels are each told apart, bounded, and never end in a space.
+      const lower = (list: string[]) => new Set(list.map((each) => each.toLowerCase())).size;
+      expect(lower(first.map((part) => part.name))).toBe(9);
+      expect(lower(shown)).toBe(9);
+      for (const part of first) {
+        expect(part.name).toBe(part.name.trim());
+        expect(part.name.length).toBeLessThanOrEqual(80);
+        expect(part.label.length).toBeLessThanOrEqual(80);
+      }
+      // Every row is in its own part: the one without a value, and the one whose value reads alike.
+      const rowsOf = async (value: string | null) => {
+        const part = first.find((each) => each.value === value);
+        return part === undefined ? [] : await query(`SELECT pk FROM "${part.name}" ORDER BY pk`);
+      };
+      expect(await rowsOf(null)).toEqual([["a"]]);
+      expect(await rowsOf("without kind")).toEqual([["b"]]);
+      expect(await rowsOf("")).toEqual([["c"]]);
+      expect(await rowsOf("   ")).toEqual([["d"]]);
+      expect(first.find((part) => part.value?.startsWith("sha256:") === true)).toBeDefined();
 
-    // The next read keeps each part's name by its value, though the labels around it change.
-    for (const pk of ["a", "c", "e"]) feed.remove("things", { pk });
-    await pass();
-    const second = parts();
-    for (const part of second) {
-      expect(part.name).toBe(first.find((each) => each.value === part.value)?.name);
-    }
-    expect(second).toHaveLength(6);
-    expect(second.map((part) => part.value)).not.toContain(null);
-    expect(
-      await query(`SELECT pk FROM "${second.find((each) => each.value === "orders")?.name}"`),
-    ).toEqual([["f"]]);
-  });
+      // The next read keeps each part's name by its value, though the labels around it change.
+      for (const pk of ["a", "c", "e"]) feed.remove("things", { pk });
+      await pass();
+      const second = parts();
+      for (const part of second) {
+        expect(part.name).toBe(first.find((each) => each.value === part.value)?.name);
+      }
+      expect(second).toHaveLength(6);
+      expect(second.map((part) => part.value)).not.toContain(null);
+      expect(
+        await query(`SELECT pk FROM "${second.find((each) => each.value === "orders")?.name}"`),
+      ).toEqual([["f"]]);
+    },
+  );
 
   it("refuses to split a table into more parts than it keeps, naming the table and the column", async () => {
     feed.declare({ ...THINGS, splitBy: "serial" }, "full");
@@ -996,7 +1015,7 @@ describe("questions on a copy", () => {
     expect(missing).not.toMatch(/path|DuckDB file/);
   });
 
-  it("read its own tables and nothing else on the server's disk", async () => {
+  it("read its own tables and nothing else on the server's disk", SEVERAL_COPIES, async () => {
     seed();
     await pass();
     // Another data source's copy, and a file beside it.
