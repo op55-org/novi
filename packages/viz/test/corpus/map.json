@@ -1050,6 +1050,426 @@
         "notices": [],
         "setAside": []
       }
+    },
+    {
+      "name": "showBaseMap true",
+      "stored": { "type": "map", "settings": { "showBaseMap": true }, "version": 2 },
+      "account": {
+        "type": "map",
+        "drawing": {
+          "annotations": ["countries"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "points": {
+              "dimensions": ["city", "latitude", "longitude"],
+              "measures": ["count"],
+              "table": {
+                "rows": 12,
+                "fields": {
+                  "city": {
+                    "kind": "category",
+                    "values": [
+                      "Podgorica",
+                      "Budva",
+                      "Kotor",
+                      "Herceg Novi",
+                      "Bar",
+                      "Nikšić",
+                      "Ulcinj",
+                      "Cetinje",
+                      "Bijelo Polje",
+                      "Pljevlja",
+                      "Tivat",
+                      "Berane"
+                    ]
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": [412, 168, 133, 121, 140, 188, 77, 64, 58, 41, 96, 37]
+                  },
+                  "count_2": {
+                    "kind": "number",
+                    "values": [459, 212, 175, 145, 150, 186, 75, 66, 58, 42, 124, 35]
+                  },
+                  "latitude": {
+                    "kind": "number",
+                    "values": [
+                      42.441, 42.291, 42.425, 42.453, 42.093, 42.773, 41.929, 42.39, 43.038, 43.357,
+                      42.436, 42.843
+                    ]
+                  },
+                  "longitude": {
+                    "kind": "number",
+                    "values": [
+                      19.263, 18.84, 18.771, 18.531, 19.1, 18.944, 19.224, 18.914, 19.748, 19.358,
+                      18.696, 19.873
+                    ]
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": [
+                      31240, 14410, 11920, 9870, 10220, 12660, 5130, 4480, 3920, 2870, 8410, 2390
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "City", "match": "city" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "city" },
+              {
+                "format": { "maximumFractionDigits": 4 },
+                "label": "Latitude",
+                "match": "latitude"
+              },
+              {
+                "format": { "maximumFractionDigits": 4 },
+                "label": "Longitude",
+                "match": "longitude"
+              },
+              { "label": "Customers", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              { "label": "Orders", "match": "count_2" },
+              { "expectMissing": true, "match": "count_2" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "id": "countries",
+                  "labelField": "name",
+                  "stroke": "#ffffff",
+                  "strokeWidth": 0.6,
+                  "type": "geoshape"
+                },
+                "table": {
+                  "rows": 176,
+                  "fields": {
+                    "geometry": {
+                      "kind": "geometry",
+                      "values": "5b9a7d2fd9e4915888e092a354e7b06222745d078d2eb415374508fe3a31243f"
+                    },
+                    "name": {
+                      "kind": "category",
+                      "values": "4370e7139eefa9f62ef38ed94bdcb758d832a4f5c59d7828c4a7c921c29e6410"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "points",
+                  "labelField": "city",
+                  "latitude": "latitude",
+                  "longitude": "longitude",
+                  "radiusRange": [3, 18],
+                  "size": "count",
+                  "type": "geopoint"
+                },
+                "table": {
+                  "rows": 12,
+                  "fields": {
+                    "city": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Budva",
+                        "Kotor",
+                        "Herceg Novi",
+                        "Bar",
+                        "Nikšić",
+                        "Ulcinj",
+                        "Cetinje",
+                        "Bijelo Polje",
+                        "Pljevlja",
+                        "Tivat",
+                        "Berane"
+                      ]
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": [412, 168, 133, 121, 140, 188, 77, 64, 58, 41, 96, 37]
+                    },
+                    "count_2": {
+                      "kind": "number",
+                      "values": [459, 212, 175, 145, 150, 186, 75, 66, 58, 42, 124, 35]
+                    },
+                    "latitude": {
+                      "kind": "number",
+                      "values": [
+                        42.441, 42.291, 42.425, 42.453, 42.093, 42.773, 41.929, 42.39, 43.038,
+                        43.357, 42.436, 42.843
+                      ]
+                    },
+                    "longitude": {
+                      "kind": "number",
+                      "values": [
+                        19.263, 18.84, 18.771, 18.531, 19.1, 18.944, 19.224, 18.914, 19.748, 19.358,
+                        18.696, 19.873
+                      ]
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": [
+                        31240, 14410, 11920, 9870, 10220, 12660, 5130, 4480, 3920, 2870, 8410, 2390
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "projection": {
+              "fit": [[13.202, 39.143], [25.201999999999998, 46.143]],
+              "type": "mercator"
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "showBaseMap false",
+      "stored": { "type": "map", "settings": { "showBaseMap": false }, "version": 2 },
+      "account": {
+        "type": "map",
+        "drawing": {
+          "annotations": ["countries"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "points": {
+              "dimensions": ["city", "latitude", "longitude"],
+              "measures": ["count"],
+              "table": {
+                "rows": 12,
+                "fields": {
+                  "city": {
+                    "kind": "category",
+                    "values": [
+                      "Podgorica",
+                      "Budva",
+                      "Kotor",
+                      "Herceg Novi",
+                      "Bar",
+                      "Nikšić",
+                      "Ulcinj",
+                      "Cetinje",
+                      "Bijelo Polje",
+                      "Pljevlja",
+                      "Tivat",
+                      "Berane"
+                    ]
+                  },
+                  "count": {
+                    "kind": "number",
+                    "values": [412, 168, 133, 121, 140, 188, 77, 64, 58, 41, 96, 37]
+                  },
+                  "count_2": {
+                    "kind": "number",
+                    "values": [459, 212, 175, 145, 150, 186, 75, 66, 58, 42, 124, 35]
+                  },
+                  "latitude": {
+                    "kind": "number",
+                    "values": [
+                      42.441, 42.291, 42.425, 42.453, 42.093, 42.773, 41.929, 42.39, 43.038, 43.357,
+                      42.436, 42.843
+                    ]
+                  },
+                  "longitude": {
+                    "kind": "number",
+                    "values": [
+                      19.263, 18.84, 18.771, 18.531, 19.1, 18.944, 19.224, 18.914, 19.748, 19.358,
+                      18.696, 19.873
+                    ]
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": [
+                      31240, 14410, 11920, 9870, 10220, 12660, 5130, 4480, 3920, 2870, 8410, 2390
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "City", "match": "city" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "city" },
+              {
+                "format": { "maximumFractionDigits": 4 },
+                "label": "Latitude",
+                "match": "latitude"
+              },
+              {
+                "format": { "maximumFractionDigits": 4 },
+                "label": "Longitude",
+                "match": "longitude"
+              },
+              { "label": "Customers", "match": "count" },
+              { "expectMissing": true, "match": "count" },
+              { "label": "Orders", "match": "count_2" },
+              { "expectMissing": true, "match": "count_2" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" }
+            ],
+            "legend": { "maxShare": 0.5, "place": { "side": "top" } },
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "id": "countries",
+                  "labelField": "name",
+                  "stroke": "#ffffff",
+                  "strokeWidth": 0.6,
+                  "type": "geoshape"
+                },
+                "table": {
+                  "rows": 176,
+                  "fields": {
+                    "geometry": {
+                      "kind": "geometry",
+                      "values": "5b9a7d2fd9e4915888e092a354e7b06222745d078d2eb415374508fe3a31243f"
+                    },
+                    "name": {
+                      "kind": "category",
+                      "values": "4370e7139eefa9f62ef38ed94bdcb758d832a4f5c59d7828c4a7c921c29e6410"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "color": "#3266d6",
+                  "id": "points",
+                  "labelField": "city",
+                  "latitude": "latitude",
+                  "longitude": "longitude",
+                  "radiusRange": [3, 18],
+                  "size": "count",
+                  "type": "geopoint"
+                },
+                "table": {
+                  "rows": 12,
+                  "fields": {
+                    "city": {
+                      "kind": "category",
+                      "values": [
+                        "Podgorica",
+                        "Budva",
+                        "Kotor",
+                        "Herceg Novi",
+                        "Bar",
+                        "Nikšić",
+                        "Ulcinj",
+                        "Cetinje",
+                        "Bijelo Polje",
+                        "Pljevlja",
+                        "Tivat",
+                        "Berane"
+                      ]
+                    },
+                    "count": {
+                      "kind": "number",
+                      "values": [412, 168, 133, 121, 140, 188, 77, 64, 58, 41, 96, 37]
+                    },
+                    "count_2": {
+                      "kind": "number",
+                      "values": [459, 212, 175, 145, 150, 186, 75, 66, 58, 42, 124, 35]
+                    },
+                    "latitude": {
+                      "kind": "number",
+                      "values": [
+                        42.441, 42.291, 42.425, 42.453, 42.093, 42.773, 41.929, 42.39, 43.038,
+                        43.357, 42.436, 42.843
+                      ]
+                    },
+                    "longitude": {
+                      "kind": "number",
+                      "values": [
+                        19.263, 18.84, 18.771, 18.531, 19.1, 18.944, 19.224, 18.914, 19.748, 19.358,
+                        18.696, 19.873
+                      ]
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": [
+                        31240, 14410, 11920, 9870, 10220, 12660, 5130, 4480, 3920, 2870, 8410, 2390
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "projection": {
+              "fit": [[13.202, 39.143], [25.201999999999998, 46.143]],
+              "type": "mercator"
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
     }
   ]
 }

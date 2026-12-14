@@ -36,6 +36,16 @@ export function interactiveContext(): VizContext {
   return { ...staticContext(), mode: "interactive", theme: "auto" };
 }
 
+/** An interactive drawing with the instance resources its controls can require. */
+export const withResources: VizContext = {
+  ...interactiveContext(),
+  baseMap: {
+    version: 1,
+    tiles: "https://tiles.example/{z}/{x}/{y}",
+    attribution: { text: "Example", url: "https://example.org" },
+  },
+};
+
 export const registry = createVisualizationRegistry(builtinVisualizations());
 
 /** Every fixture that makes a result from nothing, by its name. */

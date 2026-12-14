@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { defineRoute } from "../route.ts";
 import { jsonSchema, timeZoneSchema, weekStartSchema } from "../types.ts";
+import { baseMapSchema } from "./base-map.ts";
 import { entityNameSchema } from "./common.ts";
 
 /** Instance settings an administrator may change while the server runs. */
@@ -21,6 +22,8 @@ export const auditKeptDaysSchema = z
   .nullable();
 
 export const instanceSettingsSchema = z.strictObject({
+  /** The base map offered to every viewer, off when null. */
+  baseMap: baseMapSchema.nullable(),
   /** The name in the browser's title and on the sign-in page. */
   siteName: z.string(),
   /** The zone reports are computed in when neither the query nor its data source names one. */
@@ -41,6 +44,7 @@ export type InstanceSettings = z.infer<typeof instanceSettingsSchema>;
  * so one added to the schema is declared one or the other.
  */
 export const INSTANCE_SETTING_SECRETS: { readonly [K in keyof InstanceSettings]: boolean } = {
+  baseMap: false,
   siteName: false,
   reportTimeZone: false,
   weekStart: false,
@@ -71,6 +75,7 @@ export type SettingChange = z.infer<typeof settingChangeSchema>;
 
 /** What a new installation starts with. */
 export const DEFAULT_INSTANCE_SETTINGS: InstanceSettings = {
+  baseMap: null,
   siteName: "Novi",
   reportTimeZone: "UTC",
   weekStart: 1,
@@ -107,6 +112,13 @@ export const settingsReadSchema = z.strictObject({
 export type SettingsRead = z.infer<typeof settingsReadSchema>;
 
 export const settingsRoutes = {
+  baseMap: defineRoute({
+    method: "GET",
+    path: "/api/v1/settings/base-map",
+    access: "public",
+    response: instanceSettingsSchema.pick({ baseMap: true }),
+    summary: "The base map available to viewers, including those without a session.",
+  }),
   get: defineRoute({
     method: "GET",
     path: "/api/v1/settings",
@@ -121,6 +133,7 @@ export const settingsRoutes = {
     body: z.strictObject({
       /** The revision read; refused with `conflict` when someone changed the settings since. */
       revision: z.number().int().min(0),
+      baseMap: baseMapSchema.nullable().optional(),
       siteName: entityNameSchema.optional(),
       reportTimeZone: timeZoneSchema.optional(),
       weekStart: weekStartSchema.optional(),

@@ -176,3 +176,110 @@ describe("settings", () => {
     expect(screen.queryByRole("textbox", { name: "Site name" })).toBeNull();
   });
 });
+
+describe("the instance's street map", () => {
+  it("drops just the field being edited on Escape without saving", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    openApp("/admin/settings", api);
+    await user.click(await screen.findByRole("checkbox", { name: /Use a street map/ }));
+    await user.click(screen.getByRole("button", { name: "Fill in OpenStreetMap" }));
+    await user.click(screen.getByText("Advanced options"));
+    const credit = screen.getByLabelText("Credit") as HTMLInputElement;
+    await user.clear(credit);
+    await user.type(credit, "Keep this");
+    for (const label of [
+      "Tile address",
+      "Credit link",
+      "Tile address for dark mode",
+      "Subdomains for {s}",
+      "Deepest zoom",
+      "Credit",
+    ]) {
+      const field = screen.getByLabelText(label) as HTMLInputElement;
+      const original = field.value;
+      await user.clear(field);
+      await user.type(field, "7{Escape}");
+      expect(field.value).toBe(original);
+      expect(credit.value).toBe("Keep this");
+    }
+    expect(api.callsTo("PATCH", /settings/)).toHaveLength(0);
+  });
+
+  it("keeps advanced choices open after correction and shows a refused test address by the field", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    api.changeSettings({
+      baseMap: {
+        version: 1,
+        tiles: "https://tiles.example/{z}/{x}/{y}",
+        attribution: { text: "Example", url: "https://example.org" },
+      },
+    });
+    openApp("/admin/settings", api);
+    const advanced = await screen.findByText("Advanced options");
+    await user.click(advanced);
+    const dark = screen.getByLabelText("Tile address for dark mode");
+    await user.type(dark, "invalid");
+    await user.click(advanced);
+    const save = screen.getByRole("button", { name: "Save changes" });
+    await user.click(save);
+    expect(dark.closest("details")?.open).toBe(true);
+    await user.click(advanced);
+    await user.click(save);
+    expect(dark.closest("details")?.open).toBe(true);
+    await user.clear(dark);
+    expect(dark.closest("details")?.open).toBe(true);
+    const tiles = screen.getByLabelText("Tile address");
+    await user.paste("http://127.0.0.1:3187/{z}/{x}/{y}");
+    await user.click(advanced);
+    await user.click(save);
+    await screen.findByText(/NOVI_BASE_MAP_LOOPBACK_HTTP/);
+    expect(dark.closest("details")?.open).toBe(true);
+    expect(dark.getAttribute("aria-invalid")).toBe("true");
+    expect(tiles.getAttribute("aria-invalid")).toBeNull();
+    await user.clear(dark);
+    await user.clear(tiles);
+    await user.paste("http://127.0.0.1:3186/{z}/{x}/{y}");
+    await user.click(save);
+    await screen.findByText(/NOVI_BASE_MAP_LOOPBACK_HTTP/);
+    expect(tiles.getAttribute("aria-invalid")).toBe("true");
+    expect(api.settingsRevision).toBe(1);
+    await user.clear(tiles);
+    expect(screen.queryByText(/NOVI_BASE_MAP_LOOPBACK_HTTP/)).toBeNull();
+  });
+
+  it("starts off, checks addresses, fills a preset without saving it, then saves and removes it", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    openApp("/admin/settings", api);
+    const enabled = await screen.findByRole("checkbox", { name: /Use a street map/ });
+    expect(screen.queryByLabelText("Tile address")).toBeNull();
+    await user.click(enabled);
+    const save = screen.getByRole("button", { name: "Save changes" });
+    await user.click(save);
+    expect(screen.getByLabelText("Tile address").getAttribute("aria-invalid")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Fill in OpenStreetMap" }));
+    expect(api.callsTo("PATCH", /settings/)).toHaveLength(0);
+    await user.click(save);
+    await screen.findByText(/Saved. Reload/);
+    expect(api.callsTo("PATCH", /settings/).at(-1)?.body).toEqual({
+      revision: 0,
+      baseMap: {
+        version: 1,
+        tiles: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        attribution: {
+          text: "© OpenStreetMap contributors",
+          url: "https://www.openstreetmap.org/copyright",
+        },
+        maxZoom: 19,
+        referrerPolicy: "origin",
+      },
+    });
+    await user.click(enabled);
+    await user.click(save);
+    await waitFor(() =>
+      expect(api.callsTo("PATCH", /settings/).at(-1)?.body).toEqual({ revision: 1, baseMap: null }),
+    );
+  });
+});

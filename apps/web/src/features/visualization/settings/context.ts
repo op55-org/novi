@@ -1,9 +1,18 @@
 import type { Json, ResultSet } from "@novi/core";
-import type { PanelState, ResultStats, SeriesInfo, SettingsPanel, StoredSettings } from "@novi/viz";
+import type {
+  PanelState,
+  ResultStats,
+  SeriesInfo,
+  SettingsPanel,
+  StoredSettings,
+  VizResources,
+} from "@novi/viz";
 import type { SettingPath } from "../sparse.ts";
 
 /** What every control of the panel reads and writes through. */
 export interface PanelContext {
+  resources?: VizResources;
+  settingHelp?: PanelState["settingHelp"];
   result: ResultSet;
   /** The result's statistics: what a picker offers may depend on its values. */
   stats: ResultStats;
@@ -33,6 +42,8 @@ export function resolvedAt(resolved: unknown, path: SettingPath): unknown {
 export function panelState(context: PanelContext): PanelState {
   return {
     panel: context.panel,
+    resources: context.resources,
+    settingHelp: context.settingHelp,
     columns: context.result.columns,
     stats: context.stats,
     stored: context.stored,

@@ -1,5 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import {
+  type BaseMap,
+  baseMapSchema,
   DEFAULT_INSTANCE_SETTINGS,
   INSTANCE_SETTING_SECRETS,
   type InstanceLimits,
@@ -9,8 +11,10 @@ import {
   NoviError,
   type SettingChange,
   type SettingsRead,
+  tileAddressIssues,
 } from "@novi/core";
 import { eq, inArray, sql } from "drizzle-orm";
+import type { Config } from "../config.ts";
 import type { Database, Executor } from "../db/database.ts";
 import { settings } from "../db/schema.ts";
 
@@ -21,6 +25,7 @@ import { settings } from "../db/schema.ts";
 
 /** The keys of the settings an administrator changes, by their name in `InstanceSettings`. */
 const KEYS: Record<keyof InstanceSettings, string> = {
+  baseMap: "base-map",
   siteName: "site-name",
   reportTimeZone: "report-time-zone",
   weekStart: "week-start",
@@ -34,6 +39,26 @@ export const CONTENT_GRANTS_REVISION = "content-grants-revision";
 /** Bumped each time an administrator changes the instance settings. */
 export const SETTINGS_REVISION = "settings-revision";
 
+/** The map available without sign-in, read together with its image policy. */
+export async function readBaseMap(db: Executor, config: Config): Promise<BaseMap | null> {
+  const [row] = await db
+    .select({ value: settings.value })
+    .from(settings)
+    .where(eq(settings.key, KEYS.baseMap));
+  if (row?.value == null) return null;
+  const parsed = baseMapSchema.safeParse(row.value);
+  return parsed.success &&
+    tileAddressIssues(parsed.data, [], config.baseMapLoopbackHttp).length === 0
+    ? parsed.data
+    : null;
+}
+
+// An unreadable tile source must not change retention or the reporting zone.
+const storedSettings = instanceSettingsSchema.extend({
+  baseMap: baseMapSchema.nullable().catch(null),
+});
+
+/** The instance's settings with defaults for absent keys. */
 export async function readInstanceSettings(executor: Executor): Promise<InstanceSettings> {
   const rows = await executor
     .select()
@@ -45,7 +70,7 @@ export async function readInstanceSettings(executor: Executor): Promise<Instance
     const value = byKey.get(key);
     if (value !== undefined) merged[name] = value;
   }
-  const parsed = instanceSettingsSchema.safeParse(merged);
+  const parsed = storedSettings.safeParse(merged);
   return parsed.success ? parsed.data : DEFAULT_INSTANCE_SETTINGS;
 }
 
@@ -74,10 +99,21 @@ export function readSettings(db: Database, limits: InstanceLimits): Promise<Sett
  */
 export async function updateSettings(
   executor: Executor,
+  config: Config,
+  request: URL,
   input: { revision: number } & Partial<InstanceSettings>,
   by: { userId: string | null; at: Date },
 ): Promise<SettingChange[]> {
   const { revision, ...changes } = input;
+  if (changes.baseMap) {
+    const sites = [request, new URL(config.site.origin)];
+    const issues = tileAddressIssues(changes.baseMap, sites, config.baseMapLoopbackHttp).map(
+      ({ field, message }) => ({ path: `body.baseMap.${field}`, message }),
+    );
+    if (issues[0]) {
+      throw new NoviError("invalid-request", issues[0].message, { details: { issues } });
+    }
+  }
   if (!(await bumpCounter(executor, SETTINGS_REVISION, revision, by.at))) {
     throw new NoviError(
       "conflict",

@@ -79,6 +79,7 @@ export function draw(
 export interface DrawingViewProps {
   drawn: Drawn;
   result: ResultSet;
+  onBaseMapFailure: (reason: "load" | "layout") => void;
   /** The box's size, which the drawing was made for. */
   size: { width: number; height: number };
   label: string | undefined;
@@ -101,6 +102,7 @@ export interface DrawingViewProps {
 /** A drawing on screen: a chart, a grid, a pivot, a tile, or an element the visualization draws. */
 export function DrawingView({
   drawn,
+  onBaseMapFailure,
   result,
   size,
   label,
@@ -120,7 +122,7 @@ export function DrawingView({
   return (
     <DrawBoundary guarding={drawing}>
       {drawing.kind === "chart" ? (
-        <ChartView drawing={drawing} {...common} />
+        <ChartView drawing={drawing} onBaseMapFailure={onBaseMapFailure} {...common} />
       ) : drawing.kind === "grid" && reading !== undefined ? (
         <RemoteGridView
           key={reading.reads.key}

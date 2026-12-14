@@ -97,6 +97,15 @@ const days = (value: unknown): string | null =>
 
 /** Each instance setting, by the name the settings page gives it. */
 const SETTINGS: Record<keyof InstanceSettings, SettingWords> = {
+  baseMap: {
+    label: () => t("Street map"),
+    value: (map) =>
+      map === null
+        ? t("Off")
+        : typeof map === "object" && "tiles" in map && typeof map.tiles === "string"
+          ? shownName(map.tiles)
+          : null,
+  },
   siteName: {
     label: () => t("Site name"),
     value: (name) => (typeof name === "string" ? t("“{title}”", { title: shownName(name) }) : null),
@@ -175,6 +184,8 @@ function changeSaid(words: SettingWords, label: string, from: Json, to: Json): s
     const was = words.value(from);
     const is = words.value(to);
     if (was === null || is === null) return null;
+    // Options of a service can change while its displayed address stays the same.
+    if (was === is) return [t("{setting}: changed", { setting: label })];
     return [t("{setting}: {from} to {to}", { setting: label, from: was, to: is })];
   }
   const part = (value: Json, key: string): Json | undefined =>

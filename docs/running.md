@@ -256,6 +256,7 @@ as it was given, never the address a name resolved to.
 
 | Setting | Effect |
 | --- | --- |
+| `NOVI_BASE_MAP_LOOPBACK_HTTP` | For a local tile stand-in only, list loopback hosts and ports such as `127.0.0.1:3186`, separated by commas. Each server checks the list on save and when serving a page, and warns at startup if set. Unset, only HTTPS tiles are accepted. This opens HTTP on each **viewer's** machine. It grants a synced source nothing. |
 | `NOVI_SYNC_LOOPBACK_HTTP` | Places on this machine a synced source's service may be at, reached there over plain `http` too: `127.0.0.1:3241`, `localhost:8080`, `[::1]:9000`, separated by commas. A place is read as a URL reads its address, and opens that address however a request writes it (`[0:0:0:0:0:0:0:1]` is `[::1]`, `[::ffff:127.0.0.1]` is `127.0.0.1`); an entry that is not a loopback address or `localhost` with a port stops the server at start, naming it. It is for trying Novi against a stand-in for the service, never for use: the server warns at every start that it is set, and a synced source's form says which places it opens. Unset, it opens none. |
 | `NOVI_SYNC_SERVER_CREDENTIALS` | `true` lets a synced source sign in as the server itself: with the cloud role it runs under (an EC2 instance profile, an ECS task role, a web identity) or the credentials in its environment, chosen in the source's form ("This server's AWS role"). Anyone who may add a data source can then read whatever those credentials can, so the server warns at every start that it is set. The AWS SDK finds those credentials its own way, outside the host rules above: it reaches the instance metadata service, the container credentials address, or STS for a web identity, as the server's environment says ([Amazon DynamoDB](#amazon-dynamodb)); nothing a form holds reaches them. Unset, a form that chooses it is refused. |
 
@@ -263,6 +264,21 @@ as it was given, never the address a name resolved to.
 - Set `NOVI_ALLOWED_HOSTS` to the databases people analyze. Left empty, it
   also allows Novi's own application database; never give that database's
   user to a data source.
+
+### Street map services
+
+Use a separate host name for the [tile service](guide-notes.md#street-maps).
+Give a DNS name for a service on IPv6. Browsers reject IPv6 literals in
+the page's image policy.
+
+With **Request tiles with CORS** off, the browser can send the service
+its own cookies. Cookies follow host names across ports, so a service
+on Novi's host name must allow anonymous CORS and use a different
+origin, such as a separate port. Even anonymous CORS sends cookies to
+the page's own origin. Novi checks both themes and each subdomain
+against the request and public addresses on save. The viewer's browser
+checks its own address too and shows outlines if a request would send
+Novi's session.
 
 ## Connecting data sources
 
