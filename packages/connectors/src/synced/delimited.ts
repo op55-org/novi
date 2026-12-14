@@ -50,7 +50,9 @@ async function diagnose(file: string, delimiter?: string) {
     opening = 0,
     width = 1,
     expected = 0;
-  let record = false;
+  let record = false,
+    closing = false,
+    carriageReturn = false;
   const end = () => {
     if (!expected) expected = width;
     if (width !== expected)
@@ -63,15 +65,27 @@ async function diagnose(file: string, delimiter?: string) {
   };
   for await (const chunk of createReadStream(file, { encoding: "utf8" })) {
     for (const char of String(chunk)) {
+      const paired = carriageReturn && char === "\n";
+      carriageReturn = char === "\r";
+      if (paired) continue;
       record = true;
-      if (char === '"') opening = opening ? 0 : line;
-      else if (char === "\n") {
+      // Only a following character distinguishes a closing quote from
+      // the first half of a doubled one. Keep the original opening line.
+      if (closing) {
+        closing = false;
+        if (char === '"') continue;
+        opening = 0;
+      }
+      if (char === '"') {
+        if (opening) closing = true;
+        else opening = line;
+      } else if (carriageReturn || char === "\n") {
         if (!opening) end();
         line++;
       } else if (!opening && char === delimiter) width++;
     }
   }
-  if (opening)
+  if (opening && !closing)
     return invalid(`Close the quote opened on line ${opening} and upload the file again.`);
   if (record) end();
   return invalid(format);

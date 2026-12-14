@@ -218,6 +218,8 @@ describe("one grammar from preview to copy", () => {
     30000,
   );
   it.each([
+    ['a,b\n1,2\n"first\nsecond ""open', /quote.*line 3/i],
+    ['a,b\r1,2\r"unfinished', /quote.*line 3/i],
     ['a,b\n1,2\n"unfinished\n', /quote.*line 3/i],
     ['a;b\r\n"first\nsecond";2\r\n3;"unfinished\nmore', /quote.*line 4/i],
     ["a,b\n1,2\n3,4,5", /line 3.*too many/i],
