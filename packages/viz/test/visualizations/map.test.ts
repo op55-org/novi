@@ -1,4 +1,5 @@
 import type { BaseMap } from "@novi/core";
+import { renderToSVG } from "herceg";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
 import { drawingToSVG, drawPicture } from "../../src/index.ts";
@@ -101,7 +102,7 @@ describe("places at the edges of the world", () => {
     [79.998, 179.995, 19],
     [10, 179.997, 19],
   ] as const)(
-    "centers %s in the Mercator plane down to street level",
+    "centers %s in the Mercator plane with a margin, and leaves how close it opens to the street map",
     async (latitude, longitude, maxZoom) => {
       const result = places([
         [latitude, longitude],
@@ -122,10 +123,65 @@ describe("places at the edges of the world", () => {
       const y = (degrees: number) => Math.log(Math.tan(Math.PI / 4 + (degrees * Math.PI) / 360));
       expect(view.centralMeridian).toBeCloseTo(longitude + 0.0025, 10);
       expect(y(north) + y(south)).toBeCloseTo(y(latitude) + y(latitude + 0.002), 10);
-      expect((east - west + 360) % 360).toBeCloseTo(360 / 2 ** (maxZoom - 7), 10);
-      expect(drawing.options.basemap).toBeDefined();
+      expect((east - west + 360) % 360).toBeCloseTo(1.4 * 0.005, 10);
+      expect(drawing.options.basemap).toMatchObject({ fitMaxZoom: maxZoom - 7 });
       expect(drawing.settingHelp).toBeUndefined();
       expect(account(drawing, result).shown).toEqual([{ mark: "points", rows: 2, left: 1 }]);
+    },
+  );
+
+  it.each([
+    [undefined, 15],
+    [30, 23],
+    [19, 12],
+    [14, 12],
+    [12, 12],
+    [9, 9],
+    [0, 0],
+  ] as const)(
+    "opens one place on a service whose last level is %s no closer than level %s, with a box that has a size",
+    async (maxZoom, closest) => {
+      const result = places([[51.5, -0.1]]);
+      const { maxZoom: _maxZoom, ...source } = baseMap;
+      const context = {
+        ...interactiveContext(),
+        baseMap: maxZoom === undefined ? source : { ...source, maxZoom },
+      };
+      const { drawing } = await draw("map", result, {}, context);
+      if (drawing.kind !== "chart") throw new Error("not a chart");
+      expect(drawing.options.basemap).toMatchObject({ fitMaxZoom: closest });
+      const view = drawing.options.projection;
+      if (typeof view !== "object" || typeof view.fit !== "object")
+        throw new Error("not a regional map");
+      const [[west, south], [east, north]] = view.fit;
+      expect(east - west).toBeCloseTo(360 / 2 ** 30, 12);
+      expect(north).toBeGreaterThan(south);
+    },
+  );
+
+  it.each([
+    [160, 120],
+    [640, 360],
+    [1400, 300],
+  ] as const)(
+    "opens shops a street apart at the street map's closest level in a card %s by %s",
+    async (width, height) => {
+      const result = places([
+        [42.44, 18.54],
+        [42.4404, 18.5408],
+      ]);
+      const context = { ...interactiveContext(), width, height, baseMap };
+      const { drawing } = await draw("map", result, {}, context);
+      if (drawing.kind !== "chart") throw new Error("not a chart");
+      const { items } = renderToSVG({ ...drawing.options, width, height }, { report: "items" });
+      const [first, second] = items
+        .filter((item) => item.row !== undefined)
+        .sort((a, b) => (a.row ?? 0) - (b.row ?? 0))
+        .map((item) => item.box.x + item.box.width / 2);
+      if (first === undefined || second === undefined) throw new Error("points not drawn");
+      // At level 12 a world of 512-pixel tiles is 512 × 2¹² pixels across.
+      expect(second - first).toBeCloseTo((512 * 2 ** 12 * 0.0008) / 360, 3);
+      expect((first + second) / 2).toBeCloseTo(width / 2, 0);
     },
   );
 
@@ -177,10 +233,10 @@ describe("the street map", () => {
       const { drawing } = drawn;
       if (drawing.kind !== "chart") throw new Error("not a chart");
       const { version: _version, ...basemap } = baseMap;
-      expect(drawing.options.basemap).toEqual(basemap);
+      expect(drawing.options.basemap).toEqual({ ...basemap, fitMaxZoom: 12 });
+      expect(drawing.options.interaction).toEqual({ zoom: true });
       expect(drawing.options).toMatchObject({
         renderer: "canvas",
-        interaction: { zoom: true },
         projection: { type: "mercator" },
         theme: { extends: theme },
       });
@@ -189,6 +245,21 @@ describe("the street map", () => {
       expect(account(drawing, result).shown).toEqual([{ mark: "points", rows: 12, left: 0 }]);
       expect(drawing.pictureNote).toMatch(/without the street map/);
       expect(JSON.stringify(drawn.settings)).not.toContain("tiles.example");
+    },
+  );
+
+  it.each([120, 219, 220, 900])(
+    "leaves the toolbar to the chart in a card %s pixels wide",
+    async (width) => {
+      const result = fixtures.customersByCity();
+      const { drawing } = await draw(
+        "map",
+        result,
+        {},
+        { ...interactiveContext(), width, baseMap },
+      );
+      if (drawing.kind !== "chart") throw new Error("not a chart");
+      expect(drawing.options.interaction).toEqual({ zoom: true });
     },
   );
 

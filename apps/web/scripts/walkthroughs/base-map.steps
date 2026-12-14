@@ -58,9 +58,15 @@
   goto=/dashboard/${MAP_DASHBOARD}
   expect=role=region[name="Shops"] >> role=link[name="© Bay tiles"]
   expect=role=region[name="Bay"] >> role=link[name="© Bay tiles"]
-  expect-none=role=region[name="Bay"] >> role=toolbar[name="Map"]
   expect=role=region[name="Shops"] >> role=toolbar[name="Map"]
+  expect-none=role=region[name="Shops"] >> role=button[name="Map controls"]
+  # A card narrower than the row of buttons offers the same ones in a menu.
   hover=role=region[name="Bay"]
+  wait=500
+  click=role=region[name="Bay"] >> role=button[name="Map controls"]
+  expect=role=region[name="Bay"] >> role=menuitem[name="Zoom out"]
+  click=role=region[name="Bay"] >> role=menuitem[name="Zoom in"]
+  expect-none=role=region[name="Bay"] >> role=menuitem[name="Zoom in"]
   wait=500
   # Nearby cards can prepare their answer without requesting any tiles.
   expect=role=region[name="Further south"] >> css=.viz-chart

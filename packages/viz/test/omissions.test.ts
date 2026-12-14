@@ -76,7 +76,7 @@ describe("what the finished chart adds to Novi’s notices", () => {
           },
         ],
         omittedLayers: ["basemap"],
-        omittedAxes: ["Margin", "Conversion"],
+        omittedAxes: ["Margin", "Conversion", "right", "left"],
       },
       drawing,
       result,
@@ -88,6 +88,8 @@ describe("what the finished chart adds to Novi’s notices", () => {
       "The street map is not shown.",
       "The Margin axis does not fit. Its values are still shown.",
       "The Conversion axis does not fit. Its values are still shown.",
+      "The right axis does not fit. Its values are still shown.",
+      "The left axis does not fit. Its values are still shown.",
     ]);
   });
 });

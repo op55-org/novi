@@ -4403,12 +4403,14 @@ It never carries a service address or credit.
   80° of the equator. Omitted rows do not decide the projection.
   A tiled map uses Mercator even for the world and leaves the country
   layer out. A regional view centers and pads the points in the
-  projection's plane, so the toolbar zooms around their middle. The
-  minimum span is 256 pixels at level 12, or seven levels below the
-  service's deepest level if that is closer. Herceg fits that box or
-  the whole world above a strip for the credit. It draws the world
-  once and limits panning and zooming out to its edges. Without tiles,
-  a world view uses Equal Earth.
+  projection's plane, so the toolbar zooms around their middle. It
+  opens no closer than tile level 12, or seven levels short of the
+  service's last level where that is deeper, and never past the last
+  level: the map names that level to Herceg (`basemap.fitMaxZoom`),
+  so one place and a few streets open the same in a card of any size.
+  Herceg fits the box or the whole world above a strip for the credit.
+  It draws the world once and limits panning and zooming out to its
+  edges. Without tiles, a world view uses Equal Earth.
 - The page hands Herceg only the active theme's address, after checking
   it against the [viewer's origin](running.md#street-map-services).
   A tiled chart waits for its first frame until it is in the viewport,
@@ -4419,8 +4421,8 @@ It never carries a service address or credit.
   requests wait while the chart is hidden. Requests in flight finish
   and the chart keeps its view and cached tiles.
   Canvas avoids a second SVG image request with the page's referrer
-  policy in Safari. Below 220 CSS pixels wide the toolbar cannot fit.
-  The gestures and keys still work and expanding a card gives it room.
+  policy in Safari. Where the row of buttons is wider than the card,
+  Herceg offers the same buttons in a menu behind one.
 - On a tile load failure or too little room for the credit, the chart
   redraws with country outlines and says why beside the drawing. A
   failed address stays off through refreshes until the view reopens.
