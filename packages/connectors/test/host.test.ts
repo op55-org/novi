@@ -171,6 +171,41 @@ describe("a hosted driver", { timeout: 15000 }, () => {
     }
   });
 
+  it("checks the key again once its host has opened, and moves a run set apart meanwhile", async () => {
+    let key: string | undefined;
+    let stalled = false;
+    let open = () => {};
+    const held = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const connection = await registration().connect(
+      {},
+      {
+        ...context,
+        engineKey: (id) => (id === "moved" ? key : undefined),
+        // The first host's opening waits here, as a slow engine's would.
+        resolveFile: async (path: string) => {
+          if (path === "file" && !stalled) {
+            stalled = true;
+            await held;
+          }
+          return path;
+        },
+      },
+    );
+    try {
+      const moved = connection.run({ kind: "ok" }, { ...options(), runId: "moved" });
+      await expect.poll(() => stalled).toBe(true);
+      key = "apart";
+      open();
+      const apart = await moved;
+      const ordinary = await connection.run({ kind: "ok" }, { ...options(), runId: "other" });
+      expect(apart.engineId).not.toBe(ordinary.engineId);
+    } finally {
+      await connection.close();
+    }
+  });
+
   it("gives back a host apart before waiting for room and retires it when idle", async () => {
     const connection = await registration(80).connect({}, { ...context, engineKey: (id) => id });
     const room = new RecordingRoom(BATCH_BYTES, { notYet: 1 });
