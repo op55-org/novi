@@ -12,28 +12,28 @@ import { locale, t } from "../../../i18n/index.ts";
 
 /** What the line under a table that reads on says, part by part. */
 export interface ReadingLine {
-  /** How many rows: exactly where the end was read, "about" by the engine's statistics, else nothing. */
+  /** How many rows the table shows, exactly or by estimate where it has one. */
   rows: string | null;
   /** What the rows are of: a synced source's copy, or when the table was opened on a database. */
   when: string | null;
 }
 
 /**
- * The line under a table that reads on. `total` is the number of rows
- * once the grid has read to the end of an ungrouped list, else null. A
- * live database is read over the minutes the person scrolls, so the line
- * says since when, never one instant for every row.
+ * The line under a table that reads on. A live database is read over the
+ * minutes the person scrolls, so the line says since when, never one
+ * instant for every row.
  */
 export function readingLine(
-  reading: ViewReading | null,
-  total: number | null,
+  {
+    reading,
+    total,
+    estimate,
+  }: { reading: ViewReading | null; total: number | null; estimate: number | null },
   timeZone: string,
 ): ReadingLine {
   let rows: string | null = null;
   if (total !== null) rows = t("{count} rows", { count: total });
-  else if (reading !== null && reading.estimate !== null) {
-    rows = t("About {amount} rows", { amount: roughly(reading.estimate) });
-  }
+  else if (estimate !== null) rows = aboutRows(estimate);
   let when: string | null = null;
   if (reading !== null) {
     when =
@@ -43,6 +43,8 @@ export function readingLine(
   }
   return { rows, when };
 }
+
+const aboutRows = (count: number) => t("About {amount} rows", { amount: roughly(count) });
 
 /** A count known only roughly, as a person reads one: "300 thousand". */
 function roughly(count: number): string {
@@ -79,9 +81,9 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
  * The words Herceg's grids write themselves, in Novi's: every one of
  * them, so none is left in Herceg's English. A failure's sentence holds
  * its reason, in the server's words, which the notice under the rows says
- * beside Retry. `estimate` is the table's own estimate of its rows, which its
- * description says where the grid is given fewer (no more than a jump
- * reaches: `TableSource.estimate`).
+ * beside Retry. A remote table gives its estimate for the description:
+ * the grid's rows when grouped, otherwise the table's statistics. With
+ * neither, a jump's reach alone says nothing about the number of rows.
  *
  * A failed or refused row says one word, "Unread": the notice beside it
  * says why, once.
@@ -236,10 +238,11 @@ export function gridMessages({
     totalsFailed: totalsFailedText,
     rowsChanged: t("These rows are out of date."),
     queryRefused: failedText,
-    estimate: ({ count, of }) =>
-      of === "rows"
-        ? t("About {amount} rows", { amount: roughly(estimate?.() ?? count) })
-        : t("About {amount} groups", { amount: roughly(count) }),
+    estimate: ({ count, of }) => {
+      if (of === "groups") return t("About {amount} groups", { amount: roughly(count) });
+      const rows = estimate === undefined ? count : estimate();
+      return rows === null ? "" : aboutRows(rows);
+    },
     sourceSelects: t("This row is selected where it matches the selection"),
     tooManyExpanded: (most) => t("At most {most} groups can be expanded at once", { most }),
     selectLoading: t("Rows still being read cannot be selected"),

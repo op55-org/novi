@@ -3016,13 +3016,12 @@ view; the database does the work.
 - Group the rows by up to four columns ("Group rows by" in the table's
   settings), and the database groups every row: each group's row says its
   value, how many rows it holds, and their totals (Groups, below).
-- Read in one line under the table what it shows: how many rows once the
-  last was read ("300,000 rows"), else the table's stored estimate where
-  the reading is that table whole for that person ("About 300 thousand
-  rows"; Counting, below), else no number; when the table was opened on a
-  database ("Opened 5:41 PM"), or when a synced source's copy was taken ("Data
-  as of 5:41 PM"); and Refresh. Where a list cannot be read on past a
-  row, the line says why, and the rows read stay.
+- Read in one line under the table how many rows it shows ("300,000
+  rows" or "About 300 thousand rows" where the number is an estimate,
+  Counting below), when the table was opened on a database ("Opened
+  5:41 PM") or when a synced source's copy was taken ("Data as of
+  5:41 PM"), and Refresh. Where a list cannot be read on past a row,
+  the line says why, and the rows read stay.
 - Refresh as opening the page does: the page reads what the table shows
   again (the question, or the dashboard and its card, as they are now)
   and runs it past the cache. An answer with the same columns keeps its
@@ -3037,9 +3036,10 @@ view; the database does the work.
   Novi's words: a part that could not be read says "Some rows could not
   be read." and why, with Retry; a reading that ended says "These rows
   are out of date." with Refresh, and the line offers no second Refresh
-  meanwhile; a window too far says why and what to do, with no button,
-  and is asked again as its rows come back into view. Each is announced
-  once, and a row that was not read says one word, "Unread".
+  meanwhile. A window the engine cannot reach says why and what to do,
+  with no button, and is asked again as its rows come back into view.
+  Each is announced once, and a row that was not read says one word,
+  "Unread".
 - What a refused window does is decided by its error code, in one place
   (`REFUSALS` in `packages/viz/src/remote.ts`). A person who may no
   longer read the table (signed out, access or the right to write SQL
@@ -3057,9 +3057,10 @@ view; the database does the work.
   dashboard's filters; the question page's holds through a run again. A
   view holds where it fits: its sort over the same order of the page's
   and of columns the answer has, its groups under the same grouping.
-  Open groups are known by key however far down the table they are: the
-  page follows each group as it opens and closes (`followOpenGroups`),
-  since Herceg's models answer whether a group is open but list none.
+  The page reads the open groups from the model (`expandedKeys()`),
+  however far down the table they are, and reopens each parent before
+  its children. A local answer drops keys it lacks. A table that reads
+  on opens groups by key as their windows arrive.
 - Download every row in the order on screen: a table that reads on and
   that a person sorted sends its sort with its download, which lists the
   rows as the table's windows do (Downloads, in [Running a query](#running-a-query)).
@@ -3247,51 +3248,35 @@ to 2.1 s after a place). So:
   apart, and to filter the table or download it. The order above keeps
   it from happening; this keeps a database that disagrees from reading
   without end.
-- The table's source in the browser keeps each place by the offset it
-  stands at, and reads a window from the nearest place before it,
-  skipping the difference. While a list's length is not known, the
-  remote grid shows as far as it has read and a block more, so scrolling
-  reads on a window at a time and skips nothing; reading on so has no
-  depth bound, since each window costs what the one before did. Where the
-  reading holds an estimate (Counting, below), each window of the
-  ungrouped list carries it (`RowsWindow.estimate`) until the last says
-  the length, and the grid is as long as the estimate, but never longer
-  than one jump reaches: the furthest place read and the most a window
-  skips past it (`ViewReading.maxSkip`, the server's setting, below). Its
-  scrollbar stands for those rows, so a drag anywhere on it jumps into
-  the list as below and is never refused for the distance, and the bar
-  grows by a jump as each is read. The line under the table and the
-  grid's description say the table's own estimate. Without one the
-  scrollbar grows as rows are read: its thumb stands for the rows read so
-  far and a block, and reaching the middle of 300,000 rows takes about 150
-  drags to the bottom.
-- A list whose length is known (its last window was read, or it is a
-  group, whose rows its window of groups counted) or estimated can be
-  jumped into, and a window then skips from the nearest place. A jump skips at most
-  `NOVI_TABLE_MAX_SKIP_ROWS` rows past its place (100,000 unless set, at most
-  10,000,000; a million costs from three to ninety times a first window,
-  as measured below). A list of rows whose length is estimated never
-  reaches past it (above). Within a group a jump reaches as far as in a
-  table and no further: a group's rows are as many as its group counted,
-  and its bar stands for all of them, so in a group of more than one
-  jump, a drag to its end meets the bound. Past it the window is
-  refused, Herceg's `window-refused`: its rows say "Unread", and the
-  grid's notice says why and what to do ("These rows are more than
-  100,000 rows past the last ones read. Scroll to them from the rows
-  above, sort the other way, or filter the table."), with no Retry, since asking again cannot change it; the rows are asked
-  for again as they come back into view, from a place nearer then. Never
-  a wrong row, never a silent stop. A window within the
-  bound that its engine cannot reach for want of memory or disk (its
-  driver declares the error so, `resourcesExhausted`) is refused the same
-  way, in the reading's words, with none of the engine's; a window that
-  skips nothing keeps the engine's failure.
+- The table's source in the browser keeps each list's places by offset.
+  A jump skips from the nearest place before it, at most
+  `ViewReading.maxSkip` rows (`NOVI_TABLE_MAX_SKIP_ROWS`, 100,000 unless
+  set, at most 10,000,000). Skipping a million costs from three to
+  ninety times a first window, as measured below.
+- Until a window gives its list's length, it gives the grid an estimate
+  (`RowsWindow.estimate`) no further than one jump past the furthest
+  place in that list, or the reading's estimate if smaller. This holds
+  for rows and for groups, at the top and inside each open group. The
+  grid leaves at least the rows read and a block ahead, up to the
+  group's own count (`childCounts`). The scrollbar grows as the person
+  reads on. A group of 200,123 rows says so on its header, shows about
+  101,000 rows after the first two blocks, and takes two jumps to read
+  its last row.
+- Refresh keeps the rows in view and the lengths of open groups while
+  the table reads again. A place belongs to one reading, so where the
+  view is past the first jump, the source reads toward it in jumps
+  within the bound, keeping each place and only the rows asked for.
+- The server refuses a request past the bound. Even within it, the
+  engine can run out of memory or disk on a jump (the driver declares
+  `resourcesExhausted`). The grid then says "Unread" on those rows
+  (`window-refused`), with the reading's words in its notice and no
+  Retry. A window that skips nothing keeps the engine's failure.
 - A place counts at most as many rows. Where more rows than that are
   alike in everything the list is sorted by, reading on through them
   would cost their depth, so the list stops there (`stop`) and says that
   nothing tells these rows apart, and to add a column that does or
-  summarize the table. Someone scrolling never meets the jump's words. A
-  window's statement so skips at most twice the bound: the rows its place
-  counts and its jump.
+  summarize the table. A window's statement skips at most twice the
+  bound, counting the rows its place counts and its jump.
 - A window asked from past a list's end, which skipped and found no rows,
   reads on from the last place to where the list ends, so the grid is
   told the list's length, never the offset it asked from.
@@ -3320,16 +3305,17 @@ row is read. That place held 82 values, 1,479 bytes as JSON.
 
 **Counting**
 
-- No `COUNT(*)` runs unasked. The line's number is the exact number once
-  the last window was read, else the table's stored row estimate, else
-  none. An estimate tells a table's size, so a reading holds one only
+- No `COUNT(*)` runs unasked. For an ungrouped table the line and
+  the grid's description give the table's stored estimate until the
+  last window gives the exact number. The reach of a jump alone says
+  nothing about the table's size. A reading carries a stored estimate only
   where its answer is one table whole (`wholeTable` in the query library:
   no filter of the question's, a dashboard's, or a drill's, no join,
   summary, limit, or later step) and the person sees every row of that
   table (`seesAllRows` in the access module, which decides it for the
   table's metadata too: may see it, and no row policy narrows it). It is
   taken when the reading begins and sealed in its token. Every other
-  reading has none, and the line says no number until the end is read.
+  reading has none, so an ungrouped table says no number until the end.
 
   | Reading | Told an estimate |
   | --- | --- |
@@ -3337,11 +3323,16 @@ row is read. That place held 82 values, 1,479 bytes as JSON.
   | The same, under a row policy | No |
   | A filtered question, a card under a dashboard's filter, a drill, a join, a summary, a later step | No |
   | A question with a limit | No (its table does not read on) |
-- A window reads one row more than it holds, to know whether more follow.
-  The last window says its list's length. Until then a window of a
-  reading that holds an estimate carries it, and only of the ungrouped
-  list: a window of groups counts each group's rows and children in its
-  own statement, and a list of groups has no estimate.
+- A window reads one row more than it holds, to know whether more
+  follow. The last window gives the exact length. A window of groups
+  counts each group's rows and children in its own statement.
+- When grouped, the line counts the grid's rows, including group headers
+  and the lists open under them. While a list is estimated, the line
+  says "About" with the model's `estimatedRowCount`, and `aria-rowcount`
+  is -1. The grid's description gives the same estimate unless the
+  top list of groups is itself estimated, when it gives the estimate of
+  groups. Once every length is known the line gives `exactRowCount`.
+  The accessible count includes the column headings and totals row too.
 - Totals are a statement of their own, a window of the same reading, run
   while totals are on and stopped when they are turned off or the person
   leaves. Their count of rows is never given to the grid as a list's
@@ -5768,7 +5759,7 @@ startup.
 | `NOVI_STOP_NOT_READY_SECONDS` | `2` in PostgreSQL mode, `0` in embedded mode | How long a stopping server answers not ready, still serving, before it stops. |
 | `NOVI_DOWNLOAD_MAX_ROWS` | `1000000` | The most rows a download writes. |
 | `NOVI_DOWNLOAD_TIMEOUT_SECONDS` | `1800` | How long a download may take, from its start to its client's reading of its last byte. |
-| `NOVI_TABLE_MAX_SKIP_ROWS` | `100000` | The most rows one window of a table's reading jumps past the place it reads from (a drag down the scrollbar); past it the window is refused with words that say to scroll, sort the other way, or filter. A place also counts at most as many rows alike before it, so a window's statement skips at most twice this. See [Large tables](#large-tables). |
+| `NOVI_TABLE_MAX_SKIP_ROWS` | `100000` | The most rows a window may skip from its place. Each list's scrollbar grows by at most one such jump past the furthest place read. A place also counts at most as many rows alike before it, so a window's statement skips at most twice this. See [Large tables](#large-tables). |
 | `NOVI_VALUES_TIMEOUT_SECONDS` | `10` | How long listing a filter's values may take; past it the list is incomplete and the widget a search box. |
 | `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests; a run executes only when its result limit fits, and what one person keeps takes at most half. |
 | `NOVI_COMBINE_MAX_VALUES` | `100000` | The values (rows times columns) all inputs of one question over several data sources may hand to the step that combines them, together; past it the run is refused. At most `5000000`. |

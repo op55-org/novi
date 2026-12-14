@@ -461,6 +461,38 @@ describe("a dashboard card's table the row limit cut", () => {
     });
   });
 
+  it("counts the grid's rows while a group's list grows, then gives the exact length", async () => {
+    const { api, windows } = shop({ groupBy: ["status"] });
+    windows.maxSkip = 1_000;
+    windows.estimate = ROWS.length;
+    openDashboard(api);
+    const region = await card();
+    const grid = await within(region).findByRole("treegrid");
+    const description = () =>
+      (grid.getAttribute("aria-describedby") ?? "")
+        .split(" ")
+        .map((id) => document.getElementById(id)?.textContent ?? "")
+        .join(" ");
+    const says = (words: string, rows: number) => {
+      expect(region.querySelector(".viz__notice")?.textContent).toContain(words);
+      expect(grid.getAttribute("aria-rowcount")).toBe(String(rows));
+      expect(region.querySelector("[data-state=refused]")).toBeNull();
+    };
+    await waitFor(() => says("3 rows", 4));
+    toggleGroup(region, "Shipped");
+    // The group's two blocks read and one jump, with three group headers.
+    await waitFor(() => says("About 2 thousand rows", -1));
+    expect(description()).toContain("About 2 thousand rows");
+    grid.focus();
+    fireEvent.keyDown(grid, { key: "End", ctrlKey: true });
+    await waitFor(() => says("About 3 thousand rows", -1));
+    expect(description()).toContain("About 3 thousand rows");
+    fireEvent.keyDown(grid, { key: "End", ctrlKey: true });
+    await waitFor(() => says("3,003 rows", 3_004));
+    expect(description()).not.toContain("About");
+    expect(groupedRowsOf(region)).toEqual(["Shipped"]);
+  });
+
   it("keeps the groups a person opened on a card opened large, back from it, and under another filter's value", async () => {
     const { api } = shop({ groupBy: ["status"] });
     const { router } = openDashboard(api);
@@ -499,41 +531,53 @@ describe("a dashboard card's table the row limit cut", () => {
     await waitFor(() => expect(groupsOpen(region)).toEqual(["Shipped"]));
   });
 
-  it("keeps a group open on the card opened large however far down the card it is", async () => {
-    // Three groups of 22,000 rows: with the first open, the second's row is past row 22,000.
-    const many = Array.from({ length: 66_000 }, (_, index) => ({
-      id: index + 1,
-      status: STATUSES[index % 3] ?? null,
-    }));
-    const { api } = shop({ groupBy: ["status"] }, many);
-    openDashboard(api);
-    const region = await card();
-    await waitFor(() =>
-      expect(region.querySelectorAll("[role=row][aria-expanded]")).toHaveLength(3),
-    );
-    const [first, second] = groupsOf(region);
-    if (first === undefined || second === undefined) throw new Error("Fewer than two groups.");
-    toggleGroup(region, first);
-    await waitFor(() => expect(groupsOpen(region)).toEqual([first]));
-    scrollPast(cardGrid(region), 22_000);
-    await waitFor(() => groupRow(region, second));
-    toggleGroup(region, second);
-    await waitFor(() => expect(groupsOpen(region)).toContain(second));
+  it.each(["toggle", "keyboard"])(
+    "keeps a group opened by %s far down a card when opened large and back",
+    async (how) => {
+      // Three groups of 22,000 rows: with the first open, the second's row is past row 22,000.
+      const many = Array.from({ length: 66_000 }, (_, index) => ({
+        id: index + 1,
+        status: STATUSES[index % 3] ?? null,
+      }));
+      const { api } = shop({ groupBy: ["status"] }, many);
+      openDashboard(api);
+      const region = await card();
+      await waitFor(() =>
+        expect(region.querySelectorAll("[role=row][aria-expanded]")).toHaveLength(3),
+      );
+      const [first, second] = groupsOf(region);
+      if (first === undefined || second === undefined) throw new Error("Fewer than two groups.");
+      toggleGroup(region, first);
+      await waitFor(() => expect(groupsOpen(region)).toEqual([first]));
+      scrollPast(cardGrid(region), 22_000);
+      await waitFor(() => groupRow(region, second));
+      if (how === "toggle") toggleGroup(region, second);
+      else {
+        // The last row is the third group. Up goes to the second, Right opens it.
+        const grid = within(region).getByRole("treegrid");
+        grid.focus();
+        fireEvent.keyDown(grid, { key: "End", ctrlKey: true });
+        fireEvent.keyDown(grid, { key: "ArrowUp" });
+        fireEvent.keyDown(grid, { key: "Home" });
+        fireEvent.keyDown(grid, { key: "ArrowRight" });
+      }
+      await waitFor(() => expect(groupsOpen(region)).toContain(second));
 
-    // Opened large, both are open: the first at its top, the second as far down.
-    const user = userEvent.setup();
-    const dialog = await expandCard(user);
-    await waitFor(() => expect(groupsOpen(dialog)).toEqual([first]));
-    // Rows of a group show only where it is open.
-    scrollPast(cardGrid(dialog), 22_000);
-    await waitFor(() => expect(groupedRowsOf(dialog)).toContain(second));
+      // Opened large, both are open: the first at its top, the second as far down.
+      const user = userEvent.setup();
+      const dialog = await expandCard(user);
+      await waitFor(() => expect(groupsOpen(dialog)).toEqual([first]));
+      // Rows of a group show only where it is open.
+      scrollPast(cardGrid(dialog), 22_000);
+      await waitFor(() => expect(groupedRowsOf(dialog)).toContain(second));
 
-    // Back from it, the card has both open still.
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    scrollPast(cardGrid(region), 22_000);
-    await waitFor(() => expect(groupedRowsOf(region)).toContain(second));
-  });
+      // Back from it, the card has both open still.
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      scrollPast(cardGrid(region), 22_000);
+      await waitFor(() => expect(groupedRowsOf(region)).toContain(second));
+    },
+  );
 
   it("keeps the focus on a heading the keyboard sorted by where its rows came in no particular order", async () => {
     const { api, windows } = shop();
