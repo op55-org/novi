@@ -57,20 +57,21 @@ function identity({ id, revision, maker, publishedAt, label }: PublicLink) {
   return { id, revision, maker, publishedAt, label };
 }
 
-async function share(allowed = true, existing?: PublicLink) {
+async function share(allowed = true, existing?: PublicLink, admin = false) {
   const api = new FakeQuestionApi();
   api.questions.set(target.id, savedQuestion(target.id, name, ordersQuery()));
   api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[3]]);
   const links = existing ? [existing] : [];
   const state = { revision: 1, allowed };
   const wire = new Wire(({ method, path, body, query }) => {
+    if (admin && path === manage.settings.path)
+      return ok({ version: 1, revision: 1, enabled: true, origins: [] });
     if (path === manage.allowed.path) return ok({ allowed: state.allowed });
     if (!state.allowed) return refuse(403, "forbidden", "You may not make links.");
     if (
       path === manage.list.path &&
       method === "GET" &&
-      query?.get("id") === target.id &&
-      query.get("kind") === target.kind
+      (admin || (query?.get("id") === target.id && query.get("kind") === target.kind))
     )
       return ok({ links });
     const link = links.find((l) => l.id === body?.linkId || path.includes(l.id));
@@ -101,7 +102,7 @@ async function share(allowed = true, existing?: PublicLink) {
     }
     if (
       link &&
-      path === manage.publish.path.replace(":id", link.id) &&
+      path === (admin ? manage.takeOver : manage.publish).path.replace(":id", link.id) &&
       body.linkRevision === link.revision
     ) {
       link.revision++;
@@ -110,6 +111,14 @@ async function share(allowed = true, existing?: PublicLink) {
     }
     return refuse(409, "conflict", "Review this link again.");
   });
+  if (admin) {
+    const other = new FakeNovi();
+    openApp("/admin/public-links", other);
+    vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
+      String(url).includes("/public-links") ? wire.fetch(url, init) : other.fetch(url, init),
+    );
+    return { wire, state };
+  }
   openQuestion(api, `/question/${target.id}`);
   vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
     String(url).includes("/public-links") ? wire.fetch(url, init) : api.fetch(url, init),
@@ -169,6 +178,71 @@ describe("public links in Share", () => {
     expect(change.closest("details")?.textContent).toMatch(/Beforeselect 1Afterselect 2/);
   });
 
+  it("pins the link revision read with the query, even if the list is older", async () => {
+    const existing = { ...example };
+    const { wire } = await share(true, existing);
+    const publish = await screen.findByRole("button", { name: "Publish changes" });
+    existing.revision++;
+    fireEvent.click(publish);
+    const dialog = within(await screen.findByRole("dialog", { name: "Publish changes" }));
+    await dialog.findByText("Reads Shop · Orders");
+    fireEvent.click(dialog.getByRole("button", { name: "Publish changes" }));
+    await waitFor(() =>
+      expect(wire.callsTo("POST", /publish$/).map((c) => c.body?.linkRevision)).toEqual([2]),
+    );
+  });
+
+  it.each(["Publish changes", "Make it mine", "Stop sharing"])(
+    "refreshes %s and requires confirmation again after a conflict",
+    async (verb) => {
+      const existing = { ...example };
+      const { wire } = await share(true, existing, verb === "Make it mine");
+      fireEvent.click(await screen.findByRole("button", { name: verb }));
+      const root = await screen.findByRole("dialog", { name: verb });
+      const dialog = within(root);
+      await dialog.findByText(/Bo.*2026/);
+      expect(root.textContent).toMatch(/Question.*Monthly orders/);
+      expect(root.textContent).toMatch(/Website/);
+      expect(root.textContent).toMatch(/Bo.*2026/);
+      existing.revision++;
+      existing.maker = "Alex";
+      const lists = wire.hold("GET", /public-links$/);
+      const previews = wire.hold("POST", /preview$/);
+      const confirm = () => dialog.getByRole("button", { name: verb });
+      fireEvent.click(confirm());
+      await dialog.findByText(/changed while/);
+      await waitFor(() => expect(lists.count()).toBe(1));
+      expect(confirm().hasAttribute("disabled")).toBe(true);
+      const posts = () =>
+        wire.callsTo("POST", /\/(publish|take-over|stop)$/).map((c) => c.body?.linkRevision);
+      if (verb !== "Stop sharing") await waitFor(() => expect(previews.count()).toBe(1));
+      previews.end();
+      lists.end();
+      await dialog.findByText(/Alex.*2026/);
+      expect(posts()).toEqual([1]);
+      fireEvent.click(confirm());
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: verb })).toBeNull());
+      expect(posts()).toEqual([1, 2]);
+    },
+  );
+
+  it("disowns a late replacement review on Escape", async () => {
+    const existing = { ...example };
+    const { wire } = await share(true, existing);
+    const user = userEvent.setup();
+    fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Publish changes" }));
+    await dialog.findByText("Reads Shop · Orders");
+    existing.revision++;
+    const gate = wire.hold("POST", /preview$/);
+    fireEvent.click(dialog.getByRole("button", { name: "Publish changes" }));
+    await waitFor(() => expect(gate.count()).toBe(1));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(gate.count()).toBe(0));
+    gate.end();
+    expect(wire.callsTo("POST", /publish$/)).toHaveLength(1);
+  });
+
   it("owns a failed publish and retries the reviewed copy even after an edit", async () => {
     const { wire, state } = await share(true, { ...example });
     fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));
@@ -180,7 +254,7 @@ describe("public links in Share", () => {
     await dialog.findByText("Try again later.");
     state.revision++;
     fireEvent.click(publish);
-    await dialog.findByText("Review the changed question.");
+    await dialog.findByText(/changed while/);
     expect(wire.callsTo("POST", /publish$/).map((c) => c.body?.revision)).toEqual([1, 1]);
   });
 });

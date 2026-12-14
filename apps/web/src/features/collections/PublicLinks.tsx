@@ -1,6 +1,7 @@
 import "./public-links.css";
 import {
   type HistoryTarget,
+  isNoviError,
   PUBLIC_LIFETIMES,
   type PublicLink,
   type PublicPreview,
@@ -148,12 +149,26 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
       ) : target ? null : (
         <p>{t("No public links yet.")}</p>
       )}
-      {action ? <Review action={action} close={() => setAction(null)} /> : null}
+      {action ? (
+        <Review
+          action={action}
+          close={() => setAction(null)}
+          refresh={async () => (await list.refetch({ throwOnError: true })).data?.links ?? []}
+        />
+      ) : null}
     </div>
   );
 }
 
-function Review({ action, close }: { action: Action; close: () => void }) {
+function Review({
+  action,
+  close,
+  refresh,
+}: {
+  action: Action;
+  close: () => void;
+  refresh: () => Promise<PublicLink[]>;
+}) {
   const client = useQueryClient();
   const submit = useSubmit();
   const [address, setAddress] = useState("");
@@ -171,51 +186,80 @@ function Review({ action, close }: { action: Action; close: () => void }) {
       : action.kind === "publish"
         ? t("Publish changes")
         : t("Make it mine");
+  const [round, setRound] = useState(0);
   const result = useQuery({
-    queryKey: ["review-public-link", target, link?.id, link?.revision],
-    queryFn: ({ signal }) =>
-      call(routes.preview, { body: { ...target, linkId: link?.id } }, { signal }),
+    queryKey: ["review-public-link", action.kind, target, link?.id, link?.revision, round],
+    queryFn: async ({ signal }) => {
+      // Revocation is possible even if the target can no longer be published.
+      if (action.kind === "stop") {
+        const row =
+          round === 0 ? action.link : (await refresh()).find((l) => l.id === action.link.id);
+        return row && row.state !== "stopped" ? { link: row, name: row.name, preview: null } : null;
+      }
+      const preview = await call(
+        routes.preview,
+        { body: { ...target, linkId: link?.id } },
+        { signal },
+      );
+      if (link && preview.link?.id !== link.id) return null;
+      return { link: preview.link, name: preview.name, preview };
+    },
     gcTime: 0,
     staleTime: Infinity,
-    enabled: !stop,
     retry: false,
   });
+  const reading = result.data;
   const send = () => {
-    const preview = result.data;
-    void submit.run(
-      async ({ signal }) => {
-        if (action.kind === "stop") {
-          await call(
-            routes.stop,
-            { params: { id: action.link.id }, body: { linkRevision: action.link.revision } },
-            { signal },
-          );
-          return null;
-        }
-        if (!preview) return null;
-        const { revision, seal } = preview;
-        if (action.kind === "make") {
-          const made = await call(
-            routes.make,
-            { body: { target, revision, seal, label, ends: ends || null, lifetime } },
-            { signal },
-          );
-          return new URL(`/public#${made.token}`, window.location.href).href;
-        }
+    if (!reading) return;
+    const { link: reviewed, preview } = reading;
+    const confirm = async (signal: AbortSignal) => {
+      if (stop && reviewed) {
         await call(
-          action.kind === "publish" ? routes.publish : routes.takeOver,
-          {
-            params: { id: action.link.id },
-            body: { target, revision, seal, linkRevision: action.link.revision },
-          },
+          routes.stop,
+          { params: { id: reviewed.id }, body: { linkRevision: reviewed.revision } },
           { signal },
         );
         return null;
+      }
+      if (!preview) return null;
+      const { revision, seal } = preview;
+      if (action.kind === "make") {
+        const made = await call(
+          routes.make,
+          { body: { target, revision, seal, label, ends: ends || null, lifetime } },
+          { signal },
+        );
+        return new URL(`/public#${made.token}`, window.location.href).href;
+      }
+      if (reviewed)
+        await call(
+          action.kind === "publish" ? routes.publish : routes.takeOver,
+          {
+            params: { id: reviewed.id },
+            body: { target, revision, seal, linkRevision: reviewed.revision },
+          },
+          { signal },
+        );
+      return null;
+    };
+    void submit.run(
+      async ({ signal }) => {
+        try {
+          return { address: await confirm(signal) };
+        } catch (error) {
+          if (isNoviError(error) && error.code === "conflict") return { conflict: true };
+          throw error;
+        }
       },
       {
-        done: (url) => {
+        done: (outcome) => {
+          if ("conflict" in outcome) {
+            if (!stop) void client.invalidateQueries({ queryKey: apiKey(routes.list) });
+            setRound((r) => r + 1);
+            return;
+          }
           void client.invalidateQueries({ queryKey: apiKey(routes.list) });
-          if (url) setAddress(url);
+          if (outcome.address) setAddress(outcome.address);
           else close();
         },
       },
@@ -256,22 +300,51 @@ function Review({ action, close }: { action: Action; close: () => void }) {
         </div>
       ) : (
         <div className="app-dialog-form">
-          {action.kind === "stop" ? (
-            <p>
+          {round > 0 ? (
+            <p className="sharing__change" role="alert">
               {t(
-                "“{label}” will stop working for everyone who has the address. You can’t undo this.",
-                { label: action.link.label },
+                "This changed while you were reviewing it. Check the details again before confirming.",
               )}
             </p>
-          ) : result.isError ? (
+          ) : null}
+          {result.isError ? (
             <div>
               <DialogError error={result.error} />
               <Button onClick={() => void result.refetch()} loading={result.isFetching}>
                 {t("Retry")}
               </Button>
             </div>
-          ) : result.data ? (
-            <Summary preview={result.data} />
+          ) : reading === null ? (
+            <p>{t("This link has been stopped.")}</p>
+          ) : reading ? (
+            <>
+              {reading.link ? (
+                <div className="sharing__facts">
+                  <strong>
+                    {target.kind === "dashboard"
+                      ? t("Dashboard “{name}”", { name: reading.name })
+                      : t("Question “{name}”", { name: reading.name })}{" "}
+                    · {reading.link.label}
+                  </strong>
+                  <span>
+                    {t("Published by {maker} on {day}", {
+                      maker: reading.link.maker,
+                      day: day(reading.link.publishedAt),
+                    })}
+                  </span>
+                </div>
+              ) : null}
+              {reading.preview ? <Summary preview={reading.preview} /> : null}
+              {stop ? (
+                <p>
+                  {t(
+                    "This address will stop working for everyone who has it. You can’t undo this.",
+                  )}
+                </p>
+              ) : reading.link ? (
+                <p>{t("The link keeps its address and will run as you.")}</p>
+              ) : null}
+            </>
           ) : (
             <Loading label={t("Checking what will be public")}>
               <SkeletonText lines={3} />
@@ -312,8 +385,6 @@ function Review({ action, close }: { action: Action; close: () => void }) {
                 </Field>
               </div>
             </>
-          ) : !stop && link ? (
-            <p>{t("“{label}” keeps its address and will run as you.", { label: link.label })}</p>
           ) : null}
           <DialogError error={submit.error} />
           <DialogFooter>
@@ -323,7 +394,7 @@ function Review({ action, close }: { action: Action; close: () => void }) {
             <Button
               variant={stop ? "danger" : "primary"}
               loading={submit.busy}
-              disabled={!stop && (!result.data || (!link && !label.trim()))}
+              disabled={!reading || result.isError || (!link && !label.trim())}
               onClick={send}
             >
               {verb}
@@ -338,12 +409,17 @@ function Review({ action, close }: { action: Action; close: () => void }) {
 function Summary({ preview }: { preview: PublicPreview }) {
   return (
     <div className="sharing__summary">
-      <strong>
-        {preview.name}
-        {preview.target.kind === "dashboard"
-          ? t(" · {count} cards", { count: preview.cards })
-          : null}
-      </strong>
+      {!preview.link || preview.target.kind === "dashboard" ? (
+        <strong>
+          {preview.link ? null : preview.name}
+          {preview.target.kind === "dashboard" ? (
+            <>
+              {preview.link ? null : " · "}
+              {preview.cards === 1 ? t("1 card") : t("{count} cards", { count: preview.cards })}
+            </>
+          ) : null}
+        </strong>
+      ) : null}
       {preview.tables.length ? (
         <p>{t("Reads {tables}", { tables: preview.tables.join(", ") })}</p>
       ) : null}
