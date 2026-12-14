@@ -10,6 +10,7 @@ import {
   PROBES,
   sessionStatement,
 } from "../src/drivers/mysql-family/driver.ts";
+import { PacketGate } from "../src/drivers/mysql-family/packet-gate.ts";
 import { READ_AHEAD_ROWS, RowQueue, readRows } from "../src/drivers/mysql-family/rows.ts";
 import { type Ask, stopThread } from "../src/drivers/mysql-family/stop.ts";
 import {
@@ -19,9 +20,11 @@ import {
   mysqlValue,
   namesADay,
 } from "../src/drivers/mysql-family/types.ts";
-import { mariadbDriver, mysqlDriver } from "../src/index.ts";
+import { type DriverValue, mariadbDriver, mysqlDriver } from "../src/index.ts";
+import { type RunRoom, unboundedRoom } from "../src/room.ts";
 import { RunControl } from "../src/run-control.ts";
 import { contextFor } from "./support/languages.ts";
+import { RecordingRoom } from "./support/room.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
 /**
@@ -406,6 +409,7 @@ describe("reading MySQL's rows in batches", () => {
     count: number,
     width: number,
     row = (n: number): unknown[] => [n, "x".repeat(width)],
+    room: RunRoom = unboundedRoom(),
   ) {
     const command = new EventEmitter();
     const connection = { paused: false, pauses: 0, sent: 0 };
@@ -425,8 +429,11 @@ describe("reading MySQL's rows in batches", () => {
         connection.paused = false;
         setImmediate(send);
       },
+      settle() {},
+      wantsRoom: false,
     };
-    const queue = new RowQueue(command, pausable, convert);
+    const queue = new RowQueue(pausable, room, convert);
+    queue.listen(command);
     setImmediate(send);
     return { queue, connection };
   }
@@ -490,6 +497,201 @@ describe("reading MySQL's rows in batches", () => {
   });
 });
 
+describe("counting MySQL's rows in the run's room", () => {
+  /** A queue of `rows` rows of text `width` long, fed through a fake gate into `room`. */
+  function counted(rows: number, width: number, room: RecordingRoom) {
+    const command = new EventEmitter();
+    const gate = { pause() {}, resume() {}, settles: 0, wantsRoom: false, settle() {} };
+    gate.settle = () => {
+      gate.settles++;
+    };
+    const queue = new RowQueue(gate, room, (row) => row as string[]);
+    queue.listen(command);
+    for (let n = 0; n < rows; n++) command.emit("result", ["x".repeat(width)]);
+    command.emit("end");
+    return { queue, gate };
+  }
+
+  it("counts each row in the room as it arrives, after giving back its packet", async () => {
+    const room = new RecordingRoom(1_000_000);
+    const { queue, gate } = counted(10, 97, room);
+    expect([room.taken, queue.bytes, gate.settles]).toEqual([1000, 1000, 10]);
+  });
+
+  it("drops the row the room cannot take, keeping its size, and keeps nothing after it", async () => {
+    const room = new RecordingRoom(250, { grant: "wait" });
+    const { queue } = counted(10, 97, room);
+    const read: DriverValue[][] = [];
+    for (let row = await queue.next(); row !== null; row = await queue.next()) read.push(row);
+    expect(read.length).toBe(3);
+    expect(read[2]).toEqual([{ oversize: 100 }]);
+    expect([room.taken, room.refusedTakes]).toEqual([200, 1]);
+  });
+});
+
+describe("the MySQL packet gate", () => {
+  /** A protocol packet of `payload`, numbered `sequence`. */
+  function packet(payload: Buffer, sequence = 1): Buffer {
+    const head = Buffer.alloc(4);
+    head.writeUIntLE(payload.length, 0, 3);
+    head[3] = sequence;
+    return Buffer.concat([head, payload]);
+  }
+
+  /** A small random number generator, so a failure can be run again. */
+  function random(seed: number): () => number {
+    let state = seed;
+    return () => {
+      state = (state * 1103515245 + 12345) % 2147483648;
+      return state / 2147483648;
+    };
+  }
+
+  function gated(limit = Number.MAX_SAFE_INTEGER) {
+    const out: Buffer[] = [];
+    const socket = { paused: false, pause() {}, resume() {} };
+    socket.pause = () => {
+      socket.paused = true;
+    };
+    socket.resume = () => {
+      socket.paused = false;
+    };
+    const gate = new PacketGate(socket, (bytes) => out.push(Buffer.from(bytes)));
+    const asked: number[] = [];
+    const long: number[] = [];
+    const watch = (room: RunRoom) =>
+      gate.watch({
+        room,
+        limit: () => limit,
+        blocked: (bytes) => asked.push(bytes),
+        tooLong: (bytes) => long.push(bytes),
+      });
+    const passed = () => {
+      const all = Buffer.concat(out);
+      out.length = 0;
+      return all;
+    };
+    return { gate, socket, asked, long, watch, passed };
+  }
+
+  function feed(gate: PacketGate, bytes: Buffer, next: () => number): void {
+    for (let at = 0; at < bytes.length; ) {
+      const size = Math.max(1, Math.floor(next() * (next() < 0.5 ? 5 : 300)));
+      gate.feed(bytes.subarray(at, at + size));
+      at += size;
+    }
+  }
+
+  it("passes everything through unchanged while it is not watching", () => {
+    const stream = Buffer.concat([packet(Buffer.from("fields")), packet(Buffer.alloc(5000, 1))]);
+    for (let seed = 1; seed < 50; seed++) {
+      const { gate, passed } = gated();
+      feed(gate, stream, random(seed));
+      expect(passed().equals(stream)).toBe(true);
+    }
+  });
+
+  it("holds a packet the room has no space for at the server, and passes it once there is", () => {
+    for (let seed = 1; seed < 200; seed++) {
+      const next = random(seed);
+      const sizes = Array.from({ length: 12 }, () => Math.floor(next() * 900));
+      const input = Buffer.concat(sizes.map((size, n) => packet(Buffer.alloc(size, n), n)));
+      const room = new RecordingRoom(300 + Math.floor(next() * 400));
+      const { gate, socket, asked, watch, passed } = gated();
+      watch(room);
+      const out: Buffer[] = [];
+      let at = 0;
+      let waits = 0;
+      while (at < input.length || gate.wantsRoom) {
+        if (gate.wantsRoom) {
+          expect(socket.paused).toBe(true);
+          waits++;
+          // The packets that passed were read; the room grows if it must.
+          gate.settle();
+          room.held = Math.max(room.held, asked.at(-1) ?? 0);
+          gate.admit();
+          continue;
+        }
+        const size = Math.max(1, Math.floor(next() * 300));
+        gate.feed(input.subarray(at, at + size));
+        at += size;
+        out.push(passed());
+        expect(room.overdrawn).toBe(0);
+      }
+      out.push(passed());
+      expect({ seed, same: Buffer.concat(out).equals(input) }).toEqual({ seed, same: true });
+      expect(asked.length).toBe(waits);
+      if (Math.max(...sizes) > 700) expect(waits).toBeGreaterThan(0);
+    }
+  });
+
+  it("stops for good at a packet longer than the run may read, passing nothing of it", () => {
+    const { gate, socket, long, watch, passed } = gated(1000);
+    watch(new RecordingRoom(1_000_000));
+    const small = packet(Buffer.alloc(10));
+    gate.feed(Buffer.concat([small, packet(Buffer.alloc(5000)), small]));
+    expect(passed().equals(small)).toBe(true);
+    expect([long, socket.paused, gate.wantsRoom]).toEqual([[5000], true, true]);
+  });
+
+  it("stops at a packet's start for the reader, and goes on where it stopped", () => {
+    const { gate, socket, watch, passed } = gated();
+    watch(new RecordingRoom(1_000_000));
+    const one = packet(Buffer.alloc(10, 1));
+    const two = packet(Buffer.alloc(10, 2), 2);
+    gate.feed(one.subarray(0, 6));
+    gate.pause();
+    gate.feed(Buffer.concat([one.subarray(6), two]));
+    // The packet begun passes whole; the next waits.
+    expect(passed().equals(one)).toBe(true);
+    expect(socket.paused).toBe(true);
+    gate.resume();
+    expect(passed().equals(two)).toBe(true);
+    expect(socket.paused).toBe(false);
+  });
+
+  it("reads on and drops everything once it drains, giving back what it counted", () => {
+    const small = packet(Buffer.alloc(100));
+    // A packet counted, whose row is not.
+    const counted = gated();
+    const room = new RecordingRoom(1000);
+    counted.watch(room);
+    counted.gate.feed(small);
+    expect(room.taken).toBe(100);
+    counted.gate.drain();
+    expect(room.taken).toBe(0);
+    // A packet waiting for room at the server.
+    const { gate, socket, asked, watch, passed } = gated();
+    watch(new RecordingRoom(1000));
+    gate.feed(Buffer.concat([small, packet(Buffer.alloc(5000), 2)]));
+    expect(passed().equals(small)).toBe(true);
+    expect([asked, socket.paused]).toEqual([[5000], true]);
+    gate.drain();
+    // The socket is read again, and neither what waited nor what follows passes on.
+    expect([socket.paused, gate.wantsRoom]).toEqual([false, false]);
+    gate.feed(packet(Buffer.alloc(3000), 3));
+    gate.admit();
+    gate.resume();
+    expect([passed().length, socket.paused]).toEqual([0, false]);
+  });
+
+  it("counts a packet until its row is counted, and the parts of a long row together", () => {
+    const room = new RecordingRoom(64 * 1024 * 1024);
+    const { gate, watch } = gated();
+    watch(room);
+    gate.feed(packet(Buffer.alloc(100)));
+    expect([room.taken, gate.passing]).toEqual([100, 100]);
+    gate.settle();
+    expect([room.taken, gate.passing]).toEqual([0, 0]);
+    // A payload of 0xffffff bytes goes on in the next packet, counted with it.
+    gate.feed(packet(Buffer.alloc(0xffffff)));
+    gate.feed(packet(Buffer.alloc(10), 2));
+    expect(gate.passing).toBe(0xffffff + 10);
+    gate.unwatch();
+    expect(room.taken).toBe(0);
+  });
+});
+
 describe("the engine's own time limit", () => {
   it("is set a little above the run's time left, so Novi's limit stops the run first", () => {
     const options = { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 10_000 };
@@ -510,32 +712,37 @@ function sqlError(code: string, message: string): Error {
 
 /**
  * The connection that stops statements, answering `KILL QUERY` with `kill`
- * and each read of the process list with the next of `commands` (null: the
- * thread is gone); what it was asked is kept.
+ * and each read of the process list with the next of `threads`: the
+ * thread's command and the statement it runs (a command alone runs one
+ * unless it is `Sleep`; null: the thread is gone). What it was asked is kept.
  */
 function killer(
   kill: () => Promise<unknown[][]>,
-  commands: (string | null)[],
+  threads: (string | [string, string | null] | null)[],
 ): { ask: Ask; asked: string[] } {
   const asked: string[] = [];
   let read = 0;
   const ask: Ask = async (sql, values) => {
     asked.push(values.length === 0 ? sql : `${sql} [${values.join(", ")}]`);
     if (sql.startsWith("KILL")) return kill();
-    const command = commands[Math.min(read++, commands.length - 1)];
-    return command === null || command === undefined ? [] : [[command]];
+    const thread = threads[Math.min(read++, threads.length - 1)];
+    if (thread === null || thread === undefined) return [];
+    if (typeof thread !== "string") return [thread];
+    return [[thread, thread === "Sleep" ? null : "SELECT 1"]];
   };
   return { ask, asked };
 }
 
 describe("stopping a statement", () => {
   it("confirms once the process list says the thread is idle or gone", async () => {
-    for (const end of ["Sleep", null]) {
-      const { ask, asked } = killer(async () => [], ["Query", "Query", end]);
-      expect(await stopThread(ask, 42, { pollMs: 1 })).toEqual({ confirmed: true });
+    // MariaDB lists a thread whose statement ended before the kill as killed, running none.
+    const ends: ([string, null] | string | null)[] = ["Sleep", null, ["Killed", null]];
+    for (const end of ends) {
+      const { ask, asked } = killer(async () => [], ["Query", "Killed", end]);
+      expect(await stopThread(ask, 42, { pollMs: 1, graceMs: 500 })).toEqual({ confirmed: true });
       expect(asked[0]).toBe("KILL QUERY 42");
       expect(asked.slice(1)).toEqual(
-        Array(3).fill("SELECT COMMAND FROM information_schema.PROCESSLIST WHERE ID = ? [42]"),
+        Array(3).fill("SELECT COMMAND, INFO FROM information_schema.PROCESSLIST WHERE ID = ? [42]"),
       );
     }
   });

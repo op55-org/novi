@@ -1,3 +1,4 @@
+import { NoviError } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { accessFor } from "../src/access/checker.ts";
@@ -321,6 +322,93 @@ describe("a statement a server claims again", () => {
     // Stopping gives up every claim the server holds: the second one too.
     await claims.stop();
     expect(await on.db.select().from(sharedExecutions)).toEqual([]);
+  });
+});
+
+describe("what a claim's runs learned", () => {
+  const rows = (on: Cluster) =>
+    on.db
+      .select({ status: sharedExecutions.status, reserved: sharedExecutions.reserved })
+      .from(sharedExecutions);
+
+  it("is read by the server that claims the statement next, until a claim ends with an outcome", {
+    timeout: 30_000,
+  }, async () => {
+    cluster = await startCluster({ servers: 2, statementLimit: 2 });
+    const on = cluster;
+    const claims0 = on.servers[0]?.novi.services.pipeline.claims;
+    const claims1 = on.servers[1]?.novi.services.pipeline.claims;
+    if (!claims0 || !claims1) throw new Error("No claims.");
+    const key = "a statement whose run could not have its room";
+    const deadline = Date.now() + 60_000;
+    const first = await claims0.claim(key, on.datasourceId, deadline);
+    if (first === null) throw new Error("Not claimed.");
+    expect(first.reserved).toBe(false);
+    await first.learn();
+    expect(first.reserved).toBe(true);
+    expect(await rows(on)).toEqual([{ status: "waiting", reserved: true }]);
+    // While it is held, nobody else has it.
+    expect(await claims1.claim(key, on.datasourceId, deadline)).toBeNull();
+    // Given up, it is kept for what it learned, and a server waiting on it is told it is free.
+    const waiting = claims1.wait(key, { signal: new AbortController().signal, deadline });
+    await first.abandon();
+    expect(await waiting).toEqual({ type: "free" });
+    expect(await rows(on)).toEqual([{ status: "abandoned", reserved: true }]);
+    // Its heartbeats renew nothing of a claim it gave up.
+    const [before] = await on.db
+      .select({ lease: sharedExecutions.leaseExpiresAt })
+      .from(sharedExecutions);
+    await sleep(900);
+    const [after] = await on.db
+      .select({ lease: sharedExecutions.leaseExpiresAt })
+      .from(sharedExecutions);
+    expect(after?.lease).toEqual(before?.lease);
+    // The next claim starts from it, on another server, and passes it on when it is given up too.
+    const second = await claims1.claim(key, on.datasourceId, deadline);
+    if (second === null) throw new Error("Not claimed.");
+    expect(second.reserved).toBe(true);
+    await second.abandon();
+    expect(await rows(on)).toEqual([{ status: "abandoned", reserved: true }]);
+    // One that ends with an outcome ends it: the claim after starts with nothing learned.
+    const third = await claims0.claim(key, on.datasourceId, deadline);
+    if (third === null) throw new Error("Not claimed.");
+    expect(third.reserved).toBe(true);
+    await third.failed(new NoviError("query-failed", "The statement failed."));
+    const fourth = await claims1.claim(key, on.datasourceId, deadline);
+    if (fourth === null) throw new Error("Not claimed.");
+    expect(fourth.reserved).toBe(false);
+    // With nothing learned, a claim given up leaves nothing behind.
+    await fourth.abandon();
+    expect(await rows(on)).toEqual([]);
+    // Nor does one whose statement finished with nobody else waiting, whatever it learned.
+    const fifth = await claims0.claim(key, on.datasourceId, deadline);
+    await fifth?.learn();
+    await fifth?.forget();
+    expect(await rows(on)).toEqual([]);
+  });
+
+  it("is read from a claim whose lease lapsed, and kept by a server that stops", {
+    timeout: 30_000,
+  }, async () => {
+    cluster = await startCluster({ servers: 2, statementLimit: 2 });
+    const on = cluster;
+    const claims0 = on.servers[0]?.novi.services.pipeline.claims;
+    const claims1 = on.servers[1]?.novi.services.pipeline.claims;
+    if (!claims0 || !claims1) throw new Error("No claims.");
+    const key = "a statement whose runner went quiet";
+    const deadline = Date.now() + 60_000;
+    const first = await claims0.claim(key, on.datasourceId, deadline);
+    await first?.learn();
+    // Its server goes quiet: the claim lapses as it is, and the server taking it over reads it.
+    await on.db.update(sharedExecutions).set({ leaseExpiresAt: sql`now() - interval '1 second'` });
+    const second = await claims1.claim(key, on.datasourceId, deadline);
+    expect(second?.reserved).toBe(true);
+    // The first claim's runner learns only now that its claim was taken over: it changes nothing.
+    await first?.abandon();
+    expect(await rows(on)).toEqual([{ status: "waiting", reserved: true }]);
+    // A server that stops gives up what it holds, and leaves what was learned.
+    await claims1.stop();
+    expect(await rows(on)).toEqual([{ status: "abandoned", reserved: true }]);
   });
 });
 

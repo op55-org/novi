@@ -7,6 +7,7 @@ modes and lists every setting.
 - [Try it](#try-it)
 - [The first administrator](#the-first-administrator)
 - [With PostgreSQL](#with-postgresql)
+- [Statements at once and memory](#statements-at-once-and-memory)
 - [What data sources may reach](#what-data-sources-may-reach)
 - [Connecting data sources](#connecting-data-sources)
 - [Single sign-on](#single-sign-on)
@@ -146,6 +147,74 @@ still works):
 A server's own `NOVI_QUERY_CACHE_MB` is memory for the small cached
 results it serves most; "Connections at most" in a source's connection
 form is still each server's pool.
+
+## Statements at once and memory
+
+How many statements a server runs at once is bounded by each data
+source's `statementLimit` (all servers together) and each person's runs
+(4 at once on each server), not by memory: a result holds what it has
+grown to, not what it might grow to.
+
+| A server holds at most | Set by |
+| --- | --- |
+| Results as sent (each value's JSON text), counted as they grow: running statements' rows, those their drivers read ahead included, results being written until their client has taken them, and a download of a question over several data sources until its file is read. In memory a value takes up to about twice its text, and a large one is held again while it is read and while it is written: up to three times the count in all (measured below) | `NOVI_QUERY_HELD_RESULTS_MB`: four times `NOVI_QUERY_MAX_RESULT_MB` (256 MB) by default. One person holds at most half. |
+| Beyond that, for each statement running: what its driver holds uncounted (below) | The engine |
+| For each answer or file being written: what waits for its client to read, 256 kB and a piece of 64 kB, and the response's piece the socket has not taken yet | Fixed |
+| For each download of one data source's rows: the batch read for it and not yet written, which ends with the row that takes it past 4 MB (a row is 64 MB at most), and as much again where the driver reads the next batch ahead (PostgreSQL's family); not counted with the results above | 4 MB and a row, or twice that; a data source's `statementLimit` bounds how many are open |
+| Cached results in its own memory | `NOVI_QUERY_CACHE_MB` (128 MB) |
+
+Give Node's heap at least three times `NOVI_QUERY_HELD_RESULTS_MB`, plus
+`NOVI_QUERY_CACHE_MB`, plus 128 MB of the server's own: 1 GB with the
+defaults (`NODE_OPTIONS=--max-old-space-size=1024`). The combining step
+and DuckDB sources use memory of their own, outside the heap (below).
+
+Measured with the defaults, on sixty statements at once over five
+engines (values of 1 to 60 MB, rows of 1 MB): a server with a 1 GB heap
+answered or refused each and lived. Its heap reached 777 MB (717 MB
+after a collection) where single values were 60 MB, about three times
+the 256 MB held; 615 MB with rows of many two-character values, which
+take more in memory than as text; and stayed under 450 MB with values
+of 1 to 32 MB. Node's memory outside the heap (buffers being read and
+written) stayed under 650 MB. The process at its peak used up to 1.1 GB
+more than when idle, garbage not yet collected included: give the
+machine or container the heap and about 1 GB more.
+
+- A statement takes room for one batch of its rows and a small result
+  (4.25 MB) once it holds its connection, and keeps a batch of room ahead
+  of its rows as they arrive, where the server has it. With the defaults,
+  60 statements run before the next waits for room; a statement waiting
+  for a connection holds none.
+- A row with no room waits at the data source while its run asks for
+  room, where the engine allows (below). A run that cannot have room (the
+  server's memory is all held by results waiting to grow, or a row in
+  hand had none) gives back what it holds and runs its statement once
+  more with room for a whole result.
+- A result that finds no room within 15 seconds is refused whole ("The
+  server is busy holding other large results…"), never cut. Its
+  statement is stopped at its source.
+- Where many large results are asked for at once, all of their
+  statements start, the server's memory is soon held by results that
+  cannot grow, and the last asked are sent back, one at a time, while
+  the first asked finish on what they gave back. So such a load is
+  answered a few results at a time, about in the order it was asked, and
+  a statement sent back runs twice at its source.
+  Measured: sixty results at the 64 MB limit, asked for at once, had
+  their last answer after 18 to 31 seconds, and 48 to 60 of them were
+  answered, the rest refused as above.
+- Raise `NOVI_QUERY_HELD_RESULTS_MB` where many people read large results
+  at once, and give the server the memory for it.
+
+What each engine's driver holds uncounted, for each statement running:
+
+| Engine | A row its run has no room for | Held beyond its run's room |
+| --- | --- | --- |
+| PostgreSQL, Redshift | Waits at the server: the driver reads a row's header and stops reading until it has room | A socket's read, 64 kB |
+| MySQL, MariaDB | Waits at the server, the same way, by its packet's header | A socket's read, 64 kB; a row whose size once parsed passes its packet's (text with many characters to escape) is given room at once or dropped |
+| SQLite, DuckDB, synced sources, the combining step | Stays in the engine's own process while its room is asked for | The message a batch arrives in, while it is read: a batch (4 MB), or one row larger than that, held about twice more beside its rows for that moment (a row of 32 MB took 100 MB of the server's resident memory as it arrived, measured on macOS). What the engine itself holds is in [its own process](#engine-hosts) |
+| ClickHouse, InfluxDB 3 | Waits at the server: the response is read on only with room for another piece | A socket's read and the stream's buffer, about 128 kB |
+
+Of a message that is not a row (an error, a notice), every engine's
+driver keeps the first 16 kB, however long the engine made it.
 
 ## What data sources may reach
 
@@ -302,7 +371,7 @@ database says the statement has ended.
 | Engine | How Novi stops a statement |
 | --- | --- |
 | PostgreSQL, Redshift | The protocol's cancel request, on a short connection of its own. |
-| MySQL, MariaDB | `KILL QUERY`, then the process list until the statement has ended, on one connection kept for stopping, besides "Connections at most". |
+| MySQL, MariaDB | `KILL QUERY`, then the process list until the statement has ended, on one connection kept for stopping, besides "Connections at most". Meanwhile what the statement still sends is read and dropped, then its connection is closed: MariaDB 10.6 can stop with signal 11 when a client closes a connection the server is writing a row to. |
 | ClickHouse | `KILL QUERY … SYNC`, on one connection kept for stopping, besides "Connections at most". |
 | InfluxDB | Its request is closed. InfluxDB cannot say that the statement ended, and has no time limit of its own: the question keeps its place until its own time limit has passed. |
 | SQLite | Ends the host running that one statement and waits for it to exit. |
@@ -576,9 +645,11 @@ time (a wall clock with no zone): to keep one, store it in
 date and time in the data model. Novi then reads it as its wall clock in
 UTC.
 
-**Finding Novi's statements.** Each runs with the query id
-`novi-run-<run id>`, so `system.processes` and `system.query_log` show
-which question it was. Cancelling a question kills its statement
+**Finding Novi's statements.** Each runs with a query id that begins
+`novi-run-<run id>-`, followed by a part of the statement's own (a run
+may send its statement again, and ClickHouse runs one statement per id),
+so `system.processes` and `system.query_log` show which question it was:
+`WHERE startsWith(query_id, 'novi-run-<run id>')`. Cancelling a question kills its statement
 (`KILL QUERY`), which a user may do to its own; see
 [Stopping queries](#stopping-queries).
 

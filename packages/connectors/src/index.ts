@@ -1,4 +1,10 @@
-export { type Collected, type CollectedColumn, type CollectOptions, collect } from "./collect.ts";
+export {
+  type Collected,
+  type CollectedColumn,
+  type CollectOptions,
+  collect,
+  takeIn,
+} from "./collect.ts";
 export {
   type ConnectContextOptions,
   createConnectContext,

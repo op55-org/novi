@@ -229,7 +229,13 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
             if (answer.rows.length > 0) yield answer.rows;
             return { complete: true };
           }
-          return { columns: answer.columns, batches: batches(), engineId: options.runId };
+          return {
+            columns: answer.columns,
+            batches: batches(),
+            engineId: options.runId,
+            // It holds nothing between its engine and the reader.
+            readAhead: () => ({ rows: 0, bytes: 0 }),
+          };
         },
         async close() {
           state.closes++;

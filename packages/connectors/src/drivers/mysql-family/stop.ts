@@ -37,10 +37,12 @@ function within<T>(work: Promise<T>, until: number): Promise<T | typeof TIMED_OU
  * Stops the statement on the server thread `threadId` and says how that
  * ended. `KILL QUERY` sets the thread's kill flag and is answered at once;
  * the statement fails at its next check of the flag, so the process list
- * is read until the thread is idle or gone. A thread the server does not
- * know has ended. A request that fails or goes unanswered, or a statement
- * still running after `graceMs`, is not confirmed; `describe` words a
- * failure for an administrator.
+ * is read until the thread is idle or gone. A thread is idle when it runs
+ * no statement: MariaDB lists a thread whose statement ended before the
+ * kill as `Killed` until its next statement, with none running. A thread
+ * the server does not know has ended. A request that fails or goes
+ * unanswered, or a statement still running after `graceMs`, is not
+ * confirmed; `describe` words a failure for an administrator.
  */
 export async function stopThread(
   ask: Ask,
@@ -71,7 +73,7 @@ export async function stopThread(
     let rows: unknown[][] | typeof TIMED_OUT;
     try {
       rows = await within(
-        ask("SELECT COMMAND FROM information_schema.PROCESSLIST WHERE ID = ?", [threadId]),
+        ask("SELECT COMMAND, INFO FROM information_schema.PROCESSLIST WHERE ID = ?", [threadId]),
         until,
       );
     } catch (error) {
@@ -81,7 +83,8 @@ export async function stopThread(
     }
     if (rows === TIMED_OUT) return late;
     // Gone, or idle: the statement has ended.
-    if (rows.length === 0 || rows[0]?.[0] === "Sleep") return CONFIRMED;
+    const row = rows[0];
+    if (row === undefined || row[0] === "Sleep" || row[1] === null) return CONFIRMED;
     if (Date.now() + pollMs > until) return late;
     await new Promise((resolve) => setTimeout(resolve, pollMs));
   }

@@ -5,6 +5,7 @@ import { type FormValue, valueAt } from "@novi/core";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  BATCH_BYTES,
   type Connection,
   collect,
   isExhausted,
@@ -24,6 +25,7 @@ import {
 } from "./engines/postgres.ts";
 import { contextFor } from "./support/languages.ts";
 import { holdingRelay, watchOverlaps } from "./support/pg-statements.ts";
+import { RecordingRoom } from "./support/room.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
 /**
@@ -72,6 +74,47 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
     afterAll(async () => {
       await connection?.close();
       await fixture?.stop();
+    });
+
+    it("gives back whole the connection of a run refused room for a row, its portal closed", async () => {
+      const single = await postgresDriver().connect(
+        { ...fixture.settings(), maxConnections: 1 },
+        contextFor("postgres"),
+      );
+      const options = (more = {}) => ({
+        runId: TEST_RUN,
+        signal: new AbortController().signal,
+        timeoutMs: 10_000,
+        ...more,
+      });
+      const backend = async () => {
+        const handle = await single.run(
+          { kind: "sql", text: "SELECT pg_backend_pid() AS pid", params: [] },
+          options(),
+        );
+        return valueAt((await collect(handle, limits)).columns[0]?.data ?? [], 0);
+      };
+      try {
+        const before = await backend();
+        const room = new RecordingRoom(BATCH_BYTES + 256 * 1024, { grant: "refuse" });
+        await expect(
+          single.run(
+            {
+              kind: "sql",
+              // Its first row waits for room it is refused; the read's other rows
+              // pass as missing, and the portal is left with rows still to read.
+              text: "SELECT CASE WHEN i = 1 THEN repeat('x', 6 * 1024 * 1024) ELSE 'y' END AS v FROM generate_series(1, 200) AS i",
+              params: [],
+            },
+            options({ room, maxBytes: 64 * 1024 * 1024 }),
+          ),
+        ).rejects.toThrow("no room");
+        expect(room.asks).toHaveLength(1);
+        // The same backend answers next: the connection was not destroyed for a portal left open.
+        expect(await backend()).toBe(before);
+      } finally {
+        await single.close();
+      }
     });
 
     it("searches accessible schema names literally, including a percent sign", async () => {

@@ -3,6 +3,7 @@ import { channel } from "node:diagnostics_channel";
 import { once } from "node:events";
 import { setTimeout as wait } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
+import { BATCH_BYTES } from "../src/batch-bytes.ts";
 import {
   createConnectContext,
   type EngineEnd,
@@ -10,6 +11,7 @@ import {
   type StopOutcome,
   sqliteDriver,
 } from "../src/index.ts";
+import { RecordingRoom } from "./support/room.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
 const registration = (idleMs?: number) =>
@@ -292,6 +294,101 @@ describe("a hosted driver", { timeout: 15000 }, () => {
         // Drain this cursor after the other one released its place.
       }
       expect(reports).toEqual([1, 2]);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("sends its host nothing of a run that waits for its first room", async () => {
+    const seen: string[] = [];
+    const connection = await registration().connect(
+      {},
+      {
+        ...context,
+        resolveFile: async (path) => {
+          seen.push(path);
+          return path;
+        },
+      },
+    );
+    try {
+      const room = new RecordingRoom(BATCH_BYTES, { notYet: 1 });
+      const waiting = connection.run({ kind: "texts", lengths: [1] }, { ...options(), room });
+      await room.turning();
+      await wait(100);
+      // The host was started and given back: it heard nothing of the run.
+      expect(seen).toEqual(["file"]);
+      room.offer();
+      const handle = await waiting;
+      expect(seen).toEqual(["file", "texts"]);
+      const rows = handle.batches[Symbol.asyncIterator]();
+      expect(await rows.next()).toEqual({ done: false, value: [["x"]] });
+      expect(await rows.next()).toEqual({ done: true, value: { complete: true } });
+      expect({
+        firsts: room.firsts,
+        readied: room.readied,
+        turns: room.turns,
+        early: room.early,
+        left: room.taken,
+      }).toEqual({ firsts: 2, readied: 1, turns: 1, early: 0, left: 0 });
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("takes a batch's rows from its host as its run has room for them, and asks for the room of one it has not", async () => {
+    const connection = await registration().connect({}, context);
+    try {
+      const mb = 1024 * 1024;
+      // Three rows of 1.5 MB and one of 6 MB in the host's one batch, to a run with room for 4 MB.
+      const lengths = [1.5 * mb, 1.5 * mb, 1.5 * mb, 6 * mb];
+      const room = new RecordingRoom(BATCH_BYTES);
+      const handle = await connection.run({ kind: "texts", lengths }, { ...options(), room });
+      const rows = handle.batches[Symbol.asyncIterator]();
+      const batches: number[][] = [];
+      const taken: number[] = [];
+      for (;;) {
+        const next = await rows.next();
+        if (next.done) break;
+        batches.push(next.value.map((row) => String(row[0]).length));
+        taken.push(room.peak);
+      }
+      expect(batches).toEqual([[1.5 * mb, 1.5 * mb], [1.5 * mb], [6 * mb]]);
+      // A batch's room before each read, and the large row's before it left its host.
+      expect(room.asks).toEqual([BATCH_BYTES, BATCH_BYTES, BATCH_BYTES, 6 * mb + 3, BATCH_BYTES]);
+      expect({
+        overdrawn: room.overdrawn,
+        grownTakes: room.grownTakes,
+        refusedTakes: room.refusedTakes,
+        peak: room.peak,
+        left: room.taken,
+      }).toEqual({ overdrawn: 0, grownTakes: 0, refusedTakes: 0, peak: 6 * mb + 3, left: 0 });
+      expect(taken).toEqual([3 * mb + 6, 3 * mb + 6, 6 * mb + 3]);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("leaves a row in its host when its run is refused the row's room", async () => {
+    const connection = await registration().connect({}, context);
+    try {
+      const mb = 1024 * 1024;
+      const room = new RecordingRoom(BATCH_BYTES, { grant: "refuse" });
+      const handle = await connection.run(
+        { kind: "texts", lengths: [1 * mb, 8 * mb, 1 * mb] },
+        { ...options(), room },
+      );
+      const rows = handle.batches[Symbol.asyncIterator]();
+      expect((await rows.next()).value).toHaveLength(1);
+      await expect(rows.next()).rejects.toMatchObject({ code: "rate-limited", message: "no room" });
+      // The row the room was refused was never taken in to be dropped.
+      expect({ peak: room.peak, refusedTakes: room.refusedTakes, left: room.taken }).toEqual({
+        peak: 1 * mb + 3,
+        refusedTakes: 0,
+        left: 0,
+      });
+      const after = await connection.run({ kind: "texts", lengths: [2] }, options());
+      expect((await after.batches[Symbol.asyncIterator]().next()).value).toEqual([["xx"]]);
     } finally {
       await connection.close();
     }

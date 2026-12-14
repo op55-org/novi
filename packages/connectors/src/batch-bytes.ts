@@ -1,3 +1,4 @@
+import type { RunRoom } from "./room.ts";
 import type { DriverValue } from "./types.ts";
 
 /**
@@ -5,19 +6,23 @@ import type { DriverValue } from "./types.ts";
  * `BATCH_BYTES` as well as at its row count, and does not hand over a value
  * larger than the bytes the run may still read (`RunOptions.maxBytes`), so
  * one row of large values cannot fill memory before a limit is checked.
- * `collect` counts values the same way.
+ * `collect` counts values the same way. What a driver takes in is counted
+ * in its run's room (`room.ts`) in the same bytes.
  */
 
 /** About how many bytes one batch holds before a driver ends it. */
 export const BATCH_BYTES = 4 * 1024 * 1024;
 
 /**
- * How far past what a run may still read a driver may take in one row
- * before it knows the row's size: a read off the wire, a frame's header.
- * A row larger than the run's remaining budget plus this is not taken in.
- * So a driver holds at most `BATCH_BYTES` (the batch it builds), plus the
- * run's budget (`RunOptions.maxBytes`), plus this, plus a constant of its
- * own (a socket's read); the conformance suite measures it.
+ * What a driver may hold of its own beyond what its run's room counts
+ * (`RunRoom`): a read off the wire it has not decided on yet, a frame's
+ * header. Past it, a driver holds only the head of a message that is not a
+ * row (`MESSAGE_BYTES`) and one row its engine's library hands over whole
+ * before it can be measured, until it is measured; what its client library
+ * buffers beneath it is that library's. A row larger than what the run may
+ * still read (`RunOptions.maxBytes`) plus this is not taken in. The
+ * conformance suite checks both against a room that records what it was
+ * asked.
  */
 export const READ_SLACK = 64 * 1024;
 
@@ -85,22 +90,65 @@ export function binaryText(byteLength: number): string {
   return `<${byteLength} bytes>`;
 }
 
+/** Whether `value` is one not taken in (`OversizeValue`). */
+const isOversize = (value: DriverValue): boolean =>
+  value !== null && typeof value === "object" && "oversize" in value;
+
+/**
+ * The bytes of `row` a driver counts for it, as `valueBytes` counts them:
+ * a value it did not take in (an `OversizeValue`) counts nothing.
+ */
+export function rowBytes(row: readonly DriverValue[]): number {
+  let bytes = 0;
+  for (const value of row) {
+    if (value !== null && typeof value === "object" && "oversize" in value) continue;
+    bytes += valueBytes(value);
+  }
+  return bytes;
+}
+
+/** `rowBytes` of every row of a batch. */
+export function batchBytes(rows: readonly (readonly DriverValue[])[]): number {
+  let bytes = 0;
+  for (const row of rows) bytes += rowBytes(row);
+  return bytes;
+}
+
+/**
+ * A row dropped for want of room, as it is handed over: an `OversizeValue`
+ * of its size in its first value and of nothing in the rest, so the row
+ * counts nothing (`rowBytes`). The rows end there.
+ */
+export function droppedRow(row: DriverValue[], bytes: number): void {
+  for (let c = 0; c < row.length; c++) row[c] = { oversize: c === 0 ? bytes : 0 };
+}
+
 /**
  * Counts what a run hands over against its budget and the batch size. A
- * driver calls `begin` for each batch and `add` for each row.
+ * driver calls `begin` for each batch and `add` for each row. Given the
+ * run's room, `add` also counts each row in it as it is taken in (a row in
+ * hand: room at once, or the row is dropped), and a batch ends early where
+ * the room has too little left for a row as large as the largest so far,
+ * so the next waits for room before it is read.
  */
 export class ByteMeter {
   #remaining: number;
   readonly #row: number;
   #batch = 0;
+  readonly #room: RunRoom | null;
+  /** The largest row taken in so far, in bytes. */
+  #largest = 0;
 
   /**
    * `maxBytes`: what the run may read in all; `maxRowBytes`: what one row
    * may hold (`RunOptions.maxRowBytes`). Each is unlimited when undefined.
+   * `room`: where rows are counted as they are added; none where the
+   * driver counts them as it reads them in.
    */
-  constructor(maxBytes: number | undefined, maxRowBytes?: number | undefined) {
+  constructor(maxBytes: number | undefined, maxRowBytes?: number | undefined, room?: RunRoom) {
     this.#remaining = maxBytes ?? Number.POSITIVE_INFINITY;
     this.#row = maxRowBytes ?? Number.POSITIVE_INFINITY;
+    this.#room = room ?? null;
   }
 
   /** Starts a new batch. */
@@ -110,26 +158,64 @@ export class ByteMeter {
 
   /**
    * Counts a row, putting an `OversizeValue` in place of each value larger
-   * than what remains of the run's bytes or of the row's. Returns whether the batch may take another row after
-   * it: false once it is full, or once a value was too large (the reader
-   * stops there, so nothing after it is needed).
+   * than what remains of the run's bytes or of the row's; with a room,
+   * counts the row in it, or drops the row (`droppedRow`) where the room
+   * cannot take it. Returns whether the batch may take another row after
+   * it: false once it is full, once a value was too large or the row was
+   * dropped (the reader stops there, so nothing after it is needed), or
+   * once the room is too short for another row as large as the largest so
+   * far.
    */
-  add(row: DriverValue[]): boolean {
+  add(row: DriverValue[], measured?: number): boolean {
+    // Measured already (`rowBytes`), with nothing kept out, and within what remains and what a
+    // row may hold whole: no value of it can pass either, so it is not measured again.
+    if (
+      measured !== undefined &&
+      measured <= Math.min(this.#remaining, this.#row) &&
+      !row.some(isOversize)
+    ) {
+      this.#remaining -= measured;
+      return this.#counted(row, measured, true);
+    }
     let more = true;
+    let bytes = 0;
     // What this row may still hold.
     let left = Math.min(this.#remaining, this.#row);
     for (let c = 0; c < row.length; c++) {
-      const bytes = valueBytes(row[c] ?? null);
-      if (bytes > left) {
-        row[c] = { oversize: bytes };
+      const value = row[c] ?? null;
+      // One not taken in already (a row dropped, a value kept out) ends the batch.
+      if (value !== null && typeof value === "object" && "oversize" in value) {
         more = false;
         continue;
       }
-      left -= bytes;
-      this.#remaining -= bytes;
-      this.#batch += bytes;
+      const size = valueBytes(value);
+      if (size > left) {
+        row[c] = { oversize: size };
+        more = false;
+        continue;
+      }
+      left -= size;
+      this.#remaining -= size;
+      bytes += size;
     }
-    return more && this.#batch < BATCH_BYTES;
+    return this.#counted(row, bytes, more);
+  }
+
+  /** Counts `bytes` of `row`, taken from what remains, in the batch and the room. */
+  #counted(row: DriverValue[], bytes: number, more: boolean): boolean {
+    if (this.#room !== null && bytes > 0 && !this.#room.take(bytes)) {
+      this.#remaining += bytes;
+      droppedRow(row, bytes);
+      return false;
+    }
+    this.#batch += bytes;
+    this.#largest = Math.max(this.#largest, bytes);
+    return more && this.#batch < BATCH_BYTES && this.roomFor(this.#largest);
+  }
+
+  /** Whether the room has `bytes` left beyond what is taken; always without a room. */
+  roomFor(bytes: number): boolean {
+    return this.#room === null || this.#room.held - this.#room.taken >= bytes;
   }
 
   /** Whether a value of `bytes` would fit what remains, in a row of its own. */

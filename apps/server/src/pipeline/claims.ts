@@ -29,7 +29,10 @@ import type { SecretBox } from "../platform/secret-box.ts";
  *   and at a bounded interval: `pollMs`, or `fastPollMs` while signals do
  *   not reach it. Its runs leave on their own deadlines, whose time does
  *   not run while the claim's runner waits for its turn (status
- *   `waiting`), as a run's does not while its own execution waits. When
+ *   `waiting`), as a run's does not while its own execution waits: the
+ *   runner says `waiting` whenever its own runs' time is stopped (for its
+ *   place at the source, for its result's first room, for its whole
+ *   limit), and signals each change. When
  *   the claim has lapsed or was given up, the waiter claims the key itself.
  * - **The outcome.** The runner stores its result where every server reads
  *   it and marks the claim done with that entry, in one transaction that
@@ -40,6 +43,14 @@ import type { SecretBox } from "../platform/secret-box.ts";
  *   Waiters serve either. A runner that is stopped before an outcome (its
  *   own runs all left and no server waits, or it is shutting down), or
  *   whose run was refused for a reason of its own, gives the claim up.
+ * - **What its runs learned goes with the key** (`Claim.reserved`): that a
+ *   run of the statement could not have its room once it had started is
+ *   written to the claim when it is learned, and kept when the claim is
+ *   given up or lapses, so the server that claims the statement next
+ *   starts with its whole limit reserved, as a run taking the execution
+ *   over on one server does. A claim that ends with an outcome, or whose
+ *   statement finished with nobody else waiting for its result, ends what
+ *   was learned with it.
  * - **Cancelling.** The runner cancels the statement only when no run waits
  *   on it anywhere: when its own last run leaves, it asks whether any other
  *   server has a waiter row, and again whenever told one left. When it
@@ -74,18 +85,47 @@ export class ClaimLost extends Error {}
 /** A claim this server holds. */
 export interface Claim {
   /**
-   * Says the statement has its place and runs (waiters report it), and that
-   * its run's time is now up at `deadline` (`Date.now()` milliseconds).
+   * Says the statement's run has its turn and its time runs (waiters
+   * report it, and their own time runs), up at `deadline` (`Date.now()`
+   * milliseconds). Each change is written in the order it was said.
    */
   running(deadline: number): Promise<void>;
+  /**
+   * Says its run waits for a turn again with its time stopped (for its
+   * result's room): waiters' time stops too, and its lease is not held to
+   * the deadline it last said.
+   */
+  waiting(): Promise<void>;
   /** Ends the claim with a result already stored as `entryId`. */
   done(entryId: string): Promise<void>;
   /** Stores a result and ends the claim with it, in one transaction, while the claim holds. */
   readonly write: ClaimedWrite;
   /** Ends the claim with the error every waiter gets. */
   failed(error: NoviError): Promise<void>;
-  /** Gives the claim up without an outcome: a waiter claims the key again. */
+  /**
+   * Gives the claim up without an outcome: a waiter claims the key again,
+   * and reads what this claim's runs learned.
+   */
   abandon(): Promise<void>;
+  /**
+   * Ends the claim of a statement that finished with its result kept
+   * nowhere, this server's runs having it and nobody else waiting: nothing
+   * of the claim stays, what its runs learned included.
+   */
+  forget(): Promise<void>;
+  /**
+   * Whether a run of the statement could not have its room once it had
+   * started, under this claim or the ones given up before it: its run
+   * reserves its whole limit before it starts.
+   */
+  readonly reserved: boolean;
+  /**
+   * Records that, for whoever claims the statement after this claim. Its
+   * run waits for the write before it asks its source again: a server
+   * lost before the write is one whose statement the next server starts
+   * as new.
+   */
+  learn(): Promise<void>;
   /** Whether runs on other servers wait on it; null when that cannot be told. */
   othersWaiting(): Promise<boolean | null>;
   /** Resolves on the next sign that other servers' waiters may have changed, or after a poll interval. */
@@ -110,6 +150,15 @@ interface Watched {
   state: RunState | null;
 }
 
+/** A claim this server holds: its token, and what its runs learned (`Claim.reserved`). */
+interface Held {
+  readonly token: string;
+  reserved: boolean;
+}
+
+/** What a claim given up becomes where its runs learned something: free to claim, and read by who does. */
+const GIVEN_UP = { status: "abandoned", reserved: true } as const;
+
 const binding = (key: string, token: string) => ({
   entity: "shared-execution",
   id: key,
@@ -124,8 +173,8 @@ export class Claims {
   readonly #logger: Logger;
   /** Keys this server waits on, by stored key. */
   readonly #watched = new Map<string, Watched>();
-  /** Claims this server holds: stored key to token. */
-  readonly #held = new Map<string, string>();
+  /** Claims this server holds, by stored key. */
+  readonly #held = new Map<string, Held>();
   /** Runners waiting to hear that waiters elsewhere changed, by stored key. */
   readonly #listeners = new Map<string, Set<() => void>>();
   #poll: NodeJS.Timeout | null = null;
@@ -213,26 +262,33 @@ export class Claims {
     };
     const rows = await this.#db
       .insert(sharedExecutions)
-      .values({ key: stored, ...values })
+      .values({ key: stored, ...values, reserved: false })
       .onConflictDoUpdate({
         target: sharedExecutions.key,
-        set: values,
-        setWhere: sql`${sharedExecutions.status} in ('done', 'failed')
+        set: {
+          ...values,
+          // What was learned under a claim that came to no outcome is this claim's to start from.
+          reserved: sql`case when ${sharedExecutions.status} in ('done', 'failed') then false else ${sharedExecutions.reserved} end`,
+        },
+        setWhere: sql`${sharedExecutions.status} in ('done', 'failed', 'abandoned')
           or ${sharedExecutions.leaseExpiresAt} < now()
           or not exists (select 1 from ${servers} where ${servers.id} = ${sharedExecutions.serverId} and ${servers.expiresAt} > now())`,
       })
-      .returning({ token: sharedExecutions.claimToken });
-    if (rows[0]?.token !== token) return null;
-    this.#held.set(stored, token);
-    return this.#claimOf(stored, token);
+      .returning({ token: sharedExecutions.claimToken, reserved: sharedExecutions.reserved });
+    const row = rows[0];
+    if (row?.token !== token) return null;
+    const held: Held = { token, reserved: row.reserved };
+    this.#held.set(stored, held);
+    return this.#claimOf(stored, held);
   }
 
-  #claimOf(stored: string, token: string): Claim {
+  #claimOf(stored: string, held: Held): Claim {
+    const { token } = held;
     const mine = and(eq(sharedExecutions.key, stored), eq(sharedExecutions.claimToken, token));
     let ended = false;
     // Only while it is this claim's: the server may have claimed the statement again since.
     const letGo = () => {
-      if (this.#held.get(stored) === token) this.#held.delete(stored);
+      if (this.#held.get(stored) === held) this.#held.delete(stored);
     };
     const end = async (values: Partial<typeof sharedExecutions.$inferInsert> | null) => {
       if (ended) return;
@@ -252,20 +308,54 @@ export class Claims {
       await this.#signals.publish("novi_executions", stored);
     };
     const open = and(mine, inArray(sharedExecutions.status, ["waiting", "running"]));
-    return {
-      running: async (deadline) => {
+    // What the claim last said of its run, and the writes that say it, one after another: a
+    // run that waits and goes on again within one write is never left saying the earlier.
+    let said: { status: "waiting" } | { status: "running"; deadline: number } = {
+      status: "waiting",
+    };
+    let saying: Promise<void> = Promise.resolve();
+    const say = (next: typeof said, write: () => Promise<unknown>) => {
+      said = next;
+      saying = saying.then(async () => {
+        if (ended) return;
         try {
-          await this.#db
+          await write();
+          // Waiters elsewhere stop and start their time when they see it.
+          await this.#signals.publish("novi_executions", stored);
+        } catch (error) {
+          // Its waiters go by what it said last: their own time ends them, or its outcome.
+          this.#logger.warn(`Marking a claimed statement as ${next.status} failed.`, { error });
+        }
+      });
+      return saying;
+    };
+    return {
+      running: (deadline) => {
+        if (said.status === "running" && said.deadline === deadline) return saying;
+        return say({ status: "running", deadline }, () =>
+          this.#db
             .update(sharedExecutions)
             .set({
               status: "running",
+              // What is left of its time when this is written, not when it was said.
               deadlineAt: this.#deadlineAt(deadline),
               leaseExpiresAt: this.#leaseUntil(deadline),
             })
-            .where(open);
-        } catch (error) {
-          this.#logger.warn("Marking a claimed statement as running failed.", { error });
-        }
+            .where(open),
+        );
+      },
+      waiting: () => {
+        if (said.status === "waiting") return saying;
+        const { leaseMs } = this.#membership.timing;
+        return say({ status: "waiting" }, () =>
+          this.#db
+            .update(sharedExecutions)
+            .set({
+              status: "waiting",
+              leaseExpiresAt: sql`now() + make_interval(secs => ${leaseMs / 1000})`,
+            })
+            .where(open),
+        );
       },
       done: (entryId) => end({ status: "done", entryId }),
       write: {
@@ -299,7 +389,22 @@ export class Claims {
           status: "failed",
           error: this.#secrets.seal(JSON.stringify(error.toBody()), binding(stored, token)),
         }),
-      abandon: () => end(null),
+      abandon: () => end(held.reserved ? GIVEN_UP : null),
+      forget: () => end(null),
+      get reserved() {
+        return held.reserved;
+      },
+      learn: async () => {
+        if (held.reserved) return;
+        // Known here at once: the claim given up before this is written still keeps it.
+        held.reserved = true;
+        try {
+          await this.#db.update(sharedExecutions).set({ reserved: true }).where(open);
+        } catch (error) {
+          // Kept when the claim is given up; lost only with a server that dies before then.
+          this.#logger.warn("Recording what a claimed statement's run learned failed.", { error });
+        }
+      },
       othersWaiting: async () => {
         try {
           const rows = await this.#db
@@ -466,7 +571,7 @@ export class Claims {
         watched.resolve(row.entryId ? { type: "done", entryId: row.entryId } : { type: "free" });
       } else if (row.status === "failed") {
         watched.resolve({ type: "failed", error: this.#errorOf(key, row.token, row.error) });
-      } else if (!row.live) {
+      } else if (row.status === "abandoned" || !row.live) {
         watched.resolve({ type: "free" });
       } else {
         const state: RunState = row.status === "running" ? "running" : "waiting";
@@ -537,11 +642,15 @@ export class Claims {
     if (this.#poll) clearTimeout(this.#poll);
     const held = [...this.#held];
     this.#held.clear();
-    for (const [stored, token] of held) {
+    for (const [stored, { token, reserved }] of held) {
+      const mine = and(eq(sharedExecutions.key, stored), eq(sharedExecutions.claimToken, token));
       try {
-        await this.#db
-          .delete(sharedExecutions)
-          .where(and(eq(sharedExecutions.key, stored), eq(sharedExecutions.claimToken, token)));
+        if (reserved) {
+          await this.#db
+            .update(sharedExecutions)
+            .set({ ...GIVEN_UP, finishedAt: sql`now()` })
+            .where(mine);
+        } else await this.#db.delete(sharedExecutions).where(mine);
         await this.#signals.publish("novi_executions", stored);
       } catch {
         // Its lease lapses on its own.
