@@ -14,6 +14,7 @@ import { foreignKeyOf, tableColumn, underlyingColumn } from "./columns.ts";
 import { columnLabel, foreignKeyLabel, humanize } from "./display.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import type { ResolvedQuery, ResolvedStage, ScopeColumn } from "./resolved.ts";
+import { compatible } from "./types.ts";
 
 /**
  * Scopes: the columns that may be used at a point of a query, grouped by
@@ -244,6 +245,9 @@ function viaGroups(
     if (!target) continue;
     const relation = metadata.table({ schema: target.schema, table: target.table });
     if (!relation || !offered(relation)) continue;
+    // A key the resolver would refuse to follow is not offered: one whose column is gone, or holds another kind of value.
+    const referred = relation.columns.find((info) => info.name === target.column);
+    if (!referred || !compatible(key.baseType, referred.baseType)) continue;
     const prefix = foreignKeyLabel(key.displayName);
     const columns = relation.columns.flatMap((info) =>
       entry(

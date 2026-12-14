@@ -104,6 +104,7 @@ export const engineSchema = z.strictObject({
    */
   synced: z
     .strictObject({
+      managedFiles: z.boolean().optional(),
       defaultIntervalMinutes: z.number().int().min(1),
       minIntervalMinutes: z.number().int().min(1),
     })

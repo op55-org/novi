@@ -155,7 +155,8 @@ async function fill(
   }
 }
 
-describe.each([...ENGINES, NEWCOMER].map((each) => [each.displayName, each] as const))(
+const connectable = [...ENGINES, NEWCOMER].filter((each) => !each.synced?.managedFiles);
+describe.each(connectable.map((each) => [each.displayName, each] as const))(
   "the %s form",
   (_, engine) => {
     it("is filled in by label, control by control, and tested as typed", async () => {

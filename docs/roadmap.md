@@ -10,7 +10,7 @@ layers finished one at a time.
 
 | Slice | A person can |
 | --- | --- |
-| 1. Sign in and connect | Set up the first administrator, sign in, add a SQLite, DuckDB, or PostgreSQL data source, and browse its tables. A sample data source is there from the start. |
+| 1. Sign in and connect | Set up the first administrator, sign in, add a SQLite, DuckDB, or PostgreSQL data source, browse its tables, or [upload delimited text](architecture.md#uploaded-files). A sample data source is there from the start. |
 | 2. Ask and chart | Build a question as a sentence (table, filters, summaries, groupings, sorting), see it as a table, a number, a line, or a bar, and save it to a collection. |
 | 3. Dashboards | Put questions on a dashboard, arrange them, add text, and add filters wired to cards. |
 | 4. SQL | Write SQL with parameters, chart it, and use it on dashboards. |
@@ -24,12 +24,12 @@ layers finished one at a time.
 | Area | Planned |
 | --- | --- |
 | Engines | BigQuery, Snowflake, Athena, Trino, Databricks, SQL Server; structured queries on InfluxDB 1 and 2; Prometheus and Elasticsearch as native-only sources. |
-| Synced sources | Azure DevOps Boards and Amazon DynamoDB tried against the real services; DynamoDB exports to S3 for tables too large to scan at each sync; Jira; a spreadsheet someone uploads. See [Synced sources](architecture.md#synced-sources). |
+| Synced sources | Azure DevOps Boards and Amazon DynamoDB tried against the real services; DynamoDB exports to S3 for tables too large to scan at each sync; Jira; workbook sheets. See [Synced sources](architecture.md#synced-sources). |
 | Large data | Summary tables that answer covered questions without reading the table, first those a warehouse already keeps; scheduled refresh of dashboards; the bytes a run read and a limit on them, where an engine bills by data read. |
 | Agents | Novi as its own authorization server for MCP clients (discovery, authorization code with PKCE, registered clients); an assistant in the app whose model each person connects (signing in with ChatGPT, or a key an administrator sets), with what results may hold chosen per model provider. The tools, drafts, personal tokens, and the endpoint exist. See [Agents](architecture.md#agents). |
 | Semantic layer | Models (curated tables built from questions) and metrics (named aggregations) reusable in the builder. |
 | Large tables | Pivots, and groups by a time's bucket or a number's bin, in the database through Herceg's remote grid; drills on rows read on; reading on in a combined question's table, a public link, and a signed embed; filtering in a table's headers. |
-| Sharing | Public links; signed embedding in other sites; PDF and PNG export of dashboards. |
+| Sharing | Signed embedding in other sites, PDF and PNG export of dashboards. |
 | Subscriptions and alerts | Dashboards by email or Slack on a schedule; alerts when a question's result crosses a threshold. |
 | Identity | SAML, LDAP, proxy-header sign-in, SCIM provisioning, API keys. |
 | Content | Verified content; search across the text of SQL questions (names and descriptions are searched today). |

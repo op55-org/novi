@@ -1,0 +1,640 @@
+import {
+  AUTO_VISUALIZATION,
+  CLOSED_LINK,
+  publicLinkRoutes as manage,
+  newId,
+  type PublicLink,
+  type PublicPage,
+  visitorRoutes as visit,
+} from "@novi/core";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiKey } from "../src/api/index.ts";
+import { PublicView } from "../src/features/public/PublicView.tsx";
+import { FakeNovi, openApp } from "./admin/harness.tsx";
+import { column, resultOf } from "./dashboards/harness.tsx";
+import { ordersQuery } from "./questions/fixtures.tsx";
+import { FakeQuestionApi, openQuestion, savedQuestion } from "./questions/harness.tsx";
+import { useBoxes } from "./visualization/harness.tsx";
+import { ok, refuse, Wire } from "./wire.ts";
+
+afterEach(() => vi.unstubAllGlobals());
+const target = { kind: "question" as const, id: newId() };
+const name = "Monthly orders";
+const token = "novi_pub_test";
+const button = (name: string) => screen.getByRole("button", { name });
+const click = (name: string) => fireEvent.click(button(name));
+const preview = {
+  name,
+  target,
+  revision: 1,
+  cards: 1,
+  tables: ["Shop · Orders"],
+  omitted: [],
+  changes: [],
+  seal: "a".repeat(64),
+  queries: [{ id: target.id, name, native: true, before: null, after: "select 2" }],
+  link: null,
+};
+const example: PublicLink = {
+  name,
+  id: newId(),
+  target,
+  revision: 1,
+  changed: true,
+  label: "Website",
+  maker: "Bo",
+  makerId: newId(),
+  lifetime: 60,
+  publishedAt: "2026-09-09T12:00:00.000Z",
+  lastUsed: null,
+  ends: null,
+  state: "works",
+};
+
+function identity({ id, revision, maker, publishedAt, label, ends, lifetime }: PublicLink) {
+  return { id, revision, maker, publishedAt, label, ends, lifetime };
+}
+
+async function share(allowed = true, existing?: PublicLink | PublicLink[], admin = false) {
+  const api = new FakeQuestionApi();
+  api.questions.set(target.id, savedQuestion(target.id, name, ordersQuery()));
+  api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[3]]);
+  const links = Array.isArray(existing) ? existing : existing ? [existing] : [];
+  const state = { revision: 1, seal: preview.seal, allowed };
+  const wire = new Wire(({ method, path, body, query }) => {
+    if (admin && path === manage.settings.path)
+      return ok({ version: 1, revision: 1, enabled: true, origins: [] });
+    if (path === manage.allowed.path) return ok({ allowed: state.allowed });
+    if (!state.allowed) return refuse(403, "forbidden", "You may not make links.");
+    if (
+      path === manage.list.path &&
+      method === "GET" &&
+      (admin || (query?.get("id") === target.id && query.get("kind") === target.kind))
+    )
+      return ok({ links: admin ? links : links.filter((l) => l.state !== "stopped") });
+    const link = links.find(
+      (l) => l.state !== "stopped" && (l.id === body?.linkId || path.includes(l.id)),
+    );
+    const seal = link ? `${link.id}.${link.revision}.${state.seal}`.slice(0, 64) : state.seal;
+    if (path === manage.preview.path && body?.id === target.id && body.kind === target.kind) {
+      if (body.linkId && !link) return refuse(404, "not-found", "This link has been stopped.");
+      return ok({
+        ...preview,
+        revision: state.revision,
+        seal,
+        link: link ? identity(link) : null,
+        queries: preview.queries.map((q) => ({ ...q, before: link ? "select 1" : null })),
+      });
+    }
+    if (link && path === manage.stop.path.replace(":id", link.id)) {
+      if (body?.linkRevision !== link.revision)
+        return refuse(409, "conflict", "Review this link again.");
+      link.state = "stopped";
+      link.revision++;
+      return ok({ ok: true });
+    }
+    if (body?.seal !== seal || JSON.stringify(body.target) !== JSON.stringify(target))
+      return refuse(409, "conflict", "Review the changed question.");
+    if (method === "POST" && path === manage.make.path && typeof body.label === "string") {
+      if (typeof body.ends === "string" && body.ends <= new Date().toISOString().slice(0, 10))
+        return refuse(400, "invalid-request", "Choose a future day for the link to end.");
+      links.push({
+        ...example,
+        label: body.label,
+        ends: typeof body.ends === "string" ? body.ends : null,
+        changed: false,
+      });
+      return ok({ id: example.id, token });
+    }
+    if (
+      link &&
+      path === (admin ? manage.takeOver : manage.publish).path.replace(":id", link.id) &&
+      body.linkRevision === link.revision
+    ) {
+      link.revision++;
+      link.changed = false;
+      return ok({ ok: true });
+    }
+    return refuse(409, "conflict", "Review this link again.");
+  });
+  if (admin) {
+    const other = new FakeNovi();
+    openApp("/admin/public-links", other);
+    vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
+      String(url).includes("/public-links") ? wire.fetch(url, init) : other.fetch(url, init),
+    );
+    return { wire, state };
+  }
+  openQuestion(api, `/question/${target.id}`);
+  vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
+    String(url).includes("/public-links") ? wire.fetch(url, init) : api.fetch(url, init),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Share" }));
+  await waitFor(() => expect(wire.calls.length).toBeGreaterThan(0));
+  return { wire, state };
+}
+describe("public links in Share", () => {
+  useBoxes(1200, 800);
+  it("does not list or offer links without permission", async () => {
+    const { wire } = await share(false);
+    expect(wire.calls.map((c) => c.path)).toEqual([manage.allowed.path]);
+    expect(screen.queryByText("Public links")).toBeNull();
+  });
+  it("discards a review on Escape, then submits once and only shows the address until Done", async () => {
+    const { wire } = await share();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText("Reads Shop · Orders");
+    await user.type(screen.getByLabelText("Label"), "Discard");
+    await user.keyboard("{Escape}");
+    expect(wire.callsTo("POST", /public-links$/)).toHaveLength(0);
+    await user.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText("Reads Shop · Orders");
+    const input = screen.getByLabelText("Label");
+    expect((input as HTMLInputElement).value).toBe("");
+    await user.type(input, "Board pack");
+    const held = wire.hold("POST", /public-links$/);
+    const make = button("Make public link");
+    fireEvent.click(make);
+    fireEvent.click(make);
+    await waitFor(() => expect(held.count()).toBe(1));
+    expect((input as HTMLInputElement).disabled).toBe(true);
+    held.end();
+    const address = await screen.findByDisplayValue(/public#novi_pub_test$/);
+    expect((address as HTMLTextAreaElement).value).toBe(
+      `${window.location.origin}/public#${token}`,
+    );
+    click("Done");
+    await screen.findByText("Board pack");
+    expect(screen.queryByDisplayValue(/novi_pub_test/)).toBeNull();
+    expect(wire.callsTo("POST", /public-links$/)).toHaveLength(1);
+  });
+  it("checks the actual end control before sending and focuses an unfinished or elapsed day", async () => {
+    const { wire } = await share();
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText("Reads Shop · Orders");
+    fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Guests" } });
+    const end = screen.getByLabelText(/Ends at midnight/);
+    // A partial entry has no serialized value or change event.
+    const validity = { badInput: true };
+    Object.defineProperty(end, "validity", { value: validity });
+    click("Make public link");
+    expect(document.activeElement).toBe(end);
+    expect(end.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText(/Finish entering/)).toBeTruthy();
+    validity.badInput = false;
+    for (const value of ["1990-01-01", new Date().toISOString().slice(0, 10)]) {
+      fireEvent.change(end, { target: { value } });
+      click("Make public link");
+      expect(screen.getByText(/Choose a future day/)).toBeTruthy();
+      expect(document.activeElement).toBe(end);
+    }
+    expect(wire.callsTo("POST", /public-links$/)).toHaveLength(0);
+    fireEvent.change(end, { target: { value: "2099-06-30" } });
+    click("Make public link");
+    await screen.findByDisplayValue(/public#novi_pub_test$/);
+    expect(wire.callsTo("POST", /public-links$/).map((c) => c.body?.ends)).toEqual(["2099-06-30"]);
+  });
+  it("keeps each query folded until the publisher asks to see it", async () => {
+    await share(true, { ...example });
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    const first = await screen.findByText(/Show query.*Monthly orders/);
+    expect(first.closest("details")?.open).toBe(false);
+    fireEvent.click(first);
+    expect(first.closest("details")?.textContent).toContain("select 2");
+    click("Cancel");
+    fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));
+    const change = await screen.findByText(/Compare queries.*Monthly orders/);
+    expect(change.closest("details")?.open).toBe(false);
+    fireEvent.click(change);
+    expect(change.closest("details")?.textContent).toMatch(/Beforeselect 1Afterselect 2/);
+  });
+
+  it("pins the link revision read with the query, even if the list is older", async () => {
+    const existing = { ...example };
+    const { wire } = await share(true, existing);
+    const publish = await screen.findByRole("button", { name: "Publish changes" });
+    existing.revision++;
+    fireEvent.click(publish);
+    const dialog = within(await screen.findByRole("dialog", { name: "Publish changes" }));
+    await dialog.findByText("Reads Shop · Orders");
+    fireEvent.click(dialog.getByRole("button", { name: "Publish changes" }));
+    await waitFor(() =>
+      expect(wire.callsTo("POST", /publish$/).map((c) => c.body?.linkRevision)).toEqual([2]),
+    );
+  });
+
+  it.each(["Publish changes", "Make it mine", "Stop sharing"])(
+    "refreshes %s and requires confirmation again after a conflict",
+    async (verb) => {
+      const existing = { ...example };
+      const { wire } = await share(true, existing, verb === "Make it mine");
+      fireEvent.click(await screen.findByRole("button", { name: verb }));
+      const root = await screen.findByRole("dialog", { name: verb });
+      const dialog = within(root);
+      await dialog.findByText(/Bo.*2026/);
+      expect(root.textContent).toMatch(/Question.*Monthly orders/);
+      expect(root.textContent).toMatch(/Website/);
+      expect(root.textContent).toMatch(/Bo.*2026/);
+      existing.revision++;
+      existing.maker = "Alex";
+      const lists = wire.hold("GET", /public-links$/);
+      const previews = wire.hold("POST", /preview$/);
+      const confirm = () => dialog.getByRole("button", { name: verb });
+      fireEvent.click(confirm());
+      await dialog.findByText(/changed while/);
+      await waitFor(() => expect(lists.count()).toBe(1));
+      expect(confirm().hasAttribute("disabled")).toBe(true);
+      const posts = () =>
+        wire.callsTo("POST", /\/(publish|take-over|stop)$/).map((c) => c.body?.linkRevision);
+      if (verb !== "Stop sharing") await waitFor(() => expect(previews.count()).toBe(1));
+      previews.end();
+      lists.end();
+      await dialog.findByText(/Alex.*2026/);
+      expect(posts()).toEqual([1]);
+      fireEvent.click(confirm());
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: verb })).toBeNull());
+      expect(posts()).toEqual([1, 2]);
+    },
+  );
+
+  it.each(["Share", "Admin"])(
+    "identifies even identical addresses in %s and the confirmation",
+    async (where) => {
+      const first = { ...example, id: "00000000-0000-7000-8000-000011abc123" };
+      const second = { ...example, id: "00000000-0000-7000-8000-000022abc123" };
+      const hourly = { ...example, id: newId(), lifetime: 3600 as const, ends: "2099-10-01" };
+      await share(true, [first, second, hourly], where === "Admin");
+      const buttons = await screen.findAllByRole("button", { name: "Stop sharing" });
+      const identities = new Set<string>();
+      for (const [index, button] of buttons.entries()) {
+        const row = button.closest("li");
+        if (!row) throw new Error("Missing link");
+        const facts = row.querySelector(".sharing__identity")?.textContent;
+        expect(facts).toMatch(/Question.*Monthly orders.*Website.*Bo.*2026/);
+        expect(facts).toMatch(index === 2 ? /2099.*1 hour/ : /No end date.*1 minute/);
+        identities.add(facts ?? "");
+        for (const action of where === "Admin"
+          ? ["Stop sharing", "Make it mine"]
+          : ["Stop sharing", "Publish changes"]) {
+          fireEvent.click(within(row).getByRole("button", { name: action }));
+          const dialog = await screen.findByRole("dialog", { name: action });
+          await within(dialog).findByText(/Published by/);
+          expect(dialog.querySelector(".sharing__identity")?.textContent).toBe(facts);
+          fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+        }
+      }
+      expect(identities.size).toBe(3);
+    },
+  );
+
+  it("keeps a stopped address in Admin without its management actions", async () => {
+    await share(true, { ...example }, true);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop sharing" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Stop sharing" }));
+    await dialog.findByText(/Published by/);
+    fireEvent.click(dialog.getByRole("button", { name: "Stop sharing" }));
+    await screen.findByText(/Stopped/);
+    expect(screen.queryByRole("button", { name: "Stop sharing" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Make it mine" })).toBeNull();
+  });
+
+  it("does not offer to retry a review when someone stopped the link", async () => {
+    const { wire } = await share(true, { ...example });
+    fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Publish changes" }));
+    await dialog.findByText("Reads Shop · Orders");
+    const stopped = await wire.fetch(manage.stop.path.replace(":id", example.id), {
+      method: "POST",
+      body: JSON.stringify({ linkRevision: 1 }),
+    });
+    expect(stopped.ok).toBe(true);
+    fireEvent.click(dialog.getByRole("button", { name: "Publish changes" }));
+    await dialog.findByText("This link has been stopped.");
+    expect(dialog.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(dialog.queryByRole("button", { name: "Publish changes" })).toBeNull();
+    expect(dialog.queryByText(/before confirming/)).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByText("Website")).toBeNull());
+  });
+
+  it("disowns a late replacement review on Escape", async () => {
+    const existing = { ...example };
+    const { wire } = await share(true, existing);
+    const user = userEvent.setup();
+    fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Publish changes" }));
+    await dialog.findByText("Reads Shop · Orders");
+    existing.revision++;
+    const gate = wire.hold("POST", /preview$/);
+    fireEvent.click(dialog.getByRole("button", { name: "Publish changes" }));
+    await waitFor(() => expect(gate.count()).toBe(1));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(gate.count()).toBe(0));
+    gate.end();
+    expect(wire.callsTo("POST", /publish$/)).toHaveLength(1);
+  });
+
+  it("owns a failed publish and retries the reviewed copy even after an edit", async () => {
+    const { wire, state } = await share(true, { ...example });
+    fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Publish changes" }));
+    await dialog.findByText("Reads Shop · Orders");
+    const publish = dialog.getByRole("button", { name: "Publish changes" });
+    wire.interrupt("POST", /publish$/, () => refuse(503, "unavailable", "Try again later."));
+    fireEvent.click(publish);
+    await dialog.findByText("Try again later.");
+    state.revision++;
+    state.seal = "b".repeat(64);
+    fireEvent.click(publish);
+    await dialog.findByText(/changed while/);
+    expect(wire.callsTo("POST", /publish$/).map((c) => c.body?.revision)).toEqual([1, 1]);
+  });
+});
+
+const publicationId = newId();
+const cardId = newId();
+const page: PublicPage = {
+  publicationId,
+  kind: "dashboard",
+  timeZone: "UTC",
+  name: "<b>Sales</b>",
+  tabs: [],
+  parameters: [
+    { id: "total", slug: "total", name: "Total", type: "number", operator: "greater-than" },
+  ],
+  cards: [
+    {
+      id: cardId,
+      kind: "question",
+      title: "Orders",
+      visualization: AUTO_VISUALIZATION,
+      x: 0,
+      y: 0,
+      w: 6,
+      h: 4,
+      tabId: null,
+      filters: ["total"],
+    },
+    {
+      id: newId(),
+      kind: "link",
+      title: "Details",
+      url: "https://shop.example",
+      x: 6,
+      y: 0,
+      w: 6,
+      h: 4,
+      tabId: null,
+    },
+  ],
+};
+function visitor(state: { page: PublicPage } = { page }) {
+  vi.stubGlobal("IntersectionObserver", undefined);
+  const wire = new Wire(({ path, body }) => {
+    if (path === visit.page.path) return ok(state.page);
+    if (body?.publicationId !== state.page.publicationId)
+      return refuse(409, "conflict", "The page changed.");
+    if (
+      path === visit.values.path &&
+      state.page.parameters.some((p) => p.id === body.filterId && p.values)
+    )
+      return ok({
+        values: [{ value: "North" }],
+        truncated: false,
+        timedOut: false,
+        someFailed: false,
+      });
+    if (
+      path === visit.run.path &&
+      state.page.cards.some((c) => c.id === body.cardId && c.kind === "question")
+    ) {
+      const params = body.parameters;
+      if (
+        !params ||
+        typeof params !== "object" ||
+        Object.keys(params).some((k) => k !== "total") ||
+        ("total" in params && typeof params.total !== "string")
+      )
+        return refuse(400, "invalid-request", "Choose a value.");
+      return ok({
+        type: "result",
+        result: resultOf(
+          [column("count", "Count", "aggregation", "integer")],
+          [["total" in params ? 17 : 29]],
+        ),
+      });
+    }
+    return refuse(404, "not-found", CLOSED_LINK);
+  });
+  vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) => {
+    if (new Headers(init?.headers).get("x-novi-link") !== token)
+      return Response.json(refuse(404, "not-found", CLOSED_LINK).body, { status: 404 });
+    return wire.fetch(url, init);
+  });
+  return wire;
+}
+describe("a visitor", () => {
+  useBoxes(1200, 800);
+  it("has no session or application actions, stops a superseded request and keeps every digit", async () => {
+    const wire = visitor();
+    const held = wire.hold("POST", /run$/);
+    const view = render(<PublicView token={token} />);
+    await screen.findByText("<b>Sales</b>");
+    await waitFor(() => expect(held.count()).toBe(1));
+    const link = screen.getByRole("link", { name: /^Details/ });
+    expect(link.getAttribute("rel")).toContain("noreferrer");
+    expect(link.getAttribute("rel")).toContain("noopener");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^Total/ }));
+    const value = "9007199254740993";
+    await user.type(screen.getByRole("textbox", { name: "Total" }), value);
+    await user.click(button("Apply"));
+    await waitFor(() => expect(wire.callsTo("POST", /run$/)).toHaveLength(2));
+    expect(wire.fetch.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+    expect(wire.calls.at(-1)?.body).toEqual({
+      publicationId,
+      cardId,
+      parameters: { total: value },
+    });
+    expect(held.count()).toBe(1);
+    held.release();
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: "Orders" }).textContent).toContain("17"),
+    );
+    expect(screen.queryByRole("button", { name: /^(Download|Save|Share|Edit|More)/ })).toBeNull();
+    click("Reset filters");
+    await waitFor(() => expect(held.count()).toBe(1));
+    expect(screen.getByRole("region", { name: "Orders" }).textContent).not.toContain("17");
+    view.unmount();
+    await waitFor(() => expect(held.count()).toBe(0));
+    for (const [url, init] of wire.fetch.mock.calls) {
+      expect(String(url)).toMatch(/\/api\/v1\/public\/(page|run)$/);
+      expect(init?.credentials).toBe("omit");
+      expect(init?.redirect).toBe("error");
+    }
+  });
+  it("keeps compatible choices on a card conflict and reloads only once until asked", async () => {
+    const state = { page };
+    const wire = visitor(state);
+    render(<PublicView token={token} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /^Total/ }));
+    await user.type(screen.getByRole("textbox", { name: "Total" }), "9007199254740993");
+    const next = { ...page, publicationId: newId(), name: "After" };
+    state.page = next;
+    await user.click(button("Apply"));
+    await screen.findByRole("heading", { name: "After" });
+    await waitFor(() =>
+      expect(wire.callsTo("POST", /run$/).at(-1)?.body).toMatchObject({
+        publicationId: next.publicationId,
+        parameters: { total: "9007199254740993" },
+      }),
+    );
+    state.page = { ...page, publicationId: newId(), name: "Latest", parameters: [], cards: [] };
+    click("Reset filters");
+    await screen.findByRole("button", { name: "Reload" });
+    expect(wire.callsTo("GET", /page$/)).toHaveLength(2);
+    expect(screen.queryByText("Retry")).toBeNull();
+    click("Reload");
+    await screen.findByRole("heading", { name: "Latest" });
+    expect(wire.callsTo("GET", /page$/)).toHaveLength(3);
+  });
+
+  it("replaces the document on a choices conflict and cancels an older card", async () => {
+    const choice = {
+      id: "region",
+      slug: "region",
+      type: "text" as const,
+      name: "Region",
+      values: { source: "targets" as const },
+    };
+    const state = { page: { ...page, parameters: [...page.parameters, choice] } };
+    const wire = visitor(state);
+    const cards = wire.hold("POST", /run$/);
+    render(<PublicView token={token} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /^Total/ }));
+    await user.type(screen.getByRole("textbox", { name: "Total" }), "58");
+    await user.click(button("Apply"));
+    await waitFor(() => expect(wire.callsTo("POST", /run$/)).toHaveLength(2));
+    const old = wire.fetch.mock.calls.at(-1)?.[1]?.signal;
+    state.page = {
+      ...page,
+      name: "After",
+      publicationId: newId(),
+      parameters: [choice],
+      cards: page.cards.map((c) => (c.kind === "question" ? { ...c, filters: ["region"] } : c)),
+    };
+    await user.click(screen.getByRole("button", { name: /^Region/ }));
+    await screen.findByRole("heading", { name: "After" });
+    expect(old?.aborted).toBe(true);
+    await waitFor(() => expect(cards.count()).toBe(1));
+    cards.end();
+    expect(screen.queryByRole("button", { name: /^Total/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Region/ }));
+    await screen.findByText("North");
+    expect(wire.callsTo("POST", /values$/).at(-1)?.body).toMatchObject({
+      publicationId: state.page.publicationId,
+      parameters: {},
+    });
+    expect(wire.callsTo("GET", /page$/)).toHaveLength(2);
+  });
+
+  it("offers Reload when the replacement document fails, then respects revocation", async () => {
+    const state = { page };
+    const wire = visitor(state);
+    const held = wire.hold("GET", /page$/);
+    render(<PublicView token={token} />);
+    await waitFor(() => expect(held.count()).toBe(1));
+    state.page = { ...page, publicationId: newId() };
+    wire.interrupt("GET", /page$/, () => refuse(503, "unavailable", "Busy."));
+    held.end();
+    await screen.findByRole("button", { name: "Reload" });
+    expect(screen.getByText(/page changed/)).toBeTruthy();
+    wire.interrupt("GET", /page$/, () => refuse(404, "not-found", CLOSED_LINK));
+    click("Reload");
+    await screen.findByText(CLOSED_LINK);
+    expect(wire.callsTo("GET", /page$/)).toHaveLength(3);
+  });
+
+  it("coalesces simultaneous conflicts and disowns late answers in the same publication", async () => {
+    const original = page.cards[0];
+    if (original?.kind !== "question") throw new Error("Missing card");
+    const state = {
+      page: {
+        ...page,
+        cards: [original, { ...original, id: newId(), title: "Second", x: 6 }],
+      } as PublicPage,
+    };
+    const wire = visitor(state);
+    const doc = wire.hold("GET", /page$/);
+    const runs = wire.hold("POST", /run$/);
+    render(<PublicView token={token} />);
+    await waitFor(() => expect(doc.count()).toBe(1));
+    state.page = { ...page, name: "After", publicationId: newId() };
+    doc.release();
+    await waitFor(() => expect(runs.count()).toBe(2));
+    runs.release(1);
+    await waitFor(() => expect(doc.count()).toBe(1));
+    expect(runs.count()).toBe(0);
+    runs.end();
+    doc.end();
+    await screen.findByRole("heading", { name: "After" });
+    expect(wire.callsTo("GET", /page$/)).toHaveLength(2);
+  });
+  it.each(["request", "stream"])(
+    "offers Retry when the %s is busy and closes on revocation",
+    async (when) => {
+      const wire = visitor();
+      wire.interrupt("POST", /run$/, () =>
+        when === "request"
+          ? refuse(429, "rate-limited", "Try again in 10 seconds.")
+          : ok({
+              type: "error",
+              error: { code: "rate-limited", message: "Busy. Try again in a moment." },
+            }),
+      );
+      render(<PublicView token={token} />);
+      await screen.findByText("Busy. Try again in a moment.");
+      expect(wire.callsTo("POST", /run$/)).toHaveLength(1);
+      wire.interrupt("POST", /run$/, () => refuse(404, "not-found", CLOSED_LINK));
+      click("Retry");
+      await screen.findByText(CLOSED_LINK);
+      expect(screen.queryByRole("heading")).toBeNull();
+      expect(screen.queryByRole("button")).toBeNull();
+    },
+  );
+});
+
+describe("public link settings", () => {
+  useBoxes(1200, 800);
+  it("holds an edit to its own revision through a fresh read, conflict and Escape", async () => {
+    const api = new FakeNovi();
+    const saved = { version: 1, revision: 0, enabled: false, origins: [] };
+    const other = { ...saved, revision: 1, origins: ["https://wall.example"] };
+    const route = /public-links\/settings$/;
+    api.wire.interrupt("GET", route, () => ok(saved));
+    const app = openApp("/admin/public-links", api);
+    const sites = await screen.findByRole("textbox", { name: /Sites that can frame public pages/ });
+    fireEvent.change(sites, { target: { value: "https://*.invalid" } });
+    expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(sites, { target: { value: "https://board.example" } });
+    api.wire.interrupt("GET", route, () => ok(other));
+    await app.queryClient.invalidateQueries({ queryKey: apiKey(manage.settings) });
+    api.wire.interrupt("PUT", route, () =>
+      refuse(409, "conflict", "Someone else changed these settings."),
+    );
+    click("Save");
+    await screen.findByText("Someone else changed these settings.");
+    expect(api.wire.callsTo("PUT", route).map((c) => c.body)).toEqual([
+      { ...saved, origins: ["https://board.example"] },
+    ]);
+    expect((sites as HTMLTextAreaElement).value).toBe("https://board.example");
+    fireEvent.keyDown(sites, { key: "Escape" });
+    expect((sites as HTMLTextAreaElement).value).toBe("https://wall.example");
+    expect(api.wire.callsTo("PUT", route)).toHaveLength(1);
+  });
+});

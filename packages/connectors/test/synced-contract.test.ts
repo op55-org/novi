@@ -15,6 +15,7 @@ import {
   type SyncedContext,
   type SyncedKind,
   syncedDriver,
+  uploadedFiles,
   watchService,
   withoutSecrets,
 } from "../src/index.ts";
@@ -472,4 +473,23 @@ describe("a kind's errors", () => {
       expect(message).not.toContain(Buffer.from(exchanged).toString("base64").slice(4, 16));
     }
   });
+});
+
+it("a file source has no connection settings, credentials or network requests", async () => {
+  const kind = uploadedFiles();
+  expect(() => createSyncedKindRegistry([kind])).not.toThrow();
+  const connection = await kind.connect(
+    {},
+    {
+      fetch: async () => {
+        throw Error("Unexpected network request");
+      },
+      files: [],
+    },
+  );
+  try {
+    expect(await connection.tables(new AbortController().signal)).toEqual([]);
+  } finally {
+    await connection.close();
+  }
 });

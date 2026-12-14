@@ -1,5 +1,14 @@
-import type { Expr, JoinSource, MetadataProvider, Query, Source, Stage } from "@novi/core";
-import { walkExpr } from "@novi/core";
+import type {
+  Expr,
+  JoinSource,
+  MetadataProvider,
+  ParameterTarget,
+  Query,
+  Source,
+  Stage,
+  StructuredQuery,
+} from "@novi/core";
+import { call, walkExpr } from "@novi/core";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import { followedKeys } from "./scope.ts";
 
@@ -148,10 +157,13 @@ export function followsForeignKeys(query: Query): boolean {
 /** Every `via` path the first stage uses. */
 function viaPaths(stage: Stage): string[][] {
   const paths: string[][] = [];
-  const visit = (expr: Expr) =>
-    walkExpr(expr, (node) => {
-      if (node.type === "column" && node.via) paths.push(node.via);
-    });
+  visitStage(stage, (node) => {
+    if (node.type === "column" && node.via) paths.push(node.via);
+  });
+  return paths;
+}
+function visitStage(stage: Stage, each: (node: Expr) => void) {
+  const visit = (expr: Expr) => walkExpr(expr, each);
   for (const join of stage.joins ?? []) visit(join.on);
   for (const part of [
     ...(stage.custom ?? []),
@@ -163,5 +175,22 @@ function viaPaths(stage: Stage): string[][] {
   for (const filter of stage.filters ?? []) visit(filter);
   for (const field of stage.fields ?? []) visit(field);
   for (const order of stage.orderBy ?? []) if (order.by.type !== "output") visit(order.by);
-  return paths;
+}
+
+/** Read a wire as the filter it inserts, including the keys needed to reach its field. */
+export function withFilterTargets(
+  query: StructuredQuery,
+  targets: readonly ParameterTarget[],
+): StructuredQuery {
+  const stages = query.stages.slice();
+  for (const target of targets) {
+    if (target.type !== "column") continue;
+    const stage = stages[target.stage];
+    if (stage)
+      stages[target.stage] = {
+        ...stage,
+        filters: [...(stage.filters ?? []), call("not-null", [target.column])],
+      };
+  }
+  return { ...query, stages };
 }

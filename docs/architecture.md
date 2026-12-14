@@ -114,6 +114,7 @@ The application database holds:
 | Table, field | Synced metadata and what admins say about it (see [Sync](#sync)). |
 | Collection | A folder of questions and dashboards; nested under one root, at most 30 levels deep; each user has a personal one. |
 | Question | A saved query, its visualization and settings, the columns it returns, and a revision number. It belongs to a collection, or to one dashboard. |
+| Public link | A label, a hashed token, a publisher, a versioned copy of one question or dashboard, a publication id and revision, a cache lifetime, an optional end day and the last day used. Revocation keeps the row for the execution and audit records. |
 | Dashboard, tab, card | Layout on a grid; a card shows a question, text, a heading, or a link; parameters and their wiring to cards; a revision number. |
 | Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
 | Setting | Instance settings by key: site name, report time zone, week start, the optional base map, and how many days runs' records and the audit trail are kept. Session lifetimes are the operator's configuration; a choice of language is planned. A change is audited with each setting it changed, from what to what ("Audit trail kept: 730 days to 30 days" on Activity); a setting core declares a secret (`INSTANCE_SETTING_SECRETS`, beside the settings' schema, where every setting is declared one or the other) is recorded as changed, never with a value. The agents' settings are recorded by the same rule (`agents.settings`, `AGENT_SETTING_SECRETS`), a budget as one setting written a part at a time. |
@@ -272,7 +273,10 @@ The application database holds:
   snapshots in descending revision order and one more for the last
   comparison. The cursor seals the last revision with the kind, id and
   reader. `compareVersions` in the query library compares neighbours,
-  never across a gap. Card names and changes to their settings are judged
+  never across a gap. A SQL comparison shows the text and the bindings
+  of its variables. A version whose query the reader cannot see is
+  unavailable and has no comparison. A field without a readable name
+  is shown as “a field you can’t see”, without its path or alias. Card names and changes to their settings are judged
   with today's access. A removed question of the dashboard's own keeps its
   name where the removal itself archived that revision. Listing reads no
   question history for a dashboard.
@@ -292,6 +296,58 @@ The application database holds:
   A removed one comes back with its card. One missing, belonging elsewhere
   or unreadable refuses the save. The usual rules for stored unavailable
   cards, wiring and removal apply. The whole save commits together.
+
+### Public links
+
+A publication freezes the *instructions* for drawing the page. Rows come
+from running those instructions. Each address has its own copy, even when
+two addresses share a dashboard. A copy holds the layout, tabs, filters
+and wires, and the questions reachable from the cards, including questions
+saved in collections and those used as sources. Each question carries its
+own revision. A question on its own is drawn as one card. Stored documents
+are versioned and parsed at the database boundary.
+
+- **Address.** Store only the SHA-256 hash of the bearer token, which
+  includes 256 random bits. As for sessions, rotating the installation
+  key leaves addresses usable. The review seal is keyed separately.
+- **Review.** At repeatable read, decide each question as a query the
+  publisher composed, including unchanged SQL, and check every wire.
+  Show the tables and the sources of native queries (SQL can read any
+  table there). Name omitted cards. Compare a replacement with the prior
+  copy in history's words. Keep the builder sentences and SQL variable
+  descriptions drawn from the authorized queries for future comparisons.
+  A variable shows its name, kind, field and alias when bound, type,
+  operator, whether it takes multiple values, whether a value is required
+  and its default. For each added
+  or changed question, including sources of other questions, the same
+  response shows its sentence or SQL and the prior one when changed.
+  It identifies the link and its revision at this reading.
+- **Share.** Build one candidate publication as the reader and compare
+  its content hash with each link's. The hash covers the item, names,
+  descriptions, queries, charts, dashboard layout, wiring, filters, tabs,
+  omissions and ids of tables and SQL sources. Only a difference in those
+  choices marks the link as showing an older version. When no replacement
+  can be built, the link can still be stopped. Admin skips the comparison.
+- **Confirm.** Rebuild the document at repeatable read. Check the keyed
+  seal of the publisher and the same content hash. A replacement seal also
+  covers the address id and its revision. Item revision counters,
+  derived sentences, source display names and columns remembered by a
+  run cannot invalidate the review. Store the columns at confirmation
+  for questions built on saved SQL. Look up display names at review time.
+  Lock the target and included questions against concurrent edits. Replacing
+  a copy or stopping an address also requires its link revision.
+- **Visit.** Check the address and publisher again for every request.
+  Return a projection for drawing, without queries, wires, people or
+  collection paths. The card and choice requests must name that publication.
+  After republication a card or choice conflict cancels outstanding
+  requests and triggers one fresh document read. Keep compatible choices
+  by filter id. A failed read or another conflict waits for Reload.
+  Saved queries resolve only inside the copy. When the saved SQL and
+  tags still match, a visit takes the columns remembered by its latest
+  signed-in run, including for a source question in the trash. If the
+  question has changed or been deleted, the published SQL keeps its
+  own columns. A visit never updates a question. A missing table can
+  prevent one card from running while the others still answer.
 
 ## Queries
 
@@ -365,7 +421,7 @@ back as written; MySQL holds 30 digits after the point, MariaDB 38).
 | --- | --- |
 | `{ type: "column", name }` | A column of the stage's input: the source in the first stage, the previous stage's output after. |
 | `{ type: "column", name, join }` | A column of the explicit join with that alias. A join may read a table or saved question of another data source ([Questions over several data sources](#questions-over-several-data-sources)). |
-| `{ type: "column", name, via: [fk, …] }` | A column of the table reached by following foreign keys from the source. The compiler adds the left joins, one per distinct path. This is what makes "Orders by product category" one click, and what lets a dashboard filter reach a card through a key. |
+| `{ type: "column", name, via: [fk, …] }` | A column of the table reached by following foreign keys from the source. The compiler adds the left joins, one per distinct path. This is what makes "Orders by product category" one click, and what lets a dashboard filter reach a card through a key. A key is followed only where its column and the column it refers to hold values that `=` could compare (two numbers, two texts): one set in the data model between a text and a number is refused with the two columns named, and the scope does not offer its table. |
 | `{ type: "custom", name }` | A custom column of the same stage. |
 | `{ type: "output", name }` | In `orderBy` of a stage that groups: one of its groupings or aggregations. |
 
@@ -927,12 +983,44 @@ native queries in its own languages only.
 
 A native question's columns are known only from running it: a run of the
 saved question with no values for its tags stores them, for the revision of
-the query it ran, when they differ from those stored. Changing its query
-clears them, and a question built on one whose columns are not known for
-its current query is refused with "run it first", since a question built
-on SQL reads its columns by position. Clients never write columns. A
-structured question's stored columns are `describe()`'s, refreshed the
-same way when a sync changed its tables; runs never read them.
+the query it ran, when they differ from those stored. Each keeps the exact
+name the driver reported (`reportedName`), even a blank or a duplicate,
+beside its unique name in Novi. A change of type in the database is known
+only when the SQL question itself runs again. Run it again without tag
+values to refresh the types. Changing the SQL clears its columns. A
+question built on one whose columns are unknown asks the person to run
+the SQL first. Clients never write columns. A structured question's
+stored columns are `describe()`'s, refreshed the same way when a sync
+changed its tables. Runs never read them.
+
+A question built on SQL selects just the outputs it reads, including
+those used by filters, joins, groups and sorts. The compiler qualifies
+and quotes each reported name before giving it an internal alias
+(`d0."orders" AS c0`). The names survive reordering, additions and
+removal of unused outputs. Selecting by name costs no extra statement.
+If binding the statement fails, the server can ask what the SQL returns
+now. A missing or ambiguous name gets a message naming the question and
+telling the person to run it again or ask its maintainer. An unrelated
+failure keeps its own error.
+
+Where a name cannot identify one output, the compiler gives the common
+table expression a column list. Examples include blank or repeated names,
+names the engine itself can make up for repeats, and stored columns
+without `reportedName`. Before trusting positions, the server asks for
+the output names without reading result rows (`describeNative`). The
+count and names in order must match, and so must the base types where
+both runs declare them. SQLite can infer an expression's type only from
+its values. Two outputs with identical names and types cannot be told
+apart this way. Give each a distinct alias in the SQL to make it safe
+to move independently. Two names an engine reads as one where Novi
+reads two fail with the engine's own error and never answer with the
+other's values: MariaDB compares column names ignoring case by its
+own tables, so a SQL question that returns both `i` and `İ`, or two
+names alike but for a final sigma, is refused there as a duplicate
+column until one is given another alias. Each check, including those
+on failure, runs once per distinct SQL question in the statement, on
+its connection and within its deadline. The graph admits at most 32
+saved questions.
 
 ### Parameters
 
@@ -1470,8 +1558,9 @@ attempt is made to identify which statement caused the exit.
   lease, through any outstanding stop. The run id covers a column
   check, the statement and a retry. Downloads, value lists, windows,
   background refreshes and inputs of combined questions use the same
-  rule. Agents and sessions count as their person. A run joining an
-  execution shares its failure but puts no statement in the host.
+  rule. Agents and sessions count as their person. A public link's
+  visitors count as that link, never as its publisher. A run joining
+  an execution shares its failure but puts no statement in the host.
 - The driver reports the run ids still in the process, including
   cursors between pulls, before releasing its turns. The connection
   manager maps these to people and gives each an opaque key. The
@@ -1953,6 +2042,152 @@ asks its questions there.
   other: they list it, describe its tables, and run queries on its copy;
   nothing of its connection is in their answers.
 
+### Uploaded files
+
+**New → Upload a file** takes UTF-8 delimited text, including a byte order
+mark. Save a workbook one sheet at a time as CSV. For the installation's
+limits and the files to back up, see [Uploaded files](running.md#uploaded-files).
+
+**Authority.** In Admin → Permissions → Data, **Who can upload files**
+gives a group permission to send files. Only administrators start with
+it. `upload_grants` holds those groups. The single row of `upload_settings`
+holds the revision and source id and serializes reservations on every server.
+A person with that permission can replace, add to, rename and remove
+tables they uploaded. Administrators can manage them all. An agent token
+cannot upload or manage a file, and neither can a public link's visitor,
+whoever made the link. A draft is private to its sender.
+
+The first reservation or group grant creates one synced data source,
+**Uploaded files**. An administrator may rename it. Its ordinary grants
+and row policies decide who sees each table. The preview names the groups
+with access and says whether the sender can build questions. **Set who can
+see the rows** opens the source's permissions. Sending a file grants no access
+to its rows. A sender without
+permission to build questions can still reach **Manage my uploaded
+tables** from the upload page. Otherwise **Manage** is beside the table
+in Browse data and in the administrator's data model.
+
+**Transport.** A reservation in PostgreSQL records a generated id, sender,
+declared size, intended operation and revision. The name the sender gave
+is only for display. Numbered parts of up to 4 MB arrive independently
+with a content length. A server writes the stream to a private file,
+then holds the reservation while it installs the part once. Finishing
+requires every part and installs one assembled file. Another server can
+do any step. The browser keeps only the id across a reload and checks
+the chosen file against the SHA-256 digests of the parts already received.
+An unused reservation expires in two minutes by the database clock. Receiving
+a part or finishing the file gives the draft an hour. Cancel and navigation
+within Novi release an unconfirmed draft, including while the first status
+is pending or when the reservation answers late. A reload resumes by id.
+A Web Lock keeps a tab with copied session storage from taking or discarding
+a live draft. Without locks a fresh navigation does not resume another
+tab's id. If the tab closes or a discard cannot reach the server, the minute
+job reclaims expired files under `NOVI_SYNC_DIR/uploads`.
+
+**Reading.** A disposable copy writer checks the encoding and uses
+DuckDB's CSV sniffer for comma, tab, semicolon or pipe and the header.
+The reader has external access disabled except for that file, no
+extension loading and a locked configuration. File and delimiter are
+bound values. Columns in the reader have generated ordinals. The copy
+uses the store's quoted identifiers. Each correction makes a fresh
+reading of the whole file under the query timeout (at most five minutes).
+The sample contains at most 12 rows, 2,400 cells and 1 MiB of JSON row
+arrays, further limited by the query row and byte limits. Column names,
+types, examples of problems and affected uses are outside this byte count.
+Long cells end in an ellipsis. The same scan sets the width for preview
+and copy and locates malformed records. It counts physical lines, including
+blank lines and line breaks in quoted fields. See [record shape and
+limits](running.md#uploaded-files).
+
+- Empty fields are missing. Quoted empties are empty text. Text keeps
+  its blanks. Names are trimmed, bounded to 63 characters, numbered
+  when repeated and filled by position when empty.
+
+A reading must fit every nonmissing value, including those past the sample.
+A correction counts failures across the file and shows examples. They
+become missing only with explicit agreement. Nothing is trimmed from a
+value. Extra leading zeros on a number suggest text.
+
+| Reading | Accepted values |
+| --- | --- |
+| Text | Any field, including quoted empty text |
+| Whole number | Optional sign and digits within signed 64-bit range |
+| Decimal | Optional sign, digits and optionally a point and more digits. At most 15 significant digits and 38 places including scale. Automatic selection requires the whole digits and scale together to fit 15. |
+| True or false | `true`, `false`, `yes`, `no` in any case, or `1`, `0`. Whole numbers take precedence. |
+| Date | `YYYY-MM-DD`, or day first or month first separated by slashes with a one- or two-digit day and month and a four-digit year last. Ambiguous slash dates stay text. All dates exist on the Gregorian calendar, years 0001–9999. |
+| Date and time | The hyphenated date, `T` or one space, `HH:MM` with optional `:SS` and then an optional point and 1–9 digits. Hours 00–23, minutes and seconds 00–59. Fractions are cut to milliseconds. Without a zone this reads the source's clock, set from the installation when created. |
+| Date and time with zone | The same date and time followed by `Z`, `±HH`, `±HHMM` or `±HH:MM`, through 14:59. See [Time](#time). |
+
+The year limit applies to the local spelling. An offset can move the
+instant across either end, including into 1 BC. Results use epoch
+milliseconds from −8,640,000,000,000,000 through +8,640,000,000,000,000.
+The collector accepts an era after the date or after the time. An
+engine's infinity, or a date outside this range, arrives as a missing
+value with the column marked (`nonFinite`), and the rest of the answer
+stands.
+
+**Confirmation.** A preview token identifies the immutable input and its
+reading. A replacement compares the live schema with the proposed
+columns, including additions. Removal compares it with no table. Appending
+rows keeps the schema.
+
+- Novi resolves the saved question graph against each in a private scope
+  of the query pipeline. A use that resolves now and fails on the proposed
+  schema is named. This includes collisions with added columns, joined
+  fields, earlier calculations, questions built on other questions, and
+  a field looked up through a key whose two ends no longer hold the same
+  kind of value. An already broken use is left out and does not block
+  publication.
+- Each dashboard card's filters are checked separately, with their targets
+  in the query and the type rules of the filter bar. The same wiring
+  drives cross-filtering by click. For SQL, Novi checks declared field
+  filters. It does not parse a SQL question's text or run it during
+  review, so what the text needs of the table is not known: a SQL
+  question on the source whose text spells the table's name, in any
+  letter case, is named whenever the table's columns change or the table
+  is removed, as one that may stop working. One that spells the name
+  only in a comment is named without need; none that reads the table is
+  missed.
+- Row policies are resolved on both schemas. The sender's own effective
+  policies are also checked with their attributes for the preview, receipt
+  and list of tables. Losing access to ask questions leaves management
+  access intact. Field settings and keys are named when they lose the
+  fields they refer to, and a key when the column at either end stays
+  and holds another kind of value. A sender sees names only for uses
+  they may read and a count for the rest. The screen names six of each
+  kind and counts the others until "Show all" is chosen, so a table that
+  hundreds of questions use still shows its decision without scrolling;
+  what is confirmed is every use the server named.
+- Publication changes no saved query or dashboard wiring. Their revision
+  histories record edits to those documents and have no entry for a file
+  replacement.
+
+Confirmation and publication each check the revision, audience and uses
+again. A keyed digest includes the identities of hidden uses. A change
+requires another look, even if the counts stayed the same. A refused
+preview stays disabled until another preview succeeds. A failed recheck
+keeps the revised impact and offers Retry. Publication
+holds the collection tree lock against concurrent content edits, even
+for a replacement that only adds columns.
+Appends require matching names and types in any order, including the number
+of decimal places. A mismatch prevents adding rows and leaves the schema
+alone. Renaming keeps the physical identity for saved questions. Reusing
+a removed table's display name gives a different table neither its grants
+nor its questions.
+
+One pending change at a time goes through the source's sync job. The
+ordered file ids enter the round's digest. A full pull reads the retained
+files in order, preserving duplicate rows. Under the publish claim Novi
+checks authority, revision, audience and space, records the change and
+retires replaced inputs in the transaction that publishes the copy.
+Each file in `uploads` keeps its own outcome. A published input waits
+for the metadata pass under the copy's claim, which can finish on a
+successor. A failed publication keeps its error. A later sync never
+changes a final answer. Replaced and removed inputs lose their files,
+keeping their receipts for an hour. Each progress request checks current
+table access before offering a question. Questions, previews of those questions,
+downloads and cached answers use the same pipeline as other sources.
+
 ## Running a query
 
 There are three ways to run a query, and they are separate operations with
@@ -2288,7 +2523,17 @@ execution passes to the next run waiting on it. Where it is refused at its
 person's share, that person's runs waiting on it are refused with it, and
 the next run of someone else takes it over.
 
-**Cache.** Off for a data source unless an administrator sets its cache
+**Public runs.** `personOf` gives each link its own turn, queue, places
+and share of result memory, distinct from the publisher. Executions record
+the publisher, link and publication ids. Card answers and database choices
+pass the same checks before cache lookup. The public lifetime is part of
+the statement key and replaces the source's lifetime for these answers,
+without early refresh or randomized expiry. A link grants no background
+work under a system identity. Combined questions cache their inputs as
+usual. Eviction, invalidation and installation-wide cache limits still
+apply.
+
+**Cache.** Outside public runs, off for a data source unless an administrator sets its cache
 lifetime (`cacheTtlSeconds`). Authorization always comes before a lookup,
 so a change of access applies to the next run. A run sent with `fresh`
 (Refresh, auto-refresh) skips the lookup and replaces the entry for every
@@ -2781,7 +3026,10 @@ inputs that are the same query of the same data source are one. The rest
 is the question from the first join of another data source on, each input
 read as a saved question (`input:1`, `input:2`, …), and each combined
 saved question it is built on read whole, its own rest beside it
-(`QueryPlan.questions`). A filter moves whole, and only as follows:
+(`QueryPlan.questions`). An input built on SQL binds the SQL question's
+columns at its data source. The rest reads the resulting table by the
+aliases assigned when loading that very input (`i1.c0`, `i1.c1`, …).
+A filter moves whole, and only as follows:
 
 | A filter that reads | Moves into | Only where |
 | --- | --- | --- |
@@ -3325,7 +3573,7 @@ it ran (`readsOnOf`, from the query library's `readingOrder`).
 | Cut, whose rows cannot be put in one order (`unsortable`), of which a limit keeps some (`limited`), or written in a language other than SQL (`language`) | From the answer; the notice of the cut says why it does not read on. |
 | Cut, of a question over several data sources (`several-sources`) | From the answer; the notice of the cut says why. Its answer is combined in the server's memory under a cap, and each window would read every input again, so a window of it is refused in the same words on every window route, once the person is found to be allowed to run it. |
 | A dashboard's card being edited, or out of date with its question | From the answer. |
-| Of a public link or a signed embed, when they are built | From the answer: neither has a window route. |
+| Of a public link or a future signed embed | From the answer: neither has a window route. |
 
 An engine says what it can do in its own files: it writes an offset
 (`Dialect.offset`), it reads a table in its key's order at no cost
@@ -3428,18 +3676,11 @@ missing.
   remembered columns serve (its last run without values); without
   either, the window says to run the SQL first. The reading holds a
   digest of those its first window took, and a window with others is
-  refused as expired. What the database returns can change under the
-  same text (a view replaced, a column dropped), so before a window's or
-  a download's statement runs, the same connection runs the text as a
-  subquery limited to no rows (`describeNative`), which the engine plans
-  and does not read, and its columns are compared with those it is read
-  with (`columnsStand`): as many, by the same names, and of the same
-  type where the engine declares one (SQLite types an expression by its
-  values, which such a statement has none of). A difference, or text
-  that no longer runs, ends the reading as out of date, and Refresh runs
-  the SQL again. Where its columns share a name, which MariaDB and MySQL
-  refuse in a subquery, they are told by position, as the window reads
-  them: their number and types.
+  refused as expired. A window and a download in its order read every
+  sealed column by the same rule as a question built on SQL. A column
+  moved keeps its heading, and an added column is left out. A missing
+  name or a failed check of positions ends the reading as out of date.
+  Refresh runs the SQL again.
 - A place is compiled as the order's keys compared with its values, key by
   key, each in its key's direction with missing values last (`k1 > v1 OR
   (k1 = v1 AND k2 > v2)`, and so on), every value bound. A time is
@@ -4198,7 +4439,9 @@ says how.
   definitions: `toHercegTable(result)` and `fieldRules(columns, settings)`.
   Formats are Herceg's field displays, stored as they are, so one setting
   writes a value the same way on an axis, in a tooltip, in a legend, and in
-  a table cell.
+  a table cell. A date or timestamp column with a value before year 1 in
+  the report zone shows the era by default. A time grouping keeps its
+  unit's format, and an explicit field format takes precedence.
 - **Novi shortens only large numbers, and never so a number says
   something else** (`single.ts`). A tile writes a value of a thousand or
   more short where the card is narrow ("12.3M"); a smaller one in full, to
@@ -4960,9 +5203,13 @@ Passwords set before are not checked when someone signs in. Someone guessing
 from 10 addresses or more can keep an owner out for 15 minutes at a
 time; the audit event says from where.
 
-Who is asking is a *subject*: a user, or the system itself (profiling);
-later an API key, an embedded view, or a public link. Access rules take a
-subject.
+A *subject* is a user or the system itself (profiling). An agent or
+[public link](#public-links) carries the person's subject narrowed to
+the invocation. For a link, `loadUserSubject` reads the publisher anew.
+The checker honors the person's grants, attributes and row policies
+within the published tables and native sources. Its ceiling is viewing
+answers. It has no administrator powers, collection access, query authoring,
+agent tools or session.
 
 ## Access
 
@@ -5035,6 +5282,9 @@ and by the admin screens to explain):
 | --- | --- |
 | See a question or run it as saved | `view` on its collection, and `view` on every table it reads, including through questions it is built on. For a native question, or one built on one: `view` on the whole source, with no row policy. |
 | See a dashboard | `view` on its collection. Each card is then judged as its question; one the person may not see shows as unavailable, without its title or query. |
+| Turn on public links or change framing sites | An administrator using their own session, even when sharing is off. |
+| Make, review, publish, list, take over or stop public links | An administrator using their own session while sharing is on. Publication also needs the current item outside the trash and the checks under [Public links](#public-links). Stopping needs no access to the item. |
+| Open a public page, run a card or list filter choices | Sharing on, matching digest, link in date and unrevoked, active publisher still allowed to publish and see the item, item outside the trash. Each read also needs access to the data it uses. |
 | Read history or one version | Seeing the thing today. A question version also needs sight of what it reads today. Card titles, overrides and wires are withheld as on a dashboard, and a collection out of sight is unnamed. |
 | Restore a version | Seeing the thing, and what an edit of it needs: `edit` where it is, out of the trash. The restored queries need the access of a query the person composed, including for identical SQL. |
 | Build or change a query, preview it, or drill through | `query` on every table read; `native` for native queries. |
@@ -5567,9 +5817,9 @@ logged by its kind alone.
 
 | Risk | Defence |
 | --- | --- |
-| SQL injection | The compiler quotes every identifier and binds every value; names people type never become identifiers; native tags bind as parameters. The one name written as a literal is a time zone on InfluxDB, whose SQL takes a zone in no parameter: what is written is the name from Node's own list of zones that the zone resolves to, as a function's unit is a word Novi holds, never the text supplied, and is checked again to be of letters, digits, `/`, `_`, `+`, and `-`. |
+| SQL injection | The compiler quotes every identifier and binds every value; uploaded table and column names use the copy store’s quoted identifiers; native tags bind as parameters. The one name written as a literal is a time zone on InfluxDB, whose SQL takes a zone in no parameter: what is written is the name from Node's own list of zones that the zone resolves to, as a function's unit is a word Novi holds, never the text supplied, and is checked again to be of letters, digits, `/`, `_`, `+`, and `-`. |
 | Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
-| Requests that never finish arriving | Node's HTTP server answers `408` and closes a request whose headers have not arrived in 15 seconds, or whose whole (body included) has not in 30, checked each second, on every route; the server reads such a request as refused (`http/body.ts`), never as its own fault, so stalling fills no error log; the API's bodies are at most 4 MB, which arrive in that time over any link of 1.1 Mbit/s or more, and the app takes no larger uploads. A token holds at most 8 bodies being read at once on a server (`429` past them). Answers are not bounded so: a run streams as long as it runs. |
+| Requests that never finish arriving | Node's HTTP server answers `408` and closes a request whose headers have not arrived in 15 seconds, or whose whole (body included) has not in 30, checked each second, on every route; the server reads such a request as refused (`http/body.ts`), never as its own fault, so stalling fills no error log; the API's bodies are at most 4 MB, which arrive in that time over any link of 1.1 Mbit/s or more, and [uploaded files](#uploaded-files) arrive in parts of at most that size. A token holds at most 8 bodies being read at once on a server (`429` past them). Answers are not bounded so: a run streams as long as it runs. |
 | Learning of a data source or table from its id | Access is decided before either is looked for: one that is not there and one the person (or the token) may not use answer alike, in the pipeline, the tables' metadata, and the tools. |
 | Learning of what one may not see from a list | Lists hold only what the person may see, decided in their statements and judged again after reading; a part holds the next things they may see and gives a cursor only when another follows, so what it holds and where it stops depend on nothing else; a cursor is sealed with the installation's key, padded to one length, and bound to its list and its person. |
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
@@ -5596,6 +5846,27 @@ logged by its kind alone.
 | Other sites' pages calling `/mcp` | A bearer token only, never a cookie; an `Origin` other than the site's refused. |
 | Data leaving through agents | Off by default; metadata only until an administrator lets rows out; rows per answer, bytes per answer, and budgets. |
 
+### Public requests
+
+The separate `/public` entry starts without a session check. The browser
+keeps the secret after `#` and sends it only in `X-Novi-Link` to
+`/api/v1/public/page`, `/run` and `/values` under the same prefix.
+The token has 256 random bits, the `novi_pub_` prefix and a CRC-32
+checksum. Its [stored hash](#public-links) identifies the address.
+An invalid shape still does the digest, settings, publisher,
+group and placement lookups. All unusable links share a 404 response and
+an address budget. See [operating limits](running.md#public-links).
+
+The API ignores cookies. A POST needs the site's origin and request header
+and takes at most 64 KiB. No CORS preflight is granted. A visitor can
+supply filter values only, never SQL, a query, wiring or a table window.
+The page and data responses use `Cache-Control: no-store` to keep private
+answers out of browser and proxy caches, `X-Robots-Tag: noindex, nofollow`
+to discourage indexing and following links, and `Referrer-Policy:
+no-referrer` to suppress the referring address. Only this page can replace
+`frame-ancestors 'none'` with configured origins, dropping
+`X-Frame-Options: DENY` then. All other pages retain both protections.
+
 ### Content security policy
 
 Every response carries one (`apps/server/src/http/security.ts`).
@@ -5605,9 +5876,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts, event attributes, or `eval` | The theme script that runs before the first paint is a file. |
 | `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs (below). |
 | `style-src-attr 'none'` | No `style` attribute | The app and Herceg size and place elements through the CSSOM (`element.style`), which no policy governs; nothing writes a `style` attribute as markup. |
-| `img-src 'self' blob:` | Images from the site, `blob:` addresses the page's own scripts made, and on pages with a base map, its tile origins alone | A chart is saved as PNG by drawing its SVG picture, as an image from such an address, on a canvas ([A chart as a picture](#visualizations)). Nothing loads a `data:` URL. |
+| `img-src 'self' blob:` | Images from the site, `blob:` addresses the page's own scripts made, and on a signed-in person's pages with a base map, its tile origins alone | A chart is saved as PNG by drawing its SVG picture, as an image from such an address, on a canvas ([A chart as a picture](#visualizations)). Nothing loads a `data:` URL. |
 | `font-src`, `worker-src`, `connect-src`, `base-uri`, `form-action` | The site | Fonts and icons are files of the build; nothing loads a `data:` or `blob:` URL, and the app starts no worker. |
-| `frame-ancestors 'none'`, `object-src 'none'` | Nothing | No framing or plugins. |
+| `frame-ancestors 'none'`, `object-src 'none'` | Only the configured ancestors on a public page | No other framing, no plugins. |
 
 - **Map tiles.** On each page request the server reads just the base map
   from the shared settings table. One checked value supplies both the
@@ -5620,7 +5891,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   literals cannot be policy host sources. Saving also checks the
   [tile service's host](running.md#street-map-services). No
   wildcard, path, query or credit link enters the header. Unset or
-  unreadable, the map adds nothing.
+  unreadable, the map adds nothing. A visitor's page (`/public`) is
+  given no base map and no tile origin: a published map is drawn over
+  the country outlines.
   `GET /api/v1/settings/base-map` gives any viewer just that setting,
   including in development where Vite serves the page. Changing it uses
   the administrator's revision-checked settings route. The tile address
@@ -5662,6 +5935,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | Browse data | `/browse` | Data sources and their tables; a table opens as a new question. |
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
 | Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. A question written in SQL opens in the SQL editor for whoever may write SQL on its source (`/question/new?mode=sql` starts one); others see its answer and its variables' controls, and its text under More. |
+| Public page | `/public` | A separate entry for [a published copy](#public-links), with no application navigation. |
 | Dashboard | `/dashboard/:id` | Viewing, filtering, and editing on one page. |
 | Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. A data source whose tables are read offers "Ask a question" about it first (its tables on Browse data), then describing its tables. |
 | Sign-in | `/auth/*`, `/setup` | |
@@ -6060,7 +6334,8 @@ startup.
 | `NOVI_TRUSTED_PROXIES` | | Comma-separated addresses or networks whose `X-Forwarded-For` is believed. |
 | `NOVI_SESSION_IDLE_DAYS`, `NOVI_SESSION_MAX_DAYS` | `7`, `30` | Session lifetimes. |
 | `NOVI_SIGN_IN_LOOPBACK_HTTP` | `false` | `true` lets a sign-in provider be reached over plain `http` at a loopback address (a provider on the same machine, for trying and testing). |
-| `NOVI_SYNC_DIR` | `<NOVI_DATA_DIR>/synced` | Where synced sources keep their copies. Several servers must share it. |
+| `NOVI_SYNC_DIR` | `<NOVI_DATA_DIR>/synced` | Where synced sources keep their copies and uploaded files. Several servers must share it. |
+| `NOVI_UPLOAD_FILE_MB`, `NOVI_UPLOAD_TOTAL_GB`, `NOVI_UPLOAD_COLUMNS` | 200, 10, 2,000 | [Upload limits](running.md#uploaded-files) for one file, all files with the published copy, and columns in one file. |
 | `NOVI_BASE_MAP_LOOPBACK_HTTP` | none | Loopback hosts and ports allowed for a tile stand-in on the viewer's machine. See [running.md](running.md#who-may-reach-what). |
 | `NOVI_SYNC_LOOPBACK_HTTP` | none | The places on this machine (`127.0.0.1:3241`, separated by commas) a synced source's service may be at, over plain `http` too (a stand-in, for trying and testing); the server warns at every start that it is set. Other private addresses still need `NOVI_ALLOWED_HOSTS`. See [running.md](running.md#who-may-reach-what). |
 | `NOVI_SYNC_SERVER_CREDENTIALS` | `false` | `true` lets a synced source's form choose to sign in as the server itself (its cloud role, or its environment's credentials); the server warns at every start that it is set. See [running.md](running.md#who-may-reach-what). |

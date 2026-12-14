@@ -9,7 +9,6 @@ import {
   isExhausted,
   type Kept,
   keep as keepValues,
-  type RunColumn,
   type RunEnd,
   type RunHandle,
   type RunOptions,
@@ -64,10 +63,12 @@ import {
   windowResolveOptions,
 } from "@novi/query";
 import {
+  changedColumn,
   compile,
   type Dialect,
   describeNative,
   type NativeLanguage,
+  type NativeRead,
   type NestedQuestion,
   type RenderedSql,
   renderNative,
@@ -83,7 +84,7 @@ import { isApplicationDatabaseError, momentaryFailure } from "../db/errors.ts";
 import { dataSources, queryExecutionInputs, queryExecutions, questions } from "../db/schema.ts";
 import { languageNames, queryLanguage } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
-import type { Subject } from "../identity/subject.ts";
+import type { Subject, UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { type GraphAccess, inspectAccess, requireAccess, requireFound } from "./authorize.ts";
 import {
@@ -317,21 +318,8 @@ export interface CompiledStatement {
   someRows?: { of: number | null } | undefined;
   /** Whether its answer's table reads on, where a limit cuts it: `ResultSet.readsOn`. */
   readsOn?: ResultSet["readsOn"];
-  /**
-   * For a window or a download in the order on screen of a question in
-   * SQL: the statement that tells its columns as its text returns them now
-   * (`describeNative`), run before this one (`columnsStand`), and the
-   * columns it is read with.
-   */
-  described?: DescribedColumns | undefined;
-}
-
-/** A question in SQL's columns as it is read, and the statement that tells them as it returns them now. */
-interface DescribedColumns {
-  request: CompiledStatement["request"];
-  columns: readonly QueryColumn[];
-  /** False where its columns share a name: then they are told by position, and their names say nothing. */
-  named: boolean;
+  /** Which SQL questions this statement reads and what must be checked before trusting positions. */
+  native?: NativeRead[];
 }
 
 /** What `prepare` makes: queries ready to compile, and each authorized table's row policy. */
@@ -787,17 +775,8 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
         const leased = await leaseForRun(context, source.id);
         pool = leased;
         checkTime(context);
-        const { described } = statement;
-        if (
-          described !== undefined &&
-          !(await columnsStand(context, leased.connection, described, signal, linger))
-        ) {
-          throw expired();
-        }
-        return leased.connection.run(statement.request, {
-          runId: context.runId,
+        return runStatement(context, leased.connection, statement, {
           signal,
-          timeoutMs: Math.max(1, context.deadline - Date.now()),
           // One more than kept, so a file cut by the limit is known to be.
           maxRows: statement.maxRows + 1,
           maxBytes: limits.downloadMaxBytes,
@@ -1107,7 +1086,7 @@ const policiesDigest = (policies: ReadonlyMap<string, Expr | undefined>): string
  * question.
  */
 function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
-  // Built on SQL whose columns are not known for its current query: positions would mislabel them.
+  // Only a run of the SQL itself can supply the names and types for this revision.
   for (const [id, node] of graph.questions) {
     if (node.row.query.type === "native" && node.columns.length === 0) {
       return new NoviError(
@@ -1324,9 +1303,7 @@ async function compileStatement(context: RunContext): Promise<void> {
     someRows = { of: wholeTableEstimate(resolved, (table) => tableAccessOf(context, table)) };
   }
   context.statement = {
-    request: compiled.request,
-    columns: compiled.columns,
-    decoding: compiled.decoding,
+    ...compiled,
     maxRows: prepared.maxRows,
     ...(someRows === undefined ? {} : { someRows }),
     readsOn: readsOnOf(
@@ -1363,7 +1340,12 @@ function nativeOfWindow(
   if (root.language !== SQL_LANGUAGE) {
     throw new NoviError("unsupported", NOT_SQL, { details: { reading: "language" } });
   }
-  return { type: "native", query: root, values: need(context.bound, "load").tagValues };
+  return {
+    type: "native",
+    query: root,
+    values: need(context.bound, "load").tagValues,
+    whole: true,
+  };
 }
 
 /**
@@ -1514,11 +1496,8 @@ function compileWindow(
   });
   context.window = { built, columns, list, place };
   context.statement = {
-    request: compiled.request,
-    columns: compiled.columns,
-    decoding: compiled.decoding,
+    ...compiled,
     maxRows: prepared.maxRows,
-    described: describing(context, own, columns, options),
   };
 }
 
@@ -1557,54 +1536,8 @@ function compileOrdered(
     maxRows: prepared.maxRows + 1,
   });
   context.statement = {
-    request: compiled.request,
-    columns: compiled.columns,
-    decoding: compiled.decoding,
+    ...compiled,
     maxRows: prepared.maxRows,
-    described: describing(context, own, columns, options),
-  };
-}
-
-/**
- * For a window or a download in the order on screen of a question in SQL,
- * read with `columns` (sealed for its run, or remembered by its saved
- * question): the statement that tells its columns as its text returns
- * them now, so a table whose SQL now returns others is not read with
- * them (`columnsStand`). Undefined for a question built from tables.
- */
-function describing(
-  context: RunContext,
-  own: NestedQuestion,
-  columns: readonly QueryColumn[],
-  options: Omit<Parameters<typeof compile>[2], "maxRows" | "offset" | "questions">,
-): DescribedColumns | undefined {
-  if (own.type !== "native") return undefined;
-  const dialect = need(context.dialect, "load");
-  const names = columns.map((column) => column.displayName ?? column.name);
-  const named = new Set(names).size === names.length;
-  const rendered = describeNative(
-    own.query,
-    own.values,
-    dialect,
-    {
-      reportTimeZone: options.reportTimeZone,
-      sourceTimeZone: options.sourceTimeZone,
-      weekStart: options.weekStart,
-      now: options.now ?? runNow(context),
-      field: options.field,
-      functions: optionsFor(context, dialect).functions,
-    },
-    named ? undefined : columns.length,
-  );
-  return {
-    request: {
-      kind: "sql",
-      text: rendered.text,
-      params: rendered.params,
-      kinds: rendered.kinds,
-    },
-    columns,
-    named,
   };
 }
 
@@ -1666,8 +1599,26 @@ export function statementKey(context: RunContext, combined?: Json): string {
     maxRows: statement.maxRows,
     maxBytes: services.pipeline.limits.maxResultBytes,
     decodings: statement.decoding,
+    // A positional statement has the same SQL under different remembered
+    // names. A shared failure may also name the question it was built on.
+    native: statement.native?.map(({ id, columns, positional }) => ({
+      id,
+      ...(positional
+        ? {
+            columns: columns.map(({ reportedName, displayName, baseType, databaseType }) => [
+              reportedName ?? displayName,
+              baseType,
+              databaseType ?? "",
+            ]),
+          }
+        : {}),
+    })),
     ...(context.input !== null ? { purpose: "combining" as const } : {}),
     ...(combined !== undefined ? { combined } : {}),
+    // A public lifetime must never lengthen the life of a private answer.
+    ...(context.env.scope.checker.link
+      ? { publicLifetime: context.env.scope.checker.link.lifetime }
+      : {}),
   });
 }
 
@@ -1696,7 +1647,7 @@ export async function lookUpCache(context: RunContext): Promise<void> {
     return;
   }
   if (entry === null) return;
-  refreshAhead(context, entry);
+  if (!context.env.scope.checker.link) refreshAhead(context, entry);
   if (!entry.inMemory) {
     // Read in `execute`, once for every run of this server that wants it.
     context.stored = entry;
@@ -1712,13 +1663,14 @@ export async function lookUpCache(context: RunContext): Promise<void> {
 
 /** Whether this run's data source keeps results, for how many seconds; 0 when it does not. */
 function cacheable(context: RunContext): number {
-  const ttl = context.datasource?.cacheTtlSeconds ?? null;
+  const ttl =
+    context.env.scope.checker.link?.lifetime ?? context.datasource?.cacheTtlSeconds ?? null;
   if (ttl === null || ttl <= 0 || context.env.services.pipeline.limits.cacheBytes <= 0) return 0;
   return ttl;
 }
 
 // The execution starter owns every statement on the lease, including a column
-// check and a retry. A refresh still runs for its person even though it takes no place of theirs.
+// check and a retry. A refresh still runs for its runner even though it takes no place of theirs.
 function leaseForRun(context: RunContext, datasourceId: string) {
   const { subject, services } = context.env;
   return services.connections.lease(
@@ -1726,7 +1678,7 @@ function leaseForRun(context: RunContext, datasourceId: string) {
     subject.type === "user"
       ? {
           runId: context.runId,
-          person: subject.userId,
+          person: runnerOf(subject),
           waiting(message) {
             const question = context.input?.parent ?? context;
             if (message) {
@@ -1757,7 +1709,16 @@ function admission(context: RunContext) {
  * them.
  */
 export function personOf(env: RunEnvironment, kind: RunKind): string | null {
-  return env.subject.type === "user" && kind !== "refresh" ? env.subject.userId : null;
+  return env.subject.type === "user" && kind !== "refresh" ? runnerOf(env.subject) : null;
+}
+
+/**
+ * Whose a run is wherever runs are counted or kept apart by who started
+ * them. A public link's visitors are the link: what they do never counts
+ * against its publisher, or against another link of theirs.
+ */
+function runnerOf(subject: UserSubject): string {
+  return subject.link ? `link:${subject.link.id}` : subject.userId;
 }
 
 /** The class of work a run is: downloads and maintenance are kept from the places questions need. */
@@ -2096,13 +2057,20 @@ async function keep(
     metadataGeneration: source.metadataGeneration,
   };
   const ttl = cacheable(context);
-  const spread = expirySpread();
+  const publicLifetime = context.env.scope.checker.link?.lifetime;
+  const spread = publicLifetime ? 1 : expirySpread();
   try {
     if (ttl > 0) {
       const entry = await cache.write(
         key,
         result,
-        { ...meta, expiresAt: expiryOf(result.computedAt, ttl, spread), spread, kind: "cache" },
+        {
+          ...meta,
+          publicLifetime,
+          expiresAt: expiryOf(result.computedAt, ttl, spread),
+          spread,
+          kind: "cache",
+        },
         claim?.write,
       );
       if (entry !== null || claim === null) return;
@@ -2297,18 +2265,8 @@ async function executeStatement(
             checkWork(context, signal);
             // A refusal of the run's own: another run sharing the statement goes on, and checks for itself.
             if (!copyStands(context, pool.asOf)) throw new OwnRefusal(expired());
-            const { described } = statement;
-            if (
-              described !== undefined &&
-              !(await columnsStand(context, pool.connection, described, signal, linger))
-            ) {
-              throw new OwnRefusal(expired());
-            }
-            const timeoutMs = Math.max(1, context.deadline - Date.now());
-            return pool.connection.run(statement.request, {
-              runId: context.runId,
+            return runStatement(context, pool.connection, statement, {
               signal,
-              timeoutMs,
               // One more than kept, so a result cut by the limit is known to be.
               maxRows: statement.maxRows + 1,
               maxBytes: limits.maxResultBytes,
@@ -2402,63 +2360,74 @@ function copyStands(context: RunContext, asOf: Date | null): boolean {
   return reading.asOf === (asOf?.getTime() ?? null);
 }
 
+/** A binding failure can be diagnosed by the columns the SQL returns, independently of the engine's wording. */
+const mayBeColumns = (error: unknown): boolean =>
+  isNoviError(error) && (error.code === "query-failed" || error.code === "invalid-query");
+
 /**
- * Whether a question in SQL still returns the columns its window or
- * download is read with: runs the statement that tells them as it returns
- * them now (`describeNative`) on the connection the window or download
- * runs on, before its own statement, and compares them (`sameColumns`).
- * Text that no longer runs as a statement (a column or a table gone, a
- * view replaced so) does not; the caller ends the reading as out of date
- * (`expired`), and Refresh runs it again and says why.
+ * One source place, lease, and deadline for the checks and the statement.
+ * A driver binds the statement before returning its columns. Only if that
+ * fails do we describe named reads, once per distinct question in the graph.
  */
-async function columnsStand(
+async function runStatement(
   context: RunContext,
   connection: Connection,
-  described: DescribedColumns,
-  signal: AbortSignal,
-  linger: NonNullable<RunOptions["lingering"]>,
-): Promise<boolean> {
-  let handle: RunHandle;
+  statement: CompiledStatement,
+  options: Omit<RunOptions, "runId" | "timeoutMs">,
+): Promise<RunHandle> {
+  const { signal } = options;
+  const time = () => {
+    checkWork(context, signal);
+    return { runId: context.runId, signal, timeoutMs: Math.max(1, context.deadline - Date.now()) };
+  };
+  const check = async (read: NativeRead) => {
+    const dialect = need(context.dialect, "load");
+    let changed: ReturnType<typeof changedColumn>;
+    try {
+      const handle = await connection.run(describeNative(read, dialect), {
+        ...time(),
+        maxRows: 1,
+        maxBytes: context.env.services.pipeline.limits.maxResultBytes,
+        lingering: options.lingering,
+      });
+      // Read to completion to release the connection. A description has no rows.
+      for await (const _ of handle.batches) {
+        throw new NoviError(
+          "internal",
+          "The data source returned rows while describing a question.",
+        );
+      }
+      changed = changedColumn(read, handle.columns, dialect);
+    } catch (error) {
+      if (!mayBeColumns(error)) throw error;
+      // The SQL itself failed. That proves no particular name went missing.
+      if (!read.positional && read.id !== VIEW_SOURCE) return;
+      changed = "shape";
+    }
+    if (changed === null) return;
+    if (read.id === VIEW_SOURCE) throw expired();
+    // The graph holds only questions the subject may see.
+    const row = context.graph?.questions.get(read.id)?.row;
+    const question = row ? `“${row.name}”` : "the SQL question this is built on";
+    const problem =
+      changed === "shape"
+        ? `The columns of ${question} no longer match the ones this question uses.`
+        : `This question is built on ${question}, which no longer returns a single column named “${changed.displayName}”.`;
+    throw new NoviError(
+      "invalid-query",
+      `${problem} Run ${question} again, or ask the person who maintains it to check its columns.`,
+      row ? { details: { questionId: row.id } } : undefined,
+    );
+  };
+  for (const read of statement.native ?? []) if (read.positional) await check(read);
   try {
-    handle = await connection.run(described.request, {
-      runId: context.runId,
-      signal,
-      timeoutMs: Math.max(1, context.deadline - Date.now()),
-      maxRows: 1,
-      maxBytes: context.env.services.pipeline.limits.maxResultBytes,
-      lingering: linger,
-    });
+    return await connection.run(statement.request, { ...options, ...time() });
   } catch (error) {
-    if (isNoviError(error) && (error.code === "query-failed" || error.code === "invalid-query")) {
-      return false;
+    if (mayBeColumns(error)) {
+      for (const read of statement.native ?? []) if (!read.positional) await check(read);
     }
     throw error;
   }
-  // It reads no rows; reading them to their end gives its connection back.
-  for await (const _ of handle.batches) {
-    // Nothing: a statement limited to no rows.
-  }
-  return sameColumns(described, handle.columns);
-}
-
-/**
- * Whether a question in SQL returns the columns it is read with: as many;
- * by the same names, where they are told (`DescribedColumns.named`), as a
- * run names them (`nativeName`); and each of the same type where the
- * engine declares it both now and in the run. An engine that declares no
- * type for a column (an expression of SQLite's) tells it by its values,
- * which a statement reading no rows has none of.
- */
-function sameColumns(described: DescribedColumns, found: readonly RunColumn[]): boolean {
-  const { columns, named } = described;
-  if (columns.length !== found.length) return false;
-  return columns.every((column, index) => {
-    const now = found[index];
-    if (now === undefined) return false;
-    if (named && nativeName(now.name, index) !== (column.displayName ?? column.name)) return false;
-    if (now.databaseType === "" || column.databaseType === undefined) return true;
-    return now.baseType === column.baseType;
-  });
 }
 
 /**
@@ -2686,6 +2655,7 @@ function nativeColumns(collected: Collected): ResultColumn[] {
     used.add(name);
     const description: QueryColumn = {
       name,
+      reportedName: column.name,
       displayName: base,
       baseType: column.baseType,
       kind: "raw",
@@ -2734,6 +2704,8 @@ async function record(context: RunContext): Promise<void> {
       cacheHit: context.cacheHit,
       errorCode: context.error?.code ?? null,
       readingId: context.reading?.id ?? null,
+      publicLinkId: context.env.scope.checker.link?.id,
+      publicationId: context.env.scope.checker.link?.publicationId,
       ...readTotals(read),
       ...invocationRecord(subject.type === "user" ? subject.invocation : null),
     });
@@ -2772,7 +2744,7 @@ async function record(context: RunContext): Promise<void> {
     ) {
       await updateRead(context, context.read);
     }
-    await rememberColumns(context);
+    if (!context.env.scope.checker.link) await rememberColumns(context);
   } catch (error) {
     services.logger.warn("Recording a query run failed.", { runId: context.runId, error });
   }

@@ -166,3 +166,22 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+@media (pointer: coarse) {
+  .dash-filters,
+  .dash-filter__form,
+  .ui-dialog:has(.dash-sheet) {
+    --control-height: 44px;
+    --control-height-compact: 44px;
+  }
+
+  .dash-filter__form .ui-button,
+  .dash-filter__form .ui-choice {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .dash-filter__form .ui-choice {
+    align-items: center;
+  }
+}

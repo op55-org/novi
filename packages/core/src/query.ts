@@ -528,3 +528,45 @@ export const parameterTargetSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("tag"), name: z.string().min(1).max(64) }),
 ]);
 export type ParameterTarget = z.infer<typeof parameterTargetSchema>;
+
+/** "order_status" as a person reads it: "Order status". */
+export function humanName(name: string): string {
+  const words = name.replace(/_+/g, " ").trim();
+  return words === "" ? name : words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** What a tag is called on screen: its label, or its name in words. */
+export function tagLabel(tag: TemplateTag): string {
+  return tag.displayName?.trim() || humanName(tag.name);
+}
+
+/**
+ * A tag as the filter bar shows it: a parameter whose id is the tag's
+ * name, so the bar's values are the run's values by tag name. A value tag
+ * written outside an optional clause cannot run without a value, so the
+ * bar asks for one as it does for a required filter (`needed`).
+ */
+export function tagParameter(tag: TemplateTag, needed = false): Parameter {
+  const required = tag.required === true || needed;
+  return {
+    id: tag.name,
+    name: tagLabel(tag),
+    slug: tag.name.toLowerCase(),
+    type: tag.type,
+    ...(tag.operator === undefined ? {} : { operator: tag.operator }),
+    ...(tag.multiple === undefined ? {} : { multiple: tag.multiple }),
+    ...(required ? { required } : {}),
+    ...(tag.default === undefined ? {} : { default: tag.default }),
+  };
+}
+
+/** The value tags written outside every optional clause: they cannot run without a value. */
+export function neededTags(
+  tags: readonly TemplateTag[],
+  uses: readonly { name: string; optional: boolean }[],
+): Set<string> {
+  const values = new Set(tags.filter((tag) => tag.kind === "value").map((tag) => tag.name));
+  return new Set(
+    uses.filter((use) => !use.optional && values.has(use.name)).map((use) => use.name),
+  );
+}

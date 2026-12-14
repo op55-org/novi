@@ -216,6 +216,8 @@ export interface Engine {
    * a server, timed by the clock.
    */
   inProcess: boolean;
+  /** Column names as the engine reports them, before any are made unique. */
+  names(text: string, params?: readonly SqlParam[]): Promise<string[]>;
   /**
    * Runs a statement and gives its rows as the engine's driver would hand
    * them over; `kinds` are the parameters' kinds, which a driver may bind by.
@@ -363,6 +365,8 @@ export interface Sequence {
  * one of these skips the cases it does not apply to, saying why.
  */
 export interface Differences {
+  /** Duplicate aliases are refused altogether, or allowed only for the same expression. */
+  duplicateNames?: "same" | "refused";
   /**
    * The functions of the registry the engine is expected to lack: the
    * registry's function and why. `supportedFunctions` must leave out

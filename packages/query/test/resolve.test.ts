@@ -1,4 +1,4 @@
-import { call, col, custom, lit } from "@novi/core";
+import { call, col, custom, lit, metadataFrom } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
   BUILTIN_FUNCTIONS,
@@ -10,7 +10,17 @@ import {
   parsePath,
   resolve,
 } from "../src/index.ts";
-import { MISSING_QUESTION, metadata, ordersQuery, QUESTION } from "./fixtures.ts";
+import {
+  column,
+  MISSING_QUESTION,
+  metadata,
+  orders,
+  ordersQuery,
+  people,
+  products,
+  QUESTION,
+  vendors,
+} from "./fixtures.ts";
 
 const codes = (query: Parameters<typeof resolve>[0]) =>
   resolve(query, metadata).diagnostics.map((d) => [d.path, d.code]);
@@ -214,6 +224,32 @@ describe("resolve", () => {
 });
 
 describe("diagnostics", () => {
+  it.each([
+    ["string", ["type-mismatch"]],
+    ["boolean", ["type-mismatch"]],
+    ["decimal", []],
+    ["unknown", []],
+  ] as const)(
+    "follows a key to a column of %s only where the two can be compared",
+    (type, codes) => {
+      const retyped = {
+        ...products,
+        columns: products.columns.map((c) => (c.name === "id" ? column("id", type) : c)),
+      };
+      const resolved = resolve(
+        ordersQuery({ fields: [col("id"), col("category", { via: ["product_id"] })] }),
+        metadataFrom([orders, retyped, vendors, people]),
+      );
+      expect(resolved.diagnostics.map((d) => d.code)).toEqual(codes);
+      if (codes.length)
+        expect(resolved.diagnostics[0]).toMatchObject({
+          path: "stages[0].fields[1]",
+          message:
+            "Product ID cannot be looked up in Products: ID there holds another kind of value. Check the link between them in the data model.",
+        });
+    },
+  );
+
   it("reports what is broken, where, without throwing", () => {
     const query = ordersQuery({
       joins: [

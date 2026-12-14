@@ -1,0 +1,259 @@
+import { z } from "zod";
+import { idSchema } from "../ids.ts";
+import { parameterSchema, parameterValuesSchema } from "../query.ts";
+import { runEventSchema } from "../result.ts";
+import { defineRoute } from "../route.ts";
+import { entityNameSchema, idParamsSchema, instantSchema } from "./common.ts";
+import { cardInputSchema, dashboardSnapshotSchema, tabSchema } from "./dashboards.ts";
+import { historyEntrySchema, historyTargetSchema } from "./history.ts";
+import { questionSnapshotSchema, visualizationSchema } from "./questions.ts";
+import { filterValuesSchema } from "./runs.ts";
+
+/** The only message a visitor sees for a link that cannot be opened. */
+export const CLOSED_LINK = "This link does not work. Ask whoever sent it for a new one.";
+/** The minimum time between fresh answers, in seconds. */
+export const PUBLIC_LIFETIMES = [60, 300, 900, 3600] as const;
+const lifetime = z.literal(PUBLIC_LIFETIMES);
+const revision = z.int().positive();
+const origin = z
+  .string()
+  .max(255)
+  .refine((text) => {
+    try {
+      const url = new URL(text);
+      return (
+        /^https?:$/.test(url.protocol) &&
+        url.origin === text &&
+        /^[a-zA-Z0-9.:[\]-]+$/.test(url.hostname)
+      );
+    } catch {
+      return false;
+    }
+  }, "Enter a site like https://example.org, without a path or a wildcard.");
+
+/** The installation's public page policy. Frame sites go directly into a response header. */
+export const publicSettingsSchema = z.strictObject({
+  version: z.literal(1),
+  revision: z.int().nonnegative(),
+  enabled: z.boolean(),
+  origins: z.array(origin).max(20),
+});
+/** A revision protects changes to either part of the policy. */
+export type PublicSettings = z.infer<typeof publicSettingsSchema>;
+
+/** Server only. The graph includes questions used as sources, even when no card shows them. */
+export const publicationSchema = z.strictObject({
+  version: z.literal(1),
+  target: historyTargetSchema,
+  revision,
+  dashboard: dashboardSnapshotSchema.options[1].nullable(),
+  /** Hash of the choices the publisher approves, independent of names in metadata and run results. */
+  contentHash: z.string().length(64),
+  /** For a question shown on its own, derived from its language at publication. */
+  questionParameters: z.array(parameterSchema),
+  omitted: z.array(z.string()),
+  questions: z.array(
+    z.strictObject({
+      id: idSchema,
+      revision,
+      snapshot: questionSnapshotSchema,
+      /** Builder sentence or tag descriptions with authorized names. SQL is in the snapshot. */
+      sentence: z.string().nullable(),
+    }),
+  ),
+  tables: z.array(z.strictObject({ id: idSchema, datasourceId: idSchema })),
+  nativeSources: z.array(idSchema),
+});
+/** A complete copy, checked on both sides of storage. */
+export type Publication = z.infer<typeof publicationSchema>;
+
+const [question, text, heading, link] = cardInputSchema.options;
+/** The visitor's projection excludes queries, wiring targets, locations, people and permissions. */
+export const publicPageSchema = z.strictObject({
+  publicationId: idSchema,
+  timeZone: z.string(),
+  kind: historyTargetSchema.shape.kind,
+  name: z.string(),
+  tabs: z.array(tabSchema),
+  parameters: z.array(parameterSchema),
+  cards: z.array(
+    z.discriminatedUnion("kind", [
+      question.omit({ questionId: true, overrides: true, wiring: true }).extend({
+        title: z.string(),
+        visualization: visualizationSchema,
+        filters: z.array(z.string()),
+      }),
+      text,
+      heading,
+      link,
+    ]),
+  ),
+});
+/** Everything needed to draw the page before its answers arrive. */
+export type PublicPage = z.infer<typeof publicPageSchema>;
+
+const linkOptions = z.strictObject({
+  label: entityNameSchema,
+  ends: z.iso.date().nullable(),
+  lifetime,
+});
+/** A listing can never recover the address. */
+export const publicLinkSchema = linkOptions.extend({
+  id: idSchema,
+  revision,
+  target: historyTargetSchema,
+  name: z.string(),
+  maker: z.string(),
+  makerId: idSchema,
+  publishedAt: instantSchema,
+  lastUsed: z.iso.date().nullable(),
+  state: z.enum(["works", "stopped", "ended", "deactivated", "demoted", "trash", "unavailable"]),
+  changed: z.boolean(),
+});
+/** A link as its managers see it. */
+export type PublicLink = z.infer<typeof publicLinkSchema>;
+const confirmation = z.strictObject({
+  target: historyTargetSchema,
+  revision,
+  seal: z.string().length(64),
+});
+const preview = confirmation.extend({
+  name: z.string(),
+  cards: z.int().nonnegative(),
+  tables: z.array(z.string()),
+  omitted: z.array(z.string()),
+  changes: z.array(z.string()),
+  link: publicLinkSchema
+    .pick({
+      id: true,
+      revision: true,
+      label: true,
+      maker: true,
+      publishedAt: true,
+      ends: true,
+      lifetime: true,
+    })
+    .nullable(),
+  queries: z.array(
+    historyEntrySchema.shape.query.unwrap().extend({
+      id: idSchema,
+      name: z.string(),
+      before: z.string().nullable(),
+    }),
+  ),
+});
+/** The target revision identifies the reading. The seal protects what the publisher approved. */
+export type PublicPreview = z.infer<typeof preview>;
+const path = "/api/v1/public-links";
+const changed = z.strictObject({ ok: z.literal(true) });
+const existing = z.strictObject({ linkRevision: revision });
+
+/** Signed-in management. The switch itself is accessible even when sharing is off. */
+export const publicLinkRoutes = {
+  settings: defineRoute({
+    summary: "Read the installation’s public sharing and frame settings.",
+    method: "GET",
+    path: `${path}/settings`,
+    access: "admin",
+    response: publicSettingsSchema,
+  }),
+  configure: defineRoute({
+    summary: "Change public sharing and the sites allowed to frame public pages.",
+    method: "PUT",
+    path: `${path}/settings`,
+    access: "admin",
+    body: publicSettingsSchema,
+    response: publicSettingsSchema,
+  }),
+  allowed: defineRoute({
+    summary: "Whether this person may make a public link.",
+    method: "GET",
+    path: `${path}/allowed`,
+    response: z.strictObject({ allowed: z.boolean() }),
+  }),
+  list: defineRoute({
+    summary:
+      "List public links, optionally for one question or dashboard. Addresses are never listed.",
+    method: "GET",
+    path,
+    access: "admin",
+    query: z.union([historyTargetSchema, z.strictObject({})]),
+    response: z.strictObject({ links: z.array(publicLinkSchema) }),
+  }),
+  preview: defineRoute({
+    summary: "Review a copy, including omitted cards and changes since publication.",
+    method: "POST",
+    path: `${path}/preview`,
+    access: "admin",
+    body: historyTargetSchema.extend({ linkId: idSchema.optional() }),
+    response: preview,
+  }),
+  make: defineRoute({
+    summary: "Publish the reviewed version and return its secret address once.",
+    method: "POST",
+    path,
+    access: "admin",
+    body: confirmation.extend(linkOptions.shape),
+    response: z.strictObject({ id: idSchema, token: z.string() }),
+  }),
+  publish: defineRoute({
+    summary: "Replace the published copy at this address with the reviewed version.",
+    method: "POST",
+    path: `${path}/:id/publish`,
+    access: "admin",
+    params: idParamsSchema,
+    body: confirmation.extend(existing.shape),
+    response: changed,
+  }),
+  takeOver: defineRoute({
+    summary: "Publish the reviewed version as this administrator at the same address.",
+    method: "POST",
+    path: `${path}/:id/take-over`,
+    access: "admin",
+    params: idParamsSchema,
+    body: confirmation.extend(existing.shape),
+    response: changed,
+  }),
+  stop: defineRoute({
+    summary: "Permanently revoke one address.",
+    method: "POST",
+    path: `${path}/:id/stop`,
+    access: "admin",
+    params: idParamsSchema,
+    body: existing,
+    response: changed,
+  }),
+};
+
+const visit = z.strictObject({ publicationId: idSchema, parameters: parameterValuesSchema });
+/** A publication id prevents an open page from mixing its layout with a later publication's answers. */
+export const visitorRoutes = {
+  page: defineRoute({
+    summary: "Read the published layout with X-Novi-Link and no session.",
+    method: "GET",
+    path: "/api/v1/public/page",
+    access: "public",
+    response: publicPageSchema,
+  }),
+  run: defineRoute({
+    summary: "Run one published card with the supplied filter values and X-Novi-Link.",
+    method: "POST",
+    path: "/api/v1/public/run",
+    access: "public",
+    stream: "ndjson",
+    body: visit.extend({ cardId: idSchema }),
+    response: runEventSchema,
+  }),
+  values: defineRoute({
+    summary: "List choices for one published filter with X-Novi-Link.",
+    method: "POST",
+    path: "/api/v1/public/values",
+    access: "public",
+    body: visit.extend({
+      limit: z.int().min(1).max(1000).optional(),
+      filterId: z.string().min(1).max(64),
+      search: z.string().max(256).optional(),
+    }),
+    response: filterValuesSchema,
+  }),
+};

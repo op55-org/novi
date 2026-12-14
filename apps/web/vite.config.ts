@@ -26,7 +26,11 @@ export default defineConfig(({ mode }) => {
       },
     },
     preview: { port, strictPort: true },
-    build: { outDir: "dist", sourcemap: true },
+    build: {
+      outDir: "dist",
+      sourcemap: true,
+      rolldownOptions: { input: ["index.html", "public.html"] },
+    },
     test: {
       environment: "happy-dom",
       setupFiles: ["./test/setup.ts"],

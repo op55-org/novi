@@ -13,6 +13,7 @@ export type PeopleArea =
   | "sign-in"
   | "settings"
   | "agents"
+  | "public-links"
   | "activity";
 
 export interface AdminScreenProps {

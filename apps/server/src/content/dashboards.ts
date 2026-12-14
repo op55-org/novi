@@ -808,7 +808,7 @@ function wiredFilters(
  * a document that repeats a wire on many cards costs one judgment of it.
  * Keyed by `wireKey`; a refusal is kept and given again.
  */
-type Judged = Map<string, Promise<void>>;
+type Judged = Map<string, ReturnType<typeof authorizeWire>>;
 
 /**
  * What a card's wires are judged on, as a key: the query judged, whether a

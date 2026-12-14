@@ -111,7 +111,11 @@ export function DatasourcePage() {
   const engine = engines.data?.engines.find((candidate) => candidate.id === detail.engine);
   return (
     <AdminDataPage title={title} crumbs={crumbs}>
-      <DatasourceHeader detail={detail} unread={source.isError ? source.error : null} />
+      <DatasourceHeader
+        managed={!!engine?.synced?.managedFiles}
+        detail={detail}
+        unread={source.isError ? source.error : null}
+      />
       <div className="ds-page">
         {syncWords(detail.sync).tone === "danger" ? (
           <Notice tone="danger" role="status" title={syncWords(detail.sync).title}>
@@ -155,7 +159,15 @@ export function DatasourcePage() {
  * is why the latest read of the source failed, when it did: what is shown
  * may then be behind, and the row says why.
  */
-function DatasourceHeader({ detail, unread }: { detail: DatasourceDetail; unread: unknown }) {
+function DatasourceHeader({
+  detail,
+  unread,
+  managed,
+}: {
+  managed: boolean;
+  detail: DatasourceDetail;
+  unread: unknown;
+}) {
   const [removing, setRemoving] = useState(false);
   const [startingOver, setStartingOver] = useState(false);
   const words = syncWords(detail.sync, detail.tableCount, undefined, detail.schemas);
@@ -195,21 +207,23 @@ function DatasourceHeader({ detail, unread }: { detail: DatasourceDetail; unread
             ) : (
               <SyncNowButton detail={detail} />
             )}
-            <Menu
-              align="end"
-              trigger={<IconButton variant="quiet" label={t("More")} icon={<Ellipsis />} />}
-              entries={[
-                // A copy in any state can be made again from the service.
-                ...(detail.copy === null
-                  ? []
-                  : [{ label: t("Start the copy over"), onSelect: () => setStartingOver(true) }]),
-                {
-                  label: t("Remove data source"),
-                  danger: true,
-                  onSelect: () => setRemoving(true),
-                },
-              ]}
-            />
+            {managed ? null : (
+              <Menu
+                align="end"
+                trigger={<IconButton variant="quiet" label={t("More")} icon={<Ellipsis />} />}
+                entries={[
+                  // A copy in any state can be made again from the service.
+                  ...(detail.copy === null
+                    ? []
+                    : [{ label: t("Start the copy over"), onSelect: () => setStartingOver(true) }]),
+                  {
+                    label: t("Remove data source"),
+                    danger: true,
+                    onSelect: () => setRemoving(true),
+                  },
+                ]}
+              />
+            )}
           </>
         }
       />

@@ -1,0 +1,45 @@
+.public-page {
+  padding: var(--space-5);
+}
+.public-page > h1 {
+  font: var(--text-display);
+  overflow-wrap: anywhere;
+}
+.public-state {
+  min-height: 100dvh;
+  padding: var(--space-5);
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  text-align: center;
+  gap: var(--space-3);
+}
+.public-page[data-single] .dash-grid {
+  display: block;
+}
+.public-page[data-single] .dash-grid__item {
+  height: max(360px, calc(100dvh - 112px));
+}
+@media (max-width: 719px) {
+  .public-page {
+    padding: var(--space-3);
+  }
+  .public-page > h1 {
+    font: var(--text-title);
+  }
+}
+
+.public-page .dash-card__state {
+  place-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  text-align: center;
+}
+
+@media (pointer: coarse) {
+  .public-page,
+  .public-state {
+    --control-height: 44px;
+    --control-height-compact: 44px;
+  }
+}

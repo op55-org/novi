@@ -670,7 +670,9 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
         </Field>
       </div>
 
-      {engine.synced && (engines.data?.syncLoopback.length ?? 0) > 0 ? (
+      {engine.synced &&
+      !engine.synced.managedFiles &&
+      (engines.data?.syncLoopback.length ?? 0) > 0 ? (
         // The operator opened places on the server's own machine: whoever adds a source should know.
         <p className="ds-form__caution">
           {t(
@@ -827,19 +829,21 @@ function AdvancedSettings({
           />
         </Field>
       )}
-      <Field
-        label={engine.synced ? t("Sync its data") : t("Sync tables and fields")}
-        error={errors.syncIntervalMinutes}
-      >
-        <Select
-          value={String(draft.syncIntervalMinutes)}
-          onValueChange={(value) => change({ syncIntervalMinutes: Number(value) })}
-          options={syncIntervalChoices(
-            draft.syncIntervalMinutes,
-            engine.synced?.minIntervalMinutes,
-          )}
-        />
-      </Field>
+      {engine.synced?.managedFiles ? null : (
+        <Field
+          label={engine.synced ? t("Sync its data") : t("Sync tables and fields")}
+          error={errors.syncIntervalMinutes}
+        >
+          <Select
+            value={String(draft.syncIntervalMinutes)}
+            onValueChange={(value) => change({ syncIntervalMinutes: Number(value) })}
+            options={syncIntervalChoices(
+              draft.syncIntervalMinutes,
+              engine.synced?.minIntervalMinutes,
+            )}
+          />
+        </Field>
+      )}
       {engine.synced ? (
         <Field label={t("Largest copy (GB)")} error={errors.copyLimitGb}>
           <TextField

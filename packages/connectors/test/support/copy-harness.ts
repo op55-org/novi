@@ -34,6 +34,7 @@ export class CopyHarness {
   readonly kind: SyncedKind;
   readonly config: FormValue;
   readonly service: SyncedContext;
+  files?: Record<string, string>;
   published: Published | null = null;
   generation = 0;
   /** The working copy's memory limit, in megabytes; the store's own when absent. */
@@ -71,6 +72,7 @@ export class CopyHarness {
     const copy = await WorkingCopy.open({
       file: working,
       base: this.published,
+      files: this.files,
       tempDirectory: this.folder,
       ...(this.memoryLimitMb === undefined ? {} : { memoryLimitMb: this.memoryLimitMb }),
     });

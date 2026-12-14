@@ -1,0 +1,290 @@
+import { call, col, metadataFrom, type QueryColumn, type Stage } from "@novi/core";
+import { resolve } from "@novi/query";
+import { expect, it } from "vitest";
+import {
+  changedColumn,
+  compile,
+  type Dialect,
+  describeNative,
+  type NativeRead,
+} from "../src/index.ts";
+import { type Engine, forEachDialect, forEachEngine } from "./engines.ts";
+import { DATASOURCE } from "./fixtures.ts";
+
+/** Give every result an independent builder name to make it impossible to pass by quoting that name. */
+function built(
+  dialect: Dialect,
+  text: string,
+  names: string[],
+  stage: Stage = { fields: [col("field0")] },
+  legacy = false,
+) {
+  const columns = names.map(
+    (name, index): QueryColumn => ({
+      name: `field${index}`,
+      displayName: name,
+      ...(legacy ? {} : { reportedName: name }),
+      baseType: "integer",
+      kind: "raw",
+      role: "measure",
+    }),
+  );
+  const resolved = resolve(
+    {
+      type: "structured",
+      version: 1,
+      datasourceId: DATASOURCE,
+      source: { type: "question", questionId: "activity" },
+      stages: [stage],
+    },
+    metadataFrom([], { activity: { name: "Activity", columns } }),
+  );
+  return compile(resolved, dialect, {
+    reportTimeZone: "UTC",
+    weekStart: 1,
+    questions: {
+      activity: {
+        type: "native",
+        query: {
+          version: 1,
+          type: "native",
+          language: "sql",
+          datasourceId: DATASOURCE,
+          text,
+          tags: [],
+        },
+        values: {},
+      },
+    },
+  });
+}
+
+function reading(native: NativeRead[] | undefined): NativeRead {
+  const read = native?.[0];
+  if (!read) throw new Error("Expected a native read");
+  return read;
+}
+
+async function check(engine: Engine, read: NativeRead) {
+  const request = describeNative(read, engine.dialect);
+  const names = await engine.names(request.text, request.params);
+  if (!request.describeOnly)
+    expect(await engine.raw(request.text, request.params, request.kinds)).toEqual([]);
+  return changedColumn(
+    read,
+    names.map((name) => ({ name })),
+    engine.dialect,
+  );
+}
+
+const original = ["orders", "returns"];
+const variants = [
+  ["reordered", "20 AS returns, 300 AS orders"],
+  ["added first", "90 AS other, 300 AS orders, 20 AS returns"],
+  ["added in the middle", "300 AS orders, 90 AS other, 20 AS returns"],
+  ["added last", "300 AS orders, 20 AS returns, 90 AS other"],
+  ["an unused column removed", "300 AS orders"],
+  ["an unused column renamed", "300 AS orders, 20 AS other"],
+] as const;
+const hostile = [
+  'a" FROM d0 --',
+  "a' OR 1=1 --",
+  "a` AS c0 --",
+  "a\\b",
+  "a\nb",
+  "   ",
+  "select",
+  "a".repeat(200),
+  "東京 café",
+  "c0",
+  "c1",
+  "d0",
+  "n1",
+  "t0",
+  "a.b",
+  "? $1 :tag @x {{name}}",
+];
+
+forEachDialect(({ dialect }) => {
+  it("quotes every reported name and refuses NUL", () => {
+    for (const name of hostile) {
+      const { request } = built(dialect, "SELECT 1", [name]);
+      expect(request.text).toContain(`d0.${dialect.quoteIdentifier(name)} AS c0`);
+    }
+    expect(() => built(dialect, "SELECT 1", ["a\0b"])).toThrow(/cannot be written/);
+  });
+
+  it("takes only the columns read by fields, filters, grouping, and ordering", () => {
+    const names = ["a", "b", "c", "unused"];
+    for (const stage of [
+      {
+        fields: [col("field0")],
+        filters: [call(">", [col("field1"), col("field0")])],
+        orderBy: [{ by: col("field2"), direction: "asc" as const }],
+      },
+      {
+        breakouts: [{ name: "x", expr: col("field0") }],
+        aggregations: [{ name: "y", expr: call("max", [col("field1")]) }],
+        filters: [call(">", [col("field2"), col("field0")])],
+      },
+    ]) {
+      const { request } = built(dialect, "SELECT * FROM activity", names, stage);
+      for (const name of names.slice(0, 3))
+        expect(request.text).toContain(`d0.${dialect.quoteIdentifier(name)}`);
+      expect(request.text).not.toContain("unused");
+    }
+  });
+  it("checks blanks, repeated names and legacy outputs without substituting a builder name", () => {
+    for (const names of [
+      ["", "other"],
+      ["x", "x"],
+    ]) {
+      const { request, native } = built(dialect, "SELECT * FROM activity", names);
+      expect(request.text).toContain("(c0, c1) AS");
+      expect(request.text).not.toContain("field0");
+      const read = reading(native);
+      expect(read.positional).toBe(true);
+      expect(changedColumn(read, [{ name: "other" }, { name: "moved" }], dialect)).not.toBeNull();
+    }
+    for (const [, select] of variants) {
+      const { request, native } = built(dialect, `SELECT ${select}`, original);
+      expect(request.text).toContain(`d0.${dialect.quoteIdentifier("orders")} AS c0`);
+      expect(reading(native).positional).toBe(false);
+    }
+    for (const legacy of [true, false]) {
+      const read = reading(
+        built(dialect, "SELECT * FROM activity", original, undefined, legacy).native,
+      );
+      expect(read.positional).toBe(legacy);
+      expect(changedColumn(read, [{ name: "returns" }], dialect)).toMatchObject({
+        displayName: "orders",
+      });
+    }
+  });
+});
+
+forEachEngine(({ engines, descriptor, it }) => {
+  const { dialect } = descriptor;
+  const q = dialect.quoteIdentifier;
+  for (const [change, select] of variants) {
+    it(`reads orders by name with ${change}`, async () => {
+      for (const engine of engines) {
+        const { request, native } = built(dialect, `SELECT ${select}`, original);
+        expect(native?.[0]?.positional).toBe(false);
+        expect(request.text).toContain(`d0.${q("orders")} AS c0`);
+        expect(request.text).not.toContain(`d0.${q("returns")}`);
+        expect((await engine.raw(request.text, request.params))[0]?.map(Number)).toEqual([300]);
+      }
+    });
+  }
+  for (const [change, select] of [
+    ["removed", "20 AS returns"],
+    ["renamed", "300 AS other, 20 AS returns"],
+    ["replaced by the generated alias", "20 AS c0"],
+  ] as const) {
+    it(`identifies the missing column with a used name ${change}`, async () => {
+      for (const engine of engines) {
+        const { request, native } = built(dialect, `SELECT ${select}`, original);
+        expect(request.text).toContain(`d0.${q("orders")}`);
+        await expect(engine.raw(request.text, request.params)).rejects.toThrow();
+        const read = reading(native);
+        expect(await check(engine, read)).toMatchObject({ displayName: "orders" });
+      }
+    });
+  }
+  it("counts rows without naming a column", async () => {
+    for (const engine of engines) {
+      const { request, native } = built(dialect, "SELECT 20 AS other", original, {
+        aggregations: [{ name: "count", expr: call("count", []) }],
+      });
+      expect(native).toBeUndefined();
+      expect(request.text).not.toContain("orders");
+      expect((await engine.raw(request.text, []))[0]?.map(Number)).toEqual([1]);
+    }
+  });
+  it("checks legacy positions before use, including a column inserted in the middle", async () => {
+    for (const engine of engines) {
+      for (const [name, select] of [["unchanged", "300 AS orders,20 AS returns"], ...variants]) {
+        const { request, native } = built(dialect, `SELECT ${select}`, original, undefined, true);
+        const read = reading(native);
+        expect(read.positional).toBe(true);
+        expect(request.text).toContain("(c0, c1) AS");
+        const changed = await check(engine, read);
+        if (name === "unchanged") {
+          expect(changed).toBeNull();
+          expect((await engine.raw(request.text, []))[0]?.map(Number)).toEqual([300]);
+        } else expect(changed).not.toBeNull();
+      }
+    }
+  });
+  it("tells repeated names apart only after checking the exact names in order", async () => {
+    for (const engine of engines) {
+      const repeats = descriptor.differences.duplicateNames;
+      const text = `SELECT 10 AS x, ${repeats === "same" ? 10 : 20} AS x, 50 AS y`;
+      if (repeats === "refused") {
+        await expect(engine.names(text)).rejects.toThrow();
+        return;
+      }
+      const names = await engine.names(text);
+      expect(names).toEqual(["x", "x", "y"]);
+      const stage = { fields: [col("field1")] };
+      const { request, native } = built(dialect, text, names, stage);
+      const read = reading(native);
+      expect(read.positional).toBe(true);
+      expect(request.text).toContain("(c0, c1, c2) AS");
+      expect(await check(engine, read)).toBeNull();
+      expect((await engine.raw(request.text, []))[0]?.map(Number)).toEqual([
+        repeats === "same" ? 10 : 20,
+      ]);
+      const limited = reading(built(dialect, `${text} LIMIT 1`, names, stage).native);
+      expect(await check(engine, limited)).toBeNull();
+      const moved = reading(
+        built(dialect, "SELECT 10 AS x, 50 AS y, 10 AS x", names, stage).native,
+      );
+      expect(await check(engine, moved)).not.toBeNull();
+    }
+  });
+  it("distinguishes names differing only by case", async () => {
+    for (const engine of engines) {
+      const text = `SELECT 10 AS ${q("x")}, 20 AS ${q("X")}`;
+      const names = await engine.names(text);
+      const { request, native } = built(dialect, text, names, {
+        fields: [col("field1"), col("field0")],
+      });
+      const read = reading(native);
+      if (read.positional) expect(await check(engine, read)).toBeNull();
+      else expect(request.text).toContain(`d0.${q("X")} AS c1`);
+      expect((await engine.raw(request.text, []))[0]?.map(Number)).toEqual([20, 10]);
+      const legacy = built(dialect, text, names, { fields: [col("field1")] }, true);
+      const guarded = reading(legacy.native);
+      if ((await check(engine, guarded)) === null)
+        expect((await engine.raw(legacy.request.text, []))[0]?.map(Number)).toEqual([20]);
+    }
+  });
+  it("uses the names the engine gives expressions without aliases", async () => {
+    for (const engine of engines) {
+      const text = "SELECT 1 + 1, count(*)";
+      const names = await engine.names(text);
+      const { request, native } = built(dialect, text, names, {
+        fields: [col("field0"), col("field1")],
+      });
+      const read = reading(native);
+      if (read.positional) expect(await check(engine, read)).toBeNull();
+      else for (const name of names) expect(request.text).toContain(`d0.${q(name)}`);
+      expect((await engine.raw(request.text, []))[0]?.map(Number)).toEqual([2, 1]);
+    }
+  });
+  for (const [index, name] of hostile.entries()) {
+    it(`reads a hostile name exactly, case ${index + 1} (${JSON.stringify(name.slice(0, 20))})`, async () => {
+      for (const engine of engines) {
+        const text = `SELECT 300 AS ${q(name)}, 20 AS other`;
+        const names = await engine.names(text);
+        const { request, native } = built(dialect, text, names);
+        const read = reading(native);
+        if (read.positional) expect(await check(engine, read)).toBeNull();
+        else expect(request.text).toContain(`d0.${q(names[0] ?? "")} AS c0`);
+        expect((await engine.raw(request.text, []))[0]?.map(Number)).toEqual([300]);
+      }
+    });
+  }
+});

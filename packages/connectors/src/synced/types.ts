@@ -1,4 +1,4 @@
-import type { FormSpec, FormValue, Json } from "@novi/core";
+import type { FileReading, FormSpec, FormValue, Json } from "@novi/core";
 import type { ListChoices } from "../types.ts";
 
 /**
@@ -91,6 +91,7 @@ export type SyncedType =
   | "decimal"
   | "boolean"
   | "date"
+  | "local"
   | "instant"
   | "json";
 
@@ -155,6 +156,8 @@ export interface SyncedRelation {
 }
 
 export interface SyncedTable {
+  /** A full read without keys, preserving duplicate rows. */
+  allRows?: boolean;
   /** Its name, as for a column. */
   name: string;
   /** Set by the store, as for a column. */
@@ -241,7 +244,15 @@ export type Replaces =
   | { kind: "rows"; sweep?: boolean | undefined }
   | { kind: "from"; column: string; value: SyncedValue };
 
+/** A server-authorized file. A pull never names a path. */
+export interface DelimitedInput {
+  id: string;
+  reading: FileReading;
+}
+
 export interface PullBatch {
+  /** Instead of rows, one file read by the writer in native chunks. */
+  file?: DelimitedInput;
   /** Rows, in any number the service sent at once. */
   rows: SyncedRow[];
   /** Keys of rows that are gone. Only a pull that replaces `rows` deletes. */
@@ -321,6 +332,8 @@ export interface ServiceResponse {
  * rules database hosts follow.
  */
 export interface SyncedContext {
+  /** The installation's confirmed inputs for a kind managed by file uploads. */
+  files?: { name: string; inputs: DelimitedInput[] }[];
   /**
    * Sends one request to the service: to an address the operator's host
    * rules allow (checked on the address it resolves to), over `https` (plain
@@ -352,6 +365,8 @@ export interface SyncedContext {
 
 /** A kind of synced source, registered under its id like an engine. */
 export interface SyncedKind {
+  /** One installation-managed source, fed by confirmed files instead of a connection form. */
+  managedFiles?: boolean;
   /** Its registry id, stored on each data source of the kind; unique among engines too. */
   id: string;
   /** Its name in the list of engines ("Azure DevOps Boards"). */

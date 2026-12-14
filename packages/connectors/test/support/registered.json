@@ -332,5 +332,37 @@
       },
       { "pattern": "^(?:TIMESTAMP|DATETIME)", "flags": "", "time": "source-local" }
     ]
+  },
+  {
+    "id": "uploaded-files",
+    "dialect": "duckdb",
+    "synced": true,
+    "languages": [
+      {
+        "id": "sql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value", "field-filter"],
+          "strings": [{ "quote": "'", "backslash": false }],
+          "escapeStrings": true,
+          "dollarQuotes": true,
+          "identifierCase": "insensitive",
+          "identifiers": ["\""],
+          "dashCommentNeedsSpace": false,
+          "hashComments": false,
+          "nestedBlockComments": false,
+          "executableComments": false,
+          "placeholders": { "question": true, "dollarNumber": true, "named": ["$"] }
+        }
+      }
+    ],
+    "nativeTimes": [
+      {
+        "pattern": "^TIMESTAMP(?:_NS)? WITH TIME ZONE$|^TIMESTAMPTZ$|^TIMESTAMP_TZ",
+        "flags": "",
+        "time": "instant"
+      },
+      { "pattern": "^(?:TIMESTAMP|DATETIME)", "flags": "", "time": "source-local" }
+    ]
   }
 ]

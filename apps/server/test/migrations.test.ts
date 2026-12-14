@@ -786,6 +786,43 @@ describe("questions saved before lists read the tables a query reaches through k
   });
 });
 
+describe("a database taking uploaded files for the first time", () => {
+  const tag = "0039_uploads";
+
+  async function upgrade(query: Query, database: DatabaseHandle) {
+    await query(`INSERT INTO groups (id, name, created_at, updated_at)
+      VALUES (gen_random_uuid(), 'Operations', now(), now())`);
+    await query(`WITH source AS (
+        INSERT INTO data_sources (id, name, engine, settings, secrets, created_at, updated_at)
+        VALUES (gen_random_uuid(), 'Shop', 'fake', '{}', '{}', now(), now()) RETURNING id
+      ) INSERT INTO tables (id, datasource_id, name, display_name, kind, edited, created_at, updated_at)
+      SELECT gen_random_uuid(), id, 'orders', 'Orders', 'table', '[]', now(), now() FROM source`);
+    await database.migrate();
+    expect((await query("SELECT id, revision, source FROM upload_settings")).rows).toEqual([
+      { id: 1, revision: 0, source: null },
+    ]);
+    expect((await query("SELECT group_id FROM upload_grants")).rows).toEqual([]);
+    expect((await query("SELECT uploaded_by, upload_revision FROM tables")).rows).toEqual([
+      { uploaded_by: null, upload_revision: 0 },
+    ]);
+  }
+
+  it("leaves existing groups and tables without upload authority on PGlite", async () => {
+    const { client } = await databaseBefore(tag);
+    await upgrade((text, params) => client.query(text, params), embeddedDatabase(client));
+  });
+
+  it.skipIf(POSTGRES_URL === null)(
+    "leaves existing groups and tables without upload authority on PostgreSQL",
+    async () => {
+      const { url, query } = await postgresBefore(POSTGRES_URL as string, tag);
+      const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
+      cleanup.unshift(() => database.close());
+      await upgrade(query, database);
+    },
+  );
+});
+
 describe("drafts saved before openings were written down", () => {
   const ann = "0193a000-0000-7000-8000-000000000101";
   const draft = "0193a000-0000-7000-8000-000000000102";

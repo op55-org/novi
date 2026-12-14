@@ -135,6 +135,8 @@ export interface Engine {
   wideDecimals: true | Lacking;
   /** How `orders.created_at` stores its times in this engine. */
   createdAt: TemporalStorage;
+  /** A query for each time boundary, its expected first value, or a range refusal. */
+  timeBounds: readonly [string, number | string | null][];
   /**
    * Whether the fixture declares keys the engine does not enforce
    * (`customers.id` as the primary key, `orders.customer_id` as a
@@ -555,6 +557,27 @@ export function describeConformance(
         const wide = column("wide");
         expect(wide.lossy).toBe(true);
         expect(at(wide.data, 0)).toBe(Number("12345678901234567890.123"));
+      }
+    });
+
+    it("reads temporal boundaries, and says which values a result cannot hold", async () => {
+      expect(engine.timeBounds.length).toBeGreaterThan(0);
+      for (const [sql, expected] of engine.timeBounds) {
+        const result = rowsOf(
+          await run(connection, sql).catch((error) => {
+            throw new Error(sql, { cause: error });
+          }),
+        );
+        const found = (await result).columns[0];
+        if (expected === null) {
+          expect({ sql, value: at(found?.data, 0), nonFinite: found?.nonFinite }).toEqual({
+            sql,
+            value: null,
+            nonFinite: true,
+          });
+        } else {
+          expect(at(found?.data, 0), sql).toEqual(expected);
+        }
       }
     });
 

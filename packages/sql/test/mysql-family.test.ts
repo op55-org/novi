@@ -10,7 +10,16 @@ import type {
 import { call, col, isNoviError, lit, metadataFrom } from "@novi/core";
 import { describe as describeQuery, resolve } from "@novi/query";
 import { beforeAll, describe, expect, it } from "vitest";
-import { compile, type Dialect, mariadb, mysql, renderNative, tryCompile } from "../src/index.ts";
+import {
+  compile,
+  type Dialect,
+  mariadb,
+  mysql,
+  param,
+  renderNative,
+  sql,
+  tryCompile,
+} from "../src/index.ts";
 import { MARIADB } from "./engines/mariadb.ts";
 import { MYSQL } from "./engines/mysql.ts";
 import { decode, type Engine, forEachDialect, forEachEngine } from "./engines.ts";
@@ -43,6 +52,19 @@ forEachDialect(
 
 forEachEngine(
   ({ engines, it }) => {
+    it("describes repeated names without wrapping a limited query as a derived table", async () => {
+      for (const engine of engines) {
+        const { dialect } = engine;
+        const fragment = sql`SELECT ${param(10, "integer")} AS x, ${param(20, "integer")} AS x
+          FROM (SELECT 1 LIMIT 1) AS t /* LIMIT ? */ LIMIT ${param(1, "number")}`;
+        const { text, params } = dialect.nativeColumns.describe(fragment, dialect);
+        expect(text).toMatch(/LIMIT 1\) AS t .*\nLIMIT 0$/);
+        expect(params).toEqual([10, 20]);
+        expect(await engine.names(text, params)).toEqual(["x", "x"]);
+        expect(await engine.raw(text, params)).toEqual([]);
+      }
+    });
+
     describe("times the server holds that name no day", () => {
       /**
        * Where its SQL mode lets it, a MySQL or MariaDB server holds the zero

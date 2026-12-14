@@ -94,10 +94,10 @@ docker compose -f deploy/compose.yaml logs novi   # the setup link
   Give Novi a database of its own; it creates its tables at startup.
 - Any number of Novi containers may share one database. Give them one
   shared folder for `NOVI_SYNC_DIR` (a shared volume) if they serve
-  [synced sources](#azure-devops-boards): each copy is a file there.
+  [synced sources](#azure-devops-boards), including [uploads](#uploaded-files). Each copy and every uploaded part is a file there.
 
-**What several servers share.** Servers on one database share nothing but
-it, and through it they act as one installation:
+**What several servers share.** Servers act as one installation through
+the application database and, for synced sources, the sync folder.
 
 | Shared | So that |
 | --- | --- |
@@ -338,7 +338,9 @@ statement already has a process of its own.
   for the next ten minutes on that source. Each further exit while
   they run there restarts the ten minutes. After ten minutes without
   another such exit their next statement can share again. An agent
-  and every session of an account count together.
+  and every session of an account count together. Visitors of a
+  public link count together as that link: they never set its
+  publisher apart, or another link.
 - People waiting for the same execution see the same failure. Only
   its starter ran the statement. Waiting on it alone leaves someone
   on the ordinary host.
@@ -348,15 +350,15 @@ statement already has a process of its own.
 - The source's statement limit and “Queries at once” still apply.
   When both extra hosts are busy a run can wait for one within its
   query or download time. An idle host can be replaced at once.
+  Allow for up to **9 GiB** in resident thresholds for one DuckDB
+  pool at the defaults, or **6 GiB** for one synced copy, plus
+  headroom for spikes. Each process has its own memory and disk
+  allowances.
 - A host apart stays with its account for as long as a statement of
   theirs runs in it. Two accounts with a long statement each can keep
   both in use. Anyone else set apart on that source and server then
   waits until one is idle or their own ten minutes end. People who
   were not set apart are not affected.
-  Allow for up to **9 GiB** in resident thresholds for one DuckDB
-  pool at the defaults, or **6 GiB** for one synced copy, plus
-  headroom for spikes. Each process has its own memory and disk
-  allowances.
 
 When a data source's host ends without the server ending it, or the
 server ends one that stopped answering, the log says so at `warn`: the
@@ -961,6 +963,52 @@ Without it, those tests are skipped and say so, and so are the
 walkthroughs that use it: adding an InfluxDB source (`admin-influxdb`),
 and writing InfluxQL in the SQL editor on one (`influxdb-sql`).
 
+### Uploaded files
+
+To let a group send UTF-8 CSV, tab, pipe or semicolon delimited files,
+use **Who can upload files** on the data permissions page. Set who can
+build questions separately on **Uploaded files**. See
+[how a file becomes a table](architecture.md#uploaded-files).
+
+Give each record as many fields as the heading. Novi accepts one
+extra unquoted empty field at the end of a row, as in `1,North,` below
+`id,city`. A quoted empty field counts. Blank lines are skipped but count
+toward the line number, as do line breaks inside quotes. Without a heading,
+two of the first three records must agree on a width when they differ.
+If the reader cannot identify the offending record, it reports a file
+problem without a line number.
+
+Use years 0001–9999 in the file. The earliest instant is
+`0001-01-01T00:00+14:59`, which falls in 1 BC on the UTC clock.
+See the [readings and result limits](architecture.md#uploaded-files).
+
+Give each server the same settings. The units here are powers of 1,024.
+
+| Environment variable | Default | Range and meaning |
+| --- | --- | --- |
+| `NOVI_UPLOAD_FILE_MB` | 200 | 1–10,240 MB for one file |
+| `NOVI_UPLOAD_TOTAL_GB` | 10 | 1–65,536 GB for reserved files, retained originals and the published copy together |
+| `NOVI_UPLOAD_COLUMNS` | 2,000 | 1–2,000 columns before any are left out |
+
+The total is checked on reservation and again with the size of the
+finished copy. Leave extra disk space for assembly, the working copy and
+older generations still in use. Keep the sync folder private to Novi.
+It holds company data in plain files. The `uploads` subfolder holds both
+parts and original inputs needed to rebuild tables, under generated ids.
+An unused reservation lasts two minutes. Each received part and final
+assembly give a draft an hour. At most three uploads per
+person and twelve in all can be active. Leaving the upload page gives a
+draft back at once; closing its tab leaves it for the hour, and a person
+whose three places are all held by such drafts is told that their own
+uploads are unfinished and when they are cleared. Each server also limits concurrent
+receivers to three per person and twelve in all, preview writers to two
+per person and four in all. A preview or file read uses a private DuckDB
+reader with a 384 MB memory setting in addition to the copy writer when
+publishing. A proxy must pass the content length of each part and allow
+4 MB bodies. The server must receive each within 30 seconds. A row can
+use up to 2,000,000 bytes. The [preview sample](architecture.md#uploaded-files)
+holds up to 12 rows, 2,400 cells and 1 MiB of row arrays.
+
 ### Azure DevOps Boards
 
 Experimental: built against Microsoft's documentation and a stand-in
@@ -1448,6 +1496,84 @@ who could not sign in. Sessions already open go on until they end. If the
 provider breaks while it is required, the recovery command still works:
 see [Locked out](#locked-out).
 
+## Public links
+
+**Admin → Public links** controls sharing. It starts off. Turning it off
+makes every public address unusable on every server. Turning it back on
+reopens links still eligible. **Stop sharing** permanently revokes one
+address. It cannot recall data someone has already seen or copied.
+
+Before turning it on, use HTTPS and check what your reverse proxy records.
+Keep `X-Novi-Link`, request and response bodies and clipboard contents out
+of logs. Configure [trusted proxies](#behind-a-proxy) so visitors have
+separate address limits. Treat the entire address, including everything
+after `#`, like a password. It can survive in browser history, screenshots
+and messages.
+
+1. In **Share → Public links**, review the tables and omitted cards.
+   Open a question to check its sentence or SQL, including questions used
+   as sources. For SQL, check each variable’s field, type, comparison,
+   required value and default along with the text. On replacement,
+   compare the old and proposed queries.
+   Anyone with the address can see answers as the publisher and change
+   every filter. A filter or its default is never an access rule. Check
+   text, links and SQL carefully. SQL may read any table at its source.
+   Public maps use country outlines. Visitors receive no street map
+   settings and their browsers make no requests to the tile service.
+2. Label each audience separately. Optionally choose an end day. The
+   link stops at the **start** of that day in UTC. Enter a complete future
+   day or clear the field for no end. Copy the address when
+   shown. If it is lost, revoke it and make another.
+3. Edits stay private until **Publish changes**. Share marks a link as
+   changed when the review would show a difference, including when a
+   card can be included again or must be left out. Refreshing a question's
+   result columns or renaming a data source does not require publishing
+   again. A question built on SQL uses the columns from its latest
+   signed-in run while the saved SQL and its tags still match the copy.
+   Run the SQL question again after a change to its output types.
+   The published queries still read live sources. A cached answer can be reused for 1 minute
+   (default), 5 minutes, 15 minutes or 1 hour. The selection applies even
+   to a source whose ordinary caching is off. It is a reuse period on
+   request, not a timer that refreshes a screen. Normal eviction and
+   installation-wide limits still apply.
+4. Check **Admin → Public links** for usage by UTC day and the publisher.
+   Trashing the item, disabling the publisher or removing administrator
+   access suspends the link. Restoring access can reopen it.
+   **Make it mine** publishes the current version as you at the same
+   address. Review what your access lets visitors see before confirming.
+   Check the item, label, publisher, publication time, end date and
+   reuse period before taking over or stopping an address. Repeated
+   labels on the same item carry a short link reference in both the
+   list and confirmation. It cannot open the page. If someone else
+   changes the link, Novi refreshes the details and waits for you to
+   confirm again.
+
+**Sites that can frame public pages** starts blank, blocking all framing.
+Enter one exact origin per line, such as `https://reports.example.org`
+or `https://portal.example.org:8443`. Use at most 20, without paths,
+trailing slashes or wildcards. Every ancestor of a frame must be listed.
+This allows framing only. Anyone who has the address can still open it
+directly. The Novi application cannot be framed.
+
+Limits count across servers sharing the application database, per minute.
+An address means one IPv4 address or an IPv6 /64.
+
+| Requests | Limit |
+| --- | ---: |
+| Unusable addresses tried from one visitor address | 30 |
+| Page, card and filter requests at one link from one address | 180 |
+| Page, card and filter requests at one link from all addresses | 1,800 |
+
+A refusal gives the number of seconds to wait in `Retry-After`.
+All visitors at one link share one person's query limits and share of
+result memory, separate from the publisher. If a card cannot get a turn
+or enough room for its answer, the visitor sees **Busy** and can retry.
+
+An idle page does not check for changes. If a visitor requests a card or
+filter list after the copy changes, the page loads the current copy once
+and keeps choices that still fit. If it cannot load or changes again,
+choose **Reload**. A closed address replaces the page with a message.
+
 ## Agents
 
 Agents (a chat app, an editor, a script) can use Novi through the Model
@@ -1611,6 +1737,13 @@ In both modes, also keep:
 - **Files used as data sources.** SQLite and DuckDB files in the `files`
   folder (the `files` volume of the compose file) and in `NOVI_FILE_ROOTS`
   are not in the database. Restore them at the same paths.
+
+- **Synced sources and uploads.** Stop all servers together and take a
+  consistent copy of the database and all of `NOVI_SYNC_DIR`, including
+  its identity file, the `uploads` folder and the published copies. If the
+  folder is outside the data directory, include it separately. Restore
+  them together before starting any server. A database dump alone cannot
+  recover an uploaded file.
 
 ## Locked out
 

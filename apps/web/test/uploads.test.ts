@@ -1,0 +1,561 @@
+import {
+  fileChoicesSchema,
+  fileProblem,
+  UPLOAD_PART_BYTES,
+  type UploadImpact,
+  type UploadStatus,
+  uploadRoutes,
+} from "@novi/core";
+import { sameExpr } from "@novi/query";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+import { ADMIN_ID, FakeNovi, me, newId, openApp } from "./admin/harness.tsx";
+import { recordedRequests, runRequests } from "./requests.ts";
+import requests from "./upload-requests.json" with { type: "json" };
+import { type Call, ok, refuse, Wire } from "./wire.ts";
+
+afterEach(async () => {
+  cleanup();
+  await Promise.resolve();
+  await Promise.resolve();
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+});
+
+const root = "/api/v1/uploads";
+const tablePath = "/api/v1/uploaded-tables/";
+const impact: UploadImpact = {
+  signature: "",
+  policies: [],
+  metadata: [],
+  filters: [],
+  names: [],
+  others: 0,
+  columns: [],
+};
+const fileBytes = UPLOAD_PART_BYTES + 1;
+const conflict = () => refuse(409, "conflict", "Check the table again.");
+const invalid = () => refuse(400, "invalid-request", "Check the file.");
+
+/** A single reservation and a table, with independent upload and row permissions. */
+class Files {
+  shell = new FakeNovi();
+  allowed = true;
+  peer = false;
+  table = { id: newId(), name: "Places", revision: 1, impact };
+  status: UploadStatus = {
+    id: newId(),
+    name: "Rows",
+    fileName: "Rows.csv",
+    size: 0,
+    received: 0,
+    parts: [],
+    stage: "sending",
+    target: null,
+    table: null,
+    error: null,
+    rows: 0,
+    choices: {},
+  };
+  exists = false;
+  removed = false;
+  token = "";
+  blocked = false;
+  late = false;
+  wire = new Wire((call) => this.answer(call));
+  fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (!path.includes("/api/v1/upload") && !path.includes("/api/v1/permissions/uploads"))
+      return this.shell.fetch(input, init);
+    if (path.includes("/parts/")) {
+      const index = Number(path.split("/").at(-1));
+      const expected = Math.min(UPLOAD_PART_BYTES, this.status.size - index * UPLOAD_PART_BYTES);
+      if (!(init?.body instanceof Blob) || init.body.size !== expected)
+        return Response.json(invalid().body, { status: 400 });
+    }
+    if (this.late && path.endsWith("/preview"))
+      return this.wire.fetch(input, { ...init, signal: null });
+    return this.wire.fetch(input, init);
+  });
+  answer({ path, method, body }: Call) {
+    if (path === root && method === "GET")
+      return ok({ allowed: this.allowed, fileBytes, totalBytes: fileBytes, columns: 2000 });
+    if (path === "/api/v1/permissions/uploads")
+      return refuse(403, "forbidden", "Only administrators may change permissions.");
+    if (
+      path.startsWith(tablePath) &&
+      (!this.allowed || this.peer || this.removed || path !== tablePath + this.table.id)
+    )
+      return method === "GET" ? ok(null) : refuse(404, "not-found", "No table.");
+    if (!this.allowed) return refuse(403, "forbidden", "Ask your administrator.");
+    if (path === tablePath.slice(0, -1))
+      return ok({
+        tables: this.removed
+          ? []
+          : [{ id: this.table.id, name: this.table.name, canQuery: this.shell.isAdmin }],
+        next: null,
+      });
+    if (path === tablePath + this.table.id && !this.removed) {
+      if (method === "GET") return ok({ ...this.table });
+      if (method === "DELETE") {
+        const remove = uploadRoutes.remove.body?.parse(body);
+        if (
+          !remove ||
+          remove.revision !== this.table.revision ||
+          !sameExpr(remove.impact, this.table.impact)
+        )
+          return conflict();
+        this.status.stage = "reading";
+        this.status.size = 0;
+        this.exists = true;
+        this.removed = true;
+        return ok({ ...this.status });
+      }
+      const change = uploadRoutes.rename.body?.parse(body);
+      if (!change) return invalid();
+      if (change.revision !== this.table.revision) return conflict();
+      this.table = { ...this.table, name: change.name, revision: change.revision + 1 };
+      return ok({ ok: true });
+    }
+    const row = this.status;
+    if (path === root) {
+      const sent = uploadRoutes.begin.body?.parse(body);
+      if (!sent) return invalid();
+      if (sent.target && (this.removed || sent.target.id !== this.table.id))
+        return refuse(404, "not-found", "No table.");
+      if (sent.target && sent.target.revision !== this.table.revision) return conflict();
+      if (fileProblem(sent.fileName, sent.size, fileBytes) || (this.exists && row.stage !== "done"))
+        return invalid();
+      Object.assign(row, {
+        id: newId(),
+        stage: "sending",
+        received: 0,
+        parts: [],
+        target: null,
+        choices: {},
+        rows: 0,
+      });
+      this.exists = true;
+      Object.assign(row, sent);
+      return ok({ ...row });
+    }
+    const base = root + "/" + row.id;
+    if (!path.startsWith(base) || !this.exists || this.peer)
+      return method === "DELETE" ? ok({ ok: true }) : refuse(404, "not-found", "Expired.");
+    if (method === "DELETE") {
+      if (row.stage !== "reading" && row.stage !== "done") this.exists = false;
+      return ok({ ok: true });
+    }
+    if (method === "GET") return ok({ ...row });
+    if (method === "PUT") {
+      const index = Number(path.split("/").at(-1));
+      if (!row.parts.includes(index)) {
+        if (row.stage !== "sending") return conflict();
+        row.parts = [...row.parts, index];
+        row.received += Math.min(UPLOAD_PART_BYTES, row.size - index * UPLOAD_PART_BYTES);
+      }
+      return ok({ received: row.received });
+    }
+    if (path.endsWith("/finish")) {
+      if (row.stage === "sending") {
+        if (row.received !== row.size) return invalid();
+        row.stage = "ready";
+      }
+      return ok({ ...row });
+    }
+    if (path.endsWith("/confirm") && (row.stage === "reading" || row.stage === "done"))
+      return body?.token === this.token && (row.target || row.name === body.name)
+        ? ok({ ...row })
+        : conflict();
+    if (row.stage !== "ready" || (row.target && row.target.revision !== this.table.revision))
+      return conflict();
+    if (path.endsWith("/preview")) {
+      const choices = fileChoicesSchema.parse(body);
+      const edit = choices.columns?.[0];
+      const type = edit?.type ?? "text";
+      const count = type === "text" ? 0 : 1;
+      this.blocked = !!(edit?.omit || (count && !edit?.emptyInvalid));
+      this.token = newId();
+      return ok({
+        token: this.token,
+        timeZone: "UTC",
+        canQuery: this.shell.isAdmin,
+        groups: ["Planning"],
+        impact,
+        problem: this.blocked ? "Choose a type." : null,
+        values: [[choices.header === false ? "City" : "<city>"]],
+        problems: [{ count, examples: count ? ["<city>"] : [], ambiguous: false }],
+        reading: {
+          version: 1,
+          rows: choices.header === false ? 2 : 1,
+          header: choices.header ?? true,
+          delimiter: ",",
+          columns: [
+            {
+              name: edit?.name ?? "City",
+              type,
+              scale: 0,
+              omit: !!edit?.omit,
+              emptyInvalid: !!edit?.emptyInvalid,
+            },
+          ],
+        },
+      });
+    }
+    if (path.endsWith("/confirm") && body?.token === this.token && !this.blocked) {
+      if (
+        !row.target &&
+        !this.removed &&
+        this.table.name.toLowerCase() === String(body.name).toLowerCase()
+      )
+        return refuse(409, "conflict", "Choose another table name.", { field: "name" });
+      row.stage = "reading";
+      row.name = String(body.name);
+      row.rows = 1;
+      return ok({ ...row });
+    }
+    return conflict();
+  }
+}
+const button = (name: string) => screen.findByRole("button", { name });
+async function choose(file = new File(["City\n<city>"], "Rows.csv")) {
+  fireEvent.change(await screen.findByLabelText("Delimited text file"), {
+    target: { files: [file] },
+  });
+}
+it("refuses workbooks and oversized files before reserving", async () => {
+  const api = new Files();
+  openApp("/upload", api);
+  await choose(new File(["x"], "sheet.xlsx"));
+  expect(await screen.findByText(/Save the sheet as CSV/)).toBeTruthy();
+  await choose(new File([new ArrayBuffer(fileBytes + 1)], "too-big.csv"));
+  expect(await screen.findByText(/at most/)).toBeTruthy();
+  expect(api.wire.callsTo("POST", /uploads$/)).toHaveLength(0);
+});
+it("retries only the part that failed", async () => {
+  const api = new Files();
+  const user = userEvent.setup();
+  openApp("/upload", api);
+  api.wire.interrupt("PUT", /parts\/1$/, invalid);
+  await choose(new File([new ArrayBuffer(fileBytes)], "Rows.csv"));
+  const main = within(await screen.findByRole("main"));
+  await user.click(await main.findByRole("button", { name: "Retry" }));
+  await button("Create table");
+  expect(api.wire.callsTo("PUT", /parts/).map((c) => c.path.at(-1))).toEqual(["0", "1", "1"]);
+});
+it("drops a name on Escape, cancels stale previews, and discards the reservation on leaving", async () => {
+  const api = new Files();
+  const app = openApp("/upload", api);
+  const user = userEvent.setup();
+  await choose();
+  const name = await screen.findByRole("textbox", { name: "Column 1 name" });
+  await user.type(name, " changed{Escape}");
+  expect((name as HTMLInputElement).value).toBe("City");
+  expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(1);
+  expect(await screen.findByText("<city>")).toBeTruthy();
+  const held = api.wire.hold("POST", /preview$/);
+  const header = screen.getByRole("checkbox", { name: "First row has column names" });
+  await user.click(header);
+  expect(await screen.findByText(/Preview out of date/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Create table" })).toBeNull();
+  await user.click(header);
+  expect(held.count()).toBe(1);
+  held.end();
+  await button("Create table");
+  expect(screen.queryByText("City")).toBeNull();
+  app.unmount();
+  await waitFor(() => expect(api.exists).toBe(false));
+});
+it("requires explicit consent for missing values and sends the chosen reading once", async () => {
+  const api = new Files();
+  const user = userEvent.setup();
+  openApp("/upload", api);
+  await choose();
+  await user.click(await screen.findByRole("combobox", { name: "Type of City" }));
+  await user.click(await screen.findByRole("option", { name: "Whole number" }));
+  expect(await screen.findByText(/won’t read/)).toBeTruthy();
+  expect(((await button("Create table")) as HTMLButtonElement).disabled).toBe(true);
+  await user.click(screen.getByRole("checkbox", { name: "Leave these empty" }));
+  const held = api.wire.hold("POST", /confirm$/);
+  const create = await button("Create table");
+  await user.dblClick(create);
+  expect(held.count()).toBe(1);
+  expect(api.wire.callsTo("POST", /confirm$/).map((c) => c.body)).toEqual([
+    { token: api.token, name: "Rows" },
+  ]);
+  held.end();
+  expect(await screen.findByText("1 row read")).toBeTruthy();
+});
+it("resumes a confirmed file from server progress without sending it again", async () => {
+  const api = new Files();
+  api.exists = true;
+  api.status.stage = "reading";
+  api.status.rows = 1024;
+  sessionStorage.setItem(`upload.${ADMIN_ID}.new`, api.status.id);
+  const app = openApp("/upload", api);
+  await screen.findByText(/1,024 rows read/);
+  app.unmount();
+  expect(api.wire.callsTo("DELETE", /uploads/)).toHaveLength(0);
+  expect(api.wire.callsTo("POST", /uploads/)).toHaveLength(0);
+});
+it("keeps the draft revision across a fresh read and keeps the failed rename", async () => {
+  const api = new Files();
+  const user = userEvent.setup();
+  const app = openApp("/upload?table=" + api.table.id, api);
+  await user.click(await button("Rename table"));
+  const name = await screen.findByRole("textbox", { name: "Table name" });
+  await user.type(name, " near me");
+  api.table = { ...api.table, name: "Elsewhere", revision: 2 };
+  await act(() => app.queryClient.invalidateQueries());
+  await user.click(await button("Rename table"));
+  expect(await screen.findByText("Check the table again.")).toBeTruthy();
+  expect((name as HTMLInputElement).value).toBe("Places near me");
+  expect(api.table.name).toBe("Elsewhere");
+});
+
+it("disowns a stale preview even if the server replies after the current reading", async () => {
+  const api = new Files();
+  api.late = true;
+  const user = userEvent.setup();
+  openApp("/upload", api);
+  await choose();
+  await button("Create table");
+  const held = api.wire.hold("POST", /preview$/);
+  const header = screen.getByRole("checkbox", { name: "First row has column names" });
+  await user.click(header);
+  await user.click(header);
+  expect(held.count()).toBe(2);
+  held.release(1);
+  await button("Create table");
+  await act(async () => held.end());
+  expect(screen.queryByText("City")).toBeNull();
+  expect(screen.getByText("<city>")).toBeTruthy();
+});
+
+it("keeps a submitted name pending and the next edit focused across the reply", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  openApp("/upload", api);
+  await choose();
+  const name = await screen.findByRole<HTMLInputElement>("textbox", { name: "Column 1 name" });
+  const held = api.wire.hold("POST", /preview$/);
+  await user.clear(name);
+  await user.type(name, "Region{Enter}");
+  const pending = name.value;
+  await user.clear(name);
+  await user.type(name, "Territory");
+  held.end();
+  await button("Create table");
+  expect(screen.getByRole("textbox", { name: "Column 1 name" })).toBe(name);
+  expect(document.activeElement).toBe(name);
+  expect(name.value).toBe("Territory");
+  expect(pending).toBe("Region");
+  await user.keyboard("{Escape}");
+  expect(name.value).toBe("Region");
+  expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(2);
+});
+
+it("gives back an answered reservation after the page leaves without sending a part", async () => {
+  const api = new Files(),
+    app = openApp("/upload", api);
+  const held = api.wire.hold("POST", /uploads$/);
+  await choose();
+  await waitFor(() => expect(held.count()).toBe(1));
+  app.unmount();
+  held.end();
+  await waitFor(() => expect(api.exists).toBe(false));
+  expect(api.wire.callsTo("PUT", /parts/)).toHaveLength(0);
+  expect(api.wire.callsTo("DELETE", /uploads/)).toHaveLength(1);
+});
+
+it("restores the picker and management list for a sender who cannot build questions", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  api.shell.isAdmin = false;
+  openApp("/upload", api);
+  await choose();
+  const create = await button("Create table");
+  expect(screen.getByText(/ask an administrator.*build questions/i)).toBeTruthy();
+  await user.click(create);
+  await screen.findByText(/1 row read/);
+  api.status.stage = "done";
+  await screen.findByText(/Table saved/, {}, { timeout: 3000 });
+  expect(screen.getByLabelText("Delimited text file")).toBeTruthy();
+  expect(await screen.findByText("Manage my uploaded tables")).toBeTruthy();
+});
+
+it("offers Retry for an unreadable management list", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  api.shell.isAdmin = false;
+  const restore = api.wire.failWhile("GET", /uploaded-tables$/, invalid);
+  openApp("/upload", api);
+  const retry = await within(await screen.findByRole("main")).findByRole("button", {
+    name: "Retry",
+  });
+  restore();
+  await user.click(retry);
+  expect(await screen.findByText("Manage my uploaded tables")).toBeTruthy();
+});
+
+it("refuses stale starts and keeps completed files through discard", () => {
+  const api = new Files();
+  const body = {
+    fileName: "Rows.csv",
+    size: 8,
+    target: { mode: "append", id: api.table.id, revision: 0 },
+  };
+  const answer = api.answer({ path: root, method: "POST", body });
+  expect(answer.status).toBe(409);
+  api.exists = true;
+  api.status.stage = "done";
+  api.answer({ path: root + "/" + api.status.id, method: "DELETE", body: undefined });
+  expect(api.exists).toBe(true);
+});
+
+it("removes only the revision and uses the sender confirmed", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  const app = openApp("/upload?table=" + api.table.id, api);
+  await user.click(await button("Remove table"));
+  expect(await screen.findByText(/same name/)).toBeTruthy();
+  api.table = { ...api.table, impact: { ...impact, signature: "changed" } };
+  await act(() => app.queryClient.invalidateQueries());
+  await user.click(await button("Remove table"));
+  expect(await screen.findByText("Check the table again.")).toBeTruthy();
+  expect(api.exists).toBe(false);
+  await user.click(await button("Cancel"));
+  await user.click(await button("Remove table"));
+  await user.click(await button("Remove table"));
+  await waitFor(() => expect(api.status.stage).toBe("reading"));
+  expect(api.wire.callsTo("DELETE", /uploaded-tables/)).toHaveLength(2);
+});
+
+it("names a few of many affected items, counts the rest, and names them all when asked", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  const names = Array.from({ length: 40 }, (_, i) => `Question ${i + 1}`);
+  api.table = { ...api.table, impact: { ...impact, names, filters: ["Sales · Total · Region"] } };
+  openApp("/upload?table=" + api.table.id, api);
+  await user.click(await button("Remove table"));
+  const notice = await screen.findByText(/may stop working/);
+  expect(notice.textContent).toBe(
+    "Questions and dashboards that may stop working: Question 1, Question 2, Question 3, Question 4, Question 5, Question 6, and 34 more. Dashboard filters that will stop applying: Sales · Total · Region.",
+  );
+  await user.click(await button("Show all"));
+  expect(notice.textContent).toContain("Question 39, and Question 40.");
+  expect(notice.textContent).not.toContain("more.");
+  await user.click(await button("Show less"));
+  expect(notice.textContent).toContain("Question 6, and 34 more.");
+  // The removal still carries every use the server named, not only those on the screen.
+  await user.click(await button("Remove table"));
+  await waitFor(() => expect(api.status.stage).toBe("reading"));
+});
+
+it("starts over from New on the upload page and discards the outstanding draft", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  const person = me();
+  api.shell.wire.interrupt("GET", /\/me$/, () =>
+    ok({ ...person, can: { ...person.can, uploadFiles: true } }),
+  );
+  openApp("/upload", api);
+  await choose();
+  await button("Create table");
+  await user.click(await button("New"));
+  await user.click(await screen.findByRole("menuitem", { name: "Upload a file" }));
+  await waitFor(() => expect(api.exists).toBe(false));
+  expect(screen.getByLabelText("Delimited text file")).toBeTruthy();
+  expect(api.wire.callsTo("DELETE", /uploads/)).toHaveLength(1);
+});
+
+it("shows changed uses instead of confirming a stale replacement again", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  openApp("/upload?table=" + api.table.id, api);
+  await user.click(await button("Replace rows"));
+  await choose();
+  api.wire.interrupt("POST", /confirm$/, () =>
+    refuse(409, "conflict", "Check the affected items.", {
+      impact: { ...impact, columns: ["city"], filters: ["Revenue · Total · Location"] },
+    }),
+  );
+  await user.click(await button("Replace rows"));
+  expect(await screen.findByText(/Revenue · Total · Location/)).toBeTruthy();
+  expect((await button("Replace rows")).hasAttribute("disabled")).toBe(true);
+  api.wire.interrupt("GET", /uploads\//, () => refuse(503, "unavailable", "Status unavailable."));
+  await user.click(await button("Check again"));
+  await screen.findByText("Status unavailable.");
+  expect(screen.getByText(/Revenue · Total · Location/)).toBeTruthy();
+  const replace = await button("Replace rows");
+  expect(replace.hasAttribute("disabled")).toBe(true);
+  await user.click(replace);
+  expect(api.wire.callsTo("POST", /confirm$/)).toHaveLength(1);
+  const preview = api.wire.hold("POST", /preview$/);
+  await user.click(within(screen.getByRole("main")).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(2));
+  expect(screen.queryByRole("button", { name: "Replace rows" })).toBeNull();
+  preview.end();
+  expect((await button("Replace rows")).hasAttribute("disabled")).toBe(false);
+});
+
+it.each(["leave", "cancel"])(
+  "releases a resumed draft before its first status arrives on %s",
+  async (action) => {
+    const api = new Files();
+    api.exists = true;
+    api.status.stage = "ready";
+    const key = `upload.${ADMIN_ID}.new`;
+    sessionStorage.setItem(key, api.status.id);
+    const held = api.wire.hold("GET", /uploads\//);
+    const app = openApp("/upload", api);
+    await waitFor(() => expect(held.count()).toBe(1));
+    if (action === "cancel") await userEvent.setup().click(await button("Cancel"));
+    else app.unmount();
+    held.end();
+    await waitFor(() => expect(api.exists).toBe(false));
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(api.wire.callsTo("DELETE", /uploads\//)).toHaveLength(1);
+    expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(0);
+  },
+);
+it("does not resume or release the draft in another tab", async () => {
+  const api = new Files();
+  api.exists = true;
+  sessionStorage.setItem(`upload.${ADMIN_ID}.new`, api.status.id);
+  const lock = vi.fn(
+    async (_name: string, _options: LockOptions, callback: LockGrantedCallback<void>) =>
+      callback(null),
+  );
+  vi.stubGlobal(
+    "navigator",
+    new Proxy(navigator, {
+      get: (target, key) =>
+        key === "locks" ? { request: lock } : Reflect.get(target, key, target),
+    }),
+  );
+  const app = openApp("/upload", api);
+  await screen.findByText(/open in another tab/);
+  expect(lock).toHaveBeenCalledTimes(1);
+  app.unmount();
+  expect(api.wire.callsTo("GET", /uploads\//)).toHaveLength(0);
+  expect(api.wire.callsTo("DELETE", /uploads\//)).toHaveLength(0);
+  expect(api.exists).toBe(true);
+});
+
+it("matches the server's recorded requests including a taken name, retries, stale edits, peers and revocation", async () => {
+  const api = new Files();
+  api.shell.isAdmin = false;
+  const expected = recordedRequests.parse(requests);
+  const actual = await runRequests(
+    expected,
+    (actor, path, init) => {
+      api.allowed = actor !== "revoked";
+      api.peer = actor === "peer";
+      return api.fetch(path, init);
+    },
+    { $table: api.table.id },
+  );
+  expect(actual).toEqual(expected);
+});

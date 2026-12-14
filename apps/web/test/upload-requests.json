@@ -1,0 +1,298 @@
+[
+  {
+    "actor": "sender",
+    "method": "GET",
+    "path": "/api/v1/uploaded-tables/$table",
+    "capture": { "$impact": "impact" },
+    "reply": { "status": 200, "code": null, "empty": false }
+  },
+  {
+    "actor": "sender",
+    "method": "POST",
+    "path": "/api/v1/uploads",
+    "body": {
+      "fileName": "Rows.csv",
+      "size": 10,
+      "target": { "id": "$table", "mode": "replace", "revision": 0 }
+    },
+    "reply": { "status": 409, "code": "conflict", "empty": false }
+  },
+  {
+    "actor": "sender",
+    "method": "POST",
+    "path": "/api/v1/uploads",
+    "body": { "fileName": "Rows.csv", "size": 10 },
+    "capture": { "$draft": "id" },
+    "reply": { "status": 200, "code": null, "empty": false, "stage": "sending" }
+  },
+  {
+    "actor": "sender",
+    "method": "POST",
+    "path": "/api/v1/uploads/$draft/finish",
+    "reply": { "status": 400, "code": "invalid-request", "empty": false }
+  },
+  {
+    "actor": "sender",
+    "method": "PUT",
+    "path": "/api/v1/uploads/$draft/parts/0",
+    "bytes": "City\nYork!",
+    "reply": { "status": 200, "code": null, "empty": false }
+  },
+  {
+    "actor": "sender",
+    "method": "POST",
+    "path": "/api/v1/uploads/$draft/finish",
+    "reply": { "status": 200, "code": null, "empty": false, "stage": "ready" }
+  },
+  {
+    "actor": "sender",
+    "method": "POST",
+    "path": "/api/v1/uploads/$draft/finish",
+    "reply": { "status": 200, "code": null, "empty": false, "stage": "ready" }
+  },
+  {
+    "actor": "sender",
+    "method": "POST",
+    "path": "/api/v1/uploads/$draft/preview",
+    "body": { "header": true },
+    "capture": { "$token": "token" },
+    "reply": { "status": 200, "code": null, "empty": false }
+  },
+  {
+    "actor": "sender",
+    "method": "POST",
+    "path": "/api/v1/uploads/$draft/confirm",
+    "body": { "name": "pLaces", "token": "$token" },
+    "reply": { "status": 409, "code": "conflict", "empty": false }
+  },
+  {
+    "actor": "peer",
+    "method": "GET",
+    "path": "/api/v1/uploads/$draft",
+    "reply": { "status": 404, "code": "not-found", "empty": false }
+  },
+  {
+    "actor": "peer",
+    "method": "PUT",
+    "path": "/api/v1/uploads/$draft/parts/0",
+    "bytes": "City\nYork!",
+    "reply": { "status": 404, "code": "not-found", "empty": false }
+  },
+  {
+    "actor": "peer",
+    "method": "POST",
+    "path": "/api/v1/uploads/$draft/finish",
+    "reply": { "status": 404, "code": "not-found", "empty": false }
+  },
+  {
+    "actor": "peer",
+    "method": "POST",
+    "path": "/api/v1/uploads/$draft/preview",
+    "body": {},
+    "reply": { "status": 404, "code": "not-found", "empty": false }
+  },
+  {
+    "actor": "peer",
+    "method": "POST",
+    "path": "/api/v1/uploads/$draft/confirm",
+    "body": { "name": "pLaces", "token": "$token" },
+    "reply": { "status": 404, "code": "not-found", "empty": false }
+  },
+  {
+    "actor": "peer",
+    "method": "DELETE",
+    "path": "/api/v1/uploads/$draft",
+    "reply": { "status": 200, "code": null, "empty": false }
+  },
+  {
+    "actor": "sender",
+    "method": "GET",
+    "path": "/api/v1/uploads/$draft",
+    "reply": { "status": 200, "code": null, "empty": false, "stage": "ready" }
+  },
+  {
+    "actor": "sender",
+    "method": "DELETE",
+    "path": "/api/v1/uploads/$draft",
+    "reply": { "status": 200, "code": null, "empty": false }
+  },
+  {
+    "actor": "sender",
+    "method": "GET",
+    "path": "/api/v1/uploads/$draft",
+    "reply": { "status": 404, "code": "not-found", "empty": false }
+  },
+  {
+    "actor": "sender",
+    "method": "PATCH",
+    "path": "/api/v1/uploaded-tables/$table",
+    "body": { "revision": 1, "name": "Cities" },
+    "reply": { "status": 200, "code": null, "empty": false }
+  },
+  {
+    "actor": "sender",
+    "method": "DELETE",
+    "path": "/api/v1/uploaded-tables/$table",
+    "body": { "revision": 1, "impact": "$impact" },
+    "reply": { "status": 409, "code": "conflict", "empty": false }
+  },
+  {
+    "actor": "sender",
+    "method": "GET",
+    "path": "/api/v1/uploaded-tables/$table",
+    "capture": { "$impact": "impact" },
+    "reply": { "status": 200, "code": null, "empty": false }
+  },
+  {
+    "actor": "sender",
+    "method": "POST",
+    "path": "/api/v1/uploads",
+    "body": { "fileName": "Rows.csv", "size": 10 },
+    "capture": { "$draft": "id" },
+    "reply": { "status": 200, "code": null, "empty": false, "stage": "sending" }
+  },
+  {
+    "actor": "sender",
+    "method": "PUT",
+    "path": "/api/v1/uploads/$draft/parts/0",
+    "bytes": "City\nYork!",
+    "reply": { "status": 200, "code": null, "empty": false }
+  },
+  {
+    "actor": "sender",
+    "method": "POST",
+    "path": "/api/v1/uploads/$draft/finish",
+    "reply": { "status": 200, "code": null, "empty": false, "stage": "ready" }
+  },
+  {
+    "actor": "sender",
+    "method": "POST",
+    "path": "/api/v1/uploads/$draft/preview",
+    "body": { "header": true },
+    "capture": { "$token": "token" },
+    "reply": { "status": 200, "code": null, "empty": false }
+  },
+  {
+    "actor": "revoked",
+    "method": "GET",
+    "path": "/api/v1/uploads",
+    "reply": { "status": 200, "code": null, "empty": false, "allowed": false }
+  },
+  {
+    "actor": "revoked",
+    "method": "POST",
+    "path": "/api/v1/uploads",
+    "body": { "fileName": "Rows.csv", "size": 10 },
+    "reply": { "status": 403, "code": "forbidden", "empty": false }
+  },
+  {
+    "actor": "revoked",
+    "method": "GET",
+    "path": "/api/v1/uploads/$draft",
+    "reply": { "status": 403, "code": "forbidden", "empty": false }
+  },
+  {
+    "actor": "revoked",
+    "method": "PUT",
+    "path": "/api/v1/uploads/$draft/parts/0",
+    "bytes": "City\nYork!",
+    "reply": { "status": 403, "code": "forbidden", "empty": false }
+  },
+  {
+    "actor": "revoked",
+    "method": "POST",
+    "path": "/api/v1/uploads/$draft/finish",
+    "reply": { "status": 403, "code": "forbidden", "empty": false }
+  },
+  {
+    "actor": "revoked",
+    "method": "POST",
+    "path": "/api/v1/uploads/$draft/preview",
+    "body": {},
+    "reply": { "status": 403, "code": "forbidden", "empty": false }
+  },
+  {
+    "actor": "revoked",
+    "method": "POST",
+    "path": "/api/v1/uploads/$draft/confirm",
+    "body": { "name": "pLaces", "token": "$token" },
+    "reply": { "status": 403, "code": "forbidden", "empty": false }
+  },
+  {
+    "actor": "revoked",
+    "method": "DELETE",
+    "path": "/api/v1/uploads/$draft",
+    "reply": { "status": 403, "code": "forbidden", "empty": false }
+  },
+  {
+    "actor": "revoked",
+    "method": "GET",
+    "path": "/api/v1/uploaded-tables",
+    "reply": { "status": 403, "code": "forbidden", "empty": false }
+  },
+  {
+    "actor": "revoked",
+    "method": "GET",
+    "path": "/api/v1/uploaded-tables/$table",
+    "reply": { "status": 200, "code": null, "empty": true }
+  },
+  {
+    "actor": "revoked",
+    "method": "PATCH",
+    "path": "/api/v1/uploaded-tables/$table",
+    "body": { "revision": 2, "name": "Third" },
+    "reply": { "status": 404, "code": "not-found", "empty": false }
+  },
+  {
+    "actor": "revoked",
+    "method": "DELETE",
+    "path": "/api/v1/uploaded-tables/$table",
+    "body": { "revision": 2, "impact": "$impact" },
+    "reply": { "status": 404, "code": "not-found", "empty": false }
+  },
+  {
+    "actor": "revoked",
+    "method": "GET",
+    "path": "/api/v1/permissions/uploads",
+    "reply": { "status": 403, "code": "forbidden", "empty": false }
+  },
+  {
+    "actor": "revoked",
+    "method": "PUT",
+    "path": "/api/v1/permissions/uploads",
+    "body": { "revision": 1, "groupId": "00000000-0000-7000-8000-000000000001", "allowed": true },
+    "reply": { "status": 403, "code": "forbidden", "empty": false }
+  },
+  {
+    "actor": "sender",
+    "method": "GET",
+    "path": "/api/v1/uploads/$draft",
+    "reply": { "status": 200, "code": null, "empty": false, "stage": "ready" }
+  },
+  {
+    "actor": "sender",
+    "method": "POST",
+    "path": "/api/v1/uploads/$draft/confirm",
+    "body": { "name": "More", "token": "$token" },
+    "reply": { "status": 200, "code": null, "empty": false, "stage": "reading" }
+  },
+  {
+    "actor": "sender",
+    "method": "POST",
+    "path": "/api/v1/uploads/$draft/confirm",
+    "body": { "name": "More", "token": "$token" },
+    "reply": { "status": 200, "code": null, "empty": false, "stage": "reading" }
+  },
+  {
+    "actor": "sender",
+    "method": "DELETE",
+    "path": "/api/v1/uploads/$draft",
+    "reply": { "status": 200, "code": null, "empty": false }
+  },
+  {
+    "actor": "sender",
+    "method": "GET",
+    "path": "/api/v1/uploads/$draft",
+    "reply": { "status": 200, "code": null, "empty": false, "stage": "reading" }
+  }
+]

@@ -5,13 +5,22 @@ import { collections, memberships, users } from "../db/schema.ts";
 import type { Invocation } from "./invocation.ts";
 
 /**
- * Who is asking. Access rules take a subject, never a raw user id, so other
- * kinds of caller (an embedded view, a public link) can be added as members
- * of this union with their own rules. An agent is not a kind of its own: it
- * is the person it acts for, with an invocation that narrows every decision.
+ * Access rules take a subject, never a raw user id. An agent or a public
+ * link carries the person it acts for with an invocation narrowing every
+ * decision. The publisher's groups and attributes are read at each visit.
  */
 
-/** A signed-in person, or an agent acting for one. */
+/** What a published copy can read under its maker's ceiling. */
+export interface LinkInvocation {
+  id: string;
+  publicationId: string;
+  lifetime: number;
+  sources: ReadonlySet<string>;
+  tables: ReadonlySet<string>;
+  nativeSources: ReadonlySet<string>;
+}
+
+/** A person, possibly narrowed to an agent or a public page. */
 export interface UserSubject {
   type: "user";
   userId: string;
@@ -30,6 +39,7 @@ export interface UserSubject {
    * decision by it.
    */
   invocation: Invocation | null;
+  link?: LinkInvocation;
 }
 
 /** The server itself, running scheduled work. It passes every access check. */
@@ -45,11 +55,13 @@ export const systemSubject = (purpose: string): SystemSubject => ({ type: "syste
 
 /**
  * Whether a subject passes every check: administrators and the system. An
- * agent acting for an administrator does not: it is decided as its person
- * is, then narrowed (`access/checker.ts`).
+ * agent or link acts within its person’s ceiling and the limits of its
+ * invocation (`access/checker.ts`).
  */
 export function isAdministrator(subject: Subject): boolean {
-  return subject.type === "system" || (subject.isAdmin && subject.invocation === null);
+  return (
+    subject.type === "system" || (subject.isAdmin && subject.invocation === null && !subject.link)
+  );
 }
 
 /**
@@ -73,11 +85,11 @@ export async function loadUserSubject(
     .from(users)
     .innerJoin(collections, eq(collections.ownerId, users.id))
     .where(and(eq(users.id, userId), eq(users.active, true)));
-  if (!user) return null;
   const rows = await db
     .select({ groupId: memberships.groupId })
     .from(memberships)
     .where(eq(memberships.userId, userId));
+  if (!user) return null;
   const groupIds = new Set([EVERYONE_GROUP_ID, ...rows.map((row) => row.groupId)]);
   return {
     type: "user",

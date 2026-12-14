@@ -1,7 +1,7 @@
 import { isNoviError, type ParameterValues, type PastVersion } from "@novi/core";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n/index.ts";
-import { ExternalLink, Markdown, NoAccess } from "../../ui/index.ts";
+import { NoAccess } from "../../ui/index.ts";
 import { VersionFilters } from "../history/VersionFilters.tsx";
 import { useVisualizationRegistry, Visualization } from "../visualization/index.ts";
 import { cardAnswer } from "./cards/QuestionCard.tsx";
@@ -12,6 +12,7 @@ import { needsValue } from "./filters.ts";
 import { ViewGrid } from "./grid/ViewGrid.tsx";
 import { readingOrder } from "./layout.ts";
 import { type CardRoute, cardKey, DashboardRunner, type PlannedCard } from "./runs.ts";
+import { StaticCard } from "./StaticCard.tsx";
 import { cardShape, phoneHeight } from "./shape.ts";
 
 /** A historical layout always runs as a draft. Only owned queries have a recorded revision. */
@@ -122,22 +123,8 @@ export function PastDashboard({
                   planned={plan.get(card.id)?.key ?? null}
                 />
               );
-            case "heading":
-              return <h2 className="dash-card__heading">{card.text}</h2>;
-            case "link":
-              return (
-                <div className="dash-card__link">
-                  <ExternalLink href={card.url}>{card.title || card.url}</ExternalLink>
-                </div>
-              );
-            case "text":
-              return (
-                <div className="dash-card" data-kind="text">
-                  <div className="dash-card__text">
-                    <Markdown text={card.text} />
-                  </div>
-                </div>
-              );
+            default:
+              return <StaticCard card={card} />;
           }
         }}
       />

@@ -12,6 +12,8 @@
 //
 // | Check           | Holds |
 // | --------------- | ----- |
+// | upload         | Three servers receive, confirm and query one file. |
+// | upload-recovery | A successor completes a part, assembly and publication interrupted by process death, leaving one input and one copy. |
 // | limit           | Three servers never run more statements on a source than its limit, counted by the source itself, at limits 1 and 2, and refuse none. |
 // | takeover-term   | A run that waited 20 s on another server's statement takes it over when that server stops (SIGTERM), and answers; never two at once. |
 // | takeover-kill   | The same when that server is killed (SIGKILL): the taker waits out the lease. The dead server's statement ends within seconds where PostgreSQL checks for dead clients (14 and later), so never two at once there. |
@@ -31,12 +33,22 @@
 
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { loadavg } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { COLLECTION_TREE_LOCK } from "../apps/server/src/db/transactions.ts";
 import { setup as startPostgres, teardown as stopPostgres } from "./postgres-test-server.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -166,10 +178,12 @@ async function installation(url, name) {
         headers: {
           origin: state.site,
           "x-novi-request": "1",
-          "content-type": "application/json",
+          "content-type": Buffer.isBuffer(body) ? "application/octet-stream" : "application/json",
           cookie,
         },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(body === undefined
+          ? {}
+          : { body: Buffer.isBuffer(body) ? body : JSON.stringify(body) }),
       });
     },
     /** Where server `index` listens, and the site requests come from. */
@@ -582,6 +596,205 @@ async function megabyteRows(on, rows) {
 }
 
 const CHECKS = {
+  async "upload-recovery"(url, keep) {
+    const on = await installation(url, "upload-recovery");
+    const start = () =>
+      on.start(0, {
+        env: { NOVI_HOLD_UPLOAD: on.dir },
+        nodeArgs: ["--import", join(ROOT, "scripts/several-servers/hold-upload.mjs")],
+      });
+    const call = async (method, path, body) => {
+      const res = await on.request(0, method, "/api/v1/uploads" + path, body);
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    };
+    async function interrupt(point, action) {
+      const flag = join(on.dir, point);
+      const marker = join(on.dir, `held-${on.servers[0].pid}`);
+      writeFileSync(flag, "");
+      const response = action().catch(() => null);
+      await until(() => existsSync(marker), 60000, `Did not reach ${point}`);
+      const file = readFileSync(marker, "utf8");
+      await on.signal(0, "SIGKILL");
+      await response;
+      rmSync(flag);
+      if (!existsSync(file)) throw Error(`No interrupted file at ${point}`);
+      return file;
+    }
+    try {
+      await start();
+      await on.setUpAdmin();
+      const data = Buffer.from("team,n\nEast,1\nWest,2");
+      const { id } = await call("POST", "", { fileName: "Teams.csv", size: data.length });
+      const part = () => call("PUT", `/${id}/parts/0`, data);
+      const finish = () => call("POST", `/${id}/finish`);
+      const status = () => call("GET", `/${id}`);
+      const partial = await interrupt("write", part);
+      await start();
+      if ((await status()).received !== 0) throw Error("A partial part counted.");
+      await part();
+      const assembly = await interrupt("write", finish);
+      await start();
+      if ((await status()).stage !== "sending") throw Error("A partial assembly counted.");
+      await finish();
+      const { token } = await call("POST", `/${id}/preview`, { header: true });
+      const copy = await interrupt("publish", () =>
+        call("POST", `/${id}/confirm`, { token, name: "Teams" }),
+      );
+      // No live server owns the job. Advance just its lease and the
+      // abandoned copy's age so the next server can reclaim them on startup.
+      await on.db.query(
+        "update jobs set lease_expires_at=now()-interval '1 second' where kind='sync' and status='running'",
+      );
+      utimesSync(copy, 1, 1);
+      await start();
+      await until(
+        async () => {
+          const row = await status();
+          if (row.error) throw Error(row.error);
+          return row.stage === "done" && !!row.table;
+        },
+        120000,
+        "No successor published the file.",
+      );
+      const { table } = await status();
+      const answer = await on.ask(0, {
+        type: "native",
+        version: 1,
+        datasourceId: table.source,
+        text: 'SELECT sum(n) FROM "Teams"',
+        tags: [],
+      });
+      const input = join(dirname(partial), "data");
+      const folder = dirname(copy);
+      const copies = readdirSync(folder).filter((file) => file.endsWith(".duckdb"));
+      return {
+        ok:
+          !answer.error &&
+          Number(answer.value) === 3 &&
+          readFileSync(input).equals(data) &&
+          [partial, assembly, copy].every((file) => !existsSync(file)) &&
+          copies.length === 1 &&
+          readdirSync(dirname(partial)).length === 1,
+        lines: [
+          `Killed during a part, assembly and publication. Sum after takeover: ${answer.value}. Copies: ${copies.length}, inputs: ${readdirSync(dirname(partial)).length}.`,
+        ],
+      };
+    } finally {
+      await on.close(keep);
+    }
+  },
+  async upload(url, keep) {
+    const on = await installation(url, "upload");
+    try {
+      for (const index of [0, 1, 2]) await on.start(index);
+      await on.setUpAdmin();
+      const call = async (index, method, path, body) => {
+        const answer = await on.request(index, method, "/api/v1/uploads" + path, body);
+        if (!answer.ok) throw new Error(await answer.text());
+        return answer.json();
+      };
+      const bytes = 4 * 1024 * 1024;
+      const first = Buffer.from("value,n\n" + "station,12\n".repeat(Math.ceil(bytes / 11)));
+      const { id } = await call(0, "POST", "", { fileName: "stations.csv", size: first.length });
+      await call(0, "PUT", `/${id}/parts/0`, first.subarray(0, bytes));
+      await call(1, "PUT", `/${id}/parts/1`, first.subarray(bytes));
+      await call(1, "POST", `/${id}/finish`);
+      const { token, reading } = await call(2, "POST", `/${id}/preview`, {});
+      await call(2, "POST", `/${id}/confirm`, { token, name: "Stations" });
+      let table;
+      await until(
+        async () => {
+          const status = await call(0, "GET", `/${id}`);
+          if (status.error) throw new Error(status.error);
+          table = status.table;
+          return !!table;
+        },
+        120000,
+        "The upload did not publish.",
+      );
+      const answer = await on.ask(0, {
+        type: "native",
+        version: 1,
+        datasourceId: table.source,
+        text: 'SELECT count(*) FROM "Stations"',
+        tags: [],
+      });
+      await on.grantSql(table.source);
+      const people = await on.people(3);
+      const results = await Promise.all(
+        people.map((cookie, index) =>
+          answerOf(
+            on,
+            index,
+            cookie,
+            native(
+              table.source,
+              [
+                'SELECT value,n FROM "Stations"',
+                'SELECT n,value FROM "Stations"',
+                'SELECT n*2 AS doubled,value FROM "Stations"',
+              ][index],
+            ),
+          ),
+        ),
+      );
+      const list = await (await on.request(0, "GET", "/api/v1/uploaded-tables")).json();
+      const more = Buffer.from("value,n,place\nstation,12,North");
+      const draft = await call(1, "POST", "", {
+        fileName: "new.csv",
+        size: more.length,
+        target: { id: list.tables[0].id, mode: "replace", revision: 1 },
+      });
+      await call(2, "PUT", `/${draft.id}/parts/0`, more);
+      await call(0, "POST", `/${draft.id}/finish`);
+      const preview = await call(0, "POST", `/${draft.id}/preview`, { header: true });
+      // A content writer has the shared side. The backend that publishes
+      // must wait for it even if the only change is one added field.
+      const lock = [COLLECTION_TREE_LOCK];
+      await on.db.query("select pg_advisory_lock_shared($1::bigint)", lock);
+      try {
+        await call(1, "POST", `/${draft.id}/confirm`, { token: preview.token, name: "Stations" });
+        await until(
+          async () => {
+            const state = await call(0, "GET", `/${draft.id}`);
+            if (state.stage !== "reading")
+              throw Error(state.error ?? "Added a column without waiting for the content writer.");
+            const { rows } = await on.db.query(
+              "select 1 from pg_locks where locktype='advisory' and not granted and mode='ExclusiveLock' and pg_backend_pid()=any(pg_blocking_pids(pid))",
+            );
+            return rows.length > 0;
+          },
+          120000,
+          "Publication never waited for the content writer.",
+        );
+      } finally {
+        await on.db.query("select pg_advisory_unlock_shared($1::bigint)", lock);
+      }
+      await until(
+        async () => {
+          const state = await call(0, "GET", `/${draft.id}`);
+          if (state.error) throw Error(state.error);
+          return state.stage === "done";
+        },
+        120000,
+        "The added column did not publish.",
+      );
+      return {
+        ok:
+          !answer.error &&
+          Number(answer.value) === reading.rows &&
+          reading.rows === Math.ceil(bytes / 11) &&
+          results.every((r) => !r.error && r.rows === 10000 && r.truncated),
+        lines: [
+          `Three simultaneous readers, rows returned at the limit: ${results.map((r) => (r.error ? describeError(r.error) : r.rows)).join(", ")}. Adding a column waited for the content writer.`,
+          `Parts on 0 and 1, confirmed on 2. Preview saw ${reading.rows} rows, server 0 answered ${answer.error ? describeError(answer.error) : answer.value}.`,
+        ],
+      };
+    } finally {
+      await on.close(keep);
+    }
+  },
   async limit(url, keep) {
     const lines = [];
     let ok = true;

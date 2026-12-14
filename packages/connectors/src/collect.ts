@@ -75,7 +75,10 @@ export interface CollectedColumn {
    * in a numeric column, which then reads as missing).
    */
   lossy?: true;
-  /** Set when not-a-number or infinite values (including infinite dates) became null. */
+  /**
+   * Set when a value that is not finite became null: a number that is not one or is infinite, an
+   * engine's infinite date, and a date or time outside the epoch milliseconds a result holds.
+   */
   nonFinite?: true;
 }
 
@@ -529,12 +532,12 @@ class BooleanBuilder implements Builder {
  */
 type TimeMode = NonNullable<ColumnDecoding["time"]> | "auto";
 
-/** Epoch milliseconds a `Date` can hold; anything further is an engine's "infinity". */
+/** Epoch milliseconds a `Date` can hold. */
 const EPOCH_LIMIT = 8.64e15;
 const WITH_OFFSET =
-  /^(\d{4,6})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?\s*(z|[+-]\d{2}(?::?\d{2}(?::?\d{2})?)?)(\s+\(?bc\)?)?$/i;
+  /^([+-]?\d{4,7})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?\s*(z|[+-]\d{2}(?::?\d{2}(?::?\d{2})?)?)(\s+\(?bc\)?)?$/i;
 const LOCAL =
-  /^(\d{4,6})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?)?(\s+\(?bc\)?)?$/i;
+  /^([+-]?\d{4,7})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?)?(\s+\(?bc\)?)?$/i;
 const INFINITE_TEXT = /^[+-]?infinity$/i;
 /** Text longer than this is not read as a time. */
 const MAX_TIME_TEXT = 100;
@@ -608,6 +611,7 @@ class TimeBuilder implements Builder {
       this.#lossy = true;
       this.#values.push(null);
     } else if (epoch === "non-finite" || !Number.isFinite(epoch) || Math.abs(epoch) > EPOCH_LIMIT) {
+      // An engine's "infinity" (a row valid for ever) must not cost a person the whole answer.
       this.#nonFinite = true;
       this.#values.push(null);
     } else {
@@ -621,7 +625,8 @@ class TimeBuilder implements Builder {
     if (typeof value !== "string") return "bad";
     // No engine writes a time this long; it is not read as one.
     if (value.length > MAX_TIME_TEXT) return "bad";
-    const text = value.trim();
+    // DuckDB places the era next to the day and PostgreSQL after the time.
+    const text = value.trim().replace(/ \(BC\) (\d{2}:.*)$/i, " $1 BC");
     if (INFINITE_TEXT.test(text)) return "non-finite";
     const withOffset = WITH_OFFSET.exec(text);
     if (withOffset) {

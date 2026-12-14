@@ -1107,6 +1107,15 @@ covers. What most often needs care:
   ranges of the stored column), truncation and arithmetic in a zone, and
   `instantAs` when a column of a type without a zone holds instants and an
   instant must be bound as its reading to compare with it as stored.
+- **Columns of SQL questions** (`nativeColumns`). Give quoted names that
+  the engine treats alike the same `key`. Declare names a subquery can
+  make up for a duplicate (`synthetic`), whether even unused duplicates
+  require a column list (`uniqueRequired`), and any case where that list
+  cannot safely rename the outputs (`canPosition`). `describe` must give
+  the original column names in order, including duplicates, without
+  reading result rows. A driver that already plans each statement to
+  learn its columns may take `describeOnly` and stop there. Check this
+  with the engine's own `names` in the compiler tests.
 - **Time types of hand-written questions** (`nativeTimes`): every
   date-and-time type the driver reports for a column of a statement's
   result, as a pattern of its name, and whether it holds instants or
@@ -1745,6 +1754,24 @@ kind keeps. In short:
 Given no mark (a first pull, or one whose columns changed), a pull reads
 in full.
 
+**Full pulls from files.** A table with fixed columns and no key can
+declare `allRows: true` and `key: []` to keep duplicates. It must replace
+the whole table. It cannot split, discover columns or have lookups.
+A batch with `rows: []` can give a `file` with an opaque `id` and a
+versioned `FileReading`. Give no keys, deletes or column changes in that
+batch. The server alone supplies the mapping of ids to immutable local
+files in `WorkingCopyOptions.files`. The kind has no way to name a path.
+
+The writer reads the file one native DuckDB chunk at a time, orders its
+columns by the declaration, and commits its rows and the batch's
+`resume` together. Each file is one batch. A stopped pass can resume
+between files. A row count or conversion inconsistent with the reading
+ends the round. To handle files sent by people, the installation's
+single kind declaring `managedFiles` receives the ordered inputs through
+`SyncedContext.files`. The server includes their identities in the round
+settings and commits the change under the publication claim. Other
+kinds need no file access.
+
 ### What the machinery holds every kind to
 
 Each of these is done by the machinery around a kind, not by the kind,
@@ -2074,3 +2101,22 @@ What every tool must hold to:
 ### What to document
 
 - `docs/architecture.md`: a row in [Tools](architecture.md#tools).
+
+## Checking a web fake against the server
+
+Use `runRequests` in `apps/web/test/requests.ts` on both sides. Each
+step gives an actor, method and path, with a JSON body or the text of
+a binary part when needed. A capture such as `{ $draft: "id" }` binds
+the response's id for later paths and bodies. Only the placeholders,
+status, error code, null replies and selected state are recorded. Keep
+credentials and private data out of the steps.
+
+1. Give a test server and the fake the same starting state. Write the
+   requests once in a script like `scripts/upload-fixtures.mjs`. Its send
+   function chooses a session for each actor.
+2. Register the returned recording in `scripts/engine-fixtures.mjs` and
+   run `pnpm fixtures`. Commit the JSON alongside the web tests.
+3. Parse the recording with `recordedRequests`. Run it with the fake's
+   fetch function and compare all replies, as in `uploads.test.ts`.
+   `pnpm fixtures:check` repeats the server side and fails if the
+   recording is stale.

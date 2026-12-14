@@ -18,7 +18,7 @@ import type {
   TextMatch,
 } from "../dialect.ts";
 import type { NativeLanguage } from "../native/language.ts";
-import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
+import { join, numberOutOfRange, param, raw, render, type Sql, sql, word } from "../sql.ts";
 import { upperTable } from "./case.ts";
 import {
   divisionOperands,
@@ -28,6 +28,7 @@ import {
   ISO_ZONED,
   limitClause,
   NUMBER_GRAMMAR,
+  namedColumns,
   noList,
   nullsLast,
   numberOverflow,
@@ -1084,6 +1085,13 @@ export const influxdb: Dialect = {
     placeholders: { question: false, dollarNumber: true, named: ["$"] },
   },
   defaultTemporalStorage: "instant",
+  nativeColumns: {
+    ...namedColumns,
+    // A column list in DataFusion resolves both x and X to the first one.
+    canPosition: (names) => new Set(names.map((name) => name.toLowerCase())).size === names.length,
+    // The driver already plans with DESCRIBE. Stop there.
+    describe: (text, dialect) => ({ ...render(text, dialect), describeOnly: true }),
+  },
   // InfluxDB's timestamps without a zone are instants on UTC, its `time` among them.
   // A timestamp, with a zone or without: InfluxDB reads one without a zone on UTC.
   nativeTimes: [{ pattern: /^Timestamp\b/, time: "instant" }],
