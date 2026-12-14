@@ -222,11 +222,14 @@ describe("dates", () => {
     expect(result.data).toEqual([expected.getTime(), expected.getTime()]);
   });
 
-  it("turns infinite dates into null with nonFinite", async () => {
-    const result = await one("date", ["infinity", "-infinity"]);
-    expect(result.data).toEqual([null, null]);
-    expect(result.nonFinite).toBe(true);
-  });
+  it.each(["infinity", "-infinity", "5881580-07-10", "5877642-06-25 (BC)"])(
+    "turns the date %s, which a result cannot hold, into null with nonFinite",
+    async (value) => {
+      const result = await one("date", [value, "2024-03-10"]);
+      expect(result.data).toEqual([null, utc("2024-03-10T00:00:00Z")]);
+      expect(result.nonFinite).toBe(true);
+    },
+  );
 
   it("marks text that is not a date", async () => {
     const result = await one("date", ["next tuesday", "2024-13-45x"]);
@@ -277,10 +280,23 @@ describe("date-times without a decoding", () => {
     expect(result.data).toEqual([utc("2024-03-10T07:30:00Z")]);
   });
 
-  it("turns far-off and infinite instants into null with nonFinite", async () => {
-    const result = await one("datetime", ["infinity", 9.3e15, Number.NaN]);
-    expect(result.data).toEqual([null, null, null]);
-    expect(result.nonFinite).toBe(true);
+  it.each(["infinity", 9.3e15, Number.NaN, "294247-01-10 04:00:54.775806"])(
+    "turns the instant %s, which a result cannot hold, into null with nonFinite",
+    async (value) => {
+      const result = await one("datetime", [value]);
+      expect(result.data).toEqual([null]);
+      expect(result.nonFinite).toBe(true);
+    },
+  );
+
+  it("reads an era after the day or after the time and offset", async () => {
+    const result = await one("datetime", [
+      "0001-12-31 (BC) 09:01:00+00",
+      "0001-12-31 09:01:00+00 BC",
+      "0001-12-31 (BC) 09:01:00",
+      "0001-12-31 09:01:00 BC",
+    ]);
+    expect(result.data).toEqual(Array(4).fill(-62135650740000));
   });
 });
 

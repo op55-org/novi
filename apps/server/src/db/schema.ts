@@ -7,9 +7,12 @@ import {
   exprSchema,
   fieldDisplaySchema,
   fieldForeignKeySchema,
+  fileChoicesSchema,
+  fileReadingSchema,
   fingerprintSchema,
   formValueSchema,
   groupMappingSchema,
+  impactSchema,
   jsonSchema,
   parameterSchema,
   publicationSchema,
@@ -589,6 +592,9 @@ export const tables = pgTable(
     description: text("description"),
     kind: text("kind", { enum: TABLE_KINDS }).notNull(),
     visible: boolean("visible").notNull().default(true),
+    /** Only for file-backed tables. A change names the revision its preview began on. */
+    uploadedBy: uuid("uploaded_by"),
+    uploadRevision: integer("upload_revision").notNull().default(0),
     /** False once a sync no longer finds it; true again if it returns. */
     active: boolean("active").notNull().default(true),
     rowEstimate: doublePrecision("row_estimate"),
@@ -1562,4 +1568,61 @@ export const storedResultChunks = pgTable(
     data: bytes("data").notNull(),
   },
   (t) => [primaryKey({ columns: [t.resultId, t.seq] })],
+);
+
+/** The single row serializes reservations and changes to the groups allowed to upload. */
+export const uploadSettings = pgTable("upload_settings", {
+  id: integer("id").primaryKey(),
+  revision: integer("revision").notNull().default(0),
+  source: uuid("source").references(() => dataSources.id, { onDelete: "set null" }),
+});
+/** No row means no capability, including for an installation being upgraded. */
+export const uploadGrants = pgTable("upload_grants", {
+  groupId: uuid("group_id")
+    .primaryKey()
+    .references(() => groups.id, { onDelete: "cascade" }),
+});
+const uploadPlan = z.strictObject({
+  folder: z.string().optional(),
+  hashes: z.record(z.string(), z.string()).optional(),
+  timeZone: z.string().optional(),
+  version: z.literal(1),
+  choices: fileChoicesSchema,
+  reading: fileReadingSchema.optional(),
+  rowsRead: z.int().nonnegative().optional(),
+  token: z.uuid().optional(),
+  groups: z.array(z.string()).optional(),
+  impact: impactSchema.optional(),
+  canQuery: z.boolean().optional(),
+  problem: z.string().nullable().optional(),
+});
+/** A reservation, a pending change or an immutable input of the published copy. */
+export const uploads = pgTable(
+  "uploads",
+  {
+    id: uuid("id").primaryKey(),
+    userId: uuid("user_id").notNull(),
+    source: uuid("source")
+      .notNull()
+      .references(() => dataSources.id, { onDelete: "cascade" }),
+    fileName: text("file_name").notNull(),
+    size: bigint("size", { mode: "number" }).notNull(),
+    parts: integer("parts").array().notNull().default([]),
+    stage: text("stage", {
+      enum: ["sending", "ready", "reading", "published", "done", "failed", "retired"],
+    }).notNull(),
+    mode: text("mode", { enum: ["create", "append", "replace", "remove"] }).notNull(),
+    tableId: uuid("table_id").notNull(),
+    revision: integer("revision").notNull(),
+    physical: text("physical").notNull(),
+    name: text("name").notNull(),
+    plan: document(uploadPlan, "file reading")("plan").notNull(),
+    generation: integer("generation"),
+    error: text("error"),
+    expiresAt: at("expires_at").notNull(),
+  },
+  (t) => [
+    index("uploads_stage_idx").on(t.stage, t.expiresAt),
+    index("uploads_table_idx").on(t.tableId),
+  ],
 );

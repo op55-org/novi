@@ -7,6 +7,7 @@ import { dataSources, fields, syncedCopies, tables } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { queueProfile } from "../pipeline/profile.ts";
 import type { Services } from "../services.ts";
+import { finishPublishedFiles } from "../uploads/copy.ts";
 import { advanceMetadataGeneration } from "./metadata.ts";
 import { humanize, inferSemanticType } from "./naming.ts";
 
@@ -114,6 +115,7 @@ async function applyPage(
   datasourceId: string,
   round: number,
   page: readonly IntrospectedTable[],
+  literalNames: boolean,
 ): Promise<{ read: number; changed: boolean }> {
   if (page.length === 0) return { read: 0, changed: false };
   const names = [...new Set(page.map((table) => table.name))];
@@ -213,7 +215,10 @@ async function applyPage(
     )
     .returning({ id: fields.id });
   if (gone.length > 0) changed = true;
-  if (inserts.length > 0) await tx.insert(fields).values(inserts);
+  if (literalNames) for (const field of inserts) field.displayName = field.name;
+  // Stay under the statement parameter limit when the listing holds several wide tables.
+  for (let i = 0; i < inserts.length; i += 1000)
+    await tx.insert(fields).values(inserts.slice(i, i + 1000));
   return { read: toRead.length, changed };
 }
 
@@ -473,6 +478,7 @@ export async function syncDatasource(
   const { source } = began;
   if (!source) return; // Deleted since the job was queued.
   const { round, schemas: chosen } = source;
+  const files = services.syncedKinds.get(source.engine)?.managedFiles;
   const resumes = services.engines.get(source.engine)?.driver.capabilities.resumesListing === true;
   const tooOld =
     source.startedAt !== null && begun.getTime() - source.startedAt.getTime() >= SYNC_ROUND_MS;
@@ -544,7 +550,14 @@ export async function syncDatasource(
       const progress = { ...progressNow(before?.stoppedBy ?? "time-limit"), through: listed };
       const applied = await transaction(services.db, async (tx) => {
         if (!(await holds(tx)) || !(await holdRound(tx, datasourceId, round))) return null;
-        const result = await applyPage(tx, now, datasourceId, round, page);
+        const result = await applyPage(
+          tx,
+          now,
+          datasourceId,
+          round,
+          page,
+          services.syncedKinds.get(source.engine)?.managedFiles === true,
+        );
         let changed = result.changed;
         for (const schema of finished) {
           if (await retireUnread(tx, now, datasourceId, round, schema)) changed = true;
@@ -599,6 +612,7 @@ export async function syncDatasource(
           syncRound: round + 1,
         })
         .where(eq(dataSources.id, datasourceId));
+      if (files) await finishPublishedFiles(tx, datasourceId);
       return true;
     });
     if (!finished) return roundEnded();
@@ -618,6 +632,13 @@ export async function syncDatasource(
         .set(state)
         .where(stillThisRound)
         .returning({ id: dataSources.id });
+      if (
+        files &&
+        recorded.length &&
+        !signal?.aborted &&
+        (state.syncStatus === "failed" || state.syncStatus === "unfinished")
+      )
+        await finishPublishedFiles(tx, datasourceId, true);
       return recorded.length > 0;
     });
   if (read === 0 && failure !== null) {
@@ -679,6 +700,7 @@ export async function queueDueSyncs(services: Services): Promise<void> {
   const sources = await services.db
     .select({
       id: dataSources.id,
+      engine: dataSources.engine,
       interval: dataSources.syncIntervalMinutes,
       startedAt: dataSources.syncStartedAt,
       progress: dataSources.syncProgress,
@@ -696,6 +718,7 @@ export async function queueDueSyncs(services: Services): Promise<void> {
     if (held) continue;
     const continuing =
       source.progress?.stoppedBy === "time-limit" || source.progress?.stoppedBy === "stopped";
+    if (!continuing && services.syncedKinds.get(source.engine)?.managedFiles) continue;
     const due =
       continuing ||
       source.startedAt === null ||

@@ -1,0 +1,80 @@
+# A first file, a chart, and a colleague who may upload and build questions.
+/
+  click=role=button[name="New" s]
+  click=role=menuitem[name="Upload a file"]
+  expect=css=.upload-drop
+  targets=24::.upload-page, .ui-page-header
+  eval=(() => { const dt = new DataTransfer(); dt.items.add(new File(["area,units,day,carrier\n" + Array.from({length:4200}, (_,i)=>["North","East","West","South"][i%4]+","+(10+i%6)+",2026-01-0"+(i%8+1)+",Rail").join("\n")], "Deliveries.csv")); document.querySelector(".upload-drop").dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true })); })()
+  expect=role=button[name="Create table"]
+  targets=24::.upload-page, .ui-page-header
+  fill=role=textbox[name="Column 1 name"]::Region
+  press=Enter
+  expect=role=combobox[name="Type of Region"]
+  click=role=combobox[name="Type of units"]
+  click=role=option[name="Decimal"]
+  expect=role=button[name="Create table"]
+  targets=24::.upload-page, .ui-page-header
+  wait=300
+  shot=01-preview
+  click=role=button[name="Create table"]
+  expect=css=.viz-grid
+  click=role=button[name="Add a measure"]
+  click=role=option[name="Count of rows"]
+  click=role=button[name="Add a grouping"]
+  click=role=option[name=/^Region/]
+  expect=css=.viz-chart
+  wait=600
+  shot=02-chart
+  goto=/admin/permissions
+  click=role=button[name="Who can upload files"]
+  click=role=switch[name="Everyone"]
+  expect=role=switch[name="Everyone"][checked=true]
+  expect=role=link[name="Set who can see the rows"]
+  targets=24::.perm-upload-trigger, .perm-uploads
+  click=role=link[name="Set who can see the rows"]
+  click=role=combobox[name="What Everyone may do on Uploaded files"]
+  click=role=option[name="can build questions" s]
+  click=role=region[name="Changes not saved"] >> role=button[name="Save changes"]
+  click=role=dialog >> role=button[name="Save changes"]
+  expect-none=role=region[name="Changes not saved"]
+  sign-in=${COLLEAGUE_EMAIL}::${COLLEAGUE_PASSWORD}
+  goto=/upload
+  expect=css=.upload-drop
+  targets=24::.upload-page, .ui-page-header
+  eval=(() => { const dt = new DataTransfer(); dt.items.add(new File(["city,fare\nEdinburgh,46\nAberdeen,24"], "Destinations.csv")); document.querySelector(".upload-drop").dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true })); })()
+  expect=role=button[name="Create table"]
+  targets=24::.upload-page, .ui-page-header
+  expect=text=Rows visible to administrators and Everyone
+  click=role=button[name="Create table"]
+  expect=css=.viz-grid
+  goto=/upload
+  expect=css=.upload-page summary
+  click=css=.upload-page summary
+  expect=css=.upload-page li a
+  targets=24::.upload-page, .ui-page-header
+  click=css=.upload-page li a
+  expect=role=button[name="Rename table"]
+  targets=24::.upload-page, .ui-page-header
+  click=role=button[name="Rename table"]
+  expect=role=textbox[name="Table name"]
+  targets=24::.upload-page, .ui-page-header
+  click=role=button[name="Cancel"]
+  click=role=button[name="Remove table"]
+  expect=text=Remove this table and its files?
+  targets=24::.upload-page, .ui-page-header
+  click=role=button[name="Cancel"]
+  click=role=button[name="Add rows"]
+  expect=css=.upload-drop
+  targets=24::.upload-page, .ui-page-header
+  click=role=button[name="Cancel"]
+  goto=/browse
+  click=role=link[name="Manage Destinations"]
+  click=role=button[name="Replace rows"]
+  expect=css=.upload-drop
+  targets=24::.upload-page, .ui-page-header
+  eval=(() => { const dt = new DataTransfer(); dt.items.add(new File(["city,fare\nManchester,32\nLondon,15"], "More.csv")); document.querySelector(".upload-drop").dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true })); })()
+  expect=role=button[name="Replace rows"]
+  targets=24::.upload-page, .ui-page-header
+  click=role=button[name="Replace rows"]
+  expect=css=.viz-grid
+  expect=text=Manchester

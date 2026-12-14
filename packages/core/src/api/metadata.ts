@@ -33,6 +33,7 @@ import {
 export const tableMetadataSchema = tableWithFieldsSchema.extend({
   /** Opaque identity of this person's effective access and the fields shown in answers. */
   accessKey: z.string().min(1),
+  canManageUpload: z.boolean().optional(),
   access: z.strictObject({
     level: dataLevelSchema,
     /** Whether row policies limit the rows they see. */

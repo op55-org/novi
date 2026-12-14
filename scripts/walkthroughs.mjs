@@ -268,6 +268,20 @@ const WALKTHROUGHS = [
     prepare: { script: "base-map-prepare.mjs" },
   },
   { name: "tables-in-parts", script: "tables-in-parts.mjs" },
+  {
+    name: "upload-a-file",
+    script: "upload-a-file.steps",
+    sizes: "laptop",
+    viewportOnly: true,
+    prepare: { script: "colleague-prepare.mjs", args: ["--people-only"] },
+  },
+  {
+    name: "upload-small",
+    script: "upload-small.steps",
+    prepare: { script: "colleague-prepare.mjs", args: ["--people-only"] },
+    sizes: "phone,zoomed",
+    viewportOnly: true,
+  },
   { name: "public-links", script: "public-links.mjs" },
 ];
 
@@ -622,6 +636,7 @@ async function installation(theme, walkthroughs, options) {
               join("scripts/walkthroughs", each.prepare.script),
               "--base",
               server.base,
+              ...(each.prepare.args ?? []),
               ...(each.prepare.dataDir ? ["--data-dir", dataDir] : []),
             ],
             {

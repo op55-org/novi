@@ -126,6 +126,8 @@ export interface RuleWords {
   empty: string;
   /** A grid reads raw values, including text equal to the missing key. */
   raw?: boolean;
+  /** Date and datetime columns whose default format must distinguish eras. */
+  eras?: ReadonlySet<string>;
 }
 
 const ENGLISH_RULE_WORDS: RuleWords = { empty: "(empty)" };
@@ -156,7 +158,15 @@ export function fieldRulesWithIssues(
   const issues: DisplayIssue[] = [];
   for (const column of columns) {
     const kind = fieldKind(column);
-    rules.push({ match: column.name, ...defaultDisplay(column) });
+    const defaults = defaultDisplay(column);
+    if (words.eras?.has(column.name)) {
+      const date = { year: "numeric", month: "short", day: "numeric", era: "short" } as const;
+      defaults.format =
+        column.baseType === "date"
+          ? date
+          : { ...date, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" };
+    }
+    rules.push({ match: column.name, ...defaults });
     if (column.display !== undefined) {
       const problem = check(column.display, column.name, kind);
       if (problem === undefined)

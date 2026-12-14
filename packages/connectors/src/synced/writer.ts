@@ -1,5 +1,7 @@
+import { NoviError } from "@novi/core";
 import { type EngineHost, GRACE_MS, HostLauncher } from "../host/process.ts";
 import type { EngineWork } from "../types.ts";
+import type { SampleOptions } from "./delimited.ts";
 import {
   type CopyDeclaration,
   checkPlace,
@@ -31,15 +33,19 @@ export class WorkingCopy {
     this.#progress = progress;
   }
 
-  /** Open or resume a working file, giving the writer only the copy's settings. */
+  /**
+   * Open or resume a working file, giving the writer only the copy's settings.
+   * `report` hears how many rows the writer has read of the files it was given.
+   */
   static async open(
     options: WorkingCopyOptions,
     work: EngineWork = { of: options.file },
+    report?: (rows: number) => void,
   ): Promise<WorkingCopy> {
     let progress: Progress = { rows: 0, tablesDone: 0 };
     const host = await launcher.start(
       Math.max(WIDEST_WRITER_MB, options.memoryLimitMb ?? 0),
-      {},
+      { progress: (rows: number) => report?.(rows) },
       async (child) => {
         progress = await child.pipe.call("open", options);
       },
@@ -100,5 +106,32 @@ export class WorkingCopy {
       .catch(() => undefined)
       .then(() => this.#host.kill());
     return this.#closing;
+  }
+}
+
+/** Preview in a disposable writer with no working copy and only one file. */
+export async function previewFile(
+  options: SampleOptions,
+  signal: AbortSignal,
+  timeoutMs: number,
+  work: EngineWork = { of: options.file },
+) {
+  const host = await launcher.start(WIDEST_WRITER_MB, {}, async () => {}, { ...work, signal });
+  const stop = () => void host.kill();
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    if (signal.aborted) stop();
+    return await host.within(timeoutMs, host.pipe.call("sampleFile", options));
+  } catch (error) {
+    // A lost engine's own words are about a question. Here a person waits on a file.
+    if (!host.available && !signal.aborted)
+      throw new NoviError(
+        "unavailable",
+        "The file could not be read this time. Try again. If it keeps happening, upload a smaller file or ask an administrator to check the server’s memory.",
+      );
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", stop);
+    await host.kill();
   }
 }

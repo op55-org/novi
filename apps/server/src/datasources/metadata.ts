@@ -19,6 +19,7 @@ import {
 import { and, asc, eq, getTableColumns, ilike, or, sql } from "drizzle-orm";
 import { type AccessChecker, dataAllows, seesAllRows, unseenSource } from "../access/checker.ts";
 import { tableAllows } from "../access/statements.ts";
+import { canUpload } from "../access/uploads.ts";
 import { queueReads } from "../content/reads.ts";
 import { inIds, inTexts } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
@@ -96,6 +97,7 @@ function describeSummary(row: TableRow, access: TableAccess, forAdmin: boolean):
     partitionKey: row.partitionKey,
     sortKey: row.sortKey,
     access: { level: access.level, rowsLimited: limited },
+    ...(forAdmin && row.uploadedBy ? { canManageUpload: true } : {}),
     ...(forAdmin ? { edited: knownEdits(row.edited, tableEditSchema.options) } : {}),
   };
 }
@@ -220,6 +222,8 @@ export async function tableList(
       ? undefined
       : or(ilike(tables.name, pattern), ilike(tables.displayName, pattern)),
   );
+  const user = checker.subject;
+  let allowed: Promise<boolean> | undefined;
   const part = await judgedPart<TableRow, TableSummary>({
     parts,
     sources: [
@@ -254,7 +258,12 @@ export async function tableList(
         rows.map(async (row) => {
           const access = await seenAccess(checker, row);
           if (!access || (buildable && access.level !== "query")) return null;
-          return describeSummary(row, access, checker.isAdmin);
+          const shown = describeSummary(row, access, checker.isAdmin);
+          if (row.uploadedBy && user.type === "user" && row.uploadedBy === user.userId) {
+            allowed ??= canUpload(services.db, user);
+            if (await allowed) shown.canManageUpload = true;
+          }
+          return shown;
         }),
       );
     },
@@ -529,6 +538,8 @@ export async function updateTable(
     }
     const [current] = await tx.select().from(tables).where(eq(tables.id, id));
     if (!current) throw unseenTable();
+    if (current.uploadedBy && (changes.displayName !== undefined || reset.includes("displayName")))
+      throw new NoviError("invalid-request", "Rename this uploaded table from Browse data.");
     const edited = nextEdits(current.edited, changed, reset);
     const [updated] = await tx
       .update(tables)

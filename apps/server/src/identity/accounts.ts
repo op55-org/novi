@@ -11,6 +11,7 @@ import {
 } from "@novi/core";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { grantStartingContent } from "../access/grants.ts";
+import { canUpload } from "../access/uploads.ts";
 import { createPersonalCollection } from "../content/personal.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
@@ -627,6 +628,7 @@ export async function describeMe(
     groups: groupRows,
     isAdmin: admin,
     can: {
+      uploadFiles: await canUpload(services.db, subject),
       manageDataSources: admin,
       managePeople: admin,
       managePermissions: admin,

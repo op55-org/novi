@@ -38,7 +38,11 @@ describe("adding a data source from nothing", () => {
       within(kinds)
         .getAllByRole("link")
         .map((link) => link.textContent),
-    ).toEqual(ENGINES.map((each) => expect.stringContaining(each.displayName)));
+    ).toEqual(
+      ENGINES.filter((each) => !each.synced?.managedFiles).map((each) =>
+        expect.stringContaining(each.displayName),
+      ),
+    );
     await user.click(within(kinds).getByRole("link", { name: /^DuckDB/ }));
 
     // Connecting with nothing typed marks the name, and takes the person to it.

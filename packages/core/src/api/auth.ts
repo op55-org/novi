@@ -67,6 +67,7 @@ export const meSchema = z.strictObject({
   isAdmin: z.boolean(),
   /** Which administration screens to offer. */
   can: z.strictObject({
+    uploadFiles: z.boolean().optional(),
     manageDataSources: z.boolean(),
     managePeople: z.boolean(),
     managePermissions: z.boolean(),

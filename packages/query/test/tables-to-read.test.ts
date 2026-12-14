@@ -1,7 +1,7 @@
 import type { Query, QueryColumn, RelationInfo, StructuredQuery } from "@novi/core";
 import { call, col, metadataFrom } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { scope, type TableRef, tablesToRead } from "../src/index.ts";
+import { resolve, scope, type TableRef, tablesToRead, withFilterTargets } from "../src/index.ts";
 import { DATASOURCE, orders, ordersQuery, people, products, vendors } from "./fixtures.ts";
 
 /**
@@ -95,6 +95,21 @@ describe("the tables a question's editor reads", () => {
     const { rounds, metadata } = readInRounds(query, everything, questions);
     expect(rounds).toEqual([["public.orders"], ["public.products"]]);
     expect(offeredByKey(query, metadata)).toEqual(["Product"]);
+    const category = col("category", { via: ["product_id"] });
+    const via = { ...query, stages: [{ fields: [category] }] };
+    const missingKey = metadataFrom(
+      [{ ...products, columns: products.columns.filter((c) => c.name !== "id") }, orders],
+      questions,
+    );
+    const wired = withFilterTargets(query, [{ type: "column", stage: 0, column: category }]);
+    for (const reading of [via, wired]) {
+      expect(resolve(reading, metadata).diagnostics.filter((d) => d.severity === "error")).toEqual(
+        [],
+      );
+      expect(resolve(reading, missingKey).diagnostics.some((d) => d.severity === "error")).toBe(
+        true,
+      );
+    }
   });
 
   it("follows a chain of keys a round at a time, as far as the query's own path goes", () => {
@@ -141,6 +156,21 @@ describe("the tables a question's editor reads", () => {
     const { rounds, metadata } = readInRounds(query, [orders, products, vendors]);
     expect(rounds).toEqual([["public.orders"], ["public.products", "public.people"]]);
     expect(offeredByKey(query, metadata)).toEqual(["Product"]);
+    const category = col("category", { via: ["product_id"] });
+    const via = { ...query, stages: [{ fields: [category] }] };
+    const missingKey = metadataFrom(
+      [{ ...products, columns: products.columns.filter((c) => c.name !== "id") }, orders],
+      {},
+    );
+    const wired = withFilterTargets(query, [{ type: "column", stage: 0, column: category }]);
+    for (const reading of [via, wired]) {
+      expect(resolve(reading, metadata).diagnostics.filter((d) => d.severity === "error")).toEqual(
+        [],
+      );
+      expect(resolve(reading, missingKey).diagnostics.some((d) => d.severity === "error")).toBe(
+        true,
+      );
+    }
   });
 
   it("names nothing a page already holds or knows is not there", () => {

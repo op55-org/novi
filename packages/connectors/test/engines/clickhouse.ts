@@ -142,6 +142,19 @@ async function start(): Promise<Engine | Lacking> {
     schema: database,
     comments: true,
     wideDecimals: true,
+    timeBounds: [
+      ["SELECT toDate(0)", 0],
+      ["SELECT toDate(65535)", 65535 * 86400000],
+      ["SELECT toDate32('1900-01-01')", Date.parse("1900-01-01")],
+      ["SELECT toDate32('2299-12-31')", Date.parse("2299-12-31")],
+      ["SELECT toDateTime(0,'UTC')", 0],
+      ["SELECT toDateTime(4294967295,'UTC')", 4294967295000],
+      ["SELECT toDateTime64('1900-01-01 00:00:00',3,'UTC')", Date.parse("1900-01-01")],
+      [
+        "SELECT toDateTime64('2299-12-31 23:59:59.999',3,'UTC')",
+        Date.parse("2299-12-31T23:59:59.999Z"),
+      ],
+    ],
     createdAt: "instant",
     lacks: {
       bytes: "ClickHouse has no binary type",

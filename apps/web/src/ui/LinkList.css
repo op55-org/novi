@@ -76,3 +76,12 @@
     min-height: 48px;
   }
 }
+.ui-link-list__with-action {
+  display: flex;
+  align-items: center;
+  padding-right: var(--space-2);
+}
+.ui-link-list__with-action > .ui-link-list__link {
+  flex: 1;
+  min-width: 0;
+}

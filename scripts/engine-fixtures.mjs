@@ -17,6 +17,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { uploadRequests } from "./upload-fixtures.mjs";
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const check = process.argv.includes("--check");
 
@@ -54,6 +56,11 @@ const kinds = builtinSignInProviders()
 
 let failed = false;
 for (const { file, value, what } of [
+  {
+    file: "apps/web/test/upload-requests.json",
+    value: await uploadRequests(root),
+    what: "upload requests",
+  },
   { file: "apps/web/test/admin/engines.json", value: engines, what: "engines" },
   { file: "apps/web/test/admin/sign-in-kinds.json", value: kinds, what: "sign-in provider kinds" },
   { file: "packages/sql/test/engines/registered.json", value: registered, what: "engines" },

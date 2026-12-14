@@ -29,6 +29,7 @@ import { dataSources, jobs, syncedCopies } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { WouldRepeat } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
+import { copyInputs, failFiles, publishFiles, reportFileRows } from "../uploads/copy.ts";
 import { copyFolder, datasourceSecret } from "./connections.ts";
 import { engineWarning } from "./engine-hosts.ts";
 import { advanceMetadataGeneration } from "./metadata.ts";
@@ -406,6 +407,7 @@ export async function syncCopy(
     secrets,
     folder,
     settings,
+    files: kind.managedFiles === true,
     trace: null,
     held: [],
   };
@@ -479,6 +481,7 @@ interface Run {
   folder: string;
   /** What this sync's round is begun with: see `working.settings`. */
   settings: string;
+  files: boolean;
   /** The answers its service gave, once it connects: for words that hold none of the service's. */
   trace: ServiceTrace | null;
   /** Values its kind holds that are as secret as the form's (`SyncedContext.heldSecret`). */
@@ -497,6 +500,12 @@ async function syncHeld(
 ): Promise<CopyOutcome> {
   const { services, datasourceId, claim, folder } = run;
   const row = taken.row;
+  const inputs = kind.managedFiles ? await copyInputs(services, datasourceId) : null;
+  if (inputs)
+    run.settings = services.secrets.digest(
+      "synced-files",
+      JSON.stringify([run.settings, inputs.pending?.id, Object.keys(inputs.paths)]),
+    );
   // The folder's id, recorded with the copy this sync publishes.
   const madeIn = await claimSyncFolder(services.db, services.config.syncDir);
 
@@ -586,10 +595,14 @@ async function syncHeld(
         file: join(folder, file),
         base,
         tempDirectory: join(folder, `${file}.tmp`),
+        files: inputs?.paths,
       },
       {
         of: datasourceId,
         ended: engineWarning(services.logger, "writing a synced copy", datasourceId),
+      },
+      (rows) => {
+        latest = { ...latest, rows };
       },
     );
   let copy: WorkingCopy;
@@ -627,6 +640,7 @@ async function syncHeld(
             .update(dataSources)
             .set({ syncProgress: progressOf(latest, "time-limit") })
             .where(eq(dataSources.id, datasourceId));
+          if (inputs) await reportFileRows(tx, inputs, latest.rows);
           return { stopJobId: current.stopJobId };
         });
         if (state === null) stop.abort(lostClaim());
@@ -656,7 +670,10 @@ async function syncHeld(
   run.trace = watched.trace;
   run.held = watched.held;
   try {
-    connection = await kind.connect(config, watched.context);
+    connection = await kind.connect(
+      config,
+      inputs ? { ...watched.context, files: inputs.files } : watched.context,
+    );
   } catch (error) {
     await closeAll();
     throw error;
@@ -711,6 +728,14 @@ async function syncHeld(
       );
     }
     const requested = end.stoppedBy === "stopped" && stop.signal.aborted;
+    if (requested && run.files)
+      throw new SyncFailure({
+        error: new NoviError(
+          "query-cancelled",
+          "An administrator stopped this upload. Choose the file again.",
+        ),
+        discard: true,
+      });
     const waitUntil =
       end.stoppedBy === "throttled" ? new Date(now.getTime() + (end.retryAfterMs ?? 60_000)) : null;
     const recorded = await held(services, datasourceId, claim, async (tx) => {
@@ -778,6 +803,14 @@ async function syncHeld(
         if (await exists(from)) await rename(from, to);
         await writeFile(`${to}.json`, JSON.stringify(declaration));
         bytes = (await stat(to)).size;
+        if (inputs) {
+          try {
+            await publishFiles(services, tx, inputs.pending, generation, bytes);
+          } catch (error) {
+            if (isNoviError(error)) throw new SyncFailure({ error, discard: true });
+            throw error;
+          }
+        }
         await tx
           .update(syncedCopies)
           .set({
@@ -912,6 +945,12 @@ async function stoppedServers(run: Run, taken: Taken): Promise<CopyOutcome> {
   const kept =
     taken.row.asOf === null ? "There is no copy to read yet." : "Questions read the copy before.";
   const recorded = await held(services, datasourceId, claim, async (tx) => {
+    if (run.files)
+      await failFiles(
+        tx,
+        datasourceId,
+        "This upload could not finish. Ask an administrator to check the data source.",
+      );
     await tx
       .update(syncedCopies)
       .set({
@@ -1037,6 +1076,7 @@ async function endRound(
   const { services, datasourceId, claim, folder } = run;
   const now = services.clock.now();
   const recorded = await held(services, datasourceId, claim, async (tx) => {
+    if (run.files) await failFiles(tx, datasourceId, unfinishedWords(why, asOf));
     await tx
       .update(syncedCopies)
       .set({
@@ -1142,6 +1182,16 @@ async function fail(run: Run, rows: number, requests: number, failure: Failure):
   const recorded = await held(services, datasourceId, claim, async (tx, current) => {
     const working = current.working;
     if (failure.discard && working !== null) discarded = working.file;
+    if (run.files) {
+      // A lost writer can resume with the same immutable files. Keep the
+      // reservation only while this job has another attempt to do so.
+      const [job] = await tx
+        .select({ attempt: jobs.attempts, limit: jobs.maxAttempts })
+        .from(jobs)
+        .where(eq(jobs.id, run.jobId));
+      if (failure.discard || !job || job.attempt >= job.limit)
+        await failFiles(tx, datasourceId, message);
+    }
     await tx
       .update(syncedCopies)
       .set({

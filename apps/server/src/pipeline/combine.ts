@@ -47,6 +47,7 @@ import { eq } from "drizzle-orm";
 import { engineWarning } from "../datasources/engine-hosts.ts";
 import { dataSources } from "../db/schema.ts";
 import type { CombiningEngine } from "../engines.ts";
+import type { Services } from "../services.ts";
 import type { CachedResult } from "./cache.ts";
 import { type Executed, type ExecutionControl, OwnRefusal, TurnClock } from "./executions.ts";
 import type { MemoryHold } from "./memory.ts";
@@ -191,7 +192,14 @@ export function dialectOf(context: RunContext, datasourceId: string): Dialect | 
  * registered.
  */
 export function optionsFor(context: RunContext, dialect: Dialect | undefined): ResolveOptions {
-  const { services } = context.env;
+  return sourceOptions(context.env.services, dialect);
+}
+
+/** Functions available at a source and when combining several sources. */
+export function sourceOptions(
+  services: Pick<Services, "pipeline" | "engines">,
+  dialect: Dialect | undefined,
+): ResolveOptions {
   const pipeline = services.pipeline;
   const combining = services.engines.combining();
   return {

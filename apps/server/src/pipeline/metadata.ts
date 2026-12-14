@@ -185,6 +185,14 @@ export class SourceMetadata {
     return this.#loaded.get(tableKey(ref)) ?? undefined;
   }
 
+  /** In a private scope, resolve against a proposed schema or a removal.
+   * An overlay cannot introduce a table or change its access. */
+  async preview(ref: TableRef, relation: RelationInfo | null) {
+    await this.load([ref]);
+    const current = this.get(ref);
+    if (current) this.#loaded.set(tableKey(ref), relation ? { ...current, relation } : null);
+  }
+
   /** Loads the active tables among `refs` that were not looked up before, with their fields. */
   async load(refs: readonly TableRef[]): Promise<void> {
     const wanted = new Map<string, TableRef>();

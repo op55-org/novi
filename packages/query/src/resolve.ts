@@ -53,7 +53,7 @@ import type {
   StageOutput,
   ViaJoin,
 } from "./resolved.ts";
-import { commonType, familyOf, literalProblem, literalType, ordered } from "./types.ts";
+import { commonType, compatible, familyOf, literalProblem, literalType, ordered } from "./types.ts";
 
 export interface ResolveOptions {
   /** The functions expressions may call; the built-in set when absent. */
@@ -1184,6 +1184,15 @@ class ViaResolver {
         at,
         "unknown-foreign-key",
         `${relation.displayName} has no column named ${target.column}.`,
+      );
+      return undefined;
+    }
+    // The join a key makes is the comparison `=` makes, and is refused where that would be.
+    if (!compatible(key.baseType, targetColumn.baseType)) {
+      this.resolver.report(
+        at,
+        "type-mismatch",
+        `${key.displayName} cannot be looked up in ${relation.displayName}: ${targetColumn.displayName} there holds another kind of value. Check the link between them in the data model.`,
       );
       return undefined;
     }

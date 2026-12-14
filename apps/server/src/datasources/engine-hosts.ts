@@ -6,7 +6,11 @@ import type { Logger } from "../platform/logger.ts";
 /** An engine's exit for the operator, without the work's key, paths, statements or values. */
 export function engineWarning(
   logger: Logger,
-  work: "writing a synced copy" | "creating sample data" | "combining data sources",
+  work:
+    | "writing a synced copy"
+    | "reading an uploaded file"
+    | "creating sample data"
+    | "combining data sources",
   datasourceId?: string,
 ) {
   return ({ cause, signal, code, waiting }: EngineEnd) =>

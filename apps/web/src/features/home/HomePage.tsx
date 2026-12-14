@@ -95,22 +95,33 @@ function GettingStarted() {
     );
   }
   const noData = canConnect && sources.data?.datasources.length === 0;
+  const upload = me.can.uploadFiles ? (
+    <ButtonLink to="/upload" search={{}}>
+      {t("Upload a file")}
+    </ButtonLink>
+  ) : null;
   return noData ? (
     <EmptyState
       title={t("Connect your data")}
       action={
-        <ButtonLink to="/admin/datasources" variant="primary">
-          {t("Add a data source")}
-        </ButtonLink>
+        <div className="home-actions">
+          <ButtonLink to="/admin/datasources" variant="primary">
+            {t("Add a data source")}
+          </ButtonLink>
+          {upload}
+        </div>
       }
     />
   ) : (
     <EmptyState
       title={t("Ask your first question")}
       action={
-        <ButtonLink to="/question/new" search={{}} variant="primary">
-          {t("New question")}
-        </ButtonLink>
+        <div className="home-actions">
+          <ButtonLink to="/question/new" search={{}} variant="primary">
+            {t("New question")}
+          </ButtonLink>
+          {upload}
+        </div>
       }
     />
   );

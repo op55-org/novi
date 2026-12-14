@@ -6,8 +6,10 @@ import {
   type RouteInput,
   runRoutes,
 } from "@novi/core";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { tables } from "../src/db/schema.ts";
 import { revisionOf, type TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
@@ -45,7 +47,7 @@ import { buildWorld, type World } from "./support/world.ts";
  */
 
 /** What a revision is of, by what a route's path names. */
-type Kind = "collection" | "dashboard" | "question" | "card";
+type Kind = "collection" | "dashboard" | "question" | "card" | "upload";
 
 /** A thing a person may not see, and the request a route is sent for it at a revision. */
 interface Thing {
@@ -85,6 +87,39 @@ const SAMPLES: Record<
     input: (thing: Thing, revision: number) => { params: object; body: object };
   }
 > = {
+  "POST /api/v1/uploads": {
+    kind: "upload",
+    input: (thing, revision) => ({
+      params: {},
+      body: {
+        fileName: "salaries.csv",
+        size: 8,
+        target: { id: thing.id, mode: "replace", revision },
+      },
+    }),
+  },
+  "PATCH /api/v1/uploaded-tables/:id": {
+    kind: "upload",
+    input: (thing, revision) => ({ params: { id: thing.id }, body: { revision, name: "Pay" } }),
+  },
+  "DELETE /api/v1/uploaded-tables/:id": {
+    kind: "upload",
+    input: (thing, revision) => ({
+      params: { id: thing.id },
+      body: {
+        revision,
+        impact: {
+          names: [],
+          filters: [],
+          policies: [],
+          metadata: [],
+          signature: "",
+          others: 0,
+          columns: [],
+        },
+      },
+    }),
+  },
   "PATCH /api/v1/collections/:id": {
     kind: "collection",
     input: (thing, revision) => ({ params: { id: thing.id }, body: { revision, name: "x" } }),
@@ -214,7 +249,19 @@ beforeAll(async () => {
   const revision = (kind: "collection" | "dashboard" | "question", id: string) => () =>
     revisionOf(world.server, kind, id);
   // The viewer may open Shared and the overview; not Finance, nor hr's data.
+  // The fake engine need only expose the management metadata. Every allowed
+  // request here is deliberately stale and must stop before reading a file.
+  await world.server.services.db
+    .update(tables)
+    .set({ uploadedBy: (await admin.me()).user.id, uploadRevision: 1 })
+    .where(eq(tables.id, ids.salaries));
   things.push(
+    {
+      kind: "upload",
+      label: "an uploaded table only its sender and administrators can change",
+      id: ids.salaries,
+      revision: async () => 1,
+    },
     {
       kind: "collection",
       label: "a collection they may not open",

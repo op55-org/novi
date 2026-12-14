@@ -62,6 +62,7 @@ import {
 import { changeLine, type EffectContext, effectLine, effectOf, grantTarget } from "./effects.tsx";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
 import { RowPolicy } from "./RowPolicy.tsx";
+import { UploadPermissions } from "./UploadPermissions.tsx";
 import { useGrantDraft } from "./useGrantDraft.ts";
 import {
   dataLevelWords,
@@ -78,7 +79,7 @@ export function DataPermissionsPage() {
   const list = sources.data?.datasources ?? [];
   const chosen = list.find((source) => source.id === search.source) ?? list[0];
   return (
-    <PermissionsScreen view="data">
+    <PermissionsScreen view="data" actions={<UploadPermissions />}>
       {sources.isPending ? (
         <ListSkeleton label={t("Loading data sources")} />
       ) : sources.data === undefined ? (

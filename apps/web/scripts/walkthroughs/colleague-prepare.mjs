@@ -18,8 +18,12 @@ const PEOPLE = [
 ];
 
 function parseArgs(argv) {
-  const options = { base: null };
+  const options = { base: null, peopleOnly: false };
   for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--people-only") {
+      options.peopleOnly = true;
+      continue;
+    }
     const value = argv[i + 1];
     if (argv[i] === "--base" && value) options.base = value.replace(/\/$/, "");
     else throw new Error(`Unknown or incomplete option ${argv[i]}.`);
@@ -87,7 +91,7 @@ function questions(datasourceId) {
 }
 
 async function main() {
-  const { base } = parseArgs(process.argv.slice(2));
+  const { base, peopleOnly } = parseArgs(process.argv.slice(2));
   const email = process.env.NOVI_SCREENSHOT_EMAIL;
   const password = process.env.NOVI_SCREENSHOT_PASSWORD;
   if (!email || !password)
@@ -111,6 +115,8 @@ async function main() {
     console.log(`export ${person.key}_EMAIL=${person.email}`);
     console.log(`export ${person.key}_PASSWORD=${PASSWORD}`);
   }
+
+  if (peopleOnly) return;
 
   // Casey's earlier questions, in Casey's own collection: only Casey can open them.
   const casey = client(base);

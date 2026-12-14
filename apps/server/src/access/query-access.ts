@@ -1,5 +1,4 @@
 import {
-  call,
   type DataLevel,
   dataLevels,
   isNoviError,
@@ -10,7 +9,7 @@ import {
   type Query,
   type QueryColumn,
 } from "@novi/core";
-import { filterTargets, outputColumns, parameterFits } from "@novi/query";
+import { filterTargets, outputColumns, parameterFits, withFilterTargets } from "@novi/query";
 import type { Executor } from "../db/database.ts";
 import { inspectAccess, lowestLevel } from "../pipeline/authorize.ts";
 import { targetKey } from "../pipeline/parameters.ts";
@@ -161,12 +160,12 @@ export async function authorizeWire(
   if (query.type !== "structured" || !stage) {
     throw refuse(`${named} is wired to a column the card's question does not have.`);
   }
-  const stages = query.stages.slice();
-  stages[target.stage] = {
-    ...stage,
-    filters: [...(stage.filters ?? []), call("not-null", [target.column])],
-  };
-  const graph = await authorizeWired(services, checker, { ...query, stages }, parameter);
+  const graph = await authorizeWired(
+    services,
+    checker,
+    withFilterTargets(query, [target]),
+    parameter,
+  );
   // Every column of every data source the card reads, as its run resolves them.
   const provider = graph.metadata.provider(graphColumns(graph), "visible", undefined, (id) =>
     graph.sources.get(id),

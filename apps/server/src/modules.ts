@@ -7,6 +7,7 @@ import { registerJobs } from "./jobs/schedule.ts";
 import { registerPipeline } from "./pipeline/routes.ts";
 import type { Services } from "./services.ts";
 import { registerSharing } from "./sharing/routes.ts";
+import { registerUploads } from "./uploads/routes.ts";
 
 /**
  * The server's API areas beyond identity, and its background work. Each
@@ -15,6 +16,7 @@ import { registerSharing } from "./sharing/routes.ts";
  */
 export function registerModules(router: Router, services: Services): void {
   registerAccessRoutes(router, services);
+  registerUploads(router, services);
   registerContentRoutes(router, services);
   registerDatasourceRoutes(router, services);
   registerPipeline(router, services);

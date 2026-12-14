@@ -29,6 +29,8 @@ import { t } from "../i18n/index.ts";
 
 export interface CallOptions {
   signal?: AbortSignal | undefined;
+  /** A binary request part sent as-is, within this session. */
+  part?: Blob;
 }
 
 /**
@@ -167,7 +169,10 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     // a page on another site cannot add without a preflight Novi never allows.
     if (!SAFE_METHODS.has(method)) headers["X-Novi-Request"] = "1";
     const init: RequestInit = { method, headers, credentials: "same-origin" };
-    if (body !== undefined) {
+    if (body instanceof Blob) {
+      headers["Content-Type"] = "application/octet-stream";
+      init.body = body;
+    } else if (body !== undefined) {
       headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(body);
     }
@@ -203,7 +208,13 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
         input?.params as Record<string, string | number> | undefined,
         input?.query as Record<string, unknown> | undefined,
       );
-      const response = await send(url, contract.method, input?.body, "application/json", signal);
+      const response = await send(
+        url,
+        contract.method,
+        callOptions?.part ?? input?.body,
+        "application/json",
+        signal,
+      );
       if (!response.ok) return fail(response, contract.access !== "public", signal);
 
       let json: unknown;

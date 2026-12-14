@@ -4,6 +4,7 @@ import { basename } from "node:path";
 import type { DuckDBConnection, DuckDBInstance, DuckDBValue } from "@duckdb/node-api";
 import { isNoviError, type Json, NoviError } from "@novi/core/engine";
 import { messageOf } from "../errors.ts";
+import { loadFile } from "./delimited.ts";
 import { copyNames, RESERVED_PREFIX } from "./names.ts";
 import type {
   PullBatch,
@@ -178,6 +179,8 @@ export interface TableStart {
 }
 
 export interface WorkingCopyOptions {
+  /** Only these opaque ids may be handed to the writer by a pull. */
+  files?: Record<string, string> | undefined;
   /** The working file (named `work-…`): gone on with when it exists, else made from `base`. */
   file: string;
   /**
@@ -305,6 +308,8 @@ export function storedType(column: Pick<SyncedColumn, "type" | "scale">): string
       return "BOOLEAN";
     case "date":
       return "DATE";
+    case "local":
+      return "TIMESTAMP";
     case "instant":
       return "TIMESTAMPTZ";
     case "json":
@@ -563,6 +568,13 @@ function textOf(
     case "date":
       if (typeof value === "string" && DAY.test(value)) return value;
       throw wrong("a day (YYYY-MM-DD)");
+    case "local":
+      if (
+        typeof value === "string" &&
+        /^\d{4}-\d{2}-\d{2}[ T]\d\d:\d\d(:\d\d(\.\d+)?)?$/.test(value)
+      )
+        return value;
+      throw wrong("a date and time");
     case "instant":
       if (typeof value === "number" && Number.isFinite(value)) {
         const date = new Date(value);
@@ -594,7 +606,15 @@ function checkTable(table: SyncedTable): void {
     seen.add(folded);
   }
   const byName = new Map(table.columns.map((column) => [column.name, column]));
-  if (table.key.length === 0) throw fail("it has no key");
+  if (table.allRows) {
+    if (
+      table.key.length ||
+      table.splitBy ||
+      table.openColumns ||
+      table.columns.some((c) => c.lookup)
+    )
+      throw fail("a table keeping every row must have fixed columns and no key");
+  } else if (table.key.length === 0) throw fail("it has no key");
   if (
     table.splitBy !== undefined &&
     table.key.some((key) => {
@@ -718,6 +738,7 @@ export class WorkingCopy {
   readonly #baseMemoryMb: number;
   #memoryMb: number;
   #closed = false;
+  #files = new Map<string, string>();
 
   private constructor(
     file: string,
@@ -852,7 +873,9 @@ export class WorkingCopy {
           ]);
         }
       }
-      return new WorkingCopy(options.file, instance, connection, states, memoryMb);
+      const copy = new WorkingCopy(options.file, instance, connection, states, memoryMb);
+      copy.#files = new Map(Object.entries(options.files ?? {}));
+      return copy;
     } catch (error) {
       connection.closeSync();
       instance.closeSync();
@@ -1221,10 +1244,10 @@ export class WorkingCopy {
         `The pull of ${given} replaces rows by "${replacesGiven.kind === "from" ? replacesGiven.column : ""}", which is not one of its columns.`,
       );
     }
-    if (state.table.splitBy !== undefined && replaces.kind !== "table") {
+    if ((state.table.allRows || state.table.splitBy !== undefined) && replaces.kind !== "table") {
       throw new NoviError(
         "internal",
-        `The pull of ${given} is not a full read, which is the only read a split table takes.`,
+        `The pull of ${given} is not a full read, which is the only read this table takes.`,
       );
     }
     const staged = replaces.kind !== "rows";
@@ -1477,7 +1500,7 @@ export class WorkingCopy {
    * its new columns, its rows (to the stage, or replacing those of the same
    * key), and the keys it deletes. Returns how many rows it wrote.
    */
-  async write(given: string, batch: PullBatch): Promise<number> {
+  async write(given: string, batch: PullBatch, progress?: (rows: number) => void): Promise<number> {
     const name = this.#nameOf(given);
     const state = this.#need(name);
     const pull = state.pull;
@@ -1523,7 +1546,7 @@ export class WorkingCopy {
     }
     let unfit = false;
     try {
-      return await this.#writeBatch(name, given, state, pull, batch, place, () => {
+      return await this.#writeBatch(name, given, state, pull, batch, place, progress, () => {
         unfit = true;
       });
     } catch (error) {
@@ -1540,6 +1563,7 @@ export class WorkingCopy {
     pull: PullState,
     batch: PullBatch,
     place: string,
+    progress: ((rows: number) => void) | undefined,
     unfit: () => void,
   ): Promise<number> {
     return this.#transaction(name, async () => {
@@ -1551,6 +1575,40 @@ export class WorkingCopy {
           "datasource-unavailable",
           `The service led the sync of ${given} back to a place it had already read, so the sync stopped rather than read it again and again. The copy before is kept.`,
         );
+      }
+      if (batch.file) {
+        const file = this.#files.get(batch.file.id);
+        if (
+          !file ||
+          !state.table.allRows ||
+          pull.replaces.kind !== "table" ||
+          batch.rows.length ||
+          batch.columns ||
+          batch.keys ||
+          batch.deletes
+        ) {
+          throw new NoviError(
+            "datasource-unavailable",
+            "This file is not an input of this table.",
+            { details: { discardWorking: true } },
+          );
+        }
+        const appender = await this.#connection.createAppender(stageName(name), "main", WORK);
+        let read = 0;
+        const before = this.rows;
+        try {
+          await loadFile(file, batch.file.reading, state.table.columns, (chunk) => {
+            appender.appendDataChunk(chunk);
+            read += chunk.rowCount;
+            if (read % 65536 === 0) progress?.(before + read);
+          });
+        } finally {
+          appender.closeSync();
+        }
+        state.rows += read;
+        pull.resume = batch.resume;
+        await this.#save(name, state);
+        return read;
       }
       const columns = pulledColumns(state.table);
       const keyColumns = state.table.key.map(
@@ -1777,7 +1835,7 @@ export class WorkingCopy {
     const stage = stageTable(name);
     const one = async (sql: string, values: DuckDBValue[] = []) =>
       (await this.#connection.runAndReadAll(sql, values)).getRowsJson();
-    await this.#keepLast(name, table);
+    if (!table.allRows) await this.#keepLast(name, table);
     const declared = new Set((state.declared ?? columns).map((column) => column.name));
     // What may be left out of what is made: the columns an open table found (not those it
     // declares); every column but the key, of each part of a split table.
@@ -2138,6 +2196,7 @@ function typeWords(column: Pick<SyncedColumn, "type" | "scale">): string {
       return "true or false";
     case "date":
       return "days";
+    case "local":
     case "instant":
       return "times";
     case "json":

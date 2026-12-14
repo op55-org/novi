@@ -94,10 +94,10 @@ docker compose -f deploy/compose.yaml logs novi   # the setup link
   Give Novi a database of its own; it creates its tables at startup.
 - Any number of Novi containers may share one database. Give them one
   shared folder for `NOVI_SYNC_DIR` (a shared volume) if they serve
-  [synced sources](#azure-devops-boards): each copy is a file there.
+  [synced sources](#azure-devops-boards), including [uploads](#uploaded-files). Each copy and every uploaded part is a file there.
 
-**What several servers share.** Servers on one database share nothing but
-it, and through it they act as one installation:
+**What several servers share.** Servers act as one installation through
+the application database and, for synced sources, the sync folder.
 
 | Shared | So that |
 | --- | --- |
@@ -963,6 +963,52 @@ Without it, those tests are skipped and say so, and so are the
 walkthroughs that use it: adding an InfluxDB source (`admin-influxdb`),
 and writing InfluxQL in the SQL editor on one (`influxdb-sql`).
 
+### Uploaded files
+
+To let a group send UTF-8 CSV, tab, pipe or semicolon delimited files,
+use **Who can upload files** on the data permissions page. Set who can
+build questions separately on **Uploaded files**. See
+[how a file becomes a table](architecture.md#uploaded-files).
+
+Give each record as many fields as the heading. Novi accepts one
+extra unquoted empty field at the end of a row, as in `1,North,` below
+`id,city`. A quoted empty field counts. Blank lines are skipped but count
+toward the line number, as do line breaks inside quotes. Without a heading,
+two of the first three records must agree on a width when they differ.
+If the reader cannot identify the offending record, it reports a file
+problem without a line number.
+
+Use years 0001–9999 in the file. The earliest instant is
+`0001-01-01T00:00+14:59`, which falls in 1 BC on the UTC clock.
+See the [readings and result limits](architecture.md#uploaded-files).
+
+Give each server the same settings. The units here are powers of 1,024.
+
+| Environment variable | Default | Range and meaning |
+| --- | --- | --- |
+| `NOVI_UPLOAD_FILE_MB` | 200 | 1–10,240 MB for one file |
+| `NOVI_UPLOAD_TOTAL_GB` | 10 | 1–65,536 GB for reserved files, retained originals and the published copy together |
+| `NOVI_UPLOAD_COLUMNS` | 2,000 | 1–2,000 columns before any are left out |
+
+The total is checked on reservation and again with the size of the
+finished copy. Leave extra disk space for assembly, the working copy and
+older generations still in use. Keep the sync folder private to Novi.
+It holds company data in plain files. The `uploads` subfolder holds both
+parts and original inputs needed to rebuild tables, under generated ids.
+An unused reservation lasts two minutes. Each received part and final
+assembly give a draft an hour. At most three uploads per
+person and twelve in all can be active. Leaving the upload page gives a
+draft back at once; closing its tab leaves it for the hour, and a person
+whose three places are all held by such drafts is told that their own
+uploads are unfinished and when they are cleared. Each server also limits concurrent
+receivers to three per person and twelve in all, preview writers to two
+per person and four in all. A preview or file read uses a private DuckDB
+reader with a 384 MB memory setting in addition to the copy writer when
+publishing. A proxy must pass the content length of each part and allow
+4 MB bodies. The server must receive each within 30 seconds. A row can
+use up to 2,000,000 bytes. The [preview sample](architecture.md#uploaded-files)
+holds up to 12 rows, 2,400 cells and 1 MiB of row arrays.
+
 ### Azure DevOps Boards
 
 Experimental: built against Microsoft's documentation and a stand-in
@@ -1691,6 +1737,13 @@ In both modes, also keep:
 - **Files used as data sources.** SQLite and DuckDB files in the `files`
   folder (the `files` volume of the compose file) and in `NOVI_FILE_ROOTS`
   are not in the database. Restore them at the same paths.
+
+- **Synced sources and uploads.** Stop all servers together and take a
+  consistent copy of the database and all of `NOVI_SYNC_DIR`, including
+  its identity file, the `uploads` folder and the published copies. If the
+  folder is outside the data directory, include it separately. Restore
+  them together before starting any server. A database dump alone cannot
+  recover an uploaded file.
 
 ## Locked out
 

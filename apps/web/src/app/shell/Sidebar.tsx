@@ -10,7 +10,13 @@ import { UserMenu } from "./UserMenu.tsx";
 
 /** Whether a person may open any administration screen. */
 export function canAdminister(me: ReturnType<typeof useMe>): boolean {
-  return me.isAdmin || Object.values(me.can).some(Boolean);
+  return (
+    me.isAdmin ||
+    me.can.manageDataSources ||
+    me.can.managePeople ||
+    me.can.managePermissions ||
+    me.can.manageSettings
+  );
 }
 
 /** The app's sidebar: New, Home, Browse data, the collections, and at the bottom Admin and the person. */

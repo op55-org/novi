@@ -789,3 +789,35 @@ describe("reading a service's XML", () => {
     ).toThrow(/The document could not be read \(it is too large\)/);
   });
 });
+
+describe("an input the server alone may name", () => {
+  const records = { ...table("records", ["number"], []), allRows: true };
+  it("refuses a path offered as a file id and discards the working copy", async () => {
+    await withCopy([records], async (copy) => {
+      await copy.begin("records", wholeTable);
+      await expect(
+        copy.write("records", {
+          resume: 1,
+          rows: [],
+          file: {
+            id: "../../other.csv",
+            reading: {
+              version: 1,
+              rows: 1,
+              delimiter: ",",
+              header: true,
+              columns: [
+                { name: "number", type: "integer", scale: 0, omit: false, emptyInvalid: false },
+              ],
+            },
+          },
+        }),
+      ).rejects.toMatchObject({ details: { discardWorking: true } });
+    });
+  });
+  it("a pull without a key must replace the entire table", async () => {
+    await withCopy([records], async (copy) => {
+      await expect(copy.begin("records", { kind: "rows" })).rejects.toThrow();
+    });
+  });
+});

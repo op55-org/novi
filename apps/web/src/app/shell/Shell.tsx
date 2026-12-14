@@ -39,6 +39,7 @@ export function Shell() {
   const phone = useMediaQuery(PHONE);
 
   const [crumbsTarget, setCrumbsTarget] = useState<HTMLElement | null>(null);
+  const [uploadStart, setUploadStart] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const returnFromDrawer = useReturnFocus(drawerOpen && phone);
@@ -66,13 +67,19 @@ export function Shell() {
     () => ({
       crumbsTarget,
       collapsed: narrow && !phone,
+      uploadStart,
+      newUpload: () => {
+        setDrawerOpen(false);
+        setUploadStart((n) => n + 1);
+        void navigate({ to: "/upload", search: {} });
+      },
       openSearch: () => setSearchOpen(true),
       newCollection: (parentId) =>
         setCreating({ kind: "collection", in: parentId ?? defaultPlace() }),
       newDashboard: (collectionId) =>
         setCreating({ kind: "dashboard", in: collectionId ?? defaultPlace() }),
     }),
-    [crumbsTarget, narrow, phone, defaultPlace],
+    [crumbsTarget, narrow, phone, defaultPlace, navigate, uploadStart],
   );
 
   // A new page: close the drawer, and move focus to the page so assistive

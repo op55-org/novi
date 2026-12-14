@@ -1,8 +1,9 @@
 import { join } from "node:path";
 import { createSyncedKindRegistry } from "@novi/connectors";
-import { isNoviError, NoviError, newId } from "@novi/core";
+import { isNoviError, NoviError, newId, UPLOAD_PART_BYTES, uploadRoutes } from "@novi/core";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { except } from "hono/combine";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { publicSettings } from "./access/public-links.ts";
@@ -110,7 +111,7 @@ export interface NoviApp {
 }
 
 /** Largest request body accepted: dashboards with many cards fit well within it. */
-const BODY_LIMIT_BYTES = 4 * 1024 * 1024;
+const BODY_LIMIT_BYTES = UPLOAD_PART_BYTES;
 
 export function createApp(deps: AppDependencies): NoviApp {
   const clock = deps.clock ?? systemClock;
@@ -225,14 +226,19 @@ export function createApp(deps: AppDependencies): NoviApp {
     });
   });
   app.use("*", securityHeaders(deps.config));
+  // The generic limiter buffers streams without a known length. Parts apply
+  // the same limit after authentication, before and during the streamed write.
   app.use(
     "/api/*",
-    bodyLimit({
-      maxSize: BODY_LIMIT_BYTES,
-      onError: () => {
-        throw new NoviError("invalid-request", "The request is too large.");
-      },
-    }),
+    except(
+      uploadRoutes.part.path,
+      bodyLimit({
+        maxSize: BODY_LIMIT_BYTES,
+        onError: () => {
+          throw new NoviError("invalid-request", "The request is too large.");
+        },
+      }),
+    ),
   );
   app.use("/api/*", crossSiteCheck(deps.config));
   // A server whose database a newer release upgraded serves nothing but its health: not
