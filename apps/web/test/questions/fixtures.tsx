@@ -140,6 +140,7 @@ export const datasource: DatasourceSummary = {
         escapeStrings: false,
         dollarQuotes: false,
         identifiers: ['"', "`", "["],
+        identifierCase: "insensitive",
         dashCommentNeedsSpace: false,
         hashComments: false,
         nestedBlockComments: false,

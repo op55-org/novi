@@ -1,3 +1,5 @@
+import { CompletionContext } from "@codemirror/autocomplete";
+import { EditorState } from "@codemirror/state";
 import { metadataRoutes, type TableMetadata } from "@novi/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -9,8 +11,9 @@ import {
   tableByIdQuery,
   tableKey,
 } from "../src/api/index.ts";
+import { catalogCompletion } from "../src/features/questions/sql/completion.ts";
 import { sqlCatalog } from "../src/features/questions/sql/source.ts";
-import { customers, DATASOURCE, orders } from "./questions/fixtures.tsx";
+import { customers, DATASOURCE, datasource, orders } from "./questions/fixtures.tsx";
 import { tableFieldsAnswer, tableListAnswer } from "./tables.ts";
 import { type Call, ok, refuse, Wire } from "./wire.ts";
 
@@ -280,4 +283,60 @@ it("looks up SQL names and prefixes inside the schema with the declared case rul
   expect((await catalog.table({ schema: "d1", name: "casename" }, true))?.name).toBe("CaseName");
   expect(await catalog.table({ schema: null, name: "ORDERS" }, true)).toBeUndefined();
   expect(await catalog.table({ schema: "d1", name: "casename" })).toBeUndefined();
+});
+
+it("checks a table again after a refusal on saved choices without declaring it missing", async () => {
+  const client = createQueryClient();
+  const wire = new Wire((call) =>
+    call.method === "POST"
+      ? tableFieldsAnswer([orders], call.body)
+      : refuse(404, "not-found", "The list is unavailable."),
+  );
+  vi.stubGlobal("fetch", wire.fetch);
+  const catalog = sqlCatalog(client, DATASOURCE);
+  expect((await catalog.fields(orders)).length).toBeGreaterThan(0);
+  await expect(
+    client.fetchQuery(
+      apiQuery(metadataRoutes.questions, { params: { id: DATASOURCE }, query: { limit: 50 } }),
+    ),
+  ).rejects.toMatchObject({ code: "not-found" });
+  expect((await catalog.fields(orders)).length).toBeGreaterThan(0);
+  expect(wire.callsTo("POST", /fields$/)).toHaveLength(2);
+});
+
+it("offers the right kind of SQL name through the editor and its paged catalog", async () => {
+  const syntax = datasource.languages?.[0]?.syntax;
+  if (!syntax) throw new Error("The SQL fixture needs syntax.");
+  const tables = many(112, DATASOURCE).map((table, i) => ({
+    ...table,
+    schema: `d${String(i).padStart(3, "0")}`,
+    name: "orders",
+    fields: table.fields.map((field) => ({ ...field, name: `only_${i}_${field.name}` })),
+  }));
+  tables.push(
+    { ...orders, schema: "orders", name: "items" },
+    { ...customers, schema: "d001", name: "CaseName" },
+  );
+  const wire = new Wire((call) =>
+    call.method === "POST" ? tableFieldsAnswer(tables, call.body) : tableListAnswer(tables, call),
+  );
+  vi.stubGlobal("fetch", wire.fetch);
+  const complete = catalogCompletion(sqlCatalog(createQueryClient(), DATASOURCE), {
+    ...syntax,
+    identifierCase: "insensitive",
+  });
+  const offered = async (doc: string) => {
+    const result = await complete(
+      new CompletionContext(EditorState.create({ doc }), doc.length, true),
+    );
+    return result?.options.map((choice) => choice.label) ?? [];
+  };
+  expect(await offered("select * from orders.")).toEqual(["items"]);
+  expect(await offered("select * from d111.ord")).toEqual(["orders"]);
+  expect(await offered("select * from d001.orders join d111.orders o on o.")).toContain(
+    "only_111_id",
+  );
+  expect(await offered("select * from D111.ORDERS o where o.")).toContain("only_111_id");
+  expect(await offered("select * from d001.casename x where x.")).toContain("id");
+  expect(await offered("select * from orders o where o.")).toEqual([]);
 });
