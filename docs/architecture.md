@@ -319,7 +319,8 @@ are versioned and parsed at the database boundary.
 - **Share.** Build one candidate publication as the reader and compare
   its full document with each link by JSON value. A difference, including
   a change to which cards can be published, marks the link as showing
-  an older version. The installation-wide list skips this comparison.
+  an older version. When no replacement can be built, the link can
+  still be stopped. The installation-wide list skips this comparison.
 - **Confirm.** Rebuild the document at repeatable read. Require the same
   target revision and a keyed digest of the publisher, copy and omissions.
   Lock the target and included questions against concurrent edits. Replacing
@@ -330,9 +331,8 @@ are versioned and parsed at the database boundary.
   After republication a card or choice conflict cancels outstanding
   requests and triggers one fresh document read. Keep compatible choices
   by filter id. A failed read or another conflict waits for Reload.
-  Saved questions resolve
-  only inside the copy. A missing table can prevent one card from running
-  while the others still answer.
+  Saved questions resolve only inside the copy. A missing table can
+  prevent one card from running while the others still answer.
 
 ## Queries
 

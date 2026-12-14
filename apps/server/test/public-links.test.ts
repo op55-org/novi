@@ -464,7 +464,15 @@ describe("a published copy", () => {
     const salary = cards.find((c) => c.kind === "question" && c.filters.includes("amount"));
     if (salary?.kind !== "question") throw new Error("Missing salary card");
     expect(await answer(guest, link, publicationId, salary.id)).toMatchObject({ rowCount: 3 });
+    const standalone = { kind: "question" as const, id: ids.salariesQuestion };
+    const direct = await makeLink(admin, standalone);
     await db.update(tables).set({ active: false }).where(eq(tables.id, ids.salaries));
+    // A question that can no longer be published must still offer revocation.
+    const listed = (await admin.ok(manage.list, { query: standalone })).links.find(
+      (l) => l.id === direct.id,
+    );
+    expect(listed).toMatchObject({ changed: false, revision: 1 });
+    await admin.ok(manage.stop, { params: { id: direct.id }, body: { linkRevision: 1 } });
     expect(await answer(guest, link, publicationId, salary.id)).toBe(
       "This question cannot be shown.",
     );

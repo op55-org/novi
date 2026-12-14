@@ -74,6 +74,21 @@ export function reviewQueries(before: Publication | undefined, after: Publicatio
   return { changes, queries };
 }
 
+/** A refused query or copy can be left out. Operational failures must surface. */
+export function cannotPublish(error: unknown) {
+  return (
+    isNoviError(error) &&
+    [
+      "not-found",
+      "forbidden",
+      "invalid-request",
+      "invalid-query",
+      "conflict",
+      "unsupported",
+    ].includes(error.code)
+  );
+}
+
 /** Build and authorize the exact same document for a preview and for its confirmation. */
 export async function publication(services: Services, subject: UserSubject, target: HistoryTarget) {
   const { name, revision } = await publishable(services.db, subject, target);
@@ -154,19 +169,7 @@ export async function publication(services: Services, subject: UserSubject, targ
       for (const wired of wires) inspect(wired);
       if (card) cards.push(card);
     } catch (error) {
-      if (
-        !card ||
-        !isNoviError(error) ||
-        ![
-          "not-found",
-          "forbidden",
-          "invalid-request",
-          "invalid-query",
-          "conflict",
-          "unsupported",
-        ].includes(error.code)
-      )
-        throw error;
+      if (!card || !cannotPublish(error)) throw error;
       omitted.push(label);
     }
   };

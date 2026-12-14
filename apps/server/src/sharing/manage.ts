@@ -27,7 +27,7 @@ import { hashToken } from "../platform/tokens.ts";
 import { audit } from "../services/audit.ts";
 import { bumpCounter } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
-import { publication, reviewQueries } from "./publication.ts";
+import { cannotPublish, publication, reviewQueries } from "./publication.ts";
 
 type Manager = Actor & { subject: UserSubject };
 const conflict = () =>
@@ -94,9 +94,16 @@ async function readLinks(services: Services, subject: UserSubject, target?: Hist
       await publishable(db, subject, target);
       return { links: [] };
     }
-    const { copy } = await publication(services, subject, target);
-    // Compare jsonb by value in the database so a list never brings back N large copies.
-    changed = sql<boolean>`${publicLinks.copy} <> ${JSON.stringify(copy)}::jsonb`;
+    try {
+      const { copy } = await publication(services, subject, target);
+      // Compare by value in the database so a list never brings back N large copies.
+      changed = sql<boolean>`${publicLinks.copy} <> ${JSON.stringify(copy)}::jsonb`;
+    } catch (error) {
+      if (!cannotPublish(error)) throw error;
+      // Still require access to the item. If its query cannot be published,
+      // Share must keep Stop sharing available without offering a replacement.
+      await publishable(db, subject, target);
+    }
   }
   const rows = await db
     .select({
