@@ -3,6 +3,7 @@ import { createSyncedKindRegistry } from "@novi/connectors";
 import { isNoviError, NoviError, newId, UPLOAD_PART_BYTES, uploadRoutes } from "@novi/core";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { except } from "hono/combine";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { builtinTools } from "./agents/builtin.ts";
@@ -222,24 +223,19 @@ export function createApp(deps: AppDependencies): NoviApp {
     });
   });
   app.use("*", securityHeaders(deps.config));
-  // The body limiter buffers requests of unknown size. A file part must stream
-  // directly into its private file. Browsers give a Blob its byte length.
-  app.use(uploadRoutes.part.path, async (c, next) => {
-    if (
-      c.req.method === "PUT" &&
-      (!c.req.header("content-length") || c.req.header("transfer-encoding"))
-    )
-      throw new NoviError("invalid-request", "Send each part with its length, at most 4 MB.");
-    await next();
-  });
+  // The generic limiter buffers streams without a known length. Parts apply
+  // the same limit after authentication, before and during the streamed write.
   app.use(
     "/api/*",
-    bodyLimit({
-      maxSize: BODY_LIMIT_BYTES,
-      onError: () => {
-        throw new NoviError("invalid-request", "The request is too large.");
-      },
-    }),
+    except(
+      uploadRoutes.part.path,
+      bodyLimit({
+        maxSize: BODY_LIMIT_BYTES,
+        onError: () => {
+          throw new NoviError("invalid-request", "The request is too large.");
+        },
+      }),
+    ),
   );
   app.use("/api/*", crossSiteCheck(deps.config));
   // A server whose database a newer release upgraded serves nothing but its health: not

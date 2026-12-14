@@ -326,7 +326,7 @@ export function registerUploads(router: Router, services: Services) {
     status(services, subject, await begin(services, subject, body)),
   );
   router.route(uploadRoutes.part, async ({ subject, params, c }) =>
-    receive(subject.userId, () => part(services, subject, params.id, params.part, c.req.raw.body)),
+    receive(subject.userId, () => part(services, subject, params.id, params.part, c.req.raw)),
   );
   router.route(uploadRoutes.finish, async ({ subject, params }) =>
     receive(subject.userId, async () =>

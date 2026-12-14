@@ -1539,6 +1539,7 @@ export const uploadGrants = pgTable("upload_grants", {
     .references(() => groups.id, { onDelete: "cascade" }),
 });
 const uploadPlan = z.strictObject({
+  folder: z.string().optional(),
   hashes: z.record(z.string(), z.string()).optional(),
   timeZone: z.string().optional(),
   version: z.literal(1),

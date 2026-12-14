@@ -45,7 +45,13 @@ afterAll(async () => {
 });
 const begin = (size: number, client = admin) =>
   client.ok(routes.begin, { body: { fileName: "rows.csv", size } });
-async function send(id: string, body: string | Uint8Array<ArrayBuffer>, index = 0, client = admin) {
+async function send(
+  id: string,
+  body: string | Uint8Array<ArrayBuffer>,
+  index = 0,
+  client = admin,
+  length: number | null = Buffer.byteLength(body),
+) {
   const res = await server.app.request(`/api/v1/uploads/${id}/parts/${index}`, {
     method: "PUT",
     body,
@@ -54,7 +60,7 @@ async function send(id: string, body: string | Uint8Array<ArrayBuffer>, index = 
       origin: ORIGIN,
       cookie: client.cookie ?? "",
       "content-type": "application/octet-stream",
-      "content-length": String(Buffer.byteLength(body)),
+      ...(length === null ? {} : { "content-length": String(length) }),
     },
   });
   return { status: res.status, body: await res.json() };
@@ -128,7 +134,19 @@ it("counts complete parts once, in any order, with bounded writes and an hour's 
   await admin.ok(routes.discard, { params: { id: full.id } });
   const { id } = await begin(UPLOAD_PART_BYTES + 1);
   const params = { id };
+  const config = server.services.config;
+  const shared = config.syncDir;
+  try {
+    config.syncDir = join(folder, "unshared");
+    expect((await send(id, "z", 1)).body).toMatchObject({ error: { code: "unavailable" } });
+  } finally {
+    config.syncDir = shared;
+  }
+  expect((await send(id, "z", 1, admin, null)).status).toBe(400);
+  expect((await send(id, "zz", 1, admin, 1)).status).toBe(400);
+  expect((await send(id, "z", 1, colleague)).status).toBe(404);
   expect((await send(id, "z", 1)).body).toEqual({ received: 1 });
+  expect((await send(id, "bb", 1)).status).toBe(400);
   expect((await send(id, "b", 1)).body).toEqual({ received: 1 });
   expect((await admin.call(routes.finish, { params })).status).toBe(400);
   expect((await send(id, new Uint8Array(UPLOAD_PART_BYTES + 1))).status).toBe(400);

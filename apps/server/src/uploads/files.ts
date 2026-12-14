@@ -12,7 +12,7 @@ import {
 } from "@novi/core";
 import { and, eq, gt, inArray, lt, or, sql } from "drizzle-orm";
 import { managedTable, requireUpload } from "../access/uploads.ts";
-import { claimSyncFolder, ownsSyncFolder } from "../datasources/sync-folder.ts";
+import { claimSyncFolder, ownsSyncFolder, syncFolderId } from "../datasources/sync-folder.ts";
 import type { Executor } from "../db/database.ts";
 import { DB_NOW, interval } from "../db/now.ts";
 import { dataSources, syncedCopies, uploadSettings, uploads } from "../db/schema.ts";
@@ -123,7 +123,13 @@ export async function begin(
   await requireUpload(services.db, user);
   const problem = fileProblem(body.fileName, body.size, services.config.uploads.fileBytes);
   if (problem) throw new NoviError("invalid-request", problem);
-  await claimSyncFolder(services.db, services.config.syncDir);
+  // This only starts a draft. The sender's authority and the table
+  // revision are checked again at review, confirmation and publication.
+  const target = body.target ? await managedTable(services.db, user, body.target.id) : null;
+  if (body.target && !target)
+    throw new NoviError("not-found", "There is no such uploaded table, or you cannot change it.");
+  if (target && target.uploadRevision !== body.target?.revision) throw changed();
+  const folderId = await claimSyncFolder(services.db, services.config.syncDir);
   return transaction(services.db, async (tx) => {
     const settings = await holdUploads(tx);
     const active = await tx
@@ -138,8 +144,6 @@ export async function begin(
       .from(syncedCopies)
       .where(eq(syncedCopies.datasourceId, source));
     await checkSpace(tx, services.config.uploads.totalBytes, body.size + (copy?.bytes ?? 0));
-    const target = body.target ? await managedTable(tx, user, body.target.id) : null;
-    if (body.target && (!target || target.uploadRevision !== body.target.revision)) throw changed();
     const [row] = await tx
       .insert(uploads)
       .values({
@@ -160,7 +164,7 @@ export async function begin(
         physical: target?.name ?? "",
         tableId: target?.id ?? newId(),
         revision: target?.uploadRevision ?? 0,
-        plan: { version: 1, choices: {} },
+        plan: { version: 1, choices: {}, folder: folderId },
         expiresAt: expires,
       })
       .returning();
@@ -181,6 +185,14 @@ export const changed = () =>
     "This table or its permissions changed. Open it again to check before saving.",
   );
 
+async function checkFolder(services: Services, row: Upload) {
+  if (row.plan.folder !== (await syncFolderId(services.config.syncDir)))
+    throw new NoviError(
+      "unavailable",
+      "This server cannot see the upload folder. Ask the operator to share the sync folder between servers.",
+    );
+}
+
 /** Only one chunk is retained while its write is pending. Temporary files are
  * private to a request until an entire part has arrived and the row is locked. */
 export async function part(
@@ -188,7 +200,7 @@ export async function part(
   user: UserSubject,
   id: string,
   index: number,
-  body: ReadableStream<Uint8Array> | null,
+  { body, headers }: Pick<Request, "body" | "headers">,
   held?: (bytes: number) => void,
 ) {
   await requireUpload(services.db, user);
@@ -196,9 +208,16 @@ export async function part(
   const size = partSize(row.size, index);
   const wrong = () =>
     new NoviError("invalid-request", "Send this part again with the expected size, at most 4 MB.");
-  if (!body || !size) throw wrong();
+  if (
+    !body ||
+    !size ||
+    headers.has("transfer-encoding") ||
+    Number(headers.get("content-length")) !== size
+  )
+    throw wrong();
   if (row.parts.includes(index)) return { received: received(row) };
   if (row.stage !== "sending") throw changed();
+  await checkFolder(services, row);
   await mkdir(folder(services, id), { recursive: true, mode: 0o700 });
   const temp = temporary(services, id);
   try {
@@ -252,6 +271,7 @@ export async function finish(services: Services, user: UserSubject, id: string) 
   await requireUpload(services.db, user);
   const row = await own(services.db, user, id);
   if (row.stage !== "sending") return row;
+  await checkFolder(services, row);
   if (received(row) !== row.size)
     throw new NoviError(
       "invalid-request",
