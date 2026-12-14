@@ -222,7 +222,7 @@ export function Combobox({
             input.current?.focus();
           }}
         >
-          <div className="ui-combobox__search">
+          <div className="ui-combobox__search ui-list-search">
             <Search aria-hidden />
             <input
               ref={input}

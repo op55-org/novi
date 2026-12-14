@@ -750,6 +750,7 @@ function AddException({
     >
       <PopoverTrigger asChild>
         <IconButton
+          className="ui-list-target ui-list-square"
           size="compact"
           label={t("Different access to a table or schema for {group}", { group: group.name })}
           icon={<Plus />}
@@ -807,7 +808,13 @@ function AddException({
             options={scopeChoices()}
           />
           <div className="perm-condition__actions">
-            <Button type="submit" variant="primary" size="compact" disabled={place === null}>
+            <Button
+              className="ui-list-target"
+              type="submit"
+              variant="primary"
+              size="compact"
+              disabled={place === null}
+            >
               {t("Add")}
             </Button>
           </div>

@@ -16,6 +16,7 @@ import {
   listEnd,
   PageHeader,
   SkeletonText,
+  useListPlace,
 } from "../../ui/index.ts";
 import { useDatasources } from "../questions/metadata.ts";
 import { rememberTable } from "../questions/recent.ts";
@@ -29,6 +30,10 @@ import { buildsQuestions, newQuestionSearch } from "../questions/start.ts";
  */
 export function BrowsePage() {
   const me = useMe();
+  const keep = useListPlace();
+  const at = ({ target, currentTarget }: { target: EventTarget; currentTarget: Element }) => {
+    if (target instanceof Element) keep(target.closest("a"), currentTarget);
+  };
   const datasources = useDatasources();
   const sources = datasources.data?.datasources ?? [];
   return (
@@ -59,7 +64,8 @@ export function BrowsePage() {
           headingLevel={2}
         />
       ) : (
-        <div className="browse">
+        // biome-ignore lint/a11y/noStaticElementInteractions: tracks the focused or hovered link without adding another control.
+        <div className="browse" onMouseMove={at} onFocus={at}>
           {sources.map((source) => (
             <Source key={source.id} source={source} />
           ))}
@@ -113,7 +119,7 @@ function Source({ source }: { source: DatasourceSummary }) {
         <LinkList label={t("Tables in {source}", { source: source.name })}>
           {listed.map((table) => (
             <LinkListItem
-              key={`${table.schema ?? ""}.${table.name}`}
+              key={table.id}
               link={
                 <Link
                   to="/question/new"

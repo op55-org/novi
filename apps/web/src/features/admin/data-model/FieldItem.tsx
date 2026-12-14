@@ -176,7 +176,7 @@ export function FieldItem({ field, tableId, datasourceId }: FieldItemProps) {
           <SaveError save={visibility} />
         </div>
         <IconButton
-          className="dm-field__toggle"
+          className="dm-field__toggle ui-list-target ui-list-square"
           size="compact"
           variant="quiet"
           icon={<ChevronDown />}

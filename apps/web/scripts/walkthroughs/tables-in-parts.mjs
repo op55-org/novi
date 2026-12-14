@@ -1,0 +1,241 @@
+// Chrome supplies real geometry, scroll anchoring and focus. Delay reads
+// independently of one another without making the server sleep.
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as wait } from "node:timers/promises";
+import { chromium } from "playwright-core";
+
+const option = (name) => process.argv[process.argv.indexOf(name) + 1];
+const base = option("--base");
+const out = option("--out");
+const files = join(option("--data-dir"), "files");
+mkdirSync(files, { recursive: true });
+mkdirSync(out, { recursive: true });
+
+const browser = await chromium.launch({ channel: "chrome" });
+const errors = [];
+try {
+  const admin = await browser.newContext({ baseURL: base });
+  const send = async (path, data) => {
+    const response = await admin.request.fetch(`/api/v1/${path}`, {
+      method: data ? "POST" : "GET",
+      data,
+      headers: { Origin: base, "X-Novi-Request": "1" },
+    });
+    assert.ok(response.ok(), `${path} returned ${response.status()}`);
+    return response.json();
+  };
+  await send("auth/sign-in", {
+    email: process.env.NOVI_SCREENSHOT_EMAIL,
+    password: process.env.NOVI_SCREENSHOT_PASSWORD,
+  });
+  async function warehouse(name, count) {
+    const path = join(files, `${name}.sqlite`);
+    const db = new DatabaseSync(path);
+    try {
+      db.exec("begin");
+      for (let i = 0; i < count; i++) {
+        const number = String(i).padStart(4, "0");
+        db.exec(`create table "t${number}" (id integer primary key, label text)`);
+      }
+      db.exec("commit");
+    } finally {
+      db.close();
+    }
+    const { id } = await send("datasources", {
+      name,
+      engine: "sqlite",
+      settings: { path },
+      access: "query",
+      profiling: false,
+    });
+    for (;;) {
+      const { sync } = await send(`datasources/${id}`);
+      if (sync.status === "failed") throw new Error("Could not sync the walkthrough tables.");
+      if (sync.lastSyncedAt) return id;
+      await wait(100);
+    }
+  }
+  const wide = await warehouse("A warehouse", 5001);
+  const other = await warehouse("B warehouse", 30);
+  const storageState = await admin.storageState();
+  for (const viewport of [
+    { width: 1280, height: 820 },
+    { width: 390, height: 844 },
+  ]) {
+    const context = await browser.newContext({
+      baseURL: base,
+      storageState,
+      viewport,
+      hasTouch: viewport.width === 390,
+      colorScheme: option("--themes"),
+      reducedMotion: "reduce",
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(12000);
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("console", (message) => {
+      if (!["error", "warning"].includes(message.type())) return;
+      if (message.location().url.includes(`${wide}/table-list`) && message.text().includes("503"))
+        return;
+      errors.push(message.text());
+    });
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const shot = (name) => page.screenshot({ path: join(out, `${viewport.width}-${name}.png`) });
+    const stable = () =>
+      page.evaluate(
+        () =>
+          new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+      );
+    async function place(row, method) {
+      await row.waitFor();
+      if (method === "pointer") await row.hover();
+      else if (await row.evaluate((e) => e.matches("a"))) await row.focus();
+      else await page.keyboard.press("ArrowDown");
+      await stable();
+      const { x, y } = await row.boundingBox();
+      const point = { x: x + 34, y: y + 16 };
+      if (method === "pointer") await page.mouse.move(point.x, point.y);
+      const check = async () => {
+        await stable();
+        const after = await row.boundingBox();
+        assert.ok(Math.abs(after.y - y) < 1, `${method} moved from ${y} to ${after.y}`);
+        assert.ok(
+          await row.evaluate(
+            (row, { method, x, y }) =>
+              method === "pointer"
+                ? row.contains(document.elementFromPoint(x, y))
+                : row === document.activeElement ||
+                  row.id === document.activeElement.getAttribute("aria-activedescendant"),
+            { method, ...point },
+          ),
+        );
+      };
+      await check();
+      return {
+        check,
+        choose: () =>
+          method === "pointer" ? page.mouse.click(point.x, point.y) : page.keyboard.press("Enter"),
+      };
+    }
+    for (const method of ["pointer", "keyboard"]) {
+      // SQLite has no schemas. Supply two controlled schema pages above
+      // its real table choices, each released with the same row active.
+      const parts = [Promise.withResolvers(), Promise.withResolvers()];
+      let asked = 0;
+      const schemas = `**/${wide}/schemas?*`;
+      await page.route(schemas, async (route) => {
+        const i = asked++;
+        await parts[i].promise;
+        await route.fulfill({
+          json: {
+            schemas: Array.from({ length: 50 }, (_, j) => ({
+              name: `schema${i * 50 + j}`,
+              tableCount: 1,
+            })),
+            nextCursor: i === 0 ? "next" : null,
+          },
+        });
+      });
+      await page.goto(`/admin/permissions?source=${wide}`);
+      await page
+        .getByRole("button", { name: /Different access/ })
+        .first()
+        .click();
+      const trigger = page.getByRole("combobox", { name: "Schema or table" });
+      await trigger.click();
+      const row = page.getByRole("option", { name: "T0001", exact: true });
+      const held = await place(row, method);
+      for (const [i, part] of parts.entries()) {
+        if (i === 1) {
+          assert.equal(asked, 1);
+          // Ask without moving the pointer or the search field's focus.
+          await page
+            .getByRole("group", { name: "Schemas", exact: true })
+            .getByRole("button", { name: "Show more" })
+            .evaluate((button) => button.click());
+        }
+        part.resolve();
+        await page.getByRole("option", { name: `The schema${i * 50 + 49} schema` }).waitFor();
+        await held.check();
+      }
+      await shot(`picker-${method}`);
+      await held.choose();
+      await page.getByRole("listbox", { name: "Schema or table" }).waitFor({ state: "hidden" });
+      assert.equal(await trigger.textContent(), "T0001");
+      await page.unroute(schemas);
+
+      const waits = [Promise.withResolvers(), Promise.withResolvers()];
+      const paths = [wide, other].map((id) => `**/${id}/table-list*`);
+      for (const [i, path] of paths.entries()) {
+        await page.route(path, async (route) => {
+          const response = await route.fetch();
+          await waits[i].promise;
+          await route.fulfill({ response });
+        });
+      }
+      await page.goto("/browse");
+      const link = page.getByRole("link", { name: /^Customers/ }).first();
+      const browse = await place(link, method);
+      const expected = await link.getAttribute("href");
+      for (const [i, gate] of waits.entries()) {
+        gate.resolve();
+        await page
+          .getByRole("list", { name: `Tables in ${i ? "B" : "A"} warehouse` })
+          .getByRole("link")
+          .first()
+          .waitFor();
+        await browse.check();
+      }
+      await shot(`browse-${method}`);
+      await browse.choose();
+      await page.waitForURL(new URL(expected, base).href);
+      for (const path of paths) await page.unroute(path);
+    }
+    const reads = [];
+    await page.route(`**/${wide}/table-list*`, async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      const cursor = query.get("cursor");
+      if (query.get("limit") === "100") return route.continue();
+      reads.push(cursor);
+      if (cursor && reads.length === 2)
+        return route.fulfill({
+          status: 503,
+          json: { error: { code: "unavailable", message: "Try again." } },
+        });
+      await route.continue();
+    });
+    await page.goto(`/admin/data-model/${wide}`);
+    await page
+      .getByRole("link", { name: /^T0000/ })
+      .first()
+      .click();
+    await button("More about Label").click();
+    await page.getByRole("combobox", { name: "What Label points to" }).click();
+    const list = page.getByRole("listbox", { name: "What Label points to" });
+    await list.getByRole("option", { name: /^T0049/ }).waitFor();
+    const input = page.getByRole("combobox", { name: "Search tables" });
+    await wait(500);
+    assert.deepEqual(reads, [null]);
+    assert.ok(await list.evaluate((e) => e.clientHeight >= 100));
+    await list.evaluate((e) => {
+      e.scrollTop = e.scrollHeight;
+    });
+    await button("Retry").click();
+    await list.getByRole("option", { name: /^T0099/ }).waitFor();
+    await wait(500);
+    assert.ok(reads[1]);
+    assert.deepEqual(reads, [null, reads[1], reads[1]]);
+    assert.ok(await input.evaluate((e) => e === document.activeElement));
+    await shot("retry");
+    console.log(
+      `${viewport.width}: both arrivals stayed in place for click and Enter. One first part, one failure and one Retry. Search has focus.`,
+    );
+    await context.close();
+  }
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+}

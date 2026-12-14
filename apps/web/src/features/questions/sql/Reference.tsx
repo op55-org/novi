@@ -46,6 +46,7 @@ export function TableList({ datasourceId, onTable, onField, label, fieldFilter }
   return (
     <div className="sql-tables">
       <TextField
+        className="ui-list-search"
         size="compact"
         icon={<Search />}
         value={search}

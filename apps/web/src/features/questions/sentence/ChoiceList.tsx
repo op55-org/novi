@@ -118,7 +118,7 @@ export function ChoiceList({
   let index = -1;
   return (
     <div className={cx("question-choices", className)}>
-      <div className="question-choices__search">
+      <div className="question-choices__search ui-list-search">
         <Search aria-hidden />
         <input
           ref={input}

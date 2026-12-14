@@ -231,9 +231,9 @@ describe("the data model", () => {
           .textContent,
       ).toContain("ID"),
     );
-    expect(
-      screen.getByRole("combobox", { name: "What Customer ID points to" }).textContent,
-    ).toBe("Customers (public.customers)");
+    expect(screen.getByRole("combobox", { name: "What Customer ID points to" }).textContent).toBe(
+      "Customers (public.customers)",
+    );
     // The key's table was read by its name, through the page's cache.
     expect(api.callsTo("POST", /tables\/fields$/).map((call) => call.body)).toContainEqual({
       tables: [{ schema: "public", name: "customers" }],

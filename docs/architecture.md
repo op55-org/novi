@@ -1587,9 +1587,13 @@ level and whether rows are limited.
 
 The page reads each list with `useListParts`, or several together with
 `useListsParts`. A part belongs to its route, source, search and cursor.
-The boundary inside the list asks for the next part when it comes into
-view. An empty part with a cursor reads on immediately. A failed part
-waits for Retry, which asks only for that cursor. Searches use the route's
+The next part is read when the person scrolls to its boundary or asks
+for more. A list that fills its view waits there, even if the boundary
+stays visible. An empty part with a cursor reads on immediately. A
+failed part waits for Retry, which asks only for that cursor and keeps
+focus in the list. Pickers and Browse keep the row under the pointer
+or keyboard at the same height in its scrollport, measuring after the
+browser has anchored the page. That correction never asks for more. Searches use the route's
 200-character limit. SQL completion reads the statement with the template
 lexer. A dot in a table position scopes the search to that schema.
 In a field position the qualifier can be an alias or a table name.

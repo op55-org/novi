@@ -41,6 +41,7 @@ export { LinkList, LinkListItem } from "./LinkList.tsx";
 export { LoadMore, listEnd, useShownPart } from "./LoadMore.tsx";
 export { Logo, LogoMark } from "./Logo.tsx";
 export { fold, matches, scrollOptionIntoView, useListNavigation } from "./listbox.ts";
+export { useListPlace } from "./listPlace.ts";
 export { Markdown } from "./Markdown.tsx";
 export { ContextMenu, Menu, type MenuEntry, useItemsLoading } from "./Menu.tsx";
 export { Notice } from "./Notice.tsx";
