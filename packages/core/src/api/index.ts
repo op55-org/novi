@@ -18,3 +18,4 @@ export * from "./runs.ts";
 export * from "./search.ts";
 export * from "./settings.ts";
 export * from "./sign-in.ts";
+export * from "./uploads.ts";

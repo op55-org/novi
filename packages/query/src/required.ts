@@ -148,10 +148,13 @@ export function followsForeignKeys(query: Query): boolean {
 /** Every `via` path the first stage uses. */
 function viaPaths(stage: Stage): string[][] {
   const paths: string[][] = [];
-  const visit = (expr: Expr) =>
-    walkExpr(expr, (node) => {
-      if (node.type === "column" && node.via) paths.push(node.via);
-    });
+  visitStage(stage, (node) => {
+    if (node.type === "column" && node.via) paths.push(node.via);
+  });
+  return paths;
+}
+function visitStage(stage: Stage, each: (node: Expr) => void) {
+  const visit = (expr: Expr) => walkExpr(expr, each);
   for (const join of stage.joins ?? []) visit(join.on);
   for (const part of [
     ...(stage.custom ?? []),
@@ -163,5 +166,48 @@ function viaPaths(stage: Stage): string[][] {
   for (const filter of stage.filters ?? []) visit(filter);
   for (const field of stage.fields ?? []) visit(field);
   for (const order of stage.orderBy ?? []) if (order.by.type !== "output") visit(order.by);
-  return paths;
+}
+
+/** Whether a question reading this table may use any changed field. A native
+ * statement or a foreign-key path can depend on a column without naming it directly. */
+export function usesTableColumns(
+  query: Query,
+  source: string,
+  table: string,
+  changed: ReadonlySet<string>,
+): boolean {
+  if (query.type === "native") return true;
+  let direct = false;
+  for (const [index, stage] of query.stages.entries()) {
+    const aliases = new Set<string | undefined>();
+    if (
+      index === 0 &&
+      query.datasourceId === source &&
+      query.source.type === "table" &&
+      query.source.table === table
+    )
+      aliases.add(undefined);
+    for (const join of stage.joins ?? []) {
+      if (
+        join.source.type === "table" &&
+        (join.source.datasourceId ?? query.datasourceId) === source &&
+        join.source.table === table
+      )
+        aliases.add(join.alias);
+    }
+    if (!aliases.size) continue;
+    direct = true;
+    if (!stage.fields && !stage.aggregations?.length && !stage.breakouts?.length) return true;
+    let used = false;
+    visitStage(stage, (node) => {
+      if (
+        node.type === "column" &&
+        ((aliases.has(node.join) && changed.has(node.name)) ||
+          node.via?.some((name) => changed.has(name)))
+      )
+        used = true;
+    });
+    if (used) return true;
+  }
+  return !direct;
 }

@@ -1,7 +1,7 @@
 import type { Query, QueryColumn, RelationInfo, StructuredQuery } from "@novi/core";
 import { call, col, metadataFrom } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { scope, type TableRef, tablesToRead } from "../src/index.ts";
+import { scope, type TableRef, tablesToRead, usesTableColumns } from "../src/index.ts";
 import { DATASOURCE, orders, ordersQuery, people, products, vendors } from "./fixtures.ts";
 
 /**
@@ -150,5 +150,40 @@ describe("the tables a question's editor reads", () => {
     expect(
       tablesToRead(query, metadata, (table) => table.table !== "products").map((t) => t.table),
     ).toEqual(["products"]);
+  });
+});
+
+describe("a changed field of a table a question reads", () => {
+  it("distinguishes selected columns from join keys and columns with the same name in another table", () => {
+    const query = ordersQuery({
+      joins: [
+        {
+          alias: "customer",
+          source: { type: "table", schema: "public", table: "people" },
+          strategy: "left",
+          on: call("=", [col("user_id"), col("id", { join: "customer" })]),
+        },
+      ],
+      fields: [col("id"), col("name", { join: "customer" })],
+    });
+    const uses = (table: string, name: string) =>
+      usesTableColumns(query, DATASOURCE, table, new Set([name]));
+    expect(uses("people", "id")).toBe(true);
+    expect(uses("people", "name")).toBe(true);
+    expect(uses("orders", "name")).toBe(false);
+    expect(uses("orders", "user_id")).toBe(true);
+    expect(uses("orders", "amount")).toBe(false);
+  });
+  it("includes every field in an unqualified listing and only those an aggregate uses", () => {
+    const change = new Set(["amount"]);
+    expect(usesTableColumns(ordersQuery({}), DATASOURCE, "orders", change)).toBe(true);
+    expect(
+      usesTableColumns(
+        ordersQuery({ aggregations: [{ name: "all", expr: call("count", []) }] }),
+        DATASOURCE,
+        "orders",
+        change,
+      ),
+    ).toBe(false);
   });
 });
