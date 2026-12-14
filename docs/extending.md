@@ -1655,6 +1655,24 @@ kind keeps. In short:
 Given no mark (a first pull, or one whose columns changed), a pull reads
 in full.
 
+**Full pulls from files.** A table with fixed columns and no key can
+declare `allRows: true` and `key: []` to keep duplicates. It must replace
+the whole table. It cannot split, discover columns or have lookups.
+A batch with `rows: []` can give a `file` with an opaque `id` and a
+versioned `FileReading`. Give no keys, deletes or column changes in that
+batch. The server alone supplies the mapping of ids to immutable local
+files in `WorkingCopyOptions.files`. The kind has no way to name a path.
+
+The writer reads the file one native DuckDB chunk at a time, orders its
+columns by the declaration, and commits its rows and the batch's
+`resume` together. Each file is one batch. A stopped pass can resume
+between files. A row count or conversion inconsistent with the reading
+ends the round. To handle files sent by people, the installation's
+single kind declaring `managedFiles` receives the ordered inputs through
+`SyncedContext.files`. The server includes their identities in the round
+settings and commits the change under the publication claim. Other
+kinds need no file access.
+
 ### What the machinery holds every kind to
 
 Each of these is done by the machinery around a kind, not by the kind,
