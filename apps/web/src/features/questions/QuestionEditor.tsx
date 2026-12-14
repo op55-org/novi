@@ -1073,6 +1073,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         writable={sql.writable}
         runner={runner}
         snapshot={snapshot}
+        answerKey={answerKey}
         savedRequest={request}
         values={values}
         onValues={setValues}

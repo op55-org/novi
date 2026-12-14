@@ -5557,7 +5557,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
   the tables it reads and the revisions of its saved inputs, including
   those read through other questions. The editor and dashboard share
   that reading. Learning of a change retires the affected answers and
-  their windows and runs those questions again. An answer to what
+  their windows and runs those questions again. A SQL draft loses its
+  answer when permission to write SQL ends. Only the text or selection
+  already run can run again when access returns, and only while the
+  draft and its values are unchanged. An answer to what
   the sentence said before is dimmed and takes no clicks, says nothing of
   its own run (rows, time taken, when), and drills are worked out from the
   answer's own question. On a dashboard, a card's answer says which
