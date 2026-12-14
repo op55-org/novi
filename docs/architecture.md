@@ -1417,7 +1417,9 @@ nothing sent to a host waits there for another run. Each pull
 says what room the run has left: the host hands over the rows of its
 batch that fit and keeps the rest, and where the first does not fit it
 hands over none and says what that row needs, which the run asks for
-before it pulls again. The server counts each row as it arrives.
+before it pulls again. The host gives up each batch as it hands it
+over, including the first rows used to describe columns. The server
+counts each row as it arrives.
 Advanced serialization preserves bigint and binary lengths. Each side
 can ask the other a question while a call is pending. The server keeps
 the signal and clock, and counts the stop until it is confirmed.

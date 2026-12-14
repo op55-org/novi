@@ -296,7 +296,9 @@ Count a connection test or a pool still finishing work after a settings
 change separately. Hosts open on demand. Unused pool members exit after
 30 seconds. Each has a 512 MiB V8 old-space limit. DuckDB's own memory
 limit covers its managed data. The resident threshold makes room for
-both and for native allocations, buffers, and threads.
+both and for native allocations, buffers, and threads. A host keeps
+only the part of a batch the server has yet to take, including for a
+cursor paused after its first rows.
 
 A watchdog checks resident memory every 100 ms and ends a host over
 its threshold. Usage can overshoot between checks. Leave headroom for
