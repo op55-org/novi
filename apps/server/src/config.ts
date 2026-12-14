@@ -67,6 +67,8 @@ export interface Config {
    * rules allow.
    */
   syncLoopbackHttp: LoopbackPlace[];
+  /** The only places a viewer's browser may ask for tiles over plain HTTP, for a local trial. */
+  baseMapLoopbackHttp: LoopbackPlace[];
   /**
    * Whether a synced source may sign in as the server itself
    * (`NOVI_SYNC_SERVER_CREDENTIALS`): with the cloud role the server runs
@@ -278,13 +280,15 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     "false",
     "it must be true or false.",
   );
-  let syncLoopbackHttp: LoopbackPlace[] = [];
-  try {
-    syncLoopbackHttp = parseLoopbackPlaces(env.NOVI_SYNC_LOOPBACK_HTTP ?? "");
-  } catch (error) {
-    problems.push(
-      `NOVI_SYNC_LOOPBACK_HTTP: ${(error as Error).message} It names each place on this machine it opens, separated by commas.`,
-    );
+  function loopbackPlaces(key: string): LoopbackPlace[] {
+    try {
+      return parseLoopbackPlaces(env[key] ?? "");
+    } catch (error) {
+      problems.push(
+        `${key}: ${(error as Error).message} It names each place on this machine it opens, separated by commas.`,
+      );
+    }
+    return [];
   }
   const MB = 1024 * 1024;
   const uploads = {
@@ -292,6 +296,8 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     totalBytes: read("NOVI_UPLOAD_TOTAL_GB", intIn(1, 65536), 10, "use 1 to 65536 GB.") * 1024 * MB,
     columns: read("NOVI_UPLOAD_COLUMNS", intIn(1, 2000), 2000, "use 1 to 2000 columns."),
   };
+  const syncLoopbackHttp = loopbackPlaces("NOVI_SYNC_LOOPBACK_HTTP");
+  const baseMapLoopbackHttp = loopbackPlaces("NOVI_BASE_MAP_LOOPBACK_HTTP");
   const syncDir = resolve(cwd, env.NOVI_SYNC_DIR?.trim() || join(dataDir, "synced"));
   const syncServerCredentials = read(
     "NOVI_SYNC_SERVER_CREDENTIALS",
@@ -427,6 +433,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     syncDir,
     uploads,
     syncLoopbackHttp,
+    baseMapLoopbackHttp,
     syncServerCredentials: syncServerCredentials === "true",
     allowedHosts,
     trustedProxies,

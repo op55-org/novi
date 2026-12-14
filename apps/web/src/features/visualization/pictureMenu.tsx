@@ -19,7 +19,7 @@ export function pictureEntries(
   };
   return [
     { kind: "separator" },
-    { kind: "label", label: t("Picture of the chart") },
+    { kind: "label", label: t(picture.note ?? "Picture of the chart") },
     { label: t("SVG"), icon: <Image aria-hidden />, onSelect: save("svg") },
     { label: t("PNG"), icon: <Image aria-hidden />, onSelect: save("png") },
   ];

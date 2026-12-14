@@ -6,6 +6,7 @@
 export * from "./activity.ts";
 export * from "./agents.ts";
 export * from "./auth.ts";
+export * from "./base-map.ts";
 export * from "./collections.ts";
 export * from "./common.ts";
 export * from "./dashboards.ts";

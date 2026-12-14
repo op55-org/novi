@@ -97,6 +97,19 @@ the screen they belong to.
 | Gauge: Bands | Colored ranges of the dial, each up to its end. |
 | Pie: Smallest slice | A share of the whole (0.02 is 2%). Smaller slices join "Other". |
 | Histogram: Height | Empty counts rows. |
+| Map of points · Street map | On by default. Turn it off for country outlines. It says when the points are too near a pole or an administrator needs to [set up street maps](#street-maps). |
+
+On a street map, drag to pan. Hold Control or Command and scroll to
+zoom. The wheel alone scrolls the page. Use the map's buttons, or
+press + and − to zoom, Shift with the arrows to pan and 0 to reset.
+Expand a narrow card for the buttons. Zooming out stops at the whole world.
+The credit wraps below the map, clear of its points.
+
+If any point lies more than 80° north or south, the map uses country
+outlines so every point stays in view. If tiles fail to load, you see
+outlines and a notice. Reopen the view to try that address again.
+A different address for the other theme still works. If the credit
+needs more room, enlarge the chart. Pictures always use country outlines.
 
 Revenue in millions, orders in thousands and conversion as a percentage
 can each have a scale. The chart separates measures automatically where
@@ -485,6 +498,34 @@ sampled yet is sampled after the next sync, if sampling is on.
   days and 730 unless changed; **Keep everything** keeps all of it.
 - If someone else changed the settings since the page was opened, saving
   is refused and asks, as a person's page does.
+
+### Street maps
+
+In **Admin → Settings**, turn on **Use a street map** to offer street
+maps under points. It starts off. Use only a service you trust. It sees
+each viewer's network address and the area and zoom they look at, which
+can reveal where the points are. Anyone who can reach Novi can read the
+address, including any key in it. Never put a secret there.
+
+- Give an HTTPS tile address such as
+  `https://tiles.example/{z}/{x}/{y}.png`, the credit the licence requires
+  and its link. The zoom, column and row can also be in the query.
+  `{r}` asks for `@2x` tiles on dense screens.
+- **Advanced options** includes a separate address for dark mode, tile
+  size (256 or 512 pixels), deepest zoom (0 to 30, default 22), and up
+  to eight subdomains for a host like `{s}.tiles.example`, separated by
+  commas. Without a dark address both themes use the same tiles.
+- Keep **Request tiles with CORS** checked if the service allows it.
+  Uncheck it only for a service on a [separate host name](running.md#street-map-services)
+  that sends no CORS headers. The page sends no referrer to other
+  sites unless you select a policy that shares the site's origin.
+- **Fill in OpenStreetMap** sets the credit, link, deepest zoom and
+  referrer for [its standard tiles](https://operations.osmfoundation.org/policies/tiles/).
+  Use these only for light, interactive viewing of non-sensitive areas.
+  Respect the service's policy and keep the credit visible. Use your own
+  service for private locations or heavy use.
+- **Save changes**, then reload. Each open page keeps its service and
+  image policy until reloaded, including when you turn the setting off.
 
 ## Agents
 

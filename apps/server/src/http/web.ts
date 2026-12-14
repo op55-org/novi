@@ -4,6 +4,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serveStatic } from "@hono/node-server/serve-static";
+import type { BaseMap } from "@novi/core";
 import type { Hono } from "hono";
 import type { AppEnv } from "./router.ts";
 
@@ -61,7 +62,11 @@ const NOT_PAGES = /^\/(api|mcp|\.well-known)(\/|$)/;
 export const isPagePath = (path: string): boolean => !NOT_PAGES.test(path);
 
 /** Mounts the web app when `dist` holds a build; returns whether it did. */
-export function mountWebApp(app: Hono<AppEnv>, dist: string | null): boolean {
+export function mountWebApp(
+  app: Hono<AppEnv>,
+  dist: string | null,
+  baseMap: () => Promise<BaseMap | null>,
+): boolean {
   if (dist === null || !existsSync(join(dist, "index.html"))) return false;
   const files = serveStatic<AppEnv>({ root: dist });
 
@@ -88,6 +93,14 @@ export function mountWebApp(app: Hono<AppEnv>, dist: string | null): boolean {
       const nonce = makeNonce();
       page = page.replace(NONCE_META, `<meta name="novi-style-nonce" nonce="${nonce}"`);
       c.set("styleNonce", nonce);
+    }
+    // A page keeps its policy until reloaded. Read the source once for both,
+    // so a second server or a concurrent edit cannot give it a different one.
+    const map = await baseMap();
+    if (map) {
+      c.set("baseMap", map);
+      const encoded = encodeURIComponent(JSON.stringify(map));
+      page = page.replace("</head>", `<meta name="novi-base-map" content="${encoded}"></head>`);
     }
     c.header("Cache-Control", "no-store");
     return c.html(page);

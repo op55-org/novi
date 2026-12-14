@@ -8,7 +8,6 @@ import {
   type PerColumnControl,
   type PerSeriesControl,
   resolveSettings,
-  type SeriesInfo,
   type SettingIssue,
   type StoredSettings,
   sectionPurpose,
@@ -19,11 +18,11 @@ import {
 } from "@novi/viz";
 import { ChevronRight } from "lucide-react";
 import { Collapsible } from "radix-ui";
-import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { type ReactNode, useContext, useEffect, useId, useMemo, useState } from "react";
 import { locale, t } from "../../../i18n/index.ts";
 import { ErrorState, SkeletonText } from "../../../ui/index.ts";
 import { statsOf, useDrawingModule, useImplementation } from "../loading.ts";
-import { useVisualizationRegistry } from "../registry.tsx";
+import { useVisualizationRegistry, VizResourcesContext } from "../registry.tsx";
 import { isChanged, removeAt, type SettingPath, setAt } from "../sparse.ts";
 import { drawnType } from "../state.ts";
 import { type PanelContext, panelState, resolvedAt } from "./context.ts";
@@ -78,6 +77,7 @@ export function VisualizationSettings({
   className,
 }: VisualizationSettingsProps) {
   const registry = useVisualizationRegistry();
+  const resources = useContext(VizResourcesContext);
   const drawn = result === undefined ? null : drawnType(registry, type, result);
   const implementation = useImplementation(registry, drawn);
   const module = useDrawingModule();
@@ -96,25 +96,27 @@ export function VisualizationSettings({
         : resolveSettings(ready, result.columns, statsOf(result), settings, t),
     [ready, result, settings],
   );
-  const hasSeries =
+  const needsDrawing =
     ready?.panel.sections.some((section) =>
-      section.controls.some((control) => control.kind === "per-series"),
+      section.controls.some(
+        (control) => control.kind === "per-series" || ("requires" in control && control.requires),
+      ),
     ) ?? false;
-  const series = useMemo((): SeriesInfo[] => {
-    if (!hasSeries || ready === null || result === undefined || drawn === null) return [];
-    if (module.status !== "ready") return [];
+  const drawing = useMemo(() => {
+    if (!needsDrawing || ready === null || result === undefined || drawn === null) return;
+    if (module.status !== "ready") return;
     const outcome = module.value.draw(
       ready,
       drawn,
       result,
       settings,
-      { ...SERIES_CONTEXT, timeZone: result.timeZone, locale: locale() },
+      { ...SERIES_CONTEXT, ...resources, timeZone: result.timeZone, locale: locale() },
       statsOf(result),
     );
     return outcome.status === "drawn" && outcome.drawn.drawing.kind === "chart"
-      ? outcome.drawn.drawing.series
-      : [];
-  }, [hasSeries, ready, result, drawn, settings, module]);
+      ? outcome.drawn.drawing
+      : undefined;
+  }, [needsDrawing, ready, result, drawn, settings, module, resources]);
 
   if (implementation.status === "failed") {
     return (
@@ -148,12 +150,14 @@ export function VisualizationSettings({
   }
 
   const context: PanelContext = {
+    resources,
     result,
     stats: statsOf(result),
     panel: ready.panel,
     stored: settings,
     resolved: resolved.settings,
-    series,
+    series: drawing?.series ?? [],
+    settingHelp: drawing?.settingHelp,
     // What was written for a column stays with it (`ColumnControl.owns`).
     set: (path, value) =>
       onChange(

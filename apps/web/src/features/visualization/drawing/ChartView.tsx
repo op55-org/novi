@@ -4,6 +4,7 @@ import { type ChartDrawing, type Notice, omissionNotices } from "@novi/viz";
 import type { ChartEvents, ClickablePredicate, Chart as HercegChart } from "herceg";
 import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../../i18n/index.ts";
+import { watchCoverage } from "../../../ui/floating.tsx";
 import type { TakesClick, VisualizationClickEvent } from "../contracts.ts";
 import { pointAt, rectOf, within } from "./anchor.ts";
 import { causeOf, clickEvent, takenValues } from "./clicks.ts";
@@ -11,6 +12,7 @@ import { DrawFailure } from "./DrawFailure.tsx";
 
 export interface ChartViewProps {
   drawing: ChartDrawing;
+  onBaseMapFailure: (reason: "load" | "layout") => void;
   result: ResultSet;
   /** The chart's accessible name: the question's. */
   label: string | undefined;
@@ -31,6 +33,7 @@ const BRUSH = { brush: "x" } as const;
  */
 export function ChartView({
   drawing,
+  onBaseMapFailure,
   result,
   label,
   onClick,
@@ -43,6 +46,47 @@ export function ChartView({
   const pendingRange = useRef<(() => void) | null>(null);
   const [failure, setFailure] = useState<{ error: unknown; drawing: ChartDrawing } | null>(null);
   const { marks, ...options } = drawing.options;
+  // Dashboards prepare nearby cards. Wait for the viewer before mounting
+  // a tiled chart. After that Herceg tracks the viewport and document
+  // itself, but only the page knows which charts a dialog or drawer covers.
+  const tiled = !!options.basemap && failure?.drawing !== drawing;
+  const [seen, setSeen] = useState(false);
+  if (seen && !tiled) setSeen(false);
+  const waiting = tiled && !seen;
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!tiled || !element) return;
+    if (!waiting) return watchCoverage(element, (covered) => chart.current?.setCovered(covered));
+    let visible = typeof IntersectionObserver === "undefined";
+    let covered = true;
+    const show = () => {
+      if (visible && !document.hidden && !covered) setSeen(true);
+    };
+    const stop = watchCoverage(element, (next) => {
+      covered = next;
+      show();
+    });
+    const observer =
+      typeof IntersectionObserver === "undefined"
+        ? null
+        : new IntersectionObserver(
+            ([entry]) => {
+              visible =
+                !!entry?.isIntersecting &&
+                entry.intersectionRect.width > 0 &&
+                entry.intersectionRect.height > 0;
+              show();
+            },
+            { threshold: Number.EPSILON },
+          );
+    observer?.observe(element);
+    document.addEventListener("visibilitychange", show);
+    return () => {
+      stop();
+      observer?.disconnect();
+      document.removeEventListener("visibilitychange", show);
+    };
+  }, [tiled, waiting]);
   const brushes = drawing.brush !== undefined && onClick !== undefined;
   const context = { result, drawing, takes: takesClick };
 
@@ -67,11 +111,16 @@ export function ChartView({
   const interaction = useMemo(
     () =>
       brushes || clickable !== undefined
-        ? { ...(brushes ? BRUSH : {}), ...(clickable === undefined ? {} : { clickable }) }
-        : undefined,
-    [brushes, clickable],
+        ? {
+            ...options.interaction,
+            ...(brushes ? BRUSH : {}),
+            ...(clickable === undefined ? {} : { clickable }),
+          }
+        : options.interaction,
+    [options.interaction, brushes, clickable],
   );
 
+  if (waiting) return <div ref={box} className="viz-chart" />;
   if (failure !== null && failure.drawing === drawing) {
     return <DrawFailure error={failure.error} />;
   }
@@ -144,12 +193,14 @@ export function ChartView({
     // biome-ignore lint/a11y/noStaticElementInteractions: the keys are the chart's (its figure has the focus); this only hears Shift let go after a keyboard brush.
     <div ref={box} className="viz-chart" onKeyUp={brushes ? handleKeyUp : undefined}>
       <Chart
+        // A viewport belongs to its projection. Refit when changing layers.
+        key={options.basemap ? "tiles" : "plain"}
         {...options}
         marks={marks}
         ref={chart}
         className="viz-chart__chart"
         style={{ width: "100%", height: "100%" }}
-        errorMode="throw"
+        errorMode={options.basemap ? "inline" : "throw"}
         interaction={interaction}
         onClick={onClick ? handleClick : undefined}
         onSelect={brushes ? handleSelect : undefined}
@@ -158,7 +209,15 @@ export function ChartView({
           const report = chart.current?.getOmissions();
           onRender?.(report ? omissionNotices(report, drawing, result, t) : []);
         }}
-        onError={(error) => setFailure({ error, drawing })}
+        onError={(error) => {
+          // The React adapter rethrows even recoverable layer errors in
+          // "throw" mode. A tile failure needs a redraw, not a boundary.
+          if (options.basemap && (error.path === "basemap" || error.path?.startsWith("basemap."))) {
+            if (error.code === "load-failed") return onBaseMapFailure("load");
+            if (error.code === "layout-failed") return onBaseMapFailure("layout");
+          }
+          setFailure({ error, drawing });
+        }}
       />
     </div>
   );
