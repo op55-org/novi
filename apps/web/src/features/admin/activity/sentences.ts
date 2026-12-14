@@ -273,6 +273,42 @@ const KINDS: Record<AuditAction, Kind> = {
           });
     },
   },
+  "public-link.create": {
+    label: () => t("Public link made"),
+    sentence: (e) =>
+      t("{who} made the public link “{label}”", {
+        who: who(e),
+        label: String(e.details.label ?? ""),
+      }),
+  },
+  "public-link.publish": {
+    label: () => t("Changes published"),
+    sentence: (e) =>
+      t("{who} published changes to the public link “{label}”", {
+        who: who(e),
+        label: String(e.details.label ?? ""),
+      }),
+  },
+  "public-link.take-over": {
+    label: () => t("Public link taken over"),
+    sentence: (e) =>
+      t("{who} took over the public link “{label}”", {
+        who: who(e),
+        label: String(e.details.label ?? ""),
+      }),
+  },
+  "public-link.stop": {
+    label: () => t("Sharing stopped"),
+    sentence: (e) =>
+      t("{who} stopped sharing the public link “{label}”", {
+        who: who(e),
+        label: String(e.details.label ?? ""),
+      }),
+  },
+  "public-link.settings": {
+    label: () => t("Public link settings changed"),
+    sentence: (e) => t("{who} changed the public link settings", { who: who(e) }),
+  },
   "collection.create": {
     label: () => t("Collection made"),
     sentence: (e) => t("{who} made the collection {name}", { who: who(e), name: collection(e) }),

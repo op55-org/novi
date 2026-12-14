@@ -1,7 +1,8 @@
+export { humanName, tagLabel, tagParameter } from "@novi/core";
+
 import type {
   NativeQuery,
   NativeSyntax,
-  Parameter,
   ParameterType,
   ParameterValues,
   TemplateTag,
@@ -59,17 +60,6 @@ export function asValueTag(tag: TemplateTag): TemplateTag {
   return { ...rest, kind: "value", type: VALUE_TYPES.includes(tag.type) ? tag.type : "text" };
 }
 
-/** "order_status" as a person reads it: "Order status". */
-export function humanName(name: string): string {
-  const words = name.replace(/_+/g, " ").trim();
-  return words === "" ? name : words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-/** What a tag is called on screen: its label, or its name in words. */
-export function tagLabel(tag: TemplateTag): string {
-  return tag.displayName?.trim() || humanName(tag.name);
-}
-
 /** The types a value tag may have: a range of dates is a field filter's alone. */
 export const VALUE_TYPES: readonly ParameterType[] = ["text", "number", "date", "boolean"];
 
@@ -87,26 +77,6 @@ export function typeLabel(type: ParameterType): string {
     case "boolean":
       return t("Yes or no");
   }
-}
-
-/**
- * A tag as the filter bar shows it: a parameter whose id is the tag's
- * name, so the bar's values are the run's values by tag name. A value tag
- * written outside an optional clause cannot run without a value, so the
- * bar asks for one as it does for a required filter (`needed`).
- */
-export function tagParameter(tag: TemplateTag, needed = false): Parameter {
-  const required = tag.required === true || needed;
-  return {
-    id: tag.name,
-    name: tagLabel(tag),
-    slug: tag.name.toLowerCase(),
-    type: tag.type,
-    ...(tag.operator === undefined ? {} : { operator: tag.operator }),
-    ...(tag.multiple === undefined ? {} : { multiple: tag.multiple }),
-    ...(required ? { required } : {}),
-    ...(tag.default === undefined ? {} : { default: tag.default }),
-  };
 }
 
 /** The value tags written outside every optional clause: they cannot run without a value. */
