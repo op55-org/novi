@@ -59,13 +59,18 @@ export function configure(services: Services, actor: Manager, input: PublicSetti
   });
 }
 
-/** Share compares every address against one consistent reading. Admin needs no publication. */
-export async function listLinks(services: Services, subject: UserSubject, target?: HistoryTarget) {
-  if (!target) return readLinks(services, subject);
-  return services.db.transaction((tx) => readLinks({ ...services, db: tx }, subject, target), {
+/** A list for one item and a review both need the publication and its links at one instant. */
+function readPublication<T>(services: Services, read: (snapshot: Services) => Promise<T>) {
+  return services.db.transaction((tx) => read({ ...services, db: tx }), {
     isolationLevel: "repeatable read",
     accessMode: "read only",
   });
+}
+
+/** Share compares every address against one consistent reading. Admin needs no publication. */
+export async function listLinks(services: Services, subject: UserSubject, target?: HistoryTarget) {
+  if (!target) return readLinks(services, subject);
+  return readPublication(services, (snapshot) => readLinks(snapshot, subject, target));
 }
 
 async function readLinks(services: Services, subject: UserSubject, target?: HistoryTarget) {
@@ -139,48 +144,46 @@ export function preview(
   target: HistoryTarget,
   linkId?: string,
 ) {
-  return services.db.transaction(
-    async (tx) => {
-      await requireLinks(tx, subject, linkId ? "publish" : "make");
-      const [previous] = linkId
-        ? await tx
-            .select({
-              copy: publicLinks.copy,
-              id: publicLinks.id,
-              revision: publicLinks.revision,
-              label: publicLinks.label,
-              maker: users.name,
-              publishedAt: publicLinks.publishedAt,
-            })
-            .from(publicLinks)
-            .innerJoin(users, eq(users.id, publicLinks.makerId))
-            .where(
-              and(
-                eq(publicLinks.id, linkId),
-                eq(publicLinks.kind, target.kind),
-                eq(publicLinks.targetId, target.id),
-                isNull(publicLinks.stoppedAt),
-              ),
-            )
-        : [];
-      if (linkId && !previous) throw conflict();
-      const { copy, preview } = await publication({ ...services, db: tx }, subject, target);
-      return {
-        ...preview,
-        ...reviewQueries(previous?.copy, copy),
-        link: previous
-          ? {
-              id: previous.id,
-              revision: previous.revision,
-              label: previous.label,
-              maker: previous.maker,
-              publishedAt: previous.publishedAt.toISOString(),
-            }
-          : null,
-      };
-    },
-    { isolationLevel: "repeatable read", accessMode: "read only" },
-  );
+  return readPublication(services, async (snapshot) => {
+    const { db: tx } = snapshot;
+    await requireLinks(tx, subject, linkId ? "publish" : "make");
+    const [previous] = linkId
+      ? await tx
+          .select({
+            copy: publicLinks.copy,
+            id: publicLinks.id,
+            revision: publicLinks.revision,
+            label: publicLinks.label,
+            maker: users.name,
+            publishedAt: publicLinks.publishedAt,
+          })
+          .from(publicLinks)
+          .innerJoin(users, eq(users.id, publicLinks.makerId))
+          .where(
+            and(
+              eq(publicLinks.id, linkId),
+              eq(publicLinks.kind, target.kind),
+              eq(publicLinks.targetId, target.id),
+              isNull(publicLinks.stoppedAt),
+            ),
+          )
+      : [];
+    if (linkId && !previous) throw conflict();
+    const { copy, preview } = await publication(snapshot, subject, target);
+    return {
+      ...preview,
+      ...reviewQueries(previous?.copy, copy),
+      link: previous
+        ? {
+            id: previous.id,
+            revision: previous.revision,
+            label: previous.label,
+            maker: previous.maker,
+            publishedAt: previous.publishedAt.toISOString(),
+          }
+        : null,
+    };
+  });
 }
 
 type Make = RouteRequest<typeof publicLinkRoutes.make>["body"];
