@@ -1,7 +1,13 @@
 import type { Query, QueryColumn, RelationInfo, StructuredQuery } from "@novi/core";
 import { call, col, metadataFrom } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { scope, type TableRef, tablesToRead, usesTableColumns } from "../src/index.ts";
+import {
+  scope,
+  type TableRef,
+  tablesToRead,
+  targetUsesTableColumns,
+  usesTableColumns,
+} from "../src/index.ts";
 import { DATASOURCE, orders, ordersQuery, people, products, vendors } from "./fixtures.ts";
 
 /**
@@ -186,4 +192,34 @@ describe("a changed field of a table a question reads", () => {
       ),
     ).toBe(false);
   });
+});
+
+it("locates a filter even when the aggregate does not select its field, including joins and keys", () => {
+  const query = ordersQuery({
+    joins: [
+      {
+        alias: "person",
+        source: { type: "table", schema: "public", table: "people" },
+        strategy: "left",
+        on: call("=", [col("user_id"), col("id", { join: "person" })]),
+      },
+    ],
+    aggregations: [{ name: "rows", expr: call("count", []) }],
+  });
+  const uses = (column: ReturnType<typeof col>, table: string, field: string) =>
+    targetUsesTableColumns(
+      query,
+      { type: "column", column, stage: 0 },
+      DATASOURCE,
+      table,
+      new Set([field]),
+      metadataFrom(everything),
+    );
+  expect(uses(col("status"), "orders", "status")).toBe(true);
+  expect(uses(col("name", { join: "person" }), "people", "name")).toBe(true);
+  expect(uses(col("name", { join: "person" }), "orders", "name")).toBe(false);
+  expect(uses(col("category", { via: ["product_id"] }), "products", "category")).toBe(true);
+  expect(uses(col("category", { via: ["product_id"] }), "products", "id")).toBe(true);
+  expect(uses(col("category", { via: ["product_id"] }), "orders", "product_id")).toBe(true);
+  expect(uses(col("category", { via: ["product_id"] }), "orders", "category")).toBe(false);
 });
