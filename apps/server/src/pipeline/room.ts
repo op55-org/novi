@@ -19,8 +19,11 @@ import {
  *   is not there, the driver gives its connection back and the run waits
  *   for its turn holding nothing (`turn`), so no run waiting for memory
  *   keeps a connection from work that needs none. That wait is a wait for
- *   a turn. A run that runs again with its whole limit takes it the same
- *   way (`whole`), within the budget.
+ *   a turn, and has what the run's waits for a turn had left when its
+ *   room was made, spent only while it waits there: the time its driver
+ *   takes to bring a connection, before or between, is the run's own time
+ *   and no wait for room. A run that runs again with its whole limit
+ *   takes it the same way (`whole`), within the budget.
  * - **A row left at its engine waits for room** (`ask`): the hold grows,
  *   waiting as a hold waits, within the one budget of the result's waits
  *   (`WaitBudget`), with the run's time running. A room keeps a batch
@@ -94,7 +97,11 @@ export interface ServerRoomOptions {
   budget: WaitBudget;
   /** When the run's time is up, as `Date.now()` milliseconds. */
   deadline: () => number;
-  /** When its waits for its first grant end, as `performance.now()`. */
+  /**
+   * When its waits for its turn end, as `performance.now()`, were it to
+   * wait from when the room is made: what is left until then is what its
+   * waits for its first grant may take together.
+   */
   turnBy: number;
   /** Stops its waiters' time for a wait for a turn; the function returned starts it again. */
   pause: () => () => void;
@@ -123,10 +130,13 @@ export class ServerRoom implements RunRoom {
   #growing: Promise<void> | null = null;
   #refusal: RoomRefusal | null = null;
   #released = false;
+  /** What its waits for its first grant may still take, spent as it waits for its turn. */
+  readonly #turns: WaitBudget;
 
   constructor(options: ServerRoomOptions) {
     this.#options = options;
     this.#hold = null;
+    this.#turns = new WaitBudget(Math.max(0, options.turnBy - performance.now()));
   }
 
   get held(): number {
@@ -157,14 +167,15 @@ export class ServerRoom implements RunRoom {
 
   async turn(): Promise<void> {
     if (this.#hold !== null || this.#released) return;
-    const { memory, person, cap, signal, turnBy, pause, whole, budget } = this.#options;
+    const { memory, person, cap, signal, pause, whole, budget } = this.#options;
+    const turns = this.#turns;
     this.#place ??= whole ? memory.place(person, cap) : memory.firstPlace(person, cap);
     const place = this.#place;
     if (whole) this.#options.onWait?.();
     const resume = pause();
     try {
       if (whole) await budget.spend(() => place.turn(signal, performance.now() + budget.left));
-      else await place.turn(signal, turnBy);
+      else await turns.spend(() => place.turn(signal, performance.now() + turns.left));
     } catch (error) {
       if (error instanceof MemoryRefusal) {
         this.#refusal = { again: false, started: false, error };

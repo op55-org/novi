@@ -2086,7 +2086,11 @@ each person's runs are.
   run holding memory waits for what only a run waiting for memory can
   give. The line keeps the room it reached a run with from the runs
   behind it until that run takes it or leaves, never from a result that
-  grows. That wait is a wait for a turn. At 4.25 MB a first grant, the
+  grows. That wait is a wait for a turn, and only the time spent in it
+  counts as one: the time a driver takes to bring a connection (a source
+  whose connections are all busy) is the run's own time, so a run that
+  waited long for a connection still has its turn's time to wait for
+  room. At 4.25 MB a first grant, the
   default 256 MB holds 60 running statements before the next waits. As
   its rows are taken in, a room keeps a batch beyond them where the
   server has it to spare, never waiting for it and never while a run
@@ -2239,7 +2243,7 @@ server; it is authorized as any run.
 | Time of a run, from when it starts: loading, resolving, compiling, executing, and reading rows (its waits for a turn do not count; they have their own limit) | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
 | Runs at once | 4 per person on each server, so 4 × N with N servers; a data source's statement limit, all servers together (below) |
 | Runs preparing at once | 4 per person on each server: what a run does before it takes a place (below) |
-| Waiting for a turn | Up to 15 seconds for all of a run's own waits together (a place, its result's first grant, its server current), then `rate-limited` with the reason; a result's waits to grow, while its statement runs, have 15 seconds of their own ([Results held](#running-a-query)). Time it waits on another run's execution of its statement does not count, so a run that takes over a statement whose runner stopped has its own time to wait. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 of a source's 50 places in each server's queue. |
+| Waiting for a turn | Up to 15 seconds for all of a run's own waits together (a place, its result's first grant, its server current), then `rate-limited` with the reason; a result's waits to grow, while its statement runs, have 15 seconds of their own ([Results held](#running-a-query)). Time it waits on another run's execution of its statement does not count, so a run that takes over a statement whose runner stopped has its own time to wait; nor does the time its driver takes to bring a connection, which is the run's own. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 of a source's 50 places in each server's queue. |
 
 **Time stops while a run waits for a turn.** No run's time limit runs
 while it waits for a turn: its person's turn to prepare, its person's

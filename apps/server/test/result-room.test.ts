@@ -1,5 +1,5 @@
 import { ResourcePool, RunControl } from "@novi/connectors";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { type MemoryPerson, MemoryRefusal, ResultMemory } from "../src/pipeline/memory.ts";
 import { type Attempt, ServerRoom, WaitBudget, withRoom } from "../src/pipeline/room.ts";
 
@@ -219,6 +219,48 @@ describe("a run's first room", () => {
     expect(room.refusal).toMatchObject({ again: false, error: { why: "waited" } });
     expect({ held: memory.held, waiting: memory.waiting }).toEqual({ held: 95, waiting: 0 });
     others.release();
+  });
+
+  it("has its turn's whole time once its driver brings a connection, however long that took", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"] });
+    try {
+      const memory = new ResultMemory(100, 600_000, 10);
+      const others = await memory.reserve(null, 95, never);
+      const room = new ServerRoom({ ...makings(memory, "ada"), turnBy: performance.now() + 1000 });
+      // Its driver waits for a connection for longer than its turn may take: no wait for room.
+      vi.advanceTimersByTime(5000);
+      expect(room.first()).toBe(false);
+      const turn = room.turn().then(
+        () => "turned",
+        (error: unknown) => (error as MemoryRefusal).why,
+      );
+      // Most of its turn's time passes, and its turn comes within it.
+      await vi.advanceTimersByTimeAsync(900);
+      others.release();
+      expect(await turn).toBe("turned");
+      expect(room.refusal).toBeNull();
+      expect(room.first()).toBe(true);
+      room.release();
+      // Another's turn does not come within its time: it waited that long itself, and no longer.
+      const again = await memory.reserve(null, 95, never);
+      const late = new ServerRoom({ ...makings(memory, "bo"), turnBy: performance.now() + 1000 });
+      vi.advanceTimersByTime(5000);
+      expect(late.first()).toBe(false);
+      const refused = late.turn().then(
+        () => "turned",
+        (error: unknown) => (error as MemoryRefusal).why,
+      );
+      await vi.advanceTimersByTimeAsync(900);
+      expect(late.refusal).toBeNull();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(await refused).toBe("waited");
+      expect(late.refusal).toMatchObject({ again: false, started: false });
+      again.release();
+      late.release();
+      expect({ held: memory.held, waiting: memory.waiting }).toEqual({ held: 0, waiting: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("is left alone when its run ends while it waits", async () => {
