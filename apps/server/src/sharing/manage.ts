@@ -175,7 +175,7 @@ export function preview(
             ),
           )
       : [];
-    if (linkId && !previous) throw conflict();
+    if (linkId && !previous) throw new NoviError("not-found", "This link has been stopped.");
     const { copy, preview } = await publication(snapshot, subject, target);
     return {
       ...preview,

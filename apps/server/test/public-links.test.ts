@@ -473,6 +473,7 @@ describe("a published copy", () => {
     );
     expect(listed).toMatchObject({ changed: false, revision: 1 });
     await admin.ok(manage.stop, { params: { id: direct.id }, body: { linkRevision: 1 } });
+    await admin.fails(manage.preview, { body: { ...standalone, linkId: direct.id } }, "not-found");
     expect(await answer(guest, link, publicationId, salary.id)).toBe(
       "This question cannot be shown.",
     );

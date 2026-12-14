@@ -76,7 +76,7 @@ async function share(allowed = true, existing?: PublicLink, admin = false) {
       return ok({ links });
     const link = links.find((l) => l.id === body?.linkId || path.includes(l.id));
     if (path === manage.preview.path && body?.id === target.id && body.kind === target.kind) {
-      if (body.linkId && !link) return refuse(409, "conflict", "Stopped.");
+      if (body.linkId && !link) return refuse(404, "not-found", "This link has been stopped.");
       return ok({
         ...preview,
         revision: state.revision,
@@ -258,6 +258,26 @@ describe("public links in Share", () => {
       expect(posts()).toEqual([1, 2]);
     },
   );
+
+  it("does not offer to retry a review when someone stopped the link", async () => {
+    const { wire } = await share(true, { ...example });
+    fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Publish changes" }));
+    await dialog.findByText("Reads Shop · Orders");
+    const stopped = await wire.fetch(manage.stop.path.replace(":id", example.id), {
+      method: "POST",
+      body: JSON.stringify({ linkRevision: 1 }),
+    });
+    expect(stopped.ok).toBe(true);
+    fireEvent.click(dialog.getByRole("button", { name: "Publish changes" }));
+    await dialog.findByText("This link has been stopped.");
+    expect(dialog.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(dialog.getByRole("button", { name: "Publish changes" }).hasAttribute("disabled")).toBe(
+      true,
+    );
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByText("Website")).toBeNull());
+  });
 
   it("disowns a late replacement review on Escape", async () => {
     const existing = { ...example };

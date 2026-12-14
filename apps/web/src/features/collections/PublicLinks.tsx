@@ -325,9 +325,11 @@ function Review({
           {result.isError ? (
             <div>
               <DialogError error={result.error} />
-              <Button onClick={() => void result.refetch()} loading={result.isFetching}>
-                {t("Retry")}
-              </Button>
+              {isNoviError(result.error) && result.error.code === "not-found" ? null : (
+                <Button onClick={() => void result.refetch()} loading={result.isFetching}>
+                  {t("Retry")}
+                </Button>
+              )}
             </div>
           ) : reading === null ? (
             <p>{t("This link has been stopped.")}</p>
