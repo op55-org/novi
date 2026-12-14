@@ -169,9 +169,11 @@ export const Visualization = memo(function Visualization({
   const registry = useVisualizationRegistry();
   const noticeId = useId();
   const resources = useContext(VizResourcesContext);
-  // Keep a failed source off through redraws and query refreshes. A freshly
-  // opened view gets one new attempt.
-  const [baseMapFailure, setBaseMapFailure] = useState<VizContext["baseMapFailure"]>();
+  const address = resources.baseMap?.tiles;
+  // A load failure belongs to one address for this view, even across
+  // refreshes and trips through another theme.
+  const [failedMaps, setFailedMaps] = useState<readonly string[]>([]);
+  const [noRoom, setNoRoom] = useState(false);
   // Shown from the misfit state when the page gives no way to store a type: this view only.
   const [shown, setShown] = useState<{ instead: string; type: string } | null>(null);
   const chosen = shown !== null && shown.instead === type ? shown.type : type;
@@ -187,6 +189,29 @@ export const Visualization = memo(function Visualization({
 
   const body = useRef<HTMLDivElement>(null);
   const size = useBoxSize(body);
+  // The notice itself shrinks the body. Retry only when the outside box
+  // changes, or the notice and the map can keep replacing one another.
+  useLayoutEffect(() => {
+    const box = body.current?.parentElement;
+    if (!box || !noRoom || typeof ResizeObserver === "undefined") return;
+    const { clientWidth, clientHeight } = box;
+    const observer = new ResizeObserver(() => {
+      if (clientWidth !== box.clientWidth || clientHeight !== box.clientHeight) setNoRoom(false);
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [noRoom]);
+  const baseMapFailure =
+    resources.baseMapBlocked || (address && failedMaps.includes(address))
+      ? "load"
+      : noRoom
+        ? "layout"
+        : undefined;
+  const mapFailed = (reason: "load" | "layout") => {
+    if (reason === "layout") setNoRoom(true);
+    else if (address)
+      setFailedMaps((previous) => (previous.includes(address) ? previous : [...previous, address]));
+  };
   const module = useDrawingModule();
   // Loaded as soon as the type is known, while the query may still run.
   const wanted =
@@ -508,7 +533,7 @@ export const Visualization = memo(function Visualization({
             headerSort={drawnHeaderSort}
             reading={reading}
             onRender={rendered}
-            onBaseMapFailure={setBaseMapFailure}
+            onBaseMapFailure={mapFailed}
           />
         );
       }

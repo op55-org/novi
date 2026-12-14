@@ -2,7 +2,7 @@ import type { VisualizationRegistry, VizResources } from "@novi/viz";
 import { createContext, type ReactNode, useContext } from "react";
 
 /** What the page received with its policy. A gallery or test can supply its own. */
-export const VizResourcesContext = createContext<VizResources>({});
+export const VizResourcesContext = createContext<VizResources & { baseMapBlocked?: boolean }>({});
 
 const RegistryContext = createContext<VisualizationRegistry | null>(null);
 

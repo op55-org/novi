@@ -105,8 +105,9 @@ Expand a narrow card for the buttons.
 
 If any point lies more than 80° north or south, the map uses country
 outlines so every point stays in view. If tiles fail to load, you see
-outlines and a notice. Reopen the view to try again. Pictures always
-use country outlines.
+outlines and a notice. Reopen the view to try that address again.
+A different address for the other theme still works. If the credit
+needs more room, enlarge the chart. Pictures always use country outlines.
 
 ## Dashboards
 

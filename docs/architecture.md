@@ -4135,18 +4135,19 @@ address or credit.
   A tiled map uses Mercator even for the world, clips a regional
   margin at the band, and leaves the country layer out. Without tiles,
   a world view uses Equal Earth.
-- Herceg chooses the dark address on dark surfaces if one is given.
-  The first frame of a tiled chart waits until the chart enters a
-  visible page's viewport. Preparing a nearby dashboard card fetches
-  its results without preloading tiles. Herceg tracks visibility after
-  the first frame.
+- The page hands Herceg only the active theme's address, after checking
+  it against the [viewer's origin](running.md#street-map-services).
+  A tiled chart waits for its first frame until it is in the viewport,
+  the document is visible and no dialog or drawer covers it. Preparing
+  a nearby dashboard card fetches its results without preloading tiles.
   Canvas avoids a second SVG image request with the page's referrer
   policy in Safari. Below 220 CSS pixels wide the toolbar cannot fit.
   The gestures and keys still work and expanding a card gives it room.
 - On a tile load failure or too little room for the credit, the chart
   redraws with country outlines and says why beside the drawing. A
-  failed view stays on outlines through refreshes. Opening it again
-  tries the service afresh.
+  failed address stays off through refreshes until the view reopens.
+  A different address is tried independently. A layout failure lasts
+  until the chart's outer box changes size.
 - Pictures in the browser and in Node build the untiled drawing from
   the result and saved settings. Direct SVG export of an interactive
   drawing also restores the outlines and untiled projection. The

@@ -3,6 +3,7 @@ import type { ResultSet } from "@novi/core";
 import type { ChartDrawing } from "@novi/viz";
 import type { ChartEvents, ClickablePredicate, Chart as HercegChart } from "herceg";
 import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { watchCoverage } from "../../../ui/floating.tsx";
 import type { TakesClick, VisualizationClickEvent } from "../contracts.ts";
 import { pointAt, rectOf, within } from "./anchor.ts";
 import { causeOf, clickEvent, takenValues } from "./clicks.ts";
@@ -48,21 +49,38 @@ export function ChartView({
   // synchronously, then tracks visibility itself. Wait for the viewer
   // before that first frame can request tiles, keeping later pans intact.
   const [seen, setSeen] = useState(false);
-  const waiting = options.basemap && !seen && typeof IntersectionObserver !== "undefined";
+  if (seen && !options.basemap) setSeen(false);
+  const waiting = !!options.basemap && !seen;
   useLayoutEffect(() => {
-    if (!waiting || !box.current) return;
-    let visible = false;
+    const element = box.current;
+    if (!waiting || !element) return;
+    let visible = typeof IntersectionObserver === "undefined";
+    let covered = true;
     const show = () => {
-      if (visible && !document.hidden) setSeen(true);
+      if (visible && !document.hidden && !covered) setSeen(true);
     };
-    const observer = new IntersectionObserver(([entry]) => {
-      visible = entry?.isIntersecting === true;
+    const stop = watchCoverage(element, (next) => {
+      covered = next;
       show();
     });
-    observer.observe(box.current);
+    const observer =
+      typeof IntersectionObserver === "undefined"
+        ? null
+        : new IntersectionObserver(
+            ([entry]) => {
+              visible =
+                !!entry?.isIntersecting &&
+                entry.intersectionRect.width > 0 &&
+                entry.intersectionRect.height > 0;
+              show();
+            },
+            { threshold: Number.EPSILON },
+          );
+    observer?.observe(element);
     document.addEventListener("visibilitychange", show);
     return () => {
-      observer.disconnect();
+      stop();
+      observer?.disconnect();
       document.removeEventListener("visibilitychange", show);
     };
   }, [waiting]);
