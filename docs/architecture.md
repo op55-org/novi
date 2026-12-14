@@ -4162,13 +4162,19 @@ It never carries a service address or credit.
   layer out. A regional view centers and pads the points in the
   projection's plane, so the toolbar zooms around their middle. The
   minimum span is 256 pixels at level 12, or seven levels below the
-  service's deepest level if that is closer. Without tiles, a world
-  view uses Equal Earth.
+  service's deepest level if that is closer. Herceg fits that box or
+  the whole world above a strip for the credit. It draws the world
+  once and limits panning and zooming out to its edges. Without tiles,
+  a world view uses Equal Earth.
 - The page hands Herceg only the active theme's address, after checking
   it against the [viewer's origin](running.md#street-map-services).
   A tiled chart waits for its first frame until it is in the viewport,
   the document is visible and no dialog or drawer covers it. Preparing
   a nearby dashboard card fetches its results without preloading tiles.
+  Once mounted, the chart follows the viewport and document itself.
+  The page reports covering layers through `chart.setCovered`. New tile
+  requests wait while the chart is hidden. Requests in flight finish
+  and the chart keeps its view and cached tiles.
   Canvas avoids a second SVG image request with the page's referrer
   policy in Safari. Below 220 CSS pixels wide the toolbar cannot fit.
   The gestures and keys still work and expanding a card gives it room.

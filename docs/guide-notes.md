@@ -102,7 +102,8 @@ the screen they belong to.
 On a street map, drag to pan. Hold Control or Command and scroll to
 zoom. The wheel alone scrolls the page. Use the map's buttons, or
 press + and − to zoom, Shift with the arrows to pan and 0 to reset.
-Expand a narrow card for the buttons.
+Expand a narrow card for the buttons. Zooming out stops at the whole world.
+The credit wraps below the map, clear of its points.
 
 If any point lies more than 80° north or south, the map uses country
 outlines so every point stays in view. If tiles fail to load, you see

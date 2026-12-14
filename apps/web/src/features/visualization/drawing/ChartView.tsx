@@ -46,15 +46,17 @@ export function ChartView({
   const pendingRange = useRef<(() => void) | null>(null);
   const [failure, setFailure] = useState<{ error: unknown; drawing: ChartDrawing } | null>(null);
   const { marks, ...options } = drawing.options;
-  // Dashboards prepare nearby cards. Herceg draws its first frame
-  // synchronously, then tracks visibility itself. Wait for the viewer
-  // before that first frame can request tiles, keeping later pans intact.
+  // Dashboards prepare nearby cards. Wait for the viewer before mounting
+  // a tiled chart. After that Herceg tracks the viewport and document
+  // itself, but only the page knows which charts a dialog or drawer covers.
+  const tiled = !!options.basemap && failure?.drawing !== drawing;
   const [seen, setSeen] = useState(false);
-  if (seen && !options.basemap) setSeen(false);
-  const waiting = !!options.basemap && !seen;
+  if (seen && !tiled) setSeen(false);
+  const waiting = tiled && !seen;
   useLayoutEffect(() => {
     const element = box.current;
-    if (!waiting || !element) return;
+    if (!tiled || !element) return;
+    if (!waiting) return watchCoverage(element, (covered) => chart.current?.setCovered(covered));
     let visible = typeof IntersectionObserver === "undefined";
     let covered = true;
     const show = () => {
@@ -84,7 +86,7 @@ export function ChartView({
       observer?.disconnect();
       document.removeEventListener("visibilitychange", show);
     };
-  }, [waiting]);
+  }, [tiled, waiting]);
   const brushes = drawing.brush !== undefined && onClick !== undefined;
   const context = { result, drawing, takes: takesClick };
 
