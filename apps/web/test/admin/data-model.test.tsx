@@ -231,9 +231,9 @@ describe("the data model", () => {
           .textContent,
       ).toContain("ID"),
     );
-    expect(
-      screen.getByRole("combobox", { name: "What Customer ID points to" }).textContent,
-    ).toContain("Customers");
+    expect(screen.getByRole("combobox", { name: "What Customer ID points to" }).textContent).toBe(
+      "Customers (public.customers)",
+    );
     // The key's table was read by its name, through the page's cache.
     expect(api.callsTo("POST", /tables\/fields$/).map((call) => call.body)).toContainEqual({
       tables: [{ schema: "public", name: "customers" }],
@@ -572,3 +572,36 @@ it.each(["model", "foreign key"])(
     expect(requests()[count + 1]).toEqual(requests()[count]);
   },
 );
+
+it("retries a failed first part without reloading the source", async () => {
+  const { api, source } = shop();
+  const user = userEvent.setup();
+  api.wire.interrupt("GET", /table-list$/, () => refuse(503, "unavailable", "Try later."));
+  openApp(`/admin/data-model/${source.id}`, api);
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  const before = api.wire.calls.length;
+  await user.click(retry);
+  await screen.findByRole("link", { name: /^Customers/ });
+  expect(api.wire.calls.slice(before).map((call) => call.path)).toEqual([
+    `/api/v1/datasources/${source.id}/table-list`,
+  ]);
+});
+it("keeps the table open when its foreign key list refuses access", async () => {
+  const { api, source, orders } = shop();
+  const user = userEvent.setup();
+  openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+  const expand = await screen.findByRole("button", { name: "More about Customer ID" });
+  await screen.findByRole("link", { name: /^Customers/ });
+  api.wire.failWhile("GET", /table-list$/, () =>
+    refuse(403, "forbidden", "The choices are restricted."),
+  );
+  await user.click(expand);
+  await user.click(await screen.findByRole("combobox", { name: "What Customer ID points to" }));
+  await within(screen.getByRole("listbox", { name: "What Customer ID points to" })).findByText(
+    "The choices are restricted.",
+  );
+  expect(screen.queryByText("This table is not here")).toBeNull();
+  expect(
+    screen.getByRole("textbox", { name: "Display name of the table public.orders" }),
+  ).toBeTruthy();
+});

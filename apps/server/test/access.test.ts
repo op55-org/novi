@@ -305,6 +305,93 @@ describe("dashboards", () => {
   });
 });
 
+it("identifies only the access that decides this person's answer", async () => {
+  const { admin, ids } = world;
+  const params = { id: ids.source };
+  const key = async (who: Who) =>
+    (await as(who).ok(metadataRoutes.table, { params: { id: ids.orders } })).accessKey;
+  const grants = async () => admin.ok(permissionRoutes.data, { params });
+  const original = await grants();
+  const replace = async (grantsNow: DataGrant[]) => {
+    await admin.ok(permissionRoutes.replaceData, {
+      params,
+      body: { revision: (await grants()).revision, grants: grantsNow },
+    });
+  };
+  const table = await admin.ok(metadataRoutes.table, { params: { id: ids.orders } });
+  const field = table.fields.find((field) => field.name === "region");
+  if (!field) throw new Error("Orders needs its region");
+  const setField = (visibility: "hidden" | "visible") =>
+    admin.ok(metadataRoutes.updateField, { params: { id: field.id }, body: { visibility } });
+  const everyone = original.grants.filter((grant) => grant.groupId !== ids.sales);
+  const limited: DataGrant[] = [
+    ...original.grants,
+    {
+      groupId: EVERYONE_GROUP_ID,
+      datasourceId: ids.source,
+      scope: { kind: "table", tableId: ids.orders },
+      level: "none",
+    },
+  ];
+  const cases: [string, () => Promise<unknown>, Who[]][] = [
+    ["effective grant narrowed", () => replace(everyone), ["seller"]],
+    ["group gives query, policy lifted", () => replace(original.grants), ["seller"]],
+    [
+      "attribute of a lifted policy",
+      () => changePerson(admin, ids.seller, { attributes: { region: "EU" } }),
+      [],
+    ],
+    ["effective policy", () => replace(limited), ["seller"]],
+    [
+      "unused attribute",
+      () => changePerson(admin, ids.seller, { attributes: { region: "EU", team: "A" } }),
+      [],
+    ],
+    [
+      "used attribute",
+      () => changePerson(admin, ids.seller, { attributes: { region: "EMEA" } }),
+      ["seller"],
+    ],
+    [
+      "different restriction",
+      () =>
+        replace(
+          limited.map((grant) =>
+            grant.groupId === ids.sales
+              ? { ...grant, rowPolicy: call("=", [col("region"), lit("EU")]) }
+              : grant,
+          ),
+        ),
+      ["seller"],
+    ],
+    ["policy lifted", () => replace(original.grants), ["seller"]],
+    ["group left", () => changePerson(admin, ids.seller, { groupIds: [] }), ["seller"]],
+    ["field hidden", () => setField("hidden"), ["seller", "analyst", "admin"]],
+  ];
+  const people: Who[] = ["seller", "analyst", "admin"];
+  const read = () => Promise.all(people.map(key));
+  try {
+    let before = await read();
+    expect(new Set(before).size).toBe(people.length);
+    for (const [change, act, moved] of cases) {
+      await act();
+      const after = await read();
+      expect(
+        people.filter((_, i) => before[i] !== after[i]),
+        change,
+      ).toEqual(moved);
+      before = after;
+    }
+  } finally {
+    await changePerson(admin, ids.seller, {
+      groupIds: [ids.sales],
+      attributes: { region: "EMEA" },
+    });
+    await replace(original.grants);
+    await setField("visible");
+  }
+});
+
 describe("data permissions", () => {
   it("refuses grants that do not fit the source", async () => {
     const current = await world.admin.ok(permissionRoutes.data, {

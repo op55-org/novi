@@ -108,6 +108,7 @@ export function DataList({
     byId.set(id, option);
     choices.push({
       ...choice,
+      groupId: prefix || `${option.kind}:${option.datasourceId}`,
       id,
       selected: selected?.(option) ?? false,
       end: workingId === dataOptionId(option) ? <Working /> : undefined,
@@ -157,11 +158,12 @@ export function DataList({
       );
     }
   }
-  const groups: ChoiceGroup[] = [{ group: t("Recently used") }];
+  const groups: ChoiceGroup[] = [{ groupId: "recent:", group: t("Recently used") }];
   for (const [index, source] of sources.entries()) {
     const list = tables[index];
     if (list)
       groups.push({
+        groupId: `table:${source.id}`,
         group: groupOf(source),
         end: listEnd({
           list,
@@ -177,6 +179,7 @@ export function DataList({
     const list = saved[index];
     if (list && !list.isPending)
       groups.push({
+        groupId: `question:${source.id}`,
         group: savedGroup(source),
         end: listEnd({ list, failure: t("Saved questions could not be listed.") }),
       });

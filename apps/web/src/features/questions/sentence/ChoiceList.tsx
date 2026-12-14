@@ -11,6 +11,7 @@ export interface Choice {
   icon?: ReactNode;
   /** Choices with the same group are listed together under its name, in the order groups first appear. */
   group?: string | undefined;
+  groupId?: string | undefined;
   /** More words that find it: a column's database name. */
   keywords?: string | undefined;
   /** Shown at the end of the row: a hint that choosing it leads further ("Month ›"). */
@@ -22,6 +23,7 @@ export interface Choice {
 /** A group of choices, in the order the list shows them, and what ends it. */
 export interface ChoiceGroup {
   group: string | undefined;
+  groupId?: string | undefined;
   /**
    * The group's loading state, boundary or Retry control. A group with
    * an end is shown even while none of its choices are.
@@ -116,7 +118,7 @@ export function ChoiceList({
   let index = -1;
   return (
     <div className={cx("question-choices", className)}>
-      <div className="question-choices__search">
+      <div className="question-choices__search ui-list-search">
         <Search aria-hidden />
         <input
           ref={input}
@@ -193,7 +195,7 @@ export function ChoiceList({
             const end = group.end ?? null;
             if (group.group === undefined) {
               return (
-                <div key="">
+                <div key={group.groupId ?? ""}>
                   {items}
                   {end}
                 </div>
@@ -203,7 +205,7 @@ export function ChoiceList({
             return (
               // biome-ignore lint/a11y/useSemanticElements: a group of options in a listbox, not of form controls.
               <div
-                key={group.group}
+                key={group.groupId ?? group.group}
                 role="group"
                 aria-labelledby={labelId}
                 className="ui-listbox__group"
@@ -231,14 +233,17 @@ export function ChoiceList({
 function grouped(
   choices: readonly Choice[],
   ordered: readonly ChoiceGroup[] = [],
-): { group: string | undefined; choices: Choice[]; end?: ReactNode }[] {
-  const groups: { group: string | undefined; choices: Choice[]; end?: ReactNode }[] = ordered.map(
-    (group) => ({ group: group.group, choices: [], end: group.end }),
-  );
+): (ChoiceGroup & { choices: Choice[] })[] {
+  const groups: (ChoiceGroup & { choices: Choice[] })[] = ordered.map((group) => ({
+    ...group,
+    choices: [],
+  }));
   for (const choice of choices) {
-    let entry = groups.find((candidate) => candidate.group === choice.group);
+    let entry = groups.find(
+      (candidate) => (candidate.groupId ?? candidate.group) === (choice.groupId ?? choice.group),
+    );
     if (!entry) {
-      entry = { group: choice.group, choices: [] };
+      entry = { groupId: choice.groupId, group: choice.group, choices: [] };
       groups.push(entry);
     }
     entry.choices.push(choice);

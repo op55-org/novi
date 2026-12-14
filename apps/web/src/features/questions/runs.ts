@@ -22,7 +22,7 @@ export type { RunPhase } from "../runs/events.ts";
  * written in SQL is run with values for its tags, by tag name: a tag
  * absent from them takes its default, and one given as `null` is cleared.
  */
-export type RunRequest =
+export type RunRequest = { answerKey?: number } & (
   | {
       kind: "question";
       questionId: string;
@@ -30,14 +30,16 @@ export type RunRequest =
       query: Query;
       parameters?: ParameterValues | undefined;
     }
-  | { kind: "query"; query: Query; parameters?: ParameterValues | undefined };
+  | { kind: "query"; query: Query; parameters?: ParameterValues | undefined }
+);
 
 /** A request as one key: two requests with one key ask the same. */
 export function requestKey(request: RunRequest): string {
+  const inputs = request.answerKey ? `@inputs:${request.answerKey}` : "";
   const values = request.parameters === undefined ? "" : `:${JSON.stringify(request.parameters)}`;
   return request.kind === "question"
-    ? `question:${request.questionId}:${request.revision}${values}`
-    : `query:${JSON.stringify(request.query)}${values}`;
+    ? `question:${request.questionId}:${request.revision}${values}${inputs}`
+    : `query:${JSON.stringify(request.query)}${values}${inputs}`;
 }
 
 export interface RunSnapshot {
@@ -103,12 +105,12 @@ export class QuestionRunner {
 
   /** A metadata refresh after a refusal must not start the same refused run again. */
   refused(request: RunRequest): boolean {
-    return this.#refused === requestKey(request);
+    return this.#refused === requestKey({ ...request, answerKey: 0 });
   }
 
   /** An answer's next window is a run with the same inputs. */
   failedRead(request: RunRequest, error: unknown): void {
-    if (this.onFailure?.(request, error)) this.#refused = requestKey(request);
+    if (this.onFailure?.(request, error)) this.#refused = requestKey({ ...request, answerKey: 0 });
   }
 
   /**

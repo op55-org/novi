@@ -30,7 +30,7 @@ import {
 } from "../../../ui/index.ts";
 import { DataList, type DataListSource, type DataOption } from "../DataList.tsx";
 import { useDatasources } from "../metadata.ts";
-import { useReadQuestion } from "../sources.ts";
+import { sourceFailure, useReadQuestion } from "../sources.ts";
 import { buildsQuestions } from "../start.ts";
 import { type EditorProps, Problems, StepHeader } from "./editors.tsx";
 import { ColumnIcon, columnId, useSentenceEnvironment } from "./environment.tsx";
@@ -185,10 +185,10 @@ export function JoinEditor({ stage, at, close }: EditorProps) {
       }
       setWorking(undefined);
       setStep({ kind: "pair", source, context });
-    } catch {
+    } catch (error) {
       if (!attempt.current()) return;
       setWorking(undefined);
-      setProblem(t("Novi could not read “{name}”. Try again.", { name }));
+      setProblem(sourceFailure(error, name));
     }
   };
 
