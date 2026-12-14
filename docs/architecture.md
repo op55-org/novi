@@ -4297,7 +4297,9 @@ says how.
   definitions: `toHercegTable(result)` and `fieldRules(columns, settings)`.
   Formats are Herceg's field displays, stored as they are, so one setting
   writes a value the same way on an axis, in a tooltip, in a legend, and in
-  a table cell.
+  a table cell. A date or timestamp column with a value before year 1 in
+  the report zone shows the era by default. A time grouping keeps its
+  unit's format, and an explicit field format takes precedence.
 - **Novi shortens only large numbers, and never so a number says
   something else** (`single.ts`). A tile writes a value of a thousand or
   more short where the card is narrow ("12.3M"); a smaller one in full, to

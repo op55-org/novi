@@ -1,4 +1,5 @@
 import { valueAt } from "@novi/core";
+import { displayOf } from "herceg/fields";
 import { createGridModel } from "herceg/grid/model";
 import { createPivotGridModel } from "herceg/grid/pivot";
 import { describe, expect, it } from "vitest";
@@ -27,6 +28,25 @@ function pivot(drawing: Drawing): PivotDrawing {
 }
 
 describe("grid models of drawings", () => {
+  it("distinguishes years on either side of year one in the result's time zone", async () => {
+    const dates = fixtures.makeResult(
+      [
+        { name: "stamp", baseType: "datetime" },
+        { name: "day", baseType: "date" },
+      ],
+      [
+        [-62135650740000, Date.parse("0001-01-01")],
+        [-62135596800000, Date.parse("2026-01-01")],
+      ],
+    );
+    const { fields } = grid((await draw("table", dates)).drawing);
+    const write = (field: string, value: number) =>
+      displayOf(fields, { field, kind: "time" }, { timeZone: "UTC", locale: "en-US" }).text(value);
+    expect(write("stamp", -62135650740000)).toContain("1 BC");
+    expect(write("stamp", -62135596800000)).toContain("1 AD");
+    expect(write("day", Date.parse("2026-01-01"))).toBe("Jan 1, 2026");
+  });
+
   it("keeps a page's view, so its sort survives new columns and fields", async () => {
     const result = fixtures.revenueByMonth();
     const table = toHercegTable(result);

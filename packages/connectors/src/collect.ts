@@ -75,7 +75,7 @@ export interface CollectedColumn {
    * in a numeric column, which then reads as missing).
    */
   lossy?: true;
-  /** Set when not-a-number or infinite values (including infinite dates) became null. */
+  /** Set when a non-finite number became null. Out-of-range dates fail the run. */
   nonFinite?: true;
 }
 

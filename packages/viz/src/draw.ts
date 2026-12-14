@@ -1,4 +1,4 @@
-import { COLUMN_SETTINGS_KEY, type Json, NoviError, type ResultSet } from "@novi/core";
+import { COLUMN_SETTINGS_KEY, type Json, NoviError, type ResultSet, zonedParts } from "@novi/core";
 import { ChartError, type MeasureText, type OmissionReport, renderToSVG } from "herceg";
 import { fitSizeKeys } from "./charts/common.ts";
 import { columnNamed } from "./columns.ts";
@@ -114,9 +114,17 @@ export function drawWith(
       details: { stale: stale.map((entry) => ({ ...entry })) },
     });
   }
-  const own = fieldRules(result.columns, columnSettingsOf(resolved.settings), {
-    empty: say("(empty)"),
-  });
+  // Year 1 and 1 BC have the same numeral. The report clock decides
+  // which side of the boundary an instant falls on.
+  const eras = new Set<string>();
+  for (const column of result.columns) {
+    if (column.encoding !== "epoch-ms" || column.unit) continue;
+    const first = stats.columns[column.name]?.min;
+    if (typeof first === "number" && first < 0 && zonedParts(first, result.timeZone).year < 1)
+      eras.add(column.name);
+  }
+  const words = { empty: say("(empty)"), eras };
+  const own = fieldRules(result.columns, columnSettingsOf(resolved.settings), words);
   // Numbers carried as digits are written as their digits, and texts held as other keys as themselves.
   const rules = [...own, ...exactRules(result, own, context.locale), ...keyRules(result, own)];
   const input = {
@@ -138,7 +146,7 @@ export function drawWith(
   let drawn = drawing;
   if (drawing.kind === "grid" || drawing.kind === "pivot") {
     const sourceFields = fieldRules(result.columns, columnSettingsOf(resolved.settings), {
-      empty: say("(empty)"),
+      ...words,
       raw: true,
     });
     const fields = [

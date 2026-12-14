@@ -29,7 +29,8 @@ export const SEALED_COLUMNS_LENGTH = 1_048_576;
  * | `string` | `(string \| null)[]` | Text; also integers too large for a double (identifiers), in digits. |
  * | `dict` | `{ codes, dictionary }` | Text with few distinct values: `codes[i]` indexes `dictionary`, -1 for missing. |
  *
- * Not-a-number and infinite values arrive as null, with `nonFinite` set.
+ * Non-finite numbers arrive as null, with `nonFinite` set. Infinite dates
+ * and times outside the range of epoch milliseconds fail the run.
  */
 export const COLUMN_ENCODINGS = ["f64", "epoch-ms", "bool", "string", "dict"] as const;
 export const columnEncodingSchema = z.enum(COLUMN_ENCODINGS);
