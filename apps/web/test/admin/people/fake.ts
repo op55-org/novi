@@ -5,6 +5,7 @@ import {
   activityRoutes,
   type CollectionNode,
   type ContentGrant,
+  checkGrantTables,
   compareSortKeys,
   type DataGrant,
   type DatasourceSummary,
@@ -12,6 +13,7 @@ import {
   EVERYONE_GROUP_ID,
   explainTableAccess,
   type InstanceSettings,
+  isNoviError,
   type Me,
   nameSortKey,
   normalizeEmail,
@@ -24,7 +26,7 @@ import {
 } from "@novi/core";
 import { vi } from "vitest";
 import { tableFieldsAnswer, tableListAnswer } from "../../tables.ts";
-import { invalidRequest, listScope, partOf } from "../../wire.ts";
+import { listScope, partOf, readRequest } from "../../wire.ts";
 import { type Answer, type Call, field, ok, refuse, table } from "../harness.tsx";
 
 /** The server's limits, as its settings say them. */
@@ -270,12 +272,9 @@ export class FakePeopleNovi {
   }
 
   fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const url = new URL(String(input), "http://novi.test");
-    const method = init?.method ?? "GET";
-    const body =
-      typeof init?.body === "string"
-        ? (JSON.parse(init.body) as Record<string, unknown>)
-        : undefined;
+    const request = readRequest(input, init);
+    if (request instanceof Response) return request;
+    const { url, method, body } = request;
     this.calls.push({ method, path: url.pathname, query: url.searchParams, body });
     const interrupt = this.interrupts.findIndex(
       (each) => each.method === method && each.path.test(url.pathname),
@@ -283,8 +282,7 @@ export class FakePeopleNovi {
     const answer =
       interrupt >= 0
         ? (this.interrupts.splice(interrupt, 1)[0]?.answer() ?? ok({}))
-        : (invalidRequest({ method, path: url.pathname, body, query: url.searchParams }) ??
-          this.answer(method, url.pathname, body ?? {}, url.searchParams));
+        : this.answer(method, url.pathname, body ?? {}, url.searchParams);
     const hold = this.holds.find((each) => each.method === method && each.path.test(url.pathname));
     if (hold) {
       const signal = init?.signal;
@@ -835,6 +833,22 @@ export class FakePeopleNovi {
           )
         )
           return refuse(400, "invalid-request", "Check the groups and scopes of the data grants.");
+        const tables = new Map(this.tables.get(data[1])?.map((table) => [table.id, table]));
+        try {
+          checkGrantTables(
+            data[1],
+            grants,
+            tables,
+            (id) =>
+              tables
+                .get(id)
+                ?.fields.filter((field) => field.active)
+                .map((field) => field.name) ?? [],
+          );
+        } catch (error) {
+          if (!isNoviError(error)) throw error;
+          return refuse(error.status, error.code, error.message);
+        }
         if (body.revision !== held.revision) return this.conflict();
         this.dataGrants.set(data[1], {
           revision: held.revision + 1,

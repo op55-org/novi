@@ -41,7 +41,17 @@ import { BO, PASSWORD } from "../people.ts";
 import { tableFieldsAnswer, tableListAnswer } from "../tables.ts";
 import { registry } from "../visualization/harness.tsx";
 import { readOf, windowAsk, windowStream } from "../windows.ts";
-import { type Answer, type Call, listScope, messageOf, ok, partOf, refuse, Wire } from "../wire.ts";
+import {
+  type Answer,
+  type Call,
+  listScope,
+  messageOf,
+  ok,
+  partOf,
+  readRequest,
+  refuse,
+  Wire,
+} from "../wire.ts";
 import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
 
 /**
@@ -248,12 +258,9 @@ export class FakeQuestionApi {
   }
 
   fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const url = new URL(String(input), "http://novi.test");
-    const method = init?.method ?? "GET";
-    const body =
-      typeof init?.body === "string"
-        ? (JSON.parse(init.body) as Record<string, unknown>)
-        : undefined;
+    const request = readRequest(input, init);
+    if (request instanceof Response) return request;
+    const { url, method, body } = request;
     const route = `${method} ${url.pathname}`;
     const signal = init?.signal ?? null;
 

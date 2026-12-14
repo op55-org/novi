@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { type Expr, exprSchema } from "./expr.ts";
+import { NoviError } from "./errors.ts";
+import { type Expr, exprSchema, walkExpr } from "./expr.ts";
 import { idSchema } from "./ids.ts";
 
 /**
@@ -180,6 +181,56 @@ export const dataGrantSchema: z.ZodType<DataGrant> = z
   .refine((grant) => grant.rowPolicy === undefined || grant.level !== "none", {
     message: "A row policy needs a grant that lets the group see the table.",
   });
+
+/** Each table grant must belong to this source and name only active columns of that table. */
+export function checkGrantTables(
+  datasourceId: string,
+  grants: readonly DataGrant[],
+  tables: ReadonlyMap<string, { datasourceId: string; name: string }>,
+  columnsOf: (id: string) => readonly string[],
+): void {
+  for (const { scope, rowPolicy } of grants) {
+    if (scope.kind !== "table") continue;
+    const table = tables.get(scope.tableId);
+    if (table?.datasourceId !== datasourceId) {
+      throw new NoviError(
+        "invalid-request",
+        "A grant names a table that is not in this data source.",
+      );
+    }
+    if (rowPolicy) checkRowPolicy(rowPolicy, new Set(columnsOf(scope.tableId)), table.name);
+  }
+}
+
+/**
+ * Checks a row policy against its table: every column it reads must be an
+ * active column of the table, read directly (not through a join, a foreign
+ * key, or a custom column). User attributes and literals are allowed.
+ */
+function checkRowPolicy(policy: Expr, columns: ReadonlySet<string>, table: string): void {
+  walkExpr(policy, (node) => {
+    if (node.type === "custom") {
+      throw new NoviError(
+        "invalid-request",
+        `A row policy on ${table} cannot use a custom column; write the condition over the table's own columns.`,
+      );
+    }
+    if (node.type === "column") {
+      if (node.join !== undefined || node.via !== undefined) {
+        throw new NoviError(
+          "invalid-request",
+          `A row policy on ${table} can read only the table's own columns, not those of other tables.`,
+        );
+      }
+      if (!columns.has(node.name)) {
+        throw new NoviError(
+          "invalid-request",
+          `A row policy on ${table} reads the column "${node.name}", which the table does not have.`,
+        );
+      }
+    }
+  });
+}
 
 /** A person's access to one table. */
 export interface TableAccess {

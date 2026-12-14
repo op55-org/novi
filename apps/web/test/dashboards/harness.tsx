@@ -40,7 +40,7 @@ import { customers, DATASOURCE, datasource, orders } from "../questions/fixtures
 import { tableFieldsAnswer, tableListAnswer } from "../tables.ts";
 import { registry } from "../visualization/harness.tsx";
 import { readOf, windowAsk, windowStream } from "../windows.ts";
-import { invalidRequest, partOf } from "../wire.ts";
+import { partOf, readRequest } from "../wire.ts";
 import { DASHBOARD_ID, dashboard } from "./fixtures.ts";
 
 /**
@@ -421,12 +421,9 @@ export class FakeDashboardApi {
   }
 
   fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const url = new URL(String(input), "http://novi.test");
-    const method = init?.method ?? "GET";
-    const body =
-      typeof init?.body === "string"
-        ? (JSON.parse(init.body) as Record<string, unknown>)
-        : undefined;
+    const request = readRequest(input, init);
+    if (request instanceof Response) return request;
+    const { url, method, body } = request;
     this.calls.push({ method, path: url.pathname + url.search, body });
     const route = `${method} ${url.pathname}`;
 
@@ -509,9 +506,7 @@ export class FakeDashboardApi {
     if (route === `POST /api/v1/datasources/${DATASOURCE}/tables/fields`) {
       await this.fieldReadsGate.pass(signal);
     }
-    const answer =
-      invalidRequest({ method, path: url.pathname, body, query: url.searchParams }) ??
-      this.route(method, url, route, body ?? {});
+    const answer = this.route(method, url, route, body ?? {});
     return new Response(JSON.stringify(answer.body), {
       status: answer.status,
       headers: { "Content-Type": "application/json" },

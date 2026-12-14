@@ -1,10 +1,5 @@
-import {
-  metadataRoutes,
-  permissionRoutes,
-  type RouteContract,
-  searchRoutes,
-  userRoutes,
-} from "@novi/core";
+import type { RouteContract } from "@novi/core";
+import * as core from "@novi/core";
 import { vi } from "vitest";
 
 /**
@@ -51,33 +46,55 @@ export interface Call {
   body: Record<string, unknown> | undefined;
 }
 
-// Apply the same contracts before dispatch in each transport, including fakes with their own gates.
-const checked = [
-  ...Object.values(metadataRoutes),
-  ...Object.values(permissionRoutes),
-  ...Object.values(searchRoutes),
-  userRoutes.list,
-].map((route: RouteContract) => ({
-  route,
-  path: new RegExp(`^${route.path.replace(/:(\w+)/g, "(?<$1>[^/]+)")}$`),
-}));
+// Static paths (such as /users/me) take precedence over /users/:id.
+const checked = Object.entries(core)
+  .flatMap(([name, group]) =>
+    name.endsWith("Routes") && group && typeof group === "object"
+      ? (Object.values(group) as RouteContract[])
+      : [],
+  )
+  .sort((a, b) => Number(a.path.includes(":")) - Number(b.path.includes(":")))
+  .map((route) => ({
+    route,
+    path: new RegExp(`^${route.path.replace(/:(\w+)/g, "(?<$1>[^/]+)")}$`),
+  }));
 
-/** The refusal for a malformed metadata, permissions or search request, before a fake acts on it. */
-export function invalidRequest(call: Call): Answer | undefined {
+/** Parse before a gate, interruption or stream can consume the request. */
+export function readRequest(input: RequestInfo | URL, init?: RequestInit) {
+  const url = new URL(String(input), "http://novi.test");
+  const method = init?.method ?? "GET";
+  const invalid = () =>
+    Response.json(refuse(400, "invalid-request", "The request is not valid.").body, {
+      status: 400,
+    });
   for (const { route, path } of checked) {
-    if (route.method !== call.method) continue;
-    const match = path.exec(call.path);
+    if (route.method !== method) continue;
+    const match = path.exec(url.pathname);
     if (!match) continue;
-    if (
-      (route.params && !route.params.safeParse(match.groups).success) ||
-      (route.query && !route.query.safeParse(Object.fromEntries(call.query ?? [])).success) ||
-      (route.body && !route.body.safeParse(call.body).success)
-    ) {
-      return refuse(400, "invalid-request", "The request is not valid.");
+    let body: unknown;
+    try {
+      if (typeof init?.body === "string") body = JSON.parse(init.body);
+    } catch {
+      return invalid();
     }
-    break;
+    const params = route.params?.safeParse(match.groups);
+    const values = Object.fromEntries(
+      [...url.searchParams.keys()].map((name) => {
+        const all = url.searchParams.getAll(name);
+        return [name, all.length === 1 ? all[0] : all];
+      }),
+    );
+    const query = route.query?.safeParse(values);
+    const parsed = route.body?.safeParse(body);
+    if (params?.success === false || query?.success === false || parsed?.success === false)
+      return invalid();
+    if (query?.data && typeof query.data === "object") {
+      for (const [name, value] of Object.entries(query.data))
+        if (typeof value === "string") url.searchParams.set(name, value);
+    }
+    return { url, method, body: parsed?.data as Record<string, unknown> | undefined };
   }
-  return undefined;
+  return Response.json(refuse(404, "not-found", "There is no such route.").body, { status: 404 });
 }
 
 /** Answers held on one route, for a test to send when it chooses. */
@@ -143,12 +160,9 @@ export class Wire {
   fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const signal = init?.signal ?? undefined;
     if (signal?.aborted) throw signal.reason;
-    const url = new URL(String(input), "http://novi.test");
-    const method = init?.method ?? "GET";
-    const body =
-      typeof init?.body === "string"
-        ? (JSON.parse(init.body) as Record<string, unknown>)
-        : undefined;
+    const request = readRequest(input, init);
+    if (request instanceof Response) return request;
+    const { url, method, body } = request;
     const call: Call = { method, path: url.pathname, query: url.searchParams, body };
     this.calls.push(call);
     const interrupt = this.interrupts.findIndex(
@@ -162,7 +176,7 @@ export class Wire {
         ? (this.interrupts.splice(interrupt, 1)[0]?.answer() ?? ok({}))
         : failing
           ? failing.answer()
-          : (invalidRequest(call) ?? this.serve(call));
+          : this.serve(call);
     const hold = this.holds.find((each) => each.method === method && each.path.test(url.pathname));
     if (hold) {
       await new Promise<void>((resolve, reject) => {
