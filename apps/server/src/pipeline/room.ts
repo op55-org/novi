@@ -98,6 +98,12 @@ export interface ServerRoomOptions {
   /** When the run's time is up, as `Date.now()` milliseconds. */
   deadline: () => number;
   /**
+   * Its run's age in the order of asking (`ResultMemory.arrival`): what
+   * it asks for is as old as its run. A room made without one is as old
+   * as its first ask.
+   */
+  arrival?: number | undefined;
+  /**
    * When its waits for its turn end, as `performance.now()`, were it to
    * wait from when the room is made: what is left until then is what its
    * waits for its first grant may take together.
@@ -159,18 +165,24 @@ export class ServerRoom implements RunRoom {
 
   first(): boolean {
     if (this.#hold !== null || this.#released) return true;
-    const { memory, person, cap, whole } = this.#options;
-    this.#place ??= whole ? memory.place(person, cap) : memory.firstPlace(person, cap);
-    this.#hold = this.#place.take();
+    this.#hold = this.#placed().take();
     return this.#hold !== null;
+  }
+
+  /** Its place in the line, made at its first ask: for its whole limit, or its first grant. */
+  #placed(): MemoryPlace {
+    const { memory, person, cap, whole, arrival } = this.#options;
+    this.#place ??= whole
+      ? memory.place(person, cap, arrival)
+      : memory.firstPlace(person, cap, arrival);
+    return this.#place;
   }
 
   async turn(): Promise<void> {
     if (this.#hold !== null || this.#released) return;
-    const { memory, person, cap, signal, pause, whole, budget } = this.#options;
+    const { signal, pause, whole, budget } = this.#options;
     const turns = this.#turns;
-    this.#place ??= whole ? memory.place(person, cap) : memory.firstPlace(person, cap);
-    const place = this.#place;
+    const place = this.#placed();
     if (whole) this.#options.onWait?.();
     const resume = pause();
     try {
@@ -337,14 +349,17 @@ export interface WithRoomOptions extends Omit<ServerRoomOptions, "whole"> {
  * then takes its turn for a connection again holding nothing, and takes
  * its whole limit with one (`ServerRoom.first`), its waits within what
  * is left of the budget. A run that learned it needs its whole limit
- * starts there. Returns the attempt's value and the room, whose hold the
- * result keeps.
+ * starts there. Both runs ask as one (`ResultMemory.arrival`, taken here
+ * unless given): a run sent back is as old as when it first ran, so it
+ * takes its whole limit before runs that began after it. Returns the
+ * attempt's value and the room, whose hold the result keeps.
  */
 export async function withRoom<T>(
   options: WithRoomOptions,
   attempt: (room: ServerRoom) => Promise<Attempt<T>>,
 ): Promise<{ value: T; room: ServerRoom }> {
   const { signal, learned } = options;
+  const arrival = options.arrival ?? options.memory.arrival();
   /** Whether a run refused so runs again; what its statement met once started is learned either way. */
   const sentBack = async (refused: RoomRefusal): Promise<boolean> => {
     const again = refused.again && !learned.reserved && !signal.aborted;
@@ -355,7 +370,7 @@ export async function withRoom<T>(
     return again;
   };
   for (;;) {
-    const room = new ServerRoom({ ...options, whole: learned.reserved });
+    const room = new ServerRoom({ ...options, arrival, whole: learned.reserved });
     let outcome: Attempt<T>;
     try {
       outcome = await attempt(room);

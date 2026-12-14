@@ -379,6 +379,34 @@ describe("a run that cannot have room", () => {
     expect(memory.held).toBe(0);
   });
 
+  it("is as old as when it first ran, so it takes its whole limit before a run that began after it", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const others = await memory.reserve(null, 85, never);
+    const seen: number[] = [];
+    const running = withRoom(
+      { ...makings(memory, "ada", { cap: 50 }), learned: { reserved: false } },
+      taking(45, seen),
+    );
+    // A run that began after it waits for its first grant, in the line before the first is sent back.
+    const younger = memory.firstPlace("bo", 50);
+    expect(younger.take()).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // Sent back, the older run waits for its whole limit ahead of the younger: the room there
+    // is for a first grant is not given past it.
+    expect({ attempts: seen.length, held: memory.held, waiting: memory.waiting }).toEqual({
+      attempts: 1,
+      held: 85,
+      waiting: 2,
+    });
+    expect(younger.take()).toBeNull();
+    others.shrink(40);
+    const { room } = await running;
+    expect(seen).toEqual([10, 50]);
+    expect(younger.take()?.bytes).toBe(10);
+    room.release();
+    others.release();
+  });
+
   it("waits for its connection holding nothing, so a run holding a connection can grow", async () => {
     const memory = new ResultMemory(100, 600_000, 10);
     // Another person's run holds the only connection, and grows within a short budget.

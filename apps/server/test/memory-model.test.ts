@@ -60,8 +60,8 @@ function seeded(seed: number): () => number {
 class WatchedMemory extends ResultMemory {
   aheadWhileStarting = 0;
 
-  override place(person: MemoryPerson, bytes: number): MemoryPlace {
-    const place = super.place(person, bytes);
+  override place(person: MemoryPerson, bytes: number, arrival?: number): MemoryPlace {
+    const place = super.place(person, bytes, arrival);
     return {
       take: () => {
         const hold = place.take();

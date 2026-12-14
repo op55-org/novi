@@ -43,16 +43,20 @@ import { NoviError } from "@novi/core";
  *   is their own open results and downloads that are in the way.
  * - **Who goes first.** Holds asking to grow go before reservations asking
  *   for their first grant or a known size: a server under load finishes
- *   what it started before it starts more. Among holds asking to grow, the
- *   oldest hold goes first; among reservations, the first to ask. One
+ *   what it started before it starts more. Among each, the oldest goes
+ *   first, and what a run asks is as old as the run (`arrival`, taken
+ *   when it first asks for room): its hold is, however late its driver
+ *   brought the connection it took its grant with, and so is its place
+ *   for its whole limit where it runs again. One
  *   waiting for its person's share is passed over, with the rest of that
  *   person's, and holds nobody else up; otherwise the first that does not
  *   fit stops the line, so a large ask is not passed by later small ones.
  *   Each wait ends by its own limit (`waitMs`, and its caller's
  *   `waitUntil`), so nothing waits behind another longer than its own wait.
  * - **No standstill.** When every byte held is held by holds waiting to
- *   grow, nothing would be given back: the youngest of them is refused at
- *   once (`standstill`), and gives back what it holds, so the others are
+ *   grow, nothing would be given back: the youngest of them, the run that
+ *   asked last, is refused at once (`standstill`), and gives back what it
+ *   holds, so the others are
  *   admitted, oldest first, and refusals stop as soon as the rest fit. The
  *   same holds for one person at their share: when everything they hold
  *   waits to grow past it, their youngest is refused (`share`).
@@ -148,7 +152,7 @@ export class MemoryRefusal extends NoviError {
 interface Hold {
   person: MemoryPerson;
   bytes: number;
-  /** When it was made, in order: the lower, the older. */
+  /** When its run first asked for room, in order: the lower, the older. */
   order: number;
   /** Its ask to grow, while it waits. */
   waiting: Waiter | null;
@@ -161,6 +165,8 @@ interface Waiter {
   bytes: number;
   /** The hold it grows; null for a reservation not made yet. */
   hold: Hold | null;
+  /** When its run first asked for room, in order: the lower, the older. */
+  order: number;
   /**
    * For a run's place: whether the line reaches it with its room there
    * now, as the last look at the line found. Not set for a reservation or
@@ -187,7 +193,7 @@ export class ResultMemory {
   #made = 0;
   /** Holds asking to grow, oldest hold first. */
   #growing: Waiter[] = [];
-  /** Reservations asking for room, in the order they asked. */
+  /** Reservations and places asking for room, oldest first. */
   #starting: Waiter[] = [];
 
   /**
@@ -252,22 +258,37 @@ export class ResultMemory {
   }
 
   /**
-   * A place in the line for a first grant, as `person`'s: for a result
-   * whose size is not known yet, of at most `cap` bytes (its result
-   * limit), which grows as its rows arrive (`MemoryHold.grow`).
+   * A moment in the order of asking, for a run to keep through all it
+   * asks: its places (`firstPlace`, `place`) and the holds they give are
+   * as old as it.
    */
-  firstPlace(person: MemoryPerson, cap: number): MemoryPlace {
-    return this.place(person, Math.min(this.#grant, cap));
+  arrival(): number {
+    return this.#made++;
   }
 
-  /** A place in the line for `bytes` (at most the whole limit), as `person`'s. */
-  place(person: MemoryPerson, bytes: number): MemoryPlace {
+  /**
+   * A place in the line for a first grant, as `person`'s: for a result
+   * whose size is not known yet, of at most `cap` bytes (its result
+   * limit), which grows as its rows arrive (`MemoryHold.grow`). As old as
+   * `arrival`, or as this call.
+   */
+  firstPlace(person: MemoryPerson, cap: number, arrival?: number): MemoryPlace {
+    return this.place(person, Math.min(this.#grant, cap), arrival);
+  }
+
+  /**
+   * A place in the line for `bytes` (at most the whole limit), as
+   * `person`'s. As old as `arrival`, or as this call: it stands in the
+   * line before those that asked after, whenever it joins, and its hold
+   * is as old.
+   */
+  place(person: MemoryPerson, bytes: number, arrival = this.arrival()): MemoryPlace {
     const wanted = Math.max(0, Math.min(bytes, this.#limit));
-    const waiter = this.#waiter(person, wanted, null, ignore, NEVER);
+    const waiter = this.#waiter(person, wanted, null, ignore, NEVER, arrival);
     waiter.offered = false;
     let left = false;
     const join = () => {
-      if (!this.#starting.includes(waiter)) this.#starting.push(waiter);
+      if (!this.#starting.includes(waiter)) this.#line(waiter);
     };
     return {
       take: () => {
@@ -278,7 +299,7 @@ export class ResultMemory {
         left = true;
         this.#remove(waiter);
         this.#settle(waiter);
-        return this.#hold(person, wanted);
+        return this.#hold(person, wanted, arrival);
       },
       turn: (signal, waitUntil) =>
         new Promise<void>((resolve, reject) => {
@@ -313,9 +334,9 @@ export class ResultMemory {
     waitUntil: number | undefined,
   ): Promise<MemoryHold> {
     return new Promise<MemoryHold>((resolve, reject) => {
-      const waiter = this.#waiter(person, bytes, null, reject, signal);
-      waiter.admitted = () => resolve(this.#hold(person, bytes));
-      this.#starting.push(waiter);
+      const waiter = this.#waiter(person, bytes, null, reject, signal, this.arrival());
+      waiter.admitted = () => resolve(this.#hold(person, bytes, waiter.order));
+      this.#line(waiter);
       this.#wait(waiter, waitUntil);
     });
   }
@@ -327,17 +348,26 @@ export class ResultMemory {
     hold: Hold | null,
     reject: (error: unknown) => void,
     signal: AbortSignal,
+    order: number,
   ): Waiter {
     return {
       person,
       bytes,
       hold,
+      order,
       admitted: () => {},
       reject,
       timer: null,
       signal,
       onAbort: null,
     };
+  }
+
+  /** Puts `waiter` among those asking to start, before those that asked after it. */
+  #line(waiter: Waiter): void {
+    const at = this.#starting.findIndex((other) => other.order > waiter.order);
+    if (at < 0) this.#starting.push(waiter);
+    else this.#starting.splice(at, 0, waiter);
   }
 
   /**
@@ -371,12 +401,12 @@ export class ResultMemory {
     return this.#growing.includes(waiter) || this.#starting.includes(waiter);
   }
 
-  /** Makes a hold of `bytes`, counted at once as the person's. */
-  #hold(person: MemoryPerson, bytes: number): MemoryHold {
+  /** Makes a hold of `bytes`, counted at once as the person's, as old as `order`. */
+  #hold(person: MemoryPerson, bytes: number, order: number): MemoryHold {
     const state: Hold = {
       person,
       bytes,
-      order: this.#made++,
+      order,
       waiting: null,
       released: false,
     };
@@ -421,11 +451,18 @@ export class ResultMemory {
       return Promise.reject(new MemoryRefusal("waited", false, this.#waitMs));
     }
     return new Promise<void>((resolve, reject) => {
-      const waiter = this.#waiter(hold.person, target - hold.bytes, hold, reject, signal);
+      const waiter = this.#waiter(
+        hold.person,
+        target - hold.bytes,
+        hold,
+        reject,
+        signal,
+        hold.order,
+      );
       waiter.admitted = resolve;
       hold.waiting = waiter;
       // In the order of the holds' age.
-      const at = this.#growing.findIndex((other) => (other.hold?.order ?? 0) > hold.order);
+      const at = this.#growing.findIndex((other) => other.order > hold.order);
       if (at < 0) this.#growing.push(waiter);
       else this.#growing.splice(at, 0, waiter);
       this.#wait(waiter, waitUntil);
@@ -449,9 +486,7 @@ export class ResultMemory {
     const others = this.heldBy(hold.person) - hold.bytes;
     if (others > 0 && this.heldBy(hold.person) + bytes > this.#share) return false;
     // Not before an older hold that waits to grow.
-    if (
-      this.#growing.some((other) => other.hold !== hold && (other.hold?.order ?? 0) < hold.order)
-    ) {
+    if (this.#growing.some((other) => other.hold !== hold && other.order < hold.order)) {
       return false;
     }
     this.#take(hold, bytes);

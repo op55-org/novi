@@ -2181,25 +2181,30 @@ each person's runs are.
   (below).
 - **Who goes first.** Results asking to grow go before runs asking for a
   first grant or a known size, so a server under load finishes what it
-  started before it starts more; among results growing, the oldest first;
-  among the rest, the first to ask. The first that does not fit stops the
-  line, so a large result is not passed by a stream of small ones, and
-  every wait ends by its own limit, so a small one waits behind a large
-  one no longer than its own wait. One waiting for its person's share is
-  passed over, with the rest of that person's. A row in hand is given
-  room at once only where no older result waits to grow; room beyond
-  what a result's rows need now, only while no run waits to start.
+  started before it starts more; among each, the oldest first. A run is
+  as old as its first ask for room, and so is all it asks: its result as
+  it grows, however late its driver brought the connection it took its
+  first grant with, and its whole limit where it runs again, which it
+  takes before runs that began after it. The first that does not fit
+  stops the line, so a large result is not passed by a stream of small
+  ones, and every wait ends by its own limit, so a small one waits
+  behind a large one no longer than its own wait. One waiting for its
+  person's share is passed over, with the rest of that person's. A row
+  in hand is given room at once only where no older result waits to
+  grow; room beyond what a result's rows need now, only while no run
+  waits to start.
 - **No standstill.** When every byte held is held by results waiting to
-  grow, nothing would be given back: the youngest is chosen at once, and
-  the others are admitted, oldest first; choices stop as soon as the rest
-  fit. When everything one person holds waits to grow past their share,
-  their youngest is chosen. A run chosen runs again with its whole limit
-  (above); one chosen with its whole limit already held is refused. No
-  run is chosen while anything can still move: a run sent back reserves
-  a whole result's room, which a server full of small results has no
-  cause to give. So where many large results are asked for at once, the
-  oldest finish a few at a time on what the youngest gave back (the
-  measured case is in
+  grow, nothing would be given back: the youngest, the run that asked
+  last, is chosen at once, and the others are admitted, oldest first;
+  choices stop as soon as the rest fit. When everything one person holds
+  waits to grow past their share, their youngest is chosen. A run chosen
+  runs again with its whole limit (above); one chosen with its whole
+  limit already held is refused. No run is chosen while anything can
+  still move: a run sent back reserves a whole result's room, which a
+  server full of small results has no cause to give. So where many
+  large results are asked for at once, the oldest finish a few at a time
+  on what the youngest gave back, and the load is answered about in the
+  order it was asked (the measured case is in
   [Statements at once and memory](running.md#statements-at-once-and-memory)).
 
 Every byte held is its person's, as places are (the system's own work is

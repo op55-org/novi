@@ -194,9 +194,10 @@ machine or container the heap and about 1 GB more.
   statement is stopped at its source.
 - Where many large results are asked for at once, all of their
   statements start, the server's memory is soon held by results that
-  cannot grow, and the youngest are sent back, one at a time, while the
-  oldest finish on what they gave back. So such a load is answered a few
-  results at a time, and a statement sent back runs twice at its source.
+  cannot grow, and the last asked are sent back, one at a time, while
+  the first asked finish on what they gave back. So such a load is
+  answered a few results at a time, about in the order it was asked, and
+  a statement sent back runs twice at its source.
   Measured: sixty results at the 64 MB limit, asked for at once, had
   their last answer after 18 to 31 seconds, and 48 to 60 of them were
   answered, the rest refused as above.

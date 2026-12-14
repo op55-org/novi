@@ -213,3 +213,46 @@ describe("a run's place in the line for its room", () => {
     expect({ held: memory.held, waiting: memory.waiting }).toEqual({ held: 95, waiting: 0 });
   });
 });
+
+describe("a run's age in the line", () => {
+  it("is its first ask's, so a standstill refuses the run that asked last, whichever took its grant first", async () => {
+    const memory = new ResultMemory(100, 600_000, 50);
+    const [first, second] = [memory.arrival(), memory.arrival()];
+    // The run that asked second brings its connection, and takes its grant, first.
+    const later = memory.firstPlace("bo", 100, second).take();
+    const earlier = memory.firstPlace("ada", 100, first).take();
+    expect([later?.bytes, earlier?.bytes]).toEqual([50, 50]);
+    const ends: string[] = [];
+    const told = (who: string, grows: Promise<void> | undefined) =>
+      grows?.then(
+        () => ends.push(`${who} grew`),
+        (error: unknown) => ends.push(`${who} refused for a ${(error as MemoryRefusal).why}`),
+      );
+    told("the earlier", earlier?.grow(60, never));
+    told("the later", later?.grow(60, never));
+    await turnOver();
+    expect(ends).toEqual(["the later refused for a standstill"]);
+    later?.release();
+    await turnOver();
+    expect(ends).toEqual(["the later refused for a standstill", "the earlier grew"]);
+    expect(earlier?.bytes).toBe(60);
+  });
+
+  it("stands a place before those that asked after it, whenever it joins the line", async () => {
+    const memory = new ResultMemory(100, 600_000, 10);
+    const old = memory.arrival();
+    const others = await memory.reserve(null, 100, never);
+    // A run that asked later waits for its first grant.
+    const younger = memory.firstPlace("bo", 50);
+    expect(younger.take()).toBeNull();
+    // The older run joins the line after it, for its whole limit.
+    const whole = memory.place("ada", 50, old);
+    expect(whole.take()).toBeNull();
+    // Room for the younger's first grant, not for the older's limit: the line stops at the older.
+    others.shrink(80);
+    expect(younger.take()).toBeNull();
+    others.shrink(40);
+    expect(whole.take()?.bytes).toBe(50);
+    expect(younger.take()?.bytes).toBe(10);
+  });
+});
