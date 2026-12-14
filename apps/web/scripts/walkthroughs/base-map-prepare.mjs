@@ -1,6 +1,7 @@
 // A shared map in two sizes, the smaller the least the editor allows.
 // The viewer opens the shared link without the administrator's session.
 import { randomUUID } from "node:crypto";
+import { checkMaps } from "./base-map-checks.mjs";
 
 const base = process.argv[process.argv.indexOf("--base") + 1];
 let cookie = "";
@@ -33,28 +34,46 @@ const collectionId = "00000000-0000-7000-8000-000000000010";
 const sample = (await api("GET", "datasources")).datasources.find(
   (source) => source.name === "Sample data",
 );
-const question = await api("POST", "questions", {
-  name: "Shops by the bay",
-  collectionId,
-  query: {
-    type: "native",
-    version: 1,
-    datasourceId: sample.id,
-    language: "sql",
-    tags: [],
-    text: "SELECT 'Kotor' AS city, 42.425 AS latitude, 18.771 AS longitude UNION ALL SELECT 'Budva', 42.291, 18.84 UNION ALL SELECT 'Herceg Novi', 42.453, 18.531",
-  },
-  visualization: {
-    type: "map",
-    settings: {
-      latitude: "latitude",
-      longitude: "longitude",
-      name: "city",
-      size: null,
-      legend: "none",
+function places(name, text) {
+  return api("POST", "questions", {
+    name,
+    collectionId,
+    query: {
+      type: "native",
+      version: 1,
+      datasourceId: sample.id,
+      language: "sql",
+      tags: [],
+      text,
     },
-  },
-});
+    visualization: {
+      type: "map",
+      settings: {
+        latitude: "latitude",
+        longitude: "longitude",
+        name: "city",
+        size: null,
+        legend: "none",
+      },
+    },
+  });
+}
+const question = await places(
+  "Shops by the bay",
+  "SELECT 'Kotor' AS city, 42.425 AS latitude, 18.771 AS longitude UNION ALL SELECT 'Budva', 42.291, 18.84 UNION ALL SELECT 'Herceg Novi', 42.453, 18.531",
+);
+const cluster = await places(
+  "Nearby shops",
+  "SELECT 'A' AS city, 42.44 AS latitude, 18.54 AS longitude UNION ALL SELECT 'B', 42.441, 18.542 UNION ALL SELECT 'C', 42.442, 18.545",
+);
+const pole = await places(
+  "Far north",
+  "SELECT 'A' AS city, 78 AS latitude, 10 AS longitude UNION ALL SELECT 'B', 81, 10",
+);
+const single = await places(
+  "One shop",
+  "SELECT 'A' AS city, 42.44 AS latitude, 18.54 AS longitude",
+);
 const dashboard = await api("POST", "dashboards", { name: "Shop locations", collectionId });
 function card(title, x, w, h) {
   return {
@@ -91,6 +110,30 @@ await api("PUT", `dashboards/${dashboard.id}`, {
     },
   ],
 });
+const smallCard = { ...card("Small", 0, 4, 3), questionId: single.id };
+const tests = await api("POST", "dashboards", { name: "Map sizes", collectionId });
+const expanded = { ...card("North", 0, 24, 12), questionId: pole.id, y: 14 };
+await api("PUT", `dashboards/${tests.id}`, {
+  name: tests.name,
+  revision: tests.revision,
+  description: null,
+  parameters: [],
+  tabs: [],
+  cards: [smallCard, card("Large", 4, 20, 12), expanded],
+});
+await checkMaps({
+  base,
+  api,
+  cookie,
+  places,
+  cluster,
+  pole,
+  single,
+  dashboard: tests,
+  smallCard,
+  expanded,
+});
+
 // A saved native question needs view access to the whole data source.
 // Everyone can have a table exception. Keep the other groups' grants.
 const { id: groupId } = await api("POST", "groups", { name: "Map readers" });

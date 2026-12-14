@@ -39,10 +39,12 @@ const tiles = { light: tile(0xdfeadf, 0xffffff), dark: tile(0x23363b, 0x40555b) 
 let served = 0;
 let problem;
 const server = createServer((req, res) => {
-  const match = /^\/(light|dark)\/\d+\/\d+\/\d+\.png$/.exec(req.url);
+  const match = /^\/(light|dark|probe|broken)\/\d+\/\d+\/\d+\.png$/.exec(req.url);
   if (req.method === "GET" && match) {
     const theme = match[1];
-    if (theme !== process.env.NOVI_WALKTHROUGH_THEME)
+    if (req.headers.cookie || req.headers.authorization)
+      problem = "A tile request carried credentials.";
+    if ((theme === "light" || theme === "dark") && theme !== process.env.NOVI_WALKTHROUGH_THEME)
       problem = `Unexpected ${theme} tiles: ${req.url} of ${served}`;
     if (req.headers.origin !== base || req.headers.referer !== `${base}/`) {
       problem = `Expected CORS and a site-only referrer, got ${req.headers.origin} and ${req.headers.referer}`;
@@ -53,7 +55,7 @@ const server = createServer((req, res) => {
       "Content-Type": "image/png",
       "Cache-Control": "no-store",
     });
-    res.end(tiles[theme]);
+    res.end(theme === "broken" ? "not a tile" : (tiles[theme] ?? tiles.light));
     return;
   }
   // The driver, outside the page, checks counts and stops the stand-in.

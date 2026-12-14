@@ -370,7 +370,7 @@ async function startServer(dataDir, log) {
       ...process.env,
       NOVI_DATA_DIR: dataDir,
       NOVI_PORT: String(port),
-      NOVI_BASE_MAP_LOOPBACK_HTTP: "127.0.0.1:3186",
+      NOVI_BASE_MAP_LOOPBACK_HTTP: "127.0.0.1:3186,localhost:3186",
       NOVI_SITE_URL: base,
       // The sign-in walkthrough's test provider listens on a loopback address over plain http.
       NOVI_SIGN_IN_LOOPBACK_HTTP: "true",
