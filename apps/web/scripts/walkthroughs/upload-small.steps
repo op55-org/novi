@@ -8,7 +8,7 @@
   click=role=combobox[name="Type of units"]
   click=role=option[name="Decimal"]
   expect=role=button[name="Create table"]
-  eval=(() => { const grid = document.querySelector(".upload-scroll"); if (grid.scrollWidth <= grid.clientWidth || document.documentElement.scrollWidth > window.innerWidth) throw new Error("Columns must scroll within the table."); grid.scrollLeft = 0; })()
+  eval=(() => { const grid = document.querySelector(".upload-scroll"); if (grid.scrollWidth <= grid.clientWidth) throw new Error("Columns must scroll."); if (document.documentElement.scrollWidth > window.innerWidth) throw new Error("Columns must scroll within the table."); grid.scrollLeft = 0; })()
   wait=300
   shot=01-preview
   click=role=button[name="Cancel"]
