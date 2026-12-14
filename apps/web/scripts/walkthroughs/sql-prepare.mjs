@@ -110,6 +110,23 @@ async function main() {
     `Saving ${OTHER_LANGUAGE}`,
   );
   console.log(`export OTHER_LANGUAGE_QUESTION=${made.id}`);
+  // A number no double holds: the database answers an infinity, which arrives as missing.
+  const infinite = must(
+    await admin("POST", "/api/v1/questions", {
+      name: "Amounts by region",
+      collectionId: self.user.personalCollectionId,
+      query: {
+        type: "native",
+        version: 1,
+        datasourceId: sample.id,
+        language: "sql",
+        text: "SELECT 'North' AS region, 9e999 AS amount UNION ALL SELECT 'South', 12.5",
+        tags: [],
+      },
+    }),
+    "Saving a question with an infinite amount",
+  );
+  console.log(`export NOT_FINITE_QUESTION=${infinite.id}`);
   console.log(`export VIEWER_EMAIL=${VIEWER.email}`);
   console.log(`export VIEWER_PASSWORD=${PASSWORD}`);
 }

@@ -170,6 +170,14 @@
   wait=600
   shot=11e-in-sql
 
+# An amount the database answers as an infinity arrives as missing, and the answer says so.
+/question/${NOT_FINITE_QUESTION}
+  expect=css=.viz-grid
+  expect=css=.viz__footer >> text=/values are infinite or cannot be shown, and appear as missing\./
+  scroll=css=.viz__footer
+  wait=300
+  shot=11f-not-finite
+
 # Sam may not write SQL: the question's answer and controls, and its SQL to read.
 /
   sign-in=${VIEWER_EMAIL}::${VIEWER_PASSWORD}
