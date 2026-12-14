@@ -168,6 +168,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     syncedKinds,
     pipeline,
     connections: createConnectionManager({
+      clock,
       db: deps.db,
       secrets: deps.secrets,
       engines,

@@ -3,7 +3,13 @@ import { HostLauncher } from "../../host/process.ts";
 import type { Statements } from "../../host/protocol.ts";
 import { runHosted, stopStream } from "../../host/run.ts";
 import { type RunControl, stoppedError } from "../../run-control.ts";
-import type { Combiner, CombiningOptions, LoadColumn, LoadedColumn } from "../../types.ts";
+import type {
+  Combiner,
+  CombiningOptions,
+  EngineEnd,
+  LoadColumn,
+  LoadedColumn,
+} from "../../types.ts";
 
 /** A combining host is never reused. All of its state lives exactly as long as the step. */
 export interface Combination extends Statements {
@@ -21,25 +27,33 @@ export interface Combination extends Statements {
 export function duckdbCombiner(): Combiner {
   const launcher = new HostLauncher<Combination>(new URL("./combining.ts", import.meta.url));
   let version: Promise<string> | undefined;
-  const readVersion = async () => {
+  const readVersion = async (ended?: (end: EngineEnd) => void) => {
     let name = "";
-    const host = await launcher.start(0, {}, async (child) => {
-      name = await child.pipe.call("version");
-    });
+    const host = await launcher.start(
+      0,
+      {},
+      async (child) => {
+        name = await child.pipe.call("version");
+      },
+      { of: "version", ended },
+    );
     await host.kill();
     return name;
   };
   return {
-    version() {
-      version ??= readVersion().catch((error) => {
+    version(ended) {
+      version ??= readVersion(ended).catch((error) => {
         version = undefined;
         throw error;
       });
       return version;
     },
-    async open(options) {
-      const host = await launcher.start(Math.ceil(options.memoryBytes / 1_048_576), {}, (child) =>
-        child.pipe.call("open", options),
+    async open({ host: work, ...options }) {
+      const host = await launcher.start(
+        Math.ceil(options.memoryBytes / 1_048_576),
+        {},
+        (child) => child.pipe.call("open", options),
+        { of: `step:${work?.of ?? JSON.stringify(options)}`, ended: work?.ended },
       );
       let active: RunControl | undefined;
       let closed = false;

@@ -1,5 +1,11 @@
 import { channel } from "node:diagnostics_channel";
+import type { Query } from "@novi/core";
 import { expect } from "vitest";
+import { accessFor } from "../../src/access/checker.ts";
+import { loadUserSubject } from "../../src/identity/subject.ts";
+import { runQuery } from "../../src/pipeline/run.ts";
+import { scopeFor } from "../../src/pipeline/scope.ts";
+import type { TestClient, TestServer } from "./server.ts";
 
 /** Act at a particular pull, before its reply can already be in the pipe. */
 export async function killOn<T>(entry: string, pull: number, work: () => Promise<T>): Promise<T> {
@@ -20,4 +26,31 @@ export async function killOn<T>(entry: string, pull: number, work: () => Promise
   } finally {
     requests.unsubscribe(watch);
   }
+}
+
+/** The starter's deadline may arrive before the driver runs out of time. */
+export async function expectEngineWait(server: TestServer, client: TestClient, query: Query) {
+  const { services } = server;
+  const subject = await loadUserSubject(services.db, (await client.me()).user.id, null);
+  if (!subject) throw new Error("No person.");
+  await expect(
+    runQuery(
+      {
+        services,
+        subject,
+        scope: scopeFor(services, accessFor(services, subject)),
+        signal: new AbortController().signal,
+        now: server.clock.now().getTime(),
+      },
+      {
+        kind: "ad-hoc",
+        origin: "composed",
+        source: { type: "query", query },
+        timeoutMs: 1000,
+      },
+    ),
+  ).rejects.toMatchObject({
+    code: "query-timeout",
+    message: expect.stringContaining("waiting for this data source"),
+  });
 }

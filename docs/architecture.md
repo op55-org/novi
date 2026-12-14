@@ -1364,9 +1364,9 @@ written in, registered with the server as one entry
 - SQLite and DuckDB run in [engine hosts](#engine-hosts). The server
   can stop either, including during a single native step.
 - DuckDB uses no disk when a query outgrows its memory limit, unless its
-  form turns that on: queries may then write to the source's work folder
-  under Novi's data directory, within DuckDB's own cap on temporary space,
-  and the folder is emptied when the source opens and closes.
+  form turns that on. Each host then has its own folder under the
+  source's work folder and its own cap on temporary space. Opening or
+  closing an instance empties only its folder.
 - Limits: a pool size per source and server (the form's own setting),
   and the run gate's: a person's runs on a server, and a source's
   statements at once, all servers together, by class of work
@@ -1417,15 +1417,17 @@ nothing sent to a host waits there for another run. Each pull
 says what room the run has left: the host hands over the rows of its
 batch that fit and keeps the rest, and where the first does not fit it
 hands over none and says what that row needs, which the run asks for
-before it pulls again. The server counts each row as it arrives.
+before it pulls again. The host gives up each batch as it hands it
+over, including the first rows used to describe columns. The server
+counts each row as it arrives.
 Advanced serialization preserves bigint and binary lengths. Each side
 can ask the other a question while a call is pending. The server keeps
 the signal and clock, and counts the stop until it is confirmed.
 
 - SQLite has one process per open pool member. A cancellation or time
   limit kills just that member. Its exit confirms the stop.
-- DuckDB shares one instance and process across the connections of
-  one pool. A stop interrupts just that connection. If its driver fails
+- DuckDB ordinarily shares one instance and process across a pool's
+  connections. A stop interrupts just that connection. If its driver fails
   to confirm within two seconds the server kills the host. Other
   cursors there fail with instructions to run the question again.
   A synced copy uses this same driver with just its own file.
@@ -1443,15 +1445,46 @@ the signal and clock, and counts the stop until it is confirmed.
   Cursors never continue in a replacement. Only another request starts
   one. Repeated startup failures of one data source back off from
   250 ms to five seconds, and delay no other data source's start.
+  A writer backs off by data source across sync passes, a sample
+  database by destination file, a combining step by the question's
+  execution key, and a version check on its own. Each reports an
+  unexpected exit to its caller for the operator's log.
   An unused pool member closes after 30 seconds. If the server dies,
   the host exits on disconnect. A separate thread watches the parent
   and resident memory even when a native call blocks the event loop.
   See [running Novi](running.md#engine-hosts) for capacity planning.
 - A data source's host that ends without a run or its pool ending it,
   or that the server ends for not answering, is told to the server
-  (`ConnectContext.engineEnded`), which writes the data source, how
-  the process ended, and how many calls failed to its log. A stop that
-  kills a member is an ordinary end and is not written.
+  (`ConnectContext.engineEnded`). The server logs the source, how
+  the process ended, the counts of calls waiting and people running,
+  and whether the host ran apart. A stop that kills an exclusive
+  member is an ordinary end and is not written.
+
+**Running apart.** When a shared engine ends unexpectedly, every
+person with a statement in that process runs apart on that source
+for ten minutes from the exit. This includes a person alone, and
+another exit in their own host starts their ten minutes again. No
+attempt is made to identify which statement caused the exit.
+
+- The server keeps the person with the execution starter's pool
+  lease, through any outstanding stop. The run id covers a column
+  check, the statement and a retry. Downloads, value lists, windows,
+  background refreshes and inputs of combined questions use the same
+  rule. Agents and sessions count as their person. A run joining an
+  execution shares its failure but puts no statement in the host.
+- The driver reports the run ids still in the process, including
+  cursors between pulls, before releasing its turns. The connection
+  manager maps these to people and gives each an opaque key. The
+  driver asks for the key at admission and checks it after opening,
+  so a run queued before the exit also runs apart. Neither people nor
+  keys go to a child.
+- A `HostGroup` belongs to one source on this server across changes
+  of settings and published copies. It admits a run to the ordinary
+  host or to a host for its key alone, within the pool's `atOnce`.
+  At most two extra hosts exist. An idle one can make way for another
+  key, with its exit awaited before starting the replacement. Waiting
+  uses the run's own time and holds no result room. A run waiting for
+  its first room gives back both its turn and its place in the host.
 
 #### Files and access
 

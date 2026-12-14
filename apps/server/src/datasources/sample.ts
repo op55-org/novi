@@ -8,6 +8,7 @@ import { dataSources, settings } from "../db/schema.ts";
 import { systemSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { createDatasource } from "./datasources.ts";
+import { engineWarning } from "./engine-hosts.ts";
 
 /**
  * The sample data source: a small online shop's database, added to a new
@@ -44,9 +45,11 @@ export async function ensureSampleDatasource(services: Services): Promise<void> 
   const path = join(config.filesDir, SAMPLE_FILE);
   await mkdir(config.filesDir, { recursive: true });
 
+  const write = () =>
+    createSampleDatabase(path, { engineEnded: engineWarning(logger, "creating sample data") });
   const writeIfMissing = async () => {
     if (await exists(path)) return;
-    await createSampleDatabase(path);
+    await write();
     logger.info("Wrote the sample database; its file was missing.", { path });
   };
 
@@ -93,7 +96,7 @@ export async function ensureSampleDatasource(services: Services): Promise<void> 
     return;
   }
 
-  await createSampleDatabase(path);
+  await write();
   const subject = systemSubject("sample-data");
   try {
     const source = await createDatasource(

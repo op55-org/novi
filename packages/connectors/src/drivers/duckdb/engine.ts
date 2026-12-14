@@ -417,7 +417,7 @@ export async function streamStatement(
     result?.closeSync();
     prepared?.destroySync();
   };
-  let first: Awaited<ReturnType<DuckDBResult["fetchChunk"]>>;
+  let chunk: DuckDBDataChunk | null;
   let types: DuckDBType[];
   try {
     const extracted = await connection.extractStatements(text);
@@ -430,7 +430,7 @@ export async function streamStatement(
     control.throwIfStopped();
     result = await prepared.stream();
     types = result.columnTypes();
-    first = await result.fetchChunk();
+    chunk = await result.fetchChunk();
   } catch (error) {
     control.dispose();
     cleanUp();
@@ -445,7 +445,7 @@ export async function streamStatement(
   // A chunk's rows are converted a batch at a time; what a batch leaves of
   // the chunk is converted for the next.
   const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
-  let chunk = first === null || first.rowCount === 0 ? null : first;
+  if (chunk?.rowCount === 0) chunk = null;
   let next = 0;
   let done = chunk === null;
   const fromChunk = (current: DuckDBDataChunk) => {
@@ -454,7 +454,6 @@ export async function streamStatement(
     if (next >= current.rowCount) chunk = null;
     return taken.rows;
   };
-  const firstRows = chunk === null ? [] : fromChunk(chunk);
   const open = result;
   const source: BatchSource = {
     async read() {
@@ -478,7 +477,7 @@ export async function streamStatement(
   };
   return {
     columns,
-    batches: new BatchStream(source, control, firstRows),
+    batches: new BatchStream(source, control, chunk === null ? null : fromChunk(chunk)),
     engineId: null,
     // What a batch leaves of a chunk stays in DuckDB's memory, unconverted.
     readAhead: () => ({ rows: 0, bytes: 0 }),
