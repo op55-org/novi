@@ -157,7 +157,8 @@ function read(copy: Publication) {
 }
 
 describe("what the publication comparison covers", () => {
-  const before = read(publicationSchema.parse(fixture));
+  // Storage gives each question and override its own settings, even for identical charts.
+  const before = read(publicationSchema.parse(JSON.parse(JSON.stringify(fixture))));
   it("names each changed decision even when a builder sentence reads the same", () => {
     for (const path of leaves(publicationChoices(before))) {
       // The address is scoped to one target. The server refuses a seal on a different one.
@@ -207,7 +208,7 @@ describe("what the publication comparison covers", () => {
       expect(after.contentHash, label).not.toBe(before.contentHash);
       expect(
         changes.some((word) => !word.endsWith("Changed the query")) ||
-          queries.some((q) => q.before !== q.after),
+          queries.some((q) => (q.before !== null || key === "id") && q.before !== q.after),
         label,
       ).toBe(true);
       if (path.includes("tags")) {
