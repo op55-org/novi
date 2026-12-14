@@ -3,16 +3,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { uploadedFiles } from "@novi/connectors";
 import {
+  authRoutes,
   EVERYONE_GROUP_ID,
   uploadRoutes as routes,
   runRoutes,
   type UploadStatus,
+  userRoutes,
 } from "@novi/core";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { jobs as queue } from "../src/db/schema.ts";
 import { syncedEngine } from "../src/engines.ts";
 import { CLUSTER_DATABASES, type Cluster, type Person, startCluster } from "./support/cluster.ts";
 import { runResult } from "./support/sample-world.ts";
-import { ORIGIN } from "./support/server.ts";
+import { ORIGIN, TestClient } from "./support/server.ts";
 
 describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
   let c: Cluster;
@@ -65,12 +69,46 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
       }),
     );
     for (const p of people) expect(all.filter((r) => r.person === p && r.id)).toHaveLength(3);
+    const invite = await c.client(0, "admin").ok(userRoutes.create, {
+      body: {
+        email: "another@example.com",
+        name: "Another",
+        groupIds: [],
+      },
+    });
+    const server = c.servers[1];
+    if (!server) throw Error("Missing peer");
+    const another = new TestClient(server.novi);
+    await another.ok(authRoutes.completeLink, {
+      body: {
+        token: invite.invitation?.url.split("#token=")[1] ?? "",
+        password: "another good password",
+      },
+    });
+    const file = { body: { size: 1, fileName: "y.csv" } };
+    expect((await another.call(routes.begin, file)).status).toBe(429);
     for (const { id, person } of all)
       if (id) {
         expect((await progress(id, 1, person)).stage).toBe("sending");
         await c.client(1, person).ok(routes.discard, { params: { id } });
       }
+    const { id } = await another.ok(routes.begin, file);
+    await another.ok(routes.discard, { params: { id } });
   }, 30000);
+
+  async function sendPart(index: number, id: string, body: string, person: Person = "admin") {
+    return c.servers[index]?.novi.app.request(`/api/v1/uploads/${id}/parts/0`, {
+      method: "PUT",
+      body,
+      headers: {
+        origin: ORIGIN,
+        "x-novi-request": "1",
+        "content-length": String(body.length),
+        "content-type": "application/octet-stream",
+        cookie: c.client(index, person).cookie ?? "",
+      },
+    });
+  }
 
   async function prepare(n: number, target?: UploadStatus["target"], person: Person = "admin") {
     const client = c.client(0, person);
@@ -79,17 +117,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
       body: { size: body.length, fileName: "a.csv", ...(target ? { target } : {}) },
     });
     const params = { id };
-    const sent = await c.servers[1]?.novi.app.request(`/api/v1/uploads/${id}/parts/0`, {
-      method: "PUT",
-      body,
-      headers: {
-        origin: ORIGIN,
-        "x-novi-request": "1",
-        "content-length": String(body.length),
-        "content-type": "application/octet-stream",
-        cookie: client.cookie ?? "",
-      },
-    });
+    const sent = await sendPart(1, id, body, person);
     expect(sent?.status).toBe(200);
     await client.ok(routes.finish, { params });
     const { token } = await client.ok(routes.preview, { params, body: { header: true } });
@@ -165,4 +193,63 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
       target = { id, revision: n / 100, mode: "replace" };
     }
   }, 60000);
+
+  // PostgreSQL runs these same interruptions with real process deaths
+  // and orphan files in the upload-recovery step of several-servers.
+  if (database === "pglite")
+    it("recovers at each write boundary when the server loses its connection", async () => {
+      const next = c.client(1, "admin");
+      const text = "region,n\nNorth,43";
+      const { id } = await next.ok(routes.begin, {
+        body: { fileName: "Stops.csv", size: text.length },
+      });
+      const params = { id };
+      const cut = async (
+        run: (index: number) => Promise<unknown> | undefined,
+        publishing = false,
+      ) => {
+        const index = await c.add();
+        const server = c.servers[index];
+        if (!server) throw Error("Missing server");
+        const blocked = server.stage.hold((sql, where) =>
+          publishing
+            ? sql.startsWith('insert into "tables"')
+            : sql === "begin" && where.includes("uploads/files"),
+        );
+        const request = run(index)?.catch(() => undefined);
+        try {
+          await Promise.race([
+            blocked.reached,
+            request?.then(() => {
+              throw Error("Did not reach the write");
+            }),
+          ]);
+          await c.kill(index);
+        } finally {
+          blocked.release();
+        }
+        await request;
+      };
+      await cut((i) => sendPart(i, id, text));
+      expect((await progress(id)).received).toBe(0);
+      expect((await sendPart(1, id, text))?.status).toBe(200);
+      await cut((i) => c.client(i, "admin").call(routes.finish, { params }));
+      expect((await progress(id)).stage).toBe("sending");
+      await next.ok(routes.finish, { params });
+      const { token } = await next.ok(routes.preview, { params, body: { header: true } });
+      await next.ok(routes.confirm, { params, body: { name: "Stops", token } });
+      await cut((i) => c.servers[i]?.novi.services.jobs.runDue(), true);
+      expect((await progress(id)).stage).toBe("reading");
+      await c.db
+        .update(queue)
+        .set({ leaseExpiresAt: new Date(0) })
+        .where(and(eq(queue.kind, "sync"), eq(queue.status, "running")));
+      await jobs();
+      expect(await progress(id)).toMatchObject({
+        stage: "done",
+        rows: 1,
+        table: { name: "Stops" },
+      });
+      expect(await readdir(join(folder, "uploads", id))).toEqual(["data"]);
+    }, 60000);
 });
