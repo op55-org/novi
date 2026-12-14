@@ -1874,14 +1874,18 @@ limits and the files to back up, see [Uploaded files](running.md#uploaded-files)
 
 **Authority.** In Admin → Permissions → Data, **Who can upload files**
 gives a group permission to send files. Only administrators start with
-it. A person with that permission can replace, add to, rename and remove
+it. `upload_grants` holds those groups. The single row of `upload_settings`
+holds the revision and source id and serializes reservations on every server.
+A person with that permission can replace, add to, rename and remove
 tables they uploaded. Administrators can manage them all. An agent token
 cannot upload or manage a file. A draft is private to its sender.
 
 The first reservation or group grant creates one synced data source,
 **Uploaded files**. An administrator may rename it. Its ordinary grants
 and row policies decide who sees each table. The preview names the groups
-with access. Sending a file grants no access to its rows. A sender without
+with access and says whether the sender can build questions. **Set who can
+see the rows** opens the source's permissions. Sending a file grants no access
+to its rows. A sender without
 permission to build questions can still reach **Manage my uploaded
 tables** from the upload page. Otherwise **Manage** is beside the table
 in Browse data and in the administrator's data model.
@@ -1932,13 +1936,29 @@ value. Extra leading zeros on a number suggest text.
 | Date and time with zone | The same date and time followed by `Z`, `±HH`, `±HHMM` or `±HH:MM`, through 14:59. See [Time](#time). |
 
 **Confirmation.** A preview token identifies the immutable input and its
-reading. Confirmation rechecks the revision, affected questions and
-dashboard cards, and audience. Uses the sender cannot see are counted.
-Native SQL on the source counts conservatively because it can name
-tables dynamically. Appends match names and types in any order, including
-the number of decimal places. Renaming changes the display name and keeps
-the physical identity for saved questions. A removed name never gives a
-different table its grants.
+reading. Before replacing or removing a table Novi lists what depends
+on columns that will disappear or change type.
+
+- A question can use a column at any stage, including through an expression,
+  join, filter, sort or foreign key. Reading all fields counts. Native SQL on
+  the source counts conservatively because it can name tables dynamically.
+  Questions built on affected questions and their dashboard cards count too.
+- A dashboard filter wired to the column counts separately, even on a card
+  that can still answer by itself. This includes SQL field filters. The same
+  wire drives cross-filtering by click.
+- Row policies, edited field metadata, foreign keys and the table's sort
+  and partition keys count. The sender sees names they may read and a count
+  for the rest.
+
+Confirmation and publication each check the revision, audience and uses
+again. A keyed digest includes the identities of hidden uses. A change
+requires another look, even if the counts stayed the same. Publication
+holds the collection tree lock against concurrent content edits.
+Appends require matching names and types in any order, including the number
+of decimal places. A mismatch prevents adding rows and leaves the schema
+alone. Renaming keeps the physical identity for saved questions. Reusing
+a removed table's display name gives a different table neither its grants
+nor its questions.
 
 One pending change at a time goes through the source's sync job. The
 ordered file ids enter the round's digest. A full pull reads the retained

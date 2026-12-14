@@ -3,10 +3,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { uploadedFiles } from "@novi/connectors";
 import {
+  call,
+  col,
   dashboardRoutes,
   EVERYONE_GROUP_ID,
+  lit,
   meRoutes,
+  metadataRoutes,
   newId,
+  permissionRoutes,
   questionRoutes,
   ROOT_COLLECTION_ID,
   resultRows,
@@ -23,7 +28,7 @@ import { dataSources, tables, uploads } from "../src/db/schema.ts";
 import { syncedEngine } from "../src/engines.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
 import { filePath, tidyUploads } from "../src/uploads/files.ts";
-import { addOwnedQuestion } from "./support/dashboards.ts";
+import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import { rawRequest, runResult } from "./support/sample-world.ts";
 import { createTestServer, ORIGIN, type TestClient, type TestServer } from "./support/server.ts";
 
@@ -329,7 +334,7 @@ it("counts hidden uses without disclosing them, refuses stale readings, and chec
     colleague.call(routes.confirm, { params: replace, body: { token, name: "Markets" } });
   expect((await confirm(first.token)).status).toBe(409);
   const updated = await review();
-  expect(updated.impact).toEqual({ names: [], others: 2, columns: ["price"] });
+  expect(updated.impact).toMatchObject({ names: [], others: 2, columns: ["price"] });
   expect((await confirm(first.token)).status).toBe(409);
   const all = await admin.ok(routes.manage, { params: { id: table.id } });
   expect(all?.impact.names.sort()).toEqual(["Just regions", "Prices", "Sales · Pricing"]);
@@ -380,10 +385,10 @@ it("returns an unseen reservation after two minutes and gives a received part an
   const id = (await begin(3)).id;
   const ttl = async () => {
     const [row] = await server.services.db
-      .select({ ms: sql<number>`extract(epoch from (${uploads.expiresAt}-now()))::int` })
+      .select({ seconds: sql<number>`extract(epoch from (${uploads.expiresAt}-now()))::int` })
       .from(uploads)
       .where(eq(uploads.id, id));
-    return row?.ms ?? 0;
+    return row?.seconds ?? 0;
   };
   const initial = await ttl();
   expect((await send(id, "a\n1")).status).toBe(200);
@@ -392,3 +397,147 @@ it("returns an unseen reservation after two minutes and gives a received part an
   expect(initial).toBeLessThanOrEqual(120);
   expect(initial).toBeGreaterThan(0);
 });
+
+it("reviews filter-only uses, policies, saved fields and dependents and rechecks both decisions", async () => {
+  const saved = await save(await ready("region,qty\nNorth,1\nWest,2"), "Branches");
+  const source = saved.table?.source ?? "";
+  const match = (await admin.ok(routes.mine, { query: {} })).tables.find(
+    (t) => t.name === "Branches",
+  );
+  if (!match) throw Error("Missing table");
+  const params = { id: match.id };
+  const target = { ...params, revision: 1, mode: "replace" as const };
+  const draft = { id: await ready("district,qty\nEast,3", target) };
+  const inspect = () => admin.ok(routes.preview, { params: draft, body: { header: true } });
+  const approve = (token: string) =>
+    admin.call(routes.confirm, { params: draft, body: { name: "Branches", token } });
+  const collectionId = ROOT_COLLECTION_ID;
+  const query: StructuredQuery = {
+    type: "structured",
+    version: 1,
+    datasourceId: source,
+    source: { type: "table", schema: null, table: "Branches" },
+    stages: [{ aggregations: [{ name: "total", expr: call("count", []) }] }],
+  };
+  const count = await admin.ok(questionRoutes.create, {
+    body: { name: "Count", collectionId, query },
+  });
+  const before = await inspect();
+  const board = await admin.ok(dashboardRoutes.create, {
+    body: { name: "Overview", collectionId },
+  });
+  const dashboard = { id: board.id };
+  const document = documentOf(await admin.ok(dashboardRoutes.get, { params: dashboard }));
+  const wire = async (name: string) => {
+    const latest = documentOf(await admin.ok(dashboardRoutes.get, { params: dashboard }));
+    await admin.ok(dashboardRoutes.save, {
+      params: dashboard,
+      body: {
+        ...latest,
+        parameters: [
+          { id: "where", name, slug: "region", type: "text", values: { source: "targets" } },
+        ],
+        cards: [
+          {
+            kind: "question",
+            id: newId(),
+            x: 0,
+            y: 0,
+            w: 6,
+            h: 5,
+            tabId: document.tabs[0]?.id ?? null,
+            questionId: count.id,
+            overrides: { title: "Offices" },
+            wiring: [
+              { parameterId: "where", target: { type: "column", stage: 0, column: col("region") } },
+            ],
+          },
+        ],
+      },
+    });
+  };
+  await wire("Region");
+  const notice = await inspect();
+  expect(notice.impact.names).toEqual([]);
+  expect(notice.impact.filters).toEqual(["Overview · Offices · Region"]);
+  expect((await approve(before.token)).status).toBe(409);
+  await wire("Location");
+  expect(await approve(notice.token)).toMatchObject({
+    status: 409,
+    body: { error: { details: { impact: { filters: ["Overview · Offices · Location"] } } } },
+  });
+  const direct = await admin.ok(questionRoutes.create, {
+    body: {
+      name: "Regional",
+      collectionId,
+      query: { ...query, stages: [{ fields: [col("region")] }] },
+    },
+  });
+  await admin.ok(questionRoutes.create, {
+    body: {
+      name: "Dependent",
+      collectionId,
+      query: { ...query, source: { type: "question", questionId: direct.id } },
+    },
+  });
+  const table = await admin.ok(metadataRoutes.table, { params });
+  const field = table.fields.find((f) => f.name === "region");
+  if (!field) throw Error("Missing field");
+  await admin.ok(metadataRoutes.updateField, {
+    params: { id: field.id },
+    body: { displayName: "Territory" },
+  });
+  const permissions = { id: source };
+  const { revision } = await admin.ok(permissionRoutes.data, { params: permissions });
+  await admin.ok(permissionRoutes.replaceData, {
+    params: permissions,
+    body: {
+      revision,
+      grants: [
+        {
+          datasourceId: source,
+          groupId: EVERYONE_GROUP_ID,
+          scope: { kind: "table", tableId: params.id },
+          level: "query",
+          rowPolicy: call("=", [col("region"), lit("North")]),
+        },
+      ],
+    },
+  });
+  const next = await inspect();
+  expect(next.impact.names).toEqual(["Regional", "Dependent"]);
+  expect(next.impact.policies).toEqual(["Everyone"]);
+  expect(next.impact.metadata).toContain("Branches · Territory");
+  const append = { id: await ready("region\nNorth", { ...target, mode: "append" }) };
+  const mismatch = await admin.ok(routes.preview, { params: append, body: { header: true } });
+  expect(mismatch.impact.columns).toEqual([]);
+  expect(mismatch.problem).toContain("qty");
+  await admin.ok(routes.discard, { params: append });
+  expect((await approve(next.token)).status).toBe(200);
+  await wire("Region");
+  await server.services.jobs.runDue();
+  const failed = await admin.ok(routes.status, { params: draft });
+  expect(failed).toMatchObject({
+    stage: "failed",
+    impact: { filters: ["Overview · Offices · Region"] },
+  });
+  const managed = await admin.ok(routes.manage, { params });
+  if (!managed) throw Error();
+  expect(managed.revision).toBe(1);
+  await wire("Area");
+  expect(
+    (await admin.call(routes.remove, { params, body: { revision: 1, impact: managed.impact } }))
+      .status,
+  ).toBe(409);
+  const updated = await admin.ok(routes.manage, { params });
+  if (!updated) throw Error();
+  const remove = await admin.ok(routes.remove, {
+    params,
+    body: { revision: 1, impact: updated.impact },
+  });
+  // Same labels and counts, a different saved wire.
+  await wire("Area");
+  await server.services.jobs.runDue();
+  expect((await admin.ok(routes.status, { params: { id: remove.id } })).stage).toBe("failed");
+  expect((await admin.ok(routes.manage, { params }))?.revision).toBe(1);
+}, 60000);

@@ -1549,6 +1549,7 @@ const uploadPlan = z.strictObject({
   token: z.uuid().optional(),
   groups: z.array(z.string()).optional(),
   impact: impactSchema.optional(),
+  canQuery: z.boolean().optional(),
   problem: z.string().nullable().optional(),
 });
 /** A reservation, a pending change or an immutable input of the published copy. */

@@ -1,12 +1,14 @@
 import type { SyncedContext } from "@novi/connectors";
 import { NoviError } from "@novi/core";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
-import { canUpload, uploadAudience, uploadImpact } from "../access/uploads.ts";
+import { canUpload } from "../access/uploads.ts";
 import type { Executor } from "../db/database.ts";
 import { dataSources, fields, tables, uploads } from "../db/schema.ts";
+import { COLLECTION_TREE_LOCK } from "../db/transactions.ts";
 import { loadUserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { changed, checkSpace, expires, filePath, holdUploads, type Upload } from "./files.ts";
+import { checkReview } from "./review.ts";
 
 /** The ordered input of a round. Only a publish holding the claim may commit the pending change. */
 export async function copyInputs(services: Services, source: string) {
@@ -73,6 +75,10 @@ export async function publishFiles(
   generation: number,
   bytes: number,
 ) {
+  // Content writers take the shared side. Keep the checked set of
+  // questions and wires fixed through commit, including new references.
+  if (pending?.mode === "remove" || pending?.plan.impact?.columns.length)
+    await tx.execute(sql`select pg_advisory_xact_lock(${COLLECTION_TREE_LOCK})`);
   await holdUploads(tx);
   if (pending) {
     const row = pending;
@@ -86,13 +92,11 @@ export async function publishFiles(
     if (
       !user ||
       !(await canUpload(tx, user, table?.uploadedBy ?? row.userId)) ||
-      (table?.uploadRevision ?? 0) !== row.revision ||
-      (row.mode !== "remove" &&
-        JSON.stringify(await uploadAudience(tx, row.source, row.tableId)) !==
-          JSON.stringify(row.plan.groups))
-    ) {
+      (row.mode !== "create" && !table?.active) ||
+      (table?.uploadRevision ?? 0) !== row.revision
+    )
       throw changed();
-    }
+    await checkReview(services, tx, user, row);
     if (row.mode === "create") {
       const [taken] = await tx
         .select({ id: tables.id })
@@ -106,21 +110,6 @@ export async function publishFiles(
         )
         .limit(1);
       if (taken) throw changed();
-    }
-    if (row.plan.impact && (row.mode === "replace" || row.mode === "remove")) {
-      const impact = await uploadImpact(
-        tx,
-        user,
-        row.source,
-        row.physical,
-        row.plan.impact.columns,
-        row.mode === "remove",
-      );
-      if (
-        JSON.stringify([impact.names, impact.others]) !==
-        JSON.stringify([row.plan.impact.names, row.plan.impact.others])
-      )
-        throw changed();
     }
     const now = services.clock.now();
     if (row.mode === "create") {

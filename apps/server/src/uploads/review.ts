@@ -1,0 +1,120 @@
+import { isDeepStrictEqual } from "node:util";
+import { type FileReading, NoviError, type UploadImpact } from "@novi/core";
+import { and, eq } from "drizzle-orm";
+import { accessFor } from "../access/checker.ts";
+import { managedTable, uploadAudience, uploadImpact } from "../access/uploads.ts";
+import type { Executor } from "../db/database.ts";
+import { dataSources, uploads } from "../db/schema.ts";
+import type { UserSubject } from "../identity/subject.ts";
+import { readInstanceSettings } from "../services/settings.ts";
+import type { Services } from "../services.ts";
+import { changed, type Upload } from "./files.ts";
+
+/** Columns the person chose to keep. */
+export const kept = (reading: FileReading) => reading.columns.filter((c) => !c.omit);
+function sameType(a: FileReading["columns"][number], b: FileReading["columns"][number]) {
+  const type = (c: typeof a) =>
+    c.type === "month-first" || c.type === "day-first" ? "date" : c.type;
+  return type(a) === type(b) && a.scale === b.scale;
+}
+
+/** What will change, read under the same rules at preview, confirmation and publication. */
+export async function account(
+  services: Services,
+  db: Executor,
+  user: UserSubject,
+  row: Upload,
+  reading: FileReading,
+) {
+  const groups = await uploadAudience(db, row.source, row.tableId);
+  const [source] = await db
+    .select({ zone: dataSources.timeZone })
+    .from(dataSources)
+    .where(eq(dataSources.id, row.source));
+  const timeZone = source?.zone ?? (await readInstanceSettings(db)).reportTimeZone;
+  let problem: string | null = null;
+  const changedColumns: string[] = [];
+  if (row.mode !== "create") {
+    const table = await managedTable(db, user, row.tableId);
+    if (!table) throw changed();
+    if (row.revision !== table.uploadRevision) throw changed();
+    const [first] = await db
+      .select({ plan: uploads.plan })
+      .from(uploads)
+      .where(and(eq(uploads.tableId, row.tableId), eq(uploads.stage, "done")))
+      .orderBy(uploads.generation)
+      .limit(1);
+    if (!first?.plan.reading) throw changed();
+    const next = new Map(kept(reading).map((c) => [c.name, c]));
+    for (const prior of kept(first.plan.reading)) {
+      const match = next.get(prior.name);
+      if (!match || !sameType(prior, match)) {
+        if (row.mode === "replace") changedColumns.push(prior.name);
+        if (row.mode === "append")
+          problem ??= match
+            ? `Give “${prior.name}” the same type and decimal places as the table.`
+            : `The file needs a column called “${prior.name}”.`;
+      }
+      next.delete(prior.name);
+    }
+    if (row.mode === "append" && next.size)
+      problem ??= `Leave out “${next.keys().next().value}”. The table has no such column.`;
+  }
+  return {
+    groups,
+    canQuery:
+      (
+        await accessFor({ db }, user).tableAccess(row.source, {
+          tableId: row.tableId,
+          schema: null,
+        })
+      ).level === "query",
+    problem,
+    timeZone,
+    impact: await uploadImpact(
+      db,
+      services.secrets,
+      user,
+      row.source,
+      row.physical,
+      changedColumns,
+    ),
+  };
+}
+
+/** A refusal carries the fresh, visibility-limited account of affected uses. */
+export function checkImpact(prior: UploadImpact | undefined, impact: UploadImpact) {
+  if (!isDeepStrictEqual(prior, impact))
+    throw new NoviError(
+      "conflict",
+      "What uses this table changed. Check the affected items before trying again.",
+      { details: { impact } },
+    );
+}
+
+/** Recompute every decision the preview described, even for the same table revision. */
+export async function checkReview(
+  services: Services,
+  tx: Executor,
+  user: UserSubject,
+  row: Upload,
+) {
+  const plan = row.plan;
+  if (row.mode === "remove") {
+    checkImpact(
+      plan.impact,
+      await uploadImpact(tx, services.secrets, user, row.source, row.physical, [], true),
+    );
+    return;
+  }
+  if (!plan.reading) throw changed();
+  const check = await account(services, tx, user, row, plan.reading);
+  checkImpact(plan.impact, check.impact);
+  if (
+    check.problem ||
+    check.timeZone !== plan.timeZone ||
+    check.canQuery !== plan.canQuery ||
+    !isDeepStrictEqual(check.groups, plan.groups)
+  )
+    throw changed();
+}

@@ -106,7 +106,18 @@ const SAMPLES: Record<
     kind: "upload",
     input: (thing, revision) => ({
       params: { id: thing.id },
-      body: { revision, impact: { names: [], others: 0, columns: [] } },
+      body: {
+        revision,
+        impact: {
+          names: [],
+          filters: [],
+          policies: [],
+          metadata: [],
+          signature: "",
+          others: 0,
+          columns: [],
+        },
+      },
     }),
   },
   "PATCH /api/v1/collections/:id": {

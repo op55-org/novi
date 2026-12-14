@@ -78,7 +78,12 @@ export const fileSampleSchema = z.strictObject({
 /** What the writer saw before any table exists. */
 export type FileSample = z.infer<typeof fileSampleSchema>;
 
+/** Affected uses grouped by what a person will need to fix. */
 export const impactSchema = z.strictObject({
+  filters: z.array(z.string()),
+  policies: z.array(z.string()),
+  metadata: z.array(z.string()),
+  signature: z.string(),
   names: z.array(z.string()),
   others: z.int(),
   columns: z.array(z.string()),
@@ -89,6 +94,7 @@ const review = fileSampleSchema.extend({
   token: idSchema,
   timeZone: z.string(),
   groups: z.array(z.string()),
+  canQuery: z.boolean(),
   impact: impactSchema,
   problem: z.string().nullable(),
 });
@@ -109,6 +115,7 @@ const status = z.strictObject({
   rows: z.int(),
   stage: z.enum(["sending", "ready", "reading", "done", "failed"]),
   error: z.string().nullable(),
+  impact: impactSchema.optional(),
   table: z.strictObject({ source: idSchema, name: z.string() }).nullable(),
   target: target.nullable(),
   name: z.string(),
@@ -125,6 +132,7 @@ const management = z.strictObject({
 /** A table the person may change. */
 export type UploadedTable = z.infer<typeof management>;
 const permissions = z.strictObject({
+  source: idSchema.nullable(),
   revision: z.int(),
   groups: z.array(groupSummarySchema),
   allowed: z.array(idSchema),

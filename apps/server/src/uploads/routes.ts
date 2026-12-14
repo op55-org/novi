@@ -1,9 +1,6 @@
-import { isDeepStrictEqual } from "node:util";
 import { allowedName, previewFile } from "@novi/connectors";
 import {
-  ADMIN_GROUP_ID,
   type FileChoices,
-  type FileReading,
   NoviError,
   newId,
   type UploadReview,
@@ -17,26 +14,18 @@ import {
   managedTable,
   ownTables,
   requireUpload,
-  uploadAudience,
+  requireUploadGroup,
   uploadImpact,
   uploadPermissions,
 } from "../access/uploads.ts";
 import { advanceMetadataGeneration, holdSource } from "../datasources/metadata.ts";
 import { queueSync } from "../datasources/sync.ts";
 import type { Executor } from "../db/database.ts";
-import {
-  dataSources,
-  groups,
-  tables,
-  uploadGrants,
-  uploadSettings,
-  uploads,
-} from "../db/schema.ts";
+import { dataSources, tables, uploadGrants, uploadSettings, uploads } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { Router } from "../http/router.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
-import { readInstanceSettings } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import {
   begin,
@@ -53,6 +42,7 @@ import {
   received,
   type Upload,
 } from "./files.ts";
+import { account, checkImpact, checkReview, kept } from "./review.ts";
 
 type UserActor = Actor & { subject: UserSubject };
 const noTable = () =>
@@ -96,10 +86,26 @@ async function status(services: Services, user: UserSubject, row: Upload): Promi
     rows: 0,
     table: null,
   };
+  if (
+    row.stage === "failed" &&
+    (row.mode === "replace" || row.mode === "remove") &&
+    row.plan.impact &&
+    (await managedTable(services.db, user, row.tableId))
+  ) {
+    result.impact = await uploadImpact(
+      services.db,
+      services.secrets,
+      user,
+      row.source,
+      row.physical,
+      row.plan.impact.columns,
+      row.mode === "remove",
+    );
+  }
   if (row.stage === "reading") result.rows = row.plan.rowsRead ?? 0;
   if (row.stage === "published" || result.stage === "done")
     result.rows = row.plan.reading?.rows ?? 0;
-  if (result.stage === "done" && row.mode !== "remove" && !row.error) {
+  if (result.stage === "done" && row.mode !== "remove") {
     const [table] = await services.db
       .select({ id: tables.id })
       .from(tables)
@@ -117,56 +123,6 @@ async function status(services: Services, user: UserSubject, row: Upload): Promi
   }
   return result;
 }
-const kept = (reading: FileReading) => reading.columns.filter((c) => !c.omit);
-function sameType(a: FileReading["columns"][number], b: FileReading["columns"][number]) {
-  const type = (c: typeof a) =>
-    c.type === "month-first" || c.type === "day-first" ? "date" : c.type;
-  return type(a) === type(b) && a.scale === b.scale;
-}
-
-async function account(db: Executor, user: UserSubject, row: Upload, reading: FileReading) {
-  const groups = await uploadAudience(db, row.source, row.tableId);
-  const [source] = await db
-    .select({ zone: dataSources.timeZone })
-    .from(dataSources)
-    .where(eq(dataSources.id, row.source));
-  const timeZone = source?.zone ?? (await readInstanceSettings(db)).reportTimeZone;
-  let problem: string | null = null;
-  const changedColumns: string[] = [];
-  if (row.mode !== "create") {
-    const table = await managedTable(db, user, row.tableId);
-    if (!table) throw noTable();
-    if (row.revision !== table.uploadRevision) throw changed();
-    const [first] = await db
-      .select({ plan: uploads.plan })
-      .from(uploads)
-      .where(and(eq(uploads.tableId, row.tableId), eq(uploads.stage, "done")))
-      .orderBy(uploads.generation)
-      .limit(1);
-    if (!first?.plan.reading) throw changed();
-    const next = new Map(kept(reading).map((c) => [c.name, c]));
-    for (const prior of kept(first.plan.reading)) {
-      const match = next.get(prior.name);
-      if (!match || !sameType(prior, match)) {
-        changedColumns.push(prior.name);
-        if (row.mode === "append")
-          problem ??= match
-            ? `Give “${prior.name}” the same type and decimal places as the table.`
-            : `The file needs a column called “${prior.name}”.`;
-      }
-      next.delete(prior.name);
-    }
-    if (row.mode === "append" && next.size)
-      problem ??= `Leave out “${next.keys().next().value}”. The table has no such column.`;
-  }
-  return {
-    groups,
-    problem,
-    timeZone,
-    impact: await uploadImpact(db, user, row.source, row.physical, changedColumns),
-  };
-}
-
 async function review(
   services: Services,
   user: UserSubject,
@@ -197,7 +153,7 @@ async function review(
     Math.min(300000, services.pipeline.limits.timeoutMs),
   );
   const { reading, problems } = sample;
-  const accountOf = await account(services.db, user, row, reading);
+  const accountOf = await account(services, services.db, user, row, reading);
   const bad = reading.columns.find((c, i) => !c.omit && !c.emptyInvalid && problems[i]?.count);
   const problem = !kept(reading).length
     ? "Keep at least one column."
@@ -255,14 +211,7 @@ async function confirm(
     if (row.stage !== "ready") throw changed();
     if (plan.problem) throw new NoviError("invalid-request", plan.problem);
     await holdSource(tx, row.source);
-    const check = await account(tx, user, row, plan.reading);
-    if (
-      check.problem ||
-      check.timeZone !== plan.timeZone ||
-      !isDeepStrictEqual(check.groups, plan.groups) ||
-      !isDeepStrictEqual(check.impact, plan.impact)
-    )
-      throw changed();
+    await checkReview(services, tx, user, row);
     if (row.mode === "create") {
       await available(tx, row.source, row.tableId, input.name);
       row.name = input.name;
@@ -351,7 +300,15 @@ export function registerUploads(router: Router, services: Services) {
       id: table.id,
       name: table.displayName,
       revision: table.uploadRevision,
-      impact: await uploadImpact(db, subject, table.datasourceId, table.name, [], true),
+      impact: await uploadImpact(
+        db,
+        services.secrets,
+        subject,
+        table.datasourceId,
+        table.name,
+        [],
+        true,
+      ),
     };
   });
   router.route(uploadRoutes.rename, async ({ subject, params, body, actor }) =>
@@ -385,14 +342,12 @@ export function registerUploads(router: Router, services: Services) {
       await holdUploads(tx);
       const table = await managedTable(tx, subject, params.id);
       if (!table) throw noTable();
-      if (
-        table.uploadRevision !== body.revision ||
-        !isDeepStrictEqual(
-          body.impact,
-          await uploadImpact(tx, subject, table.datasourceId, table.name, [], true),
-        )
-      )
-        throw changed();
+      if (table.uploadRevision !== body.revision) throw changed();
+      await holdSource(tx, table.datasourceId);
+      checkImpact(
+        body.impact,
+        await uploadImpact(tx, services.secrets, subject, table.datasourceId, table.name, [], true),
+      );
       const [row] = await tx
         .insert(uploads)
         .values({
@@ -422,12 +377,7 @@ export function registerUploads(router: Router, services: Services) {
     transaction(db, async (tx) => {
       const settings = await holdUploads(tx);
       if (body.revision !== settings.revision) throw changed();
-      const [group] = await tx
-        .select({ id: groups.id })
-        .from(groups)
-        .where(eq(groups.id, body.groupId));
-      if (!group || body.groupId === ADMIN_GROUP_ID)
-        throw new NoviError("invalid-request", "Choose another group.");
+      await requireUploadGroup(tx, body.groupId);
       const source = await ensureSource(services, tx, subject, settings.source);
       if (body.allowed)
         await tx.insert(uploadGrants).values({ groupId: body.groupId }).onConflictDoNothing();
