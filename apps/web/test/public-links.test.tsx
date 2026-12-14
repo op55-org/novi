@@ -53,15 +53,15 @@ const example: PublicLink = {
   state: "works",
 };
 
-function identity({ id, revision, maker, publishedAt, label }: PublicLink) {
-  return { id, revision, maker, publishedAt, label };
+function identity({ id, revision, maker, publishedAt, label, ends, lifetime }: PublicLink) {
+  return { id, revision, maker, publishedAt, label, ends, lifetime };
 }
 
-async function share(allowed = true, existing?: PublicLink, admin = false) {
+async function share(allowed = true, existing?: PublicLink | PublicLink[], admin = false) {
   const api = new FakeQuestionApi();
   api.questions.set(target.id, savedQuestion(target.id, name, ordersQuery()));
   api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[3]]);
-  const links = existing ? [existing] : [];
+  const links = Array.isArray(existing) ? existing : existing ? [existing] : [];
   const state = { revision: 1, seal: preview.seal, allowed };
   const wire = new Wire(({ method, path, body, query }) => {
     if (admin && path === manage.settings.path)
@@ -73,14 +73,17 @@ async function share(allowed = true, existing?: PublicLink, admin = false) {
       method === "GET" &&
       (admin || (query?.get("id") === target.id && query.get("kind") === target.kind))
     )
-      return ok({ links });
-    const link = links.find((l) => l.id === body?.linkId || path.includes(l.id));
+      return ok({ links: admin ? links : links.filter((l) => l.state !== "stopped") });
+    const link = links.find(
+      (l) => l.state !== "stopped" && (l.id === body?.linkId || path.includes(l.id)),
+    );
+    const seal = link ? `${link.id}.${link.revision}.${state.seal}`.slice(0, 64) : state.seal;
     if (path === manage.preview.path && body?.id === target.id && body.kind === target.kind) {
       if (body.linkId && !link) return refuse(404, "not-found", "This link has been stopped.");
       return ok({
         ...preview,
         revision: state.revision,
-        seal: state.seal,
+        seal,
         link: link ? identity(link) : null,
         queries: preview.queries.map((q) => ({ ...q, before: link ? "select 1" : null })),
       });
@@ -88,10 +91,11 @@ async function share(allowed = true, existing?: PublicLink, admin = false) {
     if (link && path === manage.stop.path.replace(":id", link.id)) {
       if (body?.linkRevision !== link.revision)
         return refuse(409, "conflict", "Review this link again.");
-      links.splice(links.indexOf(link), 1);
+      link.state = "stopped";
+      link.revision++;
       return ok({ ok: true });
     }
-    if (body?.seal !== state.seal || JSON.stringify(body.target) !== JSON.stringify(target))
+    if (body?.seal !== seal || JSON.stringify(body.target) !== JSON.stringify(target))
       return refuse(409, "conflict", "Review the changed question.");
     if (method === "POST" && path === manage.make.path && typeof body.label === "string") {
       if (typeof body.ends === "string" && body.ends <= new Date().toISOString().slice(0, 10))
@@ -255,6 +259,47 @@ describe("public links in Share", () => {
       expect(posts()).toEqual([1, 2]);
     },
   );
+
+  it.each(["Share", "Admin"])(
+    "identifies even identical addresses in %s and the confirmation",
+    async (where) => {
+      const first = { ...example, id: "00000000-0000-7000-8000-000011abc123" };
+      const second = { ...example, id: "00000000-0000-7000-8000-000022abc123" };
+      const hourly = { ...example, id: newId(), lifetime: 3600 as const, ends: "2099-10-01" };
+      await share(true, [first, second, hourly], where === "Admin");
+      const buttons = await screen.findAllByRole("button", { name: "Stop sharing" });
+      const identities = new Set<string>();
+      for (const [index, button] of buttons.entries()) {
+        const row = button.closest("li");
+        if (!row) throw new Error("Missing link");
+        const facts = row.querySelector(".sharing__identity")?.textContent;
+        expect(facts).toMatch(/Question.*Monthly orders.*Website.*Bo.*2026/);
+        expect(facts).toMatch(index === 2 ? /2099.*1 hour/ : /No end date.*1 minute/);
+        identities.add(facts ?? "");
+        for (const action of where === "Admin"
+          ? ["Stop sharing", "Make it mine"]
+          : ["Stop sharing", "Publish changes"]) {
+          fireEvent.click(within(row).getByRole("button", { name: action }));
+          const dialog = await screen.findByRole("dialog", { name: action });
+          await within(dialog).findByText(/Published by/);
+          expect(dialog.querySelector(".sharing__identity")?.textContent).toBe(facts);
+          fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+        }
+      }
+      expect(identities.size).toBe(3);
+    },
+  );
+
+  it("keeps a stopped address in Admin without its management actions", async () => {
+    await share(true, { ...example }, true);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop sharing" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Stop sharing" }));
+    await dialog.findByText(/Published by/);
+    fireEvent.click(dialog.getByRole("button", { name: "Stop sharing" }));
+    await screen.findByText(/Stopped/);
+    expect(screen.queryByRole("button", { name: "Stop sharing" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Make it mine" })).toBeNull();
+  });
 
   it("does not offer to retry a review when someone stopped the link", async () => {
     const { wire } = await share(true, { ...example });

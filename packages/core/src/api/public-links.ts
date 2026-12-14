@@ -124,7 +124,15 @@ const preview = confirmation.extend({
   omitted: z.array(z.string()),
   changes: z.array(z.string()),
   link: publicLinkSchema
-    .pick({ id: true, revision: true, label: true, maker: true, publishedAt: true })
+    .pick({
+      id: true,
+      revision: true,
+      label: true,
+      maker: true,
+      publishedAt: true,
+      ends: true,
+      lifetime: true,
+    })
     .nullable(),
   queries: z.array(
     historyEntrySchema.shape.query.unwrap().extend({

@@ -161,6 +161,8 @@ export function preview(
             id: publicLinks.id,
             revision: publicLinks.revision,
             label: publicLinks.label,
+            lifetime: publicLinks.lifetime,
+            ends: publicLinks.ends,
             maker: users.name,
             publishedAt: publicLinks.publishedAt,
           })
@@ -185,6 +187,8 @@ export function preview(
             id: previous.id,
             revision: previous.revision,
             label: previous.label,
+            lifetime: previous.lifetime,
+            ends: previous.ends,
             maker: previous.maker,
             publishedAt: previous.publishedAt.toISOString(),
           }

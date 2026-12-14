@@ -49,9 +49,9 @@ const freshness = (seconds: number) =>
 function state(link: PublicLink) {
   switch (link.state) {
     case "works":
-      return link.ends ? t("Works until {day}", { day: day(link.ends) }) : t("Works");
+      return t("Works");
     case "ended":
-      return t("Ended on {day}", { day: day(link.ends ?? "") });
+      return t("Ended");
     case "deactivated":
       return t("Publisher deactivated");
     case "demoted":
@@ -65,12 +65,67 @@ function state(link: PublicLink) {
   }
 }
 
+// A repeated label gets a short reference from the address's public id.
+// Extend it only as far as needed to distinguish even matching suffixes.
+function references(links: PublicLink[]) {
+  const groups = new Map<string, string[]>();
+  for (const { target, label, id } of links) {
+    const key = JSON.stringify([target.kind, target.id, label]);
+    const group = groups.get(key) ?? [];
+    group.push(id);
+    groups.set(key, group);
+  }
+  const references = new Map<string, string>();
+  for (const ids of groups.values()) {
+    if (ids.length < 2) continue;
+    let length = 6;
+    while (length < 36 && new Set(ids.map((id) => id.slice(-length))).size !== ids.length)
+      length += 2;
+    for (const id of ids) references.set(id, id.slice(-length).toUpperCase());
+  }
+  return references;
+}
+
+function Identity({
+  link,
+  target,
+  name,
+  reference,
+}: {
+  link: NonNullable<PublicPreview["link"]>;
+  target: HistoryTarget;
+  name: string;
+  reference: string | undefined;
+}) {
+  return (
+    <div className="sharing__identity">
+      <strong>
+        {target.kind === "dashboard" ? t("Dashboard") : t("Question")} · {name} ·{" "}
+        <span>{link.label}</span>
+      </strong>
+      <span>
+        {t("Published by {maker} on {day} at {time} UTC", {
+          maker: link.maker,
+          day: day(link.publishedAt),
+          time: new Date(link.publishedAt).toISOString().slice(11, 16),
+        })}
+      </span>
+      <span>
+        {link.ends ? t("End date {day} UTC", { day: day(link.ends) }) : t("No end date")} ·{" "}
+        {t("Reuse answers for {duration}", { duration: freshness(link.lifetime) })}
+        {reference ? ` · ${t("Link {reference}", { reference })}` : null}
+      </span>
+    </div>
+  );
+}
+
 /** The list belongs to one item in Share, or to the installation in Admin. */
 export function PublicLinks({ target }: { target?: HistoryTarget }) {
   const me = useMe();
   const [action, setAction] = useState<Action | null>(null);
   const list = useQuery({ ...apiQuery(routes.list, { query: target ?? {} }), staleTime: 0 });
   const links = list.data?.links ?? [];
+  const codes = references(links);
   return (
     <div className="sharing" data-reviewing={action ? "" : undefined}>
       {target ? (
@@ -99,17 +154,12 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
             return (
               <li key={link.id}>
                 <div className="sharing__facts">
-                  <strong>
-                    {target
-                      ? link.label
-                      : t("{name} · {label}", { name: link.name, label: link.label })}
-                  </strong>
-                  <span>
-                    {t("Published by {maker} on {day}", {
-                      maker: link.maker,
-                      day: day(link.publishedAt),
-                    })}
-                  </span>
+                  <Identity
+                    link={link}
+                    target={link.target}
+                    name={link.name}
+                    reference={codes.get(link.id)}
+                  />
                   {target && link.changed ? (
                     <span className="sharing__change">
                       {t("Shows the version of {day}, changed since", {
@@ -118,7 +168,7 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
                     </span>
                   ) : null}
                   <span>
-                    {state(link)} · {freshness(link.lifetime)}
+                    {state(link)}
                     {!target
                       ? ` · ${link.lastUsed ? t("Last used {day}", { day: day(link.lastUsed) }) : t("Never used")}`
                       : ""}
@@ -155,6 +205,7 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
       {action ? (
         <Review
           action={action}
+          reference={action.kind === "make" ? undefined : codes.get(action.link.id)}
           close={() => setAction(null)}
           refresh={async () => (await list.refetch({ throwOnError: true })).data?.links ?? []}
         />
@@ -165,10 +216,12 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
 
 function Review({
   action,
+  reference,
   close,
   refresh,
 }: {
   action: Action;
+  reference: string | undefined;
   close: () => void;
   refresh: () => Promise<PublicLink[]>;
 }) {
@@ -346,18 +399,12 @@ function Review({
             <>
               {reading.link ? (
                 <div className="sharing__facts">
-                  <strong>
-                    {target.kind === "dashboard"
-                      ? t("Dashboard “{name}”", { name: reading.name })
-                      : t("Question “{name}”", { name: reading.name })}{" "}
-                    · {reading.link.label}
-                  </strong>
-                  <span>
-                    {t("Published by {maker} on {day}", {
-                      maker: reading.link.maker,
-                      day: day(reading.link.publishedAt),
-                    })}
-                  </span>
+                  <Identity
+                    link={reading.link}
+                    target={target}
+                    name={reading.name}
+                    reference={reference}
+                  />
                 </div>
               ) : null}
               {reading.preview ? <Summary preview={reading.preview} /> : null}

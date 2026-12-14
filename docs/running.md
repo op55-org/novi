@@ -1457,9 +1457,12 @@ and messages.
    access suspends the link. Restoring access can reopen it.
    **Make it mine** publishes the current version as you at the same
    address. Review what your access lets visitors see before confirming.
-   Check the item, label, publisher and publication day before taking over
-   or stopping an address. If someone else changes it, Novi refreshes
-   the details and waits for you to confirm again.
+   Check the item, label, publisher, publication time, end date and
+   reuse period before taking over or stopping an address. Repeated
+   labels on the same item carry a short link reference in both the
+   list and confirmation. It cannot open the page. If someone else
+   changes the link, Novi refreshes the details and waits for you to
+   confirm again.
 
 **Sites that can frame public pages** starts blank, blocking all framing.
 Enter one exact origin per line, such as `https://reports.example.org`
