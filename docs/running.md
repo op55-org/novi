@@ -1339,8 +1339,7 @@ Keep `X-Novi-Link`, request and response bodies and clipboard contents out
 of logs. Configure [trusted proxies](#behind-a-proxy) so visitors have
 separate address limits. Treat the entire address, including everything
 after `#`, like a password. It can survive in browser history, screenshots
-and messages. Changing the primary installation key invalidates addresses
-made with the old key.
+and messages.
 
 1. In **Share → Public links**, review the tables and omitted cards.
    Anyone with the address can see answers as the publisher and change

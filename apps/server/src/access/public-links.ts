@@ -21,6 +21,7 @@ import {
   systemSubject,
   type UserSubject,
 } from "../identity/subject.ts";
+import { hashToken } from "../platform/tokens.ts";
 import type { Services } from "../services.ts";
 import { isTrashed } from "./actions.ts";
 import { accessFor, unseen } from "./checker.ts";
@@ -180,9 +181,9 @@ async function count(services: Services, kind: keyof typeof VISITOR_LIMITS, key:
 
 /** The sole way a visitor becomes a subject. Even malformed secrets do the digest lookup and live checks. */
 export async function openPublicLink(services: Services, token: string, address: string | null) {
-  const { db, secrets } = services;
+  const { db } = services;
   const ip = addressKey(address);
-  const digest = secrets.digest("public-link", token);
+  const digest = hashToken(token);
   const policy = await publicSettings(db);
   const [row] = await db
     .select({ ...linkFacts, lifetime: publicLinks.lifetime })

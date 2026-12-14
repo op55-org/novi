@@ -1129,7 +1129,7 @@ export const auditEvents = pgTable(
   ],
 );
 
-/** A revocable address and the copy its publisher confirmed. Only the keyed digest is kept. */
+/** A revocable address and the copy its publisher confirmed. Only the address token’s hash is kept. */
 export const publicLinks = pgTable(
   "public_links",
   {

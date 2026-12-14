@@ -114,7 +114,7 @@ The application database holds:
 | Table, field | Synced metadata and what admins say about it (see [Sync](#sync)). |
 | Collection | A folder of questions and dashboards; nested under one root, at most 30 levels deep; each user has a personal one. |
 | Question | A saved query, its visualization and settings, the columns it returns, and a revision number. It belongs to a collection, or to one dashboard. |
-| Public link | A label, a keyed digest, a publisher, a versioned copy of one question or dashboard, a publication id and revision, a cache lifetime, an optional end day and the last day used. Revocation keeps the row for the execution and audit records. |
+| Public link | A label, a hashed token, a publisher, a versioned copy of one question or dashboard, a publication id and revision, a cache lifetime, an optional end day and the last day used. Revocation keeps the row for the execution and audit records. |
 | Dashboard, tab, card | Layout on a grid; a card shows a question, text, a heading, or a link; parameters and their wiring to cards; a revision number. |
 | Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
 | Setting | Instance settings by key: site name, report time zone, week start, and how many days runs' records and the audit trail are kept. Session lifetimes are the operator's configuration; a choice of language is planned. A change is audited with each setting it changed, from what to what ("Audit trail kept: 730 days to 30 days" on Activity); a setting core declares a secret (`INSTANCE_SETTING_SECRETS`, beside the settings' schema, where every setting is declared one or the other) is recorded as changed, never with a value. The agents' settings are recorded by the same rule (`agents.settings`, `AGENT_SETTING_SECRETS`), a budget as one setting written a part at a time. |
@@ -304,6 +304,9 @@ saved in collections and those used as sources. Each question carries its
 own revision. A question on its own is drawn as one card. Stored documents
 are versioned and parsed at the database boundary.
 
+- **Address.** Store only the SHA-256 hash of the bearer token, which
+  includes 256 random bits. As for sessions, rotating the installation
+  key leaves addresses usable. The review seal is keyed separately.
 - **Review.** At repeatable read, decide each question as a query the
   publisher composed, including unchanged SQL, and check every wire.
   Show the tables and the sources of native queries (SQL can read any

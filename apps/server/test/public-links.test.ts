@@ -14,8 +14,11 @@ import { accessFor } from "../src/access/checker.ts";
 import { openPublicLink } from "../src/access/public-links.ts";
 import { auditEvents, publicLinks, queryExecutions, questions, tables } from "../src/db/schema.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
+import { createSecretBox } from "../src/platform/secret-box.ts";
+import { hashToken } from "../src/platform/tokens.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import { answer, makeLink, sharing } from "./support/public-links.ts";
+import { TEST_KEY } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 describe("a published copy", () => {
@@ -100,7 +103,7 @@ describe("a published copy", () => {
     await guest.fails(visit.run, { body }, "conflict", other.options);
     const db = server.services.db;
     const [row] = await db.select().from(publicLinks).where(eq(publicLinks.id, link.id));
-    expect(row?.digest).toBe(server.services.secrets.digest("public-link", token));
+    expect(row?.digest).toBe(hashToken(token));
     const executions = await db
       .select()
       .from(queryExecutions)
@@ -123,6 +126,17 @@ describe("a published copy", () => {
       server.logs.lines,
     ])
       expect(JSON.stringify(output).includes(token)).toBe(false);
+  });
+
+  it("opens the same address after replacing and then retiring the installation key", async () => {
+    const { admin, server, ids } = w;
+    const link = await makeLink(admin, { kind: "question", id: ids.ordersQuestion });
+    const key = Buffer.alloc(32, 42);
+    for (const keys of [[key, TEST_KEY], [key]]) {
+      const services = { ...server.services, secrets: createSecretBox(keys) };
+      const { subject } = await openPublicLink(services, link.token, null);
+      expect(subject.link?.id).toBe(link.id);
+    }
   });
 
   it("publishes native controls with required values and live field choices, without the statement or location", async () => {

@@ -23,6 +23,7 @@ import { dashboards, publicLinks, questions, settings, users } from "../db/schem
 import { transaction } from "../db/transactions.ts";
 import { newPrefixedToken } from "../identity/access-tokens.ts";
 import type { UserSubject } from "../identity/subject.ts";
+import { hashToken } from "../platform/tokens.ts";
 import { audit } from "../services/audit.ts";
 import { bumpCounter } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
@@ -205,7 +206,7 @@ export async function publish(services: Services, actor: Manager, change: Change
           lifetime,
           kind: target.kind,
           targetId: target.id,
-          digest: services.secrets.digest("public-link", token),
+          digest: hashToken(token),
         });
       } else {
         const [row] = await tx
