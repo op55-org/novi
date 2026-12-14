@@ -128,6 +128,34 @@ async function matches(file: File, row: UploadStatus, signal: AbortSignal) {
   return true;
 }
 
+// Opening a tab can copy sessionStorage. Only the tab holding the lock
+// may resume or discard that reservation. A reload releases its lock
+// with the old document, leaving the id for the next document.
+function claimDraft(id: string, resuming: boolean) {
+  let release = () => {};
+  const untilReleased = new Promise<void>((done) => {
+    release = done;
+  });
+  const mine = new Promise<boolean>((decide) => {
+    if (!navigator.locks) {
+      // Where locks are unavailable, don't inherit another tab's id
+      // on a fresh navigation. Only a reload may restore one.
+      const [entry] = performance.getEntriesByType?.("navigation") ?? [];
+      decide(
+        !resuming || (!window.opener && (!entry || ("type" in entry && entry.type === "reload"))),
+      );
+      return;
+    }
+    void navigator.locks
+      .request(`novi.upload.${id}`, { ifAvailable: true }, (lock) => {
+        decide(!!lock);
+        if (lock) return untilReleased;
+      })
+      .catch(() => decide(false));
+  });
+  return { mine, release };
+}
+
 function Work({
   tableId,
   storage,
@@ -154,7 +182,20 @@ function Work({
   const [problem, setProblem] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const unconfirmed = useRef<string | null>(null);
+  const unconfirmed = useRef(resume);
+  const owner = useRef<ReturnType<typeof claimDraft> | null>(null);
+  const discard = useCallback(() => {
+    const id = unconfirmed.current;
+    unconfirmed.current = null;
+    const claim = owner.current;
+    owner.current = null;
+    keep(storage);
+    if (!claim) return;
+    void claim.mine.then(async (mine) => {
+      if (mine && id) await call(uploadRoutes.discard, { params: { id } }).catch(() => {});
+      claim.release();
+    });
+  }, [storage]);
   const mode = draft?.mode ?? row?.target?.mode;
   const table = draft?.table ?? manage.data;
   const title = table?.name ?? (row?.target ? row.name : t("Upload a file"));
@@ -162,20 +203,29 @@ function Work({
   const remember = useCallback(
     (value: UploadStatus) => {
       unconfirmed.current = value.stage === "sending" || value.stage === "ready" ? value.id : null;
+      if (unconfirmed.current) owner.current ??= claimDraft(value.id, false);
+      else {
+        owner.current?.release();
+        owner.current = null;
+      }
       keep(storage, value.id);
       setRow(value);
       setResume(null);
     },
     [storage],
   );
-  useEffect(
-    () => () => {
-      const id = unconfirmed.current;
-      if (id) void call(uploadRoutes.discard, { params: { id } }).catch(() => {});
-      keep(storage);
-    },
-    [storage],
-  );
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    if (unconfirmed.current) owner.current ??= claimDraft(unconfirmed.current, true);
+    return () => {
+      mounted.current = false;
+      // Strict Mode remounts effects in the same turn.
+      queueMicrotask(() => {
+        if (!mounted.current) discard();
+      });
+    };
+  }, [discard]);
   const refresh = useCallback(
     async (source?: string) => {
       await Promise.all([
@@ -199,6 +249,16 @@ function Work({
     let timer: ReturnType<typeof setTimeout>;
     const next = async () => {
       try {
+        if (owner.current && !(await owner.current.mine)) {
+          if (signal.aborted) return;
+          discard();
+          setResume(null);
+          setProblem(
+            t("This file is open in another tab. Continue there or choose a different file here."),
+          );
+          return;
+        }
+        if (signal.aborted) return;
         const answer = await call(uploadRoutes.status, { params: { id: poll } }, { signal });
         if (signal.aborted) return;
         remember(answer);
@@ -212,7 +272,7 @@ function Work({
       stop.abort();
       clearTimeout(timer);
     };
-  }, [poll, remember, retry]);
+  }, [poll, remember, retry, discard]);
   useEffect(() => {
     if (row?.stage !== "done") return;
     keep(storage);
@@ -243,10 +303,7 @@ function Work({
   }, [row, refresh, navigate, storage]);
   function cancel() {
     send.end();
-    const id = unconfirmed.current;
-    if (id) void call(uploadRoutes.discard, { params: { id } }).catch(() => {});
-    unconfirmed.current = null;
-    keep(storage);
+    discard();
     setResume(null);
     if (row?.stage === "failed" && tableId) void manage.refetch();
     setRow(null);

@@ -1953,9 +1953,13 @@ requires every part and installs one assembled file. Another server can
 do any step. The browser keeps only the id across a reload and checks
 the chosen file against the SHA-256 digests of the parts already received.
 An unused reservation expires in two minutes by the database clock. Receiving
-a part or finishing the file gives the draft an hour. Leaving the page
-discards it, including a reservation answered after the sender left.
-The minute job reclaims abandoned files under `NOVI_SYNC_DIR/uploads`.
+a part or finishing the file gives the draft an hour. Cancel and navigation
+within Novi release an unconfirmed draft, including while the first status
+is pending or when the reservation answers late. A reload resumes by id.
+A Web Lock keeps a tab with copied session storage from taking or discarding
+a live draft. Without locks a fresh navigation does not resume another
+tab's id. If the tab closes or a discard cannot reach the server, the minute
+job reclaims expired files under `NOVI_SYNC_DIR/uploads`.
 
 **Reading.** A disposable copy writer checks the encoding and uses
 DuckDB's CSV sniffer for comma, tab, semicolon or pipe and the header.
@@ -2024,7 +2028,9 @@ rows keeps the schema.
 
 Confirmation and publication each check the revision, audience and uses
 again. A keyed digest includes the identities of hidden uses. A change
-requires another look, even if the counts stayed the same. Publication
+requires another look, even if the counts stayed the same. A refused
+preview stays disabled until another preview succeeds. A failed recheck
+keeps the revised impact and offers Retry. Publication
 holds the collection tree lock against concurrent content edits, even
 for a replacement that only adds columns.
 Appends require matching names and types in any order, including the number

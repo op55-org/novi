@@ -12,8 +12,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ADMIN_ID, FakeNovi, me, newId, openApp } from "./admin/harness.tsx";
 import { type Call, ok, refuse, Wire } from "./wire.ts";
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  await Promise.resolve();
+  await Promise.resolve();
   vi.unstubAllGlobals();
   sessionStorage.clear();
 });
@@ -434,7 +436,62 @@ it("shows changed uses instead of confirming a stale replacement again", async (
   await user.click(await button("Replace rows"));
   expect(await screen.findByText(/Revenue · Total · Location/)).toBeTruthy();
   expect((await button("Replace rows")).hasAttribute("disabled")).toBe(true);
+  api.wire.interrupt("GET", /uploads\//, () => refuse(503, "unavailable", "Status unavailable."));
   await user.click(await button("Check again"));
+  await screen.findByText("Status unavailable.");
+  expect(screen.getByText(/Revenue · Total · Location/)).toBeTruthy();
+  const replace = await button("Replace rows");
+  expect(replace.hasAttribute("disabled")).toBe(true);
+  await user.click(replace);
+  expect(api.wire.callsTo("POST", /confirm$/)).toHaveLength(1);
+  const preview = api.wire.hold("POST", /preview$/);
+  await user.click(within(screen.getByRole("main")).getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(2));
+  expect(screen.queryByRole("button", { name: "Replace rows" })).toBeNull();
+  preview.end();
   expect((await button("Replace rows")).hasAttribute("disabled")).toBe(false);
+});
+
+it.each(["leave", "cancel"])(
+  "releases a resumed draft before its first status arrives on %s",
+  async (action) => {
+    const api = new Files();
+    api.exists = true;
+    api.status.stage = "ready";
+    const key = `upload.${ADMIN_ID}.new`;
+    sessionStorage.setItem(key, api.status.id);
+    const held = api.wire.hold("GET", /uploads\//);
+    const app = openApp("/upload", api);
+    await waitFor(() => expect(held.count()).toBe(1));
+    if (action === "cancel") await userEvent.setup().click(await button("Cancel"));
+    else app.unmount();
+    held.end();
+    await waitFor(() => expect(api.exists).toBe(false));
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(api.wire.callsTo("DELETE", /uploads\//)).toHaveLength(1);
+    expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(0);
+  },
+);
+it("does not resume or release the draft in another tab", async () => {
+  const api = new Files();
+  api.exists = true;
+  sessionStorage.setItem(`upload.${ADMIN_ID}.new`, api.status.id);
+  const lock = vi.fn(
+    async (_name: string, _options: LockOptions, callback: LockGrantedCallback<void>) =>
+      callback(null),
+  );
+  vi.stubGlobal(
+    "navigator",
+    new Proxy(navigator, {
+      get: (target, key) =>
+        key === "locks" ? { request: lock } : Reflect.get(target, key, target),
+    }),
+  );
+  const app = openApp("/upload", api);
+  await screen.findByText(/open in another tab/);
+  expect(lock).toHaveBeenCalledTimes(1);
+  app.unmount();
+  expect(api.wire.callsTo("GET", /uploads\//)).toHaveLength(0);
+  expect(api.wire.callsTo("DELETE", /uploads\//)).toHaveLength(0);
+  expect(api.exists).toBe(true);
 });

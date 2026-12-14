@@ -131,7 +131,11 @@ export function Preview({
   const [name, setName] = useState(upload.name);
   const before = useRef(name);
   const [choices, setChoices] = useState(upload.choices);
-  const [answer, setAnswer] = useState<{ choices: FileChoices; review: UploadReview }>();
+  const [answer, setAnswer] = useState<{
+    choices: FileChoices;
+    review: UploadReview;
+    refused?: UploadImpact;
+  }>();
   const [failure, setFailure] = useState<unknown>();
   const [retry, setRetry] = useState(0);
   const save = useSubmit();
@@ -164,7 +168,7 @@ export function Preview({
       return { ...prior, columns };
     });
   };
-  const revised = revisedImpact(save.error);
+  const revised = answer?.refused;
   const fieldError =
     isNoviError(save.error) && save.error.details?.field === "name" ? save.error.message : null;
   const action =
@@ -177,7 +181,15 @@ export function Preview({
     if (!review || !current || revised || review.problem || !name.trim()) return;
     const body = { name, token: review.token };
     void save.run(
-      ({ signal }) => call(uploadRoutes.confirm, { params: { id }, body }, { signal }),
+      async ({ signal, current }) => {
+        try {
+          return await call(uploadRoutes.confirm, { params: { id }, body }, { signal });
+        } catch (error) {
+          const refused = revisedImpact(error);
+          if (current() && refused) setAnswer({ choices, review, refused });
+          throw error;
+        }
+      },
       { done: accepted },
     );
   };
@@ -370,7 +382,7 @@ export function Preview({
                     );
                   }}
                 >
-                  {t("Check again")}
+                  {revised && !revisedImpact(save.error) ? t("Retry") : t("Check again")}
                 </Button>
               }
             >
