@@ -38,10 +38,10 @@
   expect=text=Pictures use country outlines without the street map.
   download=role=menuitem[name="SVG"]
   download-has=Shops by the bay
-  download-has=Montenegro
-  download-has=Kotor
-  download-has=Budva
-  download-has=Herceg Novi
+  svg-title-has=Montenegro
+  svg-title-has=Kotor
+  svg-title-has=Budva
+  svg-title-has=Herceg Novi
   click=role=button[name="Download"]
   download=role=menuitem[name="PNG"]
   click=role=button[name="Settings"]
