@@ -25,6 +25,7 @@ import {
   ISO_ZONED,
   limitClause,
   NUMBER_GRAMMAR,
+  namedColumns,
   noList,
   nullsLast,
   offsetClause,
@@ -630,6 +631,7 @@ export const redshift: Dialect = {
     placeholders: { question: false, dollarNumber: true, named: [] },
   },
   defaultTemporalStorage: "instant",
+  nativeColumns: namedColumns,
   nativeTimes: [
     { pattern: /^(?:timestamptz|timestamp with time zone)$/i, time: "instant" },
     { pattern: /^(?:timestamp|timestamp without time zone)$/i, time: "source-local" },

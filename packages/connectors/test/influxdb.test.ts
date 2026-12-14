@@ -321,6 +321,18 @@ if (server.url === null || server.token === null) {
       expect(version).toMatch(/^InfluxDB 3 Core 3\./);
     });
 
+    it("describes SQL without fetching its rows", async () => {
+      const result = await connection.run(
+        { ...sql('SELECT 10 AS x, 20 AS "X"'), describeOnly: true },
+        options(),
+      );
+      expect(result.columns.map((column) => column.name)).toEqual(["x", "X"]);
+      expect(await result.batches[Symbol.asyncIterator]().next()).toEqual({
+        done: true,
+        value: { complete: true },
+      });
+    });
+
     it("reads a statement's strings and comments as DataFusion does", async () => {
       // A semicolon inside a string, a `$$` string, an `E''` string, or a comment is not a second statement.
       expect(await rows("SELECT 'a;b' AS a, $$c;d$$ AS b, E'e\\'f;' AS c /* ; */ -- ;")).toEqual([

@@ -265,6 +265,7 @@ function written(engine: Engine, relation: RelationInfo): Question {
     (column): QueryColumn => ({
       name: column.name,
       displayName: column.name,
+      reportedName: column.name,
       baseType: column.baseType,
       kind: "raw",
       role: "dimension",
@@ -274,7 +275,7 @@ function written(engine: Engine, relation: RelationInfo): Question {
   return {
     resolved: null,
     columns,
-    questions: { [VIEW_SOURCE]: { type: "native", query, values: {} } },
+    questions: { [VIEW_SOURCE]: { type: "native", query, values: {}, whole: true } },
   };
 }
 

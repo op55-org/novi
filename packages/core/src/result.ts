@@ -59,6 +59,8 @@ export type FieldOrigin = z.infer<typeof fieldOriginSchema>;
 export const queryColumnSchema = z.object({
   /** Its stable name, unique among the query's columns. */
   name: z.string(),
+  /** The driver's original name, including blanks and duplicates, where recorded for a native query. */
+  reportedName: z.string().optional(),
   /** What people see: the field's display name, or one made from the expression. */
   displayName: z.string(),
   baseType: baseTypeSchema,

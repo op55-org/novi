@@ -24,6 +24,7 @@ import {
   ISO_ZONED,
   limitClause,
   NUMBER_GRAMMAR,
+  namedColumns,
   nullsLast,
   offsetClause,
   quoted,
@@ -635,6 +636,7 @@ export const clickhouse: Dialect = {
   },
   defaultTemporalStorage: "instant",
   session: { settings: SETTINGS },
+  nativeColumns: namedColumns,
   // `DateTime` and `DateTime64` hold instants, with their zone or the server's.
   nativeTimes: [
     { pattern: /^(?:(?:Nullable|LowCardinality)\()*DateTime(?:64)?\b/, time: "instant" },

@@ -53,7 +53,7 @@ async function open(): Promise<Engine | Lacking> {
   const post = async (
     text: string,
     params: readonly SqlParam[],
-    format = true,
+    format: boolean | string = true,
     kinds: readonly ParamKind[] = [],
   ) => {
     const body = new FormData();
@@ -66,7 +66,9 @@ async function open(): Promise<Engine | Lacking> {
     const query = new URLSearchParams(
       Object.entries({
         ...settings,
-        ...(format ? { default_format: "JSONCompactEachRow" } : {}),
+        ...(format
+          ? { default_format: typeof format === "string" ? format : "JSONCompactEachRow" }
+          : {}),
       }).map(([key, value]): [string, string] => [key, String(value)]),
     );
     const response = await fetch(`${url}/?${query}`, { method: "POST", body });
@@ -132,6 +134,10 @@ async function open(): Promise<Engine | Lacking> {
         ),
       );
       await post(`INSERT INTO ${name} VALUES ${tuples.join(", ")}`, params, false);
+    },
+    async names(text, params = []) {
+      const output = await post(text, params, "JSONCompactEachRowWithNames");
+      return JSON.parse(output.split("\n")[0] ?? "[]") as string[];
     },
     async raw(text, params, kinds) {
       const output = await post(text, params, true, kinds);
@@ -248,6 +254,7 @@ export const CLICKHOUSE: EngineDescriptor = {
       await explain(engine, request, "EXPLAIN indexes = 1"),
     ),
   differences: {
+    duplicateNames: "same",
     costs: {
       "weighted average": {
         states: 3,

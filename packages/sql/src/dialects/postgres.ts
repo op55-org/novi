@@ -19,6 +19,7 @@ import {
   likeMatch,
   limitClause,
   NUMBER_GRAMMAR,
+  namedColumns,
   noList,
   nullsLast,
   offsetClause,
@@ -399,6 +400,7 @@ export const postgres: Dialect = {
     placeholders: { question: false, dollarNumber: true, named: [] },
   },
   defaultTemporalStorage: "instant",
+  nativeColumns: namedColumns,
   nativeTimes: [
     { pattern: /^timestamptz$/, time: "instant" },
     { pattern: /^timestamp$/, time: "source-local" },

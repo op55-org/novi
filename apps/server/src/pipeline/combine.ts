@@ -385,9 +385,7 @@ export async function compileCombined(context: RunContext): Promise<void> {
       },
     });
     input.statement = {
-      request: compiled.request,
-      columns: compiled.columns,
-      decoding: compiled.decoding,
+      ...compiled,
       maxRows: bound,
     };
     input.width = width;

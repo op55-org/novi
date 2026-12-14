@@ -77,6 +77,11 @@ async function openPglite(): Promise<Engine> {
     dialect: postgres,
     descriptor: POSTGRES,
     inProcess: true,
+    async names(text, params = []) {
+      return (await db.query(text, [...params], { rowMode: "array" })).fields.map(
+        (field) => field.name,
+      );
+    },
     create: (table, columns, rows) => createWith(query, qualified("public", table), columns, rows),
     raw: (text, params) => query(text, params),
     async close() {
@@ -153,6 +158,11 @@ async function openServer(): Promise<Engine | Lacking> {
     dialect: postgres,
     descriptor: POSTGRES,
     inProcess: false,
+    async names(text, params = []) {
+      return (await client.query({ text, values: [...params], rowMode: "array" })).fields.map(
+        (field) => field.name,
+      );
+    },
     create: (table, columns, rows) => createWith(query, qualified("public", table), columns, rows),
     raw: (text, params) => query(text, params),
     async close() {
