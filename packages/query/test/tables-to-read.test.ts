@@ -101,6 +101,20 @@ describe("the tables a question's editor reads", () => {
     const { rounds, metadata } = readInRounds(query, everything, questions);
     expect(rounds).toEqual([["public.orders"], ["public.products"]]);
     expect(offeredByKey(query, metadata)).toEqual(["Product"]);
+    const category = col("category", { via: ["product_id"] });
+    const via = { ...query, stages: [{ fields: [category] }] };
+    const change = new Set(["id"]);
+    expect(usesTableColumns(via, DATASOURCE, "products", change, metadata)).toBe(true);
+    expect(
+      targetUsesTableColumns(
+        query,
+        { type: "column", stage: 0, column: category },
+        DATASOURCE,
+        "products",
+        change,
+        metadata,
+      ),
+    ).toBe(true);
   });
 
   it("follows a chain of keys a round at a time, as far as the query's own path goes", () => {
@@ -147,6 +161,20 @@ describe("the tables a question's editor reads", () => {
     const { rounds, metadata } = readInRounds(query, [orders, products, vendors]);
     expect(rounds).toEqual([["public.orders"], ["public.products", "public.people"]]);
     expect(offeredByKey(query, metadata)).toEqual(["Product"]);
+    const category = col("category", { via: ["product_id"] });
+    const via = { ...query, stages: [{ fields: [category] }] };
+    const change = new Set(["id"]);
+    expect(usesTableColumns(via, DATASOURCE, "products", change, metadata)).toBe(true);
+    expect(
+      targetUsesTableColumns(
+        query,
+        { type: "column", stage: 0, column: category },
+        DATASOURCE,
+        "products",
+        change,
+        metadata,
+      ),
+    ).toBe(true);
   });
 
   it("names nothing a page already holds or knows is not there", () => {
@@ -222,4 +250,27 @@ it("locates a filter even when the aggregate does not select its field, includin
   expect(uses(col("category", { via: ["product_id"] }), "products", "id")).toBe(true);
   expect(uses(col("category", { via: ["product_id"] }), "orders", "product_id")).toBe(true);
   expect(uses(col("category", { via: ["product_id"] }), "orders", "category")).toBe(false);
+});
+
+it("matches a dashboard filter on a SQL field tag without treating value tags as fields", () => {
+  const query: Query = {
+    type: "native",
+    version: 1,
+    language: "sql",
+    datasourceId: DATASOURCE,
+    text: "select count(*) from orders where {{region}} and n > {{n}}",
+    tags: [
+      {
+        name: "region",
+        kind: "field-filter",
+        type: "text",
+        field: { schema: "public", table: "orders", column: "region" },
+      },
+      { name: "n", kind: "value", type: "number" },
+    ],
+  };
+  const used = (name: string) =>
+    targetUsesTableColumns(query, { type: "tag", name }, DATASOURCE, "orders", new Set(["region"]));
+  expect(used("region")).toBe(true);
+  expect(used("n")).toBe(false);
 });

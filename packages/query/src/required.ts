@@ -240,15 +240,26 @@ function stageColumns(
     if (node.type !== "column") return false;
     if (!node.via?.length) return aliases.has(node.join) && changed.has(node.name);
     if (index !== 0 || query.datasourceId !== source) return false;
-    let current = query.source.type === "table" ? query.source : undefined;
-    for (const key of node.via) {
-      if (current?.table === table && changed.has(key)) return true;
+    let current: TableRef | undefined = query.source.type === "table" ? query.source : undefined;
+    for (const [position, key] of node.via.entries()) {
+      // A saved result can rename the key. Follow its physical origin,
+      // only within this data source, just as the editor's scope does.
+      let name = key;
+      if (position === 0 && query.source.type === "question") {
+        const field = metadata
+          ?.question(query.source.questionId)
+          ?.columns.find((c) => c.name === key)?.field;
+        if (!field || field.datasourceId !== undefined) return false;
+        current = field;
+        name = field.column;
+      }
+      if (current?.table === table && changed.has(name)) return true;
       const ref: FieldRef | undefined = current
-        ? (metadata?.table(current)?.columns.find((c) => c.name === key)?.foreignKey ?? undefined)
+        ? (metadata?.table(current)?.columns.find((c) => c.name === name)?.foreignKey ?? undefined)
         : undefined;
       if (!ref) return false;
       if (ref.table === table && changed.has(ref.column)) return true;
-      current = { type: "table", table: ref.table, schema: ref.schema };
+      current = ref;
     }
     return current?.table === table && changed.has(node.name);
   };
@@ -291,7 +302,14 @@ export function targetUsesTableColumns(
   changed: ReadonlySet<string>,
   metadata?: MetadataProvider,
 ): boolean {
-  if (query.type !== "structured" || target.type !== "column") return false;
+  if (query.type === "native") {
+    if (target.type !== "tag" || query.datasourceId !== source) return false;
+    const field = query.tags.find(
+      (tag) => tag.name === target.name && tag.kind === "field-filter",
+    )?.field;
+    return field?.table === table && changed.has(field.column);
+  }
+  if (target.type !== "column") return false;
   const stage = query.stages[target.stage];
   if (!stage) return false;
   const columns = stageColumns(query, target.stage, source, table, changed, metadata);
