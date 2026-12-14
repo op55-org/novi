@@ -1578,6 +1578,13 @@ the tables it shows, never a source's whole catalog:
 | `GET /api/v1/tables/:id` | One table with its fields. |
 | `GET /api/v1/permissions/data/:id/schemas` | A source's schemas, by name, a part at a time with a search, each with how many tables it holds: for administrators, to add an exception on one. |
 
+A table read with its fields carries an opaque `accessKey`. The access
+module signs the person, table, effective level, union of row policies,
+only the attributes those policies use, and the active fields and their
+visibility with the installation's key. Unrelated grants and changes to
+other people leave it alone. A list without fields carries only the
+level and whether rows are limited.
+
 The page reads each list with `useListParts`, or several together with
 `useListsParts`. A part belongs to its route, source, search and cursor.
 The boundary inside the list asks for the next part when it comes into

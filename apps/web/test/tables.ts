@@ -22,7 +22,7 @@ const byPlace = (a: TableMetadata, b: TableMetadata) => {
 
 /** What a list's row holds: a table without its fields. */
 function summary(table: TableMetadata) {
-  const { fields: _fields, ...rest } = table;
+  const { fields: _fields, accessKey: _accessKey, ...rest } = table;
   return rest;
 }
 

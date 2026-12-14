@@ -7,6 +7,7 @@ import {
   type FieldVisibility,
   fieldEditSchema,
   NoviError,
+  type TableAccess,
   type TableEdit,
   type TableMetadata,
   type TableName,
@@ -79,14 +80,8 @@ export function describeFieldForAdmin(row: FieldRow): Field {
  * neither, whatever the list or tool asking. The one place a table's
  * metadata is given out from.
  */
-function describeTable(
-  row: TableRow,
-  fieldRows: FieldRow[],
-  access: TableMetadata["access"],
-  forAdmin: boolean,
-): TableMetadata {
-  const describe = forAdmin ? describeFieldForAdmin : describeField;
-  const limited = access.rowsLimited;
+function describeSummary(row: TableRow, access: TableAccess, forAdmin: boolean): TableSummary {
+  const limited = !seesAllRows(access);
   return {
     id: row.id,
     datasourceId: row.datasourceId,
@@ -100,12 +95,27 @@ function describeTable(
     rowEstimate: limited ? null : row.rowEstimate,
     partitionKey: row.partitionKey,
     sortKey: row.sortKey,
-    fields: fieldRows
-      .sort((a, b) => a.position - b.position)
-      .map((field) => ({ ...describe(field), ...(limited ? { fingerprint: null } : {}) })),
-    access,
+    access: { level: access.level, rowsLimited: limited },
     ...(forAdmin ? { edited: knownEdits(row.edited, tableEditSchema.options) } : {}),
   };
+}
+
+function describeTable(
+  row: TableRow,
+  fieldRows: FieldRow[],
+  access: TableAccess,
+  checker: AccessChecker,
+  secrets: Services["secrets"],
+): TableMetadata {
+  const summary = describeSummary(row, access, checker.isAdmin);
+  const describe = checker.isAdmin ? describeFieldForAdmin : describeField;
+  const fields = fieldRows
+    .sort((a, b) => a.position - b.position)
+    .map((field) => ({
+      ...describe(field),
+      ...(summary.access.rowsLimited ? { fingerprint: null } : {}),
+    }));
+  return { ...summary, fields, accessKey: checker.tableAccessKey(secrets, row.id, access, fields) };
 }
 
 async function fieldsOf(executor: Executor, tableIds: string[]): Promise<Map<string, FieldRow[]>> {
@@ -149,13 +159,13 @@ async function requireSource(
 async function seenAccess(
   checker: AccessChecker,
   row: Pick<TableRow, "id" | "datasourceId" | "schema">,
-): Promise<TableMetadata["access"] | null> {
+): Promise<TableAccess | null> {
   const access = await checker.tableAccess(row.datasourceId, {
     tableId: row.id,
     schema: row.schema,
   });
   if (!dataAllows(access.level, "view")) return null;
-  return { level: access.level, rowsLimited: !seesAllRows(access) };
+  return access;
 }
 
 /**
@@ -224,8 +234,7 @@ export async function tableList(
         rows.map(async (row) => {
           const access = await seenAccess(checker, row);
           if (!access || (buildable && access.level !== "query")) return null;
-          const { fields: _fields, ...summary } = describeTable(row, [], access, checker.isAdmin);
-          return summary;
+          return describeSummary(row, access, checker.isAdmin);
         }),
       );
     },
@@ -257,8 +266,7 @@ export async function tableSummaries(
   for (const row of rows) {
     const access = await seenAccess(checker, row);
     if (!access) continue;
-    const { fields: _fields, ...summary } = describeTable(row, [], access, checker.isAdmin);
-    out.push(summary);
+    out.push(describeSummary(row, access, checker.isAdmin));
   }
   return out;
 }
@@ -277,7 +285,7 @@ export interface TablesAsked {
  * key to a table they may not see is left out.
  */
 export async function tablesWithFields(
-  services: Pick<Services, "db">,
+  services: Pick<Services, "db" | "secrets">,
   checker: AccessChecker,
   datasourceId: string,
   asked: TablesAsked,
@@ -300,7 +308,7 @@ export async function tablesWithFields(
         ),
       ),
     );
-  const visible: { row: TableRow; access: TableMetadata["access"] }[] = [];
+  const visible: { row: TableRow; access: TableAccess }[] = [];
   for (const row of rows) {
     const access = await seenAccess(checker, row);
     if (access) visible.push({ row, access });
@@ -348,7 +356,10 @@ export async function tablesWithFields(
   return visible
     .sort((a, b) => place(a.row) - place(b.row))
     .map(({ row, access }) =>
-      shownTo(describeTable(row, byTable.get(row.id) ?? [], access, checker.isAdmin), seen),
+      shownTo(
+        describeTable(row, byTable.get(row.id) ?? [], access, checker, services.secrets),
+        seen,
+      ),
     );
 }
 
@@ -368,7 +379,7 @@ function namedIn(names: readonly TableName[]) {
 
 /** One active table the subject may see, with its fields. */
 export async function tableWithFields(
-  services: Pick<Services, "db">,
+  services: Pick<Services, "db" | "secrets">,
   checker: AccessChecker,
   tableId: string,
 ): Promise<TableMetadata> {
@@ -523,12 +534,7 @@ export async function updateTable(
     schema: row.schema,
   });
   const byTable = await fieldsOf(services.db, [row.id]);
-  return describeTable(
-    row,
-    byTable.get(row.id) ?? [],
-    { level: access.level, rowsLimited: !seesAllRows(access) },
-    true,
-  );
+  return describeTable(row, byTable.get(row.id) ?? [], access, checker, services.secrets);
 }
 
 /**

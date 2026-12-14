@@ -486,7 +486,7 @@ export class FakePeopleNovi {
       overlaps: this.overlaps(),
       tables: tables
         .filter((each) => named.has(each.id))
-        .map(({ fields: _fields, ...summary }) => summary),
+        .map(({ fields: _fields, accessKey: _accessKey, ...summary }) => summary),
       schemas: schemas.map((name) => ({
         name,
         tableCount: tables.filter((each) => each.schema === name).length,
