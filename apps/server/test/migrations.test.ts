@@ -787,7 +787,7 @@ describe("questions saved before lists read the tables a query reaches through k
 });
 
 describe("a database taking uploaded files for the first time", () => {
-  const tag = "0038_uploads";
+  const tag = "0039_uploads";
 
   async function upgrade(query: Query, database: DatabaseHandle) {
     await query(`INSERT INTO groups (id, name, created_at, updated_at)

@@ -6,6 +6,7 @@ import type { Router } from "./http/router.ts";
 import { registerJobs } from "./jobs/schedule.ts";
 import { registerPipeline } from "./pipeline/routes.ts";
 import type { Services } from "./services.ts";
+import { registerSharing } from "./sharing/routes.ts";
 import { registerUploads } from "./uploads/routes.ts";
 
 /**
@@ -20,5 +21,6 @@ export function registerModules(router: Router, services: Services): void {
   registerDatasourceRoutes(router, services);
   registerPipeline(router, services);
   registerAgents(router, services);
+  registerSharing(router, services);
   registerJobs(services);
 }

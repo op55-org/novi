@@ -338,7 +338,9 @@ statement already has a process of its own.
   for the next ten minutes on that source. Each further exit while
   they run there restarts the ten minutes. After ten minutes without
   another such exit their next statement can share again. An agent
-  and every session of an account count together.
+  and every session of an account count together. Visitors of a
+  public link count together as that link: they never set its
+  publisher apart, or another link.
 - People waiting for the same execution see the same failure. Only
   its starter ran the statement. Waiting on it alone leaves someone
   on the ordinary host.
@@ -1493,6 +1495,84 @@ session, so they know it works; before it turns on, it names the people
 who could not sign in. Sessions already open go on until they end. If the
 provider breaks while it is required, the recovery command still works:
 see [Locked out](#locked-out).
+
+## Public links
+
+**Admin → Public links** controls sharing. It starts off. Turning it off
+makes every public address unusable on every server. Turning it back on
+reopens links still eligible. **Stop sharing** permanently revokes one
+address. It cannot recall data someone has already seen or copied.
+
+Before turning it on, use HTTPS and check what your reverse proxy records.
+Keep `X-Novi-Link`, request and response bodies and clipboard contents out
+of logs. Configure [trusted proxies](#behind-a-proxy) so visitors have
+separate address limits. Treat the entire address, including everything
+after `#`, like a password. It can survive in browser history, screenshots
+and messages.
+
+1. In **Share → Public links**, review the tables and omitted cards.
+   Open a question to check its sentence or SQL, including questions used
+   as sources. For SQL, check each variable’s field, type, comparison,
+   required value and default along with the text. On replacement,
+   compare the old and proposed queries.
+   Anyone with the address can see answers as the publisher and change
+   every filter. A filter or its default is never an access rule. Check
+   text, links and SQL carefully. SQL may read any table at its source.
+   Public maps use country outlines. Visitors receive no street map
+   settings and their browsers make no requests to the tile service.
+2. Label each audience separately. Optionally choose an end day. The
+   link stops at the **start** of that day in UTC. Enter a complete future
+   day or clear the field for no end. Copy the address when
+   shown. If it is lost, revoke it and make another.
+3. Edits stay private until **Publish changes**. Share marks a link as
+   changed when the review would show a difference, including when a
+   card can be included again or must be left out. Refreshing a question's
+   result columns or renaming a data source does not require publishing
+   again. A question built on SQL uses the columns from its latest
+   signed-in run while the saved SQL and its tags still match the copy.
+   Run the SQL question again after a change to its output types.
+   The published queries still read live sources. A cached answer can be reused for 1 minute
+   (default), 5 minutes, 15 minutes or 1 hour. The selection applies even
+   to a source whose ordinary caching is off. It is a reuse period on
+   request, not a timer that refreshes a screen. Normal eviction and
+   installation-wide limits still apply.
+4. Check **Admin → Public links** for usage by UTC day and the publisher.
+   Trashing the item, disabling the publisher or removing administrator
+   access suspends the link. Restoring access can reopen it.
+   **Make it mine** publishes the current version as you at the same
+   address. Review what your access lets visitors see before confirming.
+   Check the item, label, publisher, publication time, end date and
+   reuse period before taking over or stopping an address. Repeated
+   labels on the same item carry a short link reference in both the
+   list and confirmation. It cannot open the page. If someone else
+   changes the link, Novi refreshes the details and waits for you to
+   confirm again.
+
+**Sites that can frame public pages** starts blank, blocking all framing.
+Enter one exact origin per line, such as `https://reports.example.org`
+or `https://portal.example.org:8443`. Use at most 20, without paths,
+trailing slashes or wildcards. Every ancestor of a frame must be listed.
+This allows framing only. Anyone who has the address can still open it
+directly. The Novi application cannot be framed.
+
+Limits count across servers sharing the application database, per minute.
+An address means one IPv4 address or an IPv6 /64.
+
+| Requests | Limit |
+| --- | ---: |
+| Unusable addresses tried from one visitor address | 30 |
+| Page, card and filter requests at one link from one address | 180 |
+| Page, card and filter requests at one link from all addresses | 1,800 |
+
+A refusal gives the number of seconds to wait in `Retry-After`.
+All visitors at one link share one person's query limits and share of
+result memory, separate from the publisher. If a card cannot get a turn
+or enough room for its answer, the visitor sees **Busy** and can retry.
+
+An idle page does not check for changes. If a visitor requests a card or
+filter list after the copy changes, the page loads the current copy once
+and keeps choices that still fit. If it cannot load or changes again,
+choose **Reload**. A closed address replaces the page with a message.
 
 ## Agents
 

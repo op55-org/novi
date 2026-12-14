@@ -58,9 +58,14 @@ function checksum(body: string): string {
 }
 
 /** A new token's text: the prefix, 256 random bits in base62, and its checksum. */
-export function newPersonalToken(): string {
+export function newPrefixedToken(prefix: string): string {
   const body = base62(BigInt(`0x${randomBytes(32).toString("hex")}`), 43);
-  return `${PERSONAL_TOKEN_PREFIX}${body}${checksum(body)}`;
+  return `${prefix}${body}${checksum(body)}`;
+}
+
+/** A personal token, identifiable separately from other kinds of secrets. */
+export function newPersonalToken(): string {
+  return newPrefixedToken(PERSONAL_TOKEN_PREFIX);
 }
 
 /** Whether text has a personal token's form, its checksum included. Says nothing of whether it is one. */

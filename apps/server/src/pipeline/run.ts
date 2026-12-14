@@ -84,7 +84,7 @@ import { isApplicationDatabaseError, momentaryFailure } from "../db/errors.ts";
 import { dataSources, queryExecutionInputs, queryExecutions, questions } from "../db/schema.ts";
 import { languageNames, queryLanguage } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
-import type { Subject } from "../identity/subject.ts";
+import type { Subject, UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { type GraphAccess, inspectAccess, requireAccess, requireFound } from "./authorize.ts";
 import {
@@ -1615,6 +1615,10 @@ export function statementKey(context: RunContext, combined?: Json): string {
     })),
     ...(context.input !== null ? { purpose: "combining" as const } : {}),
     ...(combined !== undefined ? { combined } : {}),
+    // A public lifetime must never lengthen the life of a private answer.
+    ...(context.env.scope.checker.link
+      ? { publicLifetime: context.env.scope.checker.link.lifetime }
+      : {}),
   });
 }
 
@@ -1643,7 +1647,7 @@ export async function lookUpCache(context: RunContext): Promise<void> {
     return;
   }
   if (entry === null) return;
-  refreshAhead(context, entry);
+  if (!context.env.scope.checker.link) refreshAhead(context, entry);
   if (!entry.inMemory) {
     // Read in `execute`, once for every run of this server that wants it.
     context.stored = entry;
@@ -1659,13 +1663,14 @@ export async function lookUpCache(context: RunContext): Promise<void> {
 
 /** Whether this run's data source keeps results, for how many seconds; 0 when it does not. */
 function cacheable(context: RunContext): number {
-  const ttl = context.datasource?.cacheTtlSeconds ?? null;
+  const ttl =
+    context.env.scope.checker.link?.lifetime ?? context.datasource?.cacheTtlSeconds ?? null;
   if (ttl === null || ttl <= 0 || context.env.services.pipeline.limits.cacheBytes <= 0) return 0;
   return ttl;
 }
 
 // The execution starter owns every statement on the lease, including a column
-// check and a retry. A refresh still runs for its person even though it takes no place of theirs.
+// check and a retry. A refresh still runs for its runner even though it takes no place of theirs.
 function leaseForRun(context: RunContext, datasourceId: string) {
   const { subject, services } = context.env;
   return services.connections.lease(
@@ -1673,7 +1678,7 @@ function leaseForRun(context: RunContext, datasourceId: string) {
     subject.type === "user"
       ? {
           runId: context.runId,
-          person: subject.userId,
+          person: runnerOf(subject),
           waiting(message) {
             const question = context.input?.parent ?? context;
             if (message) {
@@ -1704,7 +1709,16 @@ function admission(context: RunContext) {
  * them.
  */
 export function personOf(env: RunEnvironment, kind: RunKind): string | null {
-  return env.subject.type === "user" && kind !== "refresh" ? env.subject.userId : null;
+  return env.subject.type === "user" && kind !== "refresh" ? runnerOf(env.subject) : null;
+}
+
+/**
+ * Whose a run is wherever runs are counted or kept apart by who started
+ * them. A public link's visitors are the link: what they do never counts
+ * against its publisher, or against another link of theirs.
+ */
+function runnerOf(subject: UserSubject): string {
+  return subject.link ? `link:${subject.link.id}` : subject.userId;
 }
 
 /** The class of work a run is: downloads and maintenance are kept from the places questions need. */
@@ -2043,13 +2057,20 @@ async function keep(
     metadataGeneration: source.metadataGeneration,
   };
   const ttl = cacheable(context);
-  const spread = expirySpread();
+  const publicLifetime = context.env.scope.checker.link?.lifetime;
+  const spread = publicLifetime ? 1 : expirySpread();
   try {
     if (ttl > 0) {
       const entry = await cache.write(
         key,
         result,
-        { ...meta, expiresAt: expiryOf(result.computedAt, ttl, spread), spread, kind: "cache" },
+        {
+          ...meta,
+          publicLifetime,
+          expiresAt: expiryOf(result.computedAt, ttl, spread),
+          spread,
+          kind: "cache",
+        },
         claim?.write,
       );
       if (entry !== null || claim === null) return;
@@ -2683,6 +2704,8 @@ async function record(context: RunContext): Promise<void> {
       cacheHit: context.cacheHit,
       errorCode: context.error?.code ?? null,
       readingId: context.reading?.id ?? null,
+      publicLinkId: context.env.scope.checker.link?.id,
+      publicationId: context.env.scope.checker.link?.publicationId,
       ...readTotals(read),
       ...invocationRecord(subject.type === "user" ? subject.invocation : null),
     });
@@ -2721,7 +2744,7 @@ async function record(context: RunContext): Promise<void> {
     ) {
       await updateRead(context, context.read);
     }
-    await rememberColumns(context);
+    if (!context.env.scope.checker.link) await rememberColumns(context);
   } catch (error) {
     services.logger.warn("Recording a query run failed.", { runId: context.runId, error });
   }

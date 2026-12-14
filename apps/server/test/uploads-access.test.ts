@@ -5,14 +5,17 @@ import { uploadedFiles } from "@novi/connectors";
 import {
   ADMIN_GROUP_ID,
   AGENT_SCOPES,
+  newId,
   uploadRoutes as routes,
   routeUrl,
   type UploadedTable,
 } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
+import { canUpload, requireUpload } from "../src/access/uploads.ts";
 import { accessTokens } from "../src/db/schema.ts";
 import { syncedEngine } from "../src/engines.ts";
+import { loadUserSubject, type UserSubject } from "../src/identity/subject.ts";
 import { makeToken, turnOnAgents } from "./support/agents.ts";
 import { createTestServer, makeGroup, ORIGIN, type TestClient } from "./support/server.ts";
 
@@ -190,3 +193,70 @@ it("applies upload authority, draft privacy and management rules to every route"
     await rm(folder, { recursive: true, force: true });
   }
 }, 60000);
+
+// The routes take a web session alone. The decision also meets a person
+// narrowed to an agent or to a public link's visitor, each acting for them.
+it("gives an agent and a public link no upload authority, whoever they act for", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "novi-upload-authority-"));
+  const server = await createTestServer({
+    engines: [syncedEngine(uploadedFiles())],
+    env: { NOVI_SYNC_DIR: folder },
+  });
+  try {
+    const admin = await server.setupAdmin();
+    const groupId = await makeGroup(admin, "Senders");
+    await admin.ok(routes.grant, { body: { groupId, revision: 0, allowed: true } });
+    const subject = async (client: TestClient) => {
+      const found = await loadUserSubject(server.services.db, (await client.me()).user.id, null);
+      if (!found) throw new Error("Missing person");
+      return found;
+    };
+    const add = (name: string, groupIds: string[]) =>
+      server.addUser(admin, { email: name + "@example.com", name, groupIds });
+    const administrator = await subject(admin);
+    const sender = await subject(await add("Sender", [groupId]));
+    const reader = await subject(await add("Reader", []));
+    const agent = (person: UserSubject): UserSubject => ({
+      ...person,
+      invocation: {
+        tokenId: newId(),
+        client: { kind: "personal", id: newId(), name: null },
+        scopes: new Set(AGENT_SCOPES),
+        dataSourceIds: null,
+        collectionIds: null,
+        tool: null,
+      },
+    });
+    const link = (person: UserSubject): UserSubject => ({
+      ...person,
+      link: {
+        id: newId(),
+        publicationId: newId(),
+        lifetime: 1,
+        sources: new Set(),
+        tables: new Set(),
+        nativeSources: new Set(),
+      },
+    });
+    const cases: [string, UserSubject, boolean][] = [
+      ["administrator", administrator, true],
+      ["sender", sender, true],
+      ["reader", reader, false],
+      ["administrator's agent", agent(administrator), false],
+      ["sender's agent", agent(sender), false],
+      ["administrator's link", link(administrator), false],
+      ["sender's link", link(sender), false],
+    ];
+    for (const [who, actor, allowed] of cases) {
+      expect(await canUpload(server.services.db, actor), who).toBe(allowed);
+      // Their own table is theirs to manage only where they may upload at all.
+      expect(await canUpload(server.services.db, actor, actor.userId), who).toBe(allowed);
+      const asked = requireUpload(server.services.db, actor);
+      if (allowed) await expect(asked, who).resolves.toBeUndefined();
+      else await expect(asked, who).rejects.toMatchObject({ code: "forbidden" });
+    }
+  } finally {
+    await server.stop();
+    await rm(folder, { recursive: true, force: true });
+  }
+});

@@ -29,13 +29,16 @@ import { accessFor, toDataGrant } from "./checker.ts";
 import { canSeeData, queryAccess } from "./query-access.ts";
 import { uploadUses } from "./upload-uses.ts";
 
-/** An agent gets no upload authority, even when acting for an administrator. */
+/**
+ * An agent gets no upload authority, even when acting for an administrator,
+ * and neither does a public link's visitor, who acts as the person who made it.
+ */
 export async function canUpload(
   db: Executor,
   subject: UserSubject,
   owner?: string,
 ): Promise<boolean> {
-  if (subject.invocation !== null) return false;
+  if (subject.invocation !== null || subject.link) return false;
   if (isAdministrator(subject)) return true;
   if (owner !== undefined && owner !== subject.userId) return false;
   const [grant] = await db

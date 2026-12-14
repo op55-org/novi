@@ -1,0 +1,338 @@
+import {
+  type HistoryTarget,
+  NoviError,
+  newId,
+  type PublicLink,
+  type PublicSettings,
+  type publicLinkRoutes,
+  publicLinkSchema,
+  type RouteRequest,
+} from "@novi/core";
+import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
+import {
+  linkFacts,
+  linkState,
+  PUBLIC_SETTINGS_KEY,
+  publishable,
+  requireLinks,
+  today,
+} from "../access/public-links.ts";
+import { inIds } from "../db/arrays.ts";
+import { DB_NOW } from "../db/now.ts";
+import { dashboards, publicLinks, questions, settings, users } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
+import { newPrefixedToken } from "../identity/access-tokens.ts";
+import type { UserSubject } from "../identity/subject.ts";
+import { hashToken } from "../platform/tokens.ts";
+import { audit } from "../services/audit.ts";
+import { bumpCounter } from "../services/settings.ts";
+import type { Actor, Services } from "../services.ts";
+import { cannotPublish, publication, reviewQueries } from "./publication.ts";
+
+type Manager = Actor & { subject: UserSubject };
+const conflict = () =>
+  new NoviError(
+    "conflict",
+    "This changed while you were reviewing it. Open it again to review the changes.",
+  );
+
+/** One revision protects the switch and the list of framing sites. */
+export function configure(services: Services, actor: Manager, input: PublicSettings) {
+  return transaction(services.db, async (tx) => {
+    await requireLinks(tx, actor.subject, "switch");
+    await requireLinks(tx, actor.subject, "frames");
+    if (!(await bumpCounter(tx, "public-links-revision", input.revision, services.clock.now())))
+      throw conflict();
+    const value = { ...input, revision: input.revision + 1 };
+    const set = { value, updatedAt: DB_NOW, updatedBy: actor.subject.userId };
+    await tx
+      .insert(settings)
+      .values({ key: PUBLIC_SETTINGS_KEY, ...set })
+      .onConflictDoUpdate({ target: settings.key, set });
+    await audit(services, tx, actor, {
+      action: "public-link.settings",
+      entityType: "settings",
+      entityId: null,
+      details: { enabled: value.enabled, origins: value.origins },
+    });
+    return value;
+  });
+}
+
+/** A list for one item and a review both need the publication and its links at one instant. */
+function readPublication<T>(services: Services, read: (snapshot: Services) => Promise<T>) {
+  return services.db.transaction((tx) => read({ ...services, db: tx }), {
+    isolationLevel: "repeatable read",
+    accessMode: "read only",
+  });
+}
+
+/** Share compares every address against one consistent reading. Admin needs no publication. */
+export async function listLinks(services: Services, subject: UserSubject, target?: HistoryTarget) {
+  if (!target) return readLinks(services, subject);
+  return readPublication(services, (snapshot) => readLinks(snapshot, subject, target));
+}
+
+async function readLinks(services: Services, subject: UserSubject, target?: HistoryTarget) {
+  const { db } = services;
+  await requireLinks(db, subject, "list");
+  const where = target
+    ? and(
+        eq(publicLinks.kind, target.kind),
+        eq(publicLinks.targetId, target.id),
+        isNull(publicLinks.stoppedAt),
+      )
+    : undefined;
+  let changed = sql<boolean>`false`;
+  if (target) {
+    const [existing] = await db
+      .select({ id: publicLinks.id })
+      .from(publicLinks)
+      .where(where)
+      .limit(1);
+    if (!existing) {
+      await publishable(db, subject, target);
+      return { links: [] };
+    }
+    try {
+      const { copy } = await publication(services, subject, target);
+      // Compare in the database so a list never brings back N large copies.
+      changed = sql<boolean>`${publicLinks.copy}->>'contentHash' <> ${copy.contentHash}`;
+    } catch (error) {
+      if (!cannotPublish(error)) throw error;
+      // Still require access to the item. If its query cannot be published,
+      // Share must keep Stop sharing available without offering a replacement.
+      await publishable(db, subject, target);
+    }
+  }
+  const rows = await db
+    .select({
+      ...linkFacts,
+      maker: users.name,
+      label: publicLinks.label,
+      revision: publicLinks.revision,
+      lifetime: publicLinks.lifetime,
+      publishedAt: publicLinks.publishedAt,
+      name: sql<string>`coalesce(${publicLinks.copy}->'dashboard'->>'name',${publicLinks.copy}->'questions'->0->'snapshot'->>'name','Unavailable')`,
+      changed,
+    })
+    .from(publicLinks)
+    .innerJoin(users, eq(users.id, publicLinks.makerId))
+    .where(where)
+    .orderBy(desc(publicLinks.publishedAt));
+  const links: PublicLink[] = [];
+  for (const row of rows) {
+    const { state, current } = await linkState(db, row);
+    links.push(
+      publicLinkSchema.parse({
+        id: row.id,
+        revision: row.revision,
+        label: row.label,
+        ends: row.ends,
+        lifetime: row.lifetime,
+        target: { id: row.targetId, kind: row.kind },
+        name: current?.name ?? row.name,
+        maker: row.maker,
+        makerId: row.makerId,
+        publishedAt: row.publishedAt.toISOString(),
+        lastUsed: row.lastUsed,
+        state,
+        changed: row.changed,
+      }),
+    );
+  }
+  return { links };
+}
+
+/** A preview is one consistent reading, with history's comparison when replacing a copy. */
+export function preview(
+  services: Services,
+  subject: UserSubject,
+  target: HistoryTarget,
+  linkId?: string,
+) {
+  return readPublication(services, async (snapshot) => {
+    const { db: tx } = snapshot;
+    await requireLinks(tx, subject, linkId ? "publish" : "make");
+    const [previous] = linkId
+      ? await tx
+          .select({
+            copy: publicLinks.copy,
+            id: publicLinks.id,
+            revision: publicLinks.revision,
+            label: publicLinks.label,
+            lifetime: publicLinks.lifetime,
+            ends: publicLinks.ends,
+            maker: users.name,
+            publishedAt: publicLinks.publishedAt,
+          })
+          .from(publicLinks)
+          .innerJoin(users, eq(users.id, publicLinks.makerId))
+          .where(
+            and(
+              eq(publicLinks.id, linkId),
+              eq(publicLinks.kind, target.kind),
+              eq(publicLinks.targetId, target.id),
+              isNull(publicLinks.stoppedAt),
+            ),
+          )
+      : [];
+    if (linkId && !previous) throw new NoviError("not-found", "This link has been stopped.");
+    const { copy, preview } = await publication(snapshot, subject, target, previous);
+    return {
+      ...preview,
+      ...reviewQueries(previous?.copy, copy),
+      link: previous
+        ? {
+            id: previous.id,
+            revision: previous.revision,
+            label: previous.label,
+            lifetime: publicLinkSchema.shape.lifetime.parse(previous.lifetime),
+            ends: previous.ends,
+            maker: previous.maker,
+            publishedAt: previous.publishedAt.toISOString(),
+          }
+        : null,
+    };
+  });
+}
+
+type Make = RouteRequest<typeof publicLinkRoutes.make>["body"];
+type Publish = RouteRequest<typeof publicLinkRoutes.publish>["body"];
+type Change =
+  | { action: "make"; input: Make }
+  | { action: "publish" | "take-over"; id: string; input: Publish };
+
+/** Publish only the reviewed content, with the metadata available at confirmation. */
+export async function publish(services: Services, actor: Manager, change: Change) {
+  const { input, action } = change;
+  const { target } = input;
+  return transaction(
+    services.db,
+    async (tx) => {
+      await requireLinks(tx, actor.subject, action, true);
+      const { copy, preview } = await publication(
+        { ...services, db: tx },
+        actor.subject,
+        target,
+        change.action === "make"
+          ? undefined
+          : { id: change.id, revision: change.input.linkRevision },
+      );
+      if (input.seal !== preview.seal) throw conflict();
+      // A concurrent writer that committed after our snapshot makes PostgreSQL retry the reading.
+      if (target.kind === "dashboard")
+        await tx
+          .select({ id: dashboards.id })
+          .from(dashboards)
+          .where(eq(dashboards.id, target.id))
+          .for("share");
+      await tx
+        .select({ id: questions.id })
+        .from(questions)
+        .where(
+          inIds(
+            questions.id,
+            copy.questions.map((q) => q.id),
+          ),
+        )
+        .orderBy(asc(questions.id))
+        .for("share");
+      const common = {
+        copy,
+        publicationId: newId(),
+        publishedAt: DB_NOW,
+        makerId: actor.subject.userId,
+      };
+      const id = change.action === "make" ? newId() : change.id;
+      let token: string | undefined;
+      let label: string;
+      let tookOver = false;
+      if (change.action === "make") {
+        const { ends, lifetime } = change.input;
+        label = change.input.label;
+        const [day] = await tx
+          .select({ today })
+          .from(users)
+          .where(eq(users.id, actor.subject.userId));
+        if (ends && (!day || ends <= day.today))
+          throw new NoviError("invalid-request", "Choose a future day for the link to end.");
+        token = newPrefixedToken("novi_pub_");
+        await tx.insert(publicLinks).values({
+          ...common,
+          id,
+          label,
+          ends,
+          lifetime,
+          kind: target.kind,
+          targetId: target.id,
+          digest: hashToken(token),
+        });
+      } else {
+        const [row] = await tx
+          .select({ label: publicLinks.label, maker: publicLinks.makerId })
+          .from(publicLinks)
+          .where(
+            and(
+              eq(publicLinks.id, id),
+              eq(publicLinks.kind, target.kind),
+              eq(publicLinks.targetId, target.id),
+              eq(publicLinks.revision, change.input.linkRevision),
+              isNull(publicLinks.stoppedAt),
+            ),
+          )
+          .for("update");
+        if (!row) throw conflict();
+        label = row.label;
+        tookOver = row.maker !== actor.subject.userId;
+        await tx
+          .update(publicLinks)
+          .set({ ...common, revision: change.input.linkRevision + 1 })
+          .where(eq(publicLinks.id, id));
+      }
+      await audit(services, tx, actor, {
+        action:
+          action === "make"
+            ? "public-link.create"
+            : tookOver || action === "take-over"
+              ? "public-link.take-over"
+              : "public-link.publish",
+        entityType: target.kind,
+        entityId: target.id,
+        details: { label, linkId: id, publicationId: common.publicationId },
+      });
+      return { id, token };
+    },
+    { isolationLevel: "repeatable read" },
+  );
+}
+
+/** Revocation keeps an audit trail and never depends on the target still being readable. */
+export function stop(services: Services, actor: Manager, id: string, revision: number) {
+  return transaction(services.db, async (tx) => {
+    await requireLinks(tx, actor.subject, "stop", true);
+    const [row] = await tx
+      .update(publicLinks)
+      .set({ stoppedAt: DB_NOW, revision: revision + 1 })
+      .where(
+        and(
+          eq(publicLinks.id, id),
+          eq(publicLinks.revision, revision),
+          isNull(publicLinks.stoppedAt),
+        ),
+      )
+      .returning({
+        label: publicLinks.label,
+        kind: publicLinks.kind,
+        target: publicLinks.targetId,
+      });
+    if (!row) throw conflict();
+    await audit(services, tx, actor, {
+      action: "public-link.stop",
+      entityType: row.kind,
+      entityId: row.target,
+      details: { label: row.label, linkId: id },
+    });
+    return { ok: true as const };
+  });
+}

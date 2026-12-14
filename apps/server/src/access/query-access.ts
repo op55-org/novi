@@ -15,7 +15,7 @@ import { inspectAccess, lowestLevel } from "../pipeline/authorize.ts";
 import { targetKey } from "../pipeline/parameters.ts";
 import { authorizeOnly, type RunEnvironment } from "../pipeline/run.ts";
 import { scopeFor } from "../pipeline/scope.ts";
-import { graphColumns, resolveSources } from "../pipeline/sources.ts";
+import { graphColumns, resolveSources, type SourceGraph } from "../pipeline/sources.ts";
 import type { Services } from "../services.ts";
 import type { AccessChecker } from "./checker.ts";
 
@@ -95,7 +95,7 @@ export async function authorizeQuery(
   query: Query,
   /** The question being saved over, which the query may not read, directly or not. */
   questionId?: string,
-): Promise<{ resultColumns: QueryColumn[] | null }> {
+): Promise<{ resultColumns: QueryColumn[] | null; graph: SourceGraph }> {
   const graph = await authorizeOnly(environment(services, checker), {
     kind: "ad-hoc",
     origin: "composed",
@@ -103,7 +103,7 @@ export async function authorizeQuery(
     replaces: questionId,
   });
   const resolved = graph.root.resolved;
-  return { resultColumns: resolved ? outputColumns(resolved) : null };
+  return { graph, resultColumns: resolved ? outputColumns(resolved) : null };
 }
 
 /** An environment for deciding, not running: nothing is executed in it. */
@@ -140,7 +140,7 @@ export async function authorizeWire(
   query: Query,
   parameter: Parameter,
   target: ParameterTarget,
-): Promise<void> {
+): Promise<SourceGraph> {
   const refuse = (message: string) =>
     new NoviError("invalid-request", message, { details: { parameterId: parameter.id } });
   const named = `The filter “${parameter.name}”`;
@@ -154,8 +154,7 @@ export async function authorizeWire(
         `${named} takes ${TAKES[parameter.type]}, and {{${tag.name}}} takes ${TAKES[tag.type]}.`,
       );
     }
-    await authorizeWired(services, checker, query, parameter);
-    return;
+    return authorizeWired(services, checker, query, parameter);
   }
   const stage = query.type === "structured" ? query.stages[target.stage] : undefined;
   if (query.type !== "structured" || !stage) {
@@ -178,6 +177,7 @@ export async function authorizeWire(
   if (!parameterFits(parameter.type, offered.baseType)) {
     throw refuse(`${named} takes ${TAKES[parameter.type]}, and cannot filter “${offered.label}”.`);
   }
+  return graph;
 }
 
 /** Authorizes a wired query as composed; a refusal names the filter. */

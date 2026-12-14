@@ -35,13 +35,20 @@ export const TRANSACTION_TRIES = 4;
 export async function transaction<T>(
   db: Database,
   work: (tx: Executor) => Promise<T>,
-  options: { tries?: number; pause?: (attempt: number) => Promise<void> } = {},
+  options: {
+    tries?: number;
+    pause?: (attempt: number) => Promise<void>;
+    isolationLevel?: "repeatable read";
+  } = {},
 ): Promise<T> {
   const tries = options.tries ?? TRANSACTION_TRIES;
   const pause = options.pause ?? backOff;
   for (let attempt = 1; ; attempt++) {
     try {
-      return await db.transaction(work);
+      return await db.transaction(
+        work,
+        options.isolationLevel ? { isolationLevel: options.isolationLevel } : undefined,
+      );
     } catch (error) {
       if (!isTransientConflict(error)) throw error;
       if (attempt >= tries) {

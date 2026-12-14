@@ -378,6 +378,15 @@ const adminSettingsRoute = createRoute({
   component: lazyRouteComponent(settings, "SettingsPage"),
 });
 
+const adminPublicLinksRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "public-links",
+  component: lazyRouteComponent(
+    () => import("../features/admin/public-links/PublicLinksPage.tsx"),
+    "PublicLinksPage",
+  ),
+});
+
 const adminAgentsRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "agents",
@@ -469,6 +478,7 @@ const routeTree = rootRoute.addChildren([
       adminSignInProviderRoute,
       adminSettingsRoute,
       adminAgentsRoute,
+      adminPublicLinksRoute,
       adminActivityRoute,
     ]),
     appNotFoundRoute,

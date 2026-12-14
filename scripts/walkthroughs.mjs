@@ -282,6 +282,7 @@ const WALKTHROUGHS = [
     sizes: "phone,zoomed",
     viewportOnly: true,
   },
+  { name: "public-links", script: "public-links.mjs" },
 ];
 
 function parseArgs(argv) {

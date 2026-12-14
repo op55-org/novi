@@ -6,6 +6,7 @@ import { bodyLimit } from "hono/body-limit";
 import { except } from "hono/combine";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { publicSettings } from "./access/public-links.ts";
 import { builtinTools } from "./agents/builtin.ts";
 import { mountMcp } from "./agents/mcp.ts";
 import { createToolRegistry, type ToolRegistry } from "./agents/registry.ts";
@@ -268,9 +269,12 @@ export function createApp(deps: AppDependencies): NoviApp {
   // Before the web app, whose pages answer every other path.
   const mcp = mountMcp(app, services);
   mountSignInCallback(app, services);
-  mountWebApp(app, deps.webDist ?? null, async () => {
-    if (services.schema.needs() !== null) return null;
-    return readBaseMap(deps.db, deps.config);
+  mountWebApp(app, deps.webDist ?? null, {
+    frameSites: async () => (await publicSettings(services.db)).origins,
+    baseMap: async () => {
+      if (services.schema.needs() !== null) return null;
+      return readBaseMap(deps.db, deps.config);
+    },
   });
 
   app.notFound((c) => c.text("Not found", 404));
@@ -298,6 +302,9 @@ export function createApp(deps: AppDependencies): NoviApp {
           `Something went wrong on the server. The error was logged${requestId ? ` with request id ${requestId}` : ""}.`,
         );
       }
+    }
+    if (c.req.path.startsWith("/api/v1/public/") && failure.code === "rate-limited") {
+      c.header("Retry-After", String(failure.details?.retryAfterSeconds ?? 60));
     }
     return c.json(failure.toBody(), failure.status as ContentfulStatusCode);
   });

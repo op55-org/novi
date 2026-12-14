@@ -8,7 +8,7 @@ import {
 import { hasValue } from "@novi/query";
 import { type FormEvent, useId, useState } from "react";
 import { t } from "../../../i18n/index.ts";
-import { Button, TextField } from "../../../ui/index.ts";
+import { Button, DateField, TextField } from "../../../ui/index.ts";
 import {
   type ChosenValue,
   DateRange,
@@ -190,24 +190,16 @@ function NumberControl({ parameter, value, onApply, applyLabel = t("Apply") }: F
 
 /** One day. */
 function DayControl({ parameter, value, onApply, applyLabel = t("Apply") }: FilterControlProps) {
-  const [day, setDay] = useState(typeof value === "string" ? value : "");
+  const [day, setDay] = useState(typeof value === "string" ? value : null);
   return (
     <form
       className="dash-filter__form"
       onSubmit={(event) => {
         event.preventDefault();
-        onApply(day === "" ? null : day);
+        onApply(day);
       }}
-      noValidate
     >
-      <input
-        type="date"
-        className="ui-input"
-        data-size="compact"
-        aria-label={parameter.name}
-        value={day}
-        onChange={(event) => setDay(event.target.value)}
-      />
+      <DateField size="compact" aria-label={parameter.name} day={day} onDayChange={setDay} />
       <Actions canClear={hasValue(value)} onClear={() => onApply(null)} applyLabel={applyLabel} />
     </form>
   );
@@ -294,7 +286,6 @@ function RangeControl({ value, onApply, applyLabel = t("Apply"), timeZone }: Fil
           }
           onApply({ type: "absolute", from: days.from, to: days.to });
         }}
-        noValidate
       >
         <DateRange input={days} onChange={setDays} timeZone={timeZone} />
         {error ? (

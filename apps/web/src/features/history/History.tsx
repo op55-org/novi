@@ -7,7 +7,7 @@ import {
   type PastVersion,
   type RestoreVersion,
 } from "@novi/core";
-import { changedText, revisionWords } from "@novi/query";
+import { revisionWords } from "@novi/query";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { apiKey, apiQuery, call } from "../../api/index.ts";
@@ -26,6 +26,7 @@ import {
   Skeleton,
   useToast,
 } from "../../ui/index.ts";
+import { QueryDifference } from "./QueryDifference.tsx";
 
 interface Props {
   target: HistoryTarget;
@@ -45,24 +46,6 @@ function Made({ entry }: { entry: Pick<HistoryEntry, "by" | "at"> }) {
         <span className="visually-hidden">{exact}</span>
       </time>
     </span>
-  );
-}
-
-function Difference({ query }: { query: NonNullable<HistoryEntry["query"]> }) {
-  return (
-    <details className="history-difference">
-      <summary>{t("Compare queries")}</summary>
-      {changedText(query.before, query.after).map(({ start, changed, end }, index) => (
-        <div key={index === 0 ? "before" : "after"}>
-          <span>{index === 0 ? t("Before") : t("After")}</span>
-          <div className={query.native ? "history-sql" : undefined}>
-            {start}
-            <mark>{changed}</mark>
-            {end}
-          </div>
-        </div>
-      ))}
-    </details>
   );
 }
 
@@ -161,7 +144,7 @@ function List({
                   </span>
                   <span>{revisionWords(entry).join(" · ")}</span>
                 </button>
-                {entry.query ? <Difference query={entry.query} /> : null}
+                {entry.query ? <QueryDifference query={entry.query} /> : null}
               </li>
             ))}
           </ol>

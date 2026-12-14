@@ -20,7 +20,7 @@ import {
 } from "@novi/query";
 import { type FormEvent, type ReactNode, useId, useMemo, useState } from "react";
 import { t } from "../../../i18n/index.ts";
-import { Button, Checkbox, Select, TextField } from "../../../ui/index.ts";
+import { Button, Checkbox, DateField, Select, TextField } from "../../../ui/index.ts";
 import {
   DateRange,
   fieldValuesSource,
@@ -299,13 +299,11 @@ function OperatorForm({
     );
   } else if (input?.editor === "date") {
     editor = (
-      <input
-        type="date"
-        className="ui-input"
-        data-size="compact"
+      <DateField
+        size="compact"
         aria-label={t("Date")}
-        value={input.value}
-        onChange={(event) => setInput({ editor: "date", value: event.target.value })}
+        day={input.value || null}
+        onDayChange={(value) => setInput({ ...input, value: value ?? "" })}
       />
     );
   } else if (input?.editor === "date-range") {
@@ -328,7 +326,11 @@ function OperatorForm({
   }
 
   return (
-    <form className="question-filter" onSubmit={submit} noValidate>
+    <form
+      className="question-filter"
+      onSubmit={submit}
+      noValidate={input?.editor !== "date" && input?.editor !== "date-range"}
+    >
       {intro}
       {operators.length > 1 ? (
         <Select

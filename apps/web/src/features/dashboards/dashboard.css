@@ -607,3 +607,19 @@
 .dash-expanded__answer[data-stale] .viz__body {
   opacity: 0.55;
 }
+
+@media (pointer: coarse) {
+  .dash-tabs__tab > button[role="tab"],
+  .dash-card__link a,
+  .dash-card__text a {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .dash-card__link a,
+  .dash-card__text a {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+  }
+}

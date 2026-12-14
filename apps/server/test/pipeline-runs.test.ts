@@ -578,8 +578,11 @@ describe("with the server's own limits", () => {
       expect(row).toMatchObject({ agentTokenId: null, agentClient: null, agentTool: null });
       // A run of the whole answer, not a window of a table's reading.
       expect(row?.readingId).toBeNull();
+      expect(row).toMatchObject({ publicLinkId: null, publicationId: null });
       expect(Object.keys(row ?? {}).sort()).toEqual(
         [
+          "publicLinkId",
+          "publicationId",
           "agentClient",
           "agentTokenId",
           "agentTool",

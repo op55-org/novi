@@ -4,7 +4,7 @@ import { type RelativeOptions, UNIT_WORDS } from "@novi/query";
 import { useQuery } from "@tanstack/react-query";
 import { apiQuery } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
-import { Checkbox, NumberField, Select } from "../../ui/index.ts";
+import { Checkbox, DateField, NumberField, Select } from "../../ui/index.ts";
 
 /**
  * Time in filters: the quick periods offered first, two days on the
@@ -116,26 +116,22 @@ export function DateRange<R extends DayRange>({
   inclusiveEnd?: boolean;
 }) {
   const shown = rangeDays(input, timeZone, inclusiveEnd);
-  const change = (end: "from" | "to", day: string) =>
-    onChange({ ...input, ...shown, [end]: day || null });
+  const change = (end: "from" | "to", day: string | null) =>
+    onChange({ ...input, ...shown, [end]: day });
   return (
     <div className="filter-pair">
-      <input
-        type="date"
-        className="ui-input"
-        data-size="compact"
+      <DateField
+        size="compact"
         aria-label={t("First day")}
-        value={shown.from ?? ""}
-        onChange={(event) => change("from", event.target.value)}
+        day={shown.from}
+        onDayChange={(day) => change("from", day)}
       />
       <span aria-hidden>–</span>
-      <input
-        type="date"
-        className="ui-input"
-        data-size="compact"
+      <DateField
+        size="compact"
         aria-label={t("Last day")}
-        value={shown.to ?? ""}
-        onChange={(event) => change("to", event.target.value)}
+        day={shown.to}
+        onDayChange={(day) => change("to", day)}
       />
     </div>
   );
