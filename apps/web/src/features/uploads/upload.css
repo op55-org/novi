@@ -4,6 +4,17 @@
   grid-template-columns: minmax(0, 1fr);
   overflow-wrap: anywhere;
 }
+.upload-page summary {
+  min-height: 24px;
+  min-width: 24px;
+  cursor: pointer;
+}
+.upload-page a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  min-width: 24px;
+}
 .upload-drop {
   display: grid;
   justify-items: center;
@@ -120,12 +131,11 @@
     min-height: 44px;
     min-width: 44px;
   }
-  .upload-page :is(.ui-choice, a) {
+  .upload-page .ui-choice {
     display: inline-flex;
     align-items: center;
   }
   .upload-page summary {
-    cursor: pointer;
     padding-block: var(--space-3);
   }
 }

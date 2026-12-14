@@ -46,6 +46,7 @@
 //            shot= steps is not shot again at its end),
 //          goto=<path> (opens another page of the app),
 //          fill=<selector>::<text> (replaces what a field holds; \n is a new line),
+//          targets=<minimum pixels>::<containers> (check visible controls),
 //          eval=<javascript> (runs in the page, awaited),
 //          drag-start=<selector> (scrolls it into view, presses the mouse in it,
 //            halfway across and near its top, and holds), drag-by=<dx>,<dy> (moves the held mouse by that many
@@ -417,7 +418,25 @@ async function runSteps(page, steps, { base, shoot, tree, expected, out }) {
     else if (name === "expect-none") await expectNone(page, value);
     else if (name === "style") await addStyle(page, value);
     else if (name === "element") element = value;
-    else if (name === "eval") await page.evaluate(value);
+    else if (name === "targets") {
+      const [minimum, selector] = pair(value, name);
+      await page.locator(selector).evaluateAll((roots, pixels) => {
+        let count = 0;
+        for (const root of roots) {
+          const control = 'button, a, summary, .ui-input, .ui-choice, [role="combobox"]';
+          for (const el of [root, ...root.querySelectorAll(control)]) {
+            if (!el.matches(control) || !el.checkVisibility()) continue;
+            count++;
+            const { width, height } = el.getBoundingClientRect();
+            if (Math.min(width, height) < pixels)
+              throw new Error(
+                `Target ${width} × ${height} is below ${pixels}px: ${el.outerHTML.slice(0, 140)}`,
+              );
+          }
+        }
+        if (!count) throw new Error("No visible controls to measure.");
+      }, Number(minimum));
+    } else if (name === "eval") await page.evaluate(value);
     else if (name === "drag-start") {
       // In view first: a press outside the window reaches nothing, and nothing is dragged.
       const target = page.locator(value).first();

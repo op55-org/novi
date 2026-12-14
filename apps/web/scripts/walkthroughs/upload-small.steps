@@ -1,20 +1,51 @@
 /upload
   expect=css=.upload-drop
+  targets=44::.upload-page, .ui-page-header
   eval=(() => { const dt = new DataTransfer(); dt.items.add(new File(["area,units,day,carrier\n" + Array.from({length:4200}, (_,i)=>["North","East","West","South"][i%4]+","+(10+i%6)+",2026-01-0"+(i%8+1)+",Rail").join("\n")], "Deliveries.csv")); document.querySelector(".upload-drop").dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true })); })()
   expect=role=button[name="Create table"]
+  targets=44::.upload-page, .ui-page-header
   fill=role=textbox[name="Column 1 name"]::Region
   press=Enter
   expect=role=combobox[name="Type of Region"]
   click=role=combobox[name="Type of units"]
   click=role=option[name="Decimal"]
   expect=role=button[name="Create table"]
+  targets=44::.upload-page, .ui-page-header
   eval=(() => { const grid = document.querySelector(".upload-scroll"); if (grid.scrollWidth <= grid.clientWidth) throw new Error("Columns must scroll."); if (document.documentElement.scrollWidth > window.innerWidth) throw new Error("Columns must scroll within the table."); grid.scrollLeft = 0; })()
-  eval=(() => { for (const el of document.querySelectorAll(".upload-page .ui-choice, .upload-page .ui-input, .upload-page button, .ui-page-header button")) { const {width,height} = el.getBoundingClientRect(); if (Math.min(width,height) < 44) throw new Error("Small touch target " + el.outerHTML.slice(0,120)); } })()
   wait=300
   shot=01-preview
   click=role=button[name="Cancel"]
   expect=css=.upload-drop
+  targets=44::.upload-page, .ui-page-header
   goto=/admin/permissions
   click=role=button[name="Who can upload files"]
   expect=role=link[name="Set who can see the rows"]
-  eval=(() => { for (const el of document.querySelectorAll(".perm-upload-trigger, .perm-uploads .ui-choice, .perm-uploads a")) { const {width,height} = el.getBoundingClientRect(); if (Math.min(width,height) < 44) throw new Error("Small permission target " + el.outerHTML.slice(0,120)); } })()
+  targets=44::.perm-upload-trigger, .perm-uploads
+  eval=(() => { const choice = document.querySelector(".perm-uploads [role=switch]"); if (choice.getAttribute("aria-checked") !== "true") choice.click(); })()
+  expect=role=switch[name="Everyone"][checked=true]
+  sign-in=${COLLEAGUE_EMAIL}::${COLLEAGUE_PASSWORD}
+  goto=/upload
+  expect=css=.upload-drop
+  eval=(() => { const dt = new DataTransfer(); dt.items.add(new File(["city,fare\nOxford,12"], "Fares" + window.innerWidth + ".csv")); document.querySelector(".upload-drop").dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true })); })()
+  click=role=button[name="Create table"]
+  expect=css=.viz-grid, .upload-page .upload-drop
+  goto=/upload
+  expect=css=.upload-page summary
+  click=css=.upload-page summary
+  expect=css=.upload-page li a
+  targets=44::.upload-page, .ui-page-header
+  click=css=.upload-page li a
+  expect=role=button[name="Rename table"]
+  targets=44::.upload-page, .ui-page-header
+  click=role=button[name="Rename table"]
+  expect=role=textbox[name="Table name"]
+  targets=44::.upload-page, .ui-page-header
+  click=role=button[name="Cancel"]
+  click=role=button[name="Remove table"]
+  expect=text=Remove this table and its files?
+  targets=44::.upload-page, .ui-page-header
+  click=role=button[name="Cancel"]
+  click=role=button[name="Add rows"]
+  expect=css=.upload-drop
+  targets=44::.upload-page, .ui-page-header
+  click=role=button[name="Cancel"]

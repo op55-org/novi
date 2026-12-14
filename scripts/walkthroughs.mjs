@@ -278,6 +278,7 @@ const WALKTHROUGHS = [
   {
     name: "upload-small",
     script: "upload-small.steps",
+    prepare: { script: "colleague-prepare.mjs", args: ["--people-only"] },
     sizes: "phone,zoomed",
     viewportOnly: true,
   },
