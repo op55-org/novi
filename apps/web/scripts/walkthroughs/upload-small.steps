@@ -9,7 +9,7 @@
   click=role=option[name="Decimal"]
   expect=role=button[name="Create table"]
   eval=(() => { const grid = document.querySelector(".upload-scroll"); if (grid.scrollWidth <= grid.clientWidth) throw new Error("Columns must scroll."); if (document.documentElement.scrollWidth > window.innerWidth) throw new Error("Columns must scroll within the table."); grid.scrollLeft = 0; })()
-  eval=(() => { for (const el of document.querySelectorAll(".upload-page .ui-choice, .upload-page .ui-input, .upload-page button, .ui-page-header button")) { const {width,height} = el.getBoundingClientRect(); if (width < 44 || height < 44) throw new Error("Small touch target " + el.outerHTML.slice(0,120)); } })()
+  eval=(() => { for (const el of document.querySelectorAll(".upload-page .ui-choice, .upload-page .ui-input, .upload-page button, .ui-page-header button")) { const {width,height} = el.getBoundingClientRect(); if (Math.min(width,height) < 44) throw new Error("Small touch target " + el.outerHTML.slice(0,120)); } })()
   wait=300
   shot=01-preview
   click=role=button[name="Cancel"]
