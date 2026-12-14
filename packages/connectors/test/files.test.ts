@@ -105,8 +105,6 @@ describe("an immutable delimited input", () => {
     Buffer.from([97, 10, 98, 255, 99]),
     "x\n\0",
     "PK\x03\x04",
-    "PAR1",
-    "12345678DUCK",
     Buffer.from("x\ny", "utf16le"),
   ])("refuses bad input %j", async (text) => {
     await expect(preview(text)).rejects.toThrow(/UTF-8|line 3/);
@@ -114,6 +112,11 @@ describe("an immutable delimited input", () => {
   it("says where a short row starts and refuses a row longer than the reader allows", async () => {
     await expect(preview("a,b\n1,2\n3")).rejects.toThrow("line 3");
     await expect(preview("x".repeat(3 * 1024 ** 2))).rejects.toThrow(/2 MB|UTF-8/);
+  });
+  it("accepts text headers with the printable signatures of other formats", async () => {
+    const p = await preview("PAR1,xx,DUCK\n1,2,3", { header: true });
+    expect(p.reading.columns.map((c) => c.name)).toEqual(["PAR1", "xx", "DUCK"]);
+    expect((await p.rows())[0]?.map(String)).toEqual(["1", "2", "3"]);
   });
   it("refuses real databases, parquet and an empty zip regardless of their names", async () => {
     const file = join(folder, "database");

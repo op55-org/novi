@@ -22,17 +22,12 @@ const format =
 // the application database. Validate the byte stream independently of record boundaries.
 async function checkText(file: string) {
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  let first = true;
   try {
     for await (const bytes of createReadStream(file)) {
       const text = decoder.decode(bytes, { stream: true });
-      if (
-        first &&
-        (text.startsWith("PK\x03\x04") || text.startsWith("PAR1") || text.slice(8, 12) === "DUCK")
-      )
-        throw invalid(encoding);
-      if (text.includes("\0")) throw invalid(encoding);
-      first = false;
+      // A binary database or Parquet file contains NUL or invalid UTF-8.
+      // Its printable magic bytes alone can equally be a valid field name.
+      if (text.includes("\0") || text.includes("PK\x03\x04")) throw invalid(encoding);
     }
     decoder.decode();
   } catch (error) {
