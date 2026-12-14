@@ -9,6 +9,7 @@ import { cx } from "./cx.ts";
 import { useFieldControl, useFieldLabel } from "./Field.tsx";
 import { useFloatingContainer } from "./floating.tsx";
 import { matches, useListNavigation } from "./listbox.ts";
+import { movedOn } from "./returnFocus.ts";
 
 export interface ComboboxOption {
   value: string;
@@ -237,6 +238,10 @@ export function Combobox({
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             input.current?.focus();
+          }}
+          // The search may already have reopened by the time focus is returned.
+          onCloseAutoFocus={(event) => {
+            if (movedOn()) event.preventDefault();
           }}
         >
           <div className="ui-combobox__search ui-list-search">

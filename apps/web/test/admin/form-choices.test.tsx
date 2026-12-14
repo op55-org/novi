@@ -185,6 +185,20 @@ describe("a form's listed choices", () => {
     );
   });
 
+  it("keeps typing in a reopened search when the previous choice returns focus", async () => {
+    const { api, user } = await editing();
+    api.choices = ["Shop"];
+    await user.click(picker());
+    // Reopen in the same turn, before the closing popup restores focus.
+    fireEvent.click(await screen.findByRole("option", { name: "Shop" }));
+    fireEvent.click(picker());
+    const search = screen.getByRole("combobox", { name });
+    fireEvent.change(search, { target: { value: "Events" } });
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Remove Shop" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove Events" })).toBeTruthy();
+  });
+
   it("keeps focus in the search when Retry succeeds, ready to choose by key", async () => {
     const { api, user } = await editing();
     api.choices = ["Events", "Shop"];
