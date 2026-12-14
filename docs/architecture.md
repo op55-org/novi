@@ -1573,19 +1573,38 @@ the tables it shows, never a source's whole catalog:
 
 | Route | Gives |
 | --- | --- |
-| `GET /api/v1/datasources/:id/table-list` | The tables a person may see, without fields, a part at a time by schema and name, with a search (`q`). With `buildable=true`, only those shown in the data model that the person may build a question on, left out in the list's own statement, so a picker's part is never emptied after it is read. Otherwise a table hidden in the data model is listed, marked `visible: false`. |
+| `GET /api/v1/datasources/:id/table-list` | The tables a person may see, without fields, a part at a time by schema and name, with a search (`q`). SQL lookups can narrow by `schema` and `name` before paging, with `ignoreCase=true` for ASCII case-insensitive names. With `buildable=true`, only those shown in the data model that the person may build a question on, left out in the list's own statement, so a picker's part is never emptied after it is read. Otherwise a table hidden in the data model is listed, marked `visible: false`. |
 | `POST /api/v1/datasources/:id/tables/fields` | Up to 100 tables with their fields, by id or by schema and name as questions name them: those active that the person may see, hidden in the data model or not (a saved question may read one). One that is not there and one they may not see are left out alike. |
 | `GET /api/v1/tables/:id` | One table with its fields. |
 | `GET /api/v1/permissions/data/:id/schemas` | A source's schemas, by name, a part at a time with a search, each with how many tables it holds: for administrators, to add an exception on one. |
 
+A table read with its fields carries an opaque `accessKey`. The access
+module signs the person, table, effective level, union of row policies,
+only the attributes those policies use, and the active fields and their
+visibility with the installation's key. Unrelated grants and changes to
+other people leave it alone. A list without fields carries only the
+level and whether rows are limited.
+
 The page reads each list with `useListParts`, or several together with
 `useListsParts`. A part belongs to its route, source, search and cursor.
-The boundary inside the list asks for the next part when it comes into
-view. An empty part with a cursor reads on immediately. A failed part
-waits for Retry, which asks only for that cursor. Searches use the route's
-200-character limit. SQL completion looks up a qualified table directly
-by schema and name. A partial search cannot establish that an unqualified
+The next part is read when the person scrolls to its boundary or asks
+for more. A list that fills its view waits there, even if the boundary
+stays visible. An empty part with a cursor reads on immediately. A
+failed part waits for Retry, which asks only for that cursor and keeps
+focus in the list. Pickers and Browse keep the row under the pointer
+or keyboard at the same height in its scrollport, measuring after the
+browser has anchored the page. That correction never asks for more. Searches use the route's
+200-character limit. SQL completion reads the statement with the template
+lexer. A dot in a table position scopes the search to that schema.
+In a field position the qualifier can be an alias or a table name.
+The engine declares whether names are exact, bare names fold to lower
+case, or all names ignore ASCII case, including quoted ones. A partial search cannot establish that an unqualified
 name is unique.
+
+A choice keeps its identity apart from its wording. Groups are keyed by
+purpose and source. A table label includes enough of its qualified name
+to distinguish even a display name that looks qualified. The closed
+picker keeps that distinction until the person confirms the choice.
 
 The table cache holds a table by source, schema and name and shares that
 entry with reads by id. A save stops older reads before updating both
@@ -5421,7 +5440,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   seconds). Reads asked for together go in one request per source, at
   most 100 tables each, and a read nobody waits for any more is stopped. A
   sync ends its source's entries; an administrator's change to a table
-  changes its entry and the rows that list it. No screen reads a source's
+  changes its entry and the rows that list it. A refusal cancels earlier
+  reads and clears the source's offers, including saved questions and
+  recent choices. A missing choice prompts a fresh check of other uses.
+  A hidden table can still supply a saved question. Retry belongs to the
+  failed read, even when its owner has several inputs. No screen reads a source's
   whole catalog:
 
   | Screen | Reads |
@@ -5546,7 +5569,14 @@ Every response carries one (`apps/server/src/http/security.ts`).
   nothing included (a draft that cannot run), stops the run under way at
   once, and after 200 ms the page says whether the run waits for other
   questions or is being worked on, with Cancel. Refresh asks past the
-  cache (`fresh`). An answer carries the request it answers: one to what
+  cache (`fresh`). An answer carries its request, the access keys of
+  the tables it reads and the revisions of its saved inputs, including
+  those read through other questions. The editor and dashboard share
+  that reading. Learning of a change retires the affected answers and
+  their windows and runs those questions again. A SQL draft loses its
+  answer when permission to write SQL ends. Only the text or selection
+  already run can run again when access returns, and only while the
+  draft and its values are unchanged. An answer to what
   the sentence said before is dimmed and takes no clicks, says nothing of
   its own run (rows, time taken, when), and drills are worked out from the
   answer's own question. On a dashboard, a card's answer says which

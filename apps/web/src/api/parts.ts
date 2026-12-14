@@ -183,3 +183,24 @@ export function useListsParts<R extends RouteContract, T>(
   }, [JSON.stringify(advance)]);
   return lists;
 }
+
+/** Keep the failure with the specific read that owns it, even during recovery. */
+export function failedReads(
+  reads: readonly (
+    | {
+        error: unknown;
+        isFetching: boolean;
+        refetch: (options: { cancelRefetch: false }) => unknown;
+      }
+    | undefined
+  )[],
+) {
+  const failed = reads.filter((read) => read?.error);
+  return {
+    error: failed.find((read) => !read?.isFetching)?.error ?? null,
+    retry: () => {
+      for (const read of failed)
+        if (read && !read.isFetching) void read.refetch({ cancelRefetch: false });
+    },
+  };
+}

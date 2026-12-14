@@ -17,6 +17,8 @@ import {
   resolveTableAccess,
   type SourceAccess,
   type TableAccess,
+  type TableMetadata,
+  walkExpr,
 } from "@novi/core";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { inIds } from "../db/arrays.ts";
@@ -25,6 +27,7 @@ import { rowsOf } from "../db/database.ts";
 import { contentGrants, dashboards, dataGrants, groups, tables } from "../db/schema.ts";
 import type { Invocation } from "../identity/invocation.ts";
 import { isAdministrator, type Subject } from "../identity/subject.ts";
+import type { Services } from "../services.ts";
 import {
   type BuiltOnUnread,
   builtOnUnreadStatement,
@@ -696,6 +699,47 @@ export class AccessChecker {
       this.#groupIds,
       datasourceId,
       table,
+    );
+  }
+
+  /**
+   * Answers depend on the effective union, not on which groups gave it.
+   * Bind the digest to the person and table so it cannot identify matching
+   * policies across people or be used to guess a policy or attribute.
+   */
+  tableAccessKey(
+    secrets: Services["secrets"],
+    id: string,
+    access: TableAccess,
+    fields: TableMetadata["fields"],
+  ): string {
+    const subject = this.subject;
+    const attributes = new Set<string>();
+    const policies =
+      access.rows === "all"
+        ? "all"
+        : [
+            ...new Set(
+              access.rows.map((policy) => {
+                walkExpr(policy, (node) => {
+                  if (node.type === "attribute") attributes.add(node.name);
+                });
+                return JSON.stringify(policy);
+              }),
+            ),
+          ].sort();
+    return secrets.digest(
+      "table-access",
+      JSON.stringify([
+        subject.type === "user" ? subject.userId : null,
+        id,
+        access.level,
+        policies,
+        [...attributes]
+          .sort()
+          .map((name) => (subject.type === "user" ? subject.attributes[name] : null)),
+        fields.map((field) => JSON.stringify([field.id, field.visibility])).sort(),
+      ]),
     );
   }
 

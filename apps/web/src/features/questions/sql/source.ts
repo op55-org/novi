@@ -3,6 +3,7 @@ import {
   type Field,
   metadataRoutes,
   type TableMetadata,
+  type TableName,
   type TableSummary,
 } from "@novi/core";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
@@ -48,12 +49,6 @@ export function useSqlSources(datasourceId: string | null): {
 /** How many tables one search lists. */
 export const TABLES_PER_SEARCH = 50;
 
-/** Where a table is, as SQL and tags name it. */
-export interface TableName {
-  schema: string | null;
-  name: string;
-}
-
 /**
  * Reads a data source's tables and fields for the editor's completion and
  * its reference, each a part at a time and kept in the page's cache.
@@ -63,9 +58,13 @@ export interface SqlCatalog {
    * The first tables whose name holds `search` (every table, from the
    * first, when empty), and whether they are all there are.
    */
-  tables(search: string): Promise<{ tables: readonly TableSummary[]; complete: boolean }>;
+  tables(
+    search: string,
+    schema?: string,
+    ignoreCase?: boolean,
+  ): Promise<{ tables: readonly TableSummary[]; complete: boolean }>;
   /** A table found by its name, exactly; undefined when the person sees none so named. */
-  table(name: TableName): Promise<TableSummary | undefined>;
+  table(name: TableName, ignoreCase?: boolean): Promise<TableSummary | undefined>;
   /** A table's fields, active ones in their order. */
   fields(table: TableSummary): Promise<readonly Field[]>;
 }
@@ -78,30 +77,37 @@ export function useSqlCatalog(datasourceId: string): SqlCatalog {
 
 /** Catalog lookups for one editor, shared with the reference panel. */
 export function sqlCatalog(queryClient: QueryClient, datasourceId: string): SqlCatalog {
-  const tables = async (text: string) => {
+  const tables = async (text: string, schema?: string, ignoreCase = false, name?: string) => {
     const q = searchWords(text);
     const answer = await queryClient.fetchQuery(
       apiQuery(metadataRoutes.tableList, {
         params: { id: datasourceId },
-        query: { limit: TABLES_PER_SEARCH, ...(q ? { q } : {}) },
+        query: {
+          limit: TABLES_PER_SEARCH,
+          ...(q ? { q } : {}),
+          ...(schema === undefined ? {} : { schema }),
+          ...(name === undefined ? {} : { name }),
+          ...(ignoreCase && (schema !== undefined || name !== undefined)
+            ? { ignoreCase: "true" as const }
+            : {}),
+        },
       }),
     );
     return { tables: answer.tables, complete: answer.nextCursor === null };
   };
   return {
     tables,
-    async table(name) {
-      if (name.schema !== null) {
+    async table(name, ignoreCase = false) {
+      if (name.schema !== null && !ignoreCase) {
         const [read] = await fetchTables(queryClient, [
           { datasourceId, schema: name.schema, table: name.name },
         ]);
         return read ?? undefined;
       }
       // One match in an incomplete list cannot establish uniqueness.
-      const found = await tables(name.name);
+      const found = await tables("", name.schema ?? undefined, ignoreCase, name.name);
       if (!found.complete) return undefined;
-      const matching = found.tables.filter((table) => table.name === name.name);
-      return matching.length === 1 ? matching[0] : undefined;
+      return found.tables.length === 1 ? found.tables[0] : undefined;
     },
     async fields(table) {
       const [read] = await fetchTables(queryClient, [addressOf(table)]);

@@ -5,6 +5,7 @@ import type { ListParts, PartBoundary } from "../api/parts.ts";
 import { t } from "../i18n/index.ts";
 import { Button } from "./Button.tsx";
 import { cx } from "./cx.ts";
+import { listScroller, movedByList } from "./listPlace.ts";
 import { Skeleton } from "./Skeleton.tsx";
 import { ListFailure } from "./States.tsx";
 
@@ -46,15 +47,36 @@ export function LoadMore(props: LoadMoreProps) {
   }, [hasMore]);
   useEffect(() => {
     const element = sentinel.current;
-    if (!hasMore || loading || failed || !element || typeof IntersectionObserver === "undefined")
-      return;
+    if (!hasMore || !element || typeof IntersectionObserver === "undefined") return;
+    const root = listScroller(element);
+    if (!root) return;
+    const page = root === document.scrollingElement;
+    const events = page ? document : root;
+    // A boundary may stay in view as the list grows above the active
+    // choice. Only a scroll or an explicit request can read past it.
+    const ask = () => {
+      if (latest.current?.state === "ready") latest.current.ask();
+    };
     const observer = new IntersectionObserver((entries) => {
-      if (latest.current?.state === "ready" && entries.some((entry) => entry.isIntersecting))
-        latest.current.ask();
+      if (root.scrollHeight <= root.clientHeight && entries.some((entry) => entry.isIntersecting))
+        ask();
     });
     observer.observe(element);
-    return () => observer.disconnect();
-  }, [hasMore, loading, failed]);
+    let previous = root.scrollTop;
+    const scroll = () => {
+      const moved = previous !== root.scrollTop;
+      previous = root.scrollTop;
+      if (!moved || movedByList(root)) return;
+      const rect = element.getBoundingClientRect();
+      const top = page ? 0 : root.getBoundingClientRect().top;
+      if (rect.bottom > top && rect.top < top + root.clientHeight) ask();
+    };
+    events.addEventListener("scroll", scroll);
+    return () => {
+      events.removeEventListener("scroll", scroll);
+      observer.disconnect();
+    };
+  }, [hasMore]);
   return (
     <div className={cx("ui-load-more", className)} ref={sentinel} tabIndex={-1}>
       {status ? (
@@ -72,6 +94,9 @@ export function LoadMore(props: LoadMoreProps) {
           variant="quiet"
           size="compact"
           loading={loading}
+          onMouseDown={(event) => {
+            if (event.currentTarget.closest('[role="listbox"]')) event.preventDefault();
+          }}
           onClick={() => {
             pressed.current = true;
             onMore?.();

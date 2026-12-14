@@ -204,6 +204,7 @@ export function TableList({
     <div className="dm-list">
       <div className="dm-list__search">
         <TextField
+          className="ui-list-search"
           type="search"
           icon={<Search />}
           value={search}

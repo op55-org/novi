@@ -84,6 +84,7 @@ export interface SqlWorkspaceProps {
   snapshot: RunSnapshot;
   /** The saved question's run as saved, while the draft is the saved question: the page runs it. */
   savedRequest: RunRequest | null;
+  answerKey: number;
   values: ParameterValues;
   onValues: (values: ParameterValues) => void;
   visualization: StoredVisualization;
@@ -126,6 +127,7 @@ export function SqlWorkspace({
   runner,
   snapshot,
   savedRequest,
+  answerKey,
   values,
   onValues,
   visualization,
@@ -215,9 +217,22 @@ export function SqlWorkspace({
   // What the page asks now: the saved question as saved, the last run while nothing has
   // changed since (a selection's included), or the text as it stands.
   const request: RunRequest | null =
-    ran !== null && ran.key === key
+    ran !== null && ran.key === key && ran.request.answerKey === answerKey
       ? ran.request
-      : (asSaved ?? { kind: "query", query: live, parameters: valuesFor(live, values) });
+      : (asSaved ??
+        (editable
+          ? { kind: "query", answerKey, query: live, parameters: valuesFor(live, values) }
+          : null));
+  // A draft only reruns text the person already ran, including a selection.
+  // An access change while editing cannot submit the text being typed.
+  useEffect(() => {
+    if (!ran || ran.key !== key || ran.request.answerKey === answerKey || asSaved) return;
+    runner.abandon();
+    if (!editable) return;
+    const next = { ...ran.request, answerKey };
+    setRan({ ...ran, request: next });
+    runner.run(next);
+  }, [answerKey]);
   const canRun = text.trim() !== "";
   const run = (withValues: ParameterValues = values) => {
     if (!editable) return;
@@ -228,7 +243,7 @@ export function SqlWorkspace({
       const next: RunRequest =
         asSaved && withValues === values
           ? asSaved
-          : { kind: "query", query: live, parameters: valuesFor(live, withValues) };
+          : { kind: "query", answerKey, query: live, parameters: valuesFor(live, withValues) };
       setRan({ key: pageKey(text, tags, withValues), request: next, from: 0 });
       runner.run(next);
       return;
@@ -242,6 +257,7 @@ export function SqlWorkspace({
     };
     const next: RunRequest = {
       kind: "query",
+      answerKey,
       query: part,
       parameters: valuesFor(part, withValues),
     };
@@ -504,7 +520,11 @@ export function SqlWorkspace({
     return (
       <div className="sql-workspace">
         {filterBar}
-        {answer}
+        {asSaved ? (
+          answer
+        ) : (
+          <p role="status">{t("You do not have access to run this SQL draft.")}</p>
+        )}
       </div>
     );
   }

@@ -168,6 +168,7 @@ export function ResultArea({
 
   // An answer takes clicks only while it answers the question as it stands; its drills are its own.
   const current = answersRequest(snapshot, request);
+  if (menu && !current) setMenu(null);
   const answered = snapshot.answers?.query;
   const latestAnswer = useRef({ query: answered, timeZone: result?.timeZone });
   latestAnswer.current = { query: answered, timeZone: result?.timeZone };
@@ -240,6 +241,7 @@ export function ResultArea({
       () => runner.retry(true),
       tableView,
       (error) => runner.failedRead(answers, error),
+      answers.answerKey,
     );
   }, [answers, result, runner, tableView]);
   // Whether the table on screen reads on: its own line then says what the footer would.
@@ -291,7 +293,7 @@ export function ResultArea({
   // An answer to what the page asked before is out of date: drawn quieter and taking no clicks.
   // It is busy only while a run is on its way; stopped, it says so and offers Run; a run that
   // failed says so, whatever answered before it.
-  const stale = !current && run?.status === "done";
+  const stale = !current && result !== null && run?.status !== "failed";
   let stage: ReactNode;
   if (notice) {
     stage = <div className="viz-state">{notice}</div>;
@@ -335,7 +337,11 @@ export function ResultArea({
         onTypeChange={onVisualizationChange ? onTypeChange : undefined}
         onEditSettings={onVisualizationChange ? () => setPanel("settings") : undefined}
         headerSort={headerSort}
-        reads={reads}
+        reads={
+          answers?.answerKey === request?.answerKey || (answers && runner.refused(answers))
+            ? reads
+            : undefined
+        }
         onReading={setReading}
         emptyDescription={emptyDescription}
         onPicture={setPicture}

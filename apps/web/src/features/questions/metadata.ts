@@ -15,12 +15,13 @@ import {
 } from "@novi/core";
 import { type EditContext, requiredMetadata, type SourceTableRef, tablesToRead } from "@novi/query";
 import { type QueryClient, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
   addressId,
   addressOf,
   apiQuery,
   endSourceTables,
+  failedReads,
   fetchTables,
   type TableAddress,
   tableKey,
@@ -194,6 +195,8 @@ type SourceQuestions = MetadataProvider["question"];
 
 /** What a question's editor reads, as far as the page's cache holds it now. */
 export interface TablePlan {
+  /** Tables the answer reads, excluding those offered only for a possible join. */
+  reads: TableAddress[];
   /** The tables named and held, which the person may see. */
   held: TableMetadata[];
   /** Every table named: held, known not to be there, or still to read. */
@@ -221,6 +224,7 @@ export function planTables(
   const held = new Map<string, TableMetadata>();
   const named = new Map<string, TableAddress>();
   const missing = new Map<string, TableAddress>();
+  let reads: TableAddress[] = [];
   const at = (ref: SourceTableRef): TableAddress => ({
     datasourceId: ref.datasourceId ?? query.datasourceId,
     schema: ref.schema,
@@ -242,6 +246,13 @@ export function planTables(
       question: questions,
       source: tables.source,
     };
+    const required = requiredMetadata(query, provider);
+    reads = [
+      ...required.tables.map(at),
+      ...required.sources.flatMap(({ datasourceId, tables }) =>
+        tables.map((ref) => at({ ...ref, datasourceId })),
+      ),
+    ];
     const next = tablesToRead(query, provider, (ref) => named.has(addressId(at(ref))));
     let answered = false;
     for (const ref of next) {
@@ -260,7 +271,12 @@ export function planTables(
     }
     if (!answered) break;
   }
-  return { held: [...held.values()], named: [...named.values()], missing: [...missing.values()] };
+  return {
+    reads,
+    held: [...held.values()],
+    named: [...named.values()],
+    missing: [...missing.values()],
+  };
 }
 
 /**
@@ -359,9 +375,45 @@ export function questionInfo(
 
 /** A question's metadata, or the specific reads keeping it from being ready. */
 interface MetadataReading {
+  answerKey: number;
   metadata: QuestionMetadata | undefined;
   error: unknown;
   retry: () => void;
+}
+
+/** Follow saved inputs as far as the cache knows, once per id even in a cycle. */
+function inputsOf(client: QueryClient, query: Query) {
+  const ids = new Set(requiredMetadata(query).questions);
+  for (const id of ids) {
+    const saved = client.getQueryData(apiQuery(questionRoutes.get, { params: { id } }).queryKey);
+    if (saved) for (const input of requiredMetadata(saved.query).questions) ids.add(input);
+  }
+  return [...ids];
+}
+
+/**
+ * A run can arrive before its metadata. The first reading binds each
+ * input to that run without asking twice. A change to a known input
+ * retires the answer immediately, even while another input is loading.
+ * Keep the last reading through a transient failure or a retry.
+ */
+function useAnswerKeys(inputs: Map<string, Map<string, string>>) {
+  const previous = useRef(new Map<string, { key: number; known: Map<string, string> }>());
+  const next = new Map<string, { key: number; known: Map<string, string> }>();
+  for (const [id, values] of inputs) {
+    const before = previous.current.get(id);
+    const known = new Map(before?.known);
+    let changed = false;
+    for (const [name, value] of values) {
+      if (known.has(name) && known.get(name) !== value) changed = true;
+      known.set(name, value);
+    }
+    next.set(id, { key: (before?.key ?? 0) + Number(changed), known });
+  }
+  useLayoutEffect(() => {
+    previous.current = next;
+  });
+  return next;
 }
 
 /**
@@ -369,14 +421,11 @@ interface MetadataReading {
  * has one observer, but only its dependants wait for it or retry it.
  */
 export function useMetadataReadings(
-  queries: ReadonlyMap<string, StructuredQuery>,
+  queries: ReadonlyMap<string, Query>,
 ): ReadonlyMap<string, MetadataReading> {
   const client = useQueryClient();
   const datasources = useDatasources();
-  const dependencies = useMemo(
-    () => new Map([...queries].map(([key, query]) => [key, requiredMetadata(query).questions])),
-    [queries],
-  );
+  const dependencies = new Map([...queries].map(([key, query]) => [key, inputsOf(client, query)]));
   const ids = [...new Set([...dependencies.values()].flat())].sort();
   const questions = useQueries({
     queries: ids.map((id) => apiQuery(questionRoutes.get, { params: { id } })),
@@ -395,18 +444,53 @@ export function useMetadataReadings(
   }, [revisions]);
   const plans = new Map<string, TablePlan>();
   const named = new Map<string, TableAddress>();
+  const inputs = new Map<string, Map<string, string>>();
+  const planOf = (query: Query) => planTables(client, query, (id) => sources[id]);
+  const nested = new Map<string, TablePlan>();
   for (const [key, query] of queries) {
-    if (dependencies.get(key)?.some((id) => !sources[id])) continue;
-    const plan = planTables(client, query, (id) => sources[id]);
-    plans.set(key, plan);
-    for (const address of plan.named) named.set(addressId(address), address);
+    const versions = new Map<string, string>();
+    inputs.set(key, versions);
+    const tracked = new Map<string, TableAddress>();
+    const track = (input: Query, plan: TablePlan) => {
+      if (input.type === "native" && datasources.data) {
+        const access = datasources.data.datasources.find(
+          (source) => source.id === input.datasourceId,
+        )?.access;
+        versions.set(
+          input.datasourceId,
+          JSON.stringify([access?.sourceLevel, access?.canWriteNative]),
+        );
+      }
+      for (const address of plan.reads) {
+        const id = addressId(address);
+        tracked.set(id, address);
+        const table = client.getQueryData<TableMetadata | null>(tableKey(address));
+        if (table !== undefined) versions.set(id, table?.accessKey ?? "");
+      }
+    };
+    const ids = dependencies.get(key) ?? [];
+    for (const id of ids) {
+      const entry = questionAt.get(id);
+      if (!entry?.data || entry.isError) continue;
+      versions.set(id, String(entry.data.revision));
+      const plan = nested.get(id) ?? planOf(entry.data.query);
+      nested.set(id, plan);
+      track(entry.data.query, plan);
+    }
+    const plan = planOf(query);
+    track(query, plan);
+    for (const address of plan.named) tracked.set(addressId(address), address);
+    for (const [id, address] of tracked) named.set(id, address);
+    plans.set(key, { ...plan, named: [...tracked.values()] });
   }
+  const keys = useAnswerKeys(inputs);
   const entries = useTables([...named.values()]);
   const entryAt = new Map([...named.keys()].map((id, i) => [id, entries[i]]));
   const entriesKey = JSON.stringify(
     [...named.keys()].map((id, i) => [
       id,
       entries[i]?.dataUpdatedAt,
+      entries[i]?.data?.accessKey,
       entries[i]?.data === null,
       entries[i]?.isError,
     ]),
@@ -417,6 +501,7 @@ export function useMetadataReadings(
     const listed = datasources.data.datasources;
     for (const [key, plan] of plans) {
       if (
+        dependencies.get(key)?.some((id) => !sources[id]) ||
         plan.missing.length ||
         plan.named.some((address) => entryAt.get(addressId(address))?.isError)
       )
@@ -434,29 +519,20 @@ export function useMetadataReadings(
       ...(dependencies.get(key) ?? []).map((id) => questionAt.get(id)),
       ...(plans.get(key)?.named ?? []).map((address) => entryAt.get(addressId(address))),
     ];
-    const failed = inputs.filter((entry) => entry?.isError && !entry.isFetching);
+
     readings.set(key, {
+      answerKey: keys.get(key)?.key ?? 0,
       metadata: ready.get(key),
-      error: failed[0]?.error ?? null,
-      retry: () => {
-        for (const entry of failed) void entry?.refetch({ cancelRefetch: false });
-      },
+      ...failedReads(inputs),
     });
   }
   return readings;
 }
 
 /** The editor's one reading, shared with the questions a dashboard shows. */
-export function useQuestionMetadata(query: StructuredQuery | null): MetadataReading {
-  const queries = useMemo(
-    () => new Map<string, StructuredQuery>(query ? [["editor", query]] : []),
-    [query],
-  );
-  return (
-    useMetadataReadings(queries).get("editor") ?? {
-      metadata: undefined,
-      error: null,
-      retry: () => {},
-    }
-  );
+export function useQuestionMetadata(query: Query): MetadataReading {
+  const queries = useMemo(() => new Map([["editor", query]]), [query]);
+  const reading = useMetadataReadings(queries).get("editor");
+  if (!reading) throw new Error("The editor needs one question.");
+  return reading;
 }

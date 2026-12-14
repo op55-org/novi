@@ -16,7 +16,7 @@ import type {
   StructuredQuery,
   TableMetadata,
 } from "@novi/core";
-import { idSchema, NoviError, nativeQuerySchema, querySchema, viewSortSchema } from "@novi/core";
+import { idSchema, NoviError, querySchema, viewSortSchema } from "@novi/core";
 import {
   extraStatement,
   hasErrors,
@@ -34,14 +34,24 @@ import { onTestFinished, vi } from "vitest";
 import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
 import { KeptWork } from "../../src/app/keep.ts";
 import { draftAddress, type QuestionDraft } from "../../src/features/questions/draft.ts";
-import { questionMetadata } from "../../src/features/questions/metadata.ts";
+import { questionInfo, questionMetadata } from "../../src/features/questions/metadata.ts";
 import { me } from "../admin/harness.tsx";
 import { Gate, resultOf, stream } from "../dashboards/harness.tsx";
 import { BO, PASSWORD } from "../people.ts";
-import { tableFieldsAnswer, tableListAnswer } from "../tables.ts";
+import { savedListAnswer, tableFieldsAnswer, tableListAnswer } from "../tables.ts";
 import { registry } from "../visualization/harness.tsx";
 import { readOf, windowAsk, windowStream } from "../windows.ts";
-import { type Answer, type Call, listScope, messageOf, ok, partOf, refuse, Wire } from "../wire.ts";
+import {
+  type Answer,
+  type Call,
+  listScope,
+  messageOf,
+  ok,
+  partOf,
+  readRequest,
+  refuse,
+  Wire,
+} from "../wire.ts";
 import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
 
 /**
@@ -248,12 +258,9 @@ export class FakeQuestionApi {
   }
 
   fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const url = new URL(String(input), "http://novi.test");
-    const method = init?.method ?? "GET";
-    const body =
-      typeof init?.body === "string"
-        ? (JSON.parse(init.body) as Record<string, unknown>)
-        : undefined;
+    const request = readRequest(input, init);
+    if (request instanceof Response) return request;
+    const { url, method, body } = request;
     const route = `${method} ${url.pathname}`;
     const signal = init?.signal ?? null;
 
@@ -434,7 +441,7 @@ export class FakeQuestionApi {
     const known = questionMetadata(
       this.datasource,
       [...visible(this.tables), ...this.others.flatMap((other) => visible(other.tables))],
-      {},
+      Object.fromEntries([...this.questions].map(([id, q]) => [id, questionInfo(q)])),
       [this.datasource, ...this.others.map((other) => other.source)],
     );
     const reads = requiredMetadata(query, known.provider);
@@ -638,31 +645,9 @@ export class FakeQuestionApi {
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
     }
     if (route === `GET /api/v1/datasources/${DATASOURCE}/questions`) {
-      // As the server: the questions the person may build on, by name, those whose names or
-      // descriptions hold the words; a part at a time, and a cursor it never gave is refused.
-      const words = call.query?.get("q")?.toLowerCase() ?? "";
-      const listed = [...this.questions.values()]
-        .filter((question) => !question.archived && question.dashboardId === null)
-        .filter(
-          (question) =>
-            question.name.toLowerCase().includes(words) ||
-            (question.description ?? "").toLowerCase().includes(words),
-        )
-        .filter((question) => this.mayBuildOn(question))
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .map((question) => ({
-          id: question.id,
-          name: question.name,
-          description: question.description,
-          native: question.query.type === "native",
-          columnsKnown: question.query.type !== "native" || question.resultColumns.length > 0,
-        }));
-      const part = partOf(listed, call.query, listScope(call.path, call.query), {
+      return savedListAnswer(this.datasource, this.tables, this.questions, call, {
         emptyFirst: this.savedEmptyFirst,
       });
-      return part
-        ? ok({ questions: part.items, nextCursor: part.nextCursor })
-        : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
     }
     if (route === "GET /api/v1/settings") {
       return ok({
@@ -768,6 +753,10 @@ export class FakeQuestionApi {
     const get = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (get?.[1]) {
       const found = this.questions.get(get[1]);
+      if (found?.query.type === "structured") {
+        const denied = this.refusal(runOf(null, { questionId: found.id }));
+        if (denied?.status === 403) return denied;
+      }
       return found
         ? ok(found)
         : refuse(404, "not-found", "There is no such question, or you do not have access to it.");
@@ -907,30 +896,6 @@ export class FakeQuestionApi {
    * decides it: `query` on every table it reads, and SQL on the source for
    * one in SQL.
    */
-  private mayBuildOn(question: Question): boolean {
-    // As the server: nothing on a source whose engine builds no questions, and no question
-    // written in a language other than its SQL.
-    if (this.datasource.capabilities?.structured !== true) return false;
-    if (question.query.type === "native") {
-      const named = nativeQuerySchema.parse(question.query).language;
-      const languages = this.datasource.languages ?? [];
-      const language = languages.find((each) => each.id === named);
-      return (
-        language?.sql === true &&
-        this.datasource.access.canQuery &&
-        this.datasource.access.canWriteNative
-      );
-    }
-    const known = questionMetadata(
-      this.datasource,
-      this.tables.filter((table) => table.active && table.access.level !== "none"),
-      {},
-    );
-    return requiredMetadata(question.query, known.provider).tables.every(
-      (ref) => known.table(ref)?.access.level === "query",
-    );
-  }
-
   /**
    * Why the person may not change a question, in the server's words: one
    * that belongs to a dashboard is changed there; otherwise they may see it

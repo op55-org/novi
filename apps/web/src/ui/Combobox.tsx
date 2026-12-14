@@ -200,7 +200,7 @@ export function Combobox({
         {selected || currentLabel ? (
           <span className="ui-combobox__value">
             {selected?.icon}
-            <span>{selected?.label ?? currentLabel}</span>
+            <span>{currentLabel ?? selected?.label}</span>
           </span>
         ) : (
           <span className="ui-input__placeholder">{placeholder ?? t("Choose…")}</span>
@@ -222,7 +222,7 @@ export function Combobox({
             input.current?.focus();
           }}
         >
-          <div className="ui-combobox__search">
+          <div className="ui-combobox__search ui-list-search">
             <Search aria-hidden />
             <input
               ref={input}
