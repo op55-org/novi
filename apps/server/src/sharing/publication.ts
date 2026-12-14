@@ -5,6 +5,7 @@ import {
   NoviError,
   neededTags,
   type Publication,
+  type PublicLink,
   type PublicPreview,
   publicationSchema,
   tagParameter,
@@ -145,7 +146,12 @@ export function cannotPublish(error: unknown) {
 }
 
 /** Build and authorize the exact same document for a preview and for its confirmation. */
-export async function publication(services: Services, subject: UserSubject, target: HistoryTarget) {
+export async function publication(
+  services: Services,
+  subject: UserSubject,
+  target: HistoryTarget,
+  link?: Pick<PublicLink, "id" | "revision">,
+) {
   const { name, revision } = await publishable(services.db, subject, target);
   const checker = accessFor(services, subject);
   const scope = scopeFor(services, checker);
@@ -283,7 +289,7 @@ export async function publication(services: Services, subject: UserSubject, targ
     ],
     seal: services.secrets.digest(
       "publication",
-      JSON.stringify([subject.userId, copy.contentHash]),
+      JSON.stringify([subject.userId, copy.contentHash, link?.id, link?.revision]),
     ),
   };
   return { copy, preview };

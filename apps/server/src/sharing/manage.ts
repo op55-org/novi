@@ -176,7 +176,7 @@ export function preview(
           )
       : [];
     if (linkId && !previous) throw new NoviError("not-found", "This link has been stopped.");
-    const { copy, preview } = await publication(snapshot, subject, target);
+    const { copy, preview } = await publication(snapshot, subject, target, previous);
     return {
       ...preview,
       ...reviewQueries(previous?.copy, copy),
@@ -207,7 +207,14 @@ export async function publish(services: Services, actor: Manager, change: Change
     services.db,
     async (tx) => {
       await requireLinks(tx, actor.subject, action, true);
-      const { copy, preview } = await publication({ ...services, db: tx }, actor.subject, target);
+      const { copy, preview } = await publication(
+        { ...services, db: tx },
+        actor.subject,
+        target,
+        change.action === "make"
+          ? undefined
+          : { id: change.id, revision: change.input.linkRevision },
+      );
       if (input.seal !== preview.seal) throw conflict();
       // A concurrent writer that committed after our snapshot makes PostgreSQL retry the reading.
       if (target.kind === "dashboard")

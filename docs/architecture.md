@@ -323,7 +323,8 @@ are versioned and parsed at the database boundary.
   choices marks the link as showing an older version. When no replacement
   can be built, the link can still be stopped. Admin skips the comparison.
 - **Confirm.** Rebuild the document at repeatable read. Check the keyed
-  seal of the publisher and the same content hash. Revision counters,
+  seal of the publisher and the same content hash. A replacement seal also
+  covers the address id and its revision. Item revision counters,
   derived sentences, source display names and columns remembered by a
   run cannot invalidate the review. Store the columns at confirmation
   for questions built on saved SQL. Look up display names at review time.
@@ -5629,8 +5630,8 @@ The separate `/public` entry starts without a session check. The browser
 keeps the secret after `#` and sends it only in `X-Novi-Link` to
 `/api/v1/public/page`, `/run` and `/values` under the same prefix.
 The token has 256 random bits, the `novi_pub_` prefix and a CRC-32
-checksum. Only its HMAC under a purpose-specific installation key is
-stored. An invalid shape still does the digest, settings, publisher,
+checksum. Its [stored hash](#public-links) identifies the address.
+An invalid shape still does the digest, settings, publisher,
 group and placement lookups. All unusable links share a 404 response and
 an address budget. See [operating limits](running.md#public-links).
 

@@ -1,4 +1,5 @@
 import {
+  ADMIN_GROUP_ID,
   dashboardRoutes as boards,
   CLOSED_LINK,
   EVERYONE_GROUP_ID,
@@ -255,6 +256,103 @@ describe("a published copy", () => {
     return row.changed;
   };
 
+  it("binds a confirmation to its publisher, item and reviewed address", async () => {
+    const { admin, server, ids } = w;
+    const other = await server.addUser(admin, {
+      email: "publisher@example.org",
+      name: "Other publisher",
+      groupIds: [ADMIN_GROUP_ID],
+    });
+    const create = async () => ({
+      kind: "dashboard" as const,
+      id: (await admin.ok(boards.create, { body: { name: "Orders", collectionId: ids.shared } }))
+        .id,
+    });
+    const target = await create();
+    const another = await create();
+    const link = await makeLink(admin, target);
+    const body = { ...target, linkId: link.id };
+    const review = await admin.ok(manage.preview, { body });
+    expect((await other.ok(manage.preview, { body })).seal).not.toBe(review.seal);
+    const publish = (id: string) => ({
+      params: { id },
+      body: { target, revision: review.revision, seal: review.seal, linkRevision: 1 },
+    });
+    await other.fails(manage.publish, publish(link.id), "conflict");
+    await admin.fails(
+      manage.make,
+      {
+        body: {
+          target: another,
+          revision: link.preview.revision,
+          seal: link.preview.seal,
+          label: "Website",
+          ends: null,
+          lifetime: 60,
+        },
+      },
+      "conflict",
+    );
+    await admin.ok(manage.stop, { params: { id: link.id }, body: { linkRevision: 1 } });
+    const replacement = await makeLink(admin, target);
+    await admin.fails(manage.publish, publish(replacement.id), "conflict");
+    await admin.fails(manage.publish, publish(link.id), "conflict");
+  });
+
+  it("reports the removal of an omitted card even when both copies have zero cards", async () => {
+    const { admin, ids } = w;
+    const question = await admin.ok(questionRoutes.create, {
+      body: { name: "Unavailable", collectionId: ids.shared, query: w.orders() },
+    });
+    const board = await admin.ok(boards.create, {
+      body: { name: "Counts", collectionId: ids.shared },
+    });
+    const params = { id: board.id };
+    const body = documentOf(await admin.ok(boards.get, { params }));
+    body.cards.push({
+      kind: "question",
+      questionId: question.id,
+      id: newId(),
+      tabId: null,
+      x: 0,
+      y: 0,
+      w: 4,
+      h: 3,
+    });
+    const saved = await admin.ok(boards.save, { params, body });
+    const target = { kind: "dashboard" as const, ...params };
+    const full = await makeLink(admin, target);
+    await admin.ok(questionRoutes.trash, {
+      params: { id: question.id },
+      body: { revision: question.revision },
+    });
+    expect(await changed(full)).toBe(true);
+    const partial = await makeLink(admin, target);
+    const read = () => admin.ok(manage.preview, { body: { ...target, linkId: partial.id } });
+    const review = await read();
+    expect(review).toMatchObject({ cards: 0, omitted: ["Unavailable"] });
+    await admin.ok(boards.save, { params, body: { ...documentOf(saved), cards: [] } });
+    expect(await changed(partial)).toBe(true);
+    expect(await read()).toMatchObject({
+      cards: 0,
+      omitted: [],
+      changes: ["Changed which cards are left out"],
+    });
+    await admin.fails(
+      manage.publish,
+      {
+        params: { id: partial.id },
+        body: {
+          target,
+          revision: review.revision,
+          seal: review.seal,
+          linkRevision: 1,
+        },
+      },
+      "conflict",
+    );
+  });
+
   it("keeps a publication and its pending review current when a run remembers SQL columns", async () => {
     const { admin, ids } = w;
     const { id } = await admin.ok(questionRoutes.create, {
@@ -295,6 +393,7 @@ describe("a published copy", () => {
     const { admin, ids } = w;
     const target = { kind: "dashboard" as const, id: ids.dashboard };
     const link = await makeLink(admin, target);
+    const original = await admin.ok(manage.preview, { body: { ...target, linkId: link.id } });
     try {
       await changeSource(admin, ids.source, { name: "Market" });
       const review = await admin.ok(manage.preview, { body: { ...target, linkId: link.id } });
@@ -303,7 +402,7 @@ describe("a published copy", () => {
       expect(review.queries).toEqual([]);
       expect(review.changes).toEqual([]);
       expect(await changed(link)).toBe(false);
-      expect(review.seal).toBe(link.preview.seal);
+      expect(review.seal).toBe(original.seal);
     } finally {
       await changeSource(admin, ids.source, { name: "Shop" });
     }
@@ -316,6 +415,7 @@ describe("a published copy", () => {
     });
     const target = { kind: "question" as const, id };
     const link = await makeLink(admin, target);
+    const original = await admin.ok(manage.preview, { body: { ...target, linkId: link.id } });
     const edited = await admin.ok(questionRoutes.update, {
       params: { id },
       body: { revision, description: "Grouped sales" },
@@ -328,7 +428,7 @@ describe("a published copy", () => {
     expect(await changed(link)).toBe(false);
     await admin.ok(manage.publish, {
       params: { id: link.id },
-      body: { target, revision, seal: link.preview.seal, linkRevision: 1 },
+      body: { target, revision, seal: original.seal, linkRevision: 1 },
     });
   });
 
