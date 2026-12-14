@@ -29,10 +29,10 @@ export function TrashPage() {
         <Loading>
           <Skeleton height={160} radius="card" />
         </Loading>
-      ) : trash.error && !trash.moreFailed ? (
+      ) : trash.firstError ? (
         <ErrorState
           title={t("Novi could not load the trash")}
-          error={trash.error}
+          error={trash.firstError}
           onRetry={trash.refetch}
         />
       ) : trash.items.length === 0 ? (
@@ -81,12 +81,7 @@ export function TrashPage() {
               },
             ]}
           />
-          <LoadMore
-            hasMore={trash.hasMore}
-            onMore={trash.loadMore}
-            loading={trash.loadingMore}
-            failed={trash.moreFailed}
-          />
+          <LoadMore boundary={trash.boundary} />
         </>
       )}
     </Page>

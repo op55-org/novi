@@ -25,6 +25,7 @@ function Page({
   onRender?: () => void;
 }) {
   const [settings, setSettings] = useState<StoredSettings>(start);
+  const [version, setVersion] = useState<number>();
   return (
     <>
       <div data-testid="drawing">
@@ -32,6 +33,7 @@ function Page({
           run={{ status: "done", result }}
           type={type}
           settings={settings}
+          version={version}
           onRender={onRender}
         />
       </div>
@@ -40,7 +42,11 @@ function Page({
           result={result}
           type={type}
           settings={settings}
-          onChange={setSettings}
+          version={version}
+          onChange={(next, at) => {
+            setSettings(next);
+            setVersion(at);
+          }}
         />
       </div>
       <output data-testid="stored">{JSON.stringify(settings)}</output>
@@ -192,6 +198,24 @@ describe("what is set for a series", () => {
     expect(stored()).toEqual({ color: "region" });
     await waitFor(() => expect(drawing().textContent).not.toContain("Team Alpha"));
     expect(drawing().innerHTML).not.toContain("#e0464f");
+  });
+
+  it("stores the series value with its original private prefix", async () => {
+    const team = "\ue000\ue000team";
+    const result = fixtures.makeResult(teamsAndRegions().columns, [
+      [1, 10, team, "X"],
+      [2, 20, "B", "Y"],
+      [3, 30, team, "Y"],
+    ]);
+    renderWithRegistry(<Page result={result} type="scatter" />);
+    const button = await within(screen.getByTestId("panel")).findByRole("button", { name: team });
+    const user = userEvent.setup();
+    await user.click(button);
+    const entry = button.closest("li");
+    if (!entry) throw new Error("no team entry");
+    await user.type(within(entry).getByLabelText("Name"), "Books");
+    expect(stored()).toEqual({ seriesSettings: { [team]: { title: "Books" } }, color: "team" });
+    await waitFor(() => expect(screen.getByTestId("drawing").textContent).toContain("Books"));
   });
 
   it("keeps its column chosen where it was chosen automatically", async () => {

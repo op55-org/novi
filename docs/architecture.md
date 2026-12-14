@@ -36,7 +36,7 @@ drawn by [Herceg](https://github.com/op55-org/herceg).
 | Breadth of charts | Every chart Herceg draws is reachable from a registry of visualizations; adding one is its own folder and one registration, and a chart Herceg does not draw can draw itself ([Adding a chart type](extending.md#adding-a-chart-type)). |
 | Customizable | Dashboards, cards, charts, field displays, and themes are settings, not code. |
 | Safe to share | Single sign-on, groups, permissions on content and on data, row policies, audit events. |
-| Self-hosted | One process and one container. An embedded database for trying it; PostgreSQL for production. |
+| Self-hosted | One server with child processes for embedded engines, in one container. An embedded database for trying it; PostgreSQL for production. |
 | Modular | Drivers, dialects, functions, visualizations, and sign-in providers are registries with public contracts. |
 | Usable by agents | Everything a person builds is a typed document, and everything the app does is a typed route, so an assistant in the app and outside agents (through the Model Context Protocol) work with the same tools and the same access rules as people ([Agents](#agents)). |
 
@@ -966,7 +966,7 @@ every edit on generated queries broken in each of these ways.
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
 | `applyParameters(query, wiring, values)`, `parameterFilter(parameter, column, value)` | The query with parameter filters added, each made by `buildFilter`, and the values for a native question's tags. A value that does not fit, a required parameter without one, and a wiring to a target the query does not have are diagnostics, never dropped silently (see [Parameters](#parameters)). |
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
-| `canDrill(query)`, `canDrill(query, target)` | Whether anything of a question's result can be drilled: a structured question's can, a native one's never. Given a kind of target too (the columns a click names, and whether each is a value or a range, not the values), whether `drills` builds anything for it; the question is resolved once per metadata provider, so a chart asks it as the pointer moves. The question page gives an answer a click only where the question can be drilled, and a target a click only where `canDrill` says yes for it; a dashboard card, where it says yes or a filter wired to the card takes one of the values. A target taking no click is not reported, shows no pointer, and the keyboard's cursor does not say Enter acts on it: the chart declares the items the page takes (Herceg's `interaction.clickable`, asked of each item the pointer or the keyboard comes to), and Herceg shows the pointer and the announcement for those alone. A grid's cells and a self-drawn visualization's parts are not reported, but their pointer is the grid's and the renderer's own. |
+| `canDrill(query)`, `canDrill(query, target)` | Whether anything of a question's result can be drilled: a structured question's can, a native one's never. Given a target, it checks the actions `drills` offers for the clicked values with the current metadata. The question page gives an answer a click only where the question can be drilled, and a target a click only where `canDrill` says yes for it; a dashboard card, where it says yes or a filter wired to the card takes one of the values. A target taking no click is not reported, shows no pointer, and the keyboard's cursor does not say Enter acts on it: the chart declares the items the page takes (Herceg's `interaction.clickable`, asked of each item the pointer or the keyboard comes to), and Herceg shows the pointer and the announcement for those alone. A grid's cells and a self-drawn visualization's parts are not reported, but their pointer is the grid's and the renderer's own. |
 | `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. A click on a custom column that is a field filters the field. A drill that changes the groups (a zoom, a split) starts again from the grouping stage: its rows (joins, own columns, filters) narrowed to every grouping the click names, summarized by the new groups with the stage's summaries; a zoom keeps the stage's other groupings, a split replaces them. What the question computes of its groups is kept, and what it says to keep of them is not: the later stages' own columns, and the columns they show, follow (a ratio worked out in a later stage is shown for each finer group), up to a later stage that groups again, which ends them; the stage's sort and limit, and the later stages' joins, filters, sorts, and limits, do not carry over, since they would judge the new groups. So the new groups hold exactly the rows of the clicked group and their counts add up to its count. Where the later columns no longer resolve (a split replaces a grouping one of them reads), the drill is offered without them, never withheld for their sake (`regrouped` decides, for both). Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone), all stay. A click on a question of rows offers "See these …" where no one filter by a value says its rows: a range (a bin or a brushed span), values of several columns (a point), or any value of rows a limit chose; its conditions go in the stage the columns come from, or, where a limit at or after it chose the rows, in a step after the last, so the rows are among those shown. |
 
 **Errors and warnings.** A diagnostic is an error (the query cannot run)
@@ -1298,13 +1298,15 @@ written in, registered with the server as one entry
   one too large for the run is passed on as missing values, its bytes
   dropped unheld, so the connection stays usable. MySQL's and MariaDB's
   watch packets the same way (`packet-gate.ts`), and count a row exactly
-  once their library has parsed it. DuckDB's reads a text's length from
-  DuckDB's own vector before it makes a string of it (lists and structs
-  are converted first), and leaves a row the room has no space for in
-  DuckDB's chunk. ClickHouse's and InfluxDB's read the response's lines
-  on only with room for another piece. SQLite measures a value in its
-  worker thread, so the server's thread never holds one past what the run
-  may still read.
+  once their library has parsed it. ClickHouse's and InfluxDB's read the response's lines
+  on only with room for another piece. SQLite and DuckDB read in their
+  [engine hosts](#engine-hosts), outside the server's memory: with each
+  batch it asks for, the server says what room the run has left, the host
+  hands over the rows that fit and keeps the rest, and the server counts
+  each row as it arrives. A row the room has no place for stays in the
+  host while its run asks for the row's room. (DuckDB's engine reads
+  a text's length from DuckDB's own vector before it makes a string of
+  it; lists and structs are converted first.)
 - A stopped run ends at once for its caller, and keeps its places until
   the engine confirms its statement ended or a bound passes: the driver
   hands each stop it sends to `RunOptions.lingering`, which settles with
@@ -1330,21 +1332,8 @@ written in, registered with the server as one entry
   on another server waits for it; that wait is the run's own, counted
   against its time for a turn as any wait for a place. The pipeline counts
   stops (`Pipeline.stops`) and logs each that was not confirmed.
-- SQLite runs in worker threads and DuckDB on its own threads, so a long
-  query does not hold up the server. SQLite cannot be interrupted from
-  outside: a stopped run ends at once for the caller, but its thread
-  finishes the step it is in (one step can be a whole sort or aggregate)
-  before it exits. Until it has exited, the thread still counts against
-  the source's "queries at once", and the run still holds its places for
-  its person and its source: stopping and restarting a query cannot grow
-  threads without bound, and a run stopped at its time limit can keep a
-  place past that limit for as long as the step takes. So a statement on
-  SQLite can be neither stopped nor timed: a large table there lets
-  anyone who may view it start a scan with each window and a whole sort
-  with a download in the order on screen, which ends only when SQLite
-  does, holding a place meanwhile. The person's and the source's places
-  bound how many run at once, nothing bounds how long; data of that size
-  belongs in an engine that can stop a statement.
+- SQLite and DuckDB run in [engine hosts](#engine-hosts). The server
+  can stop either, including during a single native step.
 - DuckDB uses no disk when a query outgrows its memory limit, unless its
   form turns that on: queries may then write to the source's work folder
   under Novi's data directory, within DuckDB's own cap on temporary space,
@@ -1376,6 +1365,63 @@ says how to add one.
 | `influxdb` | InfluxDB 3 Core and Enterprise over HTTP, with SQL, and InfluxQL for hand-written questions | First release, tested against InfluxDB 3 Core 3.12 |
 | | InfluxDB 1 and 2 with InfluxQL; InfluxDB Cloud (Arrow Flight) | Planned |
 | `bigquery`, `snowflake`, `athena`, `trino`, `databricks`, `mssql` | | [Roadmap](roadmap.md) |
+
+#### Engine hosts
+
+A driver registered with `hostedDriver` opens a proxy for each pool.
+The host is a Node child process started on demand. It loads the binding
+and the driver's own module. It receives the source's form values, time
+zone, session requirements and language syntax over a private pipe.
+It asks the server to check each file or address and to supply the work
+folder. The server passes no environment, startup flags, or standard
+streams of its own. These are trusted drivers running as the same OS
+user as the server. Process isolation contains native faults and does
+not sandbox third-party code.
+
+A run opens a cursor and returns columns. Each pull asks for one batch
+or the reason the rows ended. Listings work one page at a time too.
+A run takes its host together with its first room, or neither, and
+nothing of it reaches a host before (`RunControl.leased`). Each pull
+says what room the run has left: the host hands over the rows of its
+batch that fit and keeps the rest, and where the first does not fit it
+hands over none and says what that row needs, which the run asks for
+before it pulls again. The server counts each row as it arrives.
+Advanced serialization preserves bigint and binary lengths. Each side
+can ask the other a question while a call is pending. The server keeps
+the signal and clock, and counts the stop until it is confirmed.
+
+- SQLite has one process per open pool member. A cancellation or time
+  limit kills just that member. Its exit confirms the stop.
+- DuckDB shares one instance and process across the connections of
+  one pool. A stop interrupts just that connection. If its driver fails
+  to confirm within two seconds the server kills the host. Other
+  cursors there fail with instructions to run the question again.
+  A synced copy uses this same driver with just its own file.
+- Each sync pass owns a separate writer. Novi supplies its SQL, but
+  values from the service can still exhaust memory or fail in the
+  binding. The writer receives copy paths, table declarations, batches
+  and progress marks. Service access stays in the server. A failed
+  pass never publishes. A later pass resumes at a committed batch.
+- A temporary SQLite host builds the sample database. The server
+  publishes the file only after the host has finished and exited.
+- Combining opens a private process for the step's in-memory database.
+  Each input is loaded before the next. Closing drops the process and
+  its entire database.
+- Exit fails all outstanding calls and releases the pool member.
+  Cursors never continue in a replacement. Only another request starts
+  one. Repeated startup failures of one data source back off from
+  250 ms to five seconds, and delay no other data source's start.
+  An unused pool member closes after 30 seconds. If the server dies,
+  the host exits on disconnect. A separate thread watches the parent
+  and resident memory even when a native call blocks the event loop.
+  See [running Novi](running.md#engine-hosts) for capacity planning.
+- A data source's host that ends without a run or its pool ending it,
+  or that the server ends for not answering, is told to the server
+  (`ConnectContext.engineEnded`), which writes the data source, how
+  the process ended, and how many calls failed to its log. A stop that
+  kills a member is an ordinary end and is not written.
+
+#### Files and access
 
 **Reading only.** Novi never needs to write to a data source, and says so
 in three layers: documentation asks for credentials that can only read;
@@ -1553,6 +1599,32 @@ the tables it shows, never a source's whole catalog:
 | `POST /api/v1/datasources/:id/tables/fields` | Up to 100 tables with their fields, by id or by schema and name as questions name them: those active that the person may see, hidden in the data model or not (a saved question may read one). One that is not there and one they may not see are left out alike. |
 | `GET /api/v1/tables/:id` | One table with its fields. |
 | `GET /api/v1/permissions/data/:id/schemas` | A source's schemas, by name, a part at a time with a search, each with how many tables it holds: for administrators, to add an exception on one. |
+
+The page reads each list with `useListParts`, or several together with
+`useListsParts`. A part belongs to its route, source, search and cursor.
+The boundary inside the list asks for the next part when it comes into
+view. An empty part with a cursor reads on immediately. A failed part
+waits for Retry, which asks only for that cursor. Searches use the route's
+200-character limit. SQL completion looks up a qualified table directly
+by schema and name. A partial search cannot establish that an unqualified
+name is unique.
+
+The table cache holds a table by source, schema and name and shares that
+entry with reads by id. A save stops older reads before updating both
+keys and the listed summaries. It reads pending parts again, and searches
+after a rename, since a table can enter a search as well as leave it.
+
+A field read that omits a table withdraws it under both keys. A refusal
+on a list, a saved question or a run also ends the affected offers,
+including recent choices and SQL searches. A run can name several inputs
+without saying which one was refused, so the page rechecks the sources
+it reads. Active lists read again, and an inactive list must read before
+it can offer a choice. A transient failure does not revoke access.
+
+The editor and dashboard plan each question’s metadata independently.
+They share reads of saved inputs by id and use the revision of each
+answer for its name and columns. A failed input holds up only its
+dependants. Retry asks only for failed reads.
 
 ### Synced sources
 
@@ -2023,13 +2095,14 @@ each person's runs are.
 - **A row past the room waits at the engine, or is dropped.** Where the
   protocol lets a driver see a row's size before taking it in, and leave
   it at the engine meanwhile (PostgreSQL's and Redshift's through their
-  gate, MySQL's and MariaDB's through theirs, DuckDB's chunks, ClickHouse's
-  and InfluxDB's HTTP streams), the driver asks for its room and waits,
+  gate, MySQL's and MariaDB's through theirs, SQLite's and DuckDB's in
+  their engine hosts, ClickHouse's and InfluxDB's HTTP streams), the
+  driver asks for its room and waits,
   its statement's rows unread at the engine (backpressure), then takes
   that row in: room is granted as far as the result's limit, and what a
   driver takes past it is counted all the same. A row already
-  in hand (SQLite's thread hands a row over whole; a value counted
-  exactly once parsed) is given room at once where the server has it now,
+  in hand (a value counted exactly once parsed; a row taken in at its
+  result's limit) is given room at once where the server has it now,
   or dropped where it was measured, its size kept; never held through a
   wait. No statement runs again because of how a read was sized: a row
   that fits a turn's room is never the cause.
@@ -2375,9 +2448,8 @@ the rows of servers that died) runs on the pool, on its own.
    statements of others until it notices its request closed, as with a
    server that dies.
 
-It ends within 8 seconds of step 1. When a statement it stopped has not
-ended in its engine (SQLite cannot be stopped mid-step from outside its
-thread), it ends by the signal itself rather than wait for that thread.
+It ends within 8 seconds of step 1. The server closes the pools and
+their engine hosts. A host that loses the server exits on its own.
 
 **Limits.** A server takes places at a source only where the parts the
 servers that are up hold together stay within the limit: each server
@@ -3026,8 +3098,8 @@ before it answers (`apps/server/src/db/sort-keys.ts`).
 
 - The server's work for a run is proportional to the answer, never to the
   table. Drivers hand rows over in bounded batches; the server normalizes
-  them into columns, yielding between batches. SQLite runs in worker
-  threads and DuckDB on its own.
+  them into columns, yielding between batches. SQLite and DuckDB run
+  in child processes.
 - From the server to the chart a result is columnar: numeric columns are
   arrays of numbers, text with few values is a dictionary, and nothing is
   one object per row.
@@ -3676,8 +3748,8 @@ of its own past the cache, the median of three after one to warm. The
 first window of an order, then one 100,000, 1 million, and 10 million
 rows past the place after it. Memory by the engine's own account:
 ClickHouse's `memory_usage`, and PostgreSQL's temporary files
-(`log_temp_files`); DuckDB runs inside the server, whose memory does not
-tell its statements apart.
+(`log_temp_files`). The DuckDB host's memory covers all its statements
+together.
 
 | Order, engine | First | 100,000 past | 1 million past | 10 million past | Memory, first / past |
 | --- | --- | --- | --- | --- | --- |
@@ -3933,7 +4005,9 @@ says how.
   wrapped or shortened (`isSmall`); axis titles, a pie's names in place,
   and a scatter's or a map's key of sizes give way first (the legend
   leaves that key out alone and keeps the colors' names). Sizes with no
-  colors are named by their key alone, where there is room. A legend above or below
+  colors are named by their key alone, where there is room. The budget
+  includes the size title, its formatted numbers and up to three circles.
+  A notice names the size field when its key does not fit. A legend above or below
   the plot takes at most a third of the room the plot would have without
   it in a card, and half in a drawing as tall as an expanded card or a
   page (`legendOption`); one that would take more is left out, so the
@@ -3950,7 +4024,7 @@ says how.
   are: their rows are the answer, and the notice says what is not named.
   Charts that name their parts where they draw them (funnel, treemap,
   sunburst, Sankey) need no legend. `test/small.test.ts` holds it for
-  every visualization at five sizes, with the fixtures and with 2, 20,
+  every visualization at seven sizes, with the fixtures and with 2, 20,
   and 200 series: each series is named or the notice says it is not, and
   the plot stands inside the drawing, at least a third of its height and
   half its width.
@@ -4014,7 +4088,9 @@ says how.
   its significant digits, so no value that is not zero reads 0 and none
   changes its sign. A size changes how much of a number fits, never what
   it says. Two values a trend compares are written in full, and with more
-  significant digits where their format writes them alike, so two
+  significant digits, finer duration units, or more decimals in a pattern
+  where their format writes them alike. If they still agree, both values
+  appear in full, so two
   different values never read the same beside a change; the change is
   written in whole percents from a tenth up, and to two significant digits
   below. A progress tile writes its share as Herceg writes the shares it
@@ -4034,21 +4110,38 @@ says how.
   table's, a pivot's headers, a chart's categories by value) is exact; each
   such double is written as its digits, in the column's format, through a
   value mapping of its display (`exactRules`), in labels, tooltips, the
-  text alternative, cells, and tiles; a click gives the digits. Sums are
-  written at their doubles, and Herceg writes the amounts of slices,
-  stages, rectangles, and flows (sums of rows) in the column's format
-  without mappings, so those read at their doubles too. Statistics read
-  the doubles. `test/exact.test.ts` holds every chart to it, with the
-  suite's own reading (`test/numbers.ts`).
+  text alternative, cells, and tiles. A click gives the digits. Number
+  patterns keep their precision, grouping, sign, prefix and suffix,
+  including percent. For unit conversions (`si`, `binary`, `duration`),
+  an exact value is written as its digits, as on a remote grid.
+  Sums and differences use integers at the finest decimal place present.
+  A ratio is rounded to 17 significant digits before placement or formatting.
+  A trend compares the amounts, and a goal or a dial end is compared to
+  the amount even where the two coincide on screen. A result marked
+  lossy carries a notice naming the approximate column. For a bounded
+  table or pivot, each group, cell and total of a measure carried as
+  digits has its own sum and display mapping (`grid-sums.ts`).
+  A waterfall carries exact balances. Category order, stacked extents and
+  the choice of slices to gather use the amounts. A normalized stack
+  shows the raw value and flags its native share as approximate when
+  the value travels as digits. A slice, single-level
+  tree, stage, spoke or heatmap cell can carry its exact sum as a field
+  of one row, with the positions of the rows it stands for. A layout's
+  native labels and description read doubles, as do tooltips for trees
+  of several levels and flows, whose nodes can span several rows.
+  A notice names the approximation and gives up to six amounts from
+  the original values. A default native amount bears “≈” where the
+  layout rounds. The reading tests reckon sums from the input rows in
+  whole units of their finest decimal place (`test/numbers.ts`).
 - **Clicks** are read from Herceg's events by one resolver, which gives the
   column values an item stands for (a value, a range for a time bucket
   or a bin, or null for the empty group); `drills` in `@novi/query` turns
   them into actions. A mark's click names every grouping that makes its
-  row its own: a scatter's point and a map's place its row's (a map's
-  name, place, and color grouping), a dial and a tile the row they show,
-  by its groupings, so a click offers what the library offers for that
-  row (see these rows, or filters by its values). The server's suite
-  follows every item of every chart, through `clickedValues`, the
+  row its own, including groupings absent from the drawing. A filtered
+  table remembers each row's original position. An item combining rows
+  names their shared groupings, so a spoke that keeps one month selects
+  that month and a spoke summing months selects the group. The server's
+  suite follows each item through `clickedValues`, the
   library's drills, the compiler, and SQLite, to the rows it selects, and
   holds them to the rows the item stands for (`chart-clicks.test.ts`),
   edge cases included: a pie's "Other" and a waterfall's added total

@@ -89,3 +89,53 @@ export function joinAlias(stage: Stage, source: JoinSource, sourceName?: string)
   const base = slugify(sourceName ?? (source.type === "table" ? source.table : "question"), "join");
   return uniqueName(base, new Set((stage.joins ?? []).map((join: Join) => join.alias)));
 }
+
+type ListedTable = {
+  name: string;
+  schema: string | null;
+  displayName: string;
+  datasourceId: string;
+};
+
+/** A table's name in the database, including its schema when it has one. */
+export function databaseName(table: Pick<ListedTable, "schema" | "name">): string {
+  return table.schema === null ? table.name : `${table.schema}.${table.name}`;
+}
+
+/**
+ * How to tell the tables in one list apart. Mixed lists always name the
+ * source. Within a source, prefer the schema to the database name unless
+ * two display names coincide even in that schema.
+ */
+export function tableNames(
+  tables: readonly ListedTable[],
+  options: {
+    sources?: readonly { id: string; name: string }[];
+    showSchema?: boolean;
+  } = {},
+) {
+  const sources = new Map(options.sources?.map((source) => [source.id, source.name]));
+  const key = (table: ListedTable) => JSON.stringify([table.datasourceId, table.displayName]);
+  const place = (table: ListedTable) =>
+    JSON.stringify([table.datasourceId, table.schema, table.displayName]);
+  const names = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const table of tables) {
+    for (const id of [key(table), place(table)]) {
+      if (names.has(id)) duplicates.add(id);
+      names.add(id);
+    }
+  }
+  return (table: ListedTable) => {
+    const qualifier = duplicates.has(place(table))
+      ? databaseName(table)
+      : options.showSchema || duplicates.has(key(table))
+        ? table.schema
+        : null;
+    const detail = [sources.get(table.datasourceId), qualifier].filter(Boolean).join(" · ");
+    return {
+      label: detail ? `${table.displayName} (${detail})` : table.displayName,
+      detail: detail || undefined,
+    };
+  };
+}

@@ -1,7 +1,6 @@
 import type { ResultSet } from "@novi/core";
 import {
   estimateText,
-  type GroupAggregate,
   type GroupKey,
   groupRows,
   type MeasureText,
@@ -10,7 +9,6 @@ import {
   rowTotals,
   rowView,
   type Schema,
-  sum,
 } from "herceg";
 import { barCell, type GridColumn, type GridModelOptions } from "herceg/grid/model";
 import type { PivotGridModelOptions } from "herceg/grid/pivot";
@@ -19,6 +17,7 @@ import type { CellClick, PivotCellClick, RowClick } from "./click.ts";
 import type { VizColumn } from "./columns.ts";
 import type { GridDrawing, PivotDrawing } from "./contracts.ts";
 import { carriedAsDigits, exactColumn } from "./exact.ts";
+import { ExactGroups, ExactPivot, ExactTotals, GridSums } from "./grid-sums.ts";
 import type { HercegTable } from "./table.ts";
 import { STATIC_FONT } from "./theme.ts";
 
@@ -177,11 +176,14 @@ export function gridModelOptions(
     },
     selection: QUIET_GROUPS,
   };
-  const ops: Record<string, GroupAggregate> = {};
-  for (const name of Object.keys(drawing.totals ?? {})) ops[name] = sum(name);
-  if (Object.keys(ops).length > 0) options.totals = rowTotals(data, { ops });
-  if (drawing.groupBy !== undefined && drawing.groupBy.length > 0) {
-    options.groups = groupRows(data, { by: [...drawing.groupBy], ops });
+  const sums = new GridSums(drawing, table, data, Object.keys(drawing.totals ?? {}));
+  options.fields = sums.fields;
+  const { ops } = sums;
+  if (Object.keys(ops).length)
+    options.totals = sums.exact ? new ExactTotals(data, sums) : rowTotals(data, { ops });
+  if (drawing.groupBy?.length) {
+    const by = [...drawing.groupBy];
+    options.groups = sums.exact ? new ExactGroups(data, by, sums) : groupRows(data, { by, ops });
   }
   return options;
 }
@@ -200,26 +202,35 @@ export function pivotModelOptions(
   drawing: PivotDrawing,
   table: HercegTable,
 ): PivotGridModelOptions {
-  const ops: Record<string, GroupAggregate> = {};
+  const view = rowView(table);
   const aggregates: Record<string, { title: string; width?: number }> = {};
   const apart = new Set((drawing.apart ?? []).map((entry) => entry.column));
+  const sums = new GridSums(
+    drawing,
+    table,
+    view,
+    drawing.measures.map((measure) => measure.column).filter((name) => !apart.has(name)),
+  );
+  const { ops } = sums;
   for (const measure of drawing.measures) {
-    ops[measure.column] = apart.has(measure.column) ? only(measure.column) : sum(measure.column);
+    if (apart.has(measure.column)) ops[measure.column] = only(measure.column);
     aggregates[measure.column] = {
       title: measure.title,
       ...(measure.width !== undefined ? { width: measure.width } : {}),
     };
   }
   const fields = [
-    ...drawing.fields,
+    ...sums.fields,
     ...(drawing.apart ?? []).map((entry) => ({ match: entry.column, several: entry.several })),
   ];
-  const pivot = pivotRows(rowView(table), {
-    rows: drawing.rows,
-    pivot: drawing.pivot,
-    ops,
-    ...(drawing.totals ? { totals: true } : {}),
-  });
+  const pivot = sums.exact
+    ? new ExactPivot(view, drawing, sums)
+    : pivotRows(view, {
+        rows: drawing.rows,
+        pivot: drawing.pivot,
+        ops,
+        ...(drawing.totals ? { totals: true } : {}),
+      });
   return {
     data: pivot,
     ...(drawing.rowsWidth !== undefined ? { rowColumn: { width: drawing.rowsWidth } } : {}),

@@ -137,7 +137,13 @@ export function CommandPalette({
     command.run();
   };
   const optionId = (index: number) => `${listId}-${index}`;
-  const nav = useListNavigation({ items: shown, onChoose: run, optionId });
+  const nav = useListNavigation({
+    items: shown,
+    itemKey: (command) => command.id,
+    search: text,
+    onChoose: run,
+    optionId,
+  });
 
   // Groups in the order they first appear; the results come first.
   const groups: { name: string; items: { command: Command; index: number }[] }[] = [];

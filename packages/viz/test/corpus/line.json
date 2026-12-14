@@ -3,7 +3,7 @@
   "documents": [
     {
       "name": "none",
-      "stored": { "type": "line", "settings": {} },
+      "stored": { "type": "line", "settings": {}, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -18,9 +18,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -62,9 +71,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -123,7 +141,7 @@
     },
     {
       "name": "missing \"gap\"",
-      "stored": { "type": "line", "settings": { "missing": "gap" } },
+      "stored": { "type": "line", "settings": { "missing": "gap" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -138,9 +156,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -182,9 +209,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -243,7 +279,7 @@
     },
     {
       "name": "missing \"zero\"",
-      "stored": { "type": "line", "settings": { "missing": "zero" } },
+      "stored": { "type": "line", "settings": { "missing": "zero" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -254,14 +290,26 @@
           "marks": {
             "line": {
               "dimensions": ["created_at_month", "product__category"],
-              "filled": "(Uint8Array 91d13d39)",
+              "filled": {
+                "kind": "Uint8Array",
+                "values": "e34f7f3bb123c4ea52b564de4000d2dc595cf3fdf563c6e293198393e39ade33"
+              },
               "measures": ["sum_total"],
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -302,9 +350,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -363,7 +420,7 @@
     },
     {
       "name": "missing \"connect\"",
-      "stored": { "type": "line", "settings": { "missing": "connect" } },
+      "stored": { "type": "line", "settings": { "missing": "connect" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -378,9 +435,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -421,9 +487,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -482,7 +557,7 @@
     },
     {
       "name": "curve \"linear\"",
-      "stored": { "type": "line", "settings": { "curve": "linear" } },
+      "stored": { "type": "line", "settings": { "curve": "linear" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -497,9 +572,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -541,9 +625,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -602,7 +695,7 @@
     },
     {
       "name": "curve \"monotone\"",
-      "stored": { "type": "line", "settings": { "curve": "monotone" } },
+      "stored": { "type": "line", "settings": { "curve": "monotone" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -617,9 +710,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -661,9 +763,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -722,7 +833,7 @@
     },
     {
       "name": "curve \"step\"",
-      "stored": { "type": "line", "settings": { "curve": "step" } },
+      "stored": { "type": "line", "settings": { "curve": "step" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -737,9 +848,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -781,9 +901,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -842,7 +971,7 @@
     },
     {
       "name": "markers true",
-      "stored": { "type": "line", "settings": { "markers": true } },
+      "stored": { "type": "line", "settings": { "markers": true }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -857,9 +986,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -901,9 +1039,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -962,7 +1109,7 @@
     },
     {
       "name": "markers false",
-      "stored": { "type": "line", "settings": { "markers": false } },
+      "stored": { "type": "line", "settings": { "markers": false }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -977,9 +1124,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -1021,9 +1177,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -1082,7 +1247,7 @@
     },
     {
       "name": "labels true",
-      "stored": { "type": "line", "settings": { "labels": true } },
+      "stored": { "type": "line", "settings": { "labels": true }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -1097,9 +1262,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -1141,9 +1315,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               },
@@ -1160,9 +1343,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -1221,7 +1413,7 @@
     },
     {
       "name": "labels false",
-      "stored": { "type": "line", "settings": { "labels": false } },
+      "stored": { "type": "line", "settings": { "labels": false }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -1236,9 +1428,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -1280,9 +1481,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -1341,7 +1551,7 @@
     },
     {
       "name": "legend \"top\"",
-      "stored": { "type": "line", "settings": { "legend": "top" } },
+      "stored": { "type": "line", "settings": { "legend": "top" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -1356,9 +1566,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -1400,9 +1619,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -1461,7 +1689,7 @@
     },
     {
       "name": "legend \"bottom\"",
-      "stored": { "type": "line", "settings": { "legend": "bottom" } },
+      "stored": { "type": "line", "settings": { "legend": "bottom" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -1476,9 +1704,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -1520,9 +1757,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -1581,7 +1827,7 @@
     },
     {
       "name": "legend \"right\"",
-      "stored": { "type": "line", "settings": { "legend": "right" } },
+      "stored": { "type": "line", "settings": { "legend": "right" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -1596,9 +1842,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -1640,9 +1895,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -1701,7 +1965,7 @@
     },
     {
       "name": "legend \"none\"",
-      "stored": { "type": "line", "settings": { "legend": "none" } },
+      "stored": { "type": "line", "settings": { "legend": "none" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -1716,9 +1980,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -1760,9 +2033,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -1821,7 +2103,7 @@
     },
     {
       "name": "showXAxis true",
-      "stored": { "type": "line", "settings": { "showXAxis": true } },
+      "stored": { "type": "line", "settings": { "showXAxis": true }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -1836,9 +2118,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -1880,9 +2171,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -1941,7 +2241,7 @@
     },
     {
       "name": "showXAxis false",
-      "stored": { "type": "line", "settings": { "showXAxis": false } },
+      "stored": { "type": "line", "settings": { "showXAxis": false }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -1956,9 +2256,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -2000,9 +2309,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -2061,7 +2379,7 @@
     },
     {
       "name": "showYAxis true",
-      "stored": { "type": "line", "settings": { "showYAxis": true } },
+      "stored": { "type": "line", "settings": { "showYAxis": true }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -2076,9 +2394,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -2120,9 +2447,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -2181,7 +2517,7 @@
     },
     {
       "name": "showYAxis false",
-      "stored": { "type": "line", "settings": { "showYAxis": false } },
+      "stored": { "type": "line", "settings": { "showYAxis": false }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -2196,9 +2532,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -2240,9 +2585,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -2301,7 +2655,7 @@
     },
     {
       "name": "yScale \"linear\"",
-      "stored": { "type": "line", "settings": { "yScale": "linear" } },
+      "stored": { "type": "line", "settings": { "yScale": "linear" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -2316,9 +2670,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -2360,9 +2723,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }
@@ -2421,7 +2793,7 @@
     },
     {
       "name": "yScale \"log\"",
-      "stored": { "type": "line", "settings": { "yScale": "log" } },
+      "stored": { "type": "line", "settings": { "yScale": "log" }, "version": 2 },
       "account": {
         "type": "line",
         "drawing": {
@@ -2436,9 +2808,18 @@
               "table": {
                 "rows": 175,
                 "fields": {
-                  "created_at_month": "time 1ce6e003",
-                  "product__category": "category 8be01171",
-                  "sum_total": "number 3658db23"
+                  "created_at_month": {
+                    "kind": "time",
+                    "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                  },
+                  "product__category": {
+                    "kind": "category",
+                    "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                  }
                 }
               }
             }
@@ -2480,9 +2861,18 @@
                 "table": {
                   "rows": 175,
                   "fields": {
-                    "created_at_month": "time 1ce6e003",
-                    "product__category": "category 8be01171",
-                    "sum_total": "number 3658db23"
+                    "created_at_month": {
+                      "kind": "time",
+                      "values": "df9b0e0ce09ab695ec721f09eb98dcf07520dc1cd48f11fe397106ff222bfa63"
+                    },
+                    "product__category": {
+                      "kind": "category",
+                      "values": "6a927685d49b7c37a019ba49036f5b6819346092c4d1e8a17814cf66313c1c80"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "4941451f8b138dc91d088177087434e21933e5d7cef17602d288d7ecc5f87b47"
+                    }
                   }
                 }
               }

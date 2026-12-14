@@ -228,7 +228,9 @@ function madeSettings(
     for (const control of section.controls) {
       if (control.kind === "per-series" && series.length > 0) {
         const each = (own: (index: number) => Record<string, Json>) =>
-          Object.fromEntries(series.map((entry, index) => [entry.key, own(index)]));
+          Object.fromEntries(
+            series.map((entry, index) => [entry.settingKey ?? entry.key, own(index)]),
+          );
         made.push({
           [control.key]: each((index) => ({
             ...(control.controls.some((inner) => inner.kind === "text")
@@ -785,7 +787,12 @@ function pictureFaults(
   // That a legend is left out depends on the size drawn at: the picture
   // says it where its own drawing leaves it out, and only there.
   const sized = (notices: readonly Notice[]) =>
-    noticeTexts(notices.filter((notice) => notice.source !== ISSUE_MESSAGES.unnamed));
+    noticeTexts(
+      notices.filter(
+        (notice) =>
+          notice.source !== ISSUE_MESSAGES.unnamed && notice.source !== ISSUE_MESSAGES["size-key"],
+      ),
+    );
   const said = sized(drawn.notices);
   const pictured = sized(picture.notices);
   const unnamed = picture.notices.some((notice) => notice.source === ISSUE_MESSAGES.unnamed);
@@ -829,7 +836,7 @@ function colorFaults(drawn: Drawn, stored: StoredSettings): string[] {
   const said = noticeTexts(drawn.notices).join(" ");
   const faults: string[] = [];
   for (const series of drawing.series) {
-    const own = saved[series.key];
+    const own = saved[series.settingKey ?? series.key];
     const color =
       own !== null && typeof own === "object" && !Array.isArray(own) ? own.color : undefined;
     if (typeof color !== "string") continue;
@@ -1192,7 +1199,9 @@ function savedWithEveryColumn(
     ),
   );
   const series = drawn.drawing.kind === "chart" ? drawn.drawing.series : [];
-  const named = Object.fromEntries(series.map((entry) => [entry.key, { title: SAVED_TITLE }]));
+  const named = Object.fromEntries(
+    series.map((entry) => [entry.settingKey ?? entry.key, { title: SAVED_TITLE }]),
+  );
   const saved: Record<string, Json> = {};
   for (const key of perSeries) if (series.length > 0) saved[key] = named;
   for (const picker of pickers) {

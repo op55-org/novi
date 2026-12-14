@@ -9,6 +9,7 @@ import type {
   SeriesInfo,
   StoredSettings,
 } from "../contracts.ts";
+import { carriedAsDigits } from "../exact.ts";
 import { IssueList } from "../issues.ts";
 import type { SettingsPanel } from "../panel.ts";
 import {
@@ -25,6 +26,7 @@ import type { ResultStats } from "../stats.ts";
 import { ONE_ROW_PER_STEP } from "../suitability.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
 import { paletteColor } from "../theme.ts";
+import { layoutAmounts, summedRows } from "./amounts.ts";
 import {
   baseOptions,
   categoryValues,
@@ -214,9 +216,26 @@ export function buildHierarchy(
     color: scale.map[key] ?? "",
   }));
 
+  const approximate = layoutAmounts(
+    input,
+    issues,
+    rows,
+    measure,
+    fields,
+    names.map((_, i) => names.slice(0, i + 1)),
+  );
+  const reduced =
+    carriedAsDigits(measure) && names.length === 1
+      ? summedRows(input, rows, names, measure, fields, {
+          shares: kind !== "funnel" ? "whole" : settings.sort === "value" ? "largest" : "first",
+        })
+      : undefined;
+  const data = reduced?.table ?? rows;
+  const tooltip = reduced ? { tooltip: reduced.tooltip } : {};
   let mark: ChartMark;
   if (kind === "funnel") {
-    mark = funnel(rows, {
+    mark = funnel(data, {
+      ...tooltip,
       id: "funnel",
       category: top,
       value: measure.name,
@@ -225,14 +244,16 @@ export function buildHierarchy(
       sort: settings.sort,
     });
   } else if (kind === "treemap") {
-    mark = treemap(rows, {
+    mark = treemap(data, {
+      ...tooltip,
       id: "treemap",
       path: names,
       value: measure.name,
       labels: settings.labels,
     });
   } else {
-    mark = sunburst(rows, {
+    mark = sunburst(data, {
+      ...tooltip,
       id: "sunburst",
       path: names,
       value: measure.name,
@@ -241,7 +262,7 @@ export function buildHierarchy(
   }
   const options: ChartConfig = {
     ...baseOptions(input, settings),
-    fields,
+    fields: [...(reduced?.fields ?? fields), ...approximate],
     marks: [mark],
     scales: { color: scale },
     // Funnels name their stages; trees name their groups in place.
@@ -251,7 +272,14 @@ export function buildHierarchy(
     kind: "chart",
     options,
     series,
-    marks: { [kind]: { table: rows, dimensions: names, measures: [measure.name] } },
+    marks: {
+      [kind]: {
+        table: data,
+        members: reduced?.members,
+        dimensions: names,
+        measures: [measure.name],
+      },
+    },
     truncated: result.truncated,
     issues: issues.issues,
   };

@@ -77,6 +77,65 @@ const flows = (rows: readonly (readonly (string | number)[])[]) =>
   );
 
 export const NOTICES: readonly NoticeCase[] = [
+  {
+    source: "Point size shows {column}. There is no room for its key.",
+    where: "beside",
+    type: "scatter",
+    result: () =>
+      fixtures.makeResult(
+        [
+          { ...COUNT, name: "point_x" },
+          { ...COUNT, name: "point_y" },
+          {
+            ...COUNT,
+            displayName:
+              "Customers who made a purchase in this particular region during the previous quarter",
+          },
+        ],
+        [
+          [1, 2, 100],
+          [2, 3, 340],
+        ],
+      ),
+    settings: { x: "point_x", y: "point_y", size: "count", legend: "right" },
+  },
+  {
+    source: "Shares of {column} in the chart are approximate.",
+    where: "beside",
+    type: "bar",
+    result: () =>
+      fixtures.makeResult(
+        [TEAM, REGION, { ...COUNT, encoding: "string" }],
+        [
+          ["A", "East", "9007199254740993"],
+          ["A", "West", "9007199254740993"],
+        ],
+      ),
+    settings: { x: "team", series: "region", stack: "normalized" },
+  },
+  {
+    source: "{column} values are approximate because the data source rounded them.",
+    where: "beside",
+    type: "table",
+    result: () => fixtures.makeResult([{ ...COUNT, baseType: "decimal", lossy: true }], [[0.1]]),
+    settings: {},
+  },
+  {
+    source:
+      "Some {column} labels and totals are approximate. From the original values: {examples}.",
+    where: "beside",
+    type: "pie",
+    result: () =>
+      fixtures.makeResult(
+        [TEAM, { ...COUNT, encoding: "string" }],
+        [
+          ["A", "9007199254740993"],
+          ["A", "9007199254740993"],
+          ["B", "18014398509481985"],
+        ],
+      ),
+    settings: {},
+  },
   // The rows a drawing does not draw as they are.
   {
     source: "Showing the first {count} rows.",

@@ -25,6 +25,7 @@ import {
   isLongitude,
   isMeasure,
   isNumber,
+  rowDimensions,
 } from "../../columns.ts";
 import type {
   ChartDrawing,
@@ -237,11 +238,13 @@ export const implementation: VisualizationImplementation<MapSettings> = {
       { column: longitude.name, need: "longitude" },
     ];
     if (size) needs.push({ column: size.name, need: "zero-or-more" });
-    const points = keptRows(
-      table,
-      rowsMeeting(table, needs, issues),
-      [latitude, longitude, size, color, name].flatMap((column) => (column ? [column.name] : [])),
-    );
+    const dimensions = rowDimensions(result.columns);
+    const points = keptRows(table, rowsMeeting(table, needs, issues), [
+      ...dimensions,
+      latitude.name,
+      longitude.name,
+      ...(size ? [size.name] : []),
+    ]);
 
     const options: ChartConfig = {
       ...baseOptions(input, settings),
@@ -281,11 +284,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
       marks: {
         points: {
           table: points,
-          // Every grouping that makes a point's row its own: its name, its
-          // place, and the grouping its color shows.
-          dimensions: [name?.name, latitude.name, longitude.name, color?.name].filter(
-            (entry): entry is string => entry !== undefined,
-          ),
+          dimensions,
           measures: size ? [size.name] : [],
         },
       },

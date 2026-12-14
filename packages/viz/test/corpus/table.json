@@ -81,12 +81,7 @@
             },
             { "label": "Created at", "match": "created_at" },
             { "label": "Status", "match": "status" },
-            { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
             { "label": "Product → Category", "match": "product__category" },
-            {
-              "mappings": [{ "text": "(empty)", "value": "(empty)" }],
-              "match": "product__category"
-            },
             { "format": { "maximumFractionDigits": 0 }, "label": "Quantity", "match": "quantity" },
             { "expectMissing": true, "match": "quantity" },
             {
@@ -104,14 +99,6 @@
             {
               "label": "First order",
               "mappings": [{ "text": "Yes", "value": "true" }, { "text": "No", "value": "false" }],
-              "match": "first_order"
-            },
-            {
-              "mappings": [
-                { "text": "(empty)", "value": "(empty)" },
-                { "text": "Yes", "value": "true" },
-                { "text": "No", "value": "false" }
-              ],
               "match": "first_order"
             }
           ],
@@ -126,9 +113,7 @@
             },
             { "label": "Created at", "match": "created_at" },
             { "label": "Status", "match": "status" },
-            { "mappings": [], "match": "status" },
             { "label": "Product → Category", "match": "product__category" },
-            { "mappings": [], "match": "product__category" },
             { "format": { "maximumFractionDigits": 0 }, "label": "Quantity", "match": "quantity" },
             { "expectMissing": true, "match": "quantity" },
             {
@@ -145,10 +130,6 @@
             { "expectMissing": true, "match": "discount" },
             {
               "label": "First order",
-              "mappings": [{ "text": "Yes", "value": "true" }, { "text": "No", "value": "false" }],
-              "match": "first_order"
-            },
-            {
               "mappings": [{ "text": "Yes", "value": "true" }, { "text": "No", "value": "false" }],
               "match": "first_order"
             }
@@ -241,12 +222,7 @@
             },
             { "label": "Created at", "match": "created_at" },
             { "label": "Status", "match": "status" },
-            { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
             { "label": "Product → Category", "match": "product__category" },
-            {
-              "mappings": [{ "text": "(empty)", "value": "(empty)" }],
-              "match": "product__category"
-            },
             { "format": { "maximumFractionDigits": 0 }, "label": "Quantity", "match": "quantity" },
             { "expectMissing": true, "match": "quantity" },
             {
@@ -264,14 +240,6 @@
             {
               "label": "First order",
               "mappings": [{ "text": "Yes", "value": "true" }, { "text": "No", "value": "false" }],
-              "match": "first_order"
-            },
-            {
-              "mappings": [
-                { "text": "(empty)", "value": "(empty)" },
-                { "text": "Yes", "value": "true" },
-                { "text": "No", "value": "false" }
-              ],
               "match": "first_order"
             }
           ],
@@ -286,9 +254,7 @@
             },
             { "label": "Created at", "match": "created_at" },
             { "label": "Status", "match": "status" },
-            { "mappings": [], "match": "status" },
             { "label": "Product → Category", "match": "product__category" },
-            { "mappings": [], "match": "product__category" },
             { "format": { "maximumFractionDigits": 0 }, "label": "Quantity", "match": "quantity" },
             { "expectMissing": true, "match": "quantity" },
             {
@@ -305,10 +271,6 @@
             { "expectMissing": true, "match": "discount" },
             {
               "label": "First order",
-              "mappings": [{ "text": "Yes", "value": "true" }, { "text": "No", "value": "false" }],
-              "match": "first_order"
-            },
-            {
               "mappings": [{ "text": "Yes", "value": "true" }, { "text": "No", "value": "false" }],
               "match": "first_order"
             }
@@ -401,12 +363,7 @@
             },
             { "label": "Created at", "match": "created_at" },
             { "label": "Status", "match": "status" },
-            { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
             { "label": "Product → Category", "match": "product__category" },
-            {
-              "mappings": [{ "text": "(empty)", "value": "(empty)" }],
-              "match": "product__category"
-            },
             { "format": { "maximumFractionDigits": 0 }, "label": "Quantity", "match": "quantity" },
             { "expectMissing": true, "match": "quantity" },
             {
@@ -424,14 +381,6 @@
             {
               "label": "First order",
               "mappings": [{ "text": "Yes", "value": "true" }, { "text": "No", "value": "false" }],
-              "match": "first_order"
-            },
-            {
-              "mappings": [
-                { "text": "(empty)", "value": "(empty)" },
-                { "text": "Yes", "value": "true" },
-                { "text": "No", "value": "false" }
-              ],
               "match": "first_order"
             }
           ],
@@ -446,9 +395,7 @@
             },
             { "label": "Created at", "match": "created_at" },
             { "label": "Status", "match": "status" },
-            { "mappings": [], "match": "status" },
             { "label": "Product → Category", "match": "product__category" },
-            { "mappings": [], "match": "product__category" },
             { "format": { "maximumFractionDigits": 0 }, "label": "Quantity", "match": "quantity" },
             { "expectMissing": true, "match": "quantity" },
             {
@@ -465,10 +412,6 @@
             { "expectMissing": true, "match": "discount" },
             {
               "label": "First order",
-              "mappings": [{ "text": "Yes", "value": "true" }, { "text": "No", "value": "false" }],
-              "match": "first_order"
-            },
-            {
               "mappings": [{ "text": "Yes", "value": "true" }, { "text": "No", "value": "false" }],
               "match": "first_order"
             }

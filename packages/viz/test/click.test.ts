@@ -327,3 +327,76 @@ function staticBerlin() {
     theme: "light" as const,
   };
 }
+
+describe("the result rows behind a mark", () => {
+  it("keeps a point's color and its hidden department after leaving out an invalid place", async () => {
+    const result = fixtures.makeResult(
+      [
+        { name: "city", baseType: "string" },
+        { name: "latitude", baseType: "float" },
+        { name: "longitude", baseType: "float" },
+        { name: "region", baseType: "string" },
+        { name: "department", baseType: "string" },
+        { name: "amount", baseType: "float", kind: "aggregation" },
+      ],
+      [
+        ["London", 51, 0, "Retail", "Books", 100],
+        ["Invalid", 99, 0, "Retail", "Bad", 100],
+        ["London", 51, 0, "Retail", "Music", 100],
+      ],
+    );
+    const drawing = chart(
+      (await draw("map", result, { name: "city", color: "region", size: "amount" })).drawing,
+    );
+    const mark = drawing.marks.points;
+    if (!mark) throw new Error("no points");
+    expect(mark.dimensions).toContain("region");
+    for (const [row, source] of [0, 2].entries()) {
+      const click = itemClick(mark.table, { markId: "points", row, groups: [] });
+      expect(clickedValues(click, { result, drawing })).toEqual(
+        result.columns.map(({ name }) => ({
+          column: name,
+          value: resultValue(result, name, source),
+        })),
+      );
+    }
+  });
+  for (const additive of [false, true]) {
+    it(
+      additive ? "a summed spoke selects both months" : "a retained spoke selects February alone",
+      async () => {
+        const january = Date.UTC(2026, 0, 1);
+        const february = Date.UTC(2026, 1, 1);
+        const result = fixtures.makeResult(
+          [
+            { name: "skill", baseType: "string" },
+            { name: "at", baseType: "datetime", unit: "month" },
+            { name: "amount", baseType: "float", kind: "aggregation", additive },
+          ],
+          ["Speed", "Power", "Range"].flatMap((skill, i) => [
+            [skill, january, i + 1],
+            [skill, february, (i + 1) * 10],
+          ]),
+        );
+        const drawing = chart((await draw("radar", result)).drawing);
+        const mark = drawing.marks.radar;
+        if (!mark) throw new Error("no radar");
+        if (additive) expect(mark.members?.[0]).toEqual([0, 1]);
+        const click = itemClick(mark.table, {
+          markId: "radar",
+          groups: [],
+          row: 0,
+        });
+        expect(clickedValues(click, { result, drawing })).toEqual([
+          { column: "skill", value: "Speed" },
+          ...(additive
+            ? []
+            : [
+                { column: "at", from: february, to: Date.UTC(2026, 2, 1) },
+                { column: "amount", value: 10 },
+              ]),
+        ]);
+      },
+    );
+  }
+});

@@ -121,6 +121,7 @@ describe("a missing key of a grouping", () => {
     const drawing = chart((await draw("pie", result)).drawing);
     expect(drawing.series).toContainEqual({
       key: EMPTY,
+      settingKey: '[null,"(empty)"]',
       label: "(empty)",
       color: emptyColor("light"),
     });
@@ -185,6 +186,7 @@ describe("a missing key of a grouping", () => {
     const drawing = chart((await draw("bar", result, { series: "status" })).drawing);
     expect(drawing.series).toContainEqual({
       key: EMPTY,
+      settingKey: '[null,"(empty)"]',
       label: "(empty)",
       color: emptyColor("light"),
     });
@@ -290,6 +292,7 @@ describe("a missing key of a grouping", () => {
     const drawing = chart((await draw("scatter", scatter, { color: "segment" })).drawing);
     expect(drawing.series).toContainEqual({
       key: EMPTY,
+      settingKey: '[null,"(empty)"]',
       label: "(empty)",
       color: emptyColor("light"),
     });

@@ -110,7 +110,7 @@ export const DUCKDB: ConformanceDescriptor = {
         rowPastRoom: "engine",
         confirmsStops: true,
         running: {
-          lacking: "DuckDB runs in this process: nothing apart from the driver sees what it runs",
+          lacking: "DuckDB has no separate process list of statements",
         },
         failsAfterReading: { lacking: "DuckDB does not say what a statement read" },
         failures: [

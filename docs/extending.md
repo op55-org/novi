@@ -303,8 +303,8 @@ the input:
 
 Every kind reports clicks through the page's one callback as values of the
 result's columns and a place on screen; the page turns them into drills.
-A click the page offers nothing for (it asks `canDrill` of the kind of
-target) is not reported, and a chart's target shows no pointer.
+A click the page offers nothing for (it asks `canDrill` about the clicked
+values) is not reported, and a chart's target shows no pointer.
 
 | Kind | How a click is read |
 | --- | --- |
@@ -380,6 +380,12 @@ what hold what it draws, and what each click stands for.
   to automatic removes its key; nothing empty is stored.
 - Settings per series or per column are stored under the control's key by
   series key or column name: `{ "seriesSettings": { "Books": { "color": "#e0464f" } } }`.
+  A built-in picker that owns series settings stores version 2. It uses
+  the data's value, including private characters. A generated group has
+  a tagged key such as `[null,"(empty)"]`. Text starting with a bracket
+  is stored in a one-element JSON array, a pair as the measure and
+  value. Version 1 drawing keys are decoded when read. Field mappings
+  always refer to raw values.
 - `resolve` fills in everything else from the result, so a visualization
   adapts when its question's query changes, and drops (with an issue) a
   setting naming a column that is gone.
@@ -433,10 +439,12 @@ Whose each setting keyed by a value or a name is:
 `packages/viz/test/corpus/` keeps, for each built-in visualization,
 settings as a question stores them (none, its example's, and each option
 of its panel's choices and toggles) and the suite's account of what each
-draws on the visualization's own example: the drawing as data, with each
-table Herceg is handed written as its fields, their kinds, a digest of
-their values, and its rows; the notices in their words; and the settings
-set aside. No pixels.
+draws on the visualization's own example. The account includes the
+drawing, the notices in their words and the settings set aside. For each
+table passed to Herceg it records the row count and each field's kind
+and values. A column or typed array of up to 16 values is kept in full.
+Longer ones use the SHA-256 digest of their JSON representation. The
+reading tests check the geometry of the marks in the rendered drawing.
 
 A change that draws a stored document otherwise fails
 `test/corpus/corpus.test.ts`, naming the document and the first place
@@ -788,6 +796,36 @@ the test file: it is listed with its form, added as a data source, synced,
 and queried through the real pipeline. [The example](#the-engines-example)
 is an engine built from the entry points alone and run through both
 packages' suites.
+
+### Running an engine in a child process
+
+For an embedded engine, register the object returned by
+`hostedDriver(description, hosting)`. The description is the driver
+without `connect`. Keep the binding and all engine work in a separate
+module whose default export is `serveDriver(settings => ({ connect }))`.
+Both helpers come from `@novi/connectors`. The entry must be a file Node
+can import directly, including when deployed.
+
+- Set `hosting.entry` to the module URL relative to the registration
+  (`new URL("./engine.ts", import.meta.url)`). List the dialect's
+  language ids in `languages`.
+- `configure(config, context)` validates the form and returns the engine's
+  native memory allowance in MiB (`nativeMb`, default zero) and any
+  serializable driver-specific `settings`. The driver in the host
+  validates the form again, uses the supplied context for every file
+  and host check, and applies the session it receives.
+- Set `exclusive` in that return value to the maximum number of hosts
+  for a pool if stopping one statement requires killing its process.
+  Otherwise one process owns the pool. It must interrupt individual
+  statements and confirm them through `lingering`. Make each
+  `batches.next()` and listing page advance only on demand and release
+  the cursor on return. A stopped read must settle before releasing its
+  connection.
+- Keep values in the driver contract's plain shapes. Child process
+  advanced serialization preserves bigint. Translate binding errors
+  inside the host into bounded `NoviError`s. Neither stacks nor native
+  exceptions go to the server. See [engine hosts](running.md#engine-hosts)
+  for process and memory limits.
 
 ### The driver
 
@@ -1470,8 +1508,9 @@ from the driver: its process list).
 
 ### The suites and how to run them
 
-Every suite runs on every engine it can start. Embedded engines (SQLite,
-DuckDB, PGlite for PostgreSQL) start in the test process; a PostgreSQL
+Every suite runs on every engine it can start. The SQLite and DuckDB
+drivers start hosts. Compiler fixtures and PGlite run in the test
+process. A PostgreSQL
 server starts from its programs (`scripts/postgres-test-server.mjs`, the
 global setup of the `server`, `sql`, and `connectors` packages), found at
 `NOVI_TEST_POSTGRES` or where Homebrew or the system put them, and the

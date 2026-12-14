@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -260,45 +261,84 @@ describe("a stopped SQLite run", () => {
   const LONG_STEP =
     "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 40000000) SELECT count(*) FROM c";
 
-  it("answers at once, and keeps its thread counted until the thread has exited", async () => {
-    const connection = await sqliteDriver().connect({ path, maxConnections: 1 }, context);
-    try {
-      const controller = new AbortController();
-      const lingering: Promise<StopOutcome>[] = [];
-      const running = connection.run(
-        { kind: "sql", text: LONG_STEP, params: [] },
-        {
-          runId: TEST_RUN,
-          signal: controller.signal,
-          timeoutMs: 60_000,
-          lingering: (stopped) => lingering.push(stopped),
-        },
-      );
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      const stoppedAt = Date.now();
-      controller.abort();
-      await expect(running).rejects.toMatchObject({ code: "query-cancelled" });
-      expect(Date.now() - stoppedAt).toBeLessThan(200);
-      expect(lingering).toHaveLength(1);
-      let exitedAt = 0;
-      void lingering[0]?.then(() => {
-        exitedAt = Date.now();
-      });
-      // The pool has one place, still held by the stopping thread: the next
-      // run starts only once it has exited, so threads never pile up.
-      const next = await connection.run(
-        { kind: "sql", text: "SELECT 1 AS one", params: [] },
-        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 60_000 },
-      );
-      const startedAt = Date.now();
-      const result = await collect(next, limits);
-      expect(valueAt(result.columns[0]?.data ?? [], 0)).toBe(1);
-      expect(exitedAt).toBeGreaterThan(0);
-      expect(exitedAt).toBeLessThanOrEqual(startedAt);
-      expect(exitedAt - stoppedAt).toBeGreaterThan(200);
-    } finally {
-      await connection.close();
-    }
-    // The long step cannot be interrupted and takes seconds on a busy machine.
-  }, 30_000);
+  it.each(["cancel", "timeout"])(
+    "ends a scan and frees its only place within the grace on %s",
+    async (why) => {
+      const connection = await sqliteDriver().connect({ path, maxConnections: 1 }, context);
+      try {
+        const controller = new AbortController();
+        const lingering: Promise<StopOutcome>[] = [];
+        await connection.test();
+        const running = connection.run(
+          { kind: "sql", text: LONG_STEP, params: [] },
+          {
+            runId: TEST_RUN,
+            signal: controller.signal,
+            timeoutMs: why === "cancel" ? 60_000 : 200,
+            lingering: (stopped) => lingering.push(stopped),
+          },
+        );
+        const failed = expect(running).rejects.toMatchObject({
+          code: why === "cancel" ? "query-cancelled" : "query-timeout",
+        });
+        const stoppedAt = Date.now() + 200;
+        if (why === "cancel") {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          controller.abort();
+        }
+        await failed;
+        expect(lingering).toHaveLength(1);
+        let exitedAt = 0;
+        void lingering[0]?.then(() => {
+          exitedAt = Date.now();
+        });
+        // The replacement must wait for OS confirmation of the stop.
+        const next = await connection.run(
+          { kind: "sql", text: "SELECT 1 AS one", params: [] },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 60_000 },
+        );
+        const startedAt = Date.now();
+        const result = await collect(next, limits);
+        expect(valueAt(result.columns[0]?.data ?? [], 0)).toBe(1);
+        expect(exitedAt).toBeGreaterThan(0);
+        expect(exitedAt).toBeLessThanOrEqual(startedAt);
+        expect(exitedAt - stoppedAt).toBeLessThan(2000);
+        await expect(lingering[0]).resolves.toEqual({ confirmed: true });
+      } finally {
+        await connection.close();
+      }
+    },
+    30_000,
+  );
+});
+
+it("fails a listing between pages and returns its only place to a complete listing", async () => {
+  const file = join(root, "many.sqlite");
+  const db = new DatabaseSync(file);
+  for (let i = 0; i < 125; i++) db.exec(`CREATE TABLE t${i}(n INTEGER)`);
+  db.close();
+  const hosts = channel("novi.engine.host");
+  let pid = 0;
+  const observe = (event: unknown) => {
+    pid = (event as { pid: number }).pid;
+  };
+  hosts.subscribe(observe);
+  const connection = await sqliteDriver().connect({ path: file, maxConnections: 1 }, context);
+  try {
+    const listing = connection.introspect()[Symbol.asyncIterator]();
+    const first = await listing.next();
+    expect(first.done).toBe(false);
+    expect(pid).toBeGreaterThan(1);
+    process.kill(pid, "SIGKILL");
+    await expect(listing.next()).rejects.toMatchObject({
+      code: "query-failed",
+      message: expect.stringContaining("engine was restarted"),
+    });
+    let count = 0;
+    for await (const page of connection.introspect()) count += page.length;
+    expect(count).toBe(125);
+  } finally {
+    hosts.unsubscribe(observe);
+    await connection.close();
+  }
 });

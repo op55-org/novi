@@ -67,7 +67,9 @@ import type { SyncedSourceContext } from "./synced/driver.ts";
  *   rows end. A row larger than what the run may still read
  *   (`RunOptions.maxBytes`) plus `READ_SLACK` is not taken in either: the
  *   rows end cut by bytes. Every driver reports what it holds read ahead
- *   (`RunHandle.readAhead`). What arrives in pieces is scanned once.
+ *   (`RunHandle.readAhead`). What arrives in pieces is scanned once. An
+ *   engine in a host process (`host/`) holds its rows there, outside the
+ *   server's memory: the server counts a batch's rows as they arrive.
  * - **A result is complete only when the engine said it reached the end.**
  *   `batches` ends with a `RunEnd`: complete when the engine said there are
  *   no more rows, else why the rows were cut. There is no way to end them
@@ -172,6 +174,24 @@ export interface DriverCapabilities {
 }
 
 /** What the operator allows connections to reach. The server supplies it; drivers must use it. */
+/**
+ * How a process a driver ran its engine in ended, when no run's or pool's ordinary end asked
+ * for it. Holds no statement and no value.
+ */
+export interface EngineEnd {
+  /**
+   * `ended`: on its own, by its own watch on its memory, or by the system. `unresponsive`:
+   * by the server, which had waited for an answer as long as it waits.
+   */
+  cause: "ended" | "unresponsive";
+  /** The process's exit code; null when a signal ended it. */
+  code: number | null;
+  /** The signal that ended it; null when it exited. */
+  signal: string | null;
+  /** Calls waiting for its answer, each of which failed: statements, their next rows, a test. */
+  waiting: number;
+}
+
 export interface ConnectContext {
   /**
    * Checks that a host may be connected to, on the address it resolves to,
@@ -219,6 +239,11 @@ export interface ConnectContext {
    * none to give.
    */
   workDirectory?: (() => Promise<string>) | undefined;
+  /**
+   * Told when a process the driver runs its engine in ended without a run or the pool ending
+   * it: what was running in it failed. For the operator's log.
+   */
+  engineEnded?: ((end: EngineEnd) => void) | undefined;
   /**
    * For a synced source's driver (`synced/driver.ts`): the copy its
    * questions read, and how its kind reaches the service. Absent for every

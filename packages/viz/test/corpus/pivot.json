@@ -9,12 +9,7 @@
         "drawing": {
           "fields": [
             { "label": "Product → Category", "match": "product__category" },
-            {
-              "mappings": [{ "text": "(empty)", "value": "(empty)" }],
-              "match": "product__category"
-            },
             { "label": "Status", "match": "status" },
-            { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
             { "label": "Count", "match": "count" },
             { "expectMissing": true, "match": "count" },
             {
@@ -52,12 +47,7 @@
         "drawing": {
           "fields": [
             { "label": "Product → Category", "match": "product__category" },
-            {
-              "mappings": [{ "text": "(empty)", "value": "(empty)" }],
-              "match": "product__category"
-            },
             { "label": "Status", "match": "status" },
-            { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
             { "label": "Count", "match": "count" },
             { "expectMissing": true, "match": "count" },
             {
@@ -95,12 +85,7 @@
         "drawing": {
           "fields": [
             { "label": "Product → Category", "match": "product__category" },
-            {
-              "mappings": [{ "text": "(empty)", "value": "(empty)" }],
-              "match": "product__category"
-            },
             { "label": "Status", "match": "status" },
-            { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "status" },
             { "label": "Count", "match": "count" },
             { "expectMissing": true, "match": "count" },
             {

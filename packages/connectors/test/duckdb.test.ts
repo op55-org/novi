@@ -1,9 +1,12 @@
+import { channel } from "node:diagnostics_channel";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DuckDBVarCharVector } from "@duckdb/node-api";
 import { valueAt } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { FILE_OPEN_WORDS } from "../src/drivers/duckdb/driver.ts";
+import { openDuckdb } from "../src/drivers/duckdb/engine.ts";
 import {
   type Connection,
   collect,
@@ -17,7 +20,7 @@ import { TEST_RUN } from "./support/run-id.ts";
 
 describe("DuckDB's reading of large values", { timeout: 30_000 }, () => {
   it("measures text where DuckDB keeps it, and never makes a string of one too large", async () => {
-    const connection = await duckdbDriver().connect({ dataFiles: csv }, context);
+    const connection = openDuckdb({ dataFiles: csv }, context, FILE_OPEN_WORDS);
     const made = vi.spyOn(DuckDBVarCharVector.prototype, "getItem");
     try {
       const handle = await connection.run(
@@ -49,7 +52,7 @@ describe("DuckDB's reading of large values", { timeout: 30_000 }, () => {
 describe("DuckDB's reading of a row of large values", { timeout: 30_000 }, () => {
   /** Runs `text` with a budget of `maxBytes`; the rows, and the length of each string DuckDB was asked to make. */
   async function read(text: string, maxBytes: number) {
-    const connection = await duckdbDriver().connect({ dataFiles: csv }, context);
+    const connection = openDuckdb({ dataFiles: csv }, context, FILE_OPEN_WORDS);
     const made = vi.spyOn(DuckDBVarCharVector.prototype, "getItem");
     try {
       const handle = await connection.run(
@@ -311,3 +314,36 @@ describe("DuckDB's disk for queries that outgrow memory", { timeout: 120_000 }, 
     }
   });
 });
+
+it("interrupts just one of two statements in a single host", async () => {
+  const hosts = channel("novi.engine.host");
+  let starts = 0;
+  const observe = () => starts++;
+  hosts.subscribe(observe);
+  const connection = await duckdbDriver().connect({ path, maxConnections: 2 }, context);
+  const options = { runId: TEST_RUN, timeoutMs: 10000, signal: new AbortController().signal };
+  try {
+    const other = await connection.run(
+      { kind: "sql", text: "SELECT range FROM range(5000)", params: [] },
+      options,
+    );
+    const rows = other.batches[Symbol.asyncIterator]();
+    expect((await rows.next()).done).toBe(false);
+    const controller = new AbortController();
+    const stops: Promise<unknown>[] = [];
+    const slow = connection.run(
+      { kind: "sql", text: "SELECT sum(hash(i)) FROM range(1000000000000) t(i)", params: [] },
+      { ...options, signal: controller.signal, lingering: (stop) => stops.push(stop) },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    controller.abort();
+    await expect(slow).rejects.toMatchObject({ code: "query-cancelled" });
+    await expect(stops[0]).resolves.toEqual({ confirmed: true });
+    expect((await rows.next()).done).toBe(false);
+    await rows.return?.();
+    expect(starts).toBe(1);
+  } finally {
+    hosts.unsubscribe(observe);
+    await connection.close();
+  }
+}, 15000);

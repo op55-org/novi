@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { withHiddenCharactersAs } from "@novi/core";
+import { withHiddenCharactersAs } from "@novi/core/engine";
 
 /**
  * Names in a copy. A service names its tables and columns as it likes (an

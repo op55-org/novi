@@ -1,4 +1,4 @@
-import { NoviError } from "@novi/core";
+import { NoviError } from "@novi/core/engine";
 import { BATCH_BYTES, batchBytes } from "./batch-bytes.ts";
 import { type RunRoom, unboundedRoom } from "./room.ts";
 import type { DriverValue, RunEnd, RunOptions, StopOutcome } from "./types.ts";

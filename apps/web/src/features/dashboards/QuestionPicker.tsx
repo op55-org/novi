@@ -47,18 +47,14 @@ export function QuestionPicker({
   exclude?: string | undefined;
 }) {
   const [text, setText] = useState("");
-  const [search, setSearch] = useState("");
+  const search = text.trim();
   const listId = useId();
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSearch(text.trim()), 200);
-    return () => window.clearTimeout(timer);
-  }, [text]);
   // Checked, in the order checked.
   const [checked, setChecked] = useState<readonly Item[]>([]);
   useEffect(() => {
     if (!open) {
       setText("");
-      setSearch("");
+
       setChecked([]);
     }
   }, [open]);
@@ -75,24 +71,26 @@ export function QuestionPicker({
   const recents = useQuery({ ...apiQuery(searchRoutes.recents), enabled: open && search === "" });
   const found = useListParts(
     searchRoutes.search,
-    { query: { ...(search === "" ? {} : { q: search }), type: "question", limit: 50 } },
+    { query: { type: "question", limit: 50 } },
     (answer) => answer.items,
-    { enabled: open },
+    { enabled: open, search },
   );
   const pending = found.isPending || (search === "" && recents.isPending);
   const items = useMemo(() => {
     const offered = (item: Item) =>
       item.type === "question" && !item.archived && item.id !== exclude;
     const listed = found.items.filter(offered);
-    if (search !== "") return listed;
+    if (search !== "" || found.isPending) return listed;
     // A person's recent questions lead; a list that could not be read is left out.
     const first = (recents.data?.items ?? []).filter(offered);
     const seen = new Set(first.map((item) => item.id));
     return [...first, ...listed.filter((item) => !seen.has(item.id))];
-  }, [found.items, recents.data, search, exclude]);
+  }, [found.items, found.isPending, recents.data, search, exclude]);
   // The list scrolls only when the keyboard moves the choice: a part arriving leaves it be.
   const nav = useListNavigation({
     items,
+    itemKey: (item) => item.id,
+    search,
     onChoose: choose,
     optionId: (index) => `${listId}-${index}`,
   });
@@ -143,20 +141,15 @@ export function QuestionPicker({
                 }}
               />
             ))}
-            <LoadMore
-              hasMore={found.hasMore}
-              onMore={found.loadMore}
-              loading={found.loadingMore}
-              failed={found.moreFailed}
-            />
-            {found.error && found.items.length === 0 ? (
+            <LoadMore boundary={found.boundary} />
+            {found.firstError && found.items.length === 0 ? (
               <ErrorState
                 size="small"
                 title={t("Novi could not load the questions")}
-                error={found.error}
+                error={found.firstError}
                 onRetry={found.refetch}
               />
-            ) : items.length === 0 && !found.hasMore ? (
+            ) : items.length === 0 && !found.boundary ? (
               <p className="dash-picker__none">
                 {search === ""
                   ? t("No saved questions yet.")

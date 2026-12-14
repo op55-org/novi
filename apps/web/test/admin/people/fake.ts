@@ -15,6 +15,7 @@ import {
   type Me,
   nameSortKey,
   normalizeEmail,
+  permissionRoutes,
   ROOT_COLLECTION_ID,
   resolveContentLevel,
   resolveSourceAccess,
@@ -23,7 +24,7 @@ import {
 } from "@novi/core";
 import { vi } from "vitest";
 import { tableFieldsAnswer, tableListAnswer } from "../../tables.ts";
-import { partOf } from "../../wire.ts";
+import { invalidRequest, listScope, partOf } from "../../wire.ts";
 import { type Answer, type Call, field, ok, refuse, table } from "../harness.tsx";
 
 /** The server's limits, as its settings say them. */
@@ -101,6 +102,7 @@ export class FakePeopleNovi {
   invitationAsks: string[][] = [];
   sources: DatasourceSummary[] = [];
   tables = new Map<string, TableMetadata[]>();
+  tableParts: readonly number[] = [];
   dataGrants = new Map<string, { revision: number; grants: DataGrant[] }>();
   /** By table id: why its row policy cannot be applied for the person asked about, as the server says it. */
   policyProblems = new Map<string, string>();
@@ -281,7 +283,8 @@ export class FakePeopleNovi {
     const answer =
       interrupt >= 0
         ? (this.interrupts.splice(interrupt, 1)[0]?.answer() ?? ok({}))
-        : this.answer(method, url.pathname, body ?? {}, url.searchParams);
+        : (invalidRequest({ method, path: url.pathname, body, query: url.searchParams }) ??
+          this.answer(method, url.pathname, body ?? {}, url.searchParams));
     const hold = this.holds.find((each) => each.method === method && each.path.test(url.pathname));
     if (hold) {
       const signal = init?.signal;
@@ -509,7 +512,7 @@ export class FakePeopleNovi {
       .filter(([name]) => name.toLowerCase().includes(words))
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([name, tableCount]) => ({ name, tableCount }));
-    const part = partOf(listed, query, "schemas");
+    const part = partOf(listed, query, listScope(`schemas/${sourceId}`, query));
     if (!part) return refuse(400, "invalid-request", "This list cannot go on from there.");
     return ok({ schemas: part.items, nextCursor: part.nextCursor });
   }
@@ -754,10 +757,18 @@ export class FakePeopleNovi {
     if (route === "GET /api/v1/datasources") return ok({ datasources: this.sources });
     const tableList = /^\/api\/v1\/datasources\/([^/]+)\/table-list$/.exec(path);
     if (method === "GET" && tableList?.[1]) {
-      return tableListAnswer(this.tables.get(tableList[1]) ?? [], { method, path, query, body });
+      if (!this.sources.some((s) => s.id === tableList[1]))
+        return refuse(404, "not-found", "There is no such data source.");
+      return tableListAnswer(
+        this.tables.get(tableList[1]) ?? [],
+        { method, path, query, body },
+        { sizes: this.tableParts },
+      );
     }
     const tableFields = /^\/api\/v1\/datasources\/([^/]+)\/tables\/fields$/.exec(path);
     if (method === "POST" && tableFields?.[1]) {
+      if (!this.sources.some((s) => s.id === tableFields[1]))
+        return refuse(404, "not-found", "There is no such data source.");
       return tableFieldsAnswer(this.tables.get(tableFields[1]) ?? [], body);
     }
     if (route === "GET /api/v1/collections") {
@@ -783,27 +794,51 @@ export class FakePeopleNovi {
       return ok({ ...this.content, groups: this.summaries(), collections: this.granted() });
     }
     if (route === "PUT /api/v1/permissions/content") {
+      const parsed = permissionRoutes.replaceContent.body?.safeParse(body);
+      if (
+        !parsed?.success ||
+        new Set(parsed.data.grants.map((g) => JSON.stringify([g.groupId, g.collectionId]))).size !==
+          parsed.data.grants.length
+      )
+        return refuse(400, "invalid-request", "Check the collection grants.");
       if (body.revision !== this.content.revision) return this.conflict();
       this.content = {
         revision: this.content.revision + 1,
-        grants: body.grants as ContentGrant[],
+        grants: parsed.data.grants,
       };
       return ok({ ...this.content, groups: this.summaries(), collections: this.granted() });
     }
     const explain = /^\/api\/v1\/permissions\/data\/([^/]+)\/people\/([^/]+)$/.exec(path);
     if (method === "GET" && explain?.[1] && explain[2]) return this.explain(explain[1], explain[2]);
     const schemas = /^\/api\/v1\/permissions\/data\/([^/]+)\/schemas$/.exec(path);
-    if (method === "GET" && schemas?.[1]) return this.schemas(schemas[1], query);
+    if (method === "GET" && schemas?.[1])
+      return this.dataGrants.has(schemas[1])
+        ? this.schemas(schemas[1], query)
+        : refuse(404, "not-found", "There is no such data source.");
     const data = /^\/api\/v1\/permissions\/data\/([^/]+)$/.exec(path);
     if (data?.[1]) {
       const held = this.dataGrants.get(data[1]);
       if (!held) return refuse(404, "not-found", "There is no such data source.");
       if (method === "GET") return ok(this.dataPermissions(data[1]));
       if (method === "PUT") {
+        const parsed = permissionRoutes.replaceData.body?.safeParse(body);
+        if (!parsed?.success) return refuse(400, "invalid-request", "The request is not valid.");
+        const { grants } = parsed.data;
+        const scopes = new Set(grants.map((grant) => JSON.stringify([grant.groupId, grant.scope])));
+        if (
+          scopes.size !== grants.length ||
+          grants.some(
+            (grant) =>
+              grant.datasourceId !== data[1] ||
+              !this.groups.has(grant.groupId) ||
+              grant.groupId === ADMIN_GROUP_ID,
+          )
+        )
+          return refuse(400, "invalid-request", "Check the groups and scopes of the data grants.");
         if (body.revision !== held.revision) return this.conflict();
         this.dataGrants.set(data[1], {
           revision: held.revision + 1,
-          grants: body.grants as DataGrant[],
+          grants,
         });
         return ok(this.dataPermissions(data[1]));
       }

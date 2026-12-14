@@ -97,7 +97,6 @@ export {
   readDeclaration,
   type TableStart,
   WORKING_VERSION,
-  WorkingCopy,
   type WorkingCopyOptions,
   WRITER_MEMORY_MB,
   widerType,
@@ -110,4 +109,5 @@ export {
   runPass,
 } from "./synced/sync.ts";
 export type * from "./synced/types.ts";
+export { WorkingCopy } from "./synced/writer.ts";
 export type * from "./types.ts";

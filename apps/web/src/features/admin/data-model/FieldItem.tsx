@@ -9,6 +9,7 @@ import {
   type TemporalStorage,
   typeFamily,
 } from "@novi/core";
+import { databaseName } from "@novi/query";
 import { ChevronDown } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { useListParts, useTables } from "../../../api/index.ts";
@@ -19,17 +20,16 @@ import {
   Button,
   Combobox,
   IconButton,
-  LoadMore,
+  listEnd,
   Select,
   Skeleton,
 } from "../../../ui/index.ts";
-import { useSettled } from "../people/data.ts";
+
 import { EditedMark, InlineText, SaveError } from "./controls.tsx";
 import type { FieldChange } from "./edits.ts";
 import { FieldDisplayEditor, hasDisplayChoices } from "./FieldDisplayEditor.tsx";
 import { type PendingSave, useModelSaves, usePendingSave, usePendingSaves } from "./saves.tsx";
 import {
-  databaseName,
   hidingNote,
   meaningChoices,
   NO_MEANING,
@@ -372,14 +372,15 @@ function ForeignKey({
   const [chosen, setChosen] = useState<{ schema: string | null; name: string } | null>(null);
   const place = chosen ?? (shown ? { schema: shown.schema, name: shown.table } : null);
   const [search, setSearch] = useState("");
-  const words = useSettled(search.trim().slice(0, 200));
+
   const found = useListParts(
     metadataRoutes.tableList,
     {
       params: { id: datasourceId },
-      query: { limit: KEY_TABLES_PART, ...(words === "" ? {} : { q: words }) },
+      query: { limit: KEY_TABLES_PART },
     },
     (answer) => answer.tables,
+    { search },
   );
   const [entry] = useTables(
     place ? [{ datasourceId, schema: place.schema, table: place.name }] : [],
@@ -405,7 +406,9 @@ function ForeignKey({
   }
 
   const tableOptions = [
-    { value: "", label: t("Nothing") },
+    ...(search.trim() || found.isPending || found.firstError
+      ? []
+      : [{ value: "", label: t("Nothing") }]),
     ...found.items.map((candidate) => ({
       value: placeValue(candidate),
       label: candidate.displayName,
@@ -414,15 +417,6 @@ function ForeignKey({
       keywords: candidate.name,
     })),
   ];
-  if (place && !tableOptions.some((option) => option.value === placeValue(place))) {
-    tableOptions.push({
-      value: placeValue(place),
-      label: target?.displayName ?? place.name,
-      description: databaseName({ schema: place.schema, name: place.name }),
-      group: undefined,
-      keywords: place.name,
-    });
-  }
   const keyOptions = keys.map((key) => ({
     value: refValue({
       schema: target?.schema ?? null,
@@ -455,17 +449,11 @@ function ForeignKey({
           aria-label={what}
           value={place ? placeValue(place) : ""}
           options={tableOptions}
+          currentLabel={place ? tableName : t("Nothing")}
           searchLabel={t("Search tables")}
           emptyText={found.isPending ? t("Looking for tables…") : t("No table matches.")}
           onSearch={setSearch}
-          more={
-            <LoadMore
-              hasMore={found.hasMore}
-              onMore={found.loadMore}
-              loading={found.loadingMore}
-              failed={found.moreFailed}
-            />
-          }
+          more={listEnd({ list: found, failure: t("Tables could not be listed.") })}
           onValueChange={(value) => {
             if (value === "") {
               setChosen(null);
