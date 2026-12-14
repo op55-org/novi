@@ -3,7 +3,7 @@ import "./input.css";
 import "./Combobox.css";
 import { Check, ChevronsUpDown, Search } from "lucide-react";
 import { Popover as Primitive } from "radix-ui";
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
 import { t } from "../i18n/index.ts";
 import { cx } from "./cx.ts";
 import { useFieldControl, useFieldLabel } from "./Field.tsx";
@@ -32,6 +32,11 @@ export interface ComboboxProps {
   searchLabel?: string;
   /** Shown when the search matches nothing. */
   emptyText?: string | null;
+  /** Accept the search itself on Enter. Several names can be entered on separate lines. */
+  entry?: {
+    multiple: boolean;
+    searchRef: RefObject<HTMLInputElement | HTMLTextAreaElement | null>;
+  };
   /** For lists read only while open. */
   onOpenChange?: (open: boolean) => void;
   /**
@@ -84,6 +89,7 @@ export function Combobox({
   emptyText,
   onSearch,
   onOpenChange,
+  entry,
   more,
   currentLabel,
   groups,
@@ -112,7 +118,9 @@ export function Combobox({
     onOpenChange?.(next);
   };
   const [search, setSearch] = useState("");
-  const input = useRef<HTMLInputElement>(null);
+  const searchInput = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
+  const input = entry?.searchRef ?? searchInput;
+  const SearchField = entry?.multiple ? "textarea" : "input";
   const selected = options.find((option) => option.value === value) ?? null;
 
   const visible = useMemo(() => {
@@ -129,19 +137,20 @@ export function Combobox({
     return grouped(found, groups).flatMap((group) => group.options);
   }, [options, search, onSearch, groups]);
 
-  const choose = (option: ComboboxOption) => {
-    onValueChange(option.value);
+  const choose = (name: string) => {
+    onValueChange(name);
     setOpen(false);
     searchFor("");
   };
 
   const optionId = (index: number) => `${listId}-option-${index}`;
   const nav = useListNavigation({
-    items: visible,
+    items: entry && !open ? [] : visible,
+    autoActivate: !entry,
     itemKey: (option) => option.value,
     search,
     isDisabled: (option) => option.disabled === true,
-    onChoose: choose,
+    onChoose: (option) => choose(option.value),
     optionId,
   });
 
@@ -220,6 +229,7 @@ export function Combobox({
           {...naming}
           className="ui-floating ui-combobox__content"
           data-padding="none"
+          data-entry={entry ? "" : undefined}
           align="start"
           sideOffset={4}
           collisionPadding={8}
@@ -231,20 +241,34 @@ export function Combobox({
         >
           <div className="ui-combobox__search">
             <Search aria-hidden />
-            <input
-              ref={input}
+            <SearchField
+              ref={(element: HTMLInputElement | HTMLTextAreaElement | null) => {
+                input.current = element;
+              }}
+              rows={entry?.multiple ? 1 : undefined}
               role="combobox"
               aria-label={searchLabel ?? t("Search")}
               aria-expanded="true"
               aria-controls={listId}
               aria-autocomplete="list"
-              aria-activedescendant={visible.length > 0 ? optionId(nav.active) : undefined}
+              aria-activedescendant={visible[nav.active] ? optionId(nav.active) : undefined}
               placeholder={searchLabel ?? t("Search")}
               value={search}
               autoComplete="off"
               spellCheck={false}
               onChange={(event) => searchFor(event.target.value)}
-              onKeyDown={nav.onKeyDown}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (entry && event.key === "Enter") {
+                  if (entry.multiple && event.shiftKey) return;
+                  if (nav.active < 0) {
+                    event.preventDefault();
+                    if (search !== "") choose(search);
+                    return;
+                  }
+                }
+                nav.onKeyDown(event);
+              }}
             />
           </div>
           {visible.length === 0 &&
@@ -281,7 +305,7 @@ export function Combobox({
                     }}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => {
-                      if (!option.disabled) choose(option);
+                      if (!option.disabled) choose(option.value);
                     }}
                   >
                     {option.icon}
