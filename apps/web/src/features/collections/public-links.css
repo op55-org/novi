@@ -65,3 +65,12 @@
 .ui-dialog__overlay:has(+ .ui-dialog .sharing[data-reviewing]) {
   visibility: hidden;
 }
+
+@media (pointer: coarse) {
+  .sharing,
+  .sharing__settings,
+  .ui-dialog:has(.sharing, .sharing__review) {
+    --control-height: 44px;
+    --control-height-compact: 44px;
+  }
+}

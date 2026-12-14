@@ -35,3 +35,11 @@
   padding: var(--space-2);
   text-align: center;
 }
+
+@media (pointer: coarse) {
+  .public-page,
+  .public-state {
+    --control-height: 44px;
+    --control-height-compact: 44px;
+  }
+}

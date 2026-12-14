@@ -291,7 +291,7 @@ function Review({
       title={address ? t("Public link for “{label}”", { label }) : verb}
     >
       {address ? (
-        <div className="app-dialog-form">
+        <div className="app-dialog-form sharing__review">
           <Field label={t("Copy this address now. You won’t see it again.")}>
             <TextArea readOnly value={address} rows={3} onFocus={(e) => e.currentTarget.select()} />
           </Field>
@@ -314,7 +314,7 @@ function Review({
           </DialogFooter>
         </div>
       ) : (
-        <div className="app-dialog-form">
+        <div className="app-dialog-form sharing__review">
           {round > 0 ? (
             <p className="sharing__change" role="alert">
               {t(
