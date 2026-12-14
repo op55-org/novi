@@ -44,6 +44,7 @@ import {
 } from "@novi/query";
 import { compile, type Dialect, type InputColumn, type NestedQuestion } from "@novi/sql";
 import { eq } from "drizzle-orm";
+import { engineWarning } from "../datasources/engine-hosts.ts";
 import { dataSources } from "../db/schema.ts";
 import type { CombiningEngine } from "../engines.ts";
 import type { CachedResult } from "./cache.ts";
@@ -934,6 +935,10 @@ async function startCombining(
   const database: CombiningDatabase = await combined.combining.combiner.open({
     memoryBytes: limits.combineMemoryBytes,
     threads: limits.combineThreads,
+    host: {
+      of: context.cacheKey ?? combinedKey(context),
+      ended: engineWarning(context.env.services.logger, "combining data sources"),
+    },
   });
   try {
     const loaded: LoadedColumn[][] = [];

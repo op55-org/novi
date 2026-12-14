@@ -10,6 +10,7 @@ import type {
   SessionNeeds,
   TemporalStorage,
 } from "@novi/core";
+import type { HostGroup } from "./host/slots.ts";
 import type { KeptColumn } from "./keep.ts";
 import type { RunRoom } from "./room.ts";
 import type { SyncedSourceContext } from "./synced/driver.ts";
@@ -177,7 +178,6 @@ export interface DriverCapabilities {
   resumesListing: boolean;
 }
 
-/** What the operator allows connections to reach. The server supplies it; drivers must use it. */
 /**
  * How a process a driver ran its engine in ended, when no run's or pool's ordinary end asked
  * for it. Holds no statement and no value.
@@ -196,6 +196,20 @@ export interface EngineEnd {
   waiting: number;
 }
 
+/** Statements in a data source's engine at exit, including open cursors between pulls. */
+export interface SourceEngineEnd extends EngineEnd {
+  shared: boolean;
+  apart: boolean;
+  runIds: readonly string[];
+}
+
+/** A restart delay belongs to one piece of work. Neither field goes to the engine. */
+export interface EngineWork {
+  of: string;
+  ended?: ((end: EngineEnd) => void) | undefined;
+}
+
+/** What the operator allows connections to reach. The server supplies it; drivers must use it. */
 export interface ConnectContext {
   /**
    * Checks that a host may be connected to, on the address it resolves to,
@@ -239,15 +253,26 @@ export interface ConnectContext {
    * A folder of this data source's own under Novi's data directory, for
    * drivers that let an engine write temporary files (DuckDB's spill
    * space). Each call makes it if needed and returns its path; it is
-   * removed when the data source is deleted. Absent where the server has
-   * none to give.
+   * removed when the data source is deleted. A shared engine gets a folder
+   * per host member, so opening one cannot empty another's. Absent where
+   * the server has none to give.
    */
-  workDirectory?: (() => Promise<string>) | undefined;
+  workDirectory?: ((member?: number) => Promise<string>) | undefined;
   /**
    * Told when a process the driver runs its engine in ended without a run or the pool ending
    * it: what was running in it failed. For the operator's log.
    */
-  engineEnded?: ((end: EngineEnd) => void) | undefined;
+  engineEnded?: ((end: SourceEngineEnd) => void) | undefined;
+  /** Shared by all pools of one source, including a pool finishing work on an older copy. */
+  hosts?: HostGroup | undefined;
+  /**
+   * The opaque key on a run's lease. Only runs with that key may share
+   * its host. Read at admission, including after a wait or a room refusal.
+   * No key uses the ordinary host. Exclusive engines need no key.
+   */
+  engineKey?: (runId: string) => string | undefined;
+  /** The run's own time may expire while waiting for a separate host. */
+  waitingForEngine?: (runId: string, message: string | undefined) => void;
   /**
    * For a synced source's driver (`synced/driver.ts`): the copy its
    * questions read, and how its kind reaches the service. Absent for every
@@ -607,13 +632,15 @@ export interface ReadAhead {
  */
 export interface Combiner {
   /** The engine and its version, as the cache's keys hold it: an answer computed by another is not reused. */
-  version(): Promise<string>;
+  version(ended?: (end: EngineEnd) => void): Promise<string>;
   /** A database for one combining step, nothing else in it and nothing outside reachable from it. */
   open(options: CombiningOptions): Promise<CombiningDatabase>;
 }
 
 /** What a combining step's database may use. */
 export interface CombiningOptions {
+  /** The question's key for a delay on failure to open, and notice of an unexpected end. */
+  host?: EngineWork;
   /** The most memory the database may take, in bytes; a step that needs more fails. */
   memoryBytes: number;
   /** The threads it may use. */

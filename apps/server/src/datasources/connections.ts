@@ -20,8 +20,10 @@ import {
   languageSyntax,
   sessionNeeds,
 } from "../engines.ts";
+import { type Clock, systemClock } from "../platform/clock.ts";
 import type { Logger } from "../platform/logger.ts";
 import type { SecretBox } from "../platform/secret-box.ts";
+import { type EngineRun, SourceHosts } from "./engine-hosts.ts";
 import { copyNotFound } from "./sync-folder.ts";
 
 /**
@@ -89,7 +91,7 @@ export interface ConnectionManager {
    * Leases a saved data source's pool, opening it if needed. The caller
    * releases it when its use (a run, a sync, a test) has ended.
    */
-  lease(datasourceId: string): Promise<PoolLease>;
+  lease(datasourceId: string, run?: EngineRun): Promise<PoolLease>;
   /** The same network and session rules for a driver listing names as for testing it. */
   formContext(engine: EngineDefinition, timeZone: string | null): ConnectContext;
   /**
@@ -161,6 +163,7 @@ export function createConnectionManager(deps: {
   engines: EngineRegistry;
   connectContext: ConnectContextFactory;
   logger: Logger;
+  clock?: Clock;
   /**
    * The folder under which each saved data source gets a work folder of its
    * own (`ConnectContext.workDirectory`), removed when the source is
@@ -183,6 +186,7 @@ export function createConnectionManager(deps: {
 }): ConnectionManager {
   /** Each source's current pool. */
   const current = new Map<string, Pool>();
+  const hosts = new Map<string, SourceHosts>();
   /** Pools that are no longer current and still open, by source. */
   const retiring = new Map<string, Set<Pool>>();
   /** Sources deleted while this server ran (ids are never reused): no pool opens for them again. */
@@ -206,25 +210,45 @@ export function createConnectionManager(deps: {
     folder: string | null,
     datasourceId: string | null,
   ): ConnectContext => {
+    let source: SourceHosts | undefined;
+    if (datasourceId !== null) {
+      source = hosts.get(datasourceId) ?? new SourceHosts(deps.clock ?? systemClock);
+      hosts.set(datasourceId, source);
+    }
     const context: ConnectContext = {
       ...deps.connectContext({
         sourceTimeZone: timeZone ?? "UTC",
         session: sessionNeeds(engine),
         languages: languageSyntax(engine),
       }),
+      hosts: source?.hosts,
+      engineKey: (runId) => source?.key(runId),
+      waitingForEngine: (runId, message) => source?.runs.get(runId)?.waiting(message),
       // Who ran what then is in the record of runs; a statement is never written here.
-      engineEnded: (end) =>
+      engineEnded: (end) => {
+        const people = source?.ended(end) ?? 0;
         deps.logger.warn(
           "A data source's engine process ended; what was running in it failed. It starts again when the data source is next asked.",
-          { datasourceId, engine: engine.driver.id, ...end },
-        ),
+          {
+            datasourceId,
+            engine: engine.driver.id,
+            cause: end.cause,
+            code: end.code,
+            signal: end.signal,
+            waiting: end.waiting,
+            people,
+            apart: end.apart,
+          },
+        );
+      },
     };
     if (folder === null) return context;
     return {
       ...context,
-      workDirectory: async () => {
-        await mkdir(folder, { recursive: true, mode: 0o700 });
-        return folder;
+      workDirectory: async (member) => {
+        const work = member === undefined ? folder : join(folder, String(member));
+        await mkdir(work, { recursive: true, mode: 0o700 });
+        return work;
       },
     };
   };
@@ -317,7 +341,7 @@ export function createConnectionManager(deps: {
   };
 
   return {
-    async lease(id) {
+    async lease(id, run) {
       const [source] = await deps.db.select().from(dataSources).where(eq(dataSources.id, id));
       if (!source) throw new NoviError("not-found", "There is no such data source.");
       const engine = engineOf(deps.engines, source.engine);
@@ -381,10 +405,13 @@ export function createConnectionManager(deps: {
       }
       const leased = pool;
       leased.leases++;
+      const sourceHosts = hosts.get(id);
+      if (run) sourceHosts?.runs.set(run.runId, run);
       let released = false;
       const release = () => {
         if (released) return;
         released = true;
+        if (run) sourceHosts?.runs.delete(run.runId);
         leased.leases--;
         if (leased.retired && leased.leases === 0) void close(leased);
       };
@@ -427,6 +454,8 @@ export function createConnectionManager(deps: {
     async forget(id) {
       forgotten.add(id);
       await Promise.all(poolsOf(id).map((pool) => close(pool)));
+      hosts.get(id)?.close();
+      hosts.delete(id);
       const folders = [
         ...(workRoot === null ? [] : [join(workRoot, id)]),
         // A synced source's copies are as private as its connection: they go with it.
@@ -456,6 +485,8 @@ export function createConnectionManager(deps: {
     async closeAll() {
       const ids = new Set([...current.keys(), ...retiring.keys()]);
       await Promise.all([...ids].flatMap((id) => poolsOf(id).map((pool) => close(pool))));
+      for (const source of hosts.values()) source.close();
+      hosts.clear();
     },
   };
 }

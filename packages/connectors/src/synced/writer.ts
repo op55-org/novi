@@ -1,4 +1,5 @@
 import { type EngineHost, GRACE_MS, HostLauncher } from "../host/process.ts";
+import type { EngineWork } from "../types.ts";
 import {
   type CopyDeclaration,
   checkPlace,
@@ -31,7 +32,10 @@ export class WorkingCopy {
   }
 
   /** Open or resume a working file, giving the writer only the copy's settings. */
-  static async open(options: WorkingCopyOptions): Promise<WorkingCopy> {
+  static async open(
+    options: WorkingCopyOptions,
+    work: EngineWork = { of: options.file },
+  ): Promise<WorkingCopy> {
     let progress: Progress = { rows: 0, tablesDone: 0 };
     const host = await launcher.start(
       Math.max(WIDEST_WRITER_MB, options.memoryLimitMb ?? 0),
@@ -39,6 +43,7 @@ export class WorkingCopy {
       async (child) => {
         progress = await child.pipe.call("open", options);
       },
+      work,
     );
     return new WorkingCopy(options.file, host, progress);
   }

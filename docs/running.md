@@ -157,7 +157,7 @@ grown to, not what it might grow to.
 
 | A server holds at most | Set by |
 | --- | --- |
-| Results as sent (each value's JSON text), counted as they grow: running statements' rows, those their drivers read ahead included, results being written until their client has taken them, and a download of a question over several data sources until its file is read. In memory a value takes up to about twice its text, and a large one is held again while it is read and while it is written: up to three times the count in all (measured below) | `NOVI_QUERY_HELD_RESULTS_MB`: four times `NOVI_QUERY_MAX_RESULT_MB` (256 MB) by default. One person holds at most half. |
+| Results as sent (each value's JSON text), counted as they grow: running statements' rows, those their drivers read ahead included, results being written until their client has taken them, and a download of a question over several data sources until its file is read. In memory a value takes up to about twice its text, and a large one is held again while it is read and while it is written: up to three times the count in all (measured below) | `NOVI_QUERY_HELD_RESULTS_MB`: four times `NOVI_QUERY_MAX_RESULT_MB` (256 MB) by default. One person holds at most half, except that a person's only result may grow to its own limit: set below twice `NOVI_QUERY_MAX_RESULT_MB`, one large result can hold more than half, and all of it when set no higher than that limit. |
 | Beyond that, for each statement running: what its driver holds uncounted (below) | The engine |
 | For each answer or file being written: what waits for its client to read, 256 kB and a piece of 64 kB, and the response's piece the socket has not taken yet | Fixed |
 | For each download of one data source's rows: the batch read for it and not yet written, which ends with the row that takes it past 4 MB (a row is 64 MB at most), and as much again where the driver reads the next batch ahead (PostgreSQL's family); not counted with the results above | 4 MB and a row, or twice that; a data source's `statementLimit` bounds how many are open |
@@ -304,6 +304,7 @@ to the application's own process and memory.
 | SQLite file | Up to “Queries at once” per source, 2 by default, at most 16 | 1 GiB |
 | DuckDB file or data files | One per open source pool | 1 GiB plus the source's memory setting, 2,048 MiB by default |
 | Reading a synced copy | One per open copy pool | 2 GiB |
+| Running apart on either of the two above | Up to two extra per data source, including pools finishing work | The same as the ordinary host, 3 GiB each at DuckDB's default or 2 GiB each for a synced copy |
 | Writing a synced copy | One per active sync pass | 1 GiB plus 500 MiB for the widest tables |
 | Combining a question | One per simultaneous step, 2 by default | 1 GiB plus `NOVI_COMBINE_MEMORY_MB`, 256 MiB by default |
 | Creating sample data or checking the combining engine's version | One per operation, only while it runs | 1 GiB |
@@ -312,7 +313,9 @@ Count a connection test or a pool still finishing work after a settings
 change separately. Hosts open on demand. Unused pool members exit after
 30 seconds. Each has a 512 MiB V8 old-space limit. DuckDB's own memory
 limit covers its managed data. The resident threshold makes room for
-both and for native allocations, buffers, and threads.
+both and for native allocations, buffers, and threads. A host keeps
+only the part of a batch the server has yet to take, including for a
+cursor paused after its first rows.
 
 A watchdog checks resident memory every 100 ms and ends a host over
 its threshold. Usage can overshoot between checks. Leave headroom for
@@ -325,16 +328,47 @@ to start another host. If it keeps failing, check available memory and
 reduce concurrency or narrow the question. A failed download must be
 started again.
 
-A DuckDB source's statements share one process, so a statement that
-ends it fails the others running on that source at that moment. A
-SQLite source's statements each have their own.
+A DuckDB source or synced copy normally shares one process. One
+account can end that shared process **once per source per server**
+before its next statements run apart. Every statement in the process
+can fail together, including several from one person. A SQLite
+statement already has a process of its own.
+
+- Everyone with a statement running there gets a host of their own
+  for the next ten minutes on that source. Each further exit while
+  they run there restarts the ten minutes. After ten minutes without
+  another such exit their next statement can share again. An agent
+  and every session of an account count together.
+- People waiting for the same execution see the same failure. Only
+  its starter ran the statement. Waiting on it alone leaves someone
+  on the ordinary host.
+- Each server remembers its own exits in memory. Across three servers
+  the same account could end three shared hosts, one on each server.
+  Restarting a server clears its record.
+- The source's statement limit and “Queries at once” still apply.
+  When both extra hosts are busy a run can wait for one within its
+  query or download time. An idle host can be replaced at once.
+- A host apart stays with its account for as long as a statement of
+  theirs runs in it. Two accounts with a long statement each can keep
+  both in use. Anyone else set apart on that source and server then
+  waits until one is idle or their own ten minutes end. People who
+  were not set apart are not affected.
+  Allow for up to **9 GiB** in resident thresholds for one DuckDB
+  pool at the defaults, or **6 GiB** for one synced copy, plus
+  headroom for spikes. Each process has its own memory and disk
+  allowances.
 
 When a data source's host ends without the server ending it, or the
 server ends one that stopped answering, the log says so at `warn`: the
-data source, the exit code or signal, and how many calls failed, never a
-statement. A `SIGKILL` is the watchdog or the system's memory limit; a
-`SIGABRT` is the host's own heap limit. The `query_executions` rows of
-that moment say who was running what.
+data source, the exit code or signal, how many calls failed, how many
+people had statements running and whether the host ran apart. The
+warning contains no statement or names of people. A `SIGKILL` can come
+from the watchdog or the system's memory limit. A `SIGABRT` can come
+from the host's own heap limit. The `query_executions` rows of
+that moment say who was running what. An unexpected end while writing
+a synced copy, creating sample data or combining data sources also
+gives a warning naming the work. A failure to start delays retries of
+that work alone, from a quarter second up to five seconds.
 
 ### Encryption
 
@@ -410,9 +444,9 @@ read-only, and queries cannot read any other file.
 | File on the server that runs Novi | | The full path of a DuckDB file on Novi's server, such as `/data/files/analytics.duckdb`. Leave it empty to query only data files. |
 | Data files on the server that runs Novi | | CSV, Parquet, or JSON files to query as tables, one full path per line. Each becomes a table named after its file: `/data/files/sales.csv` becomes `sales`. |
 | Queries at once (advanced) | 2 | How many queries may run at the same time. |
-| Memory limit (MB) (advanced) | 2048 | The most memory the source's queries may use together. A query that needs more fails instead of slowing the server. |
-| Use disk when memory runs out (advanced) | Off | Lets a query that needs more memory than the limit (a top 10 by a column with many values, an exact distinct count over a very large table) finish by writing its work to a folder Novi makes for this source in its data directory. The source's data is then on the server's disk while the query runs. The folder is emptied when the source opens and closes. |
-| Disk at most (GB) (advanced) | 10 | With the disk on: the most disk the source's queries may use together. A query that needs more fails. |
+| Memory limit (MB) (advanced) | 2048 | DuckDB's memory limit for all queries together in each [engine host](#engine-hosts). A query that needs more fails instead of slowing the server. |
+| Use disk when memory runs out (advanced) | Off | Lets a query that needs more memory than the limit (a top 10 by a column with many values, an exact distinct count over a very large table) finish by writing its work to a folder Novi makes for this source in its data directory. The source's data is then on the server's disk while the query runs. Each host empties its own folder when it opens and closes. |
+| Disk at most (GB) (advanced) | 10 | With the disk on, the most disk queries may use together in each host. A query that needs more fails. |
 
 Files must be in a folder [the operator allows](#what-data-sources-may-reach).
 

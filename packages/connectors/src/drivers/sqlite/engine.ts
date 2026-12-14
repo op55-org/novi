@@ -1,4 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementColumnMetadata } from "node:sqlite";
 import { NoviError, SQL_LANGUAGE, SQLITE_FUNCTIONS } from "@novi/core/engine";
 import { ByteMeter } from "../../batch-bytes.ts";
 import { errorField, notReadOnly, queryFailed, unavailable } from "../../errors.ts";
@@ -273,14 +273,7 @@ function open(path: string, context: ConnectContext): Connection {
         };
         const first = read();
         // SQLite can reprepare on the first step after a schema change.
-        const columns: RunColumn[] = statement.columns().map((column, index) => ({
-          name: column.name,
-          databaseType: column.type ?? "",
-          baseType:
-            column.type === null
-              ? inferredType(first.map((row) => row[index] ?? null))
-              : sqliteColumnType(column.type).baseType,
-        }));
+        const columns = resultColumns(statement.columns(), first);
         const batches = new BatchStream(
           {
             async read() {
@@ -305,6 +298,18 @@ function open(path: string, context: ConnectContext): Connection {
       db.close();
     },
   };
+}
+
+// Keep the callbacks that capture the first rows out of the cursor's closure.
+function resultColumns(metadata: StatementColumnMetadata[], first: DriverValue[][]): RunColumn[] {
+  return metadata.map((column, index) => ({
+    name: column.name,
+    databaseType: column.type ?? "",
+    baseType:
+      column.type === null
+        ? inferredType(first.map((row) => row[index] ?? null))
+        : sqliteColumnType(column.type).baseType,
+  }));
 }
 
 function introspected(table: Table): IntrospectedTable {

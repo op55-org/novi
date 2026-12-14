@@ -30,6 +30,7 @@ import { transaction } from "../db/transactions.ts";
 import { WouldRepeat } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { copyFolder, datasourceSecret } from "./connections.ts";
+import { engineWarning } from "./engine-hosts.ts";
 import { advanceMetadataGeneration } from "./metadata.ts";
 import { MAX_UNENDED_PASSES, SYNC_JOB_TIMEOUT_MS, SYNC_ROUND_MS, type SyncHold } from "./sync.ts";
 import { claimSyncFolder, copyNotFound, ownsSyncFolder } from "./sync-folder.ts";
@@ -580,11 +581,17 @@ async function syncHeld(
 
   const limitBytes = await copyLimitBytes(services, datasourceId);
   const open = (file: string) =>
-    WorkingCopy.open({
-      file: join(folder, file),
-      base,
-      tempDirectory: join(folder, `${file}.tmp`),
-    });
+    WorkingCopy.open(
+      {
+        file: join(folder, file),
+        base,
+        tempDirectory: join(folder, `${file}.tmp`),
+      },
+      {
+        of: datasourceId,
+        ended: engineWarning(services.logger, "writing a synced copy", datasourceId),
+      },
+    );
   let copy: WorkingCopy;
   try {
     copy = await open(working.file);

@@ -3,6 +3,7 @@ import { mkdir, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { HostLauncher } from "../host/process.ts";
+import type { EngineEnd } from "../types.ts";
 import { Random } from "./random.ts";
 import {
   CATEGORIES,
@@ -36,6 +37,8 @@ import {
 export interface SampleDatabaseOptions {
   /** Seeds every random choice. The same seed and the same day give the same database. */
   seed?: number;
+  /** Told if the writer ends unexpectedly. */
+  engineEnded?: (end: EngineEnd) => void;
   /** When the database is made, in epoch milliseconds; now when absent. Only its UTC day matters. */
   now?: number;
 }
@@ -130,14 +133,19 @@ export async function createSampleDatabase(
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
     let rows: Record<string, number> = {};
-    const host = await writer.start(0, {}, async (child) => {
-      rows = await child.pipe.call(
-        "write",
-        temporary,
-        options.seed ?? 7,
-        options.now ?? Date.now(),
-      );
-    });
+    const host = await writer.start(
+      0,
+      {},
+      async (child) => {
+        rows = await child.pipe.call(
+          "write",
+          temporary,
+          options.seed ?? 7,
+          options.now ?? Date.now(),
+        );
+      },
+      { of: path, ended: options.engineEnded },
+    );
     await host.kill();
     await rename(temporary, path);
     return { path, rows };
