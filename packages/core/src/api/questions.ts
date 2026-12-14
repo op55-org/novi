@@ -17,6 +17,7 @@ import {
   idParamsSchema,
   instantSchema,
   personSummarySchema,
+  restoreVersionSchema,
 } from "./common.ts";
 
 /**
@@ -250,6 +251,15 @@ export const questionRoutes = {
     response: questionDependentsSchema,
     summary:
       "How many questions not in the trash are built directly on this one. Answered to someone who may put it in the trash (for a dashboard's own question, edit its dashboard) or change its query; `forbidden` to anyone else who may see it.",
+  }),
+  restoreVersion: defineRoute({
+    method: "POST",
+    path: "/api/v1/questions/:id/restore-version",
+    params: idParamsSchema,
+    body: restoreVersionSchema,
+    response: changedQuestionSchema,
+    summary:
+      "Saves the content of version over revision, keeping the question's current place and trash state.",
   }),
   movePreview: defineRoute({
     method: "GET",

@@ -99,8 +99,12 @@ beforeAll(async () => {
       name: `Question ${HOSTILE}`,
       description: `Described. ${HOSTILE}`,
       collectionId: collection.id,
-      query: world.native(`SELECT '${HOSTILE}' AS said`),
+      query: world.native(`SELECT '${COMPARED}' AS said`),
     },
+  });
+  await admin.ok(questionRoutes.update, {
+    params: { id: question.id },
+    body: { revision: question.revision, query: world.native(`SELECT '${HOSTILE}' AS said`) },
   });
   const filtered = await admin.ok(questionRoutes.create, {
     body: {
@@ -140,7 +144,7 @@ beforeAll(async () => {
       revision: dashboard.revision,
       name: `Board ${HOSTILE}`,
       description: HOSTILE,
-      parameters: [],
+      parameters: [{ id: "area", type: "text", slug: "area", name: "Area", default: COMPARED }],
       tabs: [],
       cards: [
         { id: newId(), tabId: null, kind: "text", text: HOSTILE, x: 0, y: 0, w: 4, h: 2 },
@@ -205,6 +209,36 @@ describe("results that hold metadata only", () => {
   it("do not offer run_query", async () => {
     const names = (await agent.listTools()).tools.map((tool) => tool.name);
     expect(names).not.toContain("run_query");
+  });
+
+  it("applies the same disclosure to the history and to one version", async () => {
+    const q = await callChecked("read_version", {
+      kind: "question",
+      id: ids.question,
+      revision: 1,
+    });
+    expect(q.value).toMatchObject({
+      data: { question: { query: null, description: null, drawing: null }, dashboard: null },
+    });
+    const old = await callChecked("read_version", {
+      kind: "dashboard",
+      id: ids.dashboard,
+      revision: 2,
+    });
+    expect(old.value).toMatchObject({
+      data: { dashboard: { filters: [{ name: "Area", default: null }], description: null } },
+    });
+    expect(JSON.stringify(old.value)).not.toContain(COMPARED);
+    const list = await callChecked("read_history", { kind: "dashboard", id: ids.dashboard });
+    expect(list.value).toMatchObject({ data: { entries: [{ revision: 2 }, { revision: 1 }] } });
+    expect(JSON.stringify(list.value)).not.toContain(COMPARED);
+    const sql = await callChecked("read_history", { kind: "question", id: ids.question });
+    expect(sql.value).toMatchObject({
+      data: {
+        entries: [{ changes: ["Changed the query"], comparison: null }, { changes: ["Created"] }],
+      },
+    });
+    expect(JSON.stringify(sql.value)).not.toContain(COMPARED);
   });
 
   it("leave out descriptions, profiles and value lists", async () => {
@@ -339,6 +373,49 @@ describe("results that hold rows", () => {
     expect(filtered.value).toMatchObject({
       data: { question: { sentence: expect.stringContaining(COMPARED) } },
     });
+  });
+
+  it("includes stored values in a version only with rows", async () => {
+    const sql = await callChecked("read_history", { kind: "question", id: ids.question, limit: 1 });
+    expect(sql.value).toMatchObject({
+      data: {
+        entries: [
+          {
+            comparison: {
+              before: expect.stringContaining(COMPARED),
+              after: expect.stringContaining(HOSTILE),
+            },
+          },
+        ],
+      },
+      nextCursor: expect.any(String),
+    });
+    const old = await callChecked("read_version", {
+      kind: "dashboard",
+      id: ids.dashboard,
+      revision: 2,
+    });
+    expect(old.value).toMatchObject({
+      data: {
+        dashboard: {
+          filters: [{ default: COMPARED }],
+          cards: expect.arrayContaining([
+            expect.objectContaining({
+              drawing: {
+                type: "line",
+                settings: { seriesSettings: { count: { axis: "own", title: COMPARED } } },
+              },
+            }),
+          ]),
+        },
+      },
+    });
+    const filtered = await callChecked("read_version", {
+      kind: "question",
+      id: ids.filtered,
+      revision: 1,
+    });
+    expect(JSON.stringify(filtered.value)).toContain(COMPARED);
   });
 
   it("give a card’s own drawing, including series names and axes", async () => {

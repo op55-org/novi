@@ -122,6 +122,10 @@ const SAMPLES: Record<
     kind: "dashboard",
     input: (thing, revision) => ({ params: { id: thing.id }, body: { revision } }),
   },
+  "POST /api/v1/dashboards/:id/restore-version": {
+    kind: "dashboard",
+    input: (thing, revision) => ({ params: { id: thing.id }, body: { revision, version: 1 } }),
+  },
   "POST /api/v1/dashboards/:id/restore": {
     kind: "dashboard",
     input: (thing, revision) => ({ params: { id: thing.id }, body: { revision } }),
@@ -140,6 +144,10 @@ const SAMPLES: Record<
   "POST /api/v1/questions/:id/trash": {
     kind: "question",
     input: (thing, revision) => ({ params: { id: thing.id }, body: { revision } }),
+  },
+  "POST /api/v1/questions/:id/restore-version": {
+    kind: "question",
+    input: (thing, revision) => ({ params: { id: thing.id }, body: { revision, version: 1 } }),
   },
   "POST /api/v1/questions/:id/restore": {
     kind: "question",

@@ -16,8 +16,9 @@ import type {
   StructuredQuery,
   TableMetadata,
 } from "@novi/core";
-import { idSchema, NoviError, querySchema, viewSortSchema } from "@novi/core";
+import { idSchema, NoviError, querySchema, questionRoutes, viewSortSchema } from "@novi/core";
 import {
+  compareVersions,
   extraStatement,
   hasErrors,
   hasValue,
@@ -25,6 +26,7 @@ import {
   outputColumns,
   requiredMetadata,
   resolve,
+  resolvedSentence,
   templateTags,
 } from "@novi/query";
 import type { WindowsFixture } from "@novi/viz/fixtures";
@@ -248,11 +250,90 @@ export class FakeQuestionApi {
     return this.wire.callsTo(method, path);
   }
 
+  private readonly past = new Map<string, Question[]>();
+
+  /** Reads with today's access. The save goes through the same checks and update as an edit. */
+  private history(call: Call, id: string, version: number | undefined, restore: boolean): Answer {
+    const current = this.questions.get(id);
+    const missing = refuse(
+      404,
+      "not-found",
+      "There is no such question, or you do not have access to it.",
+    );
+    if (!current || this.refusal(runOf(null, { questionId: id }))?.status === 403) return missing;
+    const versions = [current, ...(this.past.get(id) ?? [])];
+    const stamp = (q: Question) => ({
+      revision: q.revision,
+      at: q.updatedAt,
+      by: q.updatedBy,
+      restoredFrom: null,
+    });
+    const readable = (q: Question) =>
+      this.refusal(runOf(null, { questionId: id }), q)?.status !== 403;
+    const sentence = (q: Pick<Question, "query">) =>
+      q.query.type === "native"
+        ? null
+        : resolvedSentence(
+            resolve(q.query, questionMetadata(this.datasource, this.tables, {}).provider),
+          );
+    const snapshot = (q: Question) => ({ ...q, version: 1 as const });
+    if (version === undefined) {
+      const page = partOf(versions, call.query, `history-${this.person?.user.id}-${id}`, {
+        sizes: [10],
+      });
+      if (!page) return refuse(400, "invalid-request", "The cursor is not valid.");
+      return ok({
+        entries: page.items.map((q) => {
+          const before = versions.find((v) => v.revision === q.revision - 1);
+          const available = readable(q);
+          const summary =
+            available && before && readable(before)
+              ? compareVersions(snapshot(before), snapshot(q), {
+                  question: () => undefined,
+                  collection: (key) => this.collections.find((c) => c.id === key)?.name,
+                  sentence,
+                })
+              : { changes: [], query: null };
+          return { ...stamp(q), available, ...summary };
+        }),
+        nextCursor: page.nextCursor,
+      });
+    }
+    const past = versions.find((q) => q.revision === version);
+    if (!past || !readable(past)) return missing;
+    const { name, description, query, visualization, resultColumns } = past;
+    const canRestore = current.actions.edit && current.dashboardId === null;
+    if (!restore)
+      return ok({
+        ...stamp(past),
+        kind: "question",
+        canRestore,
+        question: { name, description, query, visualization, resultColumns },
+        sentence: sentence(past),
+      });
+    if (!canRestore) return this.mayNotChange(current);
+    if (call.body?.revision !== current.revision)
+      return refuse(409, "conflict", "Someone saved this question after you read it.");
+    const denied = this.refusal(runOf(query));
+    if (denied) return denied;
+    const body = questionRoutes.update.body?.safeParse({
+      name,
+      description,
+      query,
+      visualization,
+      revision: current.revision,
+    });
+    if (!body?.success)
+      return refuse(400, "invalid-request", "Check the question's name and settings.");
+    return this.route({ method: "PATCH", path: `/api/v1/questions/${id}`, body: body.data });
+  }
+
   /** Someone else saves a question: its next revision, with these changes. */
   saveAsSomeoneElse(id: string, changes: Partial<Question>): Question {
     const current = this.questions.get(id);
     if (!current) throw new Error(`No question ${id}.`);
     const next = { ...current, ...changes, revision: current.revision + 1 };
+    this.past.set(id, [current, ...(this.past.get(id) ?? [])]);
     this.questions.set(id, next);
     return next;
   }
@@ -418,8 +499,9 @@ export class FakeQuestionApi {
    * saved, `query` for one the page composed), or a query that does not
    * resolve, a function the engine lacks among its reasons.
    */
-  private refusal(run: QuestionRunCall): Answer | null {
-    const saved = run.questionId === null ? undefined : this.questions.get(run.questionId);
+  private refusal(run: QuestionRunCall, version?: Question): Answer | null {
+    const saved =
+      version ?? (run.questionId === null ? undefined : this.questions.get(run.questionId));
     if (run.questionId !== null && !saved) {
       return refuse(
         404,
@@ -616,6 +698,11 @@ export class FakeQuestionApi {
       return ok({ ok: true });
     }
     if (this.person === null) return refuse(401, "unauthenticated", "Sign in to continue.");
+    const history = /^GET \/api\/v1\/history\/question\/([^/]+)(?:\/(\d+))?$/.exec(route);
+    if (history?.[1])
+      return this.history(call, history[1], history[2] ? Number(history[2]) : undefined, false);
+    const restore = /^POST \/api\/v1\/questions\/([^/]+)\/restore-version$/.exec(route);
+    if (restore?.[1]) return this.history(call, restore[1], Number(body.version), true);
     if (route === "GET /api/v1/me") return ok(this.person);
     if (route === "GET /api/v1/datasources") {
       return ok({ datasources: [this.datasource, ...this.others.map((other) => other.source)] });
@@ -789,6 +876,7 @@ export class FakeQuestionApi {
       // The agent's draft it names is finished, not kept on the question.
       const { revision: _revision, draftId: _draftId, ...changes } = body;
       const next = { ...found, ...changes, revision: found.revision + 1 } as Question;
+      this.past.set(next.id, [found, ...(this.past.get(next.id) ?? [])]);
       this.questions.set(next.id, next);
       return ok(next);
     }

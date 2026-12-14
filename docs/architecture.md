@@ -118,7 +118,7 @@ The application database holds:
 | Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
 | Setting | Instance settings by key: site name, report time zone, week start, and how many days runs' records and the audit trail are kept. Session lifetimes are the operator's configuration; a choice of language is planned. A change is audited with each setting it changed, from what to what ("Audit trail kept: 730 days to 30 days" on Activity); a setting core declares a secret (`INSTANCE_SETTING_SECRETS`, beside the settings' schema, where every setting is declared one or the other) is recorded as changed, never with a value. The agents' settings are recorded by the same rule (`agents.settings`, `AGENT_SETTING_SECRETS`), a budget as one setting written a part at a time. |
 | Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
-| Revision | A snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). A dashboard's snapshot names the questions that belong to it by id and revision; their documents are in their own history. One thing keeps its last 100 snapshots, and none older than a year but its last; jobs prune them, never a save (`content/history.ts`). The age bound reads only snapshots a newer one follows (`superseded`, set by the next save), from where its batch before ended, so its cost follows what it removes; it never removes a question's snapshot that a dashboard's snapshot still there names. |
+| Revision | [History](#history) holds a snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). A dashboard's snapshot names the questions that belong to it by id and revision; their documents are in their own history. One thing keeps its last 100 snapshots, and none older than a year but its last; jobs prune them, never a save (`content/history.ts`). The age bound reads only snapshots a newer one follows (`superseded`, set by the next save), from where its batch before ended, so its cost follows what it removes; it never removes a question's snapshot that a dashboard's snapshot still there names. |
 | Audit event | Who did what to which entity, when, from where. Its kind is one of core's `AUDIT_ACTIONS` (the server's `audit` takes no other), and administrators read them on Admin → Activity (`GET /api/v1/activity`, decided in `access/activity.ts`): newest first in parts, by person (who did it, or whom it was done to) and by kind, each with the names of what it names as they are now, or as a deletion recorded them. The page has a sentence for every kind, and shows one it does not know by its name. Kept for the days an administrator sets, at least 30 (730 unless changed; or all of it): Activity, its only reader, goes back no further. |
 | Query execution | One row per run: who, what, duration, row count, cache hit, error code, and the rows and bytes the engine read (and billed) where it says. Kept for the days an administrator sets (90 unless changed; or all of them). Only the run that wrote one reads it back (an agent's `run_query`, for what was read and billed): nothing on a page lists runs, and agents' budgets are counted apart (`agent_usage`), so a shorter time removes only what an operator could query in the database. |
 | Server, share, claim, stored result | What servers on one database share of query work: each server that is up, its part of each source's statement limit, the statements claimed to run once, and results kept for every server ([Several servers](#several-servers)). |
@@ -265,6 +265,33 @@ The application database holds:
 - A collection above one the
   person may see, but that they may not see themselves, is in its path
   without its name: the web app shows it as a restricted collection.
+
+### History
+
+- A history belongs to a question or dashboard. Its list reads at most ten
+  snapshots in descending revision order and one more for the last
+  comparison. The cursor seals the last revision with the kind, id and
+  reader. `compareVersions` in the query library compares neighbours,
+  never across a gap. Card names and changes to their settings are judged
+  with today's access. A removed question of the dashboard's own keeps its
+  name where the removal itself archived that revision. Listing reads no
+  question history for a dashboard.
+- A question snapshot is version 1. A dashboard's version 1 embeds its own
+  questions, version 2 names their ids and revisions. Opening one reads
+  those pairs together. Cards from collections have no recorded question
+  revision and use the saved question as it stands today. A format Novi
+  cannot read keeps its author and time in the list but cannot be opened
+  or restored. A name or chart setting is read as stored.
+- Restoring passes the document through the input schema and save of an
+  edit, using the revision the reader saw as current. It writes another
+  revision, with the selected version's date in `revisions.restored_from`
+  so pruning that version leaves the event legible. The thing stays in
+  the collection it is in, and one in the trash is refused as an edit of
+  it is. A dashboard's own questions are restored
+  only through its save, each from its snapshot over its revision today.
+  A removed one comes back with its card. One missing, belonging elsewhere
+  or unreadable refuses the save. The usual rules for stored unavailable
+  cards, wiring and removal apply. The whole save commits together.
 
 ## Queries
 
@@ -4756,6 +4783,8 @@ and by the admin screens to explain):
 | --- | --- |
 | See a question or run it as saved | `view` on its collection, and `view` on every table it reads, including through questions it is built on. For a native question, or one built on one: `view` on the whole source, with no row policy. |
 | See a dashboard | `view` on its collection. Each card is then judged as its question; one the person may not see shows as unavailable, without its title or query. |
+| Read history or one version | Seeing the thing today. A question version also needs sight of what it reads today. Card titles, overrides and wires are withheld as on a dashboard, and a collection out of sight is unnamed. |
+| Restore a version | Seeing the thing, and what an edit of it needs: `edit` where it is, out of the trash. The restored queries need the access of a query the person composed, including for identical SQL. |
 | Build or change a query, preview it, or drill through | `query` on every table read; `native` for native queries. |
 | Edit a question's name, description, or chart; move or archive it | `edit` on its collection (and on the destination's, to move). |
 | Move, trash, or restore a collection | `edit` on it, on its parent (and on the destination, to move), and on every collection inside it. |
@@ -4944,7 +4973,7 @@ in [running.md](running.md#agents); adding a tool, in
 | Typed documents | Queries, visualization settings, parameters, and dashboard layouts are JSON documents with schemas in `core`. Every edit function of the query library is total, and `resolve` returns problems with paths and messages, so a model can correct itself. `sentence()` shows a person what an agent built in the product's words. | Exists |
 | Typed routes | Every route is a contract in `core`; each tool's input and output are zod schemas in `core` (`agent-tools.ts`), from which their JSON Schemas are derived. | Exists; an OpenAPI description of the routes is planned |
 | Who an agent is | An invocation travels with the person's subject (below). | Exists |
-| Tools | A registry in the services (`apps/server/src/agents`), eleven tools. | Exists |
+| Tools | A registry in the services (`apps/server/src/agents`), thirteen tools. | Exists |
 | Proposing and committing | Drafts, and a publish tool that needs its own scope. | Exists |
 | What leaves Novi | One choice per installation for outside clients: metadata only, or rows as well. | Exists; a choice per model provider is planned |
 | Budgets | Per token and per person, per day. | Exists for calls, statements, rows, bytes returned, bytes read; model usage is planned |
@@ -5025,6 +5054,7 @@ checker decides as for the person, then narrows:
 | `find_content` | `content:read` | metadata | Questions, dashboards, collections by words, a part at a time. With metadata only it searches names alone. |
 | `read_question` | `content:read` | metadata | One question with its query document, columns, chart type and revision. Only where results may hold rows does it give stored SQL, the values a built query compares with, the sentence and the full `drawing` with its settings. |
 | `read_dashboard` | `content:read` | metadata | Filters, tabs, cards, and its own questions. Only where results may hold rows does it give card text, link addresses and drawings of its own questions and card overrides. |
+| `read_history`, `read_version` | `content:read` | metadata | A question or dashboard's changes, a part at a time, or one revision. Change labels contain names. The two query texts or sentences, filter defaults, chart settings and free text are content. Neither tool runs data or publishes changes. |
 | `list_data_sources` | `content:read` | metadata | What the agent may read; whether questions can be built on each source; the languages queries may be written in by hand there, by the engine's own names; and whether it may send such queries. |
 | `list_tables` | `content:read` | metadata | Tables of a source, a part at a time. |
 | `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages. Profiles and value lists only where results may hold rows. |
@@ -5368,6 +5398,14 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. A data source whose tables are read offers "Ask a question" about it first (its tables on Browse data), then describing its tables. |
 | Sign-in | `/auth/*`, `/setup` | |
 
+- History on a question or dashboard reads ten changes at a time. A
+  past version opens over the page with its author and time in view.
+  Its own filter values and runs belong to that reading alone. It runs
+  like a draft, with no editing or saved changes. Leaving stops its
+  requests. A failed access check withdraws the version and its actions.
+- Restore sends the version chosen and the current revision seen on the
+  list together. A conflict opens the list afresh. A local draft stays
+  until the person confirms discarding it and the restore succeeds.
 - Features are folders (`features/questions`, `features/dashboards`, ...)
   over a design system (`ui/`); see [Design](design.md).
 - Menus, popovers, dialogs, tooltips, and lists attach to the page's body,
@@ -5774,7 +5812,11 @@ startup.
 
 - **Migrations** run at startup under an advisory lock, or as a separate
   `migrate` step, all of them in one transaction: one that fails leaves
-  the database as it was, and the error names the migration. A server is
+  the database as it was, and the error names the migration. A database
+  takes the migrations dated after the last one it has, so each is
+  numbered and dated after the one before it (`apps/server/drizzle`,
+  held by a test): one written on a branch takes its number and date when
+  it reaches main. A server is
   ready only when the schema is exactly the one it expects. Each
   migration records the release that made it (`settings`,
   `schema-release`), and a server of an older release refuses to start on

@@ -42,6 +42,14 @@ export const partShape = { nextCursor: cursorSchema.nullable() };
 /** A route parameter that is an id. */
 export const idParamsSchema = z.strictObject({ id: idSchema });
 
+/** The revision seen as current and the earlier version chosen from its history. */
+export const restoreVersionSchema = z.strictObject({
+  revision: z.number().int().positive(),
+  version: z.number().int().positive().max(2147483647),
+});
+/** What the reader confirmed in History, shared by questions and dashboards. */
+export type RestoreVersion = z.infer<typeof restoreVersionSchema>;
+
 /** A person as other people see them on content: who made it, who changed it. */
 export const personSummarySchema = z.strictObject({
   id: idSchema,
