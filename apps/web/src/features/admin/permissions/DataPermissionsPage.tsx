@@ -710,9 +710,11 @@ function AddException({
           group: t("Tables"),
         },
   );
+  const [chosenLabel, setChosenLabel] = useState<string>();
   const choose = (value: string) => {
     const next = places.get(value);
     if (next === undefined) return;
+    setChosenLabel(next.kind === "table" ? name(next.table).label : undefined);
     setPlace(next);
     const wider = widerLevel(
       [...grants.values()],
@@ -748,6 +750,7 @@ function AddException({
     >
       <PopoverTrigger asChild>
         <IconButton
+          className="ui-list-target ui-list-square"
           size="compact"
           label={t("Different access to a table or schema for {group}", { group: group.name })}
           icon={<Plus />}
@@ -772,7 +775,7 @@ function AddException({
                 level: dataLevelWords(level),
                 place:
                   place.kind === "table"
-                    ? tableWords(place.table)
+                    ? (chosenLabel ?? tableWords(place.table))
                     : t("the {schema} schema", { schema: place.schema.name }),
               }),
             );
@@ -789,7 +792,7 @@ function AddException({
             emptyText={t("No table or schema matches.")}
             currentLabel={
               place?.kind === "table"
-                ? tableWords(place.table)
+                ? (chosenLabel ?? tableWords(place.table))
                 : place
                   ? t("The {schema} schema", { schema: place.schema.name })
                   : undefined
@@ -805,7 +808,13 @@ function AddException({
             options={scopeChoices()}
           />
           <div className="perm-condition__actions">
-            <Button type="submit" variant="primary" size="compact" disabled={place === null}>
+            <Button
+              className="ui-list-target ui-list-square"
+              type="submit"
+              variant="primary"
+              size="compact"
+              disabled={place === null}
+            >
               {t("Add")}
             </Button>
           </div>

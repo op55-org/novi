@@ -1,4 +1,5 @@
-import type { Expr, Join, JoinSource, Stage } from "@novi/core";
+import type { Expr, Join, JoinSource, NativeSyntax, Stage } from "@novi/core";
+import { sqlName } from "./template.ts";
 
 /**
  * Names Novi assigns: of joins, custom columns, groupings, and aggregations.
@@ -98,8 +99,17 @@ type ListedTable = {
 };
 
 /** A table's name in the database, including its schema when it has one. */
-export function databaseName(table: Pick<ListedTable, "schema" | "name">): string {
-  return table.schema === null ? table.name : `${table.schema}.${table.name}`;
+export function databaseName(
+  table: Pick<ListedTable, "schema" | "name">,
+  syntax?: NativeSyntax,
+): string {
+  const part = (name: string) =>
+    /[."\x60[\]]/.test(name)
+      ? syntax
+        ? sqlName(name, syntax)
+        : `"${name.replaceAll('"', '""')}"`
+      : name;
+  return table.schema === null ? part(table.name) : `${part(table.schema)}.${part(table.name)}`;
 }
 
 /**
@@ -126,7 +136,7 @@ export function tableNames(
       names.add(id);
     }
   }
-  return (table: ListedTable) => {
+  const describe = (table: ListedTable) => {
     const qualifier = duplicates.has(place(table))
       ? databaseName(table)
       : options.showSchema || duplicates.has(key(table))
@@ -138,4 +148,32 @@ export function tableNames(
       detail: detail || undefined,
     };
   };
+  // A display name may itself look like another row's qualified label.
+  // Reserve the final wording, including every qualifier we have added.
+  const labels = new Map<string, ReturnType<typeof describe>>();
+  const taken = new Set<string>();
+  const described = tables.map(describe);
+  const counts = new Map<string, number>();
+  for (const { label } of described) counts.set(label, (counts.get(label) ?? 0) + 1);
+  const identity = (table: ListedTable) =>
+    JSON.stringify([table.datasourceId, table.schema, table.name]);
+  for (const [index, table] of tables.entries()) {
+    const id = identity(table);
+    if (labels.has(id)) continue;
+    let words = described[index] ?? describe(table);
+    const collides = (counts.get(words.label) ?? 0) > 1;
+    for (let n = 1; (n === 1 && collides) || taken.has(words.label); n++) {
+      const detail = [
+        sources.get(table.datasourceId),
+        databaseName(table),
+        n > 1 ? String(n) : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      words = { label: `${table.displayName} (${detail})`, detail };
+    }
+    taken.add(words.label);
+    labels.set(id, words);
+  }
+  return (table: ListedTable) => labels.get(identity(table)) ?? describe(table);
 }

@@ -9,8 +9,8 @@
 # source ends the reading, which the notice says is out of date until its
 # Refresh. A header
 # sorts every row in the database; the settings turn on the totals row and
-# group the rows in the database, and a group opens, reads on, and stays
-# open through Refresh. Then
+# group the rows in the database, and a group of 200,123 opens, stays
+# open through Refresh and reads to its end in two jumps. Then
 # each other place a table reads on: a dashboard's card, sorted, and the
 # card opened large in its order, Browse data, and the SQL editor; "Events by region and
 # kind", a table of 30 rows grouped with its totals; and "Every ticket",
@@ -126,7 +126,9 @@
   click=role=button[name="Close Settings"]
   # A group opens, and its rows read on as the table does.
   click=css=.viz-reading [role=row][aria-expanded="false"] .hg-toggle >> nth=0
-  expect=css=.viz-reading [role=row][aria-expanded="true"]
+  expect=css=.viz-reading [role=row][aria-expanded="true"]:has-text("Coast (200,123)")
+  expect=css=.viz-reading [role=treegrid][aria-rowcount="-1"]
+  expect=css=.viz-reading .viz__notice:has-text("About 100 thousand rows")
   expect-none=css=.viz-reading [aria-busy="true"]
   wait=600
   shot=09-group-open
@@ -146,6 +148,23 @@
   eval=(() => { document.querySelector(".viz-reading .hg-scroller").scrollTop = 0; })()
   expect=css=.viz-reading [role=row][aria-expanded="true"]:has-text("Coast")
   expect-none=css=.viz-reading [aria-busy="true"]
+  # The end of the bar reads past row 100,000. The list grows to the group's count.
+  eval=(() => { const bar = document.querySelector(".viz-reading .hg-scroller"); bar.scrollTop = bar.scrollHeight; })()
+  expect=css=.viz-reading .viz__notice:has-text("About 200 thousand rows")
+  expect=css=.viz-reading [role=treegrid][aria-rowcount="-1"]
+  expect-none=css=.viz-reading .hg-status:visible
+  expect-none=css=.viz-reading .hg-body [data-state]
+  eval=(() => { const row = document.querySelector('.viz-reading .hg-body [role=row][aria-level="2"][aria-setsize="-1"]'); if (!(row && Number(row.getAttribute("aria-posinset")) > 100000 && row.textContent.includes("Coast"))) throw new Error("No Coast row beyond the first jump."); })()
+  shot=10c-group-jump
+  # The last Coast row follows the column headings and its group. The grid now counts all
+  # 200,123 records, six group headers, one row of column headings and one of totals.
+  eval=(() => { const bar = document.querySelector(".viz-reading .hg-scroller"); bar.scrollTop = bar.scrollHeight; })()
+  expect=css=.viz-reading [role=row][aria-posinset="200123"][aria-setsize="200123"]:not([data-state]):has-text("Coast")
+  expect=css=.viz-reading [role=treegrid][aria-rowcount="200131"]
+  expect=css=.viz-reading .viz__notice:has-text("200,129 rows")
+  expect-none=css=.viz-reading .hg-status:visible
+  expect-none=css=.viz-reading .hg-body [data-state]
+  shot=10d-group-end
 
 # The question on a dashboard: its card reads on as it is scrolled.
 /dashboard/${LARGE_DASHBOARD}

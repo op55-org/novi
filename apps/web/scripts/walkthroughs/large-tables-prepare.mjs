@@ -81,7 +81,9 @@ function writeFile(path) {
     return ((mixed ^ (mixed >>> 14)) >>> 0) / 2 ** 32;
   };
   const kinds = ["order", "refund", "visit", "signup", "review"];
-  const regions = ["North", "South", "East", "West", "Coast", "Islands"];
+  // The first group by region spans two jumps of the table's scrollbar.
+  const coast = 200_123;
+  const regions = ["North", "South", "East", "West", "Islands"];
   const insert = db.prepare(
     `INSERT INTO ${TABLE} (id, happened_at, kind, region, amount) VALUES (?, ?, ?, ?, ?)`,
   );
@@ -95,7 +97,7 @@ function writeFile(path) {
       id,
       happenedAt,
       kinds[Math.floor(random() * kinds.length)],
-      regions[Math.floor(random() * regions.length)],
+      id <= coast ? "Coast" : regions[Math.floor(random() * regions.length)],
       amount,
     );
   }

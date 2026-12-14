@@ -624,6 +624,7 @@ export const clickhouse: Dialect = {
     strings: [{ quote: "'", backslash: true }],
     escapeStrings: false,
     dollarQuotes: true,
+    identifierCase: "exact",
     identifiers: ['"', "`"],
     identifierBackslash: true,
     dashCommentNeedsSpace: false,

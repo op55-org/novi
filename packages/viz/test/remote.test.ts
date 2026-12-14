@@ -165,6 +165,23 @@ describe("a table's source", () => {
     expect(rest.total).toBe(50);
   });
 
+  it("reaches a retained offset even when a skipped window gives no place", async () => {
+    const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS, maxSkip: 10, cut: 1 });
+    const source = tableSource({
+      columns: COLUMNS,
+      async read(ask, signal) {
+        const answer = await server.read(ask, signal);
+        // A single row after a skip does not tell where the run of equal keys began.
+        return ask.window.part === "rows" && ask.window.skip > 0
+          ? { ...answer, next: null }
+          : answer;
+      },
+    });
+    const window = await source.rows(request({ offset: 13, limit: 3 }), signal());
+    expect(values(window, "id")).toEqual([14, 15, 16]);
+    expect(server.asked.some(({ window }) => window.part === "rows" && window.skip > 0)).toBe(true);
+  });
+
   it("holds each kind of value as Herceg does: numbers, times, labels, and exact numbers with their digits", async () => {
     const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS });
     const source = tableSource({ columns: COLUMNS, read: server.read });
@@ -215,20 +232,18 @@ describe("a table's source", () => {
     expect(values(window, "name")[6]).toBeNull();
   });
 
-  it("gives Herceg's words for the server's refusals: an expired reading, a jump too far, a filter", async () => {
+  it("passes on the server's refusals: an expired reading, an unreachable window, a filter", async () => {
     const server = new WindowsFixture({ columns: COLUMNS, rows: ROWS, maxSkip: 10 });
     const source = tableSource({ columns: COLUMNS, read: server.read });
     const first = await source.rows(request({ limit: 5 }), signal());
 
+    const message = "The data source cannot reach these rows from the last ones read.";
+    server.fail(new NoviError("invalid-request", message, { details: { reading: "too-far" } }));
     const far = await refused(
-      source.rows(request({ snapshot: first.snapshot, offset: 30 }), signal()),
+      source.rows(request({ snapshot: first.snapshot, offset: 12 }), signal()),
     );
-    // Refused on its own, in the reading's words: served once the rows before it are read.
     expect(far).toBeInstanceOf(GridSourceError);
-    expect(far).toMatchObject({
-      code: "window-refused",
-      message: expect.stringMatching(/more than 10 rows past the last ones read/),
-    });
+    expect(far).toMatchObject({ code: "window-refused", message });
     server.expireAll();
     const expired = await refused(
       source.rows(request({ snapshot: first.snapshot, offset: 5 }), signal()),
@@ -888,7 +903,7 @@ describe("a table drawn from an answer, grouped by a whole number past 2^53", ()
 });
 
 describe("a reading's length", () => {
-  it("is the estimate until its end is read, of rows and not of groups", async () => {
+  it("estimates every list within reach until its last window gives the total", async () => {
     const server = new WindowsFixture({ columns: KEYS, rows: KEY_ROWS, estimate: 300 });
     const source = tableSource({ columns: KEYS, read: server.read });
     const first = await source.rows(request({ fields: ["id"], limit: 10 }), signal());
@@ -899,17 +914,15 @@ describe("a reading's length", () => {
     );
     expect(last.total).toBe(30);
     expect(last.estimate).toBeUndefined();
-    const groups = await source.rows(
-      request({ query: { ...QUERY, group: { by: ["team"], aggregate: [] } }, fields: ["team"] }),
-      signal(),
-    );
-    expect(groups.estimate).toBeUndefined();
-    // None from the server: the list grows as it is read.
+    // No statistics from the server: a jump from the last place, for rows and groups alike.
     const none = new WindowsFixture({ columns: KEYS, rows: KEY_ROWS });
     const unknown = tableSource({ columns: KEYS, read: none.read });
-    expect(
-      (await unknown.rows(request({ fields: ["id"], limit: 10 }), signal())).estimate,
-    ).toBeUndefined();
+    const rows = await unknown.rows(request({ fields: ["id"], limit: 10 }), signal());
+    expect(rows).toMatchObject({ total: null, estimate: 10 + none.maxSkip });
+    expect(unknown.estimate()).toBeNull();
+    const query = { ...QUERY, group: { by: ["team"], aggregate: [] } };
+    const groups = await unknown.rows(request({ query, fields: ["team"], limit: 1 }), signal());
+    expect(groups).toMatchObject({ total: null, estimate: 1 + none.maxSkip });
   });
 
   it("stands for no more rows than a jump reaches, which every row of it is read from", async () => {
@@ -992,6 +1005,127 @@ describe("a reading's length", () => {
     // Not a failure: nothing offers to try again.
     expect(model.status.failed).toBe(0);
     expect(model.status.error).toBeNull();
+    model.dispose();
+  });
+});
+
+describe("a group's list", () => {
+  const count = 200_123;
+  const team = (length: number, maxSkip = 100_000) =>
+    new WindowsFixture({
+      columns: KEYS,
+      rows: Array.from({ length }, (_, i) => ({ id: i + 1, team: "A", key: 1 })),
+      maxSkip,
+    });
+
+  /** Wait for the rows in view and the block ahead. A refusal ends the wait too. */
+  const settled = async (model: RemoteGridModel) => {
+    await until(() => {
+      const { loading, refused, error } = model.status;
+      if (refused !== null || error !== null) return true;
+      const { rowEnd } = model.visibleRange({ rows: 0, columns: 0 });
+      return loading === 0 && rowEnd > 0 && model.row(rowEnd - 1).kind !== "placeholder";
+    });
+    expect(model.status.refused).toBeNull();
+    expect(model.status.error).toBeNull();
+  };
+
+  const open = async (server: WindowsFixture) => {
+    const model = gridOver(server, KEYS, ["id"], {
+      query: { group: { by: ["team"], aggregate: [] } },
+      blockSize: 512,
+    });
+    await until(() => model.row(0).kind === "group");
+    expect(model.row(0)).toMatchObject({ rows: server.rows.length });
+    model.setExpanded(["A"], true);
+    await settled(model);
+    expect(model.row(1).kind).toBe("row");
+    return model;
+  };
+
+  it.each(["scrollbar", "Control End"])("reads 200,123 rows to the end by %s", async (how) => {
+    const server = team(count);
+    const model = await open(server);
+    const end = model.rowCount - 1;
+    expect(end).toBeGreaterThan(server.maxSkip);
+    expect(end).toBeLessThan(count);
+    expect(model.estimatedRowCount).toBe(end + 1);
+    expect(model.exactRowCount).toBeNull();
+    const jump = async (to: number) => {
+      if (how === "scrollbar") model.scrollTo({ top: model.contentHeight });
+      else model.moveFocus("last");
+      await settled(model);
+      expect(model.rowValues(to)("id")).toBe(to);
+      if (how === "Control End") expect(model.focus?.rowIndex).toBe(to);
+    };
+    await jump(end);
+    expect(model.rowCount).toBe(count + 1);
+    await jump(count);
+    expect(model.exactRowCount).toBe(count + 1);
+    expect(model.estimatedRowCount).toBeNull();
+    expect(server.asked.some(({ window }) => window.part === "rows" && window.skip > 90_000)).toBe(
+      true,
+    );
+    model.dispose();
+  });
+
+  it("reads the groups inside a group three levels deep, then the last group's rows", async () => {
+    const server = team(350, 100);
+    const model = gridOver(server, KEYS, ["id"], {
+      query: { group: { by: ["team", "key", "id"], aggregate: [] } },
+      blockSize: 32,
+    });
+    await until(() => model.row(0).kind === "group");
+    model.setExpanded(["A"], true);
+    await settled(model);
+    model.setExpanded(["A", 1], true);
+    await settled(model);
+    expect(model.estimatedRowCount).toBeLessThan(352);
+    for (let step = 0; step < 4 && model.exactRowCount === null; step++) {
+      model.moveFocus("last");
+      await settled(model);
+    }
+    expect(model.exactRowCount).toBe(352);
+    expect(model.row(351)).toMatchObject({ kind: "group", key: ["A", 1, 350] });
+    model.setExpanded(["A", 1, 350], true);
+    model.moveFocus("last");
+    await settled(model);
+    expect(model.rowValues(352)("id")).toBe(350);
+    model.dispose();
+  });
+
+  it("never shows rows past the group's count when the estimate exceeds it", async () => {
+    const server = team(2_100);
+    server.estimate = 10_000;
+    const model = await open(server);
+    expect(model.estimatedRowCount).toBe(2_101);
+    model.moveFocus("last");
+    await settled(model);
+    expect(model.exactRowCount).toBe(2_101);
+    expect(model.rowValues(2_100)("id")).toBe(2_100);
+    model.dispose();
+  });
+
+  it("keeps an estimated list and the row in view through Refresh, with fresh places", async () => {
+    const server = team(8_000, 1_000);
+    const model = await open(server);
+    model.scrollTo({ top: model.contentHeight });
+    await settled(model);
+    const row = model.visibleRange({ rows: 0, columns: 0 }).rowStart;
+    expect(row).toBeGreaterThan(server.maxSkip);
+    const length = model.estimatedRowCount;
+    expect(length).toBeGreaterThan(row);
+    const before = server.asked.length;
+    server.expireAll();
+    const release = server.hold();
+    model.refresh();
+    expect(model.estimatedRowCount).toBe(length);
+    release();
+    await settled(model);
+    expect(server.asked.slice(before).some(({ window }) => window.part === "rows")).toBe(true);
+    expect(model.visibleRange({ rows: 0, columns: 0 }).rowStart).toBe(row);
+    expect(model.rowValues(row)("id")).toBe(row);
+    expect(model.estimatedRowCount).toBeGreaterThan(row);
     model.dispose();
   });
 });

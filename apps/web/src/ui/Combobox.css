@@ -40,7 +40,13 @@
 }
 
 .ui-listbox {
-  max-height: min(320px, calc(var(--radix-popover-content-available-height, 400px) - 48px));
+  /* Give collision detection room to flip before shrinking past a
+     whole option and its boundary. */
+  max-height: min(
+    320px,
+    calc(100dvh - 68px),
+    max(160px, calc(var(--radix-popover-content-available-height, 400px) - 48px))
+  );
   padding: var(--space-1);
   overflow-y: auto;
   overscroll-behavior: contain;

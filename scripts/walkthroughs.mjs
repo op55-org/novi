@@ -105,6 +105,13 @@ const WALKTHROUGHS = [
     viewportOnly: true,
     needs: ["sql"],
   },
+  {
+    name: "value-axis",
+    script: "value-axis.steps",
+    sizes: "laptop,phone",
+    viewportOnly: true,
+    prepare: { script: "value-axis-prepare.mjs" },
+  },
   { name: "waterfall", script: "waterfall.steps", sizes: "desktop", viewportOnly: true },
   {
     name: "content",
@@ -244,6 +251,7 @@ const WALKTHROUGHS = [
     viewportOnly: true,
     prepare: { script: "large-tables-prepare.mjs", dataDir: true },
   },
+  { name: "tables-in-parts", script: "tables-in-parts.mjs" },
 ];
 
 function parseArgs(argv) {
@@ -621,21 +629,34 @@ async function installation(theme, walkthroughs, options) {
           : { ...session, ...variables, NOVI_SCREENSHOT_SETUP_TOKEN: "" };
         const walked = await run(
           process.execPath,
-          [
-            "scripts/screenshot.mjs",
-            "--base",
-            server.base,
-            "--sizes",
-            each.sizes,
-            "--themes",
-            theme,
-            "--strict",
-            ...(each.viewportOnly ? ["--viewport-only"] : []),
-            "--out",
-            join(out, each.name),
-            "--script",
-            join("scripts/walkthroughs", each.script),
-          ],
+          each.script.endsWith(".mjs")
+            ? [
+                join("scripts/walkthroughs", each.script),
+                "--base",
+                server.base,
+                "--themes",
+                theme,
+                "--strict",
+                "--data-dir",
+                dataDir,
+                "--out",
+                join(out, each.name),
+              ]
+            : [
+                "scripts/screenshot.mjs",
+                "--base",
+                server.base,
+                "--sizes",
+                each.sizes,
+                "--themes",
+                theme,
+                "--strict",
+                ...(each.viewportOnly ? ["--viewport-only"] : []),
+                "--out",
+                join(out, each.name),
+                "--script",
+                join("scripts/walkthroughs", each.script),
+              ],
           { cwd: WEB, env, log },
         );
         outcome(walked.code === 0);
