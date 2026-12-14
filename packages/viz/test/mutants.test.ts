@@ -646,7 +646,7 @@ describe("the third re-check's charts made to be wrong", () => {
 });
 
 describe("Herceg's own account of what it left out", () => {
-  it("a line whose issues blame Count for the row it leaves out for its Month fails by Herceg's report alone", async () => {
+  it("a line whose issues blame Count for the row it leaves out for its Month fails by both the picture and Herceg's report", async () => {
     const result = crossResults().find(
       (entry) => entry.name === "count by month, month missing in a row",
     )?.result;
@@ -671,6 +671,7 @@ describe("Herceg's own account of what it left out", () => {
       };
     });
     expect(faultsOf(mutant, "line", result, {})).toEqual([
+      'its picture says "1 row not shown (missing Month).", which its drawing does not',
       "Herceg leaves 1 rows of line out for their month (1 rows missing-value); its issues count 0",
     ]);
   });

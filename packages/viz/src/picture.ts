@@ -13,6 +13,7 @@ import type {
 } from "./contracts.ts";
 import { chartToSVG, type Drawn, drawingToSVG, drawWith } from "./draw.ts";
 import { noticeTexts } from "./notices.ts";
+import { omissionNotices } from "./omissions.ts";
 import { type ResultStats, resultStats } from "./stats.ts";
 import { pictureColors, STATIC_FONT } from "./theme.ts";
 import { english, type Translate, wordsOf } from "./words.ts";
@@ -186,8 +187,6 @@ export function drawPicture(
     height - top - notesHeight(notesOf(first.notices)) - PAD / 2,
   );
   const drawn = drawWith(implementation, type, result, stored, context(room), stats);
-  const notes = notesOf(drawn.notices);
-  const total = Math.max(height, Math.ceil(top + room + notesHeight(notes) + PAD / 2));
   const colors = pictureColors(options.theme);
 
   const parts: string[] = [];
@@ -205,7 +204,11 @@ export function drawPicture(
     drawn.drawing.kind === "tile"
       ? { x: 0, y: top, width, height: room }
       : { x: INSET, y: top, width: width - 2 * INSET, height: room };
-  parts.push(drawingPart(drawn, result, context(room), box, colors, measureText, say));
+  const notices = [...drawn.notices];
+  parts.push(drawingPart(drawn, result, context(room), box, colors, measureText, say, notices));
+  // Only the finished layout knows which axes fit at the picture's width.
+  const notes = notesOf(notices);
+  const total = Math.max(height, Math.ceil(top + room + notesHeight(notes) + PAD / 2));
   y = top + room + PAD / 2;
   for (const lines of notes) {
     for (const line of lines) {
@@ -216,7 +219,7 @@ export function drawPicture(
   }
 
   const described = drawn.drawing.kind === "tile" ? spoken(drawn.drawing, say) : "";
-  const description = [described, ...noticeTexts(drawn.notices), when].filter(Boolean).join(" ");
+  const description = [described, ...noticeTexts(notices), when].filter(Boolean).join(" ");
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${total}"`,
     ` viewBox="0 0 ${width} ${total}" role="img"`,
@@ -228,7 +231,7 @@ export function drawPicture(
     "</svg>",
   ].join("");
   refuseActive(svg);
-  return { svg, width, height: total, notices: drawn.notices };
+  return { svg, width, height: total, notices };
 }
 
 /**
@@ -283,6 +286,7 @@ function drawingPart(
   colors: Colors,
   measureText: MeasureText,
   say: Translate,
+  notices: Notice[],
 ): string {
   const measure = inPictureFont(measureText);
   const { drawing } = drawn;
@@ -290,7 +294,10 @@ function drawingPart(
   if (drawing.kind === "chart") {
     // The picture's title is drawn over it, once.
     const { title: _title, ...options } = drawing.options;
-    return placed(chartToSVG({ ...drawing, options }, size, measureText), box);
+    const svg = chartToSVG({ ...drawing, options }, size, measureText, (report) => {
+      notices.push(...omissionNotices(report, drawing, result, say));
+    });
+    return placed(svg, box);
   }
   if (drawing.kind === "tile") return tilePart(drawing, box, colors, measure, say);
   return placed(drawingToSVG(drawn, result, context), box);

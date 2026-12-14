@@ -4081,6 +4081,14 @@ cell's empty place, a radar's spoke at its center): every measure's field
 expects its missing values (`fieldRules`, Herceg's `expectMissing`), so
 Herceg counts none of them, and its description, an export, and a
 picture say of rows left out only what the notices say.
+
+Only the finished layout knows which axes fit. The web app reads
+`getOmissions()` after each render and a picture reads the report from
+its own SVG. `omissionNotices` adds omitted axes, layers and any other
+omissions by mark to the usual notices below the drawing. Counts belong
+to one mark and unit at a time. Herceg names the omitted axes in the
+chart's accessible description too.
+
 `packages/viz/test/accounting.ts` reads what each mark hands Herceg by
 Herceg's own rules, `prepared.ts` that it holds the result's values
 exactly, and `read.ts` and `placed.ts` the SVG Herceg draws of it against
@@ -4135,7 +4143,7 @@ settings, by the registry alone (`drawPicture`, `Visualization`'s
 | Theme | The mode on screen, in literal colors on Novi's card surface. |
 | Title | The settings' title, else the question's or card's name; the settings' description under it. Novi's text over the drawing, as a card's or a question page's title is the page's own on screen, not Herceg's title in the chart. Wrapped to the width, three lines at most, measured as Herceg measures: in a page, the page's fonts (`measurer(document)`), and Herceg's estimate without one; the chart in it lays out its words with the same measure. |
 | Drawing | Drawn again at the room left, with no title of its own: a chart's Herceg static SVG (its legend among it), a tile written by Novi, or a self-drawn visualization's `toSVG`. Each item of a chart carries its tooltip as a title (Herceg's `tooltip: "title"`), which a viewer shows under the pointer; a chart Herceg titles none of (more than 5,000 items, or more candles than the plot is wide) is drawn without them. |
-| Notices | Every notice the drawing says of itself (`Drawn.notices`), under it in its words, wrapped, in the quieter ink, which holds 4.5:1 on the surface in both modes. Herceg's own caption of what it left out (`omissionCaption`) is not drawn: Novi's notices say more. |
+| Notices | The drawing's notices (`Drawn.notices`) and omissions at the picture's size, wrapped under it in quieter ink with 4.5:1 contrast in both modes. Novi draws one list including what Herceg reports. |
 | File | `<name>.svg` or `<name>.png`, the question's name without what file systems refuse. |
 
 The document says how it looks in presentation attributes alone: no
