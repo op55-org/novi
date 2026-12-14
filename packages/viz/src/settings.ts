@@ -161,6 +161,23 @@ export class SettingsReader {
   }
 
   /**
+   * One of `names`, the columns a picker holds, stored by name
+   * (`MemberControl`): the stored one while the picker holds it, else the
+   * first, or null where it holds none. A stored name it no longer holds
+   * is said where `used`, since what was set for that column is then read
+   * for another; where nothing reads the setting it is passed over.
+   */
+  member(key: string, names: readonly string[], used: boolean): string | null {
+    const value = this.stored[key];
+    const first = names[0] ?? null;
+    if (value === undefined || value === null) return first;
+    if (typeof value !== "string") return this.wrong(key, first);
+    if (names.includes(value)) return value;
+    if (used) this.unfit(key, value);
+    return first;
+  }
+
+  /**
    * A stored column the result no longer has: `gone` where it chose what a
    * part of the drawing shows, `dropped` where it was one of a list that
    * keeps the rest.
@@ -410,14 +427,32 @@ export function readAxes(
   };
 }
 
-/** A goal line across the value axis. */
+/** A goal line across the value axis of the measure it is for. */
 export interface GoalSettings {
   goal: number | null;
   goalLabel: string;
+  /**
+   * The measure the goal is for, by its column's name: the line reads on
+   * that measure's axis. The first where none is stored or the stored one
+   * is no longer drawn. Null on a chart whose measures all read on one
+   * axis, where a goal is that axis'.
+   */
+  goalFor: string | null;
 }
 
-export function readGoal(reader: SettingsReader): GoalSettings {
-  return { goal: reader.number("goal", null), goalLabel: reader.text("goalLabel", "Goal") };
+/**
+ * A chart's goal. `apart` are its measures where they can read on
+ * different axes, in the chart's order, and none where they cannot: the
+ * goal is then for no one of them.
+ */
+export function readGoal(reader: SettingsReader, apart: readonly string[] = []): GoalSettings {
+  const goal = reader.number("goal", null);
+  return {
+    goal,
+    goalLabel: reader.text("goalLabel", "Goal"),
+    // With one measure the goal is its own, whatever is stored.
+    goalFor: reader.member("goalFor", apart, goal !== null && apart.length > 1),
+  };
 }
 
 // Shared panel sections.
@@ -470,8 +505,24 @@ export const legendControl = (): PanelControl => ({
   ],
 });
 
-export const goalControls = (): PanelControl[] => [
+/**
+ * A goal's controls. `measures` is the key of the picker holding the
+ * chart's measures where they can read on different axes: the goal is
+ * then asked which it is for.
+ */
+export const goalControls = (measures?: string): PanelControl[] => [
   { kind: "number", key: "goal", label: "Goal line" },
+  ...(measures === undefined
+    ? []
+    : [
+        {
+          kind: "member" as const,
+          key: "goalFor",
+          label: "Goal for",
+          of: measures,
+          visibleWhen: { key: "goal", set: true as const },
+        },
+      ]),
   {
     kind: "text",
     key: "goalLabel",

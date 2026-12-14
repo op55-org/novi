@@ -153,6 +153,66 @@ describe("the panel's fields", () => {
     expect(await screen.findByLabelText("Goal label")).toBeTruthy();
   });
 
+  it("asks which measure a goal is for only with a goal and several measures, by the names the chart shows", async () => {
+    let stored: StoredSettings = {};
+    function Kept({ start }: { start: StoredSettings }) {
+      const [settings, setSettings] = useState(start);
+      stored = settings;
+      return (
+        <VisualizationSettings
+          result={fixtures.revenueByMonth()}
+          type="line"
+          settings={settings}
+          onChange={setSettings}
+        />
+      );
+    }
+    const start = {
+      y: ["sum_total", "count"],
+      seriesSettings: { count: { title: "Orders placed" } },
+      curve: "step",
+    };
+    const user = userEvent.setup();
+    const { unmount } = renderWithRegistry(<Kept start={start} />);
+    const goal = await screen.findByLabelText("Goal line");
+    expect(screen.queryByLabelText("Goal for")).toBeNull();
+    await user.type(goal, "500");
+    const whose = await screen.findByLabelText("Goal for");
+    expect(whose.textContent).toContain("Sum of Total");
+    await user.click(whose);
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+      "Sum of Total",
+      "Orders placed",
+    ]);
+    await user.click(screen.getByRole("option", { name: "Orders placed" }));
+    await waitFor(() => expect(stored).toEqual({ ...start, goal: 500, goalFor: "count" }));
+    // A setting that holds a stored value says so in its name.
+    expect((await screen.findByLabelText("Goal for, changed")).textContent).toContain(
+      "Orders placed",
+    );
+    unmount();
+
+    // One measure: the goal is its own, whatever was stored.
+    const one = renderWithRegistry(
+      <Kept start={{ y: ["sum_total"], goal: 500, goalFor: "count" }} />,
+    );
+    await screen.findByLabelText("Goal label");
+    expect(screen.queryByLabelText(/^Goal for/)).toBeNull();
+    expect(screen.queryByRole("note")).toBeNull();
+    one.unmount();
+
+    // A measure the chart no longer draws: said, shown as the first, and left stored.
+    const gone = { y: ["sum_total", "count"], goal: 500, goalFor: "avg_total" };
+    renderWithRegistry(<Kept start={gone} />);
+    expect((await screen.findByRole("note")).textContent).toContain(
+      "Goal for: Average of Total can no longer be used there.",
+    );
+    expect((await screen.findByLabelText("Goal for, changed")).textContent).toContain(
+      "Sum of Total",
+    );
+    expect(stored).toEqual(gone);
+  });
+
   it("offers no order or way out for the only measure, and both for two", async () => {
     renderWithRegistry(
       <Panel result={fixtures.revenueByMonth()} type="line" start={{ y: ["sum_total"] }} />,

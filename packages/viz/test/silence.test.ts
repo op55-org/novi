@@ -41,6 +41,8 @@ function wrongValues(control: PanelControl): Json[] {
       return control.max === 1
         ? ["no_such_column", 7]
         : ["no_such_column", ["no_such_column"], [7]];
+    case "member":
+      return [7];
     case "bands":
       return [
         "high",

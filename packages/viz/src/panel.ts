@@ -68,6 +68,12 @@ export function shownWhen<C extends VizColumn>(
         : (when.in ?? []).some((allowed) => allowed === value);
     if (!holds) return false;
   }
+  // One of several the chart reads: where it reads none, or has one to choose among, nothing is asked.
+  if (control.kind === "member") {
+    return (
+      typeof context.resolved(control.key) === "string" && membersOf(control, context).length > 1
+    );
+  }
   if (control.kind !== "column") return true;
   const taken = fitting(control, context);
   const held = heldBy(context, control.key);
@@ -170,6 +176,25 @@ export interface ColumnControl {
   advanced?: boolean | undefined;
 }
 
+/**
+ * One of the columns a picker holds, stored by its name: which of a
+ * chart's measures a goal is for. It is asked only while the chart reads
+ * it (its setting resolved to a column) and that picker holds more than
+ * one (`shownWhen`), and offers them in the picker's order (`membersOf`)
+ * under the names the chart shows them by. A stored name the picker no
+ * longer holds is said and stays stored; the chart reads the first.
+ */
+export interface MemberControl {
+  kind: "member";
+  key: string;
+  label: string;
+  help?: string | undefined;
+  /** The key of the picker whose columns it chooses among. */
+  of: string;
+  visibleWhen?: PanelVisibility | undefined;
+  advanced?: boolean | undefined;
+}
+
 /** A color: a hex value, or null for the automatic one. */
 export interface ColorControl {
   kind: "color";
@@ -232,6 +257,7 @@ export interface PerColumnControl {
 export type PanelControl =
   | PanelFormControl<Exclude<FormControl, { kind: "secret" | "listed" }>>
   | ColumnControl
+  | MemberControl
   | ColorControl
   | FormatControl
   | BandsControl
@@ -426,6 +452,11 @@ function valuesOf(stats: ResultStats, column: VizColumn): number {
   const { distinct, distinctCapped, missing } = statsOf(stats, column.name);
   if (distinctCapped) return Number.POSITIVE_INFINITY;
   return distinct + (missing > 0 ? 1 : 0);
+}
+
+/** The columns a member control chooses among: what its picker holds, in that order. */
+export function membersOf(control: MemberControl, state: PanelState): string[] {
+  return heldBy(state, control.of);
 }
 
 /** The column names a setting resolved to, as a picker holds them. */

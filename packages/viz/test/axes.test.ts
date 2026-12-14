@@ -6,8 +6,11 @@ import {
   type ChartDrawing,
   drawPicture,
   english,
+  membersOf,
   omissionNotices,
+  resultStats,
   type StoredSettings,
+  shownWhen,
 } from "../src/index.ts";
 import { axisMap, readDrawing } from "./drawn.ts";
 import { faultsOf } from "./every.ts";
@@ -337,22 +340,219 @@ describe("a measure on its own axis", () => {
     });
   }
 
-  it("places the goal on the first measure’s own scale", async () => {
-    const result = sales("names");
-    const drawing = (
-      await draw("line", result, {
-        y: ["rate", "orders", "revenue"],
-        goal: 0.15,
+  // Revenue reads on the left, Orders on the right, Conversion on an axis of
+  // its own: their sizes are each more than tenfold apart.
+  const three = ["revenue", "orders", "rate"];
+  const goals: {
+    name: string;
+    type?: string;
+    y: string[];
+    goal: number;
+    goalFor?: string;
+    series?: Record<string, { axis: string }>;
+    /** The measure the goal is drawn for (none where all share one axis), and the axis it reads on. */
+    reads: [measure: string | null, axis: "left" | "right" | "Conversion"];
+    /** The goal as the picture's description writes it. */
+    written: string;
+    /** The stored measure the chart no longer draws, where that is said. */
+    said?: string;
+  }[] = [
+    {
+      name: "one measure",
+      y: ["revenue"],
+      goal: 600000,
+      reads: ["revenue", "left"],
+      written: "600,000",
+    },
+    {
+      name: "one measure, another stored",
+      y: ["revenue"],
+      goal: 600000,
+      goalFor: "orders",
+      reads: ["revenue", "left"],
+      written: "600,000",
+    },
+    {
+      name: "two, unset",
+      y: ["revenue", "rate"],
+      goal: 600000,
+      reads: ["revenue", "left"],
+      written: "600,000",
+    },
+    {
+      name: "two, the second's",
+      y: ["revenue", "rate"],
+      goal: 0.15,
+      goalFor: "rate",
+      reads: ["rate", "right"],
+      written: "15.0%",
+    },
+    {
+      name: "two, unset, the first on the right",
+      y: ["rate", "revenue"],
+      goal: 0.15,
+      reads: ["rate", "right"],
+      written: "15.0%",
+    },
+    {
+      name: "two on the shared axes by choice, the first on the right",
+      y: ["orders", "revenue"],
+      goal: 350,
+      series: { orders: { axis: "right" } },
+      reads: ["orders", "right"],
+      written: "350",
+    },
+    {
+      name: "three, unset",
+      y: three,
+      goal: 600000,
+      reads: ["revenue", "left"],
+      written: "600,000",
+    },
+    {
+      name: "three, the left's",
+      y: three,
+      goal: 600000,
+      goalFor: "revenue",
+      reads: ["revenue", "left"],
+      written: "600,000",
+    },
+    {
+      name: "three, the right's",
+      y: three,
+      goal: 350,
+      goalFor: "orders",
+      reads: ["orders", "right"],
+      written: "350",
+    },
+    {
+      name: "three, the own axis'",
+      y: three,
+      goal: 0.15,
+      goalFor: "rate",
+      reads: ["rate", "Conversion"],
+      written: "15.0%",
+    },
+    {
+      name: "three, unset, the first on its own axis",
+      y: ["rate", "orders", "revenue"],
+      goal: 0.15,
+      reads: ["rate", "Conversion"],
+      written: "15.0%",
+    },
+    {
+      name: "a measure the chart no longer draws",
+      y: ["revenue", "rate"],
+      goal: 350,
+      goalFor: "orders",
+      reads: ["revenue", "left"],
+      written: "350",
+      said: "Goal for: Orders can no longer be used there.",
+    },
+    {
+      name: "a measure the results no longer have",
+      y: three,
+      goal: 350,
+      goalFor: "items",
+      reads: ["revenue", "left"],
+      written: "350",
+      said: "Goal for: items can no longer be used there.",
+    },
+    {
+      name: "bars share one axis",
+      type: "bar",
+      y: ["revenue", "orders"],
+      goal: 350,
+      goalFor: "orders",
+      reads: [null, "left"],
+      written: "350",
+    },
+  ];
+  for (const { name, type = "line", y, goal, goalFor, series, reads, written, said } of goals) {
+    it(`draws a goal for its measure, on that measure's axis: ${name}`, async () => {
+      const result = sales("names");
+      const stored = {
+        y,
+        goal,
         goalLabel: "Target",
-      })
-    ).drawing as ChartDrawing;
-    const read = readDrawing(render(drawing, result));
-    const map = axisMap(read, 1);
-    if (!map) throw new Error("No percentage axis");
-    expect(map(read.writings.find((word) => word.text === "Target")?.y ?? 0)).toBeCloseTo(0.15, 1);
-    expect(drawing.options.marks.find((mark) => mark.spec?.id === "goal")?.spec).toMatchObject({
-      axis: "Conversion",
+        ...(goalFor === undefined ? {} : { goalFor }),
+        ...(series === undefined ? {} : { seriesSettings: series }),
+      };
+      const drawn = await draw(type, result, stored);
+      const drawing = drawn.drawing as ChartDrawing;
+      const [measure, axis] = reads;
+      expect((drawn.settings as { goalFor: string | null }).goalFor).toBe(measure);
+      const rule = drawing.options.marks.find((mark) => mark.spec?.id === "goal")?.spec;
+      expect((rule as { axis?: string } | undefined)?.axis ?? "left").toBe(axis);
+      // The line stands at the goal against the ticks of that axis, and no other.
+      const svg = render(drawing, result);
+      const read = readDrawing(svg);
+      const map = axisMap(read, axis === "Conversion" ? 1 : axis);
+      if (!map) throw new Error(`No ticks on ${axis}`);
+      const at = read.writings.find((word) => word.text === "Target")?.y;
+      if (at === undefined) throw new Error("The goal's name is not written");
+      const pixel = (goal - map(0)) / (map(1) - map(0));
+      expect(Math.abs(at - pixel)).toBeLessThan(20);
+      // Its value is written as that axis writes its measure's.
+      expect(svg).toContain(`Rule: Target (y ${written}).`);
+      expect(
+        drawn.changed.filter((issue) => issue.key === "goalFor").map((issue) => issue.message),
+      ).toEqual(said === undefined ? [] : [said]);
     });
+  }
+
+  it("says nothing of a stored measure while there is no goal, and keeps it stored", async () => {
+    const result = sales("names");
+    const stored = { y: ["revenue", "rate"], goalFor: "orders" };
+    const drawn = await draw("line", result, stored);
+    expect(drawn.changed).toEqual([]);
+    expect((drawn.settings as { goalFor: string | null }).goalFor).toBe("revenue");
+  });
+
+  it("asks whose goal it is only with a goal and more than one measure", async () => {
+    const result = sales("names");
+    const implementation = await registry.load("line");
+    const control = implementation.panel.sections
+      .flatMap((section) => section.controls)
+      .find((each) => each.key === "goalFor");
+    if (control?.kind !== "member") throw new Error("No control for the goal's measure");
+    const shown = (stored: StoredSettings) => {
+      const { settings } = implementation.resolve(result.columns, resultStats(result), stored);
+      const state = {
+        panel: implementation.panel,
+        columns: result.columns,
+        stats: resultStats(result),
+        stored,
+        resolved: (key: string) => (settings as Record<string, unknown>)[key],
+      };
+      return shownWhen(control, state) ? membersOf(control, state) : null;
+    };
+    expect(shown({ y: three })).toBeNull();
+    expect(shown({ y: ["revenue"], goal: 1 })).toBeNull();
+    expect(shown({ y: ["rate", "revenue"], goal: 1 })).toEqual(["rate", "revenue"]);
+    expect(shown({ y: three, goal: 1, goalFor: "items" })).toEqual(three);
+    // Measures split by a grouping share one axis: the goal is that axis'.
+    const split = measures([1100, 100], true);
+    const stored = { series: "region", goal: 1, goalFor: "m2" };
+    const resolved = implementation.resolve(split.columns, resultStats(split), stored);
+    expect(resolved.issues).toEqual([]);
+    expect((resolved.settings as { goalFor: string | null }).goalFor).toBeNull();
+    expect(
+      shownWhen(control, {
+        panel: implementation.panel,
+        columns: split.columns,
+        stats: resultStats(split),
+        stored,
+        resolved: (key: string) => (resolved.settings as Record<string, unknown>)[key],
+      }),
+    ).toBe(false);
+    // Charts whose measures always share one axis do not have the control.
+    for (const type of ["bar", "row", "area", "scatter"]) {
+      const { panel } = await registry.load(type);
+      const keys = panel.sections.flatMap((section) => section.controls).map((each) => each.key);
+      expect(keys, type).toContain("goal");
+      expect(keys, type).not.toContain("goalFor");
+    }
   });
 
   it("counts cut rows on the left alone and keeps an independent area linear beside a log axis", async () => {

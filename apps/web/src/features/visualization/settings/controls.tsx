@@ -6,6 +6,8 @@ import {
   family,
   holdersOf,
   isAdditive,
+  type MemberControl,
+  membersOf,
   offeredColumns,
   PALETTE_SIZE,
   type PanelControl,
@@ -222,6 +224,43 @@ export function fittingColumns(
       additive: isAdditive(column),
       groups: viewGroups(column),
     }),
+  );
+}
+
+/**
+ * One of the columns a picker holds (`MemberControl`), each under the name
+ * the chart shows it by: its series' where the chart draws it as one, else
+ * the column's. A stored name the picker no longer holds shows as the one
+ * the chart reads in its place.
+ */
+export function MemberSetting({ control, path, current, context }: ControlProps<MemberControl>) {
+  const names = membersOf(control, panelState(context));
+  const stored = storedAt(context.stored, path);
+  const value =
+    typeof stored === "string" && names.includes(stored)
+      ? stored
+      : typeof current === "string"
+        ? current
+        : null;
+  const options = names.map((name) => ({
+    value: name,
+    label:
+      context.series.find((series) => (series.settingKey ?? series.key) === name)?.label ??
+      context.result.columns.find((column) => column.name === name)?.displayName ??
+      name,
+  }));
+  return (
+    <SettingRow {...rowProps(control, path, context)}>
+      {(ids) => (
+        <Select
+          {...ids}
+          value={value}
+          onValueChange={(name) => context.set(path, name)}
+          options={options}
+          placeholder={t("Choose…")}
+        />
+      )}
+    </SettingRow>
   );
 }
 
