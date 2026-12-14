@@ -3,7 +3,7 @@ import { databaseName } from "@novi/query";
 import { ArrowLeft } from "lucide-react";
 import { useId } from "react";
 import { t } from "../../../i18n/index.ts";
-import { Link, Switch } from "../../../ui/index.ts";
+import { ButtonLink, Link, Switch } from "../../../ui/index.ts";
 import { EditedMark, InlineText, SaveError } from "./controls.tsx";
 import type { TableChange } from "./edits.ts";
 import { FieldItem } from "./FieldItem.tsx";
@@ -75,18 +75,27 @@ export function TableDetail({ datasourceId, table }: TableDetailProps) {
         <h2 className="visually-hidden" id={`${id}-name`}>
           {table.displayName}
         </h2>
-        <InlineText
-          value={table.displayName}
-          pending={name}
-          label={t("Display name of the table {name}", { name: databaseName(table) })}
-          look="title"
-          requiredMessage={t("A table needs a name people read.")}
-          maxLength={255}
-          describedBy={`${id}-db`}
-          onSave={(text) =>
-            save("displayName", { displayName: text }, of(t("Display name")), { shown: text })
-          }
-        />
+        {table.canManageUpload ? (
+          <>
+            <strong>{table.displayName}</strong>{" "}
+            <ButtonLink to="/upload" search={{ table: table.id }}>
+              {t("Manage table")}
+            </ButtonLink>
+          </>
+        ) : (
+          <InlineText
+            value={table.displayName}
+            pending={name}
+            label={t("Display name of the table {name}", { name: databaseName(table) })}
+            look="title"
+            requiredMessage={t("A table needs a name people read.")}
+            maxLength={255}
+            describedBy={`${id}-db`}
+            onSave={(text) =>
+              save("displayName", { displayName: text }, of(t("Display name")), { shown: text })
+            }
+          />
+        )}
         <p className="dm-table__db" id={`${id}-db`}>
           <span>{kindLabel(table.kind)}</span>
           <code>{databaseName(table)}</code>

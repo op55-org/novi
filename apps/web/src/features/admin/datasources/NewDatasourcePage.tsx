@@ -26,7 +26,9 @@ import { enginesQuery, isForbidden } from "./data.ts";
 export function NewDatasourcePage() {
   const search: { engine?: string | undefined } = useSearch({ strict: false });
   const engines = useQuery(enginesQuery());
-  const chosen = engines.data?.engines.find((engine) => engine.id === search.engine);
+  const chosen = engines.data?.engines.find(
+    (engine) => !engine.synced?.managedFiles && engine.id === search.engine,
+  );
   const title = chosen
     ? t("New data source: {engine}", { engine: chosen.displayName })
     : t("Add a data source");
@@ -62,7 +64,9 @@ export function NewDatasourcePage() {
           />
         )
       ) : search.engine === undefined ? (
-        <EnginePicker engines={engines.data.engines} />
+        <EnginePicker
+          engines={engines.data.engines.filter((engine) => !engine.synced?.managedFiles)}
+        />
       ) : chosen === undefined ? (
         <EmptyState
           title={t("This server does not connect to that kind of database")}

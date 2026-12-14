@@ -1,0 +1,361 @@
+import {
+  type FileChoices,
+  type FileType,
+  fileTypes,
+  isNoviError,
+  type UploadImpact,
+  type UploadReview,
+  type UploadStatus,
+  uploadRoutes,
+} from "@novi/core";
+import { useEffect, useRef, useState } from "react";
+import { call } from "../../api/index.ts";
+import { useSubmit } from "../../app/saving.tsx";
+import { locale, t } from "../../i18n/index.ts";
+import {
+  Button,
+  Checkbox,
+  ErrorState,
+  errorMessage,
+  Field,
+  InlineTextField,
+  Loading,
+  Notice,
+  Select,
+  SkeletonText,
+  TextField,
+} from "../../ui/index.ts";
+
+function typeLabel(type: FileType) {
+  switch (type) {
+    case "text":
+      return t("Text");
+    case "integer":
+      return t("Whole number");
+    case "decimal":
+      return t("Decimal");
+    case "date":
+      return t("Date · YYYY-MM-DD");
+    case "day-first":
+      return t("Date · day first");
+    case "month-first":
+      return t("Date · month first");
+    case "local":
+      return t("Date and time");
+    case "instant":
+      return t("Date and time with zone");
+    case "boolean":
+      return t("True or false");
+  }
+}
+const options = fileTypes.map((value) => ({ value, label: typeLabel(value) }));
+
+/** Names and counts are already limited to what the sender may see. */
+export function Impact({ impact }: { impact: UploadImpact }) {
+  const list = new Intl.ListFormat(locale());
+  if (!impact.names.length && !impact.others) return null;
+  return (
+    <Notice>
+      {impact.columns.length
+        ? t("These columns will change or disappear: {columns}. ", {
+            columns: list.format(impact.columns),
+          })
+        : null}
+      {t("Questions and dashboards affected: {uses}", {
+        uses: list.format([
+          ...impact.names,
+          ...(impact.others ? [t("{count} others", { count: impact.others })] : []),
+        ]),
+      })}
+    </Notice>
+  );
+}
+
+function ColumnName({
+  value,
+  position,
+  save,
+  disabled,
+}: {
+  value: string;
+  position: number;
+  save: (name: string) => void;
+  disabled: boolean;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <InlineTextField
+      value={draft ?? value}
+      onChange={setDraft}
+      disabled={disabled}
+      maxLength={255}
+      aria-label={t("Column {number} name", { number: position })}
+      onDrop={() => setDraft(null)}
+      onSave={(name) => {
+        setDraft(null);
+        if (name !== value) save(name);
+      }}
+    />
+  );
+}
+type Edit = NonNullable<FileChoices["columns"]>[number];
+
+/** The preview and its confirmation token belong to exactly one reading of one file. */
+export function Preview({
+  upload,
+  accepted,
+}: {
+  upload: UploadStatus;
+  accepted: (row: UploadStatus) => void;
+}) {
+  const [name, setName] = useState(upload.name);
+  const before = useRef(name);
+  const [choices, setChoices] = useState(upload.choices);
+  const [answer, setAnswer] = useState<{ choices: FileChoices; review: UploadReview }>();
+  const [failure, setFailure] = useState<unknown>();
+  const [retry, setRetry] = useState(0);
+  const save = useSubmit();
+  const id = upload.id;
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    setFailure(null);
+    call(uploadRoutes.preview, { params: { id }, body: choices }, { signal })
+      .then((review) => {
+        if (!signal.aborted) setAnswer({ choices, review });
+      })
+      .catch((error) => {
+        if (!signal.aborted) setFailure(error);
+      });
+    return () => controller.abort();
+  }, [id, choices, retry]);
+  const review = answer?.review;
+  const current = answer?.choices === choices;
+  const reading = review?.reading;
+  const header = choices.header ?? reading?.header ?? true;
+  const update = (i: number, patch: Edit) => {
+    save.end();
+    setChoices((prior) => {
+      const columns = Array.from(
+        { length: reading?.columns.length ?? 0 },
+        (_, j) => prior.columns?.[j] ?? {},
+      );
+      columns[i] = { ...columns[i], ...patch };
+      return { ...prior, columns };
+    });
+  };
+  const fieldError =
+    isNoviError(save.error) && save.error.details?.field === "name" ? save.error.message : null;
+  const action =
+    upload.target?.mode === "replace"
+      ? t("Replace rows")
+      : upload.target
+        ? t("Add rows")
+        : t("Create table");
+  const confirm = () => {
+    if (!review || !current || review.problem || !name.trim()) return;
+    const body = { name, token: review.token };
+    void save.run(
+      ({ signal }) => call(uploadRoutes.confirm, { params: { id }, body }, { signal }),
+      { done: accepted },
+    );
+  };
+  return (
+    <>
+      <div className="upload-controls">
+        {!upload.target ? (
+          <Field label={t("Table name")} error={fieldError}>
+            <TextField
+              value={name}
+              maxLength={255}
+              disabled={save.busy}
+              onChange={(e) => {
+                setName(e.target.value);
+                save.end();
+              }}
+              onFocus={() => {
+                before.current = name;
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setName(before.current);
+                  e.currentTarget.blur();
+                }
+              }}
+            />
+          </Field>
+        ) : null}
+        <Checkbox
+          checked={header}
+          disabled={save.busy || !review}
+          onCheckedChange={(value) => {
+            save.end();
+            setChoices({ ...choices, header: value });
+          }}
+        >
+          {t("First row has column names")}
+        </Checkbox>
+        {current && reading ? (
+          <span>
+            {reading.rows === 1
+              ? t("1 row")
+              : t("{count} rows", { count: reading.rows.toLocaleString(locale()) })}
+          </span>
+        ) : null}
+      </div>
+      {failure ? (
+        <ErrorState
+          title={t("Could not read this file")}
+          error={failure}
+          onRetry={() => setRetry((v) => v + 1)}
+        />
+      ) : !review ? (
+        <Loading label={t("Reading the file…")}>
+          <SkeletonText />
+        </Loading>
+      ) : !current ? (
+        <p role="status">{t("Preview out of date. Reading the file…")}</p>
+      ) : null}
+      {review && reading ? (
+        <>
+          <div className="upload-scroll">
+            <table className="upload-grid" aria-label={t("File preview")} aria-busy={!current}>
+              <thead>
+                <tr>
+                  {reading.columns.map((column, i) => {
+                    const edit = choices.columns?.[i];
+                    const type = edit?.type ?? column.type;
+                    const omit = edit?.omit ?? column.omit;
+                    const problem = current ? review.problems[i] : null;
+                    return (
+                      <th key={i} scope="col">
+                        <div className="upload-head">
+                          <ColumnName
+                            key={column.name}
+                            value={column.name}
+                            position={i + 1}
+                            disabled={omit || save.busy}
+                            save={(name) => update(i, { name })}
+                          />
+                          <Select
+                            aria-label={t("Type of {name}", { name: column.name })}
+                            value={type}
+                            options={options}
+                            disabled={save.busy || omit}
+                            onValueChange={(value) => {
+                              const type = fileTypes.find((t) => t === value);
+                              if (type) update(i, { type, emptyInvalid: false });
+                            }}
+                          />
+                          <Checkbox
+                            disabled={save.busy}
+                            checked={omit}
+                            onCheckedChange={(omit) => update(i, { omit })}
+                          >
+                            {t("Leave out")}
+                          </Checkbox>
+                          {problem?.ambiguous && type === "text" && !omit ? (
+                            <span>{t("Day or month first? Choose a date type.")}</span>
+                          ) : null}
+                          {problem?.count && !omit ? (
+                            <>
+                              <span className="upload-invalid">
+                                {t("{count} won’t read, including {values}", {
+                                  count: problem.count,
+                                  values: problem.examples.map((value) => `“${value}”`).join(", "),
+                                })}
+                              </span>
+                              <Checkbox
+                                checked={column.emptyInvalid}
+                                disabled={save.busy}
+                                onCheckedChange={(emptyInvalid) => update(i, { emptyInvalid })}
+                              >
+                                {t("Leave these empty")}
+                              </Checkbox>
+                            </>
+                          ) : null}
+                        </div>
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody inert={!current} data-stale={!current}>
+                {review.values.map((row, i) => (
+                  <tr key={i}>
+                    {row.map((value, j) => (
+                      <td key={j} data-omit={reading.columns[j]?.omit} title={value ?? undefined}>
+                        {value === null ? (
+                          <span title={t("Missing")}>—</span>
+                        ) : value === "" ? (
+                          "“”"
+                        ) : (
+                          value
+                        )}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {current ? (
+            <>
+              {reading.columns.some((c) => !c.omit && c.type === "local") ? (
+                <p>
+                  {t("Times without a zone use the report time zone ({zone}).", {
+                    zone: review.timeZone,
+                  })}
+                </p>
+              ) : null}
+              <Impact impact={review.impact} />
+              {review.problem ? <Notice>{review.problem}</Notice> : null}
+              <div className="upload-confirm">
+                <span>
+                  {review.groups.length
+                    ? t("Rows visible to administrators and {groups}", {
+                        groups: new Intl.ListFormat(locale()).format(review.groups),
+                      })
+                    : t("Only administrators can see these rows.")}
+                </span>
+                <Button
+                  variant="primary"
+                  disabled={!!review.problem || !name.trim()}
+                  loading={save.busy}
+                  onClick={confirm}
+                >
+                  {action}
+                </Button>
+              </div>
+            </>
+          ) : null}
+          {save.error && !fieldError ? (
+            <Notice
+              tone="danger"
+              role="alert"
+              action={
+                <Button
+                  onClick={() => {
+                    void save.run(
+                      ({ signal }) => call(uploadRoutes.status, { params: { id } }, { signal }),
+                      {
+                        done: (status) => {
+                          if (status.stage === "ready") setChoices({ ...choices });
+                          else accepted(status);
+                        },
+                      },
+                    );
+                  }}
+                >
+                  {t("Check again")}
+                </Button>
+              }
+            >
+              {errorMessage(save.error)}
+            </Notice>
+          ) : null}
+        </>
+      ) : null}
+    </>
+  );
+}

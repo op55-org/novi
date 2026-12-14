@@ -245,6 +245,19 @@ const WALKTHROUGHS = [
     prepare: { script: "large-tables-prepare.mjs", dataDir: true },
   },
   { name: "tables-in-parts", script: "tables-in-parts.mjs" },
+  {
+    name: "upload-a-file",
+    script: "upload-a-file.steps",
+    sizes: "laptop",
+    viewportOnly: true,
+    prepare: { script: "colleague-prepare.mjs" },
+  },
+  {
+    name: "upload-small",
+    script: "upload-small.steps",
+    sizes: "phone,zoomed",
+    viewportOnly: true,
+  },
 ];
 
 function parseArgs(argv) {

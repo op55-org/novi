@@ -1,0 +1,535 @@
+import "./upload.css";
+import {
+  datasourceRoutes,
+  fileProblem,
+  metadataRoutes,
+  UPLOAD_PART_BYTES,
+  type UploadedTable,
+  type UploadStatus,
+  uploadRoutes,
+  uploadSize,
+} from "@novi/core";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { apiKey, apiQuery, call, endSourceTables, tablesKey, useMe } from "../../api/index.ts";
+import { useSubmit } from "../../app/saving.tsx";
+import { Page } from "../../app/shell/Page.tsx";
+import { locale, t } from "../../i18n/index.ts";
+import {
+  Button,
+  ButtonLink,
+  ErrorState,
+  errorMessage,
+  Field,
+  Link,
+  Loading,
+  Notice,
+  PageHeader,
+  SkeletonText,
+  TextField,
+} from "../../ui/index.ts";
+import { newQuestionSearch } from "../questions/start.ts";
+import { Impact, Preview } from "./Preview.tsx";
+
+type Mode = "replace" | "append" | "rename" | "remove";
+function keep(key: string, id?: string) {
+  try {
+    if (id) sessionStorage.setItem(key, id);
+    else sessionStorage.removeItem(key);
+  } catch {
+    /* Progress remains available in this tab. */
+  }
+}
+function kept(key: string) {
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+/** Upload and table actions share one page. Only the opaque reservation id survives a reload here. */
+export function UploadPage() {
+  const { table } = useSearch({ from: "/app/upload" });
+  const me = useMe();
+  return (
+    <Work key={table ?? "new"} tableId={table} storage={`upload.${me.user.id}.${table ?? "new"}`} />
+  );
+}
+
+function MyTables() {
+  const me = useMe();
+  const [after, setAfter] = useState<string>();
+  const read = useQuery({
+    ...apiQuery(uploadRoutes.mine, { query: after ? { after } : {} }),
+    enabled: !me.isAdmin,
+  });
+  if (me.isAdmin || !read.data?.tables.length) return null;
+  return (
+    <details>
+      <summary>{t("Manage my uploaded tables")}</summary>
+      <ul>
+        {read.data.tables.map((table) => (
+          <li key={table.id}>
+            <Link to="/upload" search={{ table: table.id }}>
+              {table.name}
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {after ? <Button onClick={() => setAfter(undefined)}>{t("Newest")}</Button> : null}
+      {read.data.next ? (
+        <Button onClick={() => setAfter(read.data.next ?? undefined)}>{t("Older")}</Button>
+      ) : null}
+    </details>
+  );
+}
+
+// A file picked again after a reload must have exactly the bytes already received.
+async function matches(file: File, row: UploadStatus, signal: AbortSignal) {
+  if (file.name !== row.fileName || file.size !== row.size) return false;
+  for (const part of row.parts) {
+    signal.throwIfAborted();
+    const start = part * UPLOAD_PART_BYTES;
+    const bytes = await file.slice(start, start + UPLOAD_PART_BYTES).arrayBuffer();
+    const hash = await crypto.subtle.digest("SHA-256", bytes);
+    if (
+      row.hashes?.[part] !==
+      Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("")
+    )
+      return false;
+  }
+  return true;
+}
+
+function Work({ tableId, storage }: { tableId: string | undefined; storage: string }) {
+  const client = useQueryClient();
+  const navigate = useNavigate();
+  const send = useSubmit();
+  const manage = useQuery({
+    ...apiQuery(uploadRoutes.manage, { params: { id: tableId ?? "" } }),
+    enabled: !!tableId,
+  });
+  const options = useQuery(apiQuery(uploadRoutes.options));
+  const [draft, setDraft] = useState<{ table: UploadedTable; mode: Mode } | null>(null);
+  const [name, setName] = useState("");
+  const [row, setRow] = useState<UploadStatus | null>(null);
+  const [resume, setResume] = useState(() => kept(storage));
+  const initial = useRef(resume);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const unconfirmed = useRef<string | null>(null);
+  const mode = draft?.mode ?? row?.target?.mode;
+  const table = draft?.table ?? manage.data;
+  const title = table?.name ?? (row?.target ? row.name : t("Upload a file"));
+  const [retry, setRetry] = useState(0);
+  const remember = useCallback(
+    (value: UploadStatus) => {
+      unconfirmed.current = value.stage === "sending" || value.stage === "ready" ? value.id : null;
+      keep(storage, value.id);
+      setRow(value);
+      setResume(null);
+    },
+    [storage],
+  );
+  useEffect(
+    () => () => {
+      const id = unconfirmed.current;
+      if (id) void call(uploadRoutes.discard, { params: { id } }).catch(() => {});
+      keep(storage);
+    },
+    [storage],
+  );
+  const refresh = useCallback(
+    async (source?: string) => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: apiKey(datasourceRoutes.list) }),
+        client.invalidateQueries({ queryKey: apiKey(uploadRoutes.manage) }),
+        client.invalidateQueries({ queryKey: apiKey(uploadRoutes.mine) }),
+        source
+          ? endSourceTables(client, source)
+          : client.invalidateQueries({ queryKey: tablesKey() }),
+        client.invalidateQueries({ queryKey: apiKey(metadataRoutes.tableList) }),
+        client.invalidateQueries({ queryKey: apiKey(metadataRoutes.table) }),
+      ]);
+    },
+    [client],
+  );
+  const poll = resume ?? (row?.stage === "reading" ? row.id : null);
+  useEffect(() => {
+    if (!poll) return;
+    const stop = new AbortController();
+    const { signal } = stop;
+    let timer: ReturnType<typeof setTimeout>;
+    const next = async () => {
+      try {
+        const answer = await call(uploadRoutes.status, { params: { id: poll } }, { signal });
+        if (signal.aborted) return;
+        remember(answer);
+        if (answer.stage === "reading") timer = setTimeout(next, 600);
+      } catch (error) {
+        if (!signal.aborted) setProblem(errorMessage(error));
+      }
+    };
+    void next();
+    return () => {
+      stop.abort();
+      clearTimeout(timer);
+    };
+  }, [poll, remember, retry]);
+  useEffect(() => {
+    if (row?.stage !== "done") return;
+    keep(storage);
+    let live = true;
+    const table = row.table;
+    void refresh(table?.source).then(() => {
+      if (!live) return;
+      if (table)
+        void navigate({
+          to: "/question/new",
+          search: newQuestionSearch(table.source, { schema: null, name: table.name }),
+          replace: true,
+        });
+      else if (!row.size) void navigate({ to: "/browse", replace: true });
+    });
+    return () => {
+      live = false;
+    };
+  }, [row, refresh, navigate, storage]);
+  function cancel() {
+    send.end();
+    const id = unconfirmed.current;
+    if (id) void call(uploadRoutes.discard, { params: { id } }).catch(() => {});
+    unconfirmed.current = null;
+    keep(storage);
+    setResume(null);
+    setRow(null);
+    setProblem(null);
+    setFile(null);
+    setDraft(null);
+  }
+  function choose(chosen: File, from?: UploadStatus) {
+    if (send.busy || !options.data) return;
+    const issue = fileProblem(chosen.name, chosen.size, options.data.fileBytes);
+    setProblem(issue);
+    if (issue) return;
+
+    const target =
+      draft && (draft.mode === "append" || draft.mode === "replace")
+        ? { id: draft.table.id, revision: draft.table.revision, mode: draft.mode }
+        : undefined;
+    void send.run(
+      async ({ signal, current }) => {
+        if (from && !file && !(await matches(chosen, from, signal))) {
+          if (current())
+            setProblem(t("Choose the same file to continue, or cancel to start again."));
+          return null;
+        }
+        if (!current()) throw signal.reason;
+        setFile(chosen);
+        const started =
+          from ??
+          (await call(
+            uploadRoutes.begin,
+            { body: { size: chosen.size, fileName: chosen.name, ...(target ? { target } : {}) } },
+            { signal },
+          ));
+        if (!current()) throw signal.reason;
+        remember(started);
+        const id = started.id;
+        for (let start = 0; start < chosen.size; start += UPLOAD_PART_BYTES) {
+          const part = start / UPLOAD_PART_BYTES;
+          if (started.parts.includes(part)) continue;
+          const sent = await call(
+            uploadRoutes.part,
+            { params: { id, part } },
+            { part: chosen.slice(start, start + UPLOAD_PART_BYTES), signal },
+          );
+          if (!current()) throw signal.reason;
+          setRow((last) =>
+            last ? { ...last, received: sent.received, parts: [...last.parts, part] } : null,
+          );
+        }
+        return call(uploadRoutes.finish, { params: { id } }, { signal });
+      },
+      {
+        done: (answer) => {
+          if (answer) remember(answer);
+        },
+      },
+    );
+  }
+  const action = (mode: Mode, label: string) =>
+    table ? (
+      <Button
+        variant={mode === "remove" ? "quiet" : "secondary"}
+        onClick={() => {
+          setName(table.name);
+          setDraft({ mode, table });
+        }}
+      >
+        {label}
+      </Button>
+    ) : null;
+  function management() {
+    if (manage.isPending)
+      return (
+        <Loading>
+          <SkeletonText />
+        </Loading>
+      );
+    if (manage.isError || !table)
+      return (
+        <ErrorState
+          title={t("This table is unavailable")}
+          error={manage.error}
+          onRetry={() => void manage.refetch()}
+        />
+      );
+    if (!draft)
+      return (
+        <div className="upload-controls">
+          {action("replace", t("Replace rows"))}
+          {action("append", t("Add rows"))}
+          {action("rename", t("Rename table"))}
+          {action("remove", t("Remove table"))}
+        </div>
+      );
+    const params = { id: table.id };
+    const revision = table.revision;
+    if (mode === "rename")
+      return (
+        <div className="upload-controls">
+          <Field label={t("Table name")} error={send.error ? errorMessage(send.error) : null}>
+            <TextField
+              disabled={send.busy}
+              value={name}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") cancel();
+              }}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </Field>
+          <Button
+            variant="primary"
+            loading={send.busy}
+            disabled={!name.trim() || name === table.name}
+            onClick={() =>
+              void send.run(
+                ({ signal }) =>
+                  call(uploadRoutes.rename, { params, body: { name, revision } }, { signal }),
+                { settle: () => refresh(), done: cancel },
+              )
+            }
+          >
+            {t("Rename table")}
+          </Button>
+        </div>
+      );
+    return (
+      <>
+        <Impact impact={table.impact} />
+        <p>{t("Remove this table and its files? Questions using it will stop working.")}</p>
+        <div>
+          <Button
+            variant="danger"
+            loading={send.busy}
+            onClick={() =>
+              void send.run(
+                ({ signal }) =>
+                  call(
+                    uploadRoutes.remove,
+                    { params, body: { revision, impact: table.impact } },
+                    { signal },
+                  ),
+                { done: remember },
+              )
+            }
+          >
+            {t("Remove table")}
+          </Button>
+        </div>
+      </>
+    );
+  }
+  const picking = !row && !resume && (!tableId || mode === "replace" || mode === "append");
+  return (
+    <Page title={title}>
+      <PageHeader
+        title={title}
+        description={row?.fileName || undefined}
+        actions={
+          (draft || row || resume) && row?.stage !== "reading" && row?.stage !== "done" ? (
+            <Button variant="quiet" onClick={cancel}>
+              {t("Cancel")}
+            </Button>
+          ) : (
+            <ButtonLink variant="quiet" to="/browse">
+              {t("Browse data")}
+            </ButtonLink>
+          )
+        }
+      />
+      <div className="upload-page">
+        {problem ? (
+          <Notice
+            tone="danger"
+            role="alert"
+            action={
+              poll ? (
+                <Button
+                  onClick={() => {
+                    setProblem(null);
+                    setRetry((n) => n + 1);
+                  }}
+                >
+                  {t("Retry")}
+                </Button>
+              ) : null
+            }
+          >
+            {problem}
+          </Notice>
+        ) : null}
+        {send.error && mode !== "rename" ? (
+          <Notice
+            tone="danger"
+            role="alert"
+            action={
+              file ? (
+                <Button loading={send.busy} onClick={() => choose(file, row ?? undefined)}>
+                  {t("Retry")}
+                </Button>
+              ) : null
+            }
+          >
+            {errorMessage(send.error)}
+          </Notice>
+        ) : null}
+        {resume ? (
+          <Loading>
+            <SkeletonText />
+          </Loading>
+        ) : row?.stage === "ready" ? (
+          <Preview key={row.id} upload={row} accepted={remember} />
+        ) : row?.stage === "sending" || row?.stage === "reading" ? (
+          <>
+            <p role="status">
+              {row.stage === "sending"
+                ? t("{received} of {size} bytes received", {
+                    received: row.received.toLocaleString(locale()),
+                    size: row.size.toLocaleString(locale()),
+                  })
+                : row.rows === 1
+                  ? t("1 row read")
+                  : t("{rows} rows read", { rows: row.rows.toLocaleString(locale()) })}
+            </p>
+            {row.stage === "sending" ? (
+              <progress aria-label={t("Bytes received")} value={row.received} max={row.size} />
+            ) : null}
+            {row.stage === "sending" && !file && initial.current ? (
+              globalThis.crypto?.subtle ? (
+                <>
+                  <input
+                    type="file"
+                    hidden
+                    ref={input}
+                    aria-label={t("Same file")}
+                    onChange={(e) => {
+                      const picked = e.target.files?.[0];
+                      if (picked) choose(picked, row);
+                      e.target.value = "";
+                    }}
+                  />
+                  <div>
+                    <Button
+                      disabled={!options.data}
+                      loading={send.busy}
+                      onClick={() => input.current?.click()}
+                    >
+                      {t("Choose the same file to continue")}
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <Notice action={<Button onClick={cancel}>{t("Choose again")}</Button>}>
+                  {t("Choose the file again to restart this upload.")}
+                </Notice>
+              )
+            ) : null}
+          </>
+        ) : row?.stage === "failed" ? (
+          <Notice tone="danger" role="alert">
+            {row.error}
+          </Notice>
+        ) : row?.stage === "done" ? (
+          row.table || !row.size ? (
+            <Loading>
+              <SkeletonText />
+            </Loading>
+          ) : (
+            <Notice tone="success">
+              {t("Table saved. Ask an administrator for permission to build questions on it.")}
+            </Notice>
+          )
+        ) : picking ? (
+          options.isPending ? (
+            <Loading>
+              <SkeletonText />
+            </Loading>
+          ) : !options.data ? (
+            <ErrorState
+              title={t("Could not load upload limits")}
+              error={options.error}
+              onRetry={() => void options.refetch()}
+            />
+          ) : !options.data.allowed ? (
+            <Notice>{t("Ask an administrator to allow your group to upload files.")}</Notice>
+          ) : (
+            <>
+              <input
+                hidden
+                type="file"
+                ref={input}
+                aria-label={t("Delimited text file")}
+                onChange={(e) => {
+                  const picked = e.target.files?.[0];
+                  if (picked) choose(picked);
+                  e.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                className="upload-drop"
+                disabled={send.busy}
+                onClick={() => input.current?.click()}
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  const picked = event.dataTransfer.files[0];
+                  if (picked) choose(picked);
+                }}
+              >
+                <strong>
+                  {mode === "replace"
+                    ? t("Choose a file to replace rows")
+                    : mode === "append"
+                      ? t("Choose a file to add rows")
+                      : t("Choose a file or drop it here")}
+                </strong>
+                {t("UTF-8 · Comma, semicolon, tab or pipe · Up to {size}", {
+                  size: uploadSize(options.data.fileBytes),
+                })}
+              </button>
+              {!tableId ? <MyTables /> : null}
+            </>
+          )
+        ) : (
+          management()
+        )}
+      </div>
+    </Page>
+  );
+}

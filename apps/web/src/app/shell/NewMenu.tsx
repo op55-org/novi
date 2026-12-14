@@ -2,11 +2,13 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   ChartColumnBig,
   ChevronDown,
+  FileUp,
   FolderPlus,
   LayoutDashboard,
   Plus,
   SquareCode,
 } from "lucide-react";
+import { useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import { Button, Menu, type MenuEntry, Tooltip } from "../../ui/index.ts";
 import { useCanWriteSql } from "../sql.ts";
@@ -19,6 +21,7 @@ import { useShell } from "./context.ts";
  */
 export function NewMenu() {
   const navigate = useNavigate();
+  const me = useMe();
   const shell = useShell();
   const sql = useCanWriteSql();
   const button = (
@@ -50,6 +53,15 @@ export function NewMenu() {
           icon: <ChartColumnBig aria-hidden />,
           onSelect: () => void navigate({ to: "/question/new", search: {} }),
         },
+        ...(me.can.uploadFiles
+          ? [
+              {
+                label: t("Upload a file"),
+                icon: <FileUp aria-hidden />,
+                onSelect: () => void navigate({ to: "/upload", search: {} }),
+              },
+            ]
+          : []),
         ...(sql
           ? [
               {

@@ -148,6 +148,15 @@ const draftSearch = (q: unknown): string | undefined =>
 const idSearch = (id: unknown): string | undefined =>
   typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id) ? id : undefined;
 
+const uploadRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "upload",
+  validateSearch: (search: { table?: string } & SearchSchemaInput) => ({
+    table: idSearch(search.table),
+  }),
+  component: lazyRouteComponent(() => import("../features/uploads/UploadPage.tsx"), "UploadPage"),
+});
+
 const newQuestionRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "question/new",
@@ -433,6 +442,7 @@ const routeTree = rootRoute.addChildren([
   appRoute.addChildren([
     homeRoute,
     browseRoute,
+    uploadRoute,
     collectionRoute,
     trashRoute,
     newQuestionRoute,

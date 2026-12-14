@@ -134,6 +134,18 @@ function Source({ source }: { source: DatasourceSummary }) {
                   }
                 />
               }
+              action={
+                table.canManageUpload ? (
+                  <ButtonLink
+                    variant="quiet"
+                    to="/upload"
+                    search={{ table: table.id }}
+                    aria-label={t("Manage {name}", { name: table.displayName })}
+                  >
+                    {t("Manage")}
+                  </ButtonLink>
+                ) : null
+              }
               name={name(table).label}
               description={table.description ?? undefined}
               meta={

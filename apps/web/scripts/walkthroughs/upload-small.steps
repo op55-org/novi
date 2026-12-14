@@ -1,0 +1,15 @@
+/upload
+  expect=css=.upload-drop
+  eval=(() => { const dt = new DataTransfer(); dt.items.add(new File(["area,units,day,carrier\n" + Array.from({length:4200}, (_,i)=>["North","East","West","South"][i%4]+","+(10+i%6)+",2026-01-0"+(i%8+1)+",Rail").join("\n")], "Deliveries.csv")); document.querySelector(".upload-drop").dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true })); })()
+  expect=role=button[name="Create table"]
+  fill=role=textbox[name="Column 1 name"]::Region
+  press=Enter
+  expect=role=combobox[name="Type of Region"]
+  click=role=combobox[name="Type of units"]
+  click=role=option[name="Decimal"]
+  expect=role=button[name="Create table"]
+  eval=(() => { const grid = document.querySelector(".upload-scroll"); if (grid.scrollWidth <= grid.clientWidth || document.documentElement.scrollWidth > window.innerWidth) throw new Error("Columns must scroll within the table."); grid.scrollLeft = 0; })()
+  wait=300
+  shot=01-preview
+  click=role=button[name="Cancel"]
+  expect=css=.upload-drop

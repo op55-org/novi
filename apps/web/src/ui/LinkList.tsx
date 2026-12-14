@@ -34,12 +34,14 @@ export interface LinkListItemProps {
   description?: ReactNode;
   /** A short fact at the end of the row: "about 30 thousand rows". */
   meta?: ReactNode;
+  /** A separate action, never nested in the row link. */
+  action?: ReactNode;
 }
 
 /** One row of a `LinkList`: the whole row is the link. */
-export function LinkListItem({ link, name, icon, description, meta }: LinkListItemProps) {
+export function LinkListItem({ link, name, icon, description, meta, action }: LinkListItemProps) {
   return (
-    <li>
+    <li className={action ? "ui-link-list__with-action" : undefined}>
       {cloneElement(link, {
         className: cx("ui-link-list__link", link.props.className),
         children: (
@@ -55,6 +57,7 @@ export function LinkListItem({ link, name, icon, description, meta }: LinkListIt
           </>
         ),
       })}
+      {action}
     </li>
   );
 }
