@@ -96,6 +96,8 @@ export const DUCKDB: ConformanceDescriptor = {
           `SELECT i + 1 AS x, 'row ' || (i + 1) AS label FROM range(${count}) t(i)`,
         wideRows: (count, width) =>
           `SELECT i + 1 AS x, repeat('x', ${width}) AS label FROM range(${count}) t(i)`,
+        unevenRows: (count, most) =>
+          `SELECT i + 1 AS x, repeat('x', CAST(((i + 1) * 7919) % ${most} AS BIGINT)) AS label FROM range(${count}) t(i)`,
         denseRows: (count) => `SELECT CAST(i % 2 AS UHUGEINT) AS x FROM range(${count}) t(i)`,
         schema: "main",
         comments: true,
@@ -105,6 +107,7 @@ export const DUCKDB: ConformanceDescriptor = {
         engineLimit: {
           lacking: "DuckDB has no time limit of its own: the driver interrupts a statement",
         },
+        rowPastRoom: "engine",
         confirmsStops: true,
         running: {
           lacking: "DuckDB has no separate process list of statements",

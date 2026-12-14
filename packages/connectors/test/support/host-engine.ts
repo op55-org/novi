@@ -21,6 +21,20 @@ export default serveDriver(() => ({
           options.reportRead?.({ rows: 0, bytes: null, billedBytes: null, final: false });
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
         }
+        if (request.kind === "texts") {
+          // One batch of rows of one text each, of the lengths asked for; the server is told the run reached here.
+          await context.resolveFile("texts");
+          const lengths = request.lengths as number[];
+          return {
+            columns: [{ name: "text", databaseType: "", baseType: "string" }],
+            batches: (async function* (): AsyncGenerator<DriverValue[][], RunEnd> {
+              yield lengths.map((length) => ["x".repeat(length)]);
+              return { complete: true };
+            })(),
+            engineId: String(process.pid),
+            readAhead: () => ({ rows: 0, bytes: 0 }),
+          };
+        }
         async function* batches(): AsyncGenerator<DriverValue[][], RunEnd> {
           for (let rows = 1; rows <= 2; rows++) {
             await context.resolveFile(String(rows));
@@ -42,6 +56,7 @@ export default serveDriver(() => ({
           ],
           batches: batches(),
           engineId: String(process.pid),
+          readAhead: () => ({ rows: 0, bytes: 0 }),
         };
       },
       async close() {},

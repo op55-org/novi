@@ -9,6 +9,7 @@ import {
   type RunEnd,
   type RunHandle,
 } from "../src/index.ts";
+import { RecordingRoom } from "./support/room.ts";
 
 const NY = "America/New_York";
 const utc = (text: string) => Date.parse(text);
@@ -47,6 +48,7 @@ function fakeHandle(
     columns,
     batches: iterator as AsyncIterableIterator<DriverValue[][], RunEnd>,
     engineId: null,
+    readAhead: () => ({ rows: 0, bytes: 0 }),
   };
   return { handle, state };
 }
@@ -548,5 +550,39 @@ describe("the run's signal and time limit", () => {
       clearInterval(timer);
     }
     expect(ticks).toBeGreaterThan(0);
+  });
+});
+
+describe("counting rows in the run's room as they are taken in", () => {
+  const columns = [column("integer", "id"), column("string", "name")];
+  // Each row is 24 bytes of number and 6 of "row N" text in quotes: 32 for N below 10.
+  const batch = (from: number, count: number): DriverValue[][] =>
+    Array.from({ length: count }, (_, at) => [from + at, `row ${from + at}`]);
+
+  it("counts each batch's rows as it takes them in, and asks for nothing itself", async () => {
+    const { handle } = fakeHandle(columns, [batch(0, 2), batch(2, 3)]);
+    const room = new RecordingRoom(1_000);
+    const result = await collect(handle, { ...defaults, room });
+    expect(result.rowCount).toBe(5);
+    expect([room.taken, result.bytes]).toEqual([160, 160]);
+    expect(room.asks).toEqual([]);
+  });
+
+  it("ends the rows where the room cannot take a batch, and releases the handle", async () => {
+    const { handle, state } = fakeHandle(columns, [batch(0, 2), batch(2, 2), batch(4, 2)]);
+    // Room for the first two batches, not the third, and no more given.
+    const room = new RecordingRoom(130, { grant: "wait" });
+    const result = await collect(handle, { ...defaults, room });
+    expect([result.rowCount, result.truncated]).toEqual([4, true]);
+    expect([room.taken, room.refusedTakes]).toEqual([128, 1]);
+    expect(state.released).toBe(true);
+  });
+
+  it("counts only the rows taken before a limit ends them", async () => {
+    const { handle } = fakeHandle(columns, [batch(0, 3), batch(3, 3)]);
+    const room = new RecordingRoom(1_000);
+    const result = await collect(handle, { ...defaults, maxRows: 4, room });
+    expect([result.rowCount, result.truncated]).toEqual([4, true]);
+    expect(room.taken).toBe(128);
   });
 });

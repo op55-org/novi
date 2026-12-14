@@ -28,14 +28,29 @@ export interface Session {
   workDirectory: boolean;
 }
 
+/**
+ * What a host answers when asked for a run's next rows: rows, the bytes
+ * its next row needs (`rowBytes`) where the room it was told has not got
+ * them, or how the rows ended.
+ */
+export type NextRows = { rows: DriverValue[][] } | { wants: number } | { end: RunEnd };
+
 /** One cursor per id. Only next() asks the driver for a batch. */
 export interface Statements {
+  /** Opens the statement. Its rows stay in the host until `next` asks for them. */
   run(
     id: number,
     request: RunRequest,
-    options: Omit<RunOptions, "signal" | "lingering" | "reportRead">,
-  ): Promise<Omit<RunHandle, "batches">>;
-  next(id: number): Promise<IteratorResult<DriverValue[][], RunEnd>>;
+    options: Omit<RunOptions, "signal" | "lingering" | "reportRead" | "room">,
+  ): Promise<Pick<RunHandle, "columns" | "engineId">>;
+  /**
+   * The next rows: those of the driver's batch that fit `room`, the bytes
+   * the server's run has room for now; what is left of the batch stays in
+   * the host for the next call. Where the first of them does not fit,
+   * none leaves the host and the answer says what it needs, for the run
+   * to ask for; with `granted`, that row is handed over whatever the room.
+   */
+  next(id: number, room: number, granted: boolean): Promise<NextRows>;
   stop(id: number, abort: boolean): Promise<void>;
 }
 

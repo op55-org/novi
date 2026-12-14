@@ -7,8 +7,8 @@ import { ORIGIN, type TestClient } from "./support/server.ts";
 
 /**
  * A run's time does not run while its execution waits for a turn: its
- * person's place, room for its result, a place to combine, or a turn of
- * one of its inputs. Each test takes the turn by another hand, lets the run
+ * person's place, its result's first grant, a place to combine, or a turn
+ * of one of its inputs. Each test takes the turn by another hand, lets the run
  * wait past its whole time limit, and counts that it still waits; then it
  * gives the turn back. A statement after the wait has the limit from when
  * it began to run, a run that joins during the wait starts with its time
@@ -208,9 +208,9 @@ const inputs = (query: () => StructuredQuery) => (query === severalSources ? 1 :
 describe("a run waiting past its time limit for a turn", () => {
   it.each([
     ["one data source", "its person's place", oneSource, personsPlace],
-    ["one data source", "room for its result", oneSource, roomForResult],
+    ["one data source", "its result's first grant", oneSource, roomForResult],
     ["several data sources", "an input's person's place", severalSources, personsPlace],
-    ["several data sources", "room for an input's result", severalSources, roomForResult],
+    ["several data sources", "an input's result's first grant", severalSources, roomForResult],
     ["several data sources", "a place to combine", severalSources, placeToCombine],
   ] as const)("is answered, over %s, after waiting for %s", async (_, __, query, turn) => {
     const giveBack = await turn.take();
