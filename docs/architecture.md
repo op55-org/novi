@@ -5412,7 +5412,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   seconds). Reads asked for together go in one request per source, at
   most 100 tables each, and a read nobody waits for any more is stopped. A
   sync ends its source's entries; an administrator's change to a table
-  changes its entry and the rows that list it. No screen reads a source's
+  changes its entry and the rows that list it. A refusal cancels earlier
+  reads and clears the source's offers, including saved questions and
+  recent choices. A missing choice prompts a fresh check of other uses.
+  A hidden table can still supply a saved question. Retry belongs to the
+  failed read, even when its owner has several inputs. No screen reads a source's
   whole catalog:
 
   | Screen | Reads |
@@ -5537,7 +5541,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   nothing included (a draft that cannot run), stops the run under way at
   once, and after 200 ms the page says whether the run waits for other
   questions or is being worked on, with Cancel. Refresh asks past the
-  cache (`fresh`). An answer carries the request it answers: one to what
+  cache (`fresh`). An answer carries its request, the access keys of
+  the tables it reads and the revisions of its saved inputs, including
+  those read through other questions. The editor and dashboard share
+  that reading. Learning of a change retires the affected answers and
+  their windows and runs those questions again. An answer to what
   the sentence said before is dimmed and takes no clicks, says nothing of
   its own run (rows, time taken, when), and drills are worked out from the
   answer's own question. On a dashboard, a card's answer says which

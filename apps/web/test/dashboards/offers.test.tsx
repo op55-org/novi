@@ -234,8 +234,28 @@ describe("what a card's answer offers", () => {
     api.inputs.delete(source.id);
     await user.click(screen.getByRole("menuitem", { name: "Retry" }));
     await waitFor(() => expect(count(source.id)).toBe(2));
+    await waitFor(() => expect(screen.queryByText("Loading the choices")).toBeNull());
+    expect(screen.queryByText("This input failed.")).toBeNull();
     expect(count(before.id)).toBe(1);
     expect(count(other.id)).toBe(1);
+  });
+
+  it("retries failed fields without reading the healthy question again", async () => {
+    const api = shop();
+    api.refuseFieldReads = {
+      status: 503,
+      body: { error: { code: "unavailable", message: "These fields failed." } },
+    };
+    openDashboard(api);
+    const user = userEvent.setup();
+    (await figureOf("Orders by status")).focus();
+    await user.keyboard("{ArrowRight}{Enter}");
+    await screen.findByText("These fields failed.");
+    api.refuseFieldReads = null;
+    await user.click(screen.getByRole("menuitem", { name: "Retry" }));
+    await screen.findByRole("menuitem", { name: "See these Orders" });
+    expect(api.callsTo("GET", new RegExp(`/questions/${before.id}$`))).toHaveLength(1);
+    expect(tableReads(api)).toEqual([READ_IN_ROUNDS[0], ...READ_IN_ROUNDS]);
   });
 
   it("says a reading that failed, with Retry in the menu's place", async () => {

@@ -117,7 +117,7 @@ export function cardAnswer(
       : visualization.type;
   const failure = run.status === "failed" ? run.error : undefined;
   const outOfDate =
-    run.status === "done" &&
+    result !== undefined &&
     (state.outOfDate ||
       (planned !== null && state.answered !== null && state.answered !== planned));
   return {

@@ -34,7 +34,7 @@ import { onTestFinished, vi } from "vitest";
 import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
 import { KeptWork } from "../../src/app/keep.ts";
 import { draftAddress, type QuestionDraft } from "../../src/features/questions/draft.ts";
-import { questionMetadata } from "../../src/features/questions/metadata.ts";
+import { questionInfo, questionMetadata } from "../../src/features/questions/metadata.ts";
 import { me } from "../admin/harness.tsx";
 import { Gate, resultOf, stream } from "../dashboards/harness.tsx";
 import { BO, PASSWORD } from "../people.ts";
@@ -441,7 +441,7 @@ export class FakeQuestionApi {
     const known = questionMetadata(
       this.datasource,
       [...visible(this.tables), ...this.others.flatMap((other) => visible(other.tables))],
-      {},
+      Object.fromEntries([...this.questions].map(([id, q]) => [id, questionInfo(q)])),
       [this.datasource, ...this.others.map((other) => other.source)],
     );
     const reads = requiredMetadata(query, known.provider);
@@ -775,6 +775,10 @@ export class FakeQuestionApi {
     const get = /^GET \/api\/v1\/questions\/([^/]+)$/.exec(route);
     if (get?.[1]) {
       const found = this.questions.get(get[1]);
+      if (found?.query.type === "structured") {
+        const denied = this.refusal(runOf(null, { questionId: found.id }));
+        if (denied?.status === 403) return denied;
+      }
       return found
         ? ok(found)
         : refuse(404, "not-found", "There is no such question, or you do not have access to it.");

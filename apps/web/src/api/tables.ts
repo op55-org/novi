@@ -74,7 +74,10 @@ export function tableQuery(queryClient: QueryClient, address: TableAddress) {
         if (!refused(error)) throw error;
         table = null;
       }
-      if (!signal.aborted && !table) withdrawTable(queryClient, address);
+      if (!signal.aborted) {
+        if (!table) withdrawTable(queryClient, address);
+        else checkChoice(queryClient, table);
+      }
       return table;
     },
   });
@@ -83,6 +86,7 @@ export function tableQuery(queryClient: QueryClient, address: TableAddress) {
 /** Puts a table another route brought into its entry. */
 export function holdTable(queryClient: QueryClient, table: TableMetadata): void {
   queryClient.setQueryData<TableMetadata | null>(tableKey(addressOf(table)), table);
+  checkChoice(queryClient, table);
 }
 
 /**
@@ -103,6 +107,7 @@ export function tableByIdQuery(queryClient: QueryClient, id: string, datasourceI
       } catch (error) {
         if (!refused(error) || signal.aborted) throw error;
         withdrawId(queryClient, id, datasourceId);
+        if (isNoviError(error) && error.code === "forbidden") throw error;
         return null;
       }
     },
@@ -114,6 +119,46 @@ const listsKey = (datasourceId: string) => [
   ...apiKey(metadataRoutes.tableList),
   { id: datasourceId },
 ];
+
+type SavedList = RouteResponse<typeof metadataRoutes.questions>;
+const offerPaths = new Set<string>([
+  metadataRoutes.tableList.path,
+  metadataRoutes.questions.path,
+  permissionRoutes.dataSchemas.path,
+]);
+
+function sourceOf(key: readonly unknown[]) {
+  const params = key[2];
+  return params && typeof params === "object" && "id" in params && typeof params.id === "string"
+    ? params.id
+    : undefined;
+}
+
+/** Reset cancels older reads and drops inactive parts before Back can reuse them. */
+function resetOffers(
+  client: QueryClient,
+  source: string | undefined,
+  except?: readonly unknown[],
+  buildableOnly = false,
+) {
+  void client.resetQueries({
+    predicate: (query) => {
+      const key = query.queryKey;
+      if (key === except || !offerPaths.has(String(key[1])) || (source && sourceOf(key) !== source))
+        return false;
+      if (query.state.status === "error" && query.state.fetchStatus === "idle") return false;
+      if (!buildableOnly || key[1] === metadataRoutes.questions.path) return true;
+      const args = key[3];
+      return !!args && typeof args === "object" && "buildable" in args;
+    },
+  });
+}
+
+/** A view grant or a hidden table still serves a saved question. */
+function checkChoice(client: QueryClient, table: TableMetadata) {
+  if (table.visible && table.access.level === "query") return;
+  resetOffers(client, table.datasourceId, undefined, true);
+}
 
 /** Runs may say a table is missing as a query diagnostic. A refused filter is separate. */
 function refused(error: unknown): boolean {
@@ -158,15 +203,13 @@ function withdrawTable(client: QueryClient, address: TableAddress) {
   recheckPending(client, address.datasourceId, "id");
   const held = client.getQueryData<TableMetadata | null>(tableKey(address));
   if (held) absent(client, apiKey(metadataRoutes.table, { params: { id: held.id } }));
-  void client.resetQueries({
+  for (const [, part] of client.getQueriesData<TableList>({
     queryKey: listsKey(address.datasourceId),
-    predicate: (query) => {
-      const part = query.state.data as TableList | undefined;
-      const row = part?.tables.find(matches);
-      if (row) absent(client, apiKey(metadataRoutes.table, { params: { id: row.id } }));
-      return !!row || query.state.fetchStatus === "fetching";
-    },
-  });
+  })) {
+    const row = part?.tables.find(matches);
+    if (row) absent(client, apiKey(metadataRoutes.table, { params: { id: row.id } }));
+  }
+  resetOffers(client, address.datasourceId);
 }
 
 /** A link's first read by id may fail before the table was held by name. */
@@ -177,24 +220,11 @@ function withdrawId(client: QueryClient, id: string, datasourceId: string) {
   })) {
     if (table?.id === id) absent(client, queryKey);
   }
-  void client.resetQueries({
-    queryKey: apiKey(metadataRoutes.tableList),
-    predicate: (query) => {
-      const row = (query.state.data as TableList | undefined)?.tables.find(
-        (table) => table.id === id,
-      );
-      if (row) absent(client, tableKey(addressOf(row)));
-      const params = query.queryKey[2];
-      return (
-        !!row ||
-        (query.state.fetchStatus === "fetching" &&
-          typeof params === "object" &&
-          params !== null &&
-          "id" in params &&
-          params.id === datasourceId)
-      );
-    },
-  });
+  for (const [, part] of client.getQueriesData<TableList>({ queryKey: listsKey(datasourceId) })) {
+    const row = part?.tables.find((table) => table.id === id);
+    if (row) absent(client, tableKey(addressOf(row)));
+  }
+  resetOffers(client, datasourceId);
 }
 
 /**
@@ -223,65 +253,85 @@ export function failedTableRun(
   };
   if (query) collect(query);
   for (const id of ids.size ? ids : [undefined]) {
-    // A null withdraws fields immediately, while an open answer can
-    // keep showing its own out-of-date notice and Refresh control.
-    const queryKey = tablesKey(id);
-    for (const [key] of client.getQueriesData({ queryKey })) absent(client, key);
-    void client.invalidateQueries({ queryKey });
-    void client.resetQueries({ queryKey: id ? listsKey(id) : apiKey(metadataRoutes.tableList) });
+    void client.resetQueries({ queryKey: tablesKey(id) });
+    void client.resetQueries({
+      queryKey: apiKey(metadataRoutes.table),
+      predicate: (entry) =>
+        !id ||
+        entry.meta?.datasourceId === id ||
+        (entry.state.data as TableMetadata | undefined)?.datasourceId === id,
+    });
+    resetOffers(client, id);
   }
-  void client.resetQueries({
-    queryKey: apiKey(metadataRoutes.table),
-    predicate: (entry) => {
-      const data = entry.state.data as TableMetadata | null | undefined;
-      return !data || !ids.size || ids.has(data.datasourceId);
-    },
-  });
   return true;
 }
 
 /**
- * Listen to refusals once per page, including imperative SQL searches.
- * Leave the failed request in its own error state. Only sibling lists
- * with an answer to withdraw need a fresh read.
+ * A list can cease to offer something without a failed request. Compare
+ * successive answers to the same part, never two searches or cursors.
+ * Recheck the other uses: a missing choice might only have moved.
  */
 export function watchTableAccess(client: QueryClient): void {
+  const previous = new WeakMap<object, Set<string>>();
   client.getQueryCache().subscribe((event) => {
-    if (event.type !== "updated" || event.action.type !== "error" || !refused(event.action.error))
-      return;
+    if (event.type !== "updated") return;
     const { queryKey, state } = event.query;
-    const [, path, params] = queryKey;
+    if (state.data === undefined) previous.delete(event.query);
+    const path = queryKey[1];
+    const id = sourceOf(queryKey);
     if (
-      path !== questionRoutes.get.path &&
-      path !== metadataRoutes.tableList.path &&
-      path !== permissionRoutes.dataSchemas.path
-    )
+      event.action.type === "success" &&
+      id &&
+      (path === metadataRoutes.tableList.path || path === metadataRoutes.questions.path)
+    ) {
+      if (!state.data) return;
+      const part = state.data as TableList | SavedList;
+      const ids = new Set(("tables" in part ? part.tables : part.questions).map((row) => row.id));
+      const before = previous.get(event.query);
+      previous.set(event.query, ids);
+      if (before && [...before].some((key) => !ids.has(key))) {
+        resetOffers(client, id, queryKey);
+        void client.resetQueries({ queryKey: tablesKey(id) });
+      }
       return;
-    // An errored query can still hold its last success. No imperative
-    // fetch (completion, for example) may take it as a fresh answer.
+    }
+    if (event.action.type !== "error" || !refused(event.action.error)) return;
+    if (path !== questionRoutes.get.path && !offerPaths.has(String(path))) return;
     if (state.data !== undefined)
       void client.invalidateQueries({ queryKey, exact: true, refetchType: "none" });
     if (path === questionRoutes.get.path) {
       const question = state.data as Question | undefined;
       if (question) failedTableRun(client, question.query, event.action.error);
+      else {
+        const source = client
+          .getQueriesData<SavedList>({ queryKey: apiKey(metadataRoutes.questions) })
+          .find(([, part]) => part?.questions.some((item) => item.id === id))?.[0];
+        const from = source ? sourceOf(source) : undefined;
+        resetOffers(client, from);
+        void client.resetQueries({ queryKey: tablesKey(from) });
+      }
       return;
     }
-    if (!params || typeof params !== "object" || !("id" in params) || typeof params.id !== "string")
-      return;
-    const id = params.id;
-    for (const [key] of client.getQueriesData({ queryKey: tablesKey(id) })) absent(client, key);
-    for (const [key, table] of client.getQueriesData<TableMetadata | null>({
-      queryKey: apiKey(metadataRoutes.table),
-    })) {
-      if (table?.datasourceId === id) absent(client, key);
+    if (!id) return;
+    resetOffers(client, id, queryKey);
+    // A list refusal only decides that list. Recheck open details under
+    // their own permission, without reporting a deletion on their behalf.
+    for (const entry of client.getQueryCache().findAll({ queryKey: tablesKey(id) })) {
+      if (entry.isActive())
+        void client.invalidateQueries({ queryKey: entry.queryKey, exact: true });
+      else absent(client, entry.queryKey);
     }
-    recheckPending(client, id, "id");
-    for (const route of [metadataRoutes.tableList, permissionRoutes.dataSchemas]) {
-      void client.resetQueries({
-        queryKey: [...apiKey(route), { id }],
-        predicate: (other) =>
-          other.state.status === "success" || other.state.fetchStatus === "fetching",
-      });
+    for (const entry of client
+      .getQueryCache()
+      .findAll({ queryKey: apiKey(metadataRoutes.table) })) {
+      if (
+        entry.meta?.datasourceId !== id &&
+        (entry.state.data as TableMetadata | undefined)?.datasourceId !== id
+      )
+        continue;
+      if (entry.isActive() && entry.state.data)
+        void client.invalidateQueries({ queryKey: entry.queryKey, exact: true });
+      else absent(client, entry.queryKey);
     }
   });
 }
