@@ -52,6 +52,8 @@ export interface CacheKeyParts {
   maxRows: number;
   maxBytes: number;
   decodings: readonly ColumnDecoding[] | null;
+  /** SQL questions named by a refusal, and the ordered names and types any position depends on. */
+  native?: { id: string; columns?: string[][] }[] | undefined;
   /**
    * `combining` for an input of a question over several data sources,
    * whose values are kept exactly rather than collected; absent otherwise,

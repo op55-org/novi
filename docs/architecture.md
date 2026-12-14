@@ -931,12 +931,34 @@ the query it ran, when they differ from those stored. Each keeps the exact
 name the driver reported (`reportedName`), even a blank or a duplicate,
 beside its unique name in Novi. A change of type in the database is known
 only when the SQL question itself runs again. Run it again without tag
-values to refresh the types. Changing its query
-clears them, and a question built on one whose columns are not known for
-its current query is refused with "run it first", since a question built
-on SQL reads its columns by position. Clients never write columns. A
-structured question's stored columns are `describe()`'s, refreshed the
-same way when a sync changed its tables; runs never read them.
+values to refresh the types. Changing the SQL clears its columns. A
+question built on one whose columns are unknown asks the person to run
+the SQL first. Clients never write columns. A structured question's
+stored columns are `describe()`'s, refreshed the same way when a sync
+changed its tables. Runs never read them.
+
+A question built on SQL selects just the outputs it reads, including
+those used by filters, joins, groups and sorts. The compiler qualifies
+and quotes each reported name before giving it an internal alias
+(`d0."orders" AS c0`). The names survive reordering, additions and
+removal of unused outputs. Selecting by name costs no extra statement.
+If binding the statement fails, the server can ask what the SQL returns
+now. A missing or ambiguous name gets a message naming the question and
+telling the person to run it again or ask its maintainer. An unrelated
+failure keeps its own error.
+
+Where a name cannot identify one output, the compiler gives the common
+table expression a column list. Examples include blank or repeated names,
+names the engine itself can make up for repeats, and stored columns
+without `reportedName`. Before trusting positions, the server asks for
+the output names without reading result rows (`describeNative`). The
+count and names in order must match, and so must the base types where
+both runs declare them. SQLite can infer an expression's type only from
+its values. Two outputs with identical names and types cannot be told
+apart this way. Give each a distinct alias in the SQL to make it safe
+to move independently. Each check, including those on failure, runs
+once per distinct SQL question in the statement, on its connection
+and within its deadline. The graph admits at most 32 saved questions.
 
 ### Parameters
 
@@ -2752,7 +2774,10 @@ inputs that are the same query of the same data source are one. The rest
 is the question from the first join of another data source on, each input
 read as a saved question (`input:1`, `input:2`, …), and each combined
 saved question it is built on read whole, its own rest beside it
-(`QueryPlan.questions`). A filter moves whole, and only as follows:
+(`QueryPlan.questions`). An input built on SQL binds the SQL question's
+columns at its data source. The rest reads the resulting table by the
+aliases assigned when loading that very input (`i1.c0`, `i1.c1`, …).
+A filter moves whole, and only as follows:
 
 | A filter that reads | Moves into | Only where |
 | --- | --- | --- |
@@ -3399,18 +3424,11 @@ missing.
   remembered columns serve (its last run without values); without
   either, the window says to run the SQL first. The reading holds a
   digest of those its first window took, and a window with others is
-  refused as expired. What the database returns can change under the
-  same text (a view replaced, a column dropped), so before a window's or
-  a download's statement runs, the same connection runs the text as a
-  subquery limited to no rows (`describeNative`), which the engine plans
-  and does not read, and its columns are compared with those it is read
-  with (`columnsStand`): as many, by the same names, and of the same
-  type where the engine declares one (SQLite types an expression by its
-  values, which such a statement has none of). A difference, or text
-  that no longer runs, ends the reading as out of date, and Refresh runs
-  the SQL again. Where its columns share a name, which MariaDB and MySQL
-  refuse in a subquery, they are told by position, as the window reads
-  them: their number and types.
+  refused as expired. A window and a download in its order read every
+  sealed column by the same rule as a question built on SQL. A column
+  moved keeps its heading, and an added column is left out. A missing
+  name or a failed check of positions ends the reading as out of date.
+  Refresh runs the SQL again.
 - A place is compiled as the order's keys compared with its values, key by
   key, each in its key's direction with missing values last (`k1 > v1 OR
   (k1 = v1 AND k2 > v2)`, and so on), every value bound. A time is
