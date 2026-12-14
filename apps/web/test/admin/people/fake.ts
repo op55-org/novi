@@ -23,6 +23,7 @@ import {
   resolveSourceAccess,
   settingsRoutes,
   type TableMetadata,
+  tileAddressIssues,
 } from "@novi/core";
 import { vi } from "vitest";
 import { tableFieldsAnswer, tableListAnswer } from "../../tables.ts";
@@ -872,6 +873,12 @@ export class FakePeopleNovi {
         });
       }
       const { revision, ...changes } = parsed.data;
+      if (changes.baseMap) {
+        const issues = tileAddressIssues(changes.baseMap, [new URL(location.href)], []).map(
+          ({ field, message }) => ({ path: `body.baseMap.${field}`, message }),
+        );
+        if (issues[0]) return refuse(400, "invalid-request", issues[0].message, { issues });
+      }
       if (revision !== this.settingsRevision) {
         return refuse(
           409,

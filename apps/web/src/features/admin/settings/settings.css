@@ -43,3 +43,21 @@
     flex: 1 1 auto;
   }
 }
+
+.settings-form__preset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.settings-form__tiles > summary {
+  color: var(--bay);
+  cursor: pointer;
+}
+
+.settings-form__tiles > div {
+  display: grid;
+  gap: var(--space-4);
+  padding-top: var(--space-4);
+}

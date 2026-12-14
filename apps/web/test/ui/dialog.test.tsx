@@ -2,7 +2,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
+import { Drawer } from "../../src/features/dashboards/Drawer.tsx";
 import { ConfirmDialog, Dialog } from "../../src/ui/Dialog.tsx";
+import { watchCoverage } from "../../src/ui/floating.tsx";
 import { TooltipProvider } from "../../src/ui/Tooltip.tsx";
 
 /**
@@ -98,4 +100,37 @@ describe("a confirmation whose action is on its way", () => {
     finish();
     await waitFor(() => expect(closes).toEqual([false]));
   });
+});
+
+it("reports the layer covering the page, leaving the top drawer or dialog visible", async () => {
+  const view = (drawer: boolean, dialog: boolean) => (
+    <TooltipProvider>
+      <div>Card</div>
+      <Drawer open={drawer} onOpenChange={() => {}} title="Settings">
+        <div>Controls</div>
+      </Drawer>
+      <Dialog open={dialog} onOpenChange={() => {}} title="Expanded">
+        <div>Expanded answer</div>
+      </Dialog>
+    </TooltipProvider>
+  );
+  const { rerender } = render(view(true, false));
+  const page: boolean[] = [];
+  const drawer: boolean[] = [];
+  const stopPage = watchCoverage(screen.getByText("Card"), (covered) => page.push(covered));
+  const stopDrawer = watchCoverage(screen.getByText("Controls"), (covered) => drawer.push(covered));
+  try {
+    expect(page).toEqual([true]);
+    expect(drawer).toEqual([false]);
+    rerender(view(true, true));
+    await waitFor(() => expect(drawer).toEqual([false, true]));
+    rerender(view(true, false));
+    await waitFor(() => expect(drawer).toEqual([false, true, false]));
+    expect(page).toEqual([true]);
+    rerender(view(false, false));
+    await waitFor(() => expect(page).toEqual([true, false]));
+  } finally {
+    stopDrawer();
+    stopPage();
+  }
 });

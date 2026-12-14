@@ -3,15 +3,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   authRoutes,
+  type BaseMap,
   collectionRoutes,
   healthRoutes,
   meRoutes,
   publicLinkRoutes,
   runRoutes,
+  settingsRoutes,
 } from "@novi/core";
 import { desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { auditEvents } from "../src/db/schema.ts";
+import { auditEvents, settings } from "../src/db/schema.ts";
 import { PUBLIC_BODY_LIMIT_BYTES } from "../src/http/router.ts";
 import { createTestServer, type TestServer } from "./support/server.ts";
 
@@ -252,5 +254,200 @@ describe("reading request bodies", () => {
         "invalid-request",
       );
     expect(error.message).toBe("The request is too large.");
+  });
+});
+
+describe("the instance's base map", () => {
+  let server: TestServer;
+  let other: TestServer;
+  let admin: Awaited<ReturnType<TestServer["setupAdmin"]>>;
+  let viewer: typeof admin;
+  let dist: string;
+  const map: BaseMap = {
+    version: 1,
+    tiles: "https://Tiles.example:443/{z}/{x}/{y}{r}.png",
+    attribution: { text: '© "Charts" </head><script>', url: "https://credit.example/" },
+  };
+  beforeAll(async () => {
+    dist = await mkdtemp(join(tmpdir(), "novi-base-map-"));
+    await writeFile(join(dist, "index.html"), BUILT_PAGE);
+    await writeFile(join(dist, "public.html"), BUILT_PAGE.replace("id=app", "id=visitor"));
+    server = await createTestServer({
+      webDist: dist,
+      env: { NOVI_BASE_MAP_LOOPBACK_HTTP: "127.0.0.1:3186" },
+    });
+    other = await createTestServer({ webDist: dist, database: server.database });
+    admin = await server.setupAdmin();
+    viewer = await server.addUser(admin, { email: "viewer@example.com", name: "A Viewer" });
+  });
+  afterAll(async () => {
+    await other.close();
+    await server.stop();
+    await rm(dist, { recursive: true, force: true });
+  });
+
+  async function save(baseMap: BaseMap | null) {
+    const { revision } = await admin.ok(settingsRoutes.get, {});
+    return admin.ok(settingsRoutes.update, { body: { revision, baseMap } });
+  }
+
+  it("allows everyone just the map, and only administrators to change it at its revision", async () => {
+    const saved = await save(map);
+    const revision = saved.revision;
+    for (const [client, read, write] of [
+      [server.client(), 401, 401],
+      [viewer, 200, 403],
+      [admin, 200, 200],
+    ] as const) {
+      expect(await client.ok(settingsRoutes.baseMap, {})).toEqual({ baseMap: map });
+      expect((await client.call(settingsRoutes.get, {})).status).toBe(read);
+      expect(
+        (await client.call(settingsRoutes.update, { body: { revision, baseMap: null } })).status,
+      ).toBe(write);
+    }
+    await admin.fails(settingsRoutes.update, { body: { revision, baseMap: map } }, "conflict");
+    expect(await viewer.ok(settingsRoutes.baseMap, {})).toEqual({ baseMap: null });
+  });
+
+  async function page(app: TestServer, expected: BaseMap | null, origins: string) {
+    const response = await app.app.request("/dashboard/shared");
+    const html = await response.text();
+    const nonce = /nonce="([^"]+)"/.exec(html)?.[1];
+    expect(nonce).toBeDefined();
+    const policy = API_POLICY.replace(
+      "style-src 'self'",
+      `style-src 'self' 'nonce-${nonce}'`,
+    ).replace("blob:", origins ? `blob: ${origins}` : "blob:");
+    expect(response.headers.get("content-security-policy")).toBe(policy);
+    expect(response.headers.get("referrer-policy")).toBe("same-origin");
+    expect(html).not.toContain(map.attribution.text);
+    const encoded = /name="novi-base-map" content="([^"]*)"/.exec(html)?.[1];
+    expect(encoded ? JSON.parse(decodeURIComponent(encoded)) : null).toEqual(expected);
+  }
+
+  it("reads each change on the next page on either server, with only the parsed origins in img-src", async () => {
+    for (const [source, origins] of [
+      [null, ""],
+      [map, "https://tiles.example"],
+      [
+        { ...map, tiles: "https://xn--bcher-kva.example:8443/{x}/{y}/{z}" },
+        "https://xn--bcher-kva.example:8443",
+      ],
+      [{ ...map, tiles: "https://192.0.2.1:443/{x}/{y}/{z}" }, "https://192.0.2.1"],
+      [
+        { ...map, tiles: "https://tiles.example/{z}/{x}/{y};script-src%20*?key=%0D%0Avalue" },
+        "https://tiles.example",
+      ],
+      [
+        { ...map, darkTiles: "https://night.example:8443/?x={x}&y={y}&z={z}" },
+        "https://tiles.example https://night.example:8443",
+      ],
+      [
+        {
+          ...map,
+          tiles: "https://{s}.example/{z}/{x}/{y}",
+          darkTiles: "https://{s}.night.example/{z}/{x}/{y}",
+          subdomains: ["a", "b"],
+        },
+        "https://a.example https://b.example https://a.night.example https://b.night.example",
+      ],
+      [
+        { ...map, darkTiles: "https://{s}.example/{z}/{x}/{y}", subdomains: ["tiles", "b"] },
+        "https://tiles.example https://b.example",
+      ],
+      [null, ""],
+    ] satisfies [BaseMap | null, string][]) {
+      await save(source);
+      await page(server, source, origins);
+      await page(other, source, origins);
+    }
+  });
+
+  it("gives a visitor's page no map and no tile origin", async () => {
+    await save(map);
+    await page(server, map, "https://tiles.example");
+    const response = await server.app.request("/public");
+    const html = await response.text();
+    expect(html).toContain("id=visitor");
+    expect(html).not.toContain("novi-base-map");
+    expect(response.headers.get("content-security-policy")).toContain("img-src 'self' blob:;");
+    await save(null);
+  });
+
+  it("refuses each unsafe address at its field, for the public and request hosts", async () => {
+    // app.request serves relative URLs on localhost. The public address is novi.test.
+    const split = {
+      ...map,
+      tiles: "https://{s}.test:8443/{x}/{y}/{z}",
+      subdomains: ["other", "NOVI"],
+      darkTiles: "https://localhost:3186/{x}/{y}/{z}",
+    };
+    const { revision } = await save(split);
+    const problem = await admin.fails(
+      settingsRoutes.update,
+      {
+        body: { revision, baseMap: { ...split, crossOrigin: null } },
+      },
+      "invalid-request",
+    );
+    expect(problem.details).toMatchObject({
+      issues: [
+        { path: "body.baseMap.tiles", message: expect.stringMatching(/CORS/) },
+        { path: "body.baseMap.darkTiles", message: expect.stringMatching(/CORS/) },
+      ],
+    });
+    for (const host of [
+      "https://tiles.example.",
+      "http://[::1]:3186",
+      "https://[2001:db8::1]",
+      "https://[::ffff:127.0.0.1]",
+    ]) {
+      for (const field of ["tiles", "darkTiles"] as const) {
+        const baseMap = { ...map, [field]: `${host}/{z}/{x}/{y}` };
+        const refused = await admin.fails(
+          settingsRoutes.update,
+          { body: { revision, baseMap } },
+          "invalid-request",
+        );
+        expect(refused.details).toMatchObject({ issues: [{ path: `body.baseMap.${field}` }] });
+      }
+    }
+    await page(
+      server,
+      split,
+      "https://other.test:8443 https://novi.test:8443 https://localhost:3186",
+    );
+    await save({ ...map, crossOrigin: null });
+  });
+
+  it("checks the operator's exact HTTP place on every save and public read", async () => {
+    const local = { ...map, tiles: "http://127.0.0.1:3186/{z}/{x}/{y}" };
+    const { revision } = await save(local);
+    await page(server, local, "http://127.0.0.1:3186");
+    await page(other, null, "");
+    expect(await other.client().ok(settingsRoutes.baseMap, {})).toEqual({ baseMap: null });
+    for (const darkTiles of [
+      "http://localhost:3186/{z}/{x}/{y}",
+      "http://127.0.0.1:3187/{z}/{x}/{y}",
+    ]) {
+      const refused = await admin.fails(
+        settingsRoutes.update,
+        { body: { revision, baseMap: { ...map, darkTiles } } },
+        "invalid-request",
+      );
+      expect(refused.details).toMatchObject({ issues: [{ path: "body.baseMap.darkTiles" }] });
+    }
+    await save(null);
+  });
+
+  it("admits no origin from an unreadable stored document", async () => {
+    await save(map);
+    await server.services.db
+      .update(settings)
+      .set({ value: { ...map, tiles: "https://example;script-src.evil/{x}/{y}/{z}" } })
+      .where(eq(settings.key, "base-map"));
+    await page(server, null, "");
+    expect(await viewer.ok(settingsRoutes.baseMap, {})).toEqual({ baseMap: null });
+    await save(null);
   });
 });

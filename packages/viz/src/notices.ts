@@ -246,7 +246,7 @@ function nameOf(context: Pick<IssueContext, "stored" | "columns">, column: strin
  * line that opens to each.
  */
 export function noticesOf(
-  drawing: Pick<Drawing, "truncated" | "issues">,
+  drawing: Pick<Drawing, "truncated" | "issues"> & { layerNotice?: string },
   changed: readonly SettingIssue[],
   result: Pick<ResultSet, "rowCount" | "someRows">,
   say: Translate,
@@ -272,6 +272,10 @@ export function noticesOf(
   const issues = (drawing.issues ?? []).map(rows);
   notices.push(...issues.filter((notice) => notice.kind === "left-out"));
   notices.push(...issues.filter((notice) => notice.kind === "drawn-otherwise"));
+  if (drawing.layerNotice) {
+    const source = drawing.layerNotice;
+    notices.push({ kind: "drawn-otherwise", source, text: say(source) });
+  }
   const settings = changed.map(
     (issue): Notice => ({
       kind: "setting",

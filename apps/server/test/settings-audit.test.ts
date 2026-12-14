@@ -21,6 +21,7 @@ import { createTestServer, type TestClient, type TestServer } from "./support/se
 
 const secrets = vi.hoisted(
   (): Record<string, boolean> => ({
+    baseMap: false,
     siteName: false,
     reportTimeZone: false,
     weekStart: false,

@@ -133,7 +133,7 @@ export function ToggleSetting({ control, path, current, context }: ControlProps<
         <Switch
           checked={checked}
           onCheckedChange={(next) => context.set(path, next)}
-          description={row.help}
+          description={translated(context.settingHelp?.[control.key]) ?? row.help}
         >
           {row.changed ? <span className="viz-setting__mark" aria-hidden /> : null}
           {row.label}

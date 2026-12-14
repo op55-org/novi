@@ -1,4 +1,4 @@
-import { NoviError } from "@novi/core";
+import { type BaseMap, NoviError, tileOrigins } from "@novi/core";
 import type { MiddlewareHandler } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import type { Config } from "../config.ts";
@@ -9,8 +9,9 @@ import type { AppEnv } from "./router.ts";
  *
  * The content security policy allows scripts, styles, fonts, images, and
  * workers from the site itself only, and no inline script or style, with
- * one exception for images and one for styles. Images may also come from
- * a `blob:` address, which only the page's own scripts can make: a chart
+ * exceptions for images and styles. Images may also come from the page's
+ * configured tile origins and from a `blob:` address, which only the
+ * page's own scripts can make: a chart
  * is saved as a PNG by drawing its SVG picture, as an image from such an
  * address, on a canvas. For styles, a page Novi serves names a nonce made
  * for that response alone (`styleNonce` in the context, set by the page's
@@ -40,15 +41,23 @@ const POLICY: readonly (readonly [string, readonly string[]])[] = [
 ];
 
 /**
- * The content security policy of a response; a page's `styleNonce`, which
- * must be base64 text, is added to `style-src`.
+ * The content security policy of a response. A page's `styleNonce`, which
+ * must be base64 text, is added to `style-src`; the tile origins of the
+ * street map the page received (`baseMap`) are added to `img-src`; the
+ * sites that may frame a visitor's page (`frameSites`), when there are
+ * any, stand in place of `frame-ancestors 'none'`.
  */
-export function contentSecurityPolicy(styleNonce?: string, frameSites?: readonly string[]): string {
+export function contentSecurityPolicy(
+  styleNonce?: string,
+  page: { baseMap?: BaseMap; frameSites?: readonly string[] } = {},
+): string {
+  const images = page.baseMap ? tileOrigins(page.baseMap) : [];
   return POLICY.map(([directive, sources]) => {
-    if (directive === "frame-ancestors" && frameSites?.length)
-      return `frame-ancestors ${frameSites.join(" ")}`;
-    const all =
-      directive === "style-src" && styleNonce ? [...sources, `'nonce-${styleNonce}'`] : sources;
+    if (directive === "frame-ancestors" && page.frameSites?.length)
+      return `frame-ancestors ${page.frameSites.join(" ")}`;
+    const all = [...sources];
+    if (directive === "style-src" && styleNonce) all.push(`'nonce-${styleNonce}'`);
+    if (directive === "img-src") all.push(...images);
     return `${directive} ${all.join(" ")}`;
   }).join("; ");
 }
@@ -71,7 +80,13 @@ export function securityHeaders(config: Config): MiddlewareHandler<AppEnv> {
       c.res.headers.set("Cache-Control", "no-store");
       if (sites?.length) c.res.headers.delete("X-Frame-Options");
     }
-    c.res.headers.set("Content-Security-Policy", contentSecurityPolicy(c.get("styleNonce"), sites));
+    c.res.headers.set(
+      "Content-Security-Policy",
+      contentSecurityPolicy(c.get("styleNonce"), {
+        baseMap: c.get("baseMap"),
+        frameSites: sites,
+      }),
+    );
   };
 }
 

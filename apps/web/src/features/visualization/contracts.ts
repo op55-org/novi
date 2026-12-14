@@ -78,6 +78,8 @@ export type PictureFormat = "svg" | "png";
  * one; its rows are downloaded instead.
  */
 export interface VisualizationPicture {
+  /** What the picture leaves out, said once beside the formats. */
+  note?: string;
   /**
    * Writes the picture at a slide's size, in the mode on screen, with its
    * title and what the drawing says of itself, and hands it to the browser

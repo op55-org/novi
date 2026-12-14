@@ -117,7 +117,7 @@ The application database holds:
 | Public link | A label, a hashed token, a publisher, a versioned copy of one question or dashboard, a publication id and revision, a cache lifetime, an optional end day and the last day used. Revocation keeps the row for the execution and audit records. |
 | Dashboard, tab, card | Layout on a grid; a card shows a question, text, a heading, or a link; parameters and their wiring to cards; a revision number. |
 | Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
-| Setting | Instance settings by key: site name, report time zone, week start, and how many days runs' records and the audit trail are kept. Session lifetimes are the operator's configuration; a choice of language is planned. A change is audited with each setting it changed, from what to what ("Audit trail kept: 730 days to 30 days" on Activity); a setting core declares a secret (`INSTANCE_SETTING_SECRETS`, beside the settings' schema, where every setting is declared one or the other) is recorded as changed, never with a value. The agents' settings are recorded by the same rule (`agents.settings`, `AGENT_SETTING_SECRETS`), a budget as one setting written a part at a time. |
+| Setting | Instance settings by key: site name, report time zone, week start, the optional base map, and how many days runs' records and the audit trail are kept. Session lifetimes are the operator's configuration; a choice of language is planned. A change is audited with each setting it changed, from what to what ("Audit trail kept: 730 days to 30 days" on Activity); a setting core declares a secret (`INSTANCE_SETTING_SECRETS`, beside the settings' schema, where every setting is declared one or the other) is recorded as changed, never with a value. The agents' settings are recorded by the same rule (`agents.settings`, `AGENT_SETTING_SECRETS`), a budget as one setting written a part at a time. |
 | Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
 | Revision | [History](#history) holds a snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). A dashboard's snapshot names the questions that belong to it by id and revision; their documents are in their own history. One thing keeps its last 100 snapshots, and none older than a year but its last; jobs prune them, never a save (`content/history.ts`). The age bound reads only snapshots a newer one follows (`superseded`, set by the next save), from where its batch before ended, so its cost follows what it removes; it never removes a question's snapshot that a dashboard's snapshot still there names. |
 | Audit event | Who did what to which entity, when, from where. Its kind is one of core's `AUDIT_ACTIONS` (the server's `audit` takes no other), and administrators read them on Admin → Activity (`GET /api/v1/activity`, decided in `access/activity.ts`): newest first in parts, by person (who did it, or whom it was done to) and by kind, each with the names of what it names as they are now, or as a deletion recorded them. The page has a sentence for every kind, and shows one it does not know by its name. Kept for the days an administrator sets, at least 30 (730 unless changed; or all of it): Activity, its only reader, goes back no further. |
@@ -4327,7 +4327,7 @@ worse than no chart.
 | Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
 | Rows sharing a pivot's cell, of a measure that does not add up | The cell says "Several values" and is counted ("2 rows share a cell, and values of Average cannot be combined"). |
 | A latitude or a longitude that no place has (beyond 90° or 180°) | Not drawn, and counted ("1 row has a Latitude that no place has and is not shown"). |
-| A place near a pole | Drawn: a map shows its points' box in Mercator only while the box, margin and all, stays within 80° of the equator, and otherwise the world in Equal Earth, which draws every latitude. The view is fitted to the points drawn, and never collapses. |
+| A place near a pole | Drawn. Beyond 80° from the equator the map uses Equal Earth with country outlines. A regional view without tiles also needs room for its whole margin inside that band to use Mercator. The view fits the points drawn and never collapses. |
 | Rows past an end a person set for a value axis (a chart's, a scatter's), or for a dial | Drawn to the edge and cut off, or not drawn where a mark has no length (a point), and counted in the same words everywhere ("go past the ends set for the axis"; a dial's ends are its own: "set for the dial"). An end left open comes from what is drawn: the stacks' extents for a stack, the values above zero on a logarithmic axis. An end the scale cannot have (zero or below on a logarithmic axis, ends that do not rise) is not used, and the chart says so beside it. |
 
 How each visualization draws a missing measure:
@@ -4413,6 +4413,45 @@ logarithms (Herceg's `colorType: "log"`), for counts or amounts spanning
 several orders. It is never chosen automatically, and it is refused and
 said where any value is zero or below. A map of points is colored by a
 grouping only, so it has no ramp to make logarithmic.
+
+**Street maps under points.** The page supplies its
+[configured service](#content-security-policy) through `VizContext`.
+A drawing can give its panel a line of help for a setting that cannot
+apply, including when a resource is missing. A question or card stores
+only the choice to show the street map, on by default when available.
+It never carries a service address or credit.
+
+- An interactive map can use tiles when every point drawn lies within
+  80° of the equator. Omitted rows do not decide the projection.
+  A tiled map uses Mercator even for the world and leaves the country
+  layer out. A regional view centers and pads the points in the
+  projection's plane, so the toolbar zooms around their middle. The
+  minimum span is 256 pixels at level 12, or seven levels below the
+  service's deepest level if that is closer. Herceg fits that box or
+  the whole world above a strip for the credit. It draws the world
+  once and limits panning and zooming out to its edges. Without tiles,
+  a world view uses Equal Earth.
+- The page hands Herceg only the active theme's address, after checking
+  it against the [viewer's origin](running.md#street-map-services).
+  A tiled chart waits for its first frame until it is in the viewport,
+  the document is visible and no dialog or drawer covers it. Preparing
+  a nearby dashboard card fetches its results without preloading tiles.
+  Once mounted, the chart follows the viewport and document itself.
+  The page reports covering layers through `chart.setCovered`. New tile
+  requests wait while the chart is hidden. Requests in flight finish
+  and the chart keeps its view and cached tiles.
+  Canvas avoids a second SVG image request with the page's referrer
+  policy in Safari. Below 220 CSS pixels wide the toolbar cannot fit.
+  The gestures and keys still work and expanding a card gives it room.
+- On a tile load failure or too little room for the credit, the chart
+  redraws with country outlines and says why beside the drawing. A
+  failed address stays off through refreshes until the view reopens.
+  A different address is tried independently. A layout failure lasts
+  until the chart's outer box changes size.
+- Pictures in the browser and in Node build the untiled drawing from
+  the result and saved settings. Direct SVG export of an interactive
+  drawing also restores the outlines and untiled projection. The
+  download menu says so on a tiled map. Neither path requests tiles.
 
 **A chart as a picture.** "Download" on a question's answer, on a
 dashboard card, and on a card's expanded view offers the drawing on
@@ -5614,10 +5653,28 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts, event attributes, or `eval` | The theme script that runs before the first paint is a file. |
 | `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs (below). |
 | `style-src-attr 'none'` | No `style` attribute | The app and Herceg size and place elements through the CSSOM (`element.style`), which no policy governs; nothing writes a `style` attribute as markup. |
-| `img-src 'self' blob:` | Images from the site, and `blob:` addresses the page's own scripts made | A chart is saved as PNG by drawing its SVG picture, as an image from such an address, on a canvas ([A chart as a picture](#visualizations)). Nothing loads a `data:` URL. |
+| `img-src 'self' blob:` | Images from the site, `blob:` addresses the page's own scripts made, and on a signed-in person's pages with a base map, its tile origins alone | A chart is saved as PNG by drawing its SVG picture, as an image from such an address, on a canvas ([A chart as a picture](#visualizations)). Nothing loads a `data:` URL. |
 | `font-src`, `worker-src`, `connect-src`, `base-uri`, `form-action` | The site | Fonts and icons are files of the build; nothing loads a `data:` or `blob:` URL, and the app starts no worker. |
 | `frame-ancestors 'none'`, `object-src 'none'` | Only the configured ancestors on a public page | No other framing, no plugins. |
 
+- **Map tiles.** On each page request the server reads just the base map
+  from the shared settings table. One checked value supplies both the
+  page (percent-encoded JSON in a double-quoted `novi-base-map` meta tag)
+  and its policy. Every server sees a committed change at the next page
+  load. A page already open keeps both until reloaded. Only `img-src`
+  gains sources, the distinct URL origins of both themes with each
+  subdomain expanded. Parsed host labels are checked too, since URL
+  parsing alone admits characters with a meaning in a policy. IPv6
+  literals cannot be policy host sources. Saving also checks the
+  [tile service's host](running.md#street-map-services). No
+  wildcard, path, query or credit link enters the header. Unset or
+  unreadable, the map adds nothing. A visitor's page (`/public`) is
+  given no base map and no tile origin: a published map is drawn over
+  the country outlines.
+  `GET /api/v1/settings/base-map` gives any viewer just that setting,
+  including in development where Vite serves the page. Changing it uses
+  the administrator's revision-checked settings route. The tile address
+  is public and recorded in the audit trail.
 - **The nonce.** The server makes 128 random bits for each response of
   the page and writes them in `<meta name="novi-style-nonce">`, where the
   page holds a placeholder (`apps/web/index.html`): the nonce's only place
@@ -6055,6 +6112,7 @@ startup.
 | `NOVI_SESSION_IDLE_DAYS`, `NOVI_SESSION_MAX_DAYS` | `7`, `30` | Session lifetimes. |
 | `NOVI_SIGN_IN_LOOPBACK_HTTP` | `false` | `true` lets a sign-in provider be reached over plain `http` at a loopback address (a provider on the same machine, for trying and testing). |
 | `NOVI_SYNC_DIR` | `<NOVI_DATA_DIR>/synced` | Where synced sources keep their copies. Several servers must share it. |
+| `NOVI_BASE_MAP_LOOPBACK_HTTP` | none | Loopback hosts and ports allowed for a tile stand-in on the viewer's machine. See [running.md](running.md#who-may-reach-what). |
 | `NOVI_SYNC_LOOPBACK_HTTP` | none | The places on this machine (`127.0.0.1:3241`, separated by commas) a synced source's service may be at, over plain `http` too (a stand-in, for trying and testing); the server warns at every start that it is set. Other private addresses still need `NOVI_ALLOWED_HOSTS`. See [running.md](running.md#who-may-reach-what). |
 | `NOVI_SYNC_SERVER_CREDENTIALS` | `false` | `true` lets a synced source's form choose to sign in as the server itself (its cloud role, or its environment's credentials); the server warns at every start that it is set. See [running.md](running.md#who-may-reach-what). |
 | `NOVI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON lines. |

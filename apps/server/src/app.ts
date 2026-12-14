@@ -35,6 +35,7 @@ import { type Clock, systemClock } from "./platform/clock.ts";
 import type { Logger } from "./platform/logger.ts";
 import { createPasswordHasher, type PasswordHasher } from "./platform/passwords.ts";
 import type { SecretBox } from "./platform/secret-box.ts";
+import { readBaseMap } from "./services/settings.ts";
 import type { Services } from "./services.ts";
 
 /**
@@ -261,7 +262,13 @@ export function createApp(deps: AppDependencies): NoviApp {
   // Before the web app, whose pages answer every other path.
   const mcp = mountMcp(app, services);
   mountSignInCallback(app, services);
-  mountWebApp(app, deps.webDist ?? null, async () => (await publicSettings(services.db)).origins);
+  mountWebApp(app, deps.webDist ?? null, {
+    frameSites: async () => (await publicSettings(services.db)).origins,
+    baseMap: async () => {
+      if (services.schema.needs() !== null) return null;
+      return readBaseMap(deps.db, deps.config);
+    },
+  });
 
   app.notFound((c) => c.text("Not found", 404));
   app.onError((error, c) => {
