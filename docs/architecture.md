@@ -1552,8 +1552,9 @@ attempt is made to identify which statement caused the exit.
   lease, through any outstanding stop. The run id covers a column
   check, the statement and a retry. Downloads, value lists, windows,
   background refreshes and inputs of combined questions use the same
-  rule. Agents and sessions count as their person. A run joining an
-  execution shares its failure but puts no statement in the host.
+  rule. Agents and sessions count as their person. A public link's
+  visitors count as that link, never as its publisher. A run joining
+  an execution shares its failure but puts no statement in the host.
 - The driver reports the run ids still in the process, including
   cursors between pulls, before releasing its turns. The connection
   manager maps these to people and gives each an opaque key. The

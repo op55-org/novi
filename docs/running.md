@@ -338,7 +338,9 @@ statement already has a process of its own.
   for the next ten minutes on that source. Each further exit while
   they run there restarts the ten minutes. After ten minutes without
   another such exit their next statement can share again. An agent
-  and every session of an account count together.
+  and every session of an account count together. Visitors of a
+  public link count together as that link: they never set its
+  publisher apart, or another link.
 - People waiting for the same execution see the same failure. Only
   its starter ran the statement. Waiting on it alone leaves someone
   on the ordinary host.

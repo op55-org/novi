@@ -84,7 +84,7 @@ import { isApplicationDatabaseError, momentaryFailure } from "../db/errors.ts";
 import { dataSources, queryExecutionInputs, queryExecutions, questions } from "../db/schema.ts";
 import { languageNames, queryLanguage } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
-import type { Subject } from "../identity/subject.ts";
+import type { Subject, UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { type GraphAccess, inspectAccess, requireAccess, requireFound } from "./authorize.ts";
 import {
@@ -1670,7 +1670,7 @@ function cacheable(context: RunContext): number {
 }
 
 // The execution starter owns every statement on the lease, including a column
-// check and a retry. A refresh still runs for its person even though it takes no place of theirs.
+// check and a retry. A refresh still runs for its runner even though it takes no place of theirs.
 function leaseForRun(context: RunContext, datasourceId: string) {
   const { subject, services } = context.env;
   return services.connections.lease(
@@ -1678,7 +1678,7 @@ function leaseForRun(context: RunContext, datasourceId: string) {
     subject.type === "user"
       ? {
           runId: context.runId,
-          person: subject.userId,
+          person: runnerOf(subject),
           waiting(message) {
             const question = context.input?.parent ?? context;
             if (message) {
@@ -1709,11 +1709,16 @@ function admission(context: RunContext) {
  * them.
  */
 export function personOf(env: RunEnvironment, kind: RunKind): string | null {
-  return env.subject.type === "user" && kind !== "refresh"
-    ? env.subject.link
-      ? `link:${env.subject.link.id}`
-      : env.subject.userId
-    : null;
+  return env.subject.type === "user" && kind !== "refresh" ? runnerOf(env.subject) : null;
+}
+
+/**
+ * Whose a run is wherever runs are counted or kept apart by who started
+ * them. A public link's visitors are the link: what they do never counts
+ * against its publisher, or against another link of theirs.
+ */
+function runnerOf(subject: UserSubject): string {
+  return subject.link ? `link:${subject.link.id}` : subject.userId;
 }
 
 /** The class of work a run is: downloads and maintenance are kept from the places questions need. */
