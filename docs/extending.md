@@ -194,6 +194,7 @@ const panel: SettingsPanel = {
 | --- | --- |
 | `text`, `number`, `toggle`, `choice` | A string, a number, a boolean, or one of the options' values. A `choice` of up to three short options shows side by side. |
 | `column` | A column's name (`max: 1`), or a list of names. `accepts` filters by role, family, semantic type (those it takes, and with `exceptSemanticTypes` those it never takes, such as keys), and `additive` (numbers that add up), and by what the result's values allow: `grouped` (times grouped by a unit, not single times), `minValues` (a grouping of at least that many values), `rowsPlaced` (a place of its own for each row, `"alone"` or within a split), and `summedAt` (a number that does not add up only where each place of another picker has one row). It offers only what `resolve` takes and the chart draws for this result (`offeredColumns`). `owns` names the settings written for the column it chooses (an axis title, a number's label, `seriesSettings` where its values are the series), which go with that column ([How settings are stored](#how-settings-are-stored)). |
+| `member` | One of the columns another picker holds (`of` names the picker): the measure a goal is for. |
 | `color` | A hex color, or nothing for the palette's. |
 | `format` | A Herceg field display: number or time format, missing text, thresholds. |
 | `bands` | A list of `{ to, color }`: a gauge's bands. |
@@ -202,7 +203,10 @@ const panel: SettingsPanel = {
 Whether a control shows is one rule, `shownWhen`: its `visibleWhen`, and
 for a column picker a choice to make over the result (it takes more than
 one column, may be left empty, or holds a column stored that is gone); a
-picker that can only ever hold the column it holds is not shown. Any
+picker that can only ever hold the column it holds is not shown; for a
+`member`, more than one column in its picker and a value in the
+resolved settings (a chart that cannot use the choice resolves it to
+nothing, and the control is not shown). Any
 control can say `visibleWhen` (shown while another setting has one of
 some values, `{ key, in }`, or has any value, `{ key, set: true }`: a
 goal's label once there is a goal), `advanced` (under "More options"),

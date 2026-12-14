@@ -4334,9 +4334,14 @@ says how.
   the left (`withAxes`). Measures split by a grouping share one axis.
 - **A measure's own axis** (`seriesSettings[measure].axis` set to `own`)
   stands outside the shared right axis. Each stands alone, in measure
-  order. `valueAxes` groups the marks and their labels. With named axes
-  the goal follows the first measure. With only shared axes the goal is
-  on the left. Each linear scale runs through zero on a chart with
+  order. `valueAxes` groups the marks and their labels. A goal is one
+  measure's (`goalFor`; the first where none is stored) and reads on
+  that measure's axis, whichever it is, written as that axis writes its
+  values. A stored measure the chart no longer draws stays stored and is
+  said (`unfit`), and the goal is the first measure's until the person
+  chooses. Where measures always share one axis (bars, areas, a chart
+  split by a grouping) there is no measure to choose and the goal is
+  that axis'. Each linear scale runs through zero on a chart with
   several axes. Only the left can be logarithmic or have set ends
   (`yMin`, `yMax`), and only its values count towards rows cut off.
   An axis holding one measure takes its title and format. With named axes

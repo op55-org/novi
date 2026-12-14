@@ -33,6 +33,7 @@ import {
   ColumnListSetting,
   ColumnSetting,
   fittingColumns,
+  MemberSetting,
   NumberSetting,
   TextSetting,
   ToggleSetting,
@@ -399,6 +400,8 @@ function Control({
       ) : (
         <ColumnListSetting control={control} {...props} />
       );
+    case "member":
+      return <MemberSetting control={control} {...props} />;
     case "color":
       return <ColorSetting control={control} {...props} />;
     case "bands":

@@ -341,7 +341,7 @@ export function resolveCartesian(
   const settings: CartesianSettings = {
     ...common,
     ...axes,
-    ...readGoal(reader),
+    ...readGoal(reader, separate ? yDrawn : []),
     x,
     y: yDrawn,
     series,
@@ -384,6 +384,15 @@ export function cartesianVariations(
       ...endsToTry(span, kind === "line" || kind === "combo"),
       { goal: span?.mid ?? 1 },
     ];
+    const second = columns.filter((column) => isNumber(column) && !isDimension(column))[1]?.name;
+    if ((kind === "line" || kind === "combo") && second !== undefined) {
+      // A goal for a measure on the right axis, among that measure's values.
+      tried.push({
+        goal: spanOf(stats, second)?.mid ?? 1,
+        goalFor: second,
+        seriesSettings: { [second]: { axis: "right" } },
+      });
+    }
     if (kind === "area" || kind === "bar" || kind === "row") {
       for (const stack of ["stacked", "normalized"]) {
         tried.push({ stack, yMin: span?.mid ?? 0 });
@@ -518,7 +527,11 @@ export function cartesianPanel(kind: CartesianKind): SettingsPanel {
     });
   }
   display.push({ kind: "toggle", key: "labels", label: "Show values" });
-  display.push(legendControl(), ...goalControls());
+  // Lines' and a combined chart's measures can read on axes apart.
+  display.push(
+    legendControl(),
+    ...goalControls(kind === "line" || kind === "combo" ? "y" : undefined),
+  );
   const sections: PanelSection[] = [
     { title: "Data", controls: data },
     { title: "Display", controls: display },
@@ -1304,9 +1317,8 @@ export function buildCartesian(
     // labels, bars' among them), moved to the nearest free place or left
     // out where there is none, as a small card's bars may leave it.
     const goal = settings.goalLabel.trim();
-    // A goal belongs to the first measure on a chart with named axes.
-    // Charts using only the two shared axes keep their left-axis goal.
-    const goalAxis = axes.named.length ? axes.of(yNames[0] ?? "") : "left";
+    // A goal reads where its measure reads, whichever axis that is.
+    const goalAxis = axes.of(settings.goalFor ?? "");
     const along = kind === "row" ? { x: settings.goal } : { y: settings.goal };
     drawn.marks.push(
       rule({

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // A question with three units and a dashboard comparing two and three
 // axes. A chart with more measures loses axes even at a phone's width.
+// A second question draws two of the units, for a goal to be one's.
 import { randomUUID } from "node:crypto";
 
 const base = process.argv[process.argv.indexOf("--base") + 1];
@@ -42,27 +43,34 @@ const settings = {
     ),
   },
 };
-const question = await send("questions", {
-  name: "Revenue, orders and conversion",
-  collectionId,
-  query: {
-    type: "native",
-    version: 1,
-    datasourceId: source.id,
-    language: "sql",
-    text: `SELECT 'Jan' AS month, 1200000 AS revenue, 4900 AS orders, 0.032 AS conversion,
+const query = {
+  type: "native",
+  version: 1,
+  datasourceId: source.id,
+  language: "sql",
+  text: `SELECT 'Jan' AS month, 1200000 AS revenue, 4900 AS orders, 0.032 AS conversion,
               0.08 AS returns, 0.12 AS discount, 0.03 AS churn, 0.284 AS margin
       UNION ALL SELECT 'Feb', 1450000, 3200, 0.025, 0.06, 0.13, 0.02, 0.2
       UNION ALL SELECT 'Mar', 960000, 3700, 0.048, 0.05, 0.14, 0.05, 0.15
       UNION ALL SELECT 'Apr', 1680000, 4000, 0.037, 0.07, 0.11, 0.04, 0.19
       UNION ALL SELECT 'May', 1840000, 5300, 0.041, 0.08, 0.13, 0.03, 0.21
       UNION ALL SELECT 'Jun', 1610000, 4200, 0.058, 0.09, 0.15, 0.01, 0.26`,
-    tags: [],
-  },
+  tags: [],
+};
+const question = await send("questions", {
+  name: "Revenue, orders and conversion",
+  collectionId,
+  query,
   visualization: {
     type: "combo",
     settings: { ...settings, y: ["revenue", "orders", "conversion"] },
   },
+});
+const two = await send("questions", {
+  name: "Revenue and conversion",
+  collectionId,
+  query,
+  visualization: { type: "combo", settings: { ...settings, y: ["revenue", "conversion"] } },
 });
 const dashboard = await send("dashboards", { name: "Sales by month", collectionId });
 function card(title, x, y, w, h, overrides) {
@@ -107,3 +115,4 @@ await send(
 );
 console.log(`export AXIS_QUESTION=${question.id}`);
 console.log(`export AXIS_DASHBOARD=${dashboard.id}`);
+console.log(`export AXIS_GOAL_QUESTION=${two.id}`);
