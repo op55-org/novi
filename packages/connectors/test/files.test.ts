@@ -249,6 +249,8 @@ describe("record boundaries shared with the copy", () => {
     ["id,city\n1,North\n2,South\n\n3", true, /line 5.*too few/],
     ["id,city\n\n\n1,North\n2,South,22", true, /line 5.*too many/],
     ['id,city\r\n\r\n1,"A\r\n""B"""\r\n2,South,,', true, /line 5.*too many/],
+    ["id\n1,2\n3,4", true, /line 2.*too many fields\. Give each row 1 field and/],
+    ["id,city\n1", true, /line 2.*too few fields\. Give each row 2 fields and/],
   ] as const)("identifies only the malformed record %#", async (text, header, message) => {
     await expect(preview(text, { header })).rejects.toThrow(message);
   });

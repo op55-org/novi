@@ -30,7 +30,7 @@ async function recordWidth(file: string, delimiter: string | undefined, header: 
   function check(row: RecordSize) {
     if (!fits(row, expected))
       throw invalid(
-        `The row on line ${row.line} has too ${row.width > expected ? "many" : "few"} fields. Give each row ${expected} fields and upload the file again.`,
+        `The row on line ${row.line} has too ${row.width > expected ? "many" : "few"} fields. Give each row ${expected === 1 ? "1 field" : `${expected} fields`} and upload the file again.`,
       );
   }
   function chooseWidth() {
