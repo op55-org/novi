@@ -1573,7 +1573,7 @@ the tables it shows, never a source's whole catalog:
 
 | Route | Gives |
 | --- | --- |
-| `GET /api/v1/datasources/:id/table-list` | The tables a person may see, without fields, a part at a time by schema and name, with a search (`q`). With `buildable=true`, only those shown in the data model that the person may build a question on, left out in the list's own statement, so a picker's part is never emptied after it is read. Otherwise a table hidden in the data model is listed, marked `visible: false`. |
+| `GET /api/v1/datasources/:id/table-list` | The tables a person may see, without fields, a part at a time by schema and name, with a search (`q`). SQL lookups can narrow by `schema` and `name` before paging, with `ignoreCase=true` for ASCII case-insensitive names. With `buildable=true`, only those shown in the data model that the person may build a question on, left out in the list's own statement, so a picker's part is never emptied after it is read. Otherwise a table hidden in the data model is listed, marked `visible: false`. |
 | `POST /api/v1/datasources/:id/tables/fields` | Up to 100 tables with their fields, by id or by schema and name as questions name them: those active that the person may see, hidden in the data model or not (a saved question may read one). One that is not there and one they may not see are left out alike. |
 | `GET /api/v1/tables/:id` | One table with its fields. |
 | `GET /api/v1/permissions/data/:id/schemas` | A source's schemas, by name, a part at a time with a search, each with how many tables it holds: for administrators, to add an exception on one. |
@@ -1590,8 +1590,11 @@ The page reads each list with `useListParts`, or several together with
 The boundary inside the list asks for the next part when it comes into
 view. An empty part with a cursor reads on immediately. A failed part
 waits for Retry, which asks only for that cursor. Searches use the route's
-200-character limit. SQL completion looks up a qualified table directly
-by schema and name. A partial search cannot establish that an unqualified
+200-character limit. SQL completion reads the statement with the template
+lexer. A dot in a table position scopes the search to that schema.
+In a field position the qualifier can be an alias or a table name.
+The engine declares whether names are exact, bare names fold to lower
+case, or all names ignore ASCII case, including quoted ones. A partial search cannot establish that an unqualified
 name is unique.
 
 The table cache holds a table by source, schema and name and shares that

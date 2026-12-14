@@ -208,7 +208,15 @@ export interface PartOptions {
 /** Binds a cursor to the route, source and search it came from. */
 export function listScope(path: string, query: URLSearchParams | undefined): string {
   return Buffer.from(
-    JSON.stringify([path, query?.get("q")?.trim(), query?.get("buildable"), query?.get("type")]),
+    JSON.stringify([
+      path,
+      query?.get("q")?.trim(),
+      query?.get("buildable"),
+      query?.get("type"),
+      query?.get("schema"),
+      query?.get("name"),
+      query?.get("ignoreCase"),
+    ]),
   ).toString("base64url");
 }
 

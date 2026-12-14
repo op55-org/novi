@@ -507,6 +507,24 @@ describe("the tables a picker offers, and tables read by name", () => {
     { who: "viewer", tables: [] },
   ];
 
+  it("scopes SQL name lookups to one schema before taking a part and respects access", async () => {
+    const find = async (who: Who, schema: string, ignoreCase?: "true") =>
+      (
+        await world[who].ok(metadataRoutes.tableList, {
+          params: { id: world.ids.source },
+          query: { schema, name: "ORDERS", ignoreCase, limit: 1 },
+        })
+      ).tables.map(named);
+    expect(await find("admin", "PUBLIC")).toEqual([]);
+    expect(await find("admin", "PUBLIC", "true")).toEqual(["public.orders"]);
+    expect(await find("admin", "hr", "true")).toEqual([]);
+    const part = await world.viewer.ok(metadataRoutes.tableList, {
+      params: { id: world.ids.source },
+      query: { schema: "hr", q: "sal" },
+    });
+    expect(part.tables).toEqual([]);
+  });
+
   it.each(offered)(
     "offers $who to build on what is shown that they may build on, every part full",
     async ({ who, tables }) => {

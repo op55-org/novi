@@ -124,6 +124,10 @@ export const metadataRoutes = {
     path: "/api/v1/datasources/:id/table-list",
     params: idParamsSchema,
     query: z.strictObject({
+      /** A SQL name lookup, scoped before taking a part. Both names keep their blanks. */
+      schema: identifierSchema.optional(),
+      name: identifierSchema.optional(),
+      ignoreCase: z.literal("true").optional(),
       /** Words to find in a table's name or display name, ignoring case. */
       q: z.string().trim().min(1).max(200).optional(),
       /**

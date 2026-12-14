@@ -261,3 +261,23 @@ it.each([
   expect(client.getQueryData(link.queryKey)?.id).toBeUndefined();
   expect(client.getQueryData<TableMetadata>(tableKey(address))?.id).toBeUndefined();
 });
+
+it("looks up SQL names and prefixes inside the schema with the declared case rule", async () => {
+  const tables = many(112, DATASOURCE).map((table, i) => ({
+    ...table,
+    schema: `d${i}`,
+    name: i === 1 ? "CaseName" : "orders",
+  }));
+  const wire = new Wire((call) =>
+    call.method === "POST" ? tableFieldsAnswer(tables, call.body) : tableListAnswer(tables, call),
+  );
+  vi.stubGlobal("fetch", wire.fetch);
+  const catalog = sqlCatalog(createQueryClient(), DATASOURCE);
+  expect((await catalog.tables("ord", "d111")).tables.map((table) => table.schema)).toEqual([
+    "d111",
+  ]);
+  expect((await catalog.table({ schema: "D111", name: "ORDERS" }, true))?.id).toBe(tables[111]?.id);
+  expect((await catalog.table({ schema: "d1", name: "casename" }, true))?.name).toBe("CaseName");
+  expect(await catalog.table({ schema: null, name: "ORDERS" }, true)).toBeUndefined();
+  expect(await catalog.table({ schema: "d1", name: "casename" })).toBeUndefined();
+});

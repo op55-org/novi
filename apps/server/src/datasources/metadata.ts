@@ -182,6 +182,9 @@ export async function tableList(
   input: {
     q?: string | undefined;
     buildable?: "true" | undefined;
+    schema?: string | undefined;
+    name?: string | undefined;
+    ignoreCase?: "true" | undefined;
     cursor?: string | undefined;
     limit?: number | undefined;
   },
@@ -194,10 +197,19 @@ export async function tableList(
     { expr: sql`${tables.id}`, kind: "text", direction: "asc" },
   ];
   const pattern = input.q === undefined ? undefined : `%${likeLiteral(input.q)}%`;
+  // The C collation folds ASCII letters only, independently of the installation's locale.
+  const matches = (column: typeof tables.name | typeof tables.schema, value: string | undefined) =>
+    value === undefined
+      ? undefined
+      : input.ignoreCase
+        ? sql`lower(${column} collate "C") = lower(${value}::text collate "C")`
+        : eq(column, value);
   // Tables the person may not see (or, for a picker, not build on) are not read.
   const where = and(
     eq(tables.datasourceId, datasourceId),
     eq(tables.active, true),
+    matches(tables.schema, input.schema),
+    matches(tables.name, input.name),
     buildable ? eq(tables.visible, true) : undefined,
     tableAllows(await checker.dataReach(buildable ? "query" : "view"), {
       id: sql`${tables.id}`,
@@ -227,7 +239,15 @@ export async function tableList(
     seal: cursorSeal(
       services.secrets,
       checker.subject,
-      `tables:${datasourceId}${buildable ? ":buildable" : ""}`,
+      JSON.stringify([
+        "tables",
+        datasourceId,
+        buildable,
+        input.schema,
+        input.name,
+        input.ignoreCase,
+        input.q,
+      ]),
     ),
     judge: async (rows) => {
       return Promise.all(

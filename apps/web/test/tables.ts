@@ -40,10 +40,17 @@ export function tableListAnswer(
 ): Answer {
   const parsed = metadataRoutes.tableList.query?.safeParse(Object.fromEntries(call.query ?? []));
   if (!parsed?.success) return refuse(400, "invalid-request", "The request is not valid.");
-  const { buildable, q } = parsed.data;
+  const { buildable, q, schema, name, ignoreCase } = parsed.data;
+  const folded = (word: string) =>
+    ignoreCase ? word.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) : word;
   const words = q?.toLowerCase() ?? "";
   const listed = tables
     .filter(seen)
+    .filter(
+      (table) =>
+        schema === undefined || (table.schema !== null && folded(table.schema) === folded(schema)),
+    )
+    .filter((table) => name === undefined || folded(table.name) === folded(name))
     .filter((table) => !buildable || (table.visible && table.access.level === "query"))
     .filter(
       (table) =>
