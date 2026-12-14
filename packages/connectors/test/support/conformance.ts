@@ -695,6 +695,31 @@ export function describeConformance(
       });
     });
 
+    it("hands a download without a room four megabytes and the row that passes them, and reads at most as much ahead", async () => {
+      // Rows of a megabyte and a half: three pass a batch's four megabytes.
+      const width = 1_500_000;
+      const most = BATCH_BYTES + width + READ_SLACK;
+      const handle = await connection.run(
+        { kind: "sql", text: engine.wideRows(6, width), params: [], kinds: [] },
+        // As a download of one data source's rows runs: no room, a file's worth of bytes.
+        options({
+          maxBytes: 1024 * 1024 * 1024,
+          maxRowBytes: 64 * 1024 * 1024,
+          maxRows: 1_000_001,
+        }),
+      );
+      let rows = 0;
+      for await (const batch of handle.batches) {
+        rows += batch.length;
+        let bytes = 0;
+        for (const row of batch) for (const value of row) bytes += valueBytes(value);
+        expect(bytes).toBeLessThan(most);
+        expect(handle.readAhead().bytes).toBeLessThan(most);
+      }
+      expect(rows).toBe(6);
+      expect(handle.readAhead().bytes).toBe(0);
+    });
+
     it("holds no more than its budget allows while it reads one large value", async () => {
       const budget = 1024;
       let result: { rowCount: number; truncated: boolean } | undefined;

@@ -160,7 +160,7 @@ grown to, not what it might grow to.
 | Results as sent (each value's JSON text), counted as they grow: running statements' rows, those their drivers read ahead included, results being written until their client has taken them, and a download of a question over several data sources until its file is read. In memory a value takes up to about twice its text, and a large one is held again while it is read and while it is written: up to three times the count in all (measured below) | `NOVI_QUERY_HELD_RESULTS_MB`: four times `NOVI_QUERY_MAX_RESULT_MB` (256 MB) by default. One person holds at most half. |
 | Beyond that, for each statement running: what its driver holds uncounted (below) | The engine |
 | For each answer or file being written: what waits for its client to read, 256 kB and a piece of 64 kB, and the response's piece the socket has not taken yet | Fixed |
-| For each download of one data source's rows: the batch read for it and not yet written, 4 MB, or one row larger than that, 64 MB at most; not counted with the results above | Fixed; a data source's `statementLimit` bounds how many are open |
+| For each download of one data source's rows: the batch read for it and not yet written, which ends with the row that takes it past 4 MB (a row is 64 MB at most), and as much again where the driver reads the next batch ahead (PostgreSQL's family); not counted with the results above | 4 MB and a row, or twice that; a data source's `statementLimit` bounds how many are open |
 | Cached results in its own memory | `NOVI_QUERY_CACHE_MB` (128 MB) |
 
 Give Node's heap at least three times `NOVI_QUERY_HELD_RESULTS_MB`, plus

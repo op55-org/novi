@@ -12,7 +12,7 @@ import {
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dataSources, queryExecutions } from "../src/db/schema.ts";
-import { type MemoryHold, ResultMemory } from "../src/pipeline/memory.ts";
+import { type MemoryHold, MemoryRefusal, ResultMemory } from "../src/pipeline/memory.ts";
 import { bytePieces, eventLine, PIECE_BYTES, QUEUE_BYTES } from "../src/pipeline/stream.ts";
 import {
   buildSampleWorld,
@@ -607,11 +607,10 @@ describe("the bound on results the server holds", () => {
         (error: NoviError) => {
           // A refused result gives back what it holds, as its run does.
           hold.release();
-          return error.code;
+          return error instanceof MemoryRefusal ? `${error.code} for a ${error.why}` : error.code;
         },
       ),
     );
-    const started = performance.now();
     const outcomes = await Promise.all(
       ends.map(async (end, at) => {
         const outcome = await end;
@@ -622,9 +621,8 @@ describe("the bound on results the server holds", () => {
         return outcome;
       }),
     );
-    expect(outcomes).toEqual(["whole", "whole", "whole", "rate-limited"]);
-    // At once, not when the waits run out.
-    expect(performance.now() - started).toBeLessThan(1_000);
+    // Chosen by the standstill, not refused when its wait ran out.
+    expect(outcomes).toEqual(["whole", "whole", "whole", "rate-limited for a standstill"]);
     expect({ held: memory.held, waiting: memory.waiting }).toEqual({ held: 0, waiting: 0 });
   });
 
