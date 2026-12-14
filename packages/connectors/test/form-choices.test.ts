@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { type Socket, createServer as tcpServer } from "node:net";
 import type { FormValue } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
@@ -7,11 +8,58 @@ import {
   azureDevOpsBoards,
   createConnectContext,
   createServiceFetch,
+  postgresDriver,
 } from "../src/index.ts";
 import { STAND_IN_KEY } from "./support/dynamodb-standin.ts";
 import { closeNetwork, throughFetch } from "./support/no-network.ts";
 
 describe("closing a form's list", () => {
+  it("closes the schema connection during TLS negotiation", async () => {
+    const list = postgresDriver().listChoices;
+    if (!list) throw new Error("No schema list");
+    const controller = new AbortController();
+    const sockets = new Set<Socket>();
+    const server = tcpServer((socket) => {
+      sockets.add(socket);
+      socket.once("close", () => sockets.delete(socket));
+      // Accept PostgreSQL's SSLRequest, then hold the TLS handshake.
+      socket.once("data", () => {
+        socket.write("S");
+        socket.once("data", () => controller.abort());
+      });
+    });
+    try {
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("No listening port");
+      await expect(
+        list(
+          {
+            host: "127.0.0.1",
+            port: address.port,
+            database: "postgres",
+            user: "reader",
+            tls: "require",
+          },
+          createConnectContext(),
+          {
+            list: "schemas",
+            search: "",
+            limit: 1,
+            signal: controller.signal,
+            heldSecret: () => {},
+          },
+        ),
+      ).rejects.toThrow();
+      expect(controller.signal.aborted).toBe(true);
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      if (server.listening) server.close();
+    }
+  });
+
   it.each(["tables", "projects"])(
     "disconnects while the service is answering for %s",
     async (list) => {
