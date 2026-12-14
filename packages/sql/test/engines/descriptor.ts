@@ -365,6 +365,8 @@ export interface Sequence {
  * one of these skips the cases it does not apply to, saying why.
  */
 export interface Differences {
+  /** Duplicate aliases are refused altogether, or allowed only for the same expression. */
+  duplicateNames?: "same" | "refused";
   /**
    * The functions of the registry the engine is expected to lack: the
    * registry's function and why. `supportedFunctions` must leave out

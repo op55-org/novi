@@ -254,6 +254,7 @@ export const CLICKHOUSE: EngineDescriptor = {
       await explain(engine, request, "EXPLAIN indexes = 1"),
     ),
   differences: {
+    duplicateNames: "same",
     costs: {
       "weighted average": {
         states: 3,

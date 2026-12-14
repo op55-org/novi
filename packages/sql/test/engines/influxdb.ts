@@ -295,6 +295,7 @@ export const INFLUXDB: EngineDescriptor = {
       'The test engine types a statement\'s columns by DESCRIBE, which DataFusion refuses around an EXPLAIN ("Explain must be root of the plan"); and InfluxDB reads a table as a union of batches in memory and files, as much of each as it has written',
   },
   differences: {
+    duplicateNames: "refused",
     costs: {
       "a wall-clock time moved a day": { aim: 4, text: 65, why: INFLUX_ZONES },
       "a wall-clock time moved 5 times": { aim: 9, text: 180, why: INFLUX_ZONES },
