@@ -11,10 +11,10 @@ import {
 } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { questions } from "../src/db/schema.ts";
+import { publicLinks, questions } from "../src/db/schema.ts";
 import { documentOf } from "./support/dashboards.ts";
 import { answer, makeLink, sharing } from "./support/public-links.ts";
-import { buildSampleWorld, runResult, type SampleWorld } from "./support/sample-world.ts";
+import { buildSampleWorld, runError, runResult, type SampleWorld } from "./support/sample-world.ts";
 
 describe("a published dashboard built on saved SQL", () => {
   let world: SampleWorld;
@@ -87,11 +87,17 @@ describe("a published dashboard built on saved SQL", () => {
     const visitor = world.server.client();
     const { publicationId } = await visitor.ok(visitorRoutes.page, {}, link.options);
     return {
+      linkId: link.id,
       params,
       run,
       revision: source.revision,
       signed: () =>
         runResult(admin, runRoutes.dashboard, {
+          params: { id },
+          body: { cardIds: [cardId], fresh: true },
+        }),
+      refused: () =>
+        runError(admin, runRoutes.dashboard, {
           params: { id },
           body: { cardIds: [cardId], fresh: true },
         }),
@@ -109,6 +115,53 @@ describe("a published dashboard built on saved SQL", () => {
     expect(expected.data).toEqual([[300]]);
     expect(await guest()).toMatchObject({ data: expected.data });
     expect(await changed()).toBe(false);
+  });
+
+  it("reads the same SQL's columns by name after a reorder nobody ran it again for", async () => {
+    const { signed, guest, changed } = await publish(true);
+    view("SELECT returns, orders FROM daily");
+    expect((await signed()).data).toEqual([[300]]);
+    expect(await guest()).toMatchObject({ data: [[300]] });
+    expect(await changed()).toBe(false);
+  });
+
+  it("refuses columns remembered without names once they move, until the SQL runs again", async () => {
+    const { linkId, params, run, refused, guest } = await publish(true);
+    const db = world.server.services.db;
+    const unnamed = <T extends { reportedName?: string }>(columns: readonly T[] | null) =>
+      (columns ?? []).map(({ reportedName: _, ...column }) => column);
+    const [link] = await db.select().from(publicLinks).where(eq(publicLinks.id, linkId));
+    const [saved] = await db.select().from(questions).where(eq(questions.id, params.id));
+    if (!link || !saved) throw new Error("Missing the link or its SQL question");
+    await db
+      .update(publicLinks)
+      .set({
+        copy: {
+          ...link.copy,
+          questions: link.copy.questions.map((q) => ({
+            ...q,
+            snapshot: { ...q.snapshot, resultColumns: unnamed(q.snapshot.resultColumns) },
+          })),
+        },
+      })
+      .where(eq(publicLinks.id, linkId));
+    await db
+      .update(questions)
+      .set({ resultColumns: unnamed(saved.resultColumns) })
+      .where(eq(questions.id, params.id));
+    // By place is right while the places stand.
+    expect(await guest()).toMatchObject({ data: [[300]] });
+    world.server.clock.advance(61_000);
+    view("SELECT returns, orders FROM daily");
+    // A visitor is told nothing of the question beneath the card.
+    expect(await guest()).toBe("This question cannot be shown.");
+    expect(await refused()).toMatchObject({
+      code: "invalid-query",
+      message: expect.stringMatching(/columns of “Activity” no longer match.*Run “Activity” again/),
+    });
+    await run();
+    world.server.clock.advance(61_000);
+    expect(await guest()).toMatchObject({ data: [[300]] });
   });
 
   it.each([
