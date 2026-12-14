@@ -390,6 +390,7 @@ export const postgres: Dialect = {
     strings: [{ quote: "'", backslash: false }],
     escapeStrings: true,
     dollarQuotes: true,
+    identifierCase: "lower",
     identifiers: ['"'],
     dashCommentNeedsSpace: false,
     hashComments: false,

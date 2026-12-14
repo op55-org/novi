@@ -75,6 +75,7 @@ function table(name: string, displayName: string, fields: Field[]): TableMetadat
     partitionKey: [],
     sortKey: [],
     fields,
+    accessKey: "all",
     access: { level: "query", rowsLimited: false },
   };
 }
@@ -139,6 +140,7 @@ export const datasource: DatasourceSummary = {
         escapeStrings: false,
         dollarQuotes: false,
         identifiers: ['"', "`", "["],
+        identifierCase: "insensitive",
         dashCommentNeedsSpace: false,
         hashComments: false,
         nestedBlockComments: false,

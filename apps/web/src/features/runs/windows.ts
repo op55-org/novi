@@ -70,9 +70,10 @@ export function tableReads(
   refresh: () => void,
   view?: KeptView | undefined,
   onFailure?: (error: unknown) => void,
+  answerKey = 0,
 ): TableReads {
   return {
-    key: JSON.stringify(target),
+    key: JSON.stringify([target, answerKey]),
     read: (ask, signal) =>
       readWindow(target, ask, signal).catch((error: unknown) => {
         if (!signal.aborted) onFailure?.(error);

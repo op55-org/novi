@@ -2,6 +2,7 @@ import {
   ADMIN_GROUP_ID,
   type ContentGrant,
   type ContentPermissions,
+  checkGrantTables,
   type DataGrant,
   type DataPermissions,
   type EffectiveAccess,
@@ -16,7 +17,6 @@ import {
   resolveSourceAccess,
   type SourceSchema,
   type UserAttributes,
-  walkExpr,
 } from "@novi/core";
 import { and, asc, count, countDistinct, eq, gt, ilike, isNotNull, sql } from "drizzle-orm";
 import { tableSummaries } from "../datasources/metadata.ts";
@@ -394,40 +394,6 @@ async function groupOverlaps(executor: Executor): Promise<DataPermissions["overl
 }
 
 /**
- * Checks a row policy against its table: every column it reads must be an
- * active column of the table, read directly (not through a join, a foreign
- * key, or a custom column). User attributes and literals are allowed.
- *
- * Function names and types are checked against the function registry once
- * the query library provides it; until then an unknown function fails when
- * the policy is first applied.
- */
-function checkRowPolicy(policy: Expr, columns: ReadonlySet<string>, table: string): void {
-  walkExpr(policy, (node) => {
-    if (node.type === "custom") {
-      throw new NoviError(
-        "invalid-request",
-        `A row policy on ${table} cannot use a custom column; write the condition over the table's own columns.`,
-      );
-    }
-    if (node.type === "column") {
-      if (node.join !== undefined || node.via !== undefined) {
-        throw new NoviError(
-          "invalid-request",
-          `A row policy on ${table} can read only the table's own columns, not those of other tables.`,
-        );
-      }
-      if (!columns.has(node.name)) {
-        throw new NoviError(
-          "invalid-request",
-          `A row policy on ${table} reads the column "${node.name}", which the table does not have.`,
-        );
-      }
-    }
-  });
-}
-
-/**
  * Replaces the data grants on one data source. Each grant names the source,
  * an existing group (not Administrators), and for a table grant one of the
  * source's tables; a group has at most one grant per scope; a row policy
@@ -478,14 +444,6 @@ export async function replaceDataGrants(
             .from(tables)
             .where(inIds(tables.id, tableIds));
     const tableById = new Map(tableRows.map((row) => [row.id, row]));
-    for (const id of tableIds) {
-      if (tableById.get(id)?.datasourceId !== datasourceId) {
-        throw new NoviError(
-          "invalid-request",
-          "A grant names a table that is not in this data source.",
-        );
-      }
-    }
     const policyTables = [
       ...new Set(
         input.grants.flatMap((grant) =>
@@ -502,14 +460,9 @@ export async function replaceDataGrants(
             .select({ tableId: fields.tableId, name: fields.name })
             .from(fields)
             .where(and(inIds(fields.tableId, policyTables), eq(fields.active, true)));
-    for (const grant of input.grants) {
-      if (grant.rowPolicy === undefined || grant.scope.kind !== "table") continue;
-      const tableId = grant.scope.tableId;
-      const columns = new Set(
-        columnRows.filter((row) => row.tableId === tableId).map((row) => row.name),
-      );
-      checkRowPolicy(grant.rowPolicy, columns, tableById.get(tableId)?.name ?? "this table");
-    }
+    checkGrantTables(datasourceId, input.grants, tableById, (id) =>
+      columnRows.filter((row) => row.tableId === id).map((row) => row.name),
+    );
 
     const bumped = await tx
       .update(dataSources)

@@ -33,7 +33,7 @@ import { useAttempts } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { Button, IconButton, Link, NumberField, SegmentedControl } from "../../../ui/index.ts";
 import { DataList, type DataOption } from "../DataList.tsx";
-import { useReadQuestion } from "../sources.ts";
+import { sourceFailure, useReadQuestion } from "../sources.ts";
 import { type Choice, ChoiceList } from "./ChoiceList.tsx";
 import { columnChoices, entryOf, useSentenceEnvironment } from "./environment.tsx";
 import { MeasureFormula } from "./formulas.tsx";
@@ -493,10 +493,10 @@ export function SourceEditor({ close }: { close: () => void }) {
         return;
       }
       close();
-    } catch {
+    } catch (error) {
       if (!attempt.current()) return;
       setWorking(undefined);
-      setProblem(t("Novi could not read “{name}”. Try again.", { name }));
+      setProblem(sourceFailure(error, name));
     }
   };
 

@@ -3,7 +3,13 @@ import { metadataRoutes } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import { useState } from "react";
-import { addressOf, tableByIdQuery, useListParts, useTables } from "../../../api/index.ts";
+import {
+  addressOf,
+  failedReads,
+  tableByIdQuery,
+  useListParts,
+  useTables,
+} from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   ButtonLink,
@@ -152,8 +158,14 @@ export function DataModelPage() {
     name,
   ];
   // A list that fails once a search is typed says so in its own place, with the page around it.
-  const firstRead = typed === undefined && tables.items.length === 0;
-  const error = source.error ?? (firstRead && !tables.isPending ? tables.firstError : null);
+  const firstRead = tableId === undefined && typed === undefined && tables.items.length === 0;
+  const failure = failedReads([
+    source,
+    firstRead
+      ? { error: tables.firstError, isFetching: tables.refetching, refetch: tables.refetch }
+      : undefined,
+  ]);
+  const error = failure.error;
 
   const header = (
     <PageHeader
@@ -196,10 +208,7 @@ export function DataModelPage() {
           <ErrorState
             title={t("Novi could not load this data source's tables")}
             error={error}
-            onRetry={() => {
-              void source.refetch();
-              tables.refetch();
-            }}
+            onRetry={failure.retry}
             retrying={source.isRefetching || tables.refetching}
             headingLevel={1}
           />
@@ -280,7 +289,9 @@ export function DataModelPage() {
             selectedId={tableId}
           />
           <div className="dm-detail">
-            {table && !missing ? (
+            {isForbidden(opened.error) ? (
+              <DataNoAccess />
+            ) : table && !missing ? (
               <TableDetail key={table.id} datasourceId={datasourceId} table={table} />
             ) : missing ? (
               <EmptyState

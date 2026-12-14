@@ -111,6 +111,7 @@ export function table(
     partitionKey: [],
     sortKey: [],
     fields: fields.map((each, position) => ({ ...each, position })),
+    accessKey: "all",
     access: { level: "query", rowsLimited: false },
     edited: [],
     ...overrides,

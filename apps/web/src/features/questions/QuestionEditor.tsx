@@ -269,7 +269,12 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   // its data source alone, whose tables the editor reads a part at a time as they are asked for.
   const structured = query.type === "structured" ? query : null;
   const native = query.type === "native" ? query : null;
-  const { metadata, error: metadataError, retry: retryMetadata } = useQuestionMetadata(structured);
+  const {
+    answerKey,
+    metadata,
+    error: metadataError,
+    retry: retryMetadata,
+  } = useQuestionMetadata(query);
   const sql = useSqlSources(native?.datasourceId ?? null);
   const ready = native ? sql.loaded : metadata !== undefined;
   // The language a question written by hand is in, as its source declares it.
@@ -433,6 +438,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     if (question !== null && saved !== undefined && asSaved) {
       return {
         kind: "question",
+        answerKey,
         questionId: question.id,
         revision: question.revision,
         query: saved.query,
@@ -441,8 +447,20 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     }
     // SQL runs when the person asks, from its editor.
     if (!metadata || broken || !canQuery || native) return null;
-    return { kind: "query", query };
-  }, [question, saved, asSaved, metadata, broken, canQuery, native, query, values, strayLanguage]);
+    return { kind: "query", query, answerKey };
+  }, [
+    answerKey,
+    question,
+    saved,
+    asSaved,
+    metadata,
+    broken,
+    canQuery,
+    native,
+    query,
+    values,
+    strayLanguage,
+  ]);
   // An answer for another revision than the page shows: the question is read again.
   const { runner, snapshot } = useQuestionRun(request, () => {
     if (question) {
@@ -1055,6 +1073,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         writable={sql.writable}
         runner={runner}
         snapshot={snapshot}
+        answerKey={answerKey}
         savedRequest={request}
         values={values}
         onValues={setValues}

@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
+import { useListPlace } from "./listPlace.ts";
 
 /**
  * Keyboard movement through a list whose focus stays in a text field (a
@@ -55,13 +56,10 @@ export function useListNavigation<Item>({
     reveal.current = true;
     setActive(at);
   };
-  // Remember the row's position in the scrolling content, independent of how
-  // far the person has scrolled between renders. The page itself can scroll.
-  const anchor = useRef<{ key: string; box: Element; offset: number } | null>(null);
+  const keep = useListPlace();
   useLayoutEffect(() => {
-    const before = anchor.current;
-    anchor.current = null;
     if (key === undefined) {
+      keep(null);
       if (place) setPlace(null);
       return;
     }
@@ -71,18 +69,8 @@ export function useListNavigation<Item>({
       reveal.current = false;
       scrollOptionIntoView(id);
     }
-    const element = document.getElementById(id);
-    if (!element) return;
-    let box = element.parentElement;
-    while (box && !/^(auto|scroll)$/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
-    const root = box ?? document.scrollingElement;
-    if (!root) return;
-    const top = element.getBoundingClientRect().top;
-    const offset = top - (box?.getBoundingClientRect().top ?? 0) + root.scrollTop;
-    if (before?.box === root && before.key === key && place?.search === search) {
-      root.scrollTop += offset - before.offset;
-    }
-    anchor.current = { key, box: root, offset };
+    const row = document.getElementById(id);
+    keep(row, row?.closest('[role="listbox"]'));
   });
 
   const move = (from: number, step: 1 | -1) => {

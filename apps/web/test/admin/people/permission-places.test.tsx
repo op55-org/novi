@@ -217,13 +217,13 @@ it("keeps a table active when schemas arrive, and never submits a previous searc
   expect(active()).toBe("T001mart");
   await user.keyboard("{Enter}");
   const trigger = within(panel).getByRole("combobox", { name: "Schema or table" });
-  expect(trigger.textContent).toContain("T001");
+  expect(trigger.textContent).toBe("T001 (mart)");
   await user.click(trigger);
   await user.type(screen.getByRole("combobox", { name: "Search tables" }), "t115{Enter}");
   expect(trigger.getAttribute("aria-expanded")).toBe("true");
   await screen.findByRole("option", { name: "T115 raw" });
   await user.keyboard("{Enter}");
-  expect(trigger.textContent).toContain("T115");
+  expect(trigger.textContent).toBe("T115 (raw)");
 });
 
 it.each(["revoke", "hide", "sync", "delete"])(
