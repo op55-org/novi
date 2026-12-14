@@ -3,6 +3,7 @@ import {
   type Dashboard,
   datasourceRoutes,
   type OwnedQuestion,
+  type Query,
   type QueryColumn,
   type Question,
   type QuestionInfo,
@@ -35,6 +36,10 @@ export interface CardQuestion {
 }
 
 export interface CardQuestions {
+  /** The key of the inputs that affect each answer, even while its editor is loading. */
+  answerKeys: ReadonlyMap<string, number>;
+  /** The revision already read, independent of the state of its inputs. */
+  revisions: ReadonlyMap<string, number>;
   /** By question id; a question still loading, or not to be seen, is absent. */
   byId: ReadonlyMap<string, CardQuestion>;
   /** Whether every question asked for, and its metadata, has arrived (or failed). */
@@ -73,10 +78,8 @@ export function useCardQuestions(
   const readKey = read.map((question) => `${question.id}@${question.revision}`).join(",");
   const loaded = useMemo(() => [...read, ...local.values()], [readKey, local]);
   const queries = useMemo(() => {
-    const result = new Map<string, StructuredQuery>();
-    if (enabled)
-      for (const question of loaded)
-        if (question.query.type === "structured") result.set(question.id, question.query);
+    const result = new Map<string, Query>();
+    if (enabled) for (const question of loaded) result.set(question.id, question.query);
     return result;
   }, [loaded, enabled]);
   const readings = useMetadataReadings(queries);
@@ -104,7 +107,14 @@ export function useCardQuestions(
     else for (const again of retries.values()) again();
   };
   const ready = !enabled || ids.every((id) => byId.has(id) || failures.has(id));
-  return { byId, ready, failures, retry };
+  return {
+    byId,
+    ready,
+    failures,
+    retry,
+    answerKeys: new Map([...readings].map(([id, reading]) => [id, reading.answerKey])),
+    revisions: new Map(loaded.map((question) => [question.id, question.revision])),
+  };
 }
 
 /**

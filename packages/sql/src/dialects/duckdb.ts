@@ -521,6 +521,7 @@ export const duckdb: Dialect = {
     strings: [{ quote: "'", backslash: false }],
     escapeStrings: true,
     dollarQuotes: true,
+    identifierCase: "insensitive",
     identifiers: ['"'],
     dashCommentNeedsSpace: false,
     hashComments: false,

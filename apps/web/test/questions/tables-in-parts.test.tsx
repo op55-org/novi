@@ -61,6 +61,25 @@ const endOf = (place: number) =>
 describe("New question", () => {
   useBoxes(1200, 800);
 
+  it("keeps a source named Recently used separate from the recent tables", async () => {
+    const api = new FakeQuestionApi();
+    api.others = [
+      {
+        source: { ...warehouse, name: "Recently used" },
+        tables: many(12, WAREHOUSE, "w", "Event"),
+      },
+    ];
+    rememberTable({ datasourceId: DATASOURCE, schema: orders.schema, table: orders.name });
+    openQuestion(api, "/question/new");
+    await screen.findByRole("option", { name: "Orders (Sample data)" });
+    await screen.findByRole("option", { name: "Event 012" });
+    expect(
+      screen
+        .getAllByRole("group", { name: "Recently used" })
+        .map((group) => within(group).getAllByRole("option").length),
+    ).toEqual([1, 12]);
+  });
+
   it("distinguishes tables with the same name across schemas", async () => {
     const api = new FakeQuestionApi();
     api.tables = [
@@ -395,4 +414,68 @@ it("withdraws a refused table from the sentence, the picker and recently used be
   await act(() => router.history.back());
   await screen.findByRole("option", { name: "Customers" });
   expect(screen.queryByRole("option", { name: /^Orders/ })).toBeNull();
+});
+
+describe("a refusal after listing data", () => {
+  useBoxes(1200, 800);
+  it.each(["picker", "join"])(
+    "retires table, recent and saved choices before an older %s search answers",
+    async (mode) => {
+      const api = shop();
+      const user = userEvent.setup();
+      const { router } = openQuestion(api, mode === "join" ? ORDERS : "/question/new");
+      if (mode === "join") {
+        await screen.findByRole("button", { name: "Data: Orders" });
+        await add(user, "Data from another table");
+      }
+      const input = await screen.findByPlaceholderText("Search tables and saved questions");
+      await screen.findByRole("option", { name: "Big customers" });
+      const held = api.wire.hold("GET", /table-list$/);
+      await user.type(input, "customers");
+      await waitFor(() => expect(held.count()).toBe(1));
+      const saved = await screen.findByRole("option", { name: "Big customers" });
+      api.tables = api.tables.filter((table) => table.name !== "customers");
+      await user.click(saved);
+      await waitFor(() =>
+        expect(api.callsTo("GET", /questions\/[^/]+$/).length).toBeGreaterThan(0),
+      );
+      if (mode === "picker") {
+        await screen.findByText(/You do not have access to the data this reads/);
+        await act(() => router.history.back());
+      }
+      held.end();
+      await waitFor(() => expect(screen.queryByText(/Looking for tables/)).toBeNull());
+      expect(screen.queryByRole("option", { name: /customers/i })).toBeNull();
+      expect(asked(api, DATASOURCE).length).toBeGreaterThan(2);
+    },
+  );
+  it.each(["view", "hidden"])(
+    "rechecks a cold %s choice on Back and preserves saved uses",
+    async (change) => {
+      const api = shop();
+      const user = userEvent.setup();
+      const { router } = openQuestion(api, "/question/new");
+      const option = await screen.findByRole("option", { name: "Customers" });
+      api.tables = api.tables.map(
+        (table): TableMetadata =>
+          table.name === "customers"
+            ? {
+                ...table,
+                visible: change !== "hidden",
+                access: { ...table.access, level: change === "view" ? "view" : "query" },
+                accessKey: change,
+              }
+            : table,
+      );
+      await user.click(option);
+      if (change === "view") await screen.findByText(/access to build questions/);
+      else await waitFor(() => expect(api.runs).toHaveLength(1));
+      await act(() => router.history.back());
+      await screen.findByRole("option", { name: "Orders" });
+      await waitFor(() => expect(screen.queryByText(/Looking for tables/)).toBeNull());
+      expect(screen.queryByRole("option", { name: /^Customers/ })).toBeNull();
+      expect(!!screen.queryByRole("option", { name: "Big customers" })).toBe(change === "hidden");
+      expect(asked(api, DATASOURCE).length).toBeGreaterThan(1);
+    },
+  );
 });

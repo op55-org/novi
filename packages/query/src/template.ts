@@ -49,6 +49,8 @@ const OPERAND = "\u0000";
 export function lex(
   text: string,
   syntax: NativeSyntax,
+  /** Protected spans for readers of the SQL around a template's tags. */
+  span?: (kind: "comment" | "literal" | "identifier", from: number, to: number) => void,
 ): { tokens: TemplateToken[]; problems: LexProblem[] } {
   const tokens: TemplateToken[] = [];
   const problems: LexProblem[] = [];
@@ -104,6 +106,7 @@ export function lex(
       const after = text[i + 2];
       if (!syntax.dashCommentNeedsSpace || after === undefined || /\s/.test(after)) {
         const end = lineEnd(text, i);
+        span?.("comment", i, end);
         keep(i, end, true);
         i = end;
         continue;
@@ -111,12 +114,14 @@ export function lex(
     }
     if (char === "#" && syntax.hashComments) {
       const end = lineEnd(text, i);
+      span?.("comment", i, end);
       keep(i, end, true);
       i = end;
       continue;
     }
     if (char === "/" && next === "*") {
       const end = blockCommentEnd(text, i, syntax.nestedBlockComments);
+      span?.("comment", i, end);
       keep(i, end, true);
       i = end;
       continue;
@@ -125,6 +130,7 @@ export function lex(
     // Regular expressions (InfluxQL).
     if (char === "/" && syntax.regexes !== undefined && regexMayBegin(before, syntax.regexes)) {
       const end = regexEnd(text, i);
+      span?.("literal", i, end);
       keep(i, end);
       operand(end);
       i = end;
@@ -141,6 +147,7 @@ export function lex(
           (previous === "E" || previous === "e") &&
           !(i > 1 && IDENT_CHAR.test(text[i - 2] as string)));
       const end = quotedEnd(text, i, char, escaped);
+      span?.("literal", i, end);
       keep(i, end);
       operand(end);
       i = end;
@@ -151,6 +158,7 @@ export function lex(
       if (open) {
         const close = text.indexOf(open[0], i + open[0].length);
         const end = close === -1 ? text.length : close + open[0].length;
+        span?.("literal", i, end);
         keep(i, end);
         operand(end);
         i = end;
@@ -191,6 +199,7 @@ export function lex(
     // Quoted identifiers.
     if ((char === '"' || char === "`") && syntax.identifiers.includes(char)) {
       const end = quotedEnd(text, i, char, syntax.identifierBackslash === true);
+      span?.("identifier", i, end);
       keep(i, end);
       operand(end);
       i = end;
@@ -199,6 +208,7 @@ export function lex(
     if (char === "[" && syntax.identifiers.includes("[")) {
       const close = text.indexOf("]", i + 1);
       const end = close === -1 ? text.length : close + 1;
+      span?.("identifier", i, end);
       keep(i, end);
       operand(end);
       i = end;

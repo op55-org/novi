@@ -356,6 +356,7 @@ export const sqlite: Dialect = {
     strings: [{ quote: "'", backslash: false }],
     escapeStrings: false,
     dollarQuotes: false,
+    identifierCase: "insensitive",
     identifiers: ['"', "`", "["],
     dashCommentNeedsSpace: false,
     hashComments: false,

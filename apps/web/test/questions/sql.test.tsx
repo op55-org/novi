@@ -1,10 +1,11 @@
 import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { type NativeQuery, type Question, querySchema } from "@novi/core";
+import { datasourceRoutes, type NativeQuery, type Question, querySchema } from "@novi/core";
 import { WindowsFixture } from "@novi/viz/fixtures";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { apiKey } from "../../src/api/index.ts";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { ENGINES } from "../admin/engines.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
@@ -134,6 +135,31 @@ describe("a new SQL query", () => {
     expect(await within(await answer()).findByText("120")).toBeDefined();
     // The answer is a table first.
     expect(within(await answer()).getByRole("grid")).toBeDefined();
+  });
+
+  it("withdraws a manual answer when SQL access ends and reads only the same draft when it returns", async () => {
+    const api = shop();
+    const { queryClient } = openQuestion(api, NEW_SQL);
+    const user = userEvent.setup();
+    const view = await sqlEditor();
+    type(view, "select total from orders");
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await within(await answer()).findByText("120");
+    const refresh = () =>
+      act(() => queryClient.refetchQueries({ queryKey: apiKey(datasourceRoutes.list) }));
+    api.datasource = {
+      ...datasource,
+      access: { sourceLevel: "view", canQuery: false, canWriteNative: false },
+    };
+    await refresh();
+    await screen.findByText("You do not have access to run this SQL draft.");
+    expect(screen.queryByText("120")).toBeNull();
+    expect(api.runs).toHaveLength(1);
+    api.datasource = datasource;
+    await refresh();
+    await within(await answer()).findByText("120");
+    expect(api.runs).toHaveLength(2);
+    expect(lastRun(api)?.sql?.text).toBe("select total from orders");
   });
 
   it("reads on a table the row limit cut, with the columns its run described", async () => {

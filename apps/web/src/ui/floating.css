@@ -121,8 +121,14 @@
 }
 
 @media (pointer: coarse) {
+  .ui-list-search {
+    min-height: 46px;
+  }
+
+  .ui-list-search input,
   .ui-item,
   button.ui-list-target,
+  button.ui-input--trigger,
   .ui-load-more button,
   .ui-list-failure button {
     min-height: 44px;
