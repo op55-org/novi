@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import { VisualizationSettings } from "../../src/features/visualization/index.ts";
+import { VizResourcesContext } from "../../src/features/visualization/registry.tsx";
 import { registry, renderWithRegistry, useBoxes } from "./harness.tsx";
 
 /**
@@ -118,6 +119,31 @@ describe("the order and words of every visualization's panel", () => {
 
 describe("the panel's fields", () => {
   useBoxes();
+
+  it("explains a missing street map service and clears the explanation when available", async () => {
+    const panel = <Panel result={fixtures.customersByCity()} type="map" start={{}} />;
+    const { rerender } = renderWithRegistry(panel);
+    await screen.findByText("Legend");
+    await screen.findByText("An administrator needs to set up a street map.");
+    expect(screen.getByRole("switch", { name: /Street map/ })).toBeTruthy();
+    rerender(
+      <VizResourcesContext.Provider
+        value={{
+          baseMap: {
+            version: 1,
+            tiles: "https://tiles.example/{z}/{x}/{y}",
+            attribution: { text: "Example", url: "https://example.org" },
+          },
+        }}
+      >
+        {panel}
+      </VizResourcesContext.Provider>,
+    );
+    const toggle = await screen.findByRole("switch", { name: /Street map/, checked: true });
+    expect(screen.queryByText(/administrator needs to set up/)).toBeNull();
+    await userEvent.setup().click(toggle);
+    expect(screen.getByRole("switch", { name: /Street map/, checked: false })).toBeTruthy();
+  });
 
   it("shows a goal's label once there is a goal", async () => {
     renderWithRegistry(<Panel result={fixtures.ordersByStatus()} type="bar" start={{}} />);

@@ -1,6 +1,7 @@
 import type { ResultSet } from "@novi/core";
 import * as fixtures from "../src/fixtures.ts";
-import type { StoredSettings } from "../src/index.ts";
+import type { StoredSettings, VizContext } from "../src/index.ts";
+import { withResources } from "./helpers.ts";
 
 /**
  * Every distinct thing a built-in visualization says of itself, by its
@@ -18,6 +19,7 @@ export interface NoticeCase {
   type: string;
   result: () => ResultSet;
   settings: StoredSettings;
+  context?: VizContext;
 }
 
 const MONTH = { name: "month", displayName: "Month", baseType: "datetime", unit: "month" } as const;
@@ -77,6 +79,23 @@ const flows = (rows: readonly (readonly (string | number)[])[]) =>
   );
 
 export const NOTICES: readonly NoticeCase[] = [
+  {
+    source:
+      "The street map did not load. Ask an administrator to check the tile service and the CORS setting.",
+    where: "beside",
+    type: "map",
+    result: fixtures.customersByCity,
+    settings: {},
+    context: { ...withResources, baseMapFailure: "load" },
+  },
+  {
+    source: "The street map needs more room. Expand the chart to see it.",
+    where: "beside",
+    type: "map",
+    result: fixtures.customersByCity,
+    settings: {},
+    context: { ...withResources, baseMapFailure: "layout" },
+  },
   {
     source: "Point size shows {column}. There is no room for its key.",
     where: "beside",

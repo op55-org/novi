@@ -29,7 +29,7 @@ import { ISSUE_MESSAGES } from "../src/issues.ts";
 import { account, readText, specOf, writesKey } from "./accounting.ts";
 import { crossBases, crossResults } from "./cross.ts";
 import { readDrawing } from "./drawn.ts";
-import { fixtureResults, render, staticContext } from "./helpers.ts";
+import { fixtureResults, render, staticContext, withResources } from "./helpers.ts";
 import { KNOWN, type KnownFault, knows } from "./known.ts";
 import { NOTICES } from "./notices.ts";
 import { decoded, reported } from "./omissions.ts";
@@ -542,6 +542,17 @@ function moveTheRest(
     }
     return seen;
   };
+  // A control requiring an instance resource can affect the page alone.
+  // Compare both views there too, keeping every static check above.
+  const page = (run: Run, settings: StoredSettings): Seen => {
+    const drawn = drawWith(implementation, id, run.result, settings, withResources, run.stats);
+    // Read the marks handed to the page, before an export replaces a layer.
+    const markup =
+      drawn.drawing.kind === "chart"
+        ? reported(drawn.drawing, SIZE).svg
+        : render(drawn.drawing, run.result, drawn.settings);
+    return { drawn, shown: shownOf(drawn.drawing, markup), text: readText(markup), faults: [] };
+  };
   for (const { path, control } of controlsOf(panel)) {
     if (moved.has(path)) continue;
     const [key = "", inner] = path.split(".");
@@ -589,8 +600,9 @@ function moveTheRest(
       }
     }
     for (const { run, settings, base } of tries.slice(0, TRIES)) {
-      const none = see(run, base);
-      const seen = see(run, settings);
+      const view = "requires" in control && control.requires ? page : see;
+      const none = view(run, base);
+      const seen = view(run, settings);
       if (movedControls(panel, { result: run.result, settings, seen, none }).includes(path)) {
         out.push(path);
         break;

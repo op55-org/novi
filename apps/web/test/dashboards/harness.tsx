@@ -790,6 +790,7 @@ export class FakeDashboardApi {
         weekStart: 1,
         runsKeptDays: 90,
         auditKeptDays: 730,
+        baseMap: null,
         revision: 0,
         limits: { downloadRows: 1_000_000, combineValues: 100_000 },
       });

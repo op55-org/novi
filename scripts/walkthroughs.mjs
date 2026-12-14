@@ -259,6 +259,14 @@ const WALKTHROUGHS = [
     viewportOnly: true,
     prepare: { script: "large-tables-prepare.mjs", dataDir: true },
   },
+  {
+    name: "base-map",
+    script: "base-map.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    serve: { cwd: WEB, script: "scripts/walkthroughs/base-map-serve.mjs" },
+    prepare: { script: "base-map-prepare.mjs" },
+  },
   { name: "tables-in-parts", script: "tables-in-parts.mjs" },
 ];
 
@@ -378,6 +386,10 @@ async function startServer(dataDir, log) {
       ...process.env,
       NOVI_DATA_DIR: dataDir,
       NOVI_PORT: String(port),
+      // The street map walkthrough's tile stand-in takes the first free port from 3186 to 3189.
+      NOVI_BASE_MAP_LOOPBACK_HTTP: [3186, 3187, 3188, 3189]
+        .flatMap((tiles) => [`127.0.0.1:${tiles}`, `localhost:${tiles}`])
+        .join(","),
       NOVI_SITE_URL: base,
       // The sign-in walkthrough's test provider listens on a loopback address over plain http.
       NOVI_SIGN_IN_LOOPBACK_HTTP: "true",
@@ -545,6 +557,7 @@ async function installation(theme, walkthroughs, options) {
   const dataDir = join(out, "data");
   const server = await startServer(dataDir, join(out, "server.log"));
   const session = {
+    NOVI_WALKTHROUGH_THEME: theme,
     NOVI_SCREENSHOT_EMAIL: ADMIN.email,
     NOVI_SCREENSHOT_PASSWORD: ADMIN.password,
   };

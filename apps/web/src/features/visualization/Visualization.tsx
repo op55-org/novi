@@ -15,6 +15,7 @@ import {
   type ReactNode,
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -48,7 +49,7 @@ import type { DrawOutcome } from "./drawing/index.tsx";
 import { VisualizationIcon } from "./icons.tsx";
 import { keptView, orderKey } from "./keptView.ts";
 import { type Loaded, useDrawingModule, useImplementation } from "./loading.ts";
-import { useVisualizationRegistry } from "./registry.tsx";
+import { useVisualizationRegistry, VizResourcesContext } from "./registry.tsx";
 import { VisualizationSkeleton } from "./Skeleton.tsx";
 import { drawnType as drawnTypeOf, visualizationState } from "./state.ts";
 
@@ -167,6 +168,12 @@ export const Visualization = memo(function Visualization({
 }: VisualizationProps) {
   const registry = useVisualizationRegistry();
   const noticeId = useId();
+  const resources = useContext(VizResourcesContext);
+  const address = resources.baseMap?.tiles;
+  // A load failure belongs to one address for this view, even across
+  // refreshes and trips through another theme.
+  const [failedMaps, setFailedMaps] = useState<readonly string[]>([]);
+  const [noRoom, setNoRoom] = useState(false);
   // Shown from the misfit state when the page gives no way to store a type: this view only.
   const [shown, setShown] = useState<{ instead: string; type: string } | null>(null);
   const chosen = shown !== null && shown.instead === type ? shown.type : type;
@@ -182,6 +189,29 @@ export const Visualization = memo(function Visualization({
 
   const body = useRef<HTMLDivElement>(null);
   const size = useBoxSize(body);
+  // The notice itself shrinks the body. Retry only when the outside box
+  // changes, or the notice and the map can keep replacing one another.
+  useLayoutEffect(() => {
+    const box = body.current?.parentElement;
+    if (!box || !noRoom || typeof ResizeObserver === "undefined") return;
+    const { clientWidth, clientHeight } = box;
+    const observer = new ResizeObserver(() => {
+      if (clientWidth !== box.clientWidth || clientHeight !== box.clientHeight) setNoRoom(false);
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [noRoom]);
+  const baseMapFailure =
+    resources.baseMapBlocked || (address && failedMaps.includes(address))
+      ? "load"
+      : noRoom
+        ? "layout"
+        : undefined;
+  const mapFailed = (reason: "load" | "layout") => {
+    if (reason === "layout") setNoRoom(true);
+    else if (address)
+      setFailedMaps((previous) => (previous.includes(address) ? previous : [...previous, address]));
+  };
   const module = useDrawingModule();
   // Loaded as soon as the type is known, while the query may still run.
   const wanted =
@@ -227,6 +257,8 @@ export const Visualization = memo(function Visualization({
     if ("error" in read) return { status: "failed", error: read.error };
     if (size === null || timeZone === undefined) return null;
     const context: VizContext = {
+      ...resources,
+      baseMapFailure,
       timeZone,
       locale: locale(),
       width: size.width,
@@ -245,7 +277,18 @@ export const Visualization = memo(function Visualization({
       context,
       state.stats,
     );
-  }, [state, module, implementation, drawnSettings, size, timeZone, read, newer]);
+  }, [
+    state,
+    module,
+    implementation,
+    drawnSettings,
+    size,
+    timeZone,
+    read,
+    newer,
+    resources,
+    baseMapFailure,
+  ]);
 
   // A table the row limit cut, on a page that can ask for its windows: it reads on where the
   // server says it can, or, where its rows came in no particular order, once a header sorts it.
@@ -341,6 +384,10 @@ export const Visualization = memo(function Visualization({
     outcome?.status === "drawn" &&
     module.status === "ready" &&
     module.value.drawsAsPicture(outcome.drawn.drawing);
+  const pictureNote =
+    outcome?.status === "drawn" && outcome.drawn.drawing.kind === "chart"
+      ? outcome.drawn.drawing.pictureNote
+      : undefined;
   const picture = useMemo((): VisualizationPicture | null => {
     if (!pictured || state.kind !== "draw") return null;
     if (module.status !== "ready" || implementation.status !== "ready") return null;
@@ -353,8 +400,8 @@ export const Visualization = memo(function Visualization({
       name: label ?? "",
     };
     const { savePicture } = module.value;
-    return { save: (format) => savePicture(drawing, format) };
-  }, [pictured, state, module, implementation, drawnSettings, label]);
+    return { note: pictureNote, save: (format) => savePicture(drawing, format) };
+  }, [pictured, pictureNote, state, module, implementation, drawnSettings, label]);
   const latestOnPicture = useRef(onPicture);
   latestOnPicture.current = onPicture;
   useEffect(() => {
@@ -514,6 +561,7 @@ export const Visualization = memo(function Visualization({
             headerSort={drawnHeaderSort}
             reading={reading}
             onRender={rendered}
+            onBaseMapFailure={mapFailed}
           />
         );
       }

@@ -24,6 +24,9 @@
 //          click-if-visible=<selector> (clicks it only if it shows at this
 //            size: the menu button a phone has and a desktop hides),
 //          press=<key>, type=<text>, wait=<ms>, scroll=<selector>,
+//          wheel=<pixels> or wheel=Control+<pixels> over the hovered element,
+//          stand-in=<action> (ask the walkthrough's local service to
+//            check what it saw or stop, from the driver outside the page),
 //          tab-to=<selector> (presses Tab until focus is on what it matches,
 //            as someone without a pointer reaches a control),
 //          expect-focus=<selector> (waits until focus is on what it matches),
@@ -64,6 +67,8 @@
 //            .png a PNG image, anything else not empty),
 //          download-has=<text> (the last file downloaded holds the text: an
 //            SVG's text, as a reader sees it),
+//          svg-title-has=<text> (an SVG title, such as a mark's tooltip,
+//            in the last download contains the text),
 //          pointer=<selector>::<shows|none> (moves the mouse across it, a
 //            grid of places, and fails unless the pointer cursor shows at
 //            one of them, or, with none, if it shows at any: a chart whose
@@ -297,16 +302,19 @@ async function downloadFault(page, path) {
   );
 }
 
-/** The text of a file downloaded: an SVG's as a reader sees it, else the file as text. */
-async function downloadedText(page, path) {
+/** Keep SVG labels separate from titles that appear only on hover. */
+async function downloadedText(page, path, titles) {
   const text = readFileSync(path, "utf8");
-  if (!path.endsWith(".svg")) return text;
+  if (!path.endsWith(".svg")) {
+    if (titles) throw new Error(`Expected an SVG download, got ${path}.`);
+    return text;
+  }
   return page.evaluate(
-    (svg) =>
-      [...new DOMParser().parseFromString(svg, "image/svg+xml").querySelectorAll("text")]
+    ({ svg, selector }) =>
+      [...new DOMParser().parseFromString(svg, "image/svg+xml").querySelectorAll(selector)]
         .map((element) => element.textContent)
-        .join(" "),
-    text,
+        .join(selector === "title" ? "\n" : " "),
+    { svg: text, selector: titles ? "title" : "text" },
   );
 }
 
@@ -334,7 +342,22 @@ async function runSteps(page, steps, { base, shoot, tree, expected, out }) {
       expected.push(globPattern(value));
       await page.route(value, (route) => route.abort("failed"));
     } else if (name === "expect-error") expected.push(globPattern(value));
-    else if (name === "api-hold") await page.route(value, () => {});
+    else if (name === "wheel") {
+      const control = value.startsWith("Control+");
+      if (control) await page.keyboard.down("Control");
+      try {
+        await page.mouse.wheel(0, Number(value.replace(/^Control\+/, "")));
+      } finally {
+        if (control) await page.keyboard.up("Control");
+      }
+    } else if (name === "stand-in") {
+      const response = await fetch(`${process.env.NOVI_WALKTHROUGH_STAND_IN}/${value}`, {
+        method: "POST",
+      });
+      const result = await response.text();
+      if (!response.ok) throw new Error(result);
+      console.log(result);
+    } else if (name === "api-hold") await page.route(value, () => {});
     else if (name === "api-reset") await page.unrouteAll({ behavior: "ignoreErrors" });
     else if (name === "sign-in") {
       const [email, password] = pair(value, "sign-in");
@@ -431,9 +454,9 @@ async function runSteps(page, steps, { base, shoot, tree, expected, out }) {
       console.log(downloaded);
       const fault = await downloadFault(page, downloaded);
       if (fault) throw new Error(`The file downloaded, ${downloaded}: ${fault}.`);
-    } else if (name === "download-has") {
-      if (!downloaded) throw new Error("download-has needs a download before it.");
-      const text = await downloadedText(page, downloaded);
+    } else if (name === "download-has" || name === "svg-title-has") {
+      if (!downloaded) throw new Error(`${name} needs a download before it.`);
+      const text = await downloadedText(page, downloaded, name === "svg-title-has");
       if (!text.includes(value)) throw new Error(`${downloaded} does not say "${value}".`);
     } else if (name === "name") continue;
     else throw new Error(`Unknown step ${name}.`);

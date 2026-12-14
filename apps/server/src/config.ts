@@ -66,6 +66,8 @@ export interface Config {
    * rules allow.
    */
   syncLoopbackHttp: LoopbackPlace[];
+  /** The only places a viewer's browser may ask for tiles over plain HTTP, for a local trial. */
+  baseMapLoopbackHttp: LoopbackPlace[];
   /**
    * Whether a synced source may sign in as the server itself
    * (`NOVI_SYNC_SERVER_CREDENTIALS`): with the cloud role the server runs
@@ -277,14 +279,18 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     "false",
     "it must be true or false.",
   );
-  let syncLoopbackHttp: LoopbackPlace[] = [];
-  try {
-    syncLoopbackHttp = parseLoopbackPlaces(env.NOVI_SYNC_LOOPBACK_HTTP ?? "");
-  } catch (error) {
-    problems.push(
-      `NOVI_SYNC_LOOPBACK_HTTP: ${(error as Error).message} It names each place on this machine it opens, separated by commas.`,
-    );
+  function loopbackPlaces(key: string): LoopbackPlace[] {
+    try {
+      return parseLoopbackPlaces(env[key] ?? "");
+    } catch (error) {
+      problems.push(
+        `${key}: ${(error as Error).message} It names each place on this machine it opens, separated by commas.`,
+      );
+    }
+    return [];
   }
+  const syncLoopbackHttp = loopbackPlaces("NOVI_SYNC_LOOPBACK_HTTP");
+  const baseMapLoopbackHttp = loopbackPlaces("NOVI_BASE_MAP_LOOPBACK_HTTP");
   const syncDir = resolve(cwd, env.NOVI_SYNC_DIR?.trim() || join(dataDir, "synced"));
   const syncServerCredentials = read(
     "NOVI_SYNC_SERVER_CREDENTIALS",
@@ -420,6 +426,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     fileRoots,
     syncDir,
     syncLoopbackHttp,
+    baseMapLoopbackHttp,
     syncServerCredentials: syncServerCredentials === "true",
     allowedHosts,
     trustedProxies,
