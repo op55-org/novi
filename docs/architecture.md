@@ -1012,9 +1012,15 @@ count and names in order must match, and so must the base types where
 both runs declare them. SQLite can infer an expression's type only from
 its values. Two outputs with identical names and types cannot be told
 apart this way. Give each a distinct alias in the SQL to make it safe
-to move independently. Each check, including those on failure, runs
-once per distinct SQL question in the statement, on its connection
-and within its deadline. The graph admits at most 32 saved questions.
+to move independently. Two names an engine reads as one where Novi
+reads two fail with the engine's own error and never answer with the
+other's values: MariaDB compares column names ignoring case by its
+own tables, so a SQL question that returns both `i` and `İ`, or two
+names alike but for a final sigma, is refused there as a duplicate
+column until one is given another alias. Each check, including those
+on failure, runs once per distinct SQL question in the statement, on
+its connection and within its deadline. The graph admits at most 32
+saved questions.
 
 ### Parameters
 
