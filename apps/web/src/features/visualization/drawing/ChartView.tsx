@@ -1,8 +1,9 @@
 import { Chart } from "@herceg/react";
 import type { ResultSet } from "@novi/core";
-import type { ChartDrawing } from "@novi/viz";
+import { type ChartDrawing, type Notice, omissionNotices } from "@novi/viz";
 import type { ChartEvents, ClickablePredicate, Chart as HercegChart } from "herceg";
 import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { t } from "../../../i18n/index.ts";
 import { watchCoverage } from "../../../ui/floating.tsx";
 import type { TakesClick, VisualizationClickEvent } from "../contracts.ts";
 import { pointAt, rectOf, within } from "./anchor.ts";
@@ -18,7 +19,7 @@ export interface ChartViewProps {
   onClick: ((event: VisualizationClickEvent) => void) | undefined;
   /** Which clicks `onClick` hears; a target whose click is not heard shows no pointer. */
   takesClick?: TakesClick | undefined;
-  onRender: (() => void) | undefined;
+  onRender: ((omissions?: Notice[]) => void) | undefined;
 }
 
 /** Brushing selects along x, and only where the drawing says a brush means something. */
@@ -203,7 +204,8 @@ export function ChartView({
         onSelect={brushes ? handleSelect : undefined}
         onRender={() => {
           name();
-          onRender?.();
+          const report = chart.current?.getOmissions();
+          onRender?.(report ? omissionNotices(report, drawing, result, t) : []);
         }}
         onError={(error) => {
           // The React adapter rethrows even recoverable layer errors in

@@ -1,4 +1,12 @@
-import { metadataRoutes, type TableMetadata } from "@novi/core";
+import {
+  type DatasourceSummary,
+  metadataRoutes,
+  nativeQuerySchema,
+  type Question,
+  type TableMetadata,
+} from "@novi/core";
+import { requiredMetadata } from "@novi/query";
+import { questionMetadata } from "../src/features/questions/metadata.ts";
 import { type Answer, type Call, listScope, ok, type PartOptions, partOf, refuse } from "./wire.ts";
 
 /**
@@ -22,7 +30,7 @@ const byPlace = (a: TableMetadata, b: TableMetadata) => {
 
 /** What a list's row holds: a table without its fields. */
 function summary(table: TableMetadata) {
-  const { fields: _fields, ...rest } = table;
+  const { fields: _fields, accessKey: _accessKey, ...rest } = table;
   return rest;
 }
 
@@ -40,10 +48,17 @@ export function tableListAnswer(
 ): Answer {
   const parsed = metadataRoutes.tableList.query?.safeParse(Object.fromEntries(call.query ?? []));
   if (!parsed?.success) return refuse(400, "invalid-request", "The request is not valid.");
-  const { buildable, q } = parsed.data;
+  const { buildable, q, schema, name, ignoreCase } = parsed.data;
+  const folded = (word: string) =>
+    ignoreCase ? word.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) : word;
   const words = q?.toLowerCase() ?? "";
   const listed = tables
     .filter(seen)
+    .filter(
+      (table) =>
+        schema === undefined || (table.schema !== null && folded(table.schema) === folded(schema)),
+    )
+    .filter((table) => name === undefined || folded(table.name) === folded(name))
     .filter((table) => !buildable || (table.visible && table.access.level === "query"))
     .filter(
       (table) =>
@@ -82,4 +97,59 @@ export function tableFieldsAnswer(
     ...tables.filter((table) => !ids.includes(table.id) && named(table)),
   ];
   return ok({ tables: found.filter(seen) });
+}
+
+/** The saved questions the picker can build on, by name and description. */
+export function savedListAnswer(
+  datasource: DatasourceSummary,
+  tables: readonly TableMetadata[],
+  questions: ReadonlyMap<string, Question>,
+  call: Call,
+  options: PartOptions = {},
+): Answer {
+  function mayBuildOn(question: Question): boolean {
+    // As the server: nothing on a source whose engine builds no questions, and no question
+    // written in a language other than its SQL.
+    if (datasource.capabilities?.structured !== true) return false;
+    if (question.query.type === "native") {
+      const named = nativeQuerySchema.parse(question.query).language;
+      const languages = datasource.languages ?? [];
+      const language = languages.find((each) => each.id === named);
+      return (
+        language?.sql === true && datasource.access.canQuery && datasource.access.canWriteNative
+      );
+    }
+    const known = questionMetadata(
+      datasource,
+      tables.filter((table) => table.active && table.access.level !== "none"),
+      {},
+    );
+    return requiredMetadata(question.query, known.provider).tables.every(
+      (ref) => known.table(ref)?.access.level === "query",
+    );
+  }
+
+  // As the server: the questions the person may build on, by name, those whose names or
+  // descriptions hold the words; a part at a time, and a cursor it never gave is refused.
+  const words = call.query?.get("q")?.toLowerCase() ?? "";
+  const listed = [...questions.values()]
+    .filter((question) => !question.archived && question.dashboardId === null)
+    .filter(
+      (question) =>
+        question.name.toLowerCase().includes(words) ||
+        (question.description ?? "").toLowerCase().includes(words),
+    )
+    .filter((question) => mayBuildOn(question))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((question) => ({
+      id: question.id,
+      name: question.name,
+      description: question.description,
+      native: question.query.type === "native",
+      columnsKnown: question.query.type !== "native" || question.resultColumns.length > 0,
+    }));
+  const part = partOf(listed, call.query, listScope(call.path, call.query), options);
+  return part
+    ? ok({ questions: part.items, nextCursor: part.nextCursor })
+    : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
 }

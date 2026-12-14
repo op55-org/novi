@@ -761,6 +761,7 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
       ],
       escapeStrings: false,
       dollarQuotes: false,
+      identifierCase: "exact",
       identifiers: ["`"],
       dashCommentNeedsSpace: true,
       hashComments: true,

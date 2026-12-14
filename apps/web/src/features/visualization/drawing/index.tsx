@@ -2,6 +2,7 @@ import { isNoviError, type ResultSet } from "@novi/core";
 import {
   type Drawn,
   drawWith,
+  type Notice,
   noticeTexts,
   type ResultStats,
   type StaleSetting,
@@ -85,7 +86,7 @@ export interface DrawingViewProps {
   onClick: ((event: VisualizationClickEvent) => void) | undefined;
   /** Which clicks `onClick` hears; see `Visualization`. */
   takesClick?: TakesClick | undefined;
-  onRender: (() => void) | undefined;
+  onRender: ((omissions?: Notice[]) => void) | undefined;
   /** How a table's headers sort; tables only. */
   headerSort?: HeaderSort | undefined;
   /** For a table the row limit cut that reads on: its windows. Tables only. */

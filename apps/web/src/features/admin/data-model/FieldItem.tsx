@@ -176,7 +176,7 @@ export function FieldItem({ field, tableId, datasourceId }: FieldItemProps) {
           <SaveError save={visibility} />
         </div>
         <IconButton
-          className="dm-field__toggle"
+          className="dm-field__toggle ui-list-target ui-list-square"
           size="compact"
           variant="quiet"
           icon={<ChevronDown />}
@@ -449,7 +449,7 @@ function ForeignKey({
           aria-label={what}
           value={place ? placeValue(place) : ""}
           options={tableOptions}
-          currentLabel={place ? tableName : t("Nothing")}
+          currentLabel={place ? `${tableName} (${databaseName(place)})` : t("Nothing")}
           searchLabel={t("Search tables")}
           emptyText={found.isPending ? t("Looking for tables…") : t("No table matches.")}
           onSearch={setSearch}

@@ -8,7 +8,7 @@
 //   --base <url>      a running app (`pnpm dev`); without it, a preview of the
 //                     built app (`pnpm build` first) is started and stopped
 //   --out <dir>       where to write (default: tmp/screenshots at the repository root)
-//   --sizes <list>    desktop, narrow, phone, small, zoomed (a desktop window
+//   --sizes <list>    desktop, laptop, narrow, phone, small, zoomed (a desktop window
 //                     zoomed to 200%) (default: desktop,phone)
 //   --themes <list>   light, dark (default: light,dark)
 //   --viewport-only   the window only, not the whole page
@@ -112,6 +112,7 @@ const repoRoot = resolve(webDir, "../..");
 
 const SIZES = {
   desktop: { viewport: { width: 1280, height: 800 } },
+  laptop: { viewport: { width: 1280, height: 820 } },
   narrow: { viewport: { width: 900, height: 800 } },
   phone: {
     viewport: { width: 390, height: 844 },

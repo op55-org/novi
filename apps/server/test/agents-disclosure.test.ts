@@ -161,7 +161,13 @@ beforeAll(async () => {
           tabId: null,
           kind: "question",
           questionId: world.ids.questions.byStatus,
-          overrides: { title: `Card ${HOSTILE}` },
+          overrides: {
+            title: `Card ${HOSTILE}`,
+            visualization: {
+              type: "line",
+              settings: { seriesSettings: { count: { axis: "own", title: COMPARED } } },
+            },
+          },
           x: 0,
           y: 2,
           w: 6,
@@ -224,7 +230,7 @@ describe("results that hold metadata only", () => {
   it("leave out stored SQL, descriptions, the text of text cards, and links; give names and headings", async () => {
     const question = await callChecked("read_question", { questionId: ids.question });
     expect(question.value).toMatchObject({
-      data: { question: { query: null, description: null, queryType: "native" } },
+      data: { question: { query: null, description: null, drawing: null, queryType: "native" } },
     });
     const dashboard = await callChecked("read_dashboard", { dashboardId: ids.dashboard });
     const cards = (
@@ -246,7 +252,11 @@ describe("results that hold metadata only", () => {
     expect(cards.cards.find((card) => card.kind === "text")?.text).toBeNull();
     // A heading, and a card's title, are names.
     expect(cards.cards.find((card) => card.kind === "heading")?.text).toBe(HOSTILE);
-    expect(cards.cards.find((card) => card.kind === "question")?.title).toBe(`Card ${HOSTILE}`);
+    expect(cards.cards.find((card) => card.kind === "question")).toMatchObject({
+      title: `Card ${HOSTILE}`,
+      drawing: null,
+    });
+    expect(JSON.stringify(dashboard.value)).not.toContain(COMPARED);
     // A link's address and its text are what a person wrote: an address can carry data.
     expect(cards.cards.find((card) => card.kind === "link")).toMatchObject({
       url: null,
@@ -276,7 +286,9 @@ describe("results that hold metadata only", () => {
     ]);
     expect(question.sentence).toBeNull();
     expect(JSON.stringify(read.value)).not.toContain(COMPARED);
-    expect(read.value.note).toMatch(/names and structure alone: query's values, sentence\.$/);
+    expect(read.value.note).toMatch(
+      /names and structure alone: query's values, drawing, sentence\.$/,
+    );
   });
 
   it("find by names alone", async () => {
@@ -326,6 +338,25 @@ describe("results that hold rows", () => {
     expect(JSON.stringify(filtered.value)).toContain(COMPARED);
     expect(filtered.value).toMatchObject({
       data: { question: { sentence: expect.stringContaining(COMPARED) } },
+    });
+  });
+
+  it("give a card’s own drawing, including series names and axes", async () => {
+    const dashboard = await callChecked("read_dashboard", { dashboardId: ids.dashboard });
+    expect(dashboard.value).toMatchObject({
+      data: {
+        dashboard: {
+          cards: expect.arrayContaining([
+            expect.objectContaining({
+              kind: "question",
+              drawing: {
+                type: "line",
+                settings: { seriesSettings: { count: { axis: "own", title: COMPARED } } },
+              },
+            }),
+          ]),
+        },
+      },
     });
   });
 

@@ -621,6 +621,7 @@ export const redshift: Dialect = {
     strings: [{ quote: "'", backslash: true }],
     escapeStrings: false,
     dollarQuotes: true,
+    identifierCase: "lower",
     identifiers: ['"'],
     dashCommentNeedsSpace: false,
     hashComments: false,

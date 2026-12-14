@@ -175,6 +175,30 @@ describe("a table's groups", () => {
     expect(groups(plain).size).toBe(0);
   });
 
+  it("reopens nested groups and forgets a key the next answer lacks", async () => {
+    const nested = (result: ResultSet) => table(result, { groupBy: ["region", "team"] });
+    const { rerender } = renderWithRegistry(nested(first));
+    const grid = () => screen.getByRole("treegrid");
+    const toggle = async (name: string) => {
+      const row = await waitFor(() => group(grid(), name));
+      const button = row.querySelector(".hg-toggle");
+      if (button === null) throw new Error("The group has no toggle.");
+      fireEvent.click(button);
+    };
+    await toggle("North");
+    await toggle("A (");
+    await toggle("B (");
+    // Close and reopen the parent last. Its children still have their own expansion.
+    await toggle("North");
+    await toggle("North");
+    await waitFor(() => expect(teams(grid())).toEqual(["A", "B"]));
+    rerender(nested(answer([["North", "B", 4]])));
+    await waitFor(() => expect(teams(grid())).toEqual(["B"]));
+    rerender(nested(first));
+    await waitFor(() => expect(group(grid(), "A (").getAttribute("aria-expanded")).toBe("false"));
+    expect(teams(grid())).toEqual(["B"]);
+  });
+
   it("stands for its group's value when a group's row is clicked", async () => {
     const onClick = vi.fn();
     renderWithRegistry(table(first, {}, onClick));

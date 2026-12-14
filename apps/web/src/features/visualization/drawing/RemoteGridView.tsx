@@ -79,6 +79,7 @@ interface LineState {
   reading: ViewReading | null;
   stop: string | null;
   total: number | null;
+  estimate: number | null;
   /** The latest failure, until Retry or a new query; an expired reading's until Refresh. */
   error: Error | null;
 }
@@ -96,8 +97,8 @@ const leaving = new Set<object>();
  * grid's notice under its rows, in Novi's words (`gridMessages`): a part
  * that failed and why, with Retry; a reading that ended, with Refresh (one
  * the server ended, as the person may no longer read it, is said by the
- * line under the table in the server's words); a window too far, and how
- * to get there. A cell clicked stands for what
+ * line under the table in the server's words); a window the data source
+ * cannot reach, and how to get there. A cell clicked stands for what
  * the same cell of the bounded table does, read from its row as it is
  * when clicked, with its digits where its double is not them. The rows of
  * a reading that ended are out of date: they take no clicks, and the menu
@@ -174,9 +175,11 @@ export function RemoteGridView({
   }, [drawing, source, sort, pageSort, kept, sortsItself]);
   // Made once per source, zone, and locale; later options are applied below.
   const model = useMemo(() => {
-    const made = createRemoteGridModel({
+    const made: RemoteGridModel = createRemoteGridModel({
       ...options,
-      messages: gridMessages({ estimate: source.estimate }),
+      messages: gridMessages({
+        estimate: () => (made.grouped ? made.estimatedRowCount : source.estimate()),
+      }),
     });
     madeWith.set(made, options);
     return made;
@@ -318,7 +321,7 @@ function ReadingFooter({
   onRefresh: () => void;
 }) {
   const expired = readingEnded(line.error);
-  const { rows, when } = readingLine(line.reading, line.total, timeZone);
+  const { rows, when } = readingLine(line, timeZone);
   // A reading the server ended (access taken away, the question gone) is said in its words alone:
   // the rows it counted and the time it was opened stand for nothing now.
   const said =
@@ -384,7 +387,8 @@ function useLine(model: RemoteGridModel, reading: ReadingState | null): LineStat
     () => ({
       reading: reading?.reading ?? null,
       stop: reading?.stop ?? null,
-      total: model.grouped ? null : status.total,
+      total: status.total,
+      estimate: model.grouped ? status.estimate : (reading?.reading.estimate ?? null),
       error: status.error,
     }),
     [reading, status, model],
@@ -394,7 +398,11 @@ function useLine(model: RemoteGridModel, reading: ReadingState | null): LineStat
 /** A model's status as one object while it says the same, for `useSyncExternalStore`. */
 class LineStore {
   #model: RemoteGridModel | null = null;
-  #status: Pick<LineState, "total" | "error"> = { total: null, error: null };
+  #status: Pick<LineState, "total" | "estimate" | "error"> = {
+    total: null,
+    estimate: null,
+    error: null,
+  };
   #listeners = new Set<() => void>();
   #stop: (() => void) | null = null;
 
@@ -432,10 +440,13 @@ class LineStore {
   #take(): boolean {
     const model = this.#model;
     if (model === null) return false;
-    const { total, error } = model.status;
+    // The query's total counts only top-level groups. The model counts their open lists too.
+    const { exactRowCount: total, estimatedRowCount: estimate } = model;
+    const { error } = model.status;
     const before = this.#status;
-    if (before.total === total && before.error === error) return false;
-    this.#status = { total, error };
+    if (before.total === total && before.estimate === estimate && before.error === error)
+      return false;
+    this.#status = { total, estimate, error };
     return true;
   }
 }

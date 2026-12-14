@@ -1,7 +1,7 @@
 import type { ResultSet } from "@novi/core";
 import type { ChartConfig } from "herceg";
 import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
-import { type AxisSide, type DrawingRead, valueTicks } from "./drawn.ts";
+import { type AxisSide, type DrawingRead, valueSide, valueTicks } from "./drawn.ts";
 import { type DataMark, stacks, valueFields } from "./placed.ts";
 
 /**
@@ -10,8 +10,11 @@ import { type DataMark, stacks, valueFields } from "./placed.ts";
  * weight from the result). A mark of shares (a normalized stack) draws
  * none whose ticks must be whole.
  */
-function valueAxesOf({ spec }: DataMark): { side: AxisSide; fields: string[] }[] {
-  const beside: AxisSide = spec.axis === "right" ? "right" : "left";
+function valueAxesOf(
+  { spec }: DataMark,
+  options: ChartConfig,
+): { side: AxisSide; fields: string[] }[] {
+  const beside = valueSide(spec.axis, options);
   switch (spec.type) {
     case "bar":
     case "line":
@@ -55,6 +58,7 @@ function sharesOf(spec: Spec): boolean {
 
 /** Whether a side's axis is logarithmic. */
 function logarithmic(options: ChartConfig, side: AxisSide): boolean {
+  if (typeof side === "number") return false;
   const axis = side === "x" ? options.x : side === "right" ? options.yRight : options.y;
   return axis !== undefined && axis !== null && typeof axis === "object" && "type" in axis
     ? axis.type === "log"
@@ -92,7 +96,7 @@ export function wholeTickFaults(
 ): string[] {
   const sides = new Map<AxisSide, string[]>();
   for (const mark of marks) {
-    for (const { side, fields } of valueAxesOf(mark)) {
+    for (const { side, fields } of valueAxesOf(mark, options)) {
       sides.set(side, [...(sides.get(side) ?? []), ...fields]);
     }
   }

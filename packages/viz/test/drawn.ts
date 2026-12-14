@@ -762,20 +762,50 @@ export function tickValue(text: string): number | undefined {
   return Number(match[1]) * scale;
 }
 
-/** Where a value axis is read: below the plot (x), or beside it, left or right (y). */
-export type AxisSide = "x" | "left" | "right";
+/** A number counts axes on the right from the plot out, starting at zero. */
+export type AxisSide = "x" | "left" | "right" | number;
+
+/** Where a mark's value axis stands, from the order declared in the drawing. */
+export function valueSide(axis: unknown, options: import("herceg").ChartConfig): AxisSide {
+  if (typeof axis !== "string" || axis === "left") return "left";
+  if (axis === "right") return "right";
+  return (options.yAxes?.findIndex((each) => each.name === axis) ?? -1) + (options.yRight ? 1 : 0);
+}
+
+/** Right axes run outwards. A title with no ticks (no data) still takes its place. */
+function rightColumns(read: DrawingRead, plot: Rect) {
+  const columns = [
+    ...new Set(
+      read.labels
+        .filter(
+          (label) =>
+            label.anchor === "start" && label.x >= plot.x1 && tickValue(label.text) !== undefined,
+        )
+        .map((label) => label.x),
+    ),
+  ].sort((a, b) => a - b);
+  const titles = read.writings
+    .filter((word) => word.turned && word.x > plot.x1)
+    .sort((a, b) => a.x - b.x);
+  for (const [i, title] of titles.entries()) {
+    if ((columns[i] ?? Infinity) > title.x) columns.splice(i, 0, Number.NaN);
+  }
+  return columns;
+}
 
 /** The numeric ticks of a value axis: their values and where they stand, in pixels along it. */
 export function valueTicks(read: DrawingRead, side: AxisSide): { value: number; at: number }[] {
   const plot = read.plots[0];
   if (!plot) return [];
+  const right = side === "right" || typeof side === "number";
+  const column = right ? rightColumns(read, plot)[side === "right" ? 0 : side] : undefined;
   return read.labels.flatMap((label) => {
     const value = tickValue(label.text);
     if (value === undefined) return [];
     if (side === "left" && label.anchor === "end" && label.x <= plot.x0) {
       return [{ value, at: label.y }];
     }
-    if (side === "right" && label.anchor === "start" && label.x >= plot.x1) {
+    if (right && label.anchor === "start" && label.x === column) {
       return [{ value, at: label.y }];
     }
     if (side === "x" && label.anchor === "middle" && label.y >= plot.y1) {

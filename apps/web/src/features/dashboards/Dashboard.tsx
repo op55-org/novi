@@ -424,26 +424,6 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     },
     [editing, unsaved],
   );
-  const plan = useMemo(() => {
-    const planned: PlannedCard[] = [];
-    for (const card of shown) {
-      if (card.kind !== "question" || !card.question.available || missingFor(card)) continue;
-      const route = routeOf(card);
-      const key = cardKey({ route, card, parameters: filtersNow, values: valuesNow });
-      const runsQuery = route.kind === "draft" && route.card.query !== undefined;
-      const revision = !runsQuery && card.question.available ? card.question.revision : undefined;
-      planned.push({ id: card.id, route, key, revision });
-    }
-    return planned;
-  }, [shown, missingFor, routeOf, filtersNow, valuesNow]);
-  const plannedKeys = useMemo(() => new Map(plan.map((card) => [card.id, card.key])), [plan]);
-  const planKey = JSON.stringify(plan) + JSON.stringify(valuesNow) + JSON.stringify(filtersNow);
-  // Every card's answer is kept for coming back to its tab; only the planned ones run.
-  const cardIds = draft.cards.map((card) => card.id).join(",");
-  useEffect(() => {
-    runner.plan(plan, valuesNow, cardIds.split(","), filtersNow);
-  }, [planKey, cardIds]);
-
   // -- Refresh, auto-refresh, full screen --
   const refreshMinutes =
     REFRESH_MINUTES.find(
@@ -485,6 +465,27 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     editing || settled || menu !== null,
     localQuestions,
   );
+
+  const plan = useMemo(() => {
+    const planned: PlannedCard[] = [];
+    for (const card of shown) {
+      if (card.kind !== "question" || !card.question.available || missingFor(card)) continue;
+      const route = routeOf(card);
+      const base = cardKey({ route, card, parameters: filtersNow, values: valuesNow });
+      const key = JSON.stringify([base, cardQuestions.answerKeys.get(card.questionId) ?? 0]);
+      const runsQuery = route.kind === "draft" && route.card.query !== undefined;
+      const revision = !runsQuery && card.question.available ? card.question.revision : undefined;
+      planned.push({ id: card.id, route, key, revision });
+    }
+    return planned;
+  }, [shown, missingFor, routeOf, filtersNow, valuesNow, cardQuestions.answerKeys]);
+  const plannedKeys = useMemo(() => new Map(plan.map((card) => [card.id, card.key])), [plan]);
+  const planKey = JSON.stringify(plan) + JSON.stringify(valuesNow) + JSON.stringify(filtersNow);
+  // Every card's answer is kept for coming back to its tab; only the planned ones run.
+  const cardIds = draft.cards.map((card) => card.id).join(",");
+  useEffect(() => {
+    runner.plan(plan, valuesNow, cardIds.split(","), filtersNow);
+  }, [planKey, cardIds]);
 
   failedRun.current = (id, error) => {
     const card = draft.cards.find((each) => each.id === id);
@@ -1064,7 +1065,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
    */
   const readingFor = (card: QuestionCardData, state: CardRunState): CardQuestion | undefined => {
     const entry = cardQuestions.byId.get(card.questionId);
-    if (!entry) return undefined;
+    if (!entry || state.answered !== plannedKeys.get(card.id)) return undefined;
     if (state.revision === null) {
       const route = routeOf(card);
       return route.kind === "draft" && route.card.query !== undefined ? entry : undefined;
@@ -1200,7 +1201,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const waitingCard = draft.cards.find((each) => each.id === waitingFor);
   const readRevision =
     waitingCard?.kind === "question"
-      ? cardQuestions.byId.get(waitingCard.questionId)?.question.revision
+      ? cardQuestions.revisions.get(waitingCard.questionId)
       : undefined;
   const answerRevision = waitingFor === null ? null : runner.snapshot(waitingFor).revision;
   useEffect(() => {
@@ -1208,8 +1209,9 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     const card = latestState.current.present.cards.find((each) => each.id === waitingFor);
     const revision = runner.snapshot(waitingFor).revision;
     if (card?.kind !== "question" || revision === null) return;
-    const read = cardQuestions.byId.get(card.questionId)?.question.revision;
-    if (read !== undefined && read > revision) {
+    const read = cardQuestions.revisions.get(card.questionId);
+    if (read === undefined || read === revision) return;
+    if (read > revision) {
       void queryClient.invalidateQueries({
         queryKey: apiKey(dashboardRoutes.get, { params: { id: dashboard.id } }),
       });
@@ -1294,6 +1296,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       () => refreshTable.current(cardId),
       viewOf(cardId),
       (error) => failedRun.current(cardId, error),
+      saved?.kind === "question" ? cardQuestions.answerKeys.get(saved.questionId) : undefined,
     );
     const known = cardReads.current.get(cardId);
     if (known?.key === made.key) return known;

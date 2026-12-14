@@ -352,11 +352,32 @@ export const Visualization = memo(function Visualization({
   const drawnType = state.kind === "draw" ? state.type : undefined;
   const latestOnRender = useRef(onRender);
   latestOnRender.current = onRender;
-  const rendered = useCallback(() => {
-    if (drawnKind !== undefined && drawnType !== undefined) {
-      latestOnRender.current?.({ type: drawnType, kind: drawnKind });
-    }
-  }, [drawnKind, drawnType]);
+  // Width, fonts and legend visibility can change what fits after layout.
+  const [omissions, setOmissions] = useState<{
+    result: typeof result;
+    settings: typeof drawnSettings;
+    notices: Notice[];
+  }>();
+  const rendered = useCallback(
+    (reported?: Notice[]) => {
+      if (reported)
+        setOmissions((before) => {
+          if (!reported.length) return undefined;
+          if (
+            before?.result === result &&
+            before.settings === drawnSettings &&
+            before.notices.length === reported.length &&
+            before.notices.every((notice, i) => notice.text === reported[i]?.text)
+          )
+            return before;
+          return { result, settings: drawnSettings, notices: reported };
+        });
+      if (drawnKind !== undefined && drawnType !== undefined) {
+        latestOnRender.current?.({ type: drawnType, kind: drawnKind });
+      }
+    },
+    [drawnKind, drawnType, result, drawnSettings],
+  );
 
   // The drawing on screen as a picture: made again only when what is drawn changes, not its size.
   const pictured =
@@ -521,6 +542,13 @@ export const Visualization = memo(function Visualization({
       } else if (module.status === "ready") {
         const { DrawingView } = module.value;
         notices = readingNotices(outcome.drawn.notices, reading !== undefined, readsOn);
+        if (
+          drawnKind === "chart" &&
+          omissions?.result === result &&
+          omissions.settings === drawnSettings
+        ) {
+          notices = [...notices, ...omissions.notices];
+        }
         content = (
           <DrawingView
             describedBy={notices.length > 0 ? noticeId : undefined}

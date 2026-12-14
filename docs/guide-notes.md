@@ -85,9 +85,10 @@ the screen they belong to.
 | --- | --- |
 | Split by | Draws a series for each value of another grouping. |
 | Missing periods | Periods with no rows along a time axis: leave a gap, show as zero, or connect across them. |
+| Axis for a measure | On a Combo or Line chart, choose Left, Right or Its own. A measure on its own gets a separate scale on the right. Choosing any axis puts measures without a choice on the left. Reset all choices to let the chart choose. Measures split by a grouping share one scale. |
 | X and Y axis titles | Empty means no title. |
 | Y axis scale: Logarithmic | For values that span many powers of ten. |
-| Goal line | Draws a line across the chart at this value. |
+| Goal line | Draws a line across the chart at this value. If any measure has its own axis, the goal uses the first measure’s scale. Otherwise it uses the main scale. |
 | Pivot totals | Only for values that add up, such as sums and counts. |
 | Table: Columns, in order | Reorder by dragging or with the arrows. |
 | Table: Format and colors | Thresholds color the cells by their values. |
@@ -108,6 +109,13 @@ outlines so every point stays in view. If tiles fail to load, you see
 outlines and a notice. Reopen the view to try that address again.
 A different address for the other theme still works. If the credit
 needs more room, enlarge the chart. Pictures always use country outlines.
+
+Revenue in millions, orders in thousands and conversion as a percentage
+can each have a scale. The chart separates measures automatically where
+their largest values are at least ten times apart. If three groups form,
+the smallest group of one gets its own scale. When an axis does not fit,
+the notice under the chart names it. Point at the series or focus the
+chart and press **i** to read the values.
 
 ## Dashboards
 

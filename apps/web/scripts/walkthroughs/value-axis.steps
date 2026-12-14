@@ -1,0 +1,64 @@
+# Three automatic axes on a combined chart. A choice anywhere stops the
+# automatic split. Pin Orders and Conversion before moving Conversion left.
+/question/${AXIS_QUESTION}
+  expect=css=.viz-chart [role="figure"]
+  wait=500
+  scroll=css=.viz-chart
+  shot=three
+  eval=(() => { const figure = document.querySelector(".viz-chart [role=figure]"); const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!description.includes("axis Conversion")) throw new Error(description); })()
+  focus=css=.viz-chart [role="figure"]
+  press=Home
+  press=i
+  wait=300
+  tree=reading::.viz-chart
+  eval=(() => { const figure = document.activeElement; if (!figure.textContent.includes("Conversion 3.2%")) throw new Error(figure.textContent); })()
+  shot=reading
+  press=Escape
+  click=role=button[name="Download"]
+  download=role=menuitem[name="SVG"]
+  download-has=Conversion
+  download-has=5.0%
+  click=role=button[name="Download"]
+  download=role=menuitem[name="PNG"]
+  click=role=button[name="Download"]
+  download=role=menuitem[name="CSV"]
+  download-has=0.032
+  download-has=1200000
+  click=role=button[name="Settings" s]
+  click=css=.viz-entry__toggle >> text=Orders
+  click=role=radio[name="Left" s]
+  click=role=radio[name="Right" s]
+  click=css=.viz-entry__toggle >> text=Orders
+  click=css=.viz-entry__toggle >> text=Conversion
+  click=role=radio[name="Its own" s]
+  wait=1100
+  eval=(() => { const figure = document.querySelector(".viz-chart [role=figure]"); const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!(description.includes("axis Conversion") && description.includes("Orders (right axis") && description.includes("Revenue (left axis"))) throw new Error(description); })()
+  scroll=css=.viz-chart
+  shot=own
+  click=role=radio[name="Left" s]
+  wait=1100
+  eval=(() => { const figure = document.querySelector(".viz-chart [role=figure]"); const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!(description.includes("Conversion (left axis") && description.includes("Orders (right axis") && !description.includes("axis Conversion"))) throw new Error(description); })()
+  scroll=css=.viz-chart
+  shot=two
+
+/dashboard/${AXIS_DASHBOARD}
+  expect=role=region[name="Rates by month"] >> css=.viz-chart
+  wait=500
+  shot=dashboard
+  # A phone stacks this card at full width. On the laptop it is four columns wide.
+  eval=(() => { if (innerWidth > 1000) document.querySelector('.viz-chart [aria-label="Sales"]').closest(".viz").querySelector(".viz__more").click(); })()
+  wait=300
+  eval=(() => { if (innerWidth > 1000 && !document.querySelector(".viz__notices")?.textContent.includes("The Conversion axis does not fit")) throw new Error("Sales should name the omitted axis"); })()
+  shot=smallest
+  press=Escape
+  scroll=role=region[name="Rates by month"]
+  expect=role=region[name="Rates by month"] >> css=.viz__footer >> text=The Margin axis does not fit
+  shot=narrow
+  focus=role=region[name="Rates by month"] >> css=.viz-chart [role="figure"]
+  press=Home
+  press=i
+  wait=300
+  tree=margin::role=region[name="Rates by month"] >> css=.viz-chart
+  eval=(() => { const figure = document.activeElement; const description = document.getElementById(figure.getAttribute("aria-describedby")).textContent; if (!description.includes('Value axis "Margin" omitted for width.')) throw new Error(description); if (!figure.textContent.includes("Margin 28.4%")) throw new Error(figure.outerHTML.slice(-1400)); if (![...figure.querySelectorAll('[aria-hidden=true]')].some(el => el.offsetWidth && el.textContent.includes("28.4%"))) throw new Error(figure.outerHTML.slice(-1600)); })()
+  shot=margin
+  press=Escape

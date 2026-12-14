@@ -1,5 +1,5 @@
 import { COLUMN_SETTINGS_KEY, type Json, NoviError, type ResultSet } from "@novi/core";
-import { ChartError, type MeasureText, renderToSVG } from "herceg";
+import { ChartError, type MeasureText, type OmissionReport, renderToSVG } from "herceg";
 import { fitSizeKeys } from "./charts/common.ts";
 import { columnNamed } from "./columns.ts";
 import type {
@@ -355,6 +355,7 @@ export function chartToSVG(
   drawing: Drawing,
   size: { width: number; height: number },
   measureText?: MeasureText,
+  onReport?: (report: OmissionReport) => void,
 ): string {
   if (drawing.kind !== "chart") {
     throw new NoviError("unsupported", `A ${drawing.kind} is drawn as a page, not as an image.`);
@@ -366,11 +367,18 @@ export function chartToSVG(
   // pointer; Herceg refuses titles for a custom mark, candles that merge
   // into pixel columns, and more items than it titles, and such a chart is
   // written without them.
+  const render = (titles: boolean) => {
+    const request = titles ? { ...settings, tooltip: "title" as const } : settings;
+    if (!onReport) return renderToSVG(options, request);
+    const { output, reports } = renderToSVG(options, { ...request, report: true });
+    if (reports[0]) onReport(reports[0]);
+    return output;
+  };
   try {
-    return renderToSVG(options, { ...settings, tooltip: "title" });
+    return render(true);
   } catch (error) {
     if (!refusesTitles(error)) throw error;
-    return renderToSVG(options, settings);
+    return render(false);
   }
 }
 
