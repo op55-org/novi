@@ -1965,6 +1965,11 @@ to **Compile** and its hooks to `afterCompile`, then writes rows as the
 driver reads them (nothing is cached or collected), and is recorded with the
 rows it wrote.
 
+Connection tests, the catalog listing for a sync, and names offered while
+an administrator sets up a source are outside this pipeline. PostgreSQL
+lists schemas for the form on its own checked, read-only connection. It
+reads the catalog and closes the connection when the request ends.
+
 **Routes.**
 
 | Route | Operation | Answers with |
@@ -5325,6 +5330,7 @@ logged by its kind alone.
 | Claiming a new installation | A one-time setup token, checked before any hashing, with attempts limited per address; setup closes atomically. |
 | Secrets at rest | AES-256-GCM with a key id, a fresh nonce, and the entity bound in; never returned by the API after saving; never logged. |
 | Losing the key | PostgreSQL mode refuses to start without `NOVI_SECRET_KEY`; embedded mode creates and keeps a key file, and refuses to start if data exists without it. |
+| Names offered by a service on a form | `POST /api/v1/forms/choices` accepts only administrators, like a connection test. A saved form must name its own engine or provider kind and its connection or provider revision. Only secrets left untouched are filled in. A declared list with its visible prerequisites filled uses the same host rules as the connection, the synced service or the sign-in provider. Each HTTP response is at most 256 KiB. The list has 10 seconds and returns at most 100 names of 512 characters each. Names echoing credentials are discarded and errors use only Novi's words. With a secret shorter than eight characters Novi keeps no service text, so names must be typed. Each administrator may ask for 60 lists and 60 connection tests per minute, counted separately in the application database so a search cannot prevent testing. |
 | Server files and internal hosts through connections | File roots and host rules set by the operator, not the administrator; file engines locked down. |
 | Cross-site requests | State-changing requests must carry the site's own `Origin` and a custom header; sign-in and sign-out included. |
 | Script injection | Text from databases and users rendered as text; Markdown through a sanitizer; links limited to `http`, `https`, and `mailto`; a [content security policy](#content-security-policy). |

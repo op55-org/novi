@@ -1,4 +1,11 @@
-import { type FormControl, type FormSpec, type FormValue, type Json, NoviError } from "@novi/core";
+import {
+  type FormControl,
+  type FormSpec,
+  type FormValue,
+  formControlShown,
+  type Json,
+  NoviError,
+} from "@novi/core";
 
 /**
  * Checking a connection form's value against the driver's `FormSpec`
@@ -11,21 +18,13 @@ function controls(spec: FormSpec): FormControl[] {
   return spec.sections.flatMap((section) => section.controls);
 }
 
-/** Whether a control is shown, given the other values (and their defaults). */
-function shown(control: FormControl, value: FormValue, all: FormControl[]): boolean {
-  if (!control.visibleWhen) return true;
-  const other = all.find((candidate) => candidate.key === control.visibleWhen?.key);
-  const current =
-    value[control.visibleWhen.key] ?? (other && "default" in other ? other.default : undefined);
-  return control.visibleWhen.in.some((allowed) => allowed === current);
-}
-
 const invalid = (message: string, key: string) =>
   new NoviError("invalid-request", message, { details: { field: key } });
 
 function checkControl(control: FormControl, raw: Json): void {
   const label = control.label;
   switch (control.kind) {
+    case "listed":
     case "text":
     case "secret":
       if (typeof raw !== "string") throw invalid(`${label} must be text.`, control.key);
@@ -54,12 +53,14 @@ function checkControl(control: FormControl, raw: Json): void {
 
 /**
  * Checks `value` against `spec`. Secrets listed in `storedSecrets` count as
- * given (an edit that leaves a saved password alone).
+ * given (an edit that leaves a saved password alone). A partial form checks
+ * only what was sent. Its list checks its own prerequisites.
  */
 export function checkFormValue(
   spec: FormSpec,
   value: FormValue,
   storedSecrets: ReadonlySet<string> = new Set(),
+  partial = false,
 ): void {
   const all = controls(spec);
   const byKey = new Map(all.map((control) => [control.key, control]));
@@ -71,7 +72,7 @@ export function checkFormValue(
     if (raw === undefined || raw === null || raw === "") {
       const given =
         control.kind === "secret" && raw === undefined && storedSecrets.has(control.key);
-      if (control.required && !given && shown(control, value, all)) {
+      if (!partial && control.required && !given && formControlShown(control, value, all)) {
         throw invalid(`${control.label} is needed.`, control.key);
       }
       continue;

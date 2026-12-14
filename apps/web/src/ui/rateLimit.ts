@@ -1,6 +1,6 @@
 import { isNoviError } from "@novi/core";
 import { useEffect, useState } from "react";
-import { t } from "../../i18n/index.ts";
+import { t } from "../i18n/index.ts";
 
 /** How long the server said to wait, in seconds, if it refused for too many attempts. */
 export function retryAfterSeconds(error: unknown): number | null {
