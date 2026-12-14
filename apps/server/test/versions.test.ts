@@ -160,9 +160,14 @@ describe("seeing history and restoring it", () => {
     expect(JSON.stringify(history)).not.toContain("private");
     expect(history.entries[1]?.available).toBe(false);
     await world.seller.fails(
+      historyRoutes.get,
+      { params: { kind: "question", id, version: 1 } },
+      "not-found",
+    );
+    await world.seller.fails(
       questionRoutes.restoreVersion,
       { params: { id }, body: { version: 1, revision: 2 } },
-      "unsupported",
+      "not-found",
     );
   });
 
@@ -267,6 +272,10 @@ describe("seeing history and restoring it", () => {
       params,
       body: { ...documentOf(changed), cards: [], questions: [] },
     });
+    const history = await world.viewer.ok(historyRoutes.list, {
+      params: { kind: "dashboard", id },
+    });
+    expect(history.entries[0]?.changes).toContain("Removed 1 card (“New”)");
     const past = await world.viewer.ok(historyRoutes.get, {
       params: { kind: "dashboard", id, version: 2 },
     });
@@ -339,6 +348,118 @@ describe("seeing history and restoring it", () => {
     );
     expect(refusal.message).toContain("trash");
     expect((await world.admin.ok(dashboardRoutes.get, { params })).revision).toBe(3);
+  });
+
+  it("keeps a hidden card as it is today, without describing even its old overrides", async () => {
+    const { id } = await world.admin.ok(dashboardRoutes.create, {
+      body: { name: "Team", collectionId: world.ids.salesTeam },
+    });
+    const params = { id };
+    const initial = await world.admin.ok(dashboardRoutes.get, { params });
+    const card = {
+      id: newId(),
+      kind: "question" as const,
+      questionId: world.ids.financeQuestion,
+      tabId: null,
+      x: 0,
+      y: 0,
+      w: 12,
+      h: 5,
+    };
+    const first = await world.admin.ok(dashboardRoutes.save, {
+      params,
+      body: { ...documentOf(initial), cards: [{ ...card, overrides: { title: "Old title" } }] },
+    });
+    await world.admin.ok(dashboardRoutes.save, {
+      params,
+      body: { ...documentOf(first), cards: [{ ...card, overrides: { title: "Present title" } }] },
+    });
+    await world.server.services.db.execute(
+      sql`update revisions set snapshot=jsonb_set(snapshot,'{cards,0,overrides,title}',to_jsonb(${"Old\ntitle"}::text)) where entity_id=${id}::uuid and revision=2`,
+    );
+    const part = await world.seller.ok(historyRoutes.list, { params: { kind: "dashboard", id } });
+    expect(part.entries[0]?.changes).toEqual([]);
+    const saved = await world.seller.ok(dashboardRoutes.restoreVersion, {
+      params,
+      body: { revision: 3, version: 2 },
+    });
+    expect(saved.cards[0]).toMatchObject({ question: { available: false }, overrides: {} });
+    expect((await world.admin.ok(dashboardRoutes.get, { params })).cards[0]).toMatchObject({
+      overrides: { title: "Present title" },
+    });
+  });
+
+  it("never substitutes the live question for an unreadable owned revision or saves part of a dashboard", async () => {
+    const { id } = await board();
+    const params = { id };
+    const own = await addOwnedQuestion(world.analyst, id, {
+      name: "Orders",
+      query: world.orders(),
+    });
+    await world.analyst.ok(dashboardRoutes.save, {
+      params,
+      body: {
+        ...documentOf(own.dashboard),
+        name: "Today",
+        questions: own.dashboard.questions.map((q) => ({ ...q, name: "Today’s orders" })),
+      },
+    });
+    const db = world.server.services.db;
+    await db.execute(
+      sql`update revisions set snapshot=jsonb_set(snapshot,'{version}', '99') where entity_id=${own.id}::uuid and revision=1`,
+    );
+    const past = await world.viewer.ok(historyRoutes.get, {
+      params: { id, kind: "dashboard", version: 2 },
+    });
+    expect(past).toMatchObject({
+      dashboard: {
+        cards: [{ question: { available: false, message: "This version cannot be shown." } }],
+        questions: [],
+      },
+    });
+    await world.admin.fails(
+      dashboardRoutes.restoreVersion,
+      { params, body: { revision: 3, version: 2 } },
+      "unsupported",
+    );
+    expect(await world.admin.ok(dashboardRoutes.get, { params })).toMatchObject({
+      name: "Today",
+      revision: 3,
+      questions: [{ name: "Today’s orders", revision: 2 }],
+    });
+    await db.execute(
+      sql`update questions set query=jsonb_set(query,'{version}','99') where id=${own.id}::uuid`,
+    );
+    expect(
+      await world.viewer.ok(historyRoutes.get, { params: { id, kind: "dashboard", version: 3 } }),
+    ).toMatchObject({
+      dashboard: {
+        cards: [
+          { question: { available: false, message: expect.stringContaining("newer version") } },
+        ],
+        questions: [],
+      },
+    });
+  });
+
+  it("keeps an archived dashboard in the trash and refuses a restore of its own question alone", async () => {
+    const { id } = await board();
+    const own = await addOwnedQuestion(world.analyst, id, {
+      name: "Orders",
+      query: world.orders(),
+    });
+    await world.analyst.fails(
+      questionRoutes.restoreVersion,
+      { params: { id: own.id }, body: { revision: 1, version: 1 } },
+      "invalid-request",
+    );
+    const params = { id };
+    await world.admin.ok(dashboardRoutes.trash, { params, body: { revision: 2 } });
+    const restored = await world.analyst.ok(dashboardRoutes.restoreVersion, {
+      params,
+      body: { revision: 3, version: 2 },
+    });
+    expect(restored).toMatchObject({ revision: 4, archived: true, collectionId: world.ids.shared });
   });
 
   it("refuses a missing table before writing", async () => {

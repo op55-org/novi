@@ -272,8 +272,10 @@ The application database holds:
   snapshots in descending revision order and one more for the last
   comparison. The cursor seals the last revision with the kind, id and
   reader. `compareVersions` in the query library compares neighbours,
-  never across a gap. The few question cards it names are judged as
-  cards today. Listing reads no question history for a dashboard.
+  never across a gap. Card names and changes to their settings are judged
+  with today's access. A removed question of the dashboard's own keeps its
+  name where the removal itself archived that revision. Listing reads no
+  question history for a dashboard.
 - A question snapshot is version 1. A dashboard's version 1 embeds its own
   questions, version 2 names their ids and revisions. Opening one reads
   those pairs together. Cards from collections have no recorded question

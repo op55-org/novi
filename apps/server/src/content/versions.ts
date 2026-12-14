@@ -17,9 +17,8 @@ import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { actionsOf, requireAction, versionFacts } from "../access/actions.ts";
 import { type AccessChecker, unseen } from "../access/checker.ts";
 import { canSeeData, queryAccess } from "../access/query-access.ts";
-import { inIds } from "../db/arrays.ts";
 import { cursorSeal, decodeCursor, encodeCursor } from "../db/pages.ts";
-import { questions, revisions, users } from "../db/schema.ts";
+import { revisions, users } from "../db/schema.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import { resolveSources } from "../pipeline/sources.ts";
@@ -89,19 +88,23 @@ function stamp(row: Row) {
   };
 }
 
+/** Only the list can keep a row without its content. A direct read uses the ordinary refusal. */
 async function readable(
   services: Services,
   checker: AccessChecker,
   kind: HistoryTarget["kind"],
   row: Row,
+  listing: boolean,
 ): Promise<Snapshot | null> {
   const result = (kind === "question" ? questionSnapshotSchema : dashboardSnapshotSchema).safeParse(
     row.snapshot,
   );
   if (!result.success) return null;
   const snapshot = result.data;
-  if ("query" in snapshot && !canSeeData(await queryAccess(services, checker, snapshot.query)))
+  if ("query" in snapshot && !canSeeData(await queryAccess(services, checker, snapshot.query))) {
+    if (!listing) throw unseen("question");
     return null;
+  }
   return snapshot;
 }
 
@@ -121,7 +124,7 @@ async function sentence(services: Services, checker: AccessChecker, question: Qu
   }
 }
 
-/** A page and one neighbour. Only the few cards named in a change need their current questions. */
+/** A page and one neighbour. Only names and protected settings need the current questions. */
 export async function listHistory(
   services: Services,
   checker: AccessChecker,
@@ -140,14 +143,14 @@ export async function listHistory(
     limit + 1,
   );
   const snapshots: (Snapshot | null)[] = [];
-  for (const row of rows) snapshots.push(await readable(services, checker, target.kind, row));
+  for (const row of rows) snapshots.push(await readable(services, checker, target.kind, row, true));
   const collections = new Set<string>();
   const ids = new Set<string>();
   const sentences = new Map<QuestionSnapshot, string | null>();
   const pairs = snapshots.slice(0, limit).map((after, i) => {
     const before = snapshots[i + 1];
     if (!before || !after || rows[i]?.revision !== Number(rows[i + 1]?.revision) + 1) return null;
-    // Ask only for names the comparison uses. A layout move of 200 cards needs none.
+    // Check only the cards whose content the comparison uses. A layout move of 200 cards needs none.
     compareVersions(before, after, {
       collection(id) {
         collections.add(id);
@@ -170,7 +173,7 @@ export async function listHistory(
     const [place] = await checker.collectionPath(id);
     if (place) places.set(id, place.name);
   }
-  const { visible } = await cardQuestions(services, checker, [...ids]);
+  const { visible } = await cardQuestions(services, checker, [...ids], target.id);
   for (const question of sentences.keys())
     sentences.set(question, await sentence(services, checker, question));
   const names: HistoryNames = {
@@ -180,7 +183,13 @@ export async function listHistory(
       if (!shown) return;
       const owned = dashboard.questions.find((q) => q.id === card.questionId);
       // A question that now reads other data cannot vouch for an old override.
-      if (owned && (shown.row.dashboardId !== target.id || shown.row.revision !== owned.revision))
+      // Removing the last card archives the question without changing its content.
+      const revision = shown.row.revision - (shown.row.archivedAt ? 1 : 0);
+      if (
+        owned
+          ? shown.row.dashboardId !== target.id || revision !== owned.revision
+          : shown.row.dashboardId !== null
+      )
         return;
       return card.overrides?.title ?? shown.row.name;
     },
@@ -209,7 +218,7 @@ async function one(
 ) {
   const [row] = await read(services, target, undefined, version).limit(1);
   if (!row) throw missing();
-  const snapshot = await readable(services, checker, target.kind, row);
+  const snapshot = await readable(services, checker, target.kind, row, false);
   if (!snapshot) throw unavailable();
   return { row, snapshot };
 }
@@ -226,21 +235,12 @@ async function ownQuestions(
   const documents: OwnedQuestion[] = [];
   const hidden = new Map<string, string | undefined>();
   if (!wanted.length) return { documents, hidden };
-  const rows = await services.db
-    .select({
-      id: questions.id,
-      revision: questions.revision,
-      dashboardId: questions.dashboardId,
-      query: questions.query,
-    })
-    .from(questions)
-    .where(
-      inIds(
-        questions.id,
-        wanted.map((q) => q.id),
-      ),
-    );
-  const today = new Map(rows.map((row) => [row.id, row]));
+  const today = await cardQuestions(
+    services,
+    checker,
+    wanted.map((q) => q.id),
+    id,
+  );
   const stored =
     snapshot.version === 1
       ? []
@@ -257,15 +257,12 @@ async function ownQuestions(
     stored.map((row) => [row.id, questionSnapshotSchema.safeParse(row.snapshot).data]),
   );
   for (const ref of wanted) {
-    const row = today.get(ref.id);
+    const row = today.visible.get(ref.id)?.row;
     const past = "query" in ref ? ref : versions.get(ref.id);
-    if (
-      !row ||
-      row.dashboardId !== id ||
-      !canSeeData(await queryAccess(services, checker, row.query))
-    ) {
-      if (restore) throw unseen("question");
-      hidden.set(ref.id, undefined);
+    if (!row || row.dashboardId !== id) {
+      const message = today.unavailable.get(ref.id);
+      if (restore) throw message ? unavailable() : unseen("question");
+      hidden.set(ref.id, message);
     } else if (!past || ("dashboardId" in past && past.dashboardId !== id)) {
       if (restore) throw unavailable();
       hidden.set(ref.id, "This version cannot be shown.");
@@ -411,13 +408,27 @@ export async function restoreDashboardVersion(
   if (!("cards" in snapshot)) throw unavailable();
   const { documents } = await ownQuestions(services, checker, id, snapshot, true);
   const { name, description, tabs, cards, parameters } = snapshot;
+  // A normal save receives no overrides or wires for an out-of-sight question.
+  // In particular, a name error must not describe a hidden override.
+  const owned = new Set(documents.map((q) => q.id));
+  const external = cards.flatMap((card) =>
+    card.kind === "question" && !owned.has(card.questionId) && (card.overrides || card.wiring)
+      ? [card.questionId]
+      : [],
+  );
+  const { visible } = await cardQuestions(services, checker, external);
   const parsed = dashboardDocumentSchema.safeParse({
     revision: input.revision,
     name,
     description,
     parameters,
     tabs,
-    cards,
+    cards: cards.map((card) => {
+      if (card.kind !== "question" || owned.has(card.questionId) || visible.has(card.questionId))
+        return card;
+      const { overrides: _overrides, wiring: _wiring, ...layout } = card;
+      return layout;
+    }),
     questions: documents,
   });
   if (!parsed.success) throw invalid(parsed.error.issues[0]?.message);

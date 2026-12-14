@@ -131,6 +131,26 @@ describe("the words of a revision", () => {
       { ...dashboard, cards: Array.from({ length: 4 }, () => ({ ...card, id: newId() })) },
       ["Removed 1 card (“Orders”)", "Added 4 cards"],
     ],
+    [
+      { ...question, description: "First" },
+      { ...question, description: "Last" },
+      ["Changed the description"],
+    ],
+    [
+      { ...dashboard, tabs: [tab, { id: "two", name: "Two" }] },
+      { ...dashboard, tabs: [{ id: "two", name: "Two" }, tab] },
+      ["Reordered the tabs"],
+    ],
+    [
+      { ...dashboard, cards: [{ ...card, kind: "link", url: "https://example.org/" }] },
+      { ...dashboard, cards: [{ ...card, kind: "link", url: "https://example.org/orders" }] },
+      ["Changed the link on 1 card"],
+    ],
+    [
+      { ...dashboard, cards: [{ ...card, kind: "heading", text: "January" }] },
+      { ...dashboard, cards: [{ ...card, kind: "heading", text: "February" }] },
+      ["Changed the text on 1 card (“February”)"],
+    ],
     [question, { ...question, version: 1 }, []],
   ])("describes pair %#", (before, after, expected) =>
     expect(compareVersions(before, after, names).changes).toEqual(expected),
@@ -160,6 +180,12 @@ describe("the words of a revision", () => {
       { ...names, question: () => undefined },
     );
     expect(change.changes).toEqual(["Added 1 card"]);
+    const hidden = compareVersions(
+      dashboard,
+      { ...dashboard, cards: [{ ...card, overrides: { title: "secret" } }] },
+      { ...names, question: () => undefined },
+    );
+    expect(hidden.changes).toEqual([]);
     const entry = {
       ...change,
       revision: 2,

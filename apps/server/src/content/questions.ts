@@ -223,8 +223,7 @@ export async function canSeeQuestion(
 }
 
 /**
- * Refuses a change, by a subject that changes only what it sees (an
- * agent), to a question that reads data it may not see. Decided in the
+ * Refuses a restore or an agent change to a question whose data is out of sight. Decided in the
  * change's transaction, on the question as it locked it.
  */
 async function requireSeen(
@@ -239,6 +238,7 @@ async function requireSeen(
   if (read && (await canSeeQuestion({ db: tx }, decide, { ...current, query: read.query }))) {
     return;
   }
+  if (!decide.changesOnlyWhatItSees) throw unseen("question");
   throw new NoviError("forbidden", UNSEEN_CHANGE);
 }
 

@@ -111,16 +111,16 @@ function cardChanges(before: DashboardSnapshot, after: DashboardSnapshot, names:
     if (was.w !== card.w || was.h !== card.h) add("Resized", card);
     if (was.kind !== card.kind) add("Replaced", card);
     else if (was.kind === "question" && card.kind === "question") {
-      if (
-        was.questionId !== card.questionId ||
-        owned.get(card.questionId)?.revision !== now.get(card.questionId)?.revision
-      )
-        add("Changed the question on", card);
-      if (
+      const replaced = was.questionId !== card.questionId;
+      const revised = owned.get(card.questionId)?.revision !== now.get(card.questionId)?.revision;
+      const settings =
         !sameExpr(was.overrides ?? {}, card.overrides ?? {}) ||
-        !sameExpr(was.wiring ?? [], card.wiring ?? [])
-      )
-        add("Changed the settings on", card);
+        !sameExpr(was.wiring ?? [], card.wiring ?? []);
+      // Layout and the question id are on every card. A hidden question's own
+      // revision, overrides and wires are not, even as a change count.
+      const seen = (revised || settings) && names.question(card, after) !== undefined;
+      if (replaced || (revised && seen)) add("Changed the question on", card);
+      if (settings && seen) add("Changed the settings on", card);
     } else if (
       was.kind === "link" &&
       card.kind === "link" &&

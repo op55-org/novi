@@ -169,7 +169,7 @@ interface Shown {
 
 /** The questions of a dashboard's cards as the subject may see them. */
 interface CardQuestions {
-  /** Those shown: ones the subject may see that are not in the trash. */
+  /** The questions the subject may see here, including removed ones only in their dashboard’s history. */
   visible: Map<string, Shown>;
   /** Why one the subject may see is not shown, by id. */
   unavailable: Map<string, string>;
@@ -183,12 +183,14 @@ interface CardQuestions {
 /**
  * Which of these questions the subject may see on a dashboard. One in the
  * trash, by the rule everything uses (`content/placement.ts`), is not
- * shown; the subject is told why only when they may see it.
+ * shown on the live dashboard. Its own history can name a removed question.
  */
 export async function cardQuestions(
   services: Pick<Services, "db">,
   checker: AccessChecker,
   ids: readonly string[],
+  /** A dashboard's history may name its own removed questions, after the same access check. */
+  historyOf?: string,
 ): Promise<CardQuestions> {
   const visible = new Map<string, Shown>();
   const unavailable = new Map<string, string>();
@@ -222,7 +224,7 @@ export async function cardQuestions(
   for (const row of rows) {
     if (!(await canSeeQuestion(services, checker, row))) continue;
     const trash = await questionTrash(checker, row, owners.get(row.dashboardId ?? ""));
-    if (isTrashed(trash)) {
+    if (isTrashed(trash) && row.dashboardId !== historyOf) {
       const words = trashWords(trash, row.dashboardId !== null);
       unavailable.set(row.id, words);
       trashed.set(row.id, words);
