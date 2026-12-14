@@ -1,3 +1,4 @@
+import { NoviError } from "@novi/core";
 import { type EngineHost, GRACE_MS, HostLauncher } from "../host/process.ts";
 import type { EngineWork } from "../types.ts";
 import type { SampleOptions } from "./delimited.ts";
@@ -121,6 +122,14 @@ export async function previewFile(
   try {
     if (signal.aborted) stop();
     return await host.within(timeoutMs, host.pipe.call("sampleFile", options));
+  } catch (error) {
+    // A lost engine's own words are about a question. Here a person waits on a file.
+    if (!host.available && !signal.aborted)
+      throw new NoviError(
+        "unavailable",
+        "The file could not be read this time. Try again. If it keeps happening, upload a smaller file or ask an administrator to check the server’s memory.",
+      );
+    throw error;
   } finally {
     signal.removeEventListener("abort", stop);
     await host.kill();

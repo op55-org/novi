@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -881,3 +882,46 @@ it("checks the sender's row policy for both reviewers, the receipt and the manag
   expect(await mine()).toMatchObject({ canQuery: false });
   await expect(ask()).rejects.toThrow("forbidden");
 }, 60000);
+
+it("says a preview's process ended in a file's words, and in the log with its source and nothing of the file", async () => {
+  const params = { id: await ready("secret_heading,qty\nprivate_value,2") };
+  const requests = channel("novi.engine.request");
+  let ended = false;
+  const end = (event: unknown) => {
+    const { pid, method } = event as { pid: number; method: string };
+    if (method !== "sampleFile" || ended) return;
+    ended = true;
+    process.kill(pid, "SIGKILL");
+  };
+  const start = server.logs.lines.length;
+  requests.subscribe(end);
+  try {
+    // The words are a file's, not a question's.
+    expect(await admin.call(routes.preview, { params, body: { header: true } })).toMatchObject({
+      status: 503,
+      body: {
+        error: {
+          code: "unavailable",
+          message: expect.stringMatching(/^The file could not be read/),
+        },
+      },
+    });
+  } finally {
+    requests.unsubscribe(end);
+  }
+  expect(ended).toBe(true);
+  const [source] = await server.services.db.select().from(dataSources);
+  const warnings = server.logs.lines.slice(start).filter((line) => line.level === "warn");
+  expect(warnings).toMatchObject([
+    {
+      msg: "An engine process ended while reading an uploaded file.",
+      datasourceId: source?.id,
+      signal: "SIGKILL",
+    },
+  ]);
+  expect(JSON.stringify(server.logs.lines.slice(start))).not.toMatch(
+    /secret_heading|private_value|rows\.csv/,
+  );
+  const again = await admin.ok(routes.preview, { params, body: { header: true } });
+  expect(again.reading.columns.map((c) => c.name)).toEqual(["secret_heading", "qty"]);
+});
