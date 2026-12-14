@@ -218,6 +218,23 @@ describe("what the publication comparison covers", () => {
     }
   });
 
+  it("hashes every decision: taking one out of the comparison changes this list", () => {
+    // The walk above holds what is added to the hash. This holds what is there.
+    const choices = publicationChoices(before);
+    const keys = (value: object | null | undefined) => Object.keys(value ?? {}).sort();
+    expect(keys(choices)).toEqual([
+      "dashboard",
+      "nativeSources",
+      "omitted",
+      "questions",
+      "tables",
+      "target",
+    ]);
+    expect(keys(choices.dashboard)).toEqual(["cards", "description", "name", "parameters", "tabs"]);
+    for (const question of choices.questions)
+      expect(keys(question)).toEqual(["description", "id", "name", "query", "visualization"]);
+  });
+
   it("shows the order of tabs and the destination of a link card as separate decisions", () => {
     const after = structuredClone(before);
     after.dashboard?.tabs.reverse();

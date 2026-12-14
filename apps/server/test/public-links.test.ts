@@ -358,6 +358,17 @@ describe("a published copy", () => {
       },
       "conflict",
     );
+    // A review is of one reading of its address: once the address is replaced,
+    // the same review is refused at the address's new revision too.
+    const again = await makeLink(admin, another);
+    const read = await admin.ok(manage.preview, { body: { ...another, linkId: again.id } });
+    const confirm = (linkRevision: number) => ({
+      params: { id: again.id },
+      body: { target: another, revision: read.revision, seal: read.seal, linkRevision },
+    });
+    await admin.ok(manage.publish, confirm(1));
+    await admin.fails(manage.publish, confirm(2), "conflict");
+    await admin.fails(manage.publish, confirm(1), "conflict");
     await admin.ok(manage.stop, { params: { id: link.id }, body: { linkRevision: 1 } });
     const replacement = await makeLink(admin, target);
     await admin.fails(manage.publish, publish(replacement.id), "conflict");
