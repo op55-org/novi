@@ -7,7 +7,16 @@
  * that.
  */
 
-export { BATCH_BYTES, ByteMeter, binaryText, READ_SLACK, valueBytes } from "./batch-bytes.ts";
+export {
+  BATCH_BYTES,
+  ByteMeter,
+  batchBytes,
+  binaryText,
+  droppedRow,
+  READ_SLACK,
+  rowBytes,
+  valueBytes,
+} from "./batch-bytes.ts";
 export {
   choiceSetting,
   integerSetting,
@@ -51,10 +60,11 @@ export {
 export { type Hosting, hostedDriver } from "./host/driver.ts";
 export { serveDriver } from "./host/serve.ts";
 export { type CheckedAgentOptions, checkedAgent } from "./http-agent.ts";
-export { Lines, TOO_LONG } from "./lines.ts";
+export { Lines, NO_ROOM, TOO_LONG } from "./lines.ts";
 export { MESSAGE_BYTES, MessageHead, readMessage } from "./message.ts";
 export { checkedSocket, connectChecked } from "./net.ts";
 export { type PoolHooks, ResourcePool } from "./pool.ts";
+export { type RunRoom, unboundedRoom } from "./room.ts";
 export {
   type BatchSource,
   BatchStream,

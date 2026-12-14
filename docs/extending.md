@@ -770,7 +770,8 @@ outside the repository needs no import by source path:
 | For | Exported |
 | --- | --- |
 | A run and its stops | `RunControl`, `untilStopped`, `runLabel`, `stoppedError`, `CONFIRMED`, `unconfirmed`, `waitedOut` |
-| Rows | `BatchStream`, `BatchSource`, `COMPLETE`, `cutBy`, `ByteMeter`, `BATCH_BYTES`, `READ_SLACK`, `valueBytes`, `binaryText`, `Lines`, `TOO_LONG` |
+| Rows | `BatchStream`, `BatchSource`, `COMPLETE`, `cutBy`, `ByteMeter`, `BATCH_BYTES`, `READ_SLACK`, `valueBytes`, `rowBytes`, `droppedRow`, `binaryText`, `Lines`, `TOO_LONG`, `NO_ROOM` |
+| Room | `RunRoom`, `unboundedRoom` |
 | Statements | `checkStatement` (one statement, reading only, read by the language's declared syntax), `lex`, `leadingKeyword`, `hasWord` |
 | PostgreSQL's protocol | `WirePool`, `WireEngine`, `POSTGRES_WIRE` (PostgreSQL's own differences, to spread), `postgresTypeParser`, `postgresTypeName`, `postgresBaseType`, `postgresTemporalStorage` |
 | Servers and their forms | `serverForm`, `readServerSettings`, `ServerSettings`, `tlsOptions`, `connectChecked`, `checkedSocket`, `checkedAgent`, `ResourcePool` |
@@ -820,6 +821,13 @@ can import directly, including when deployed.
   `batches.next()` and listing page advance only on demand and release
   the cursor on return. A stopped read must settle before releasing its
   connection.
+- Where one process owns the pool and works on only so many operations
+  at once (its engine's connections), return that number as `atOnce`.
+  More then wait at the server for one to end, where a run that waits
+  holds no room and no request to the host runs out its time. Nothing
+  sent to a host may wait there for another operation to end; the
+  drivers' suite checks it ("takes no room while its run waits for a
+  connection").
 - Keep values in the driver contract's plain shapes. Child process
   advanced serialization preserves bigint. Translate binding errors
   inside the host into bounded `NoviError`s. Neither stacks nor native
@@ -876,20 +884,50 @@ In short:
   start), and says why in the reason. The request to
   stop goes on a connection of its own, not one a statement holds, and
   of a fixed number the source's form or docs state.
-- **What a run may still read bounds what the driver holds.** At most the
-  batch it builds (`BATCH_BYTES`), plus `RunOptions.maxBytes`, plus
-  `READ_SLACK`, plus a constant of its own. `ByteMeter.rowLimit` says how
+- **The run's room bounds what the driver holds** (`RunOptions.room`, a
+  `RunRoom`). Take what the statement runs on (a connection, a thread)
+  through `RunControl.leased(acquire, giveBack)`, and send the engine
+  nothing before it resolves. It takes the run's first room at the moment
+  you hold the connection (`room.first()`, which never waits); where the
+  room is not there it hands the unused connection to `giveBack`, waits
+  for the run's turn holding nothing (`room.turn()`), and acquires again.
+  So a run waiting for memory holds no connection, and a run waiting for
+  a connection holds no memory. An engine reached by requests, with no
+  connection to hold, takes a slot of a `ResourcePool` as large as its
+  form's connections the same way (ClickHouse, InfluxDB). Count every
+  row you take in from the engine with `room.take(bytes)`, rows read
+  ahead of the reader included, and give it back as you hand it over (a
+  negative count; `BatchStream` does it for a batch); report what you
+  hold with `RunHandle.readAhead`.
+  Beyond what you count, hold `READ_SLACK` at most of your own (what
+  your client library buffers beneath you is its own: say it in the
+  [running guide's table](running.md#statements-at-once-and-memory)), the
+  first `MESSAGE_BYTES` of a message that is not a row, and one row your
+  client library hands over whole before you can measure it, until you
+  measure it. Where you can see a row's size before taking it in, and
+  leave it at the engine by not reading on (a protocol's header, an HTTP
+  stream, a native chunk), ask for its room with `room.ask(bytes)` and
+  wait, then take that row in without measuring it against the room
+  again (a room is granted only as far as the result's limit, and past
+  it a take is counted all the same); a row already in hand that `take`
+  refuses is dropped and handed over as an `OversizeValue`, its size kept
+  (`droppedRow`), and the rows end. Never hold a row through a wait, and
+  keep nothing of a run once it is released: what lives with a connection
+  (a gate, a parser, a cursor's last read) lets go of the run's rows and
+  callbacks. `ByteMeter.rowLimit` says how
   much of one row the reader may take in now (what the run may still
   read, or `RunOptions.maxRowBytes` where that is less: a download reads
   a gigabyte in all and no row of more than 64 MB): a row past it is not built
   (stop reading, and end the rows with `cutBy("bytes")`), or is handed
   over as an `OversizeValue` where its size is known without holding it.
-  What arrives in pieces is scanned once, not joined and split again. A
-  client library that reads whole rows or messages before handing them
-  over holds what it reads: watch its stream (`row-gate.ts`), or measure
-  where the engine keeps a value (DuckDB's vectors), and say what is left
-  that the driver cannot bound. The conformance suite measures this with
-  a 16 MB value and a 1 KB budget.
+  What arrives in pieces is scanned once, not joined and split again.
+  Watch a client library's stream where it reads whole messages
+  (`row-gate.ts`, `packet-gate.ts`), or measure where the engine keeps a
+  value (DuckDB's vectors), and say what is left that the driver cannot
+  bound, in its row of [Statements at once and
+  memory](running.md#statements-at-once-and-memory). The conformance
+  suite measures this with a 16 MB value and a 1 KB budget, and with a
+  room that records what it is asked, told, and given.
 - **An error after rows began ends the result with that error**, never as
   a complete result.
 - **What a run read is reported however it ends** (`RunOptions.reportRead`),
@@ -968,7 +1006,10 @@ statement by its label; the helpers are exported from `@novi/connectors`.
    ```
 
    Where the engine's row limit is set at `maxRows`, rows that reach it
-   end with `cutBy("rows")`.
+   end with `cutBy("rows")`. A batch you counted in the room as you built
+   it can be returned as `control.counted(rows, meter.batchBytes)`, so the
+   stream does not measure it again as it hands it over; a row measured
+   already goes to `meter.add(row, bytes)` with its size.
 4. **End.** `BatchStream` calls `release(complete)` once, whatever ended
    the rows: the cursor closes, a statement still running is stopped (and
    that stop handed to `lingering`), and the connection goes back, or is
@@ -1364,7 +1405,7 @@ with ClickHouse's answer and what Novi does about it.
 | How are names quoted and escaped? | Backticks, with backslash escapes | `quoteIdentifier` escapes both, and refuses NUL |
 | Which comments and placeholders does native text have? | `#`, nested `/* */`, `{name:Type}` | Declared in `syntax` |
 | Can an error arrive after rows? | Yes, inside a successful response: the format's `exception` object, or a block framed by the tag in the response's `X-ClickHouse-Exception-Tag` header (25.11 and later) | The driver reads it from that framing, never from a row's text, and fails the result |
-| How is a statement stopped? | `KILL QUERY … SYNC` by query id answers once the statement ended, one row each; `NOTHING_TO_KILL` (785) when none runs | Sent on every stop, on one connection of its own; the run's id is the query id |
+| How is a statement stopped? | `KILL QUERY … SYNC` by query id answers once the statement ended, one row each; `NOTHING_TO_KILL` (785) when none runs | Sent on every stop, on one connection of its own; the query id is the run's id and a part of the statement's own, since a run may send its statement again while the first is being stopped |
 | What does a read-only account allow? | `readonly = 1` forbids settings; `readonly = 2` allows them | `readonly = 2`, and `test()` explains a user at 1 |
 | Which limits cut silently? | Result limits with `break`; its byte count cannot be related to Novi's (a `FixedString`'s padding) | The row limit with `break`, which returns at least its rows, so fewer means the end was reached; no byte limit; the profile's are overridden |
 | Where are keys and estimates? | `system.tables`: sorting and partition keys, `total_rows` | Read from there, never `COUNT(*)` |

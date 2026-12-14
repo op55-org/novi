@@ -1,5 +1,5 @@
 {
-  "id": "2f1012e1-a5ed-4d42-a140-80e6d6284985",
+  "id": "5260bd5c-2278-43fd-9bf3-231f54f53317",
   "prevId": "30895b62-4cef-4229-a347-85025e2ed361",
   "version": "7",
   "dialect": "postgresql",
@@ -2642,148 +2642,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.public_links": {
-      "name": "public_links",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "digest": {
-          "name": "digest",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "label": {
-          "name": "label",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "target_id": {
-          "name": "target_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "maker_id": {
-          "name": "maker_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "published_at": {
-          "name": "published_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "publication_id": {
-          "name": "publication_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "copy": {
-          "name": "copy",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
-        },
-        "lifetime": {
-          "name": "lifetime",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "ends": {
-          "name": "ends",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_used": {
-          "name": "last_used",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "stopped_at": {
-          "name": "stopped_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "public_links_target_idx": {
-          "name": "public_links_target_idx",
-          "columns": [
-            {
-              "expression": "kind",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "target_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "public_links_maker_id_users_id_fk": {
-          "name": "public_links_maker_id_users_id_fk",
-          "tableFrom": "public_links",
-          "tableTo": "users",
-          "columnsFrom": [
-            "maker_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "public_links_digest_unique": {
-          "name": "public_links_digest_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "digest"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.query_execution_inputs": {
       "name": "query_execution_inputs",
       "schema": "",
@@ -3025,18 +2883,6 @@
         },
         "reading_id": {
           "name": "reading_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "public_link_id": {
-          "name": "public_link_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "publication_id": {
-          "name": "publication_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
@@ -4131,6 +3977,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "reserved": {
+          "name": "reserved",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "finished_at": {
           "name": "finished_at",
           "type": "timestamp with time zone",
@@ -4176,7 +4029,7 @@
       "checkConstraints": {
         "shared_executions_status_check": {
           "name": "shared_executions_status_check",
-          "value": "\"shared_executions\".\"status\" in ('waiting', 'running', 'done', 'failed')"
+          "value": "\"shared_executions\".\"status\" in ('waiting', 'running', 'done', 'failed', 'abandoned')"
         }
       },
       "isRLSEnabled": false

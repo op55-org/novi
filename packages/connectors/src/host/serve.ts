@@ -1,24 +1,49 @@
 import { NoviError } from "@novi/core/engine";
+import { rowBytes } from "../batch-bytes.ts";
 import type {
   ConnectContext,
   Connection,
   Driver,
+  DriverValue,
   IntrospectedTable,
+  RunEnd,
   StopOutcome,
 } from "../types.ts";
 import type { Channel } from "./channel.ts";
-import type { ServerCalls, Source, Statements } from "./protocol.ts";
+import type { NextRows, ServerCalls, Source, Statements } from "./protocol.ts";
 
 interface Operation {
   controller: AbortController;
   stops: Promise<StopOutcome>[];
   reading?: Promise<unknown>;
   iterator?: AsyncIterator<unknown>;
+  /** Rows of the driver's last batch that the server's run had no room for yet. */
+  kept?: DriverValue[][];
+}
+
+/**
+ * The first rows of `rows` that fit `room` bytes (`rowBytes`), taken
+ * from it; with `granted`, the first whatever the room. Where none fits,
+ * what the first needs, and `rows` keeps them all.
+ */
+function fitting(rows: DriverValue[][], room: number, granted: boolean): NextRows {
+  let bytes = 0;
+  let count = 0;
+  while (count < rows.length) {
+    const size = rowBytes(rows[count] as DriverValue[]);
+    if (bytes + size > room && !(granted && count === 0)) break;
+    bytes += size;
+    count++;
+  }
+  if (count === 0) return { wants: rowBytes(rows[0] as DriverValue[]) };
+  return { rows: rows.splice(0, count) };
 }
 
 /**
  * Streams in the host. A stop races both opening and reading. Wait for the
  * driver to finish both before confirming, including any stop it handed on.
+ * A batch's rows leave for the server as its run has room for them; the
+ * driver is asked for its next batch once none are kept.
  */
 export function serveStatements(
   run: Connection["run"],
@@ -47,15 +72,21 @@ export function serveStatements(
         throw error;
       }
     },
-    async next(id) {
+    async next(id, room, granted) {
       const op = operations.get(id);
       if (!op?.iterator) throw new NoviError("internal", "The query has no open rows.");
       try {
-        const reading = op.iterator.next();
-        op.reading = reading;
-        const result = await reading;
-        if (result.done) operations.delete(id);
-        return result as Awaited<ReturnType<Statements["next"]>>;
+        while (!op.kept?.length) {
+          const reading = (op.iterator as AsyncIterator<DriverValue[][], RunEnd>).next();
+          op.reading = reading;
+          const result = await reading;
+          if (result.done) {
+            operations.delete(id);
+            return { end: result.value };
+          }
+          op.kept = result.value;
+        }
+        return fitting(op.kept, room, granted);
       } catch (error) {
         operations.delete(id);
         throw error;

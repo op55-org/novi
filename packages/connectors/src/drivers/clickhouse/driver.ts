@@ -15,7 +15,7 @@ import {
   type SessionNeeds,
   SQL_LANGUAGE,
 } from "@novi/core";
-import { ByteMeter } from "../../batch-bytes.ts";
+import { ByteMeter, droppedRow } from "../../batch-bytes.ts";
 import {
   choiceSetting,
   integerSetting,
@@ -35,8 +35,10 @@ import {
   unavailable,
 } from "../../errors.ts";
 import { checkedAgent } from "../../http-agent.ts";
-import { Lines, type MessageLine, TOO_LONG } from "../../lines.ts";
+import { Lines, type MessageLine, NO_ROOM, TOO_LONG } from "../../lines.ts";
 import { MESSAGE_BYTES, readMessage } from "../../message.ts";
+import { ResourcePool } from "../../pool.ts";
+import type { RunRoom } from "../../room.ts";
 import {
   type BatchSource,
   BatchStream,
@@ -72,7 +74,11 @@ import { clickhouseBaseType, clickhouseTemporalStorage, innerType, valueReader }
  * ClickHouse over HTTP or HTTPS, through `@clickhouse/client`. Each run is
  * one statement in its own request, with the dialect's settings, the read-
  * only mode at level 2 (reads, and settings may be sent), the run's limits
- * as the server's own, and Novi's run label as its query id. Rows stream as
+ * as the server's own, and Novi's run label as its query id, followed by a
+ * part of the statement's own: a run may send its statement again while
+ * the first is still being stopped (to run with its whole room), and
+ * ClickHouse refuses a second statement under a running one's id, and
+ * stops every statement of an id it is asked to stop. Rows stream as
  * `JSONCompactEachRowWithProgress`, which keeps exact values as text and
  * reports what the statement read as it goes. Parameters travel in the
  * request's body (`multipart/form-data`), never in its URL.
@@ -333,6 +339,8 @@ interface Lease {
   stopped: Promise<StopOutcome> | null;
   /** Called once a stopped statement has ended: the server confirmed it, or its time limit passed. */
   ended: (() => void) | null;
+  /** The request a run's statement holds of the source's, until it is released; none for the driver's own. */
+  slot: symbol | null;
 }
 
 const ignore = () => undefined;
@@ -349,6 +357,13 @@ class ClickHouseConnection implements Connection {
   readonly #leases = new Set<Lease>();
   /** Requests to stop statements still waiting for the server's answer. */
   readonly #kills = new Set<Promise<StopOutcome>>();
+  /**
+   * The requests statements may have at once, one for each of the agent's
+   * connections: a run takes one with its first room (`RunControl.leased`)
+   * before it sends anything, so it never waits inside the agent for a
+   * connection while it holds memory.
+   */
+  readonly #slots: ResourcePool<symbol>;
   /** The check of the host, made once (names are checked again for every socket). */
   #checked: Promise<void> | null = null;
   #closed = false;
@@ -359,6 +374,10 @@ class ClickHouseConnection implements Connection {
     this.#where = `${settings.host}:${settings.port}`;
     this.#agent = makeAgent(settings, context, settings.size);
     this.#client = makeClient(settings, this.#agent);
+    this.#slots = new ResourcePool<symbol>(settings.size, {
+      create: async () => Symbol("request"),
+      destroy: () => undefined,
+    });
     this.#killAgent = makeAgent(settings, context, KILL_CONNECTIONS);
     this.#killer = makeClient(settings, this.#killAgent);
   }
@@ -488,6 +507,7 @@ class ClickHouseConnection implements Connection {
     settings: Record<string, string | number>,
     client: ClickHouseClient = this.#client,
     kinds: readonly ParamKind[] = [],
+    room?: RunRoom,
   ): Promise<LineReader> {
     await this.#check();
     // A list is sent as the dialect wrote it, the server's text of an array;
@@ -517,7 +537,11 @@ class ClickHouseConnection implements Connection {
       throw refusal(head.text(), head.bytes, typeof refused === "string" ? refused : undefined);
     }
     const tag = result.response_headers[EXCEPTION_TAG];
-    const lines = new LineReader(result.stream as Readable, typeof tag === "string" ? tag : null);
+    const lines = new LineReader(
+      result.stream as Readable,
+      typeof tag === "string" ? tag : null,
+      room,
+    );
     lease.lines = lines;
     return lines;
   }
@@ -527,7 +551,12 @@ class ClickHouseConnection implements Connection {
    * which ends it by `deadline` at the latest; `lingering` is told how a
    * stop ended.
    */
-  #lease(queryId: string, deadline: number, lingering?: RunOptions["lingering"]): Lease {
+  #lease(
+    queryId: string,
+    deadline: number,
+    lingering?: RunOptions["lingering"],
+    slot: symbol | null = null,
+  ): Lease {
     const lease: Lease = {
       queryId,
       controller: new AbortController(),
@@ -537,6 +566,7 @@ class ClickHouseConnection implements Connection {
       lingering,
       stopped: null,
       ended: null,
+      slot,
     };
     this.#leases.add(lease);
     return lease;
@@ -586,6 +616,7 @@ class ClickHouseConnection implements Connection {
       lingering: undefined,
       stopped: null,
       ended: null,
+      slot: null,
     };
     const timer = setTimeout(() => killer.controller.abort(), KILL_GRACE_MS);
     timer.unref();
@@ -602,7 +633,9 @@ class ClickHouseConnection implements Connection {
       for (;;) {
         const message = await lines.next(OWN_LINE_BYTES);
         if (message === null) break;
-        if (message === TOO_LONG) throw new Error("its answer was too long to read");
+        if (message === TOO_LONG || message === NO_ROOM) {
+          throw new Error("its answer was too long to read");
+        }
         if (message.meta !== undefined) {
           status = message.meta.findIndex((column) => column.name === "kill_status");
         }
@@ -634,6 +667,9 @@ class ClickHouseConnection implements Connection {
   async #release(lease: Lease): Promise<void> {
     if (!lease.complete) void this.#stop(lease);
     this.#leases.delete(lease);
+    const { slot } = lease;
+    lease.slot = null;
+    if (slot !== null) this.#slots.release(slot, true);
   }
 
   /**
@@ -689,7 +725,7 @@ class ClickHouseConnection implements Connection {
       for (;;) {
         const message = await lines.next(OWN_LINE_BYTES);
         if (message === null) break;
-        if (message === TOO_LONG) {
+        if (message === TOO_LONG || message === NO_ROOM) {
           throw unavailable("ClickHouse's catalog holds an entry too large to read.");
         }
         if (message.row !== undefined) rows.push(message.row);
@@ -862,12 +898,22 @@ class ClickHouseConnection implements Connection {
         refusedWords: REFUSED,
       }),
     );
-    const label = runLabel(options.runId);
-    const startedAt = Date.now();
+    const label = `${runLabel(options.runId)}-${randomUUID().slice(0, 8)}`;
     const control = new RunControl(options);
     control.throwIfStopped();
-    const limit = RunControl.engineLimit(options, startedAt);
-    const lease = this.#lease(label, startedAt + limit, options.lingering);
+    let slot: symbol;
+    try {
+      // A request of the source's with the run's first room, or neither: nothing is sent before both.
+      slot = await control.leased(
+        () => this.#slots.acquire(control),
+        (unused) => this.#slots.release(unused, true),
+      );
+    } catch (error) {
+      control.dispose();
+      throw control.settle(this.#translate(error));
+    }
+    const limit = control.engineLimit();
+    const lease = this.#lease(label, Date.now() + limit, options.lingering, slot);
     control.onStop(() => {
       void this.#stop(lease);
     });
@@ -905,14 +951,16 @@ class ClickHouseConnection implements Connection {
       result_overflow_mode: "break",
       ...(options.maxReadBytes === undefined ? {} : { max_bytes_to_read: options.maxReadBytes }),
     });
-    // What the run may still read bounds every line read, its columns' too.
-    const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
+    // What the run may still read bounds every line read, its columns' too;
+    // each row is counted in the run's room as it is read.
+    const { room } = control;
+    const meter = new ByteMeter(options.maxBytes, options.maxRowBytes, room);
     let lines: LineReader;
     let columns: RunColumn[];
     let readers: ((value: unknown) => DriverValue)[];
     try {
       lines = await untilStopped(
-        this.#send(lease, text, params, settings, this.#client, kinds),
+        this.#send(lease, text, params, settings, this.#client, kinds, room),
         control,
       );
       // The columns come first; progress may come before them.
@@ -920,6 +968,7 @@ class ClickHouseConnection implements Connection {
       for (;;) {
         const message = await untilStopped(lines.next(meter.rowLimit), control);
         if (message === null) throw new Error("ClickHouse sent no columns.");
+        if (message === NO_ROOM) throw new Error("ClickHouse's columns had no room.");
         if (message === TOO_LONG) {
           throw new NoviError(
             "query-failed",
@@ -963,6 +1012,13 @@ class ClickHouseConnection implements Connection {
             end = cutBy("bytes");
             break;
           }
+          // One its room could not take was dropped: the rows end with it.
+          if (message === NO_ROOM) {
+            const dropped: DriverValue[] = readers.map(() => null);
+            droppedRow(dropped, lines.dropped);
+            batch.push(dropped);
+            break;
+          }
           progress(message);
           if (message.row === undefined) continue;
           rows++;
@@ -970,7 +1026,7 @@ class ClickHouseConnection implements Connection {
           batch.push(row);
           if (!meter.add(row)) break;
         }
-        return batch.length > 0 ? batch : (end ?? COMPLETE);
+        return batch.length > 0 ? control.counted(batch, meter.batchBytes) : (end ?? COMPLETE);
       },
       release: () => this.#release(lease),
       translate: this.#translate,
@@ -979,6 +1035,8 @@ class ClickHouseConnection implements Connection {
       columns,
       batches: new BatchStream(source, control, null),
       engineId: label,
+      // A line read in part; a whole one is a row, handed over in the batch it was read for.
+      readAhead: () => ({ rows: 0, bytes: lines.held }),
     };
   }
 
@@ -989,6 +1047,7 @@ class ClickHouseConnection implements Connection {
     for (const lease of this.#leases) void this.#stop(lease);
     this.#leases.clear();
     this.#closed = true;
+    this.#slots.close();
     await Promise.all(this.#kills);
     await this.#client.close().catch(ignore);
     await this.#killer.close().catch(ignore);
@@ -1218,23 +1277,34 @@ class LineReader {
   /** The response's exception tag; null where the server sends none. */
   readonly #tag: string | null;
 
-  constructor(stream: Readable, tag: string | null) {
-    this.#lines = new Lines(stream);
+  constructor(stream: Readable, tag: string | null, room?: RunRoom) {
+    this.#lines = new Lines(stream, room);
     this.#tag = tag;
+  }
+
+  /** Bytes of a line read in part, counted in the run's room. */
+  get held(): number {
+    return this.#lines.held;
+  }
+
+  /** Bytes of the line `NO_ROOM` was given for. */
+  get dropped(): number {
+    return this.#lines.dropped;
   }
 
   /**
    * The next message; null once the response has ended; `TOO_LONG` for a
-   * line of more than `limit` bytes, after which nothing more is read.
+   * line of more than `limit` bytes, and `NO_ROOM` for one its run's room
+   * could not take, after either of which nothing more is read.
    */
-  async next(limit: number): Promise<Message | null | typeof TOO_LONG> {
+  async next(limit: number): Promise<Message | null | typeof TOO_LONG | typeof NO_ROOM> {
     for (;;) {
       const start = await this.#lines.peek(PROBE);
       if (start === null) return null;
       const opening = start.toString("latin1");
       if (opening.startsWith("{") && !opening.startsWith('{"exception"')) {
         const line = await this.#lines.line(limit);
-        if (line === null || line === TOO_LONG) return line;
+        if (line === null || line === TOO_LONG || line === NO_ROOM) return line;
         return parse(line);
       }
       const line = await this.#lines.message();

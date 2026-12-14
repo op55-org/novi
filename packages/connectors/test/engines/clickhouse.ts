@@ -135,6 +135,8 @@ async function start(): Promise<Engine | Lacking> {
     // `repeat` makes at most a million copies: long text is made of kilobytes.
     wideRows: (count, width) =>
       `SELECT number + 1 AS x, concat(repeat(repeat('x', 1024), ${Math.floor(width / 1024)}), repeat('x', ${width % 1024})) AS label FROM numbers(${count})`,
+    unevenRows: (count, most) =>
+      `SELECT number + 1 AS x, repeat('x', toUInt64(((number + 1) * 7919) % ${most})) AS label FROM numbers(${count})`,
     // 33 bytes to ClickHouse (a 256-bit number and its null flag), 4 to Novi ("0",).
     denseRows: (count) => `SELECT toNullable(toUInt256(number % 2)) AS x FROM numbers(${count})`,
     schema: database,
@@ -145,6 +147,7 @@ async function start(): Promise<Engine | Lacking> {
       bytes: "ClickHouse has no binary type",
       clock: "ClickHouse's Time is not yet on by default",
     },
+    rowPastRoom: "engine",
     confirmsStops: true,
     stopWithinMs: 3000,
     // Fails in the block that holds 300,000, after reading those before it.
@@ -152,7 +155,7 @@ async function start(): Promise<Engine | Lacking> {
       "SELECT number AS x, throwIf(number = 300000, 'Stopped on purpose') AS failed FROM numbers(1000000)",
     running: async (runId) => {
       const output = await admin(
-        `SELECT read_rows FROM system.processes WHERE query_id = '${runLabel(runId)}' FORMAT TSV`,
+        `SELECT read_rows FROM system.processes WHERE startsWith(query_id, '${runLabel(runId)}') FORMAT TSV`,
       );
       return output.trim() === "" ? null : Number(output.trim());
     },

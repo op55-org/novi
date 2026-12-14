@@ -476,7 +476,13 @@ export async function streamStatement(
     },
     translate: words,
   };
-  return { columns, batches: new BatchStream(source, control, firstRows), engineId: null };
+  return {
+    columns,
+    batches: new BatchStream(source, control, firstRows),
+    engineId: null,
+    // What a batch leaves of a chunk stays in DuckDB's memory, unconverted.
+    readAhead: () => ({ rows: 0, bytes: 0 }),
+  };
 }
 
 /**

@@ -11,6 +11,7 @@ import {
   type LoadedColumn,
   type RunEnd,
   type RunHandle,
+  type RunRoom,
 } from "@novi/connectors";
 import {
   type ColumnDecoding,
@@ -50,6 +51,7 @@ import { type Executed, type ExecutionControl, OwnRefusal, TurnClock } from "./e
 import type { MemoryHold } from "./memory.ts";
 import { type QuestionColumns, readKey } from "./metadata.ts";
 import { SEVERAL_SOURCES_READS_ON } from "./readings.ts";
+import { type Attempt, readied, WaitBudget, withRoom } from "./room.ts";
 import {
   type CompiledStatement,
   checkWork,
@@ -62,6 +64,7 @@ import {
   publicError,
   type RunContext,
   type RunDatasource,
+  resultRoomCap,
   statementKey,
   waitingForTurn,
 } from "./run.ts";
@@ -901,28 +904,32 @@ function asInstant(column: KeptColumn, zone: string): KeptColumn {
   };
 }
 
-/** The combining step under way: its statement running over the loaded inputs. */
+/** The combining step ready to run: its statement over the loaded inputs. */
 interface Combining {
-  handle: RunHandle;
   statement: CompiledStatement;
   sourceZone: string;
+  /**
+   * Starts its statement in `room`, with what is left of the run's time
+   * then; again, where a run could not have its room (`withRoom`).
+   */
+  run(room: RunRoom): Promise<RunHandle>;
   /** Closes its database, stopping its statement if it still runs; once. */
   close(): void;
 }
 
 /**
  * Opens a database to combine in, loads each input (giving back what the
- * inputs hold of the server's result memory once they are loaded),
- * compiles the rest for the types loaded, waits for room for its answer
- * (`room`, a wait for a turn), and starts it with what is left of the run's
- * time then (`deadline`). The caller reads its rows and closes it.
+ * inputs hold of the server's result memory once they are loaded), and
+ * compiles the rest for the types loaded. The caller runs it in a room of
+ * its own, whose first grant is a wait for a turn, reads its rows, and
+ * closes it.
  */
 async function startCombining(
   context: RunContext,
   read: ReadInputs,
   times: Times,
   signal: AbortSignal,
-  run: { maxRows: number; maxBytes: number; deadline: () => number; room: () => Promise<void> },
+  run: { maxRows: number; maxBytes: number; deadline: () => number },
 ): Promise<Combining> {
   const combined = need(context.combined, "plan");
   const { limits } = context.env.services.pipeline;
@@ -950,16 +957,22 @@ async function startCombining(
     }
     read.release();
     const statement = compileRest(context, combined, times.sourceZone, loaded);
-    await run.room();
-    checkWork(context, signal);
-    const handle = await database.run(statement.request, {
-      runId: context.runId,
-      signal,
-      timeoutMs: Math.max(1, run.deadline() - Date.now()),
-      maxRows: run.maxRows,
-      maxBytes: run.maxBytes,
-    });
-    return { handle, statement, sourceZone: times.sourceZone, close: () => database.close() };
+    return {
+      statement,
+      sourceZone: times.sourceZone,
+      run: async (room) => {
+        checkWork(context, signal);
+        return database.run(statement.request, {
+          runId: context.runId,
+          signal,
+          timeoutMs: Math.max(1, run.deadline() - Date.now()),
+          maxRows: run.maxRows,
+          maxBytes: run.maxBytes,
+          room,
+        });
+      },
+      close: () => database.close(),
+    };
   } catch (error) {
     database.close();
     throw error;
@@ -994,53 +1007,68 @@ export async function executeCombined(
     throw error;
   }
   let placeBack: (() => void) | null = null;
-  // Taken while the combining step starts (`startCombining`'s `room`).
-  let hold: MemoryHold | null = null as MemoryHold | null;
+  let hold: MemoryHold | null = null;
   let combining: Combining | null = null;
   try {
     const times = timesOf(context, read.kept);
     checkWork(context, control.signal);
+    const person = personOf(context.env, context.spec.kind);
     // Every input has ended, and given back its place at its source and at the person's limit.
     // Each wait below is a wait for a turn: the run's time moves past it, and not past the
     // loading between them.
     const turnBy = performance.now() + limits.queueWaitMs;
-    const waited = async <T>(wait: Promise<T>): Promise<T> => {
+    const pause = () => {
       control.setState("waiting");
-      const got = await waitingForTurn(control.pause, own(wait));
-      control.setState("running");
-      return got;
+      const resume = control.pause();
+      return () => {
+        resume();
+        control.setState("running");
+      };
     };
-    placeBack = await waited(
-      places.enter(personOf(context.env, context.spec.kind), control.signal, turnBy),
-    );
-    combining = await startCombining(context, read, times, control.signal, {
+    placeBack = await waitingForTurn(pause, own(places.enter(person, control.signal, turnBy)));
+    const step = await startCombining(context, read, times, control.signal, {
       maxRows: need(context.statement, "compile").maxRows + 1,
       maxBytes: limits.maxResultBytes,
       deadline: () => context.deadline,
-      // Room for the answer, asked once the inputs' values are given back.
-      room: async () => {
-        hold = await waited(
-          memory.reserveWorstCase(
-            personOf(context.env, context.spec.kind),
-            limits.maxResultBytes,
-            control.signal,
-            turnBy,
-          ),
-        );
-      },
     });
-    if (hold === null) throw new Error("The combining step started without room for its answer.");
-    const statement = combining.statement;
-    const collected: Collected = await collect(combining.handle, {
-      maxRows: statement.maxRows,
-      maxBytes: limits.maxResultBytes,
-      timeZone: zones.report,
-      sourceTimeZone: combining.sourceZone,
-      decodings: statement.decoding ?? undefined,
-      signal: control.signal,
-      deadline: context.deadline,
-    });
-    hold.shrink(collected.bytes);
+    combining = step;
+    const statement = step.statement;
+    // The answer's first grant is asked once the inputs' values are given back.
+    const { value: collected, room } = await own(
+      withRoom(
+        {
+          memory,
+          person,
+          cap: resultRoomCap(limits),
+          signal: control.signal,
+          budget: new WaitBudget(limits.queueWaitMs),
+          deadline: () => context.deadline,
+          turnBy,
+          pause,
+          learned: control.learned,
+        },
+        async (room): Promise<Attempt<Collected>> => {
+          const handle = await readied(await step.run(room), room);
+          const collected = await collect(handle, {
+            maxRows: statement.maxRows,
+            maxBytes: limits.maxResultBytes,
+            timeZone: zones.report,
+            sourceTimeZone: step.sourceZone,
+            decodings: statement.decoding ?? undefined,
+            signal: control.signal,
+            deadline: context.deadline,
+            room,
+          });
+          return {
+            value: collected,
+            cut: collected.truncated && collected.rowCount < statement.maxRows,
+          };
+        },
+      ),
+      person,
+    );
+    hold = room.hold;
+    hold?.shrink(collected.bytes);
     context.statement = statement;
     // As old as its oldest input.
     const computedAt = Math.min(
@@ -1052,7 +1080,7 @@ export async function executeCombined(
       durationMs: Math.round(performance.now() - began),
       computedAt,
     };
-    return { result, hold, fromCache: read.fromCache };
+    return { result, hold: hold ?? undefined, fromCache: read.fromCache };
   } catch (error) {
     hold?.release();
     throw error;
@@ -1081,10 +1109,10 @@ export interface CombinedDownload {
  * Prepares a combined question's download: its inputs, then the combining
  * step, run to its end as a result is, before the file's first byte. It is
  * finished within a run's time (`timeoutMs`, within the download's own), and
- * held as an input is kept, a column at a time (`holdRows`): room for
- * `maxResultBytes` is taken from the server's result memory as the
- * person's, the answer is counted at what it holds, and one larger than
- * that is refused, never cut. The combining database is closed and its
+ * held as an input is kept, a column at a time (`holdRows`): it holds the
+ * server's result memory as the person's, a grant at a time as it grows,
+ * and one larger than `maxResultBytes`, or than the room it can be given,
+ * is refused, never cut. The combining database is closed and its
  * place given back before this returns, so a download read slowly, or not
  * at all, holds neither; what it holds ends with the download, by its
  * time limit at the latest.
@@ -1111,55 +1139,63 @@ export async function openCombined(
   const read = await readInputs(context, signal, clock, (state) => progress?.(state));
   let placeBack: (() => void) | null = null;
   let combining: Combining | null = null;
-  // Taken while the combining step starts (`startCombining`'s `room`).
-  let hold: MemoryHold | null = null as MemoryHold | null;
+  let hold: MemoryHold | null = null;
   try {
     const times = timesOf(context, read.kept);
     checkWork(context, signal);
+    const person = personOf(context.env, context.spec.kind);
     const turnBy = performance.now() + limits.queueWaitMs;
     // The combining step has a run's time (`timeoutMs`) from when it has its place, less its
-    // wait for room for its answer, within the download's own.
+    // waits for a turn, within the download's own.
     let stepBy = Number.POSITIVE_INFINITY;
-    const waited = async <T>(wait: Promise<T>): Promise<T> => {
+    const pause = () => {
       const from = Date.now();
-      try {
-        return await waitingForTurn(clock.pause, wait);
-      } finally {
+      const resume = clock.pause();
+      return () => {
+        resume();
         stepBy += Date.now() - from;
-      }
+      };
     };
-    placeBack = await waited(
-      places.enter(personOf(context.env, context.spec.kind), signal, turnBy),
-    );
+    placeBack = await waitingForTurn(pause, places.enter(person, signal, turnBy));
     stepBy = Date.now() + limits.timeoutMs;
     const deadline = () => Math.min(context.deadline, stepBy);
-    combining = await startCombining(context, read, times, signal, {
+    const step = await startCombining(context, read, times, signal, {
       maxRows: run.maxRows,
       maxBytes: limits.maxResultBytes,
       deadline,
-      room: async () => {
-        hold = await waited(
-          memory.reserveWorstCase(
-            personOf(context.env, context.spec.kind),
-            limits.maxResultBytes,
-            signal,
-            turnBy,
-          ),
-        );
+    });
+    combining = step;
+    // Held as an input is kept, a column at a time, and counted as it is taken in.
+    const { value, room } = await withRoom(
+      {
+        memory,
+        person,
+        cap: resultRoomCap(limits),
+        signal,
+        budget: new WaitBudget(limits.queueWaitMs),
+        deadline,
+        turnBy,
+        pause,
+        // A download is no execution's: what its run learned is its own.
+        learned: { reserved: false },
       },
-    });
-    if (hold === null) throw new Error("The combining step started without room for its answer.");
-    checkWork(context, signal);
-    // Held as an input is kept, a column at a time, and counted at what it holds.
-    const answer = await holdRows(combining.handle, {
-      maxRows: run.maxRows,
-      maxBytes: limits.maxResultBytes,
-      signal,
-      deadline: deadline(),
-    });
+      async (room): Promise<Attempt<{ handle: RunHandle; answer: Kept }>> => {
+        const handle = await readied(await step.run(room), room);
+        checkWork(context, signal);
+        const answer = await holdRows(handle, {
+          maxRows: run.maxRows,
+          maxBytes: limits.maxResultBytes,
+          signal,
+          deadline: deadline(),
+          room,
+        });
+        return { value: { handle, answer }, cut: answer.ended === "bytes" };
+      },
+    );
+    hold = room.hold;
+    const { handle, answer } = value;
     if (answer.ended === "bytes") throw downloadTooLarge();
-    hold.shrink(answer.bytes);
-    const step: Combining = combining;
+    hold?.shrink(answer.bytes);
     // The answer is held: the database it was combined in, and its place, are not needed.
     combining = null;
     step.close();
@@ -1169,13 +1205,13 @@ export async function openCombined(
     hold = null;
     let closed = false;
     return {
-      handle: { ...step.handle, batches: replay(answer) },
+      handle: { ...handle, batches: replay(answer) },
       statement: step.statement,
       sourceZone: step.sourceZone,
       close: () => {
         if (closed) return;
         closed = true;
-        held.release();
+        held?.release();
       },
     };
   } catch (error) {

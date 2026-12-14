@@ -8,7 +8,7 @@ import {
   type SessionNeeds,
   SQL_LANGUAGE,
 } from "@novi/core";
-import { ByteMeter } from "../../batch-bytes.ts";
+import { ByteMeter, droppedRow } from "../../batch-bytes.ts";
 import {
   choiceSetting,
   integerSetting,
@@ -31,8 +31,9 @@ import {
   unavailable,
 } from "../../errors.ts";
 import { checkedAgent } from "../../http-agent.ts";
-import { Lines, TOO_LONG } from "../../lines.ts";
+import { Lines, NO_ROOM, TOO_LONG } from "../../lines.ts";
 import { MESSAGE_BYTES, readMessage } from "../../message.ts";
+import { ResourcePool } from "../../pool.ts";
 import {
   type BatchSource,
   BatchStream,
@@ -378,6 +379,8 @@ interface Lease {
   lingering: RunOptions["lingering"];
   /** How the stop ended, once one was sent. */
   stopped: Promise<StopOutcome> | null;
+  /** The request the run holds of the source's, until it is released. */
+  slot: symbol | null;
 }
 
 /** A row as the server writes it: values by column name, numbers kept as their text. */
@@ -389,6 +392,13 @@ class InfluxdbConnection implements Connection {
   readonly #agent: http.Agent;
   readonly #where: string;
   readonly #leases = new Set<Lease>();
+  /**
+   * The requests statements may have at once, one for each of the agent's
+   * connections: a run takes one with its first room (`RunControl.leased`)
+   * before it sends anything, so it never waits inside the agent for a
+   * connection while it holds memory.
+   */
+  readonly #slots: ResourcePool<symbol>;
   #closed = false;
   /**
    * The host checked once, before the first request: a socket checks a
@@ -400,6 +410,10 @@ class InfluxdbConnection implements Connection {
     this.#settings = settings;
     this.#context = context;
     this.#where = `${settings.host}:${settings.port}`;
+    this.#slots = new ResourcePool<symbol>(settings.size, {
+      create: async () => Symbol("request"),
+      destroy: () => undefined,
+    });
     this.#agent = checkedAgent(
       {
         port: settings.port,
@@ -737,22 +751,35 @@ class InfluxdbConnection implements Connection {
     const label = runLabel(options.runId);
     // The run's label leads the statement, so the server's list of queries names it.
     const text = `/* ${label} */ ${request.text}`;
-    const startedAt = Date.now();
     const control = new RunControl(options);
     control.throwIfStopped();
+    let slot: symbol;
+    try {
+      // A request of the source's with the run's first room, or neither: nothing is sent before both.
+      slot = await control.leased(
+        () => this.#slots.acquire(control),
+        (unused) => this.#slots.release(unused, true),
+      );
+    } catch (error) {
+      control.dispose();
+      throw control.settle(this.#translate(error));
+    }
     const lease: Lease = {
       controller: new AbortController(),
       sent: false,
       complete: false,
-      deadline: startedAt + RunControl.engineLimit(options, startedAt),
+      deadline: Date.now() + control.engineLimit(),
       lingering: options.lingering,
       stopped: null,
+      slot,
     };
     this.#leases.add(lease);
     control.onStop(() => {
       void this.#stop(lease);
     });
-    const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
+    // Each row is counted in the run's room as it is read.
+    const { room } = control;
+    const meter = new ByteMeter(options.maxBytes, options.maxRowBytes, room);
     let lines: Lines;
     let response: http.IncomingMessage;
     let columns: RunColumn[];
@@ -778,7 +805,7 @@ class InfluxdbConnection implements Connection {
         this.#query(text, params, lease.controller.signal, language),
         control,
       );
-      lines = new Lines(response);
+      lines = new Lines(response, room);
     } catch (error) {
       control.dispose();
       // Refused by the server's answer: the statement ended, and holds no place.
@@ -795,10 +822,11 @@ class InfluxdbConnection implements Connection {
         const batch: DriverValue[][] = [];
         meter.begin();
         while (batch.length < ROWS_PER_BATCH) {
-          let line: string | null | typeof TOO_LONG;
+          let line: string | null | typeof TOO_LONG | typeof NO_ROOM;
           try {
             line = await lines.line(meter.rowLimit);
-          } catch {
+          } catch (error) {
+            if (lines.refused) throw error;
             // The server ends a response without its last chunk when the
             // statement fails while it streams; the error is only in its log.
             throw endedEarly();
@@ -814,6 +842,13 @@ class InfluxdbConnection implements Connection {
             end = cutBy("bytes");
             break;
           }
+          // One its room could not take was dropped: the rows end with it.
+          if (line === NO_ROOM) {
+            const dropped: DriverValue[] = names.map(() => null);
+            droppedRow(dropped, lines.dropped);
+            batch.push(dropped);
+            break;
+          }
           if (line === "") continue;
           const row = parseRow(line);
           // A name the plan did not give would be read as missing values.
@@ -826,12 +861,18 @@ class InfluxdbConnection implements Connection {
           batch.push(values);
           if (!meter.add(values)) break;
         }
-        return batch.length > 0 ? batch : (end ?? COMPLETE);
+        return batch.length > 0 ? control.counted(batch, meter.batchBytes) : (end ?? COMPLETE);
       },
       release: async () => this.#release(lease),
       translate: this.#translate,
     };
-    return { columns, batches: new BatchStream(source, control, null), engineId: label };
+    return {
+      columns,
+      batches: new BatchStream(source, control, null),
+      engineId: label,
+      // A line read in part; a whole one is a row, handed over in the batch it was read for.
+      readAhead: () => ({ rows: 0, bytes: lines.held }),
+    };
   }
 
   /**
@@ -907,6 +948,9 @@ class InfluxdbConnection implements Connection {
   #release(lease: Lease): void {
     if (!lease.complete) void this.#stop(lease);
     this.#leases.delete(lease);
+    const { slot } = lease;
+    lease.slot = null;
+    if (slot !== null) this.#slots.release(slot, true);
   }
 
   async close(): Promise<void> {
@@ -914,6 +958,7 @@ class InfluxdbConnection implements Connection {
     for (const lease of this.#leases) void this.#stop(lease);
     this.#leases.clear();
     this.#closed = true;
+    this.#slots.close();
     this.#agent.destroy();
   }
 }
@@ -1073,7 +1118,7 @@ async function readAll(response: http.IncomingMessage): Promise<Row[]> {
   for (;;) {
     const line = await lines.line(OWN_LINE_BYTES);
     if (line === null) break;
-    if (line === TOO_LONG)
+    if (line === TOO_LONG || line === NO_ROOM)
       throw unavailable("InfluxDB's catalog holds an entry too large to read.");
     if (line !== "") rows.push(parseRow(line));
   }

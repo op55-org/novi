@@ -1,15 +1,24 @@
 import type {
+  BatchSource,
   Connection,
   Driver,
   DriverValue,
   RunColumn,
-  RunEnd,
   RunHandle,
   RunOptions,
   RunRequest,
   StopOutcome,
 } from "@novi/connectors";
-import { DEFAULT_STATEMENT_LIMIT, stoppedError } from "@novi/connectors";
+import {
+  BatchStream,
+  COMPLETE,
+  DEFAULT_STATEMENT_LIMIT,
+  droppedRow,
+  ResourcePool,
+  RunControl,
+  rowBytes,
+  stoppedError,
+} from "@novi/connectors";
 
 /**
  * A slow data source that counts the statements it receives: how many,
@@ -21,6 +30,15 @@ import { DEFAULT_STATEMENT_LIMIT, stoppedError } from "@novi/connectors";
  * Its one table is `public.orders (region text, total integer)`. A
  * statement answers as many columns as it names (`AS "c0"`, `AS "c1"`, …,
  * as compiled statements do), or one for SQL written by hand.
+ *
+ * It keeps the driver contract's room as a real driver does: it takes its
+ * first room together with a connection, or neither (`RunControl.leased`),
+ * before its statement counts as received, and hands its rows over through
+ * `BatchStream`, which
+ * asks room for a batch before each read and gives a batch back as it
+ * hands it over. A large answer reads rows ahead of its reader, counted
+ * in the room and in its own account (`readAhead`), and takes each row in
+ * one of rule 2's two ways (`LargeAnswer.way`).
  */
 
 export interface CountingState {
@@ -54,6 +72,49 @@ export interface CountingState {
    * whose connection fails while rows arrive; null or absent for none.
    */
   fails?: ((text: string) => unknown) | undefined;
+  /**
+   * A large answer instead of its one row, for the statements it names;
+   * null or absent for the one row.
+   */
+  large?: ((text: string, params: readonly unknown[]) => LargeAnswer | null) | undefined;
+  /** Called as each batch of a large answer is read, before it is handed over. */
+  onBatch?: (() => void) | undefined;
+  /** Statements whose reader stopped reading their rows before the end: stopped at the source. */
+  stoppedReading: number;
+  /**
+   * How many connections the source has, as a driver's pool: a statement
+   * holds one from before it is received until it ends at the source, and
+   * waits for one while all are out. As many as are asked for where absent.
+   * Read when the first statement after it is set runs.
+   */
+  connections?: number | undefined;
+  /** Connections out now. */
+  leased: number;
+  /** Connections given back unused, their run's first room not there. */
+  gaveBack: number;
+}
+
+/**
+ * An answer of `batches` batches of one row each, whose first value is
+ * text of `bytes` characters (`bytes` + 2 as a result counts it, more with
+ * its other columns). Batch `n` (from 0) is read once `before(n)` settles,
+ * where it gives a promise.
+ */
+export interface LargeAnswer {
+  batches: number;
+  bytes: number;
+  before?: ((batch: number) => Promise<void> | null) | undefined;
+  /** The bytes of row `n`'s text, where they differ from `bytes`. */
+  sizes?: ((row: number) => number) | undefined;
+  /**
+   * How a row its room has no space for is taken in: `ask` leaves it at
+   * the engine and waits for its room (PostgreSQL's family, streams over
+   * HTTP); `take` has it in hand, and takes its room at once or drops it,
+   * keeping its size (the default; SQLite's worker).
+   */
+  way?: "ask" | "take" | undefined;
+  /** Rows read ahead of the reader, each counted in the room as it is read; none by default. */
+  readAhead?: number | undefined;
 }
 
 export function countingState(delayMs = 200): CountingState {
@@ -65,6 +126,9 @@ export function countingState(delayMs = 200): CountingState {
     cancelled: 0,
     delayMs,
     lingering: 0,
+    stoppedReading: 0,
+    leased: 0,
+    gaveBack: 0,
   };
 }
 
@@ -107,6 +171,8 @@ export function createCountingDriver(state: CountingState, id = "counting"): Dri
       resumesListing: false,
     },
     async connect(): Promise<Connection> {
+      /** The source's connections, once it has a number of them. */
+      let pool: ResourcePool<symbol> | null = null;
       return {
         async test() {
           return { version: "Counting 1.0" };
@@ -153,6 +219,34 @@ export function createCountingDriver(state: CountingState, id = "counting"): Dri
           if (request.kind !== "sql") throw new Error("The counting engine runs SQL only.");
           const text = String(request.text);
           const params = [...(request.params as unknown[])];
+          const control = new RunControl(options);
+          const room = control.room;
+          if (pool === null && state.connections !== undefined) {
+            pool = new ResourcePool<symbol>(state.connections, {
+              create: async () => Symbol("connection"),
+              destroy: () => undefined,
+            });
+          }
+          const connections = pool;
+          let lease: symbol | null;
+          try {
+            // A connection with its first room, or neither: the statement is not sent before.
+            lease = await control.leased(
+              async () => {
+                const taken = connections === null ? null : await connections.acquire(control);
+                state.leased++;
+                return taken;
+              },
+              (unused) => {
+                state.leased--;
+                state.gaveBack++;
+                if (unused !== null) connections?.release(unused, true);
+              },
+            );
+          } catch (error) {
+            control.dispose();
+            throw error;
+          }
           state.received.push({ text, params, runId: options.runId });
           state.running++;
           state.peak = Math.max(state.peak, state.running);
@@ -164,6 +258,8 @@ export function createCountingDriver(state: CountingState, id = "counting"): Dri
             if (ended) return;
             ended = true;
             state.running--;
+            state.leased--;
+            if (lease !== null) connections?.release(lease, true);
           };
           try {
             await new Promise<void>((resolve, reject) => {
@@ -211,6 +307,7 @@ export function createCountingDriver(state: CountingState, id = "counting"): Dri
             });
           } catch (error) {
             if (!runsOn) end();
+            control.dispose();
             throw error;
           }
           const columns = columnsOf(text);
@@ -219,17 +316,67 @@ export function createCountingDriver(state: CountingState, id = "counting"): Dri
             ...columns.slice(1).map(() => 1),
           ];
           const failure = state.fails?.(text) ?? null;
-          async function* batches(): AsyncGenerator<DriverValue[][], RunEnd> {
-            try {
-              if (failure !== null) throw failure;
-              yield [row];
-              state.completed++;
-              return { complete: true };
-            } finally {
-              end();
+          const large = state.large?.(text, params) ?? null;
+          /** Rows read ahead of the reader, each with what the room counts for it. */
+          const pending: { row: DriverValue[]; bytes: number }[] = [];
+          let read = 0;
+          let done = false;
+          /** Reads the next row from the engine into `pending`, in the room as `large.way` says. */
+          const readRow = async (answer: LargeAnswer): Promise<void> => {
+            const at = read++;
+            const before = answer.before?.(at) ?? null;
+            if (before !== null) await before;
+            state.onBatch?.();
+            const value = "x".repeat(answer.sizes?.(at) ?? answer.bytes);
+            const next: DriverValue[] = [value, ...columns.slice(1).map(() => at)];
+            const bytes = rowBytes(next);
+            if (answer.way === "ask" && room.held - room.taken < bytes) {
+              // Left at the engine until its room is there.
+              await room.ask(bytes);
             }
-          }
-          return { columns, batches: batches(), engineId: options.runId };
+            if (room.take(bytes)) {
+              pending.push({ row: next, bytes });
+              return;
+            }
+            // Dropped where it was measured: its size kept, and the rows end with it.
+            droppedRow(next, bytes);
+            pending.push({ row: next, bytes: 0 });
+            done = true;
+          };
+          const source: BatchSource = {
+            read: async () => {
+              if (failure !== null) throw failure;
+              if (large === null) {
+                if (read++ > 0) return COMPLETE;
+                return [row];
+              }
+              // What it reads ahead, then a batch of the first row read.
+              while (!done && read < large.batches && pending.length <= (large.readAhead ?? 0)) {
+                await readRow(large);
+              }
+              const first = pending.shift();
+              if (first === undefined) return COMPLETE;
+              return [first.row];
+            },
+            release: async (complete) => {
+              if (complete) state.completed++;
+              else if (failure === null) state.stoppedReading++;
+              // What was read ahead and not handed over is let go.
+              for (const left of pending.splice(0)) room.take(-left.bytes);
+              end();
+              control.dispose();
+            },
+            translate: (error) => error,
+          };
+          return {
+            columns,
+            batches: new BatchStream(source, control, null),
+            engineId: options.runId,
+            readAhead: () => ({
+              rows: pending.length,
+              bytes: pending.reduce((sum, left) => sum + left.bytes, 0),
+            }),
+          };
         },
         async close() {},
       };

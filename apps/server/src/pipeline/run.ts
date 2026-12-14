@@ -14,6 +14,7 @@ import {
   type RunHandle,
   type RunOptions,
   type RunRead,
+  type RunRoom,
   stoppedError,
 } from "@novi/connectors";
 import {
@@ -120,7 +121,7 @@ import {
   type RecordedView,
   type RunView,
 } from "./hooks.ts";
-import type { MemoryHold } from "./memory.ts";
+import { type MemoryPerson, MemoryRefusal } from "./memory.ts";
 import { type QuestionColumns, readKey } from "./metadata.ts";
 import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
 import type { HookPoint } from "./pipeline.ts";
@@ -151,6 +152,7 @@ import {
   windowOrder,
   writtenStatement,
 } from "./readings.ts";
+import { type Attempt, readied, WaitBudget, withRoom } from "./room.ts";
 import type { QueryScope } from "./scope.ts";
 import { DEFAULT_STATEMENT_LIMIT, type WorkClass } from "./shares.ts";
 import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
@@ -704,14 +706,15 @@ export interface OpenDownload {
   /** Stops the statement. */
   stop(): void;
   /**
-   * Gives back what it holds once every row it writes has been read: its
-   * place at the data source (once the engine's work has ended), and a
-   * combined answer's memory. Once; `finish` does it too.
+   * Gives back its place at the data source once every row it writes has
+   * been read from it (once the engine's work has ended). Once; `finish`
+   * does it too.
    */
   release(): void;
   /**
    * Ends the download, once: `error` when it failed or was stopped. Gives
-   * back what it holds (`release`) and records the run with the rows
+   * back what it holds (`release`, and a combined answer's memory, held
+   * until then, while its file is read) and records the run with the rows
    * written.
    */
   finish(rows: number, error?: unknown): Promise<void>;
@@ -736,6 +739,13 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
   const lingering: Promise<unknown>[] = [];
   let release: (() => void) | null = null;
   let pool: PoolLease | null = null;
+  /** A combined answer's memory: held until its file has been read, or the download ends. */
+  let answer: (() => void) | null = null;
+  const letGo = () => {
+    const held = answer;
+    answer = null;
+    held?.();
+  };
   const giveBack = () => {
     const place = release;
     const leased = pool;
@@ -759,7 +769,7 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
         // One more than kept, so a file cut by the limit is known to be.
         maxRows: statement.maxRows + 1,
       });
-      release = combining.close;
+      answer = combining.close;
       handle = combining.handle;
       statement = combining.statement;
       context.statement = statement;
@@ -823,11 +833,13 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
         context.downloaded = rows;
         if (error !== undefined) context.error = await publicError(context, error);
         giveBack();
+        letGo();
         await record(context);
       },
     };
   } catch (error) {
     giveBack();
+    letGo();
     context.error = await publicError(context, error);
     await record(context);
     throw context.error;
@@ -1750,12 +1762,16 @@ const OWN_REFUSALS: ReadonlySet<string> = new Set(["rate-limited", "unavailable"
  * Waits for what a run needs before its statement can run (a place, room
  * in memory, its server current) and marks a refusal there as the run's
  * own: it ends that run alone, and the runs sharing its execution go on
- * (`OwnRefusal`).
+ * (`OwnRefusal`); a refusal for `person`'s share of memory ends their
+ * runs sharing it too.
  */
-export async function own<T>(work: Promise<T>): Promise<T> {
+export async function own<T>(work: Promise<T>, person?: MemoryPerson): Promise<T> {
   try {
     return await work;
   } catch (error) {
+    if (error instanceof MemoryRefusal && error.ownShare && person !== undefined) {
+      throw new OwnRefusal(error, { person });
+    }
     if (isNoviError(error) && OWN_REFUSALS.has(error.code)) throw new OwnRefusal(error);
     throw error;
   }
@@ -1769,6 +1785,7 @@ export async function execute(context: RunContext): Promise<void> {
   const waiter = {
     signal: env.signal,
     deadline: context.deadline,
+    person: personOf(env, context.spec.kind),
     onState: env.progress,
     // The execution waited for a turn while this run waited on it: that is not its time.
     onMoved: (ms: number) => {
@@ -2000,6 +2017,15 @@ async function runClaimed(
       }
     })();
   });
+  // Runs waiting on the claim on other servers stop their time whenever this server's do, and
+  // go on with them: for its place at the source, its result's first room, its whole limit.
+  control.watchClock({
+    stopped: () => void claim.waiting(),
+    restarted: () => void claim.running(context.deadline),
+  });
+  // What was learned is the execution's on whichever server it runs: each takes the other's.
+  if (claim.reserved) control.learned.reserved = true;
+  else if (control.learned.reserved) await claim.learn();
   let executed: Executed;
   try {
     executed = await executeStatement(context, control, claim);
@@ -2068,16 +2094,18 @@ async function keep(
       if (entry !== null || claim === null) return;
     }
     if (claim === null) return;
-    if ((await claim.othersWaiting()) !== false) {
-      const entry = await cache.write(
-        key,
-        result,
-        { ...meta, expiresAt: 0, spread, kind: "handover" },
-        claim.write,
-      );
-      if (entry !== null) return;
+    if ((await claim.othersWaiting()) === false) {
+      await claim.forget();
+      return;
     }
-    await claim.abandon();
+    const entry = await cache.write(
+      key,
+      result,
+      { ...meta, expiresAt: 0, spread, kind: "handover" },
+      claim.write,
+    );
+    // Its waiters execute the statement themselves, from what this claim's runs learned.
+    if (entry === null) await claim.abandon();
   } catch (error) {
     if (!(error instanceof ClaimLost)) throw error;
     claim?.write.lost();
@@ -2190,9 +2218,11 @@ function refreshAhead(context: RunContext, entry: StoredEntry): void {
 /**
  * Executes the statement for every run waiting on it: a place at the data
  * source for its class (and for the person of the run that started it),
- * room for its worst case in the server's result memory, then the driver
- * within the starter's time, under the execution's own signal (aborted when
- * nobody waits on it any more).
+ * then the driver within the starter's time, under the execution's own
+ * signal (aborted when nobody waits on it any more), in a room of the
+ * server's result memory (`withRoom`): its first grant once the driver
+ * has a connection, growing as its rows are taken in, and, where it could
+ * not have its room, once more with its whole limit reserved.
  */
 async function executeStatement(
   context: RunContext,
@@ -2205,8 +2235,9 @@ async function executeStatement(
   const source = need(context.datasource, "load");
   const statement = need(context.statement, "compile");
   const zones = need(context.zones, "load");
-  // Waiting for a place, and for room for the result, has its own limit, so neither wait counts
-  // against the time of any run waiting on the execution, this one's included.
+  const person = personOf(context.env, context.spec.kind);
+  // Waiting for a place, and for the result's first grant, has its own limit, so neither wait
+  // counts against the time of any run waiting on the execution, this one's included.
   const release = await waitingForTurn(
     control.pause,
     own(
@@ -2220,21 +2251,9 @@ async function executeStatement(
   control.setState("running");
   // Work a stopped statement leaves running in the engine; the run keeps its place until it ends.
   const lingering: Promise<unknown>[] = [];
-  let hold: MemoryHold | undefined;
   // The pool the statement runs on; it stays open for the run even if the source's settings change.
   let pool: PoolLease | undefined;
   try {
-    hold = await waitingForTurn(
-      control.pause,
-      own(
-        memory.reserveWorstCase(
-          personOf(context.env, context.spec.kind),
-          limits.maxResultBytes,
-          signal,
-          context.turnBy,
-        ),
-      ),
-    );
     // The claim's deadline moves with the run's, past its waits for a turn.
     await claim?.running(context.deadline);
     const started = performance.now();
@@ -2242,67 +2261,95 @@ async function executeStatement(
       lingering.push(
         stops.track(stopped, services.logger, { runId: context.runId, datasourceId: source.id }),
       );
-    const handle = await reach(async () => {
-      pool = await services.connections.lease(source.id);
-      checkWork(context, signal);
-      // A refusal of the run's own: another run sharing the statement goes on, and checks for itself.
-      if (!copyStands(context, pool.asOf)) throw new OwnRefusal(expired());
-      const { described } = statement;
-      if (
-        described !== undefined &&
-        !(await columnsStand(context, pool.connection, described, signal, linger))
-      ) {
-        throw new OwnRefusal(expired());
-      }
-      const timeoutMs = Math.max(1, context.deadline - Date.now());
-      return pool.connection.run(statement.request, {
-        runId: context.runId,
-        signal,
-        timeoutMs,
-        // One more than kept, so a result cut by the limit is known to be.
-        maxRows: statement.maxRows + 1,
-        maxBytes: limits.maxResultBytes,
-        reportRead: readReporter(context),
-        lingering: linger,
-      });
-    });
+    const { value, room } = await own(
+      withRoom(
+        {
+          memory,
+          person,
+          cap: resultRoomCap(limits),
+          signal,
+          budget: new WaitBudget(limits.queueWaitMs),
+          deadline: () => context.deadline,
+          turnBy: context.turnBy,
+          pause: control.pause,
+          learned: control.learned,
+          onLearned: () => claim?.learn(),
+          onWait: () => control.setState("waiting"),
+          onRun: () => control.setState("running"),
+        },
+        async (room): Promise<Attempt<Read>> => {
+          const handle = await reach(async () => {
+            pool ??= await services.connections.lease(source.id);
+            checkWork(context, signal);
+            // A refusal of the run's own: another run sharing the statement goes on, and checks for itself.
+            if (!copyStands(context, pool.asOf)) throw new OwnRefusal(expired());
+            const { described } = statement;
+            if (
+              described !== undefined &&
+              !(await columnsStand(context, pool.connection, described, signal, linger))
+            ) {
+              throw new OwnRefusal(expired());
+            }
+            const timeoutMs = Math.max(1, context.deadline - Date.now());
+            return pool.connection.run(statement.request, {
+              runId: context.runId,
+              signal,
+              timeoutMs,
+              // One more than kept, so a result cut by the limit is known to be.
+              maxRows: statement.maxRows + 1,
+              maxBytes: limits.maxResultBytes,
+              room,
+              reportRead: readReporter(context),
+              lingering: linger,
+            });
+          });
+          await readied(handle, room);
+          if (context.input !== null) {
+            const kept = await keepInput(context, handle, signal, room);
+            return { value: { kind: "kept", kept }, cut: kept.ended === "bytes" };
+          }
+          const collected = await collect(handle, {
+            maxRows: statement.maxRows,
+            maxBytes: limits.maxResultBytes,
+            timeZone: zones.report,
+            sourceTimeZone: zones.source,
+            decodings: statement.decoding ?? undefined,
+            signal,
+            deadline: context.deadline,
+            room,
+          });
+          // Cut short of the row limit: it may have been cut where its room was refused.
+          const cut = collected.truncated && collected.rowCount < statement.maxRows;
+          return { value: { kind: "collected", collected }, cut };
+        },
+      ),
+      person,
+    );
+    const hold = room.hold ?? undefined;
     const asOf = (pool as PoolLease | undefined)?.asOf ?? null;
     const done = {
-      durationMs: 0,
+      durationMs: Math.round(performance.now() - started),
       computedAt: services.clock.now().getTime(),
       // A property of the copy the statement read, whatever engine reads it.
       ...(asOf === null ? {} : { asOf: asOf.getTime() }),
     };
-    if (context.input !== null) {
-      const kept = await keepInput(context, handle, signal);
-      hold.shrink(kept.bytes);
-      const result: CachedResult = {
-        ...done,
-        collected: { columns: [], rowCount: kept.rowCount, truncated: false, bytes: kept.bytes },
-        kept,
-        durationMs: Math.round(performance.now() - started),
-      };
-      return { result, hold };
+    try {
+      if (value.kind === "kept") {
+        const kept = inputKept(value.kept);
+        hold?.shrink(kept.bytes);
+        const result: CachedResult = {
+          ...done,
+          collected: { columns: [], rowCount: kept.rowCount, truncated: false, bytes: kept.bytes },
+          kept,
+        };
+        return { result, hold };
+      }
+      hold?.shrink(value.collected.bytes);
+      return { result: { ...done, collected: value.collected }, hold };
+    } catch (error) {
+      room.release();
+      throw error;
     }
-    const collected = await collect(handle, {
-      maxRows: statement.maxRows,
-      maxBytes: limits.maxResultBytes,
-      timeZone: zones.report,
-      sourceTimeZone: zones.source,
-      decodings: statement.decoding ?? undefined,
-      signal,
-      deadline: context.deadline,
-    });
-    hold.shrink(collected.bytes);
-    const result: CachedResult = {
-      ...done,
-      collected,
-      durationMs: Math.round(performance.now() - started),
-    };
-    return { result, hold };
-  } catch (error) {
-    hold?.release();
-    throw error;
   } finally {
     const leased = pool;
     const done = () => {
@@ -2312,6 +2359,19 @@ async function executeStatement(
     if (lingering.length === 0) done();
     else void Promise.allSettled(lingering).then(done);
   }
+}
+
+/** What a statement's run read: an input's values kept, or a result collected. */
+type Read = { kind: "kept"; kept: Kept } | { kind: "collected"; collected: Collected };
+
+/**
+ * The most a run's room grows to, and what a run that runs again reserves:
+ * its result's limit, as a run reserved on main. What drivers take in past
+ * it is their slack past what the result keeps (their meters end the rows
+ * at the limit), counted in the room and never refused (`ServerRoom.take`).
+ */
+export function resultRoomCap(limits: { maxResultBytes: number }): number {
+  return limits.maxResultBytes;
 }
 
 /**
@@ -2388,15 +2448,17 @@ function sameColumns(described: DescribedColumns, found: readonly RunColumn[]): 
 }
 
 /**
- * Keeps an input's values exactly, for the step that combines them. Its
- * rows past the most it may have are the statement's answer, for every run
- * sharing it; its question's inputs together past the cap, its own run's
- * alone (`OwnRefusal`): another run sharing the statement may be within it.
+ * Keeps an input's values exactly, for the step that combines them, in its
+ * run's room. Its rows past the most it may have are the statement's
+ * answer, for every run sharing it (`inputKept`); its question's inputs
+ * together past the cap, its own run's alone (`OwnRefusal`): another run
+ * sharing the statement may be within it.
  */
 async function keepInput(
   context: RunContext,
   handle: RunHandle,
   signal: AbortSignal,
+  room: RunRoom,
 ): Promise<Kept> {
   const input = need(context.input, "plan");
   const statement = need(context.statement, "compile");
@@ -2410,21 +2472,18 @@ async function keepInput(
     take: (rows) => input.take(rows),
     signal,
     deadline: context.deadline,
+    room,
   });
-  switch (kept.ended) {
-    case "all":
-      return kept;
-    case "cap":
-      throw new OwnRefusal(overCap());
-    default:
-      throw new NoviError(
-        "query-too-large",
-        "An input of the question holds more than its share.",
-        {
-          details: { inputEnd: kept.ended },
-        },
-      );
-  }
+  if (kept.ended === "cap") throw new OwnRefusal(overCap());
+  return kept;
+}
+
+/** An input's values, kept whole; refused as the statement's answer where they passed what an input may hold. */
+function inputKept(kept: Kept): Kept {
+  if (kept.ended === "all") return kept;
+  throw new NoviError("query-too-large", "An input of the question holds more than its share.", {
+    details: { inputEnd: kept.ended },
+  });
 }
 
 /**

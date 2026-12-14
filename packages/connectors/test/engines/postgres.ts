@@ -6,6 +6,7 @@ import { inject } from "vitest";
 import { postgresDriver, runLabel } from "../../src/index.ts";
 import type { ConformanceDescriptor, Engine, Lacking } from "../support/conformance.ts";
 import { contextFor } from "../support/languages.ts";
+import { localhostLookup } from "../support/loopback.ts";
 import { startPglite } from "../support/pglite.ts";
 
 /**
@@ -172,14 +173,25 @@ export async function serverFixture(url: string): Promise<Fixture> {
 /**
  * The conformance suite on a fixture. `server` says it is a real server: it
  * confirms stops, and refuses a wrong password and a database that does not
- * exist; PGlite does neither.
+ * exist; PGlite does neither. `ca` is the authority to verify the server
+ * against, for a suite that runs encrypted: what the driver reads then is what
+ * the encryption hands it, which is where its row gate has to count.
  */
-export async function conformanceOn(fixture: Fixture, server: boolean): Promise<Engine> {
+export async function conformanceOn(
+  fixture: Fixture,
+  server: boolean,
+  ca: string | null = null,
+): Promise<Engine> {
   const unused = await closedPort();
   return {
     driver: postgresDriver(),
-    config: fixture.settings(),
-    context: contextFor("postgres"),
+    // The certificate names the server localhost.
+    config:
+      ca === null
+        ? fixture.settings()
+        : fixture.settings({ tls: "verify", host: "localhost", caCertificate: ca }),
+    context:
+      ca === null ? contextFor("postgres") : contextFor("postgres", { lookup: localhostLookup }),
     param: (n) => `$${n}`,
     slowQuery: "SELECT pg_sleep(2)",
     engineLimit: "SELECT setting::integer AS ms FROM pg_settings WHERE name = 'statement_timeout'",
@@ -188,6 +200,8 @@ export async function conformanceOn(fixture: Fixture, server: boolean): Promise<
       `SELECT g AS x, 'row ' || g AS label FROM (SELECT generate_series(1, ${count}) AS g) AS s`,
     wideRows: (count, width) =>
       `SELECT g AS x, repeat('x', ${width}) AS label FROM generate_series(1, ${count}) AS g`,
+    unevenRows: (count, most) =>
+      `SELECT g AS x, repeat('x', (g * 7919) % ${most}) AS label FROM generate_series(1, ${count}) AS g`,
     denseRows: (count) =>
       `SELECT (g % 2)::numeric(1000, 0) AS x FROM generate_series(1, ${count}) AS g`,
     schema: "public",
@@ -195,6 +209,7 @@ export async function conformanceOn(fixture: Fixture, server: boolean): Promise<
     wideDecimals: true,
     createdAt: "local",
     stopWithinMs: 1500,
+    rowPastRoom: "engine",
     confirmsStops: server
       ? true
       : {
@@ -282,6 +297,14 @@ export const POSTGRES: ConformanceDescriptor = {
       start: async () => {
         if (provided.url === null) return { lacking: provided.reason ?? "No PostgreSQL server." };
         return conformanceOn(await serverFixture(provided.url), true);
+      },
+    },
+    {
+      name: "PostgreSQL server over TLS",
+      start: async () => {
+        if (provided.url === null) return { lacking: provided.reason ?? "No PostgreSQL server." };
+        if (provided.ca === null) return { lacking: "The PostgreSQL server here offers no TLS." };
+        return conformanceOn(await serverFixture(provided.url), true, provided.ca);
       },
     },
   ],

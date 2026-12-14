@@ -23,6 +23,7 @@ import {
   type StopOutcome,
 } from "../../src/index.ts";
 import { nativeTimesOf } from "./languages.ts";
+import { RecordingRoom } from "./room.ts";
 
 declare module "vitest" {
   export interface TaskMeta {
@@ -111,6 +112,11 @@ export interface Engine {
   /** One statement that returns `count` rows of `(number, text of `width` characters)`. */
   wideRows(count: number, width: number): string;
   /**
+   * One statement that returns `count` rows of `(x, text)`, `x` from 1, the
+   * text of `(x × 7919) mod most` characters: rows of every size up to `most`.
+   */
+  unevenRows(count: number, most: number): string;
+  /**
    * One statement that returns `count` rows of one column of small whole
    * numbers in the engine's widest integer type, which Novi counts in a few
    * bytes and the engine in many.
@@ -163,6 +169,13 @@ export interface Engine {
   }[];
   /** How long a stopped run may take to come back, in milliseconds. */
   stopWithinMs: number;
+  /**
+   * Where a row its run has no room for stays: at the engine while the
+   * driver asks for its room (`engine`), or in hand, the library having
+   * handed it over whole, given room at once or dropped (`hand`), as
+   * `docs/running.md` says of each engine.
+   */
+  rowPastRoom: "engine" | "hand";
   /**
    * That the engine confirms the stops a driver sends it, or why it cannot
    * (PGlite ignores cancel requests): then its stops are waited out to the
@@ -262,19 +275,27 @@ const held = () => {
   return usage.heapUsed + usage.external;
 };
 
+/** The collector, once it has been asked for. */
+let gc: (() => void) | undefined;
+
+/**
+ * What this thread holds once what it no longer needs is collected: measured
+ * after two collections a turn apart (the collector gives back freed buffers'
+ * memory a little after it frees them).
+ */
+async function settled(): Promise<number> {
+  gc ??= collector();
+  gc();
+  await new Promise((resolve) => setImmediate(resolve));
+  gc();
+  return held();
+}
+
 /**
  * The most this thread held, above what it held before, while `work` ran:
- * measured every few milliseconds after two collections a turn apart (the
- * collector gives back freed buffers' memory a little after it frees them).
+ * measured every few milliseconds.
  */
 async function peakHeld(work: () => Promise<void>): Promise<number> {
-  const gc = collector();
-  const settled = async () => {
-    gc();
-    await new Promise((resolve) => setImmediate(resolve));
-    gc();
-    return held();
-  };
   const before = await settled();
   let peak = before;
   let running = true;
@@ -674,6 +695,31 @@ export function describeConformance(
       });
     });
 
+    it("hands a download without a room four megabytes and the row that passes them, and reads at most as much ahead", async () => {
+      // Rows of a megabyte and a half: three pass a batch's four megabytes.
+      const width = 1_500_000;
+      const most = BATCH_BYTES + width + READ_SLACK;
+      const handle = await connection.run(
+        { kind: "sql", text: engine.wideRows(6, width), params: [], kinds: [] },
+        // As a download of one data source's rows runs: no room, a file's worth of bytes.
+        options({
+          maxBytes: 1024 * 1024 * 1024,
+          maxRowBytes: 64 * 1024 * 1024,
+          maxRows: 1_000_001,
+        }),
+      );
+      let rows = 0;
+      for await (const batch of handle.batches) {
+        rows += batch.length;
+        let bytes = 0;
+        for (const row of batch) for (const value of row) bytes += valueBytes(value);
+        expect(bytes).toBeLessThan(most);
+        expect(handle.readAhead().bytes).toBeLessThan(most);
+      }
+      expect(rows).toBe(6);
+      expect(handle.readAhead().bytes).toBe(0);
+    });
+
     it("holds no more than its budget allows while it reads one large value", async () => {
       const budget = 1024;
       let result: { rowCount: number; truncated: boolean } | undefined;
@@ -688,6 +734,387 @@ export function describeConformance(
       expect(peak).toBeLessThan(BATCH_BYTES + budget + READ_SLACK + MEASURE_NOISE);
       const after = await rowsOf(await run(connection, "SELECT 5 AS five"));
       expect(at(after.columns[0]?.data, 0)).toBe(5);
+    });
+
+    /**
+     * Reads `text` through `room` as the pipeline reads a run, to its end or
+     * to a row the driver dropped, checking at each batch that what the
+     * driver holds by its own account (`readAhead`) is what the room counts
+     * for it. Returns what was seen, or the error the run ended with:
+     * `handed` is the most text one batch held, in characters, which its
+     * driver had in hand, and so counted, before it handed the batch over.
+     */
+    const throughRoom = async (text: string, room: RecordingRoom) => {
+      const seen = {
+        rows: 0,
+        unaccounted: 0,
+        dropped: null as number | null,
+        largest: 0,
+        handed: 0,
+      };
+      let iterator: AsyncIterator<DriverValue[][]> | null = null;
+      try {
+        const handle = await connection.run(
+          { kind: "sql", text, params: [], kinds: [] },
+          options({ room }),
+        );
+        iterator = handle.batches[Symbol.asyncIterator]();
+        for (;;) {
+          const next = await iterator.next();
+          if (next.done) break;
+          seen.unaccounted = Math.max(
+            seen.unaccounted,
+            Math.abs(room.taken - handle.readAhead().bytes),
+          );
+          let characters = 0;
+          for (const row of next.value) {
+            const first = row[0];
+            if (typeof first === "object" && first !== null && "oversize" in first) {
+              seen.dropped = first.oversize;
+              break;
+            }
+            seen.rows++;
+            seen.largest = Math.max(seen.largest, valueBytes(row[1] ?? null));
+            for (const value of row) if (typeof value === "string") characters += value.length;
+          }
+          seen.handed = Math.max(seen.handed, characters);
+          if (seen.dropped !== null) break;
+        }
+      } catch (error) {
+        return { ...seen, error };
+      } finally {
+        await iterator?.return?.();
+      }
+      return { ...seen, error: null };
+    };
+    /** A run's first room in the pipeline: a batch, and a small result's bytes. */
+    const FIRST_ROOM = BATCH_BYTES + 256 * 1024;
+
+    it("counts what it takes in within its room, by its own account, and gives it all back", async (context) => {
+      for (const [shape, text, count] of [
+        ["small rows", engine.manyRows(20_000), 20_000],
+        ["uneven rows", engine.unevenRows(400, 60_000), 400],
+      ] as const) {
+        const room = new RecordingRoom(256 * 1024);
+        const seen = await throughRoom(text, room);
+        expect({ shape, ...seen }).toMatchObject({
+          shape,
+          error: null,
+          rows: count,
+          dropped: null,
+          unaccounted: 0,
+        });
+        // A batch was counted while its driver held it: the room saw at least its text.
+        expect(room.peak, shape).toBeGreaterThanOrEqual(seen.handed);
+        // Its first room was taken once, before any row, and nothing past what it was given.
+        expect({
+          shape,
+          readied: room.readied,
+          early: room.early,
+          overdrawn: room.overdrawn,
+          left: room.taken,
+        }).toEqual({
+          shape,
+          readied: 1,
+          early: 0,
+          overdrawn: 0,
+          left: 0,
+        });
+        await context.annotate(
+          `${shape}: ${room.asks.length} asks, ${room.refusedTakes} rows dropped, room grew to ${room.held} bytes`,
+          "room",
+        );
+      }
+    });
+
+    /**
+     * What a driver holds is measured here, not taken from its own account
+     * (`readAhead`): this thread's memory between batches, less the batch in
+     * hand, is no more than the room counts for the run. Rows several times
+     * the measure's noise are among them: a driver that keeps the last row's
+     * bytes once it has handed the row over (a parser's last packet, a
+     * cursor's last read) holds a row of any size uncounted, and rows of a
+     * few hundred kilobytes would not show it.
+     */
+    it("holds between batches no more than its room counts, by this test's own measure", async (context) => {
+      for (const [shape, text, count] of [
+        // Rows from 8 kB to 380 kB, 9 MB in all: a first read brings more than a batch, and
+        // the rest waits in the driver for the reader.
+        ["rows of many sizes", engine.unevenRows(48, 2_000_000), 48],
+        // Each row larger than a batch, and four times what the measure allows for its noise.
+        ["rows of 8 MB", engine.wideRows(6, 8_000_000), 6],
+      ] as const) {
+        const room = new RecordingRoom(FIRST_ROOM);
+        const before = await settled();
+        const handle = await connection.run(
+          { kind: "sql", text, params: [], kinds: [] },
+          options({ room }),
+        );
+        const iterator = handle.batches[Symbol.asyncIterator]();
+        const seen = { rows: 0, uncounted: 0, most: 0, counted: 0 };
+        try {
+          for (;;) {
+            const next = await iterator.next();
+            if (next.done) break;
+            seen.rows += next.value.length;
+            // The batch in hand is the reader's, measured here by its text; the rest of what
+            // this thread holds is the driver's.
+            let inHand = 0;
+            for (const row of next.value) {
+              for (const value of row) inHand += typeof value === "string" ? value.length : 8;
+            }
+            const holds = (await settled()) - before - inHand;
+            seen.most = Math.max(seen.most, holds);
+            seen.counted = Math.max(seen.counted, room.taken);
+            seen.uncounted = Math.max(seen.uncounted, holds - room.taken);
+          }
+        } finally {
+          await iterator.return?.();
+        }
+        await context.annotate(
+          `${shape}: held ${seen.most} bytes at most between batches, its room counting ${seen.counted} at most; ${Math.max(0, seen.uncounted)} beyond the count`,
+          "room",
+        );
+        expect(seen.rows, shape).toBe(count);
+        expect(seen.uncounted, shape).toBeLessThan(READ_SLACK + MEASURE_NOISE);
+        expect(room.taken, shape).toBe(0);
+      }
+    });
+
+    it("holds no connection, and sends its engine nothing, while its run waits for its first room", async (context) => {
+      // The server has no room for this run's start: its driver waits for the run's turn.
+      const room = new RecordingRoom(FIRST_ROOM, { notYet: 1 });
+      const id = runId();
+      const waiting = connection.run(
+        { kind: "sql", text: engine.slowQuery, params: [], kinds: [] },
+        options({ room, runId: id }),
+      );
+      waiting.catch(() => undefined);
+      await room.turning();
+      expect({ firsts: room.firsts, readied: room.readied, early: room.early }).toEqual({
+        firsts: 1,
+        readied: 0,
+        early: 0,
+      });
+      // The source has one connection at most: another run reads with it meanwhile.
+      const other = await rowsOf(await run(connection, "SELECT 8 AS eight"));
+      expect(at(other.columns[0]?.data, 0)).toBe(8);
+      if (isLacking(engine.running)) {
+        await notObserved(
+          context,
+          "that the engine was sent nothing of a run waiting for room",
+          engine.running,
+        );
+      } else {
+        expect(await engine.running(id)).toBeNull();
+      }
+      // Refused its room, it ends with the room's refusal, having started nothing.
+      room.refuse();
+      const error = await failure(waiting);
+      expect(error.message).toBe("no room");
+      expect({ firsts: room.firsts, readied: room.readied, early: room.early }).toEqual({
+        firsts: 1,
+        readied: 0,
+        early: 0,
+      });
+      const after = await rowsOf(await run(connection, "SELECT 9 AS nine"));
+      expect(at(after.columns[0]?.data, 0)).toBe(9);
+    });
+
+    it("takes its first room with a connection once its run's turn comes, however often it is put off", async () => {
+      const room = new RecordingRoom(FIRST_ROOM, { notYet: 2 });
+      const waiting = connection.run(
+        { kind: "sql", text: engine.manyRows(10), params: [], kinds: [] },
+        options({ room }),
+      );
+      for (let turn = 0; turn < 2; turn++) {
+        await room.turning();
+        // Between its turns the connection is free.
+        const other = await rowsOf(await run(connection, "SELECT 10 AS ten"));
+        expect(at(other.columns[0]?.data, 0)).toBe(10);
+        room.offer();
+      }
+      const result = await rowsOf(await waiting);
+      expect(result.rowCount).toBe(10);
+      expect({
+        firsts: room.firsts,
+        readied: room.readied,
+        turns: room.turns,
+        early: room.early,
+        left: room.taken,
+      }).toEqual({ firsts: 3, readied: 1, turns: 2, early: 0, left: 0 });
+    });
+
+    it("ends a run cancelled while it waits for its first room, holding nothing", async () => {
+      const room = new RecordingRoom(FIRST_ROOM, { notYet: 1 });
+      const controller = new AbortController();
+      const waiting = connection.run(
+        { kind: "sql", text: engine.manyRows(10), params: [], kinds: [] },
+        options({ room, signal: controller.signal }),
+      );
+      waiting.catch(() => undefined);
+      await room.turning();
+      controller.abort();
+      expect((await failure(waiting)).code).toBe("query-cancelled");
+      expect({ readied: room.readied, early: room.early }).toEqual({ readied: 0, early: 0 });
+      const after = await rowsOf(await run(connection, "SELECT 11 AS eleven"));
+      expect(at(after.columns[0]?.data, 0)).toBe(11);
+    });
+
+    it("takes no room while its run waits for a connection", async () => {
+      // The source's one connection is with a statement that has not ended.
+      const busy = new RecordingRoom(FIRST_ROOM);
+      const controller = new AbortController();
+      let over = false;
+      const holder = stopped(() =>
+        connection.run(
+          { kind: "sql", text: engine.slowQuery, params: [], kinds: [] },
+          options({ room: busy, signal: controller.signal }),
+        ),
+      ).finally(() => {
+        over = true;
+      });
+      const room = new RecordingRoom(FIRST_ROOM);
+      let waiting: Promise<RunHandle> | undefined;
+      try {
+        // It has its first room with its connection, so it has the connection from here.
+        while (busy.readied === 0 && !over) await sleep(5);
+        expect({ readied: busy.readied, over }).toEqual({ readied: 1, over: false });
+        waiting = connection.run(
+          { kind: "sql", text: engine.manyRows(10), params: [], kinds: [] },
+          options({ room }),
+        );
+        waiting.catch(() => undefined);
+        // A driver that comes for its room before its connection has come by now: it waits
+        // for nothing else. One that waits for the connection first comes only after.
+        for (let round = 0; round < 30 && room.firsts === 0; round++) await sleep(10);
+        expect({ firsts: room.firsts, readied: room.readied, early: room.early }).toEqual({
+          firsts: 0,
+          readied: 0,
+          early: 0,
+        });
+      } finally {
+        controller.abort();
+      }
+      expect((await holder).code).toBe("query-cancelled");
+      if (waiting === undefined) throw new Error("The second run was not started.");
+      const result = await rowsOf(await waiting);
+      expect(result.rowCount).toBe(10);
+      expect({
+        firsts: room.firsts,
+        readied: room.readied,
+        early: room.early,
+        left: room.taken,
+      }).toEqual({ firsts: 1, readied: 1, early: 0, left: 0 });
+    });
+
+    it("takes in a row larger than a batch only once it has room for it", async (context) => {
+      const width = 6 * 1024 * 1024;
+      const room = new RecordingRoom(FIRST_ROOM);
+      const seen = await throughRoom(engine.wideRows(2, width), room);
+      expect(seen.error).toBeNull();
+      expect(room.overdrawn).toBe(0);
+      // Handed over whole, the room grown for it before or as it was taken in.
+      expect({ rows: seen.rows, largest: seen.largest, dropped: seen.dropped }).toEqual({
+        rows: 2,
+        largest: width + 3,
+        dropped: null,
+      });
+      expect(room.held).toBeGreaterThanOrEqual(width);
+      await context.annotate(
+        room.grownTakes > 0
+          ? "takes a row in hand at once, the room grown for it, or drops it"
+          : "asks for a row's room before it reads the row, and waits for it",
+        "room",
+      );
+    });
+
+    it("holds no more than its room while a row larger than the room is refused", async (context) => {
+      const width = 24 * 1024 * 1024;
+      let seen: Awaited<ReturnType<typeof throughRoom>> | undefined;
+      const room = new RecordingRoom(FIRST_ROOM, { grant: "refuse" });
+      const peak = await peakHeld(async () => {
+        seen = await throughRoom(engine.wideRows(1, width), room);
+      });
+      expect(room.overdrawn).toBe(0);
+      expect(seen?.rows).toBe(0);
+      // A row left at the engine is never taken in to be dropped.
+      expect(seen?.dropped === null ? "engine" : "hand").toBe(engine.rowPastRoom);
+      if (seen?.dropped === null) {
+        // It asked for the row's room and ended with the refusal, having held no part of the row past its room.
+        expect(seen.error).toBeInstanceOf(Error);
+        expect((seen.error as Error).message).toBe("no room");
+        expect(room.refusedTakes).toBe(0);
+        expect(peak).toBeLessThan(FIRST_ROOM + READ_SLACK + MEASURE_NOISE);
+        await context.annotate(`held ${peak} bytes at most`, "room");
+      } else {
+        // It held the row whole, measured it, and dropped it: the one row a library hands over whole.
+        expect(seen?.dropped).toBeGreaterThanOrEqual(width);
+        expect(room.refusedTakes).toBe(1);
+        expect(peak).toBeLessThan(FIRST_ROOM + 2 * width + READ_SLACK + MEASURE_NOISE);
+        await context.annotate(`held ${peak} bytes at most, the row whole`, "room");
+      }
+      const after = await rowsOf(await run(connection, "SELECT 6 AS six"));
+      expect(at(after.columns[0]?.data, 0)).toBe(6);
+    });
+
+    it("reads to its result's limit with a room that grows no further than the limit", async (context) => {
+      const width = 1024 * 1024;
+      const limit = 8 * width;
+      // As the server's room: granted as far as the result's limit, a take past it counted all the same.
+      const room = new RecordingRoom(FIRST_ROOM, { cap: limit });
+      const handle = await connection.run(
+        { kind: "sql", text: engine.wideRows(16, width), params: [], kinds: [] },
+        options({ room, maxBytes: limit }),
+      );
+      // The reader keeps what it is handed, counted in the room, as the pipeline's does.
+      const result = await collect(handle, { ...limits, maxBytes: limit, room });
+      expect({
+        truncated: result.truncated,
+        overdrawn: room.overdrawn,
+        within: room.held <= limit,
+      }).toEqual({ truncated: true, overdrawn: 0, within: true });
+      expect(result.rowCount).toBeGreaterThan(0);
+      // An ask it was granted is not asked again: the run's own and its driver's, at most.
+      expect(room.mostAsksInARow).toBeLessThanOrEqual(2);
+      await context.annotate(
+        `${result.rowCount} rows, ${room.asks.length} asks, at most ${room.mostAsksInARow} in a row`,
+        "room",
+      );
+    });
+
+    it("keeps nothing of a run's rows once the run has ended", async (context) => {
+      const gc = collector();
+      const settled = async () => {
+        gc();
+        await new Promise((resolve) => setImmediate(resolve));
+        gc();
+        return held();
+      };
+      const width = 1024 * 1024;
+      const limit = 8 * width;
+      /** Reads wide rows past the limit, and keeps only their count. */
+      const read = async () => {
+        const room = new RecordingRoom(FIRST_ROOM, { cap: limit });
+        const handle = await connection.run(
+          { kind: "sql", text: engine.wideRows(16, width), params: [], kinds: [] },
+          options({ room, maxBytes: limit }),
+        );
+        return (await collect(handle, { ...limits, maxBytes: limit, room })).rowCount;
+      };
+      // A statement first, so the connection is open before the measure.
+      await rowsOf(await run(connection, "SELECT 7 AS seven"));
+      const before = await settled();
+      expect(await read()).toBeGreaterThan(0);
+      // The least of a few measures: what is kept stays, what other work allocates passes.
+      let kept = Number.POSITIVE_INFINITY;
+      for (let measure = 0; measure < 3; measure++) {
+        kept = Math.min(kept, (await settled()) - before);
+        await sleep(20);
+      }
+      // A client library's buffer for the largest message it read may stay with its connection.
+      expect(kept).toBeLessThan(2 * width + MEASURE_NOISE);
+      await context.annotate(`${Math.round(kept / 1024)} kB kept after a run`, "room");
     });
 
     it("binds parameters as values, never as SQL", async (context) => {
