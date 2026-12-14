@@ -109,12 +109,23 @@
   .upload-grid th {
     position: static;
   }
-  .upload-head input[type="text"],
-  .upload-head button,
-  .upload-head label {
-    min-height: 44px;
-  }
   .upload-confirm button {
     width: 100%;
+  }
+}
+
+@media (pointer: coarse), (max-width: 600px), (max-height: 600px) {
+  .upload-page :is(.ui-input, button, .ui-choice, summary, a),
+  .ui-page-header:has(+ .upload-page) :is(button, a) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .upload-page :is(.ui-choice, a) {
+    display: inline-flex;
+    align-items: center;
+  }
+  .upload-page summary {
+    cursor: pointer;
+    padding-block: var(--space-3);
   }
 }

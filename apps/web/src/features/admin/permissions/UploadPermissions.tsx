@@ -8,6 +8,7 @@ import {
   Button,
   ErrorState,
   errorMessage,
+  Link,
   Loading,
   Notice,
   Popover,
@@ -70,7 +71,15 @@ export function UploadPermissions() {
                 {group.name}
               </Switch>
             ))}
-            <p>{t("Set who can see the rows on the uploaded files data source.")}</p>
+            {read.data.source ? (
+              <Link
+                to="/admin/permissions"
+                search={{ source: read.data.source }}
+                onClick={() => setOpen(false)}
+              >
+                {t("Set who can see the rows")}
+              </Link>
+            ) : null}
             {save.error ? (
               <Notice
                 role="alert"

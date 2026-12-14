@@ -14,6 +14,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiKey, apiQuery, call, endSourceTables, tablesKey, useMe } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
+import { useShell } from "../../app/shell/context.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
 import {
@@ -23,6 +24,7 @@ import {
   errorMessage,
   Field,
   Link,
+  ListFailure,
   Loading,
   Notice,
   PageHeader,
@@ -30,7 +32,7 @@ import {
   TextField,
 } from "../../ui/index.ts";
 import { newQuestionSearch } from "../questions/start.ts";
-import { Impact, Preview } from "./Preview.tsx";
+import { Impact, Preview, revisedImpact } from "./Preview.tsx";
 
 type Mode = "replace" | "append" | "rename" | "remove";
 function keep(key: string, id?: string) {
@@ -53,8 +55,15 @@ function kept(key: string) {
 export function UploadPage() {
   const { table } = useSearch({ from: "/app/upload" });
   const me = useMe();
+  const { uploadStart } = useShell();
+  const storage = `upload.${me.user.id}.${table ?? "new"}`;
   return (
-    <Work key={table ?? "new"} tableId={table} storage={`upload.${me.user.id}.${table ?? "new"}`} />
+    <Work
+      key={table ?? uploadStart}
+      tableId={table}
+      storage={storage}
+      fresh={!table && uploadStart > 0}
+    />
   );
 }
 
@@ -65,7 +74,20 @@ function MyTables() {
     ...apiQuery(uploadRoutes.mine, { query: after ? { after } : {} }),
     enabled: !me.isAdmin,
   });
-  if (me.isAdmin || !read.data?.tables.length) return null;
+  if (me.isAdmin) return null;
+  if (read.isError)
+    return (
+      <ListFailure retrying={read.isFetching} onRetry={() => void read.refetch()}>
+        {t("Your uploaded tables could not be loaded.")}
+      </ListFailure>
+    );
+  if (!read.data?.tables.length && !after) return null;
+  if (!read.data)
+    return (
+      <Loading>
+        <SkeletonText />
+      </Loading>
+    );
   return (
     <details>
       <summary>{t("Manage my uploaded tables")}</summary>
@@ -103,7 +125,15 @@ async function matches(file: File, row: UploadStatus, signal: AbortSignal) {
   return true;
 }
 
-function Work({ tableId, storage }: { tableId: string | undefined; storage: string }) {
+function Work({
+  tableId,
+  storage,
+  fresh,
+}: {
+  tableId: string | undefined;
+  storage: string;
+  fresh: boolean;
+}) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const send = useSubmit();
@@ -115,8 +145,9 @@ function Work({ tableId, storage }: { tableId: string | undefined; storage: stri
   const [draft, setDraft] = useState<{ table: UploadedTable; mode: Mode } | null>(null);
   const [name, setName] = useState("");
   const [row, setRow] = useState<UploadStatus | null>(null);
-  const [resume, setResume] = useState(() => kept(storage));
+  const [resume, setResume] = useState(() => (fresh ? null : kept(storage)));
   const initial = useRef(resume);
+  const [saved, setSaved] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -193,6 +224,15 @@ function Work({ tableId, storage }: { tableId: string | undefined; storage: stri
           replace: true,
         });
       else if (!row.size) void navigate({ to: "/browse", replace: true });
+      else {
+        setSaved(
+          row.error ??
+            t("Table saved. Ask an administrator for permission to build questions on it."),
+        );
+        setDraft(null);
+        setRow(null);
+        setFile(null);
+      }
     });
     return () => {
       live = false;
@@ -205,6 +245,7 @@ function Work({ tableId, storage }: { tableId: string | undefined; storage: stri
     unconfirmed.current = null;
     keep(storage);
     setResume(null);
+    if (row?.stage === "failed" && tableId) void manage.refetch();
     setRow(null);
     setProblem(null);
     setFile(null);
@@ -213,6 +254,7 @@ function Work({ tableId, storage }: { tableId: string | undefined; storage: stri
   function choose(chosen: File, from?: UploadStatus) {
     if (send.busy || !options.data) return;
     const issue = fileProblem(chosen.name, chosen.size, options.data.fileBytes);
+    setSaved(null);
     setProblem(issue);
     if (issue) return;
 
@@ -229,14 +271,17 @@ function Work({ tableId, storage }: { tableId: string | undefined; storage: stri
         }
         if (!current()) throw signal.reason;
         setFile(chosen);
+        // Let the reservation answer even on leaving. Only its id lets
+        // us release the slot. Parts and assembly still stop immediately.
         const started =
           from ??
-          (await call(
-            uploadRoutes.begin,
-            { body: { size: chosen.size, fileName: chosen.name, ...(target ? { target } : {}) } },
-            { signal },
-          ));
-        if (!current()) throw signal.reason;
+          (await call(uploadRoutes.begin, {
+            body: { size: chosen.size, fileName: chosen.name, ...(target ? { target } : {}) },
+          }));
+        if (!current()) {
+          if (!from) await call(uploadRoutes.discard, { params: { id: started.id } });
+          return null;
+        }
         remember(started);
         const id = started.id;
         for (let start = 0; start < chosen.size; start += UPLOAD_PART_BYTES) {
@@ -266,6 +311,7 @@ function Work({ tableId, storage }: { tableId: string | undefined; storage: stri
       <Button
         variant={mode === "remove" ? "quiet" : "secondary"}
         onClick={() => {
+          setSaved(null);
           setName(table.name);
           setDraft({ mode, table });
         }}
@@ -299,6 +345,7 @@ function Work({ tableId, storage }: { tableId: string | undefined; storage: stri
       );
     const params = { id: table.id };
     const revision = table.revision;
+    const impact = revisedImpact(send.error) ?? table.impact;
     if (mode === "rename")
       return (
         <div className="upload-controls">
@@ -330,8 +377,12 @@ function Work({ tableId, storage }: { tableId: string | undefined; storage: stri
       );
     return (
       <>
-        <Impact impact={table.impact} />
-        <p>{t("Remove this table and its files? Questions using it will stop working.")}</p>
+        <Impact impact={impact} />
+        <p>
+          {t(
+            "Remove this table and its files? Questions using it will stop working, even if you upload another table with the same name.",
+          )}
+        </p>
         <div>
           <Button
             variant="danger"
@@ -339,11 +390,7 @@ function Work({ tableId, storage }: { tableId: string | undefined; storage: stri
             onClick={() =>
               void send.run(
                 ({ signal }) =>
-                  call(
-                    uploadRoutes.remove,
-                    { params, body: { revision, impact: table.impact } },
-                    { signal },
-                  ),
+                  call(uploadRoutes.remove, { params, body: { revision, impact } }, { signal }),
                 { done: remember },
               )
             }
@@ -373,6 +420,7 @@ function Work({ tableId, storage }: { tableId: string | undefined; storage: stri
         }
       />
       <div className="upload-page">
+        {saved ? <Notice tone="success">{saved}</Notice> : null}
         {problem ? (
           <Notice
             tone="danger"
@@ -461,19 +509,16 @@ function Work({ tableId, storage }: { tableId: string | undefined; storage: stri
             ) : null}
           </>
         ) : row?.stage === "failed" ? (
-          <Notice tone="danger" role="alert">
-            {row.error}
-          </Notice>
-        ) : row?.stage === "done" ? (
-          row.table || !row.size ? (
-            <Loading>
-              <SkeletonText />
-            </Loading>
-          ) : (
-            <Notice tone="success">
-              {t("Table saved. Ask an administrator for permission to build questions on it.")}
+          <>
+            <Notice tone="danger" role="alert">
+              {row.error}
             </Notice>
-          )
+            {row.impact ? <Impact impact={row.impact} /> : null}
+          </>
+        ) : row?.stage === "done" ? (
+          <Loading>
+            <SkeletonText />
+          </Loading>
         ) : picking ? (
           options.isPending ? (
             <Loading>

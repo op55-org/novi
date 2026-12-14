@@ -342,7 +342,14 @@
   max-height: 60dvh;
   overflow: auto;
 }
-.perm-uploads p {
+.perm-uploads a {
   font: var(--text-small);
-  color: var(--ink-2);
+}
+@media (pointer: coarse), (max-width: 600px), (max-height: 600px) {
+  .perm-uploads :is(.ui-choice, a, button) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    min-width: 44px;
+  }
 }

@@ -5,10 +5,11 @@ import {
   type UploadStatus,
   uploadRoutes,
 } from "@novi/core";
+import { sameExpr } from "@novi/query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { ADMIN_ID, FakeNovi, newId, openApp } from "./admin/harness.tsx";
+import { ADMIN_ID, FakeNovi, me, newId, openApp } from "./admin/harness.tsx";
 import { type Call, ok, refuse, Wire } from "./wire.ts";
 
 afterEach(() => {
@@ -19,7 +20,15 @@ afterEach(() => {
 
 const root = "/api/v1/uploads";
 const tablePath = "/api/v1/uploaded-tables/";
-const impact = { names: [], others: 0, columns: [] };
+const impact = {
+  signature: "",
+  policies: [],
+  metadata: [],
+  filters: [],
+  names: [],
+  others: 0,
+  columns: [],
+};
 const fileBytes = UPLOAD_PART_BYTES + 1;
 const conflict = () => refuse(409, "conflict", "Check the table again.");
 const invalid = () => refuse(400, "invalid-request", "Check the file.");
@@ -44,6 +53,7 @@ class Files {
     choices: {},
   };
   exists = false;
+  removed = false;
   token = "";
   blocked = false;
   late = false;
@@ -65,8 +75,27 @@ class Files {
     if (path === root && method === "GET")
       return ok({ allowed: this.allowed, fileBytes, totalBytes: fileBytes, columns: 2000 });
     if (!this.allowed) return refuse(403, "forbidden", "Ask your administrator.");
-    if (path === tablePath + this.table.id) {
+    if (path === tablePath.slice(0, -1))
+      return ok({
+        tables: this.removed ? [] : [{ id: this.table.id, name: this.table.name }],
+        next: null,
+      });
+    if (path === tablePath + this.table.id && !this.removed) {
       if (method === "GET") return ok({ ...this.table });
+      if (method === "DELETE") {
+        const remove = uploadRoutes.remove.body?.parse(body);
+        if (
+          !remove ||
+          remove.revision !== this.table.revision ||
+          !sameExpr(remove.impact, this.table.impact)
+        )
+          return conflict();
+        this.status.stage = "reading";
+        this.status.size = 0;
+        this.exists = true;
+        this.removed = true;
+        return ok({ ...this.status });
+      }
       const change = uploadRoutes.rename.body?.parse(body);
       if (!change) return invalid();
       if (change.revision !== this.table.revision) return conflict();
@@ -77,7 +106,20 @@ class Files {
     if (path === root) {
       const sent = uploadRoutes.begin.body?.parse(body);
       if (!sent) return invalid();
-      if (fileProblem(sent.fileName, sent.size, fileBytes) || this.exists) return invalid();
+      if (sent.target && (this.removed || sent.target.id !== this.table.id))
+        return refuse(404, "not-found", "No table.");
+      if (sent.target && sent.target.revision !== this.table.revision) return conflict();
+      if (fileProblem(sent.fileName, sent.size, fileBytes) || (this.exists && row.stage !== "done"))
+        return invalid();
+      Object.assign(row, {
+        id: newId(),
+        stage: "sending",
+        received: 0,
+        parts: [],
+        target: null,
+        choices: {},
+        rows: 0,
+      });
       this.exists = true;
       Object.assign(row, sent);
       return ok({ ...row });
@@ -85,7 +127,7 @@ class Files {
     const base = root + "/" + row.id;
     if (!path.startsWith(base) || !this.exists) return refuse(404, "not-found", "Expired.");
     if (method === "DELETE") {
-      if (row.stage !== "reading") this.exists = false;
+      if (row.stage !== "reading" && row.stage !== "done") this.exists = false;
       return ok({ ok: true });
     }
     if (method === "GET") return ok({ ...row });
@@ -97,11 +139,12 @@ class Files {
       }
       return ok({ received: row.received });
     }
-    if (path.endsWith("/finish") && row.received === row.size) {
+    if (path.endsWith("/finish") && row.received === row.size && row.stage === "sending") {
       row.stage = "ready";
       return ok({ ...row });
     }
-    if (row.stage !== "ready") return conflict();
+    if (row.stage !== "ready" || (row.target && row.target.revision !== this.table.revision))
+      return conflict();
     if (path.endsWith("/preview")) {
       const choices = fileChoicesSchema.parse(body);
       const edit = choices.columns?.[0];
@@ -112,6 +155,7 @@ class Files {
       return ok({
         token: this.token,
         timeZone: "UTC",
+        canQuery: this.shell.isAdmin,
         groups: ["Planning"],
         impact,
         problem: this.blocked ? "Choose a type." : null,
@@ -256,4 +300,139 @@ it("disowns a stale preview even if the server replies after the current reading
   await act(async () => held.end());
   expect(screen.queryByText("City")).toBeNull();
   expect(screen.getByText("<city>")).toBeTruthy();
+});
+
+it("keeps a submitted name pending and the next edit focused across the reply", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  openApp("/upload", api);
+  await choose();
+  const name = await screen.findByRole<HTMLInputElement>("textbox", { name: "Column 1 name" });
+  const held = api.wire.hold("POST", /preview$/);
+  await user.clear(name);
+  await user.type(name, "Region{Enter}");
+  const pending = name.value;
+  await user.clear(name);
+  await user.type(name, "Territory");
+  held.end();
+  await button("Create table");
+  expect(screen.getByRole("textbox", { name: "Column 1 name" })).toBe(name);
+  expect(document.activeElement).toBe(name);
+  expect(name.value).toBe("Territory");
+  expect(pending).toBe("Region");
+  await user.keyboard("{Escape}");
+  expect(name.value).toBe("Region");
+  expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(2);
+});
+
+it("gives back an answered reservation after the page leaves without sending a part", async () => {
+  const api = new Files(),
+    app = openApp("/upload", api);
+  const held = api.wire.hold("POST", /uploads$/);
+  await choose();
+  await waitFor(() => expect(held.count()).toBe(1));
+  app.unmount();
+  held.end();
+  await waitFor(() => expect(api.exists).toBe(false));
+  expect(api.wire.callsTo("PUT", /parts/)).toHaveLength(0);
+  expect(api.wire.callsTo("DELETE", /uploads/)).toHaveLength(1);
+});
+
+it("restores the picker and management list for a sender who cannot build questions", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  api.shell.isAdmin = false;
+  openApp("/upload", api);
+  await choose();
+  const create = await button("Create table");
+  expect(screen.getByText(/ask an administrator.*build questions/i)).toBeTruthy();
+  await user.click(create);
+  await screen.findByText(/1 row read/);
+  api.status.stage = "done";
+  await screen.findByText(/Table saved/, {}, { timeout: 3000 });
+  expect(screen.getByLabelText("Delimited text file")).toBeTruthy();
+  expect(await screen.findByText("Manage my uploaded tables")).toBeTruthy();
+});
+
+it("offers Retry for an unreadable management list", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  api.shell.isAdmin = false;
+  const restore = api.wire.failWhile("GET", /uploaded-tables$/, invalid);
+  openApp("/upload", api);
+  const retry = await within(await screen.findByRole("main")).findByRole("button", {
+    name: "Retry",
+  });
+  restore();
+  await user.click(retry);
+  expect(await screen.findByText("Manage my uploaded tables")).toBeTruthy();
+});
+
+it("refuses stale starts and keeps completed files through discard", () => {
+  const api = new Files();
+  const body = {
+    fileName: "Rows.csv",
+    size: 8,
+    target: { mode: "append", id: api.table.id, revision: 0 },
+  };
+  const answer = api.answer({ path: root, method: "POST", body });
+  expect(answer.status).toBe(409);
+  api.exists = true;
+  api.status.stage = "done";
+  api.answer({ path: root + "/" + api.status.id, method: "DELETE", body: undefined });
+  expect(api.exists).toBe(true);
+});
+
+it("removes only the revision and uses the sender confirmed", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  const app = openApp("/upload?table=" + api.table.id, api);
+  await user.click(await button("Remove table"));
+  expect(await screen.findByText(/same name/)).toBeTruthy();
+  api.table = { ...api.table, impact: { ...impact, signature: "changed" } };
+  await act(() => app.queryClient.invalidateQueries());
+  await user.click(await button("Remove table"));
+  expect(await screen.findByText("Check the table again.")).toBeTruthy();
+  expect(api.exists).toBe(false);
+  await user.click(await button("Cancel"));
+  await user.click(await button("Remove table"));
+  await user.click(await button("Remove table"));
+  await waitFor(() => expect(api.status.stage).toBe("reading"));
+  expect(api.wire.callsTo("DELETE", /uploaded-tables/)).toHaveLength(2);
+});
+
+it("starts over from New on the upload page and discards the outstanding draft", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  const person = me();
+  api.shell.wire.interrupt("GET", /\/me$/, () =>
+    ok({ ...person, can: { ...person.can, uploadFiles: true } }),
+  );
+  openApp("/upload", api);
+  await choose();
+  await button("Create table");
+  await user.click(await button("New"));
+  await user.click(await screen.findByRole("menuitem", { name: "Upload a file" }));
+  await waitFor(() => expect(api.exists).toBe(false));
+  expect(screen.getByLabelText("Delimited text file")).toBeTruthy();
+  expect(api.wire.callsTo("DELETE", /uploads/)).toHaveLength(1);
+});
+
+it("shows changed uses instead of confirming a stale replacement again", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  openApp("/upload?table=" + api.table.id, api);
+  await user.click(await button("Replace rows"));
+  await choose();
+  api.wire.interrupt("POST", /confirm$/, () =>
+    refuse(409, "conflict", "Check the affected items.", {
+      impact: { ...impact, columns: ["city"], filters: ["Revenue · Total · Location"] },
+    }),
+  );
+  await user.click(await button("Replace rows"));
+  expect(await screen.findByText(/Revenue · Total · Location/)).toBeTruthy();
+  expect((await button("Replace rows")).hasAttribute("disabled")).toBe(true);
+  await user.click(await button("Check again"));
+  await waitFor(() => expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(2));
+  expect((await button("Replace rows")).hasAttribute("disabled")).toBe(false);
 });

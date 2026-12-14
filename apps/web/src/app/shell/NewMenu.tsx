@@ -58,7 +58,7 @@ export function NewMenu() {
               {
                 label: t("Upload a file"),
                 icon: <FileUp aria-hidden />,
-                onSelect: () => void navigate({ to: "/upload", search: {} }),
+                onSelect: shell.newUpload,
               },
             ]
           : []),

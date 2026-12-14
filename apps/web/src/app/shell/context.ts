@@ -4,6 +4,9 @@ import { createContext, useContext } from "react";
 export interface ShellContextValue {
   /** Where a page's breadcrumbs are drawn, in the header. */
   crumbsTarget: HTMLElement | null;
+  /** Each explicit New command starts a separate file, even at the same URL. */
+  uploadStart: number;
+  newUpload: () => void;
   openSearch: () => void;
   /** Opens the dialog that makes a collection, placed in `parentId` when given. */
   newCollection: (parentId?: string) => void;

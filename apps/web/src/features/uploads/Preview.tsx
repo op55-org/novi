@@ -2,6 +2,7 @@ import {
   type FileChoices,
   type FileType,
   fileTypes,
+  impactSchema,
   isNoviError,
   type UploadImpact,
   type UploadReview,
@@ -50,25 +51,44 @@ function typeLabel(type: FileType) {
 }
 const options = fileTypes.map((value) => ({ value, label: typeLabel(value) }));
 
+/** Only a validated, current refusal can replace the account the sender saw. */
+export function revisedImpact(error: unknown) {
+  if (!isNoviError(error) || error.code !== "conflict") return;
+  return impactSchema.safeParse(error.details?.impact).data;
+}
+
 /** Names and counts are already limited to what the sender may see. */
 export function Impact({ impact }: { impact: UploadImpact }) {
   const list = new Intl.ListFormat(locale());
-  if (!impact.names.length && !impact.others) return null;
-  return (
-    <Notice>
-      {impact.columns.length
-        ? t("These columns will change or disappear: {columns}. ", {
-            columns: list.format(impact.columns),
-          })
-        : null}
-      {t("Questions and dashboards affected: {uses}", {
-        uses: list.format([
-          ...impact.names,
-          ...(impact.others ? [t("{count} others", { count: impact.others })] : []),
-        ]),
-      })}
-    </Notice>
-  );
+  const messages = [
+    impact.columns.length
+      ? t("These columns will change or disappear: {columns}.", {
+          columns: list.format(impact.columns),
+        })
+      : null,
+    impact.names.length
+      ? t("Questions and dashboards that may stop working: {uses}.", {
+          uses: list.format(impact.names),
+        })
+      : null,
+    impact.filters.length
+      ? t("Dashboard filters that will stop applying: {uses}.", {
+          uses: list.format(impact.filters),
+        })
+      : null,
+    impact.policies.length
+      ? t("Check row policies for {groups}.", { groups: list.format(impact.policies) })
+      : null,
+    impact.metadata.length
+      ? t("Check data model settings for {fields}.", { fields: list.format(impact.metadata) })
+      : null,
+    impact.others === 1
+      ? t("One other use is hidden.")
+      : impact.others
+        ? t("{count} other uses are hidden.", { count: impact.others })
+        : null,
+  ].filter(Boolean);
+  return messages.length ? <Notice>{messages.join(" ")}</Notice> : null;
 }
 
 function ColumnName({
@@ -144,6 +164,7 @@ export function Preview({
       return { ...prior, columns };
     });
   };
+  const revised = revisedImpact(save.error);
   const fieldError =
     isNoviError(save.error) && save.error.details?.field === "name" ? save.error.message : null;
   const action =
@@ -153,7 +174,7 @@ export function Preview({
         ? t("Add rows")
         : t("Create table");
   const confirm = () => {
-    if (!review || !current || review.problem || !name.trim()) return;
+    if (!review || !current || revised || review.problem || !name.trim()) return;
     const body = { name, token: review.token };
     void save.run(
       ({ signal }) => call(uploadRoutes.confirm, { params: { id }, body }, { signal }),
@@ -231,8 +252,7 @@ export function Preview({
                       <th key={i} scope="col">
                         <div className="upload-head">
                           <ColumnName
-                            key={column.name}
-                            value={column.name}
+                            value={current ? column.name : (edit?.name ?? column.name)}
                             position={i + 1}
                             disabled={omit || save.busy}
                             save={(name) => update(i, { name })}
@@ -308,19 +328,22 @@ export function Preview({
                   })}
                 </p>
               ) : null}
-              <Impact impact={review.impact} />
+              <Impact impact={revised ?? review.impact} />
               {review.problem ? <Notice>{review.problem}</Notice> : null}
               <div className="upload-confirm">
                 <span>
                   {review.groups.length
-                    ? t("Rows visible to administrators and {groups}", {
+                    ? t("Rows visible to administrators and {groups}.", {
                         groups: new Intl.ListFormat(locale()).format(review.groups),
                       })
-                    : t("Only administrators can see these rows.")}
+                    : t("Only administrators can see these rows.")}{" "}
+                  {review.canQuery
+                    ? t("You can build questions on this table.")
+                    : t("Ask an administrator for permission to build questions on this table.")}
                 </span>
                 <Button
                   variant="primary"
-                  disabled={!!review.problem || !name.trim()}
+                  disabled={!!revised || !!review.problem || !name.trim()}
                   loading={save.busy}
                   onClick={confirm}
                 >

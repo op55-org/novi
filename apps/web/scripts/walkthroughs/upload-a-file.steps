@@ -26,9 +26,7 @@
   click=role=button[name="Who can upload files"]
   click=role=switch[name="Everyone"]
   expect=role=switch[name="Everyone"][checked=true]
-  press=Escape
-  click=role=combobox[name="Data source"]
-  click=role=option[name="Uploaded files"]
+  click=role=link[name="Set who can see the rows"]
   click=role=combobox[name="What Everyone may do on Uploaded files"]
   click=role=option[name="can build questions" s]
   click=role=region[name="Changes not saved"] >> role=button[name="Save changes"]
