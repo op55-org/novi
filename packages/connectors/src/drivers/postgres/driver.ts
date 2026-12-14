@@ -40,26 +40,24 @@ export function postgresDriver(): Driver {
     schemaChoices: { list: "schemas", requires: ["host", "database", "user"] },
     async listChoices(config, context, { search, signal, limit }) {
       signal.throwIfAborted();
-      const wire = new WirePool(readServerSettings(config, FORM_OPTIONS), context, POSTGRES_WIRE);
+      // This pool belongs only to the picker. Its socket follows the request from
+      // the host check through startup, the catalog read and the final rollback.
+      const wire = new WirePool(
+        readServerSettings(config, FORM_OPTIONS),
+        context,
+        POSTGRES_WIRE,
+        signal,
+      );
       try {
-        return await wire.session(8000, async (client) => {
-          signal.throwIfAborted();
-          // This connection belongs only to the open picker. Stop reading when it closes.
-          const stop = () => client.connection.stream.destroy();
-          signal.addEventListener("abort", stop, { once: true });
-          try {
-            const { rows } = await client.query<{ name: string; total: string }>(SCHEMA_CHOICES, [
-              search,
-              limit,
-            ]);
-            return {
-              choices: rows.map((row) => row.name),
-              more: Number(rows[0]?.total ?? 0) - rows.length,
-            };
-          } finally {
-            signal.removeEventListener("abort", stop);
-          }
-        });
+        const { rows } = await wire.session(8000, (client) =>
+          client.query<{ name: string; total: string }>(SCHEMA_CHOICES, [search, limit]),
+        );
+        // Cleanup can discard a broken connection after a successful query.
+        signal.throwIfAborted();
+        return {
+          choices: rows.map((row) => row.name),
+          more: Number(rows[0]?.total ?? 0) - rows.length,
+        };
       } finally {
         await wire.close();
       }

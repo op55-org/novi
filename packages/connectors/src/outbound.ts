@@ -197,6 +197,7 @@ export interface OutboundTarget {
 export async function prepareOutbound(
   target: string,
   rules: OutboundRules,
+  signal?: AbortSignal | null,
 ): Promise<OutboundTarget> {
   const { caller } = rules;
   let url: URL;
@@ -218,11 +219,24 @@ export async function prepareOutbound(
         (place) => place.port === port && placeHost(place.host) === placeHost(host),
       ));
   let checked: { address: string; family: 4 | 6 };
+  const stopped = () => new OutboundError("stopped", host, "The request was stopped.");
+  if (signal?.aborted) throw stopped();
+  let stop = () => {};
   try {
-    checked = await rules.resolveHost(host, port, {
+    const resolving = rules.resolveHost(host, port, {
       privateAllowed: caller.privateByDefault || opened,
     });
+    // System name lookups cannot be cancelled. Stop waiting and discard a late address.
+    checked = signal
+      ? await new Promise((resolve, reject) => {
+          stop = () => reject(stopped());
+          signal.addEventListener("abort", stop, { once: true });
+          if (signal.aborted) stop();
+          resolving.then(resolve, reject);
+        })
+      : await resolving;
   } catch (error) {
+    if (signal?.aborted) throw stopped();
     if (isNoviError(error) && error.code === "forbidden") {
       throw new OutboundError(
         "refused",
@@ -239,6 +253,8 @@ export async function prepareOutbound(
         ? error.message
         : `Novi could not find the host ${host}. Check the address, and that Novi's server can look it up.`,
     );
+  } finally {
+    signal?.removeEventListener("abort", stop);
   }
   if (isLoopbackAddress(checked.address) !== onThisMachine) {
     throw new OutboundError(
@@ -308,6 +324,8 @@ export function sendOutbound(
   const request = url.protocol === "https:" ? httpsRequest : httpRequest;
   const signal = send.signal ?? null;
 
+  if (signal?.aborted)
+    return Promise.reject(new OutboundError("stopped", host, "The request was stopped."));
   return new Promise<OutboundAnswer>((resolve, reject) => {
     let settled = false;
     const finish = () => {
@@ -333,8 +351,7 @@ export function sendOutbound(
       send.timeoutMs,
     );
     const onAbort = () => fail(new OutboundError("stopped", host, "The request was stopped."));
-    if (signal?.aborted) queueMicrotask(onAbort);
-    else signal?.addEventListener("abort", onAbort, { once: true });
+    signal?.addEventListener("abort", onAbort, { once: true });
     const broke = () =>
       fail(new OutboundError("unreachable", host, `The connection to ${host} broke.`));
 

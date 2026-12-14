@@ -1919,6 +1919,11 @@ to **Compile** and its hooks to `afterCompile`, then writes rows as the
 driver reads them (nothing is cached or collected), and is recorded with the
 rows it wrote.
 
+Connection tests, the catalog listing for a sync, and names offered while
+an administrator sets up a source are outside this pipeline. PostgreSQL
+lists schemas for the form on its own checked, read-only connection. It
+reads the catalog and closes the connection when the request ends.
+
 **Routes.**
 
 | Route | Operation | Answers with |

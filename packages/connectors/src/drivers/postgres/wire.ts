@@ -210,7 +210,13 @@ export class WirePool {
   readonly #leases = new Set<Lease>();
   #closed = false;
 
-  constructor(settings: ServerSettings, context: ConnectContext, engine: WireEngine) {
+  /** A signal belongs to the whole pool. Only a dedicated connection can take its caller's signal. */
+  constructor(
+    settings: ServerSettings,
+    context: ConnectContext,
+    engine: WireEngine,
+    signal?: AbortSignal,
+  ) {
     this.#settings = settings;
     this.#context = context;
     this.#engine = engine;
@@ -234,7 +240,7 @@ export class WirePool {
       allowExitOnIdle: true,
       types: this.#types,
       // Every new connection resolves and checks the host again.
-      stream: () => checkedSocket(context),
+      stream: () => checkedSocket(context, signal),
     });
     // An idle connection the server closes is dropped by the pool; nothing else to do.
     this.#pool.on("error", ignore);
