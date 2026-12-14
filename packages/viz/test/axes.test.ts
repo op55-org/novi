@@ -388,6 +388,28 @@ describe("a measure on its own axis", () => {
     expect(picture.svg.match(/transform="rotate\(-?90 /g)).toHaveLength(3);
   });
 
+  it.each([
+    [140, ["Conversion"]],
+    [120, ["Conversion", "right"]],
+    [100, ["Conversion", "right", "left"]],
+  ] as const)(
+    "gives whole axes way at %s pixels, a series' own first, and keeps every value drawn",
+    async (width, omitted) => {
+      const result = sales("names");
+      const size = { width, height: 200 };
+      const drawing = (await draw("line", result, {}, { ...staticContext(), ...size }))
+        .drawing as ChartDrawing;
+      const { reports, items } = renderToSVG({ ...drawing.options, ...size }, { report: "items" });
+      const report = reports[0];
+      if (!report) throw new Error("No report");
+      expect(report.omittedAxes).toEqual(omitted);
+      expect(omissionNotices(report, drawing, result, english()).map((n) => n.text)).toEqual(
+        omitted.map((axis) => `The ${axis} axis does not fit. Its values are still shown.`),
+      );
+      expect(items.filter((item) => item.row !== undefined)).toHaveLength(9);
+    },
+  );
+
   it("reports an omitted axis by its series name and still draws its values and tooltips", async () => {
     const result = sales("names");
     const size = { width: 155, height: 200 };

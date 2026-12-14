@@ -200,7 +200,7 @@ export function ChartView({
         ref={chart}
         className="viz-chart__chart"
         style={{ width: "100%", height: "100%" }}
-        errorMode={options.basemap ? "inline" : "throw"}
+        errorMode="throw"
         interaction={interaction}
         onClick={onClick ? handleClick : undefined}
         onSelect={brushes ? handleSelect : undefined}
@@ -210,8 +210,8 @@ export function ChartView({
           onRender?.(report ? omissionNotices(report, drawing, result, t) : []);
         }}
         onError={(error) => {
-          // The React adapter rethrows even recoverable layer errors in
-          // "throw" mode. A tile failure needs a redraw, not a boundary.
+          // A tile failure leaves the chart drawn. It needs a redraw over
+          // the country outlines, not a failure in the chart's place.
           if (options.basemap && (error.path === "basemap" || error.path?.startsWith("basemap."))) {
             if (error.code === "load-failed") return onBaseMapFailure("load");
             if (error.code === "layout-failed") return onBaseMapFailure("layout");

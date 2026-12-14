@@ -4,10 +4,10 @@
 //   node scripts/vendor-herceg.mjs [path-to-herceg-checkout]
 //
 // The checkout defaults to $HERCEG_DIR, then ../Herceg. Its dependencies must
-// be installed and its packages built (`npm ci && npm run build` there). Each
-// package is compiled afresh into a staging directory, so files a past build
-// left in the checkout's dist/ are not packed, and the checkout is not
-// written to.
+// be installed (`npm ci` there). Each package is compiled afresh into a
+// staging directory, a later one against the declarations of those staged
+// before it, so the checkout's own dist/ is neither packed nor read (it may
+// be older than the checkout's head), and the checkout is not written to.
 
 import { execFileSync } from "node:child_process";
 import {
@@ -44,9 +44,9 @@ if (!existsSync(join(checkout, "packages/herceg/package.json"))) {
   console.error(`No Herceg checkout at ${checkout}. Pass its path, or set HERCEG_DIR.`);
   process.exit(1);
 }
-if (!existsSync(join(checkout, "packages/herceg/dist/index.js"))) {
+if (!existsSync(join(checkout, "node_modules/typescript/package.json"))) {
   console.error(
-    `The checkout at ${checkout} is not built. Run "npm ci && npm run build" there first.`,
+    `The checkout at ${checkout} has no dependencies installed. Run "npm ci" there first.`,
   );
   process.exit(1);
 }
@@ -57,6 +57,8 @@ const staging = mkdtempSync(join(tmpdir(), "novi-vendor-"));
 mkdirSync(vendor, { recursive: true });
 
 const packed = [];
+// Where each import of a package staged so far finds its declarations.
+const staged = {};
 try {
   for (const { name, dir } of PACKAGES) {
     const source = join(checkout, dir);
@@ -69,11 +71,19 @@ try {
       cpSync(join(source, entry), join(stage, entry), { recursive: true });
     }
     console.log(`Compiling ${name} ${manifest.version}...`);
-    run(
-      "npx",
-      ["tsc", "-p", join(dir, "tsconfig.build.json"), "--outDir", join(stage, "dist")],
-      checkout,
+    const config = join(staging, `${name.replace("/", "-")}.tsconfig.json`);
+    writeFileSync(
+      config,
+      JSON.stringify({
+        extends: join(source, "tsconfig.build.json"),
+        compilerOptions: { outDir: join(stage, "dist"), paths: staged },
+      }),
     );
+    run("npx", ["tsc", "-p", config], checkout);
+    for (const [entry, target] of Object.entries(manifest.exports ?? {})) {
+      if (typeof target?.types !== "string") continue;
+      staged[join(name, entry)] = [join(stage, target.types)];
+    }
 
     const file = run("npm", ["pack", "--silent", "--pack-destination", vendor], stage)
       .split("\n")

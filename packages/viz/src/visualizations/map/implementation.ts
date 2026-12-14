@@ -267,7 +267,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
         ? context.baseMap
         : null;
     const failure = source && context.baseMapFailure;
-    const tiles = source && !failure ? streetMap(source, context.width) : null;
+    const tiles = source && !failure ? streetMap(source) : null;
     // A cluster straddling the date line can still fit in one region.
     // Keep the original extent for the untiled picture.
     const tiledLon =
@@ -354,13 +354,25 @@ export const implementation: VisualizationImplementation<MapSettings> = {
 };
 
 /** Canvas avoids a second SVG image request with the page's referrer policy in Safari. */
-function streetMap(
-  { version: _version, ...basemap }: BaseMap,
-  width: number,
-): Pick<ChartConfig, "basemap" | "renderer" | "interaction"> {
-  // The seven buttons need a full row. Narrow cards keep gestures and
-  // keys and offer the complete toolbar in the expanded view.
-  return { basemap, renderer: "canvas", interaction: { zoom: true, toolbar: width >= 220 } };
+function streetMap({
+  version: _version,
+  ...basemap
+}: BaseMap): Pick<ChartConfig, "basemap" | "renderer" | "interaction"> {
+  return {
+    basemap: { ...basemap, fitMaxZoom: closestOpening(basemap) },
+    renderer: "canvas",
+    interaction: { zoom: true },
+  };
+}
+
+/**
+ * The closest level a street map opens at, whatever the chart's size:
+ * level 12, a town with what surrounds it, or seven doublings short of a
+ * deeper service's last level, which the eight a person may zoom in by
+ * then reach. Never past the last level the service has.
+ */
+function closestOpening({ maxZoom = 22 }: Pick<BaseMap, "maxZoom">): number {
+  return Math.min(maxZoom, Math.max(12, maxZoom - 7));
 }
 
 interface Extent {
@@ -381,7 +393,7 @@ function projectionFor(
   const width = lon.max - lon.min;
   const height = lat.max - lat.min;
   if (width > 90 || height > 50) return { type: tiles ? "mercator" : "equal-earth", fit: "world" };
-  if (tiles) return streetProjection(lat, lon, tiles);
+  if (tiles) return streetProjection(lat, lon);
   // A margin of a fifth each way, and at least a region's span (12° by 7°),
   // so points in one country show the country and its neighbors.
   const padX = Math.max(width * 0.2, (12 - width) / 2);
@@ -407,22 +419,17 @@ const northing = (latitude: number) => Math.asinh(Math.tan(latitude * DEGREE)) /
 const latitudeOf = (y: number) => Math.atan(Math.sinh(y * DEGREE)) / DEGREE;
 
 /** Center in the projected plane, the fixed point of the toolbar's zoom. */
-function streetProjection(
-  lat: Extent,
-  lon: Extent,
-  source: BaseMap,
-): NonNullable<ChartConfig["projection"]> {
+function streetProjection(lat: Extent, lon: Extent): NonNullable<ChartConfig["projection"]> {
   const south = northing(lat.min);
   const north = northing(lat.max);
   const x = (lon.min + lon.max) / 2;
   const y = (south + north) / 2;
-  // At least a tile at level 12 (about 10 km at the equator). With a
-  // deeper service leave seven doublings to its last level, within the
-  // toolbar's eight even when the short side is only half a tile.
-  const level = Math.max(12, (source.maxZoom ?? 22) - 7) + (source.tileSize === 512 ? 1 : 0);
-  const minimum = 360 / 2 ** level;
-  const halfWidth = Math.max(minimum / 2, 0.7 * (lon.max - lon.min));
-  const halfHeight = Math.max(minimum / 2, 0.7 * (north - south));
+  // A margin around the points. A box needs a size even for one place:
+  // a tile at the deepest level a service can have, so that how close
+  // one place opens is always the street map's to say (`closestOpening`).
+  const least = 360 / 2 ** 30;
+  const halfWidth = Math.max(least / 2, 0.7 * (lon.max - lon.min));
+  const halfHeight = Math.max(least / 2, 0.7 * (north - south));
   // Center the cut opposite this region, including points on the date line.
   const wrap = (longitude: number) =>
     longitude > 180 ? longitude - 360 : longitude < -180 ? longitude + 360 : longitude;
