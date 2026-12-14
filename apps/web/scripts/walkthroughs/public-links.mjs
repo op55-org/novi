@@ -249,6 +249,7 @@ async function walk(viewport) {
       const filter = page.getByRole("button", { name: /^Filters/ }).first();
       await filter.waitFor();
       const size = await filter.boundingBox();
+      if (size) console.log(`signed-in Filters ${size.width}×${size.height}`);
       if (!size || size.height < 44 || size.width < 44)
         small.push({ screen: "signed-in Filters", ...size });
     }

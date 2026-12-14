@@ -450,9 +450,13 @@ function Summary({ preview }: { preview: PublicPreview }) {
           ))}
         </ul>
       ) : null}
-      {preview.queries.map((query) => (
-        <QueryDifference key={query.id} name={query.name} query={query} />
-      ))}
+      {preview.queries.length ? (
+        <div>
+          {preview.queries.map((query) => (
+            <QueryDifference key={query.id} name={query.name} query={query} />
+          ))}
+        </div>
+      ) : null}
       {preview.omitted.length ? (
         <p className="sharing__change">
           {t("Left out because they can’t be shared · {names}", {

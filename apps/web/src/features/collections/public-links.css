@@ -67,6 +67,10 @@
 }
 
 @media (pointer: coarse) {
+  .sharing__summary .history-difference {
+    padding: 0;
+  }
+
   .sharing,
   .sharing__settings,
   .ui-dialog:has(.sharing, .sharing__review) {
