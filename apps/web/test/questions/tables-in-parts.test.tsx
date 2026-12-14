@@ -61,6 +61,25 @@ const endOf = (place: number) =>
 describe("New question", () => {
   useBoxes(1200, 800);
 
+  it("keeps a source named Recently used separate from the recent tables", async () => {
+    const api = new FakeQuestionApi();
+    api.others = [
+      {
+        source: { ...warehouse, name: "Recently used" },
+        tables: many(12, WAREHOUSE, "w", "Event"),
+      },
+    ];
+    rememberTable({ datasourceId: DATASOURCE, schema: orders.schema, table: orders.name });
+    openQuestion(api, "/question/new");
+    await screen.findByRole("option", { name: "Orders (Sample data)" });
+    await screen.findByRole("option", { name: "Event 012" });
+    expect(
+      screen
+        .getAllByRole("group", { name: "Recently used" })
+        .map((group) => within(group).getAllByRole("option").length),
+    ).toEqual([1, 12]);
+  });
+
   it("distinguishes tables with the same name across schemas", async () => {
     const api = new FakeQuestionApi();
     api.tables = [

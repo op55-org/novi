@@ -20,3 +20,18 @@ describe("table names in a list", () => {
     expect(name(past).label).toBe("Orders (Shop · archive)");
   });
 });
+
+it("keeps final labels distinct even when a display name includes qualifiers", () => {
+  const tables = ["no_key", "two_keys", "has spaces"].map((name, i) => ({
+    name,
+    schema: null,
+    datasourceId: "lake",
+    displayName: i === 2 ? "Mirror (no_key)" : "Mirror",
+  }));
+  for (const order of [tables, tables.toReversed()]) {
+    const labels = order.map(tableNames(order)).map((words) => words.label);
+    expect(new Set(labels).size).toBe(3);
+  }
+  expect(databaseName({ schema: "a.b", name: "c" })).toBe('"a.b".c');
+  expect(databaseName({ schema: "a", name: "b.c" })).toBe('a."b.c"');
+});

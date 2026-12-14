@@ -710,9 +710,11 @@ function AddException({
           group: t("Tables"),
         },
   );
+  const [chosenLabel, setChosenLabel] = useState<string>();
   const choose = (value: string) => {
     const next = places.get(value);
     if (next === undefined) return;
+    setChosenLabel(next.kind === "table" ? name(next.table).label : undefined);
     setPlace(next);
     const wider = widerLevel(
       [...grants.values()],
@@ -772,7 +774,7 @@ function AddException({
                 level: dataLevelWords(level),
                 place:
                   place.kind === "table"
-                    ? tableWords(place.table)
+                    ? (chosenLabel ?? tableWords(place.table))
                     : t("the {schema} schema", { schema: place.schema.name }),
               }),
             );
@@ -789,7 +791,7 @@ function AddException({
             emptyText={t("No table or schema matches.")}
             currentLabel={
               place?.kind === "table"
-                ? tableWords(place.table)
+                ? (chosenLabel ?? tableWords(place.table))
                 : place
                   ? t("The {schema} schema", { schema: place.schema.name })
                   : undefined

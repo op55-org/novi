@@ -13,7 +13,8 @@ import {
   SkeletonText,
   TextField,
 } from "../../../ui/index.ts";
-import { activeFields } from "./source.ts";
+import { activeFields, useSqlSources } from "./source.ts";
+import { sqlOf } from "./syntax.ts";
 
 /**
  * A data source's tables, searched and read a part at a time, each opening
@@ -32,6 +33,8 @@ export interface TableListProps {
 }
 
 export function TableList({ datasourceId, onTable, onField, label, fieldFilter }: TableListProps) {
+  const { source } = useSqlSources(datasourceId);
+  const syntax = source ? sqlOf(source)?.syntax : undefined;
   const [search, setSearch] = useState("");
   const tables = useListParts(
     metadataRoutes.tableList,
@@ -68,6 +71,7 @@ export function TableList({ datasourceId, onTable, onField, label, fieldFilter }
               <TableEntry
                 key={table.id}
                 table={table}
+                where={databaseName(table, syntax)}
                 onTable={onTable}
                 onField={onField}
                 fieldFilter={fieldFilter}
@@ -82,11 +86,13 @@ export function TableList({ datasourceId, onTable, onField, label, fieldFilter }
 }
 
 function TableEntry({
+  where,
   table,
   onTable,
   onField,
   fieldFilter,
 }: {
+  where: string;
   table: TableSummary;
   onTable: TableListProps["onTable"];
   onField: TableListProps["onField"];
@@ -98,7 +104,7 @@ function TableEntry({
   const shown = activeFields(fields?.data ?? undefined).filter(
     (field) => fieldFilter?.(field) ?? true,
   );
-  const where = databaseName(table);
+
   return (
     <li className="sql-tables__table">
       <div className="sql-tables__row">

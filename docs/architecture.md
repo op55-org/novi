@@ -1597,6 +1597,11 @@ The engine declares whether names are exact, bare names fold to lower
 case, or all names ignore ASCII case, including quoted ones. A partial search cannot establish that an unqualified
 name is unique.
 
+A choice keeps its identity apart from its wording. Groups are keyed by
+purpose and source. A table label includes enough of its qualified name
+to distinguish even a display name that looks qualified. The closed
+picker keeps that distinction until the person confirms the choice.
+
 The table cache holds a table by source, schema and name and shares that
 entry with reads by id. A save stops older reads before updating both
 keys and the listed summaries. It reads pending parts again, and searches
