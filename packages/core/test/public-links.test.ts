@@ -39,6 +39,7 @@ describe("public link contracts", () => {
       version: 1,
       target,
       revision: 1,
+      contentHash: "a".repeat(64),
       questionParameters: [],
       questions: [],
       omitted: [],

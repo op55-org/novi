@@ -96,8 +96,8 @@ async function readLinks(services: Services, subject: UserSubject, target?: Hist
     }
     try {
       const { copy } = await publication(services, subject, target);
-      // Compare by value in the database so a list never brings back N large copies.
-      changed = sql<boolean>`${publicLinks.copy} <> ${JSON.stringify(copy)}::jsonb`;
+      // Compare in the database so a list never brings back N large copies.
+      changed = sql<boolean>`${publicLinks.copy}->>'contentHash' <> ${copy.contentHash}`;
     } catch (error) {
       if (!cannotPublish(error)) throw error;
       // Still require access to the item. If its query cannot be published,
@@ -199,7 +199,7 @@ type Change =
   | { action: "make"; input: Make }
   | { action: "publish" | "take-over"; id: string; input: Publish };
 
-/** Publish only the previewed copy, including the revisions of questions saved independently. */
+/** Publish only the reviewed content, with the metadata available at confirmation. */
 export async function publish(services: Services, actor: Manager, change: Change) {
   const { input, action } = change;
   const { target } = input;
@@ -208,7 +208,7 @@ export async function publish(services: Services, actor: Manager, change: Change
     async (tx) => {
       await requireLinks(tx, actor.subject, action, true);
       const { copy, preview } = await publication({ ...services, db: tx }, actor.subject, target);
-      if (input.revision !== copy.revision || input.seal !== preview.seal) throw conflict();
+      if (input.seal !== preview.seal) throw conflict();
       // A concurrent writer that committed after our snapshot makes PostgreSQL retry the reading.
       if (target.kind === "dashboard")
         await tx

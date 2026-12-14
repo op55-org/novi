@@ -240,7 +240,7 @@ export async function openPublicLink(services: Services, token: string, address:
         ...copy.tables.map((t) => t.datasourceId),
       ]),
       tables: new Set(copy.tables.map((t) => t.id)),
-      nativeSources: new Set(copy.nativeSources.map((s) => s.id)),
+      nativeSources: new Set(copy.nativeSources),
     },
   };
   return { subject, copy, publicationId: row.publicationId };

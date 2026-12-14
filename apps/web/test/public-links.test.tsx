@@ -62,7 +62,7 @@ async function share(allowed = true, existing?: PublicLink, admin = false) {
   api.questions.set(target.id, savedQuestion(target.id, name, ordersQuery()));
   api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[3]]);
   const links = existing ? [existing] : [];
-  const state = { revision: 1, allowed };
+  const state = { revision: 1, seal: preview.seal, allowed };
   const wire = new Wire(({ method, path, body, query }) => {
     if (admin && path === manage.settings.path)
       return ok({ version: 1, revision: 1, enabled: true, origins: [] });
@@ -80,6 +80,7 @@ async function share(allowed = true, existing?: PublicLink, admin = false) {
       return ok({
         ...preview,
         revision: state.revision,
+        seal: state.seal,
         link: link ? identity(link) : null,
         queries: preview.queries.map((q) => ({ ...q, before: link ? "select 1" : null })),
       });
@@ -90,11 +91,7 @@ async function share(allowed = true, existing?: PublicLink, admin = false) {
       links.splice(links.indexOf(link), 1);
       return ok({ ok: true });
     }
-    if (
-      body?.revision !== state.revision ||
-      body.seal !== preview.seal ||
-      JSON.stringify(body.target) !== JSON.stringify(target)
-    )
+    if (body?.seal !== state.seal || JSON.stringify(body.target) !== JSON.stringify(target))
       return refuse(409, "conflict", "Review the changed question.");
     if (method === "POST" && path === manage.make.path && typeof body.label === "string") {
       if (typeof body.ends === "string" && body.ends <= new Date().toISOString().slice(0, 10))
@@ -305,6 +302,7 @@ describe("public links in Share", () => {
     fireEvent.click(publish);
     await dialog.findByText("Try again later.");
     state.revision++;
+    state.seal = "b".repeat(64);
     fireEvent.click(publish);
     await dialog.findByText(/changed while/);
     expect(wire.callsTo("POST", /publish$/).map((c) => c.body?.revision)).toEqual([1, 1]);

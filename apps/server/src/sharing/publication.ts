@@ -24,12 +24,51 @@ import { authorizeQueryChange } from "../content/questions.ts";
 import { dashboardSnapshot, questionSnapshot } from "../content/revisions.ts";
 import { queryLanguage } from "../engines.ts";
 import type { UserSubject } from "../identity/subject.ts";
+import { digestOf } from "../pipeline/readings.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import { graphTable, type SourceGraph } from "../pipeline/sources.ts";
 import type { Services } from "../services.ts";
 
+/**
+ * The same choices determine whether Share offers a replacement and whether
+ * confirmation still matches the review. The order of discovering questions
+ * and sources is incidental. Card layout, filter order and tab order are not.
+ */
+function contentHash({
+  target,
+  dashboard,
+  questions,
+  omitted,
+  tables,
+  nativeSources,
+}: Omit<Publication, "contentHash">) {
+  return digestOf({
+    target,
+    dashboard: dashboard && {
+      name: dashboard.name,
+      description: dashboard.description,
+      cards: dashboard.cards,
+      parameters: dashboard.parameters,
+      tabs: dashboard.tabs,
+    },
+    questions: questions
+      .map(({ id, snapshot: { name, description, query, visualization } }) => ({
+        id,
+        name,
+        description,
+        query,
+        visualization,
+      }))
+      .sort((a, b) => a.id.localeCompare(b.id)),
+    omitted,
+    tables,
+    nativeSources,
+  });
+}
+
 /** Compare questions once each, including those reached only through another question. */
 export function reviewQueries(before: Publication | undefined, after: Publication) {
+  if (before?.contentHash === after.contentHash) return { changes: [], queries: [] };
   const prior = new Map(before?.questions.map((q) => [q.id, q]));
   const current = new Map(after.questions.map((q) => [q.id, q]));
   const sentences = new Map(
@@ -44,8 +83,24 @@ export function reviewQueries(before: Publication | undefined, after: Publicatio
   };
   const changes =
     before?.dashboard && after.dashboard
-      ? compareVersions(before.dashboard, after.dashboard, names).changes
+      ? compareVersions(
+          before.dashboard,
+          // Placement is private. Owned questions are compared below by content.
+          {
+            ...after.dashboard,
+            collectionId: before.dashboard.collectionId,
+            questions: before.dashboard.questions,
+          },
+          names,
+        ).changes
       : [];
+  if (before && !sameExpr(before.omitted, after.omitted))
+    changes.push("Changed which cards are left out");
+  if (
+    before &&
+    (!sameExpr(before.tables, after.tables) || !sameExpr(before.nativeSources, after.nativeSources))
+  )
+    changes.push("Changed the tables or SQL data sources read by the link");
   const queries: PublicPreview["queries"] = [];
   const text = (q: Publication["questions"][number]) =>
     q.snapshot.query.type === "native" ? q.snapshot.query.text : q.sentence;
@@ -99,8 +154,8 @@ export async function publication(services: Services, subject: UserSubject, targ
   if (board?.version === 1)
     throw new NoviError("unsupported", "Update Novi to publish this dashboard.");
   const questions = new Map<string, Publication["questions"][number]>();
-  const tables = new Map<string, Publication["tables"][number]>();
-  const nativeSources = new Map<string, Publication["nativeSources"][number]>();
+  const tables = new Map<string, { datasourceId: string; name: string }>();
+  const nativeSources = new Map<string, string>();
   const omitted: string[] = [];
   const cards: CardInput[] = [];
   const remember = (q: QuestionRow, resolved: SourceGraph["root"]["resolved"]) => {
@@ -108,7 +163,9 @@ export async function publication(services: Services, subject: UserSubject, targ
       questions.set(q.id, {
         id: q.id,
         revision: q.revision,
-        snapshot: questionSnapshot(q),
+        // PublishedScope needs the remembered columns for questions built on SQL.
+        // The saved question's placement is checked live and never published.
+        snapshot: { ...questionSnapshot(q), collectionId: null, dashboardId: null },
         sentence: resolved ? resolvedSentence(resolved) : null,
       });
   };
@@ -119,7 +176,6 @@ export async function publication(services: Services, subject: UserSubject, targ
         const table = graphTable(graph, ref);
         if (table)
           tables.set(table.id, {
-            id: table.id,
             datasourceId: table.datasourceId,
             name: [graph.sources.get(table.datasourceId)?.name, table.schema, table.name]
               .filter(Boolean)
@@ -130,12 +186,11 @@ export async function publication(services: Services, subject: UserSubject, targ
       if (query.type === "native") {
         const source = graph.sources.get(query.datasourceId);
         if (!source) throw new NoviError("invalid-query", "The data source is missing.");
-        nativeSources.set(source.id, { id: source.id, name: source.name });
+        nativeSources.set(source.id, source.name);
         for (const tag of query.tags) {
           const table = tag.field && source.metadata.get(tag.field);
           if (table)
             tables.set(table.id, {
-              id: table.id,
               datasourceId: table.datasourceId,
               name: [source.name, table.schema, table.name].filter(Boolean).join(" · "),
             });
@@ -194,7 +249,7 @@ export async function publication(services: Services, subject: UserSubject, targ
       questionParameters.push(parameter);
     }
   }
-  const copy = publicationSchema.parse({
+  const document = {
     questionParameters,
     omitted,
     version: 1,
@@ -204,9 +259,12 @@ export async function publication(services: Services, subject: UserSubject, targ
       ? { ...board, cards, questions: board.questions.filter((q) => questions.has(q.id)) }
       : null,
     questions: [...questions.values()],
-    tables: [...tables.values()],
-    nativeSources: [...nativeSources.values()],
-  });
+    tables: [...tables]
+      .map(([id, { datasourceId }]) => ({ id, datasourceId }))
+      .sort((a, b) => a.id.localeCompare(b.id)),
+    nativeSources: [...nativeSources.keys()].sort(),
+  } satisfies Omit<Publication, "contentHash">;
+  const copy = publicationSchema.parse({ ...document, contentHash: contentHash(document) });
   const bytes = JSON.stringify(copy);
   if (Buffer.byteLength(bytes) > 8 * 1024 * 1024)
     throw new NoviError(
@@ -220,10 +278,13 @@ export async function publication(services: Services, subject: UserSubject, targ
     cards: board ? cards.length : 1,
     omitted,
     tables: [
-      ...copy.tables.map((t) => t.name),
-      ...copy.nativeSources.map((s) => `${s.name} · SQL (may read any table)`),
+      ...[...tables.values()].map((t) => t.name),
+      ...[...nativeSources.values()].map((name) => `${name} · SQL (may read any table)`),
     ],
-    seal: services.secrets.digest("publication", JSON.stringify([subject.userId, bytes])),
+    seal: services.secrets.digest(
+      "publication",
+      JSON.stringify([subject.userId, copy.contentHash]),
+    ),
   };
   return { copy, preview };
 }

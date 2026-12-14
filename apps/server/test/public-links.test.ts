@@ -7,6 +7,7 @@ import {
   permissionRoutes,
   type Query,
   questionRoutes,
+  runRoutes,
   visitorRoutes as visit,
 } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
@@ -19,7 +20,8 @@ import { createSecretBox } from "../src/platform/secret-box.ts";
 import { hashToken } from "../src/platform/tokens.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import { answer, makeLink, sharing } from "./support/public-links.ts";
-import { TEST_KEY } from "./support/server.ts";
+import { runResult } from "./support/sample-world.ts";
+import { changeSource, TEST_KEY } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 describe("a published copy", () => {
@@ -235,6 +237,101 @@ describe("a published copy", () => {
     expect(await checker.collectionLevel(ids.shared)).toBe("none");
   });
 
+  // Every advertised change must have something for the publisher to review.
+  const changed = async (link: Awaited<ReturnType<typeof makeLink>>) => {
+    const { target, omitted, tables } = link.preview;
+    const list = await w.admin.ok(manage.list, { query: target });
+    const row = list.links.find((each) => each.id === link.id);
+    if (!row) throw new Error("The link is missing.");
+    if (row.changed) {
+      const review = await w.admin.ok(manage.preview, { body: { ...target, linkId: link.id } });
+      expect({
+        changes: review.changes,
+        queries: review.queries,
+        omitted: review.omitted,
+        tables: review.tables,
+      }).not.toEqual({ changes: [], queries: [], omitted, tables });
+    }
+    return row.changed;
+  };
+
+  it("keeps a publication and its pending review current when a run remembers SQL columns", async () => {
+    const { admin, ids } = w;
+    const { id } = await admin.ok(questionRoutes.create, {
+      body: { name: "Orders counted", collectionId: ids.shared, query: w.native("select 1 as n") },
+    });
+    const params = { id };
+    const target = { kind: "question" as const, id };
+    const read = () => admin.ok(questionRoutes.get, { params });
+    const run = () => runResult(admin, runRoutes.question, { params, body: {} });
+    await run();
+    const original = await read();
+    expect(original.resultColumns.map((c) => c.name)).toEqual(["n"]);
+    await admin.ok(questionRoutes.update, {
+      params,
+      body: {
+        revision: original.revision,
+        query: w.native("select count(*) as orders from public.orders"),
+      },
+    });
+    expect((await read()).resultColumns).toEqual([]);
+    const link = await makeLink(admin, target);
+    const review = await admin.ok(manage.preview, { body: { ...target, linkId: link.id } });
+    await run();
+    const current = await read();
+    expect(current.resultColumns.map((c) => c.name)).toEqual(["orders"]);
+    expect(current.revision).toBe(review.revision);
+    expect.soft((await admin.ok(manage.list, { query: target })).links[0]?.changed).toBe(false);
+    await admin.ok(manage.publish, {
+      params: { id: link.id },
+      body: { target, revision: review.revision, seal: review.seal, linkRevision: 1 },
+    });
+    expect(await changed(link)).toBe(false);
+    const { copy } = await openPublicLink(w.server.services, link.token, null);
+    expect(copy.questions[0]?.snapshot.resultColumns).toEqual(current.resultColumns);
+  });
+
+  it("reads the current source name without invalidating the publication or its review", async () => {
+    const { admin, ids } = w;
+    const target = { kind: "dashboard" as const, id: ids.dashboard };
+    const link = await makeLink(admin, target);
+    try {
+      await changeSource(admin, ids.source, { name: "Market" });
+      const review = await admin.ok(manage.preview, { body: { ...target, linkId: link.id } });
+      expect(review.tables.join(" ")).toMatch(/Market.*orders.*Market.*SQL/);
+      expect(review.tables.join(" ")).not.toContain("Shop");
+      expect(review.queries).toEqual([]);
+      expect(review.changes).toEqual([]);
+      expect(await changed(link)).toBe(false);
+      expect(review.seal).toBe(link.preview.seal);
+    } finally {
+      await changeSource(admin, ids.source, { name: "Shop" });
+    }
+  });
+
+  it("ignores a reverted edit even when the saved revision advanced", async () => {
+    const { admin, ids } = w;
+    const { id, revision } = await admin.ok(questionRoutes.create, {
+      body: { name: "By region", collectionId: ids.shared, query: w.orders() },
+    });
+    const target = { kind: "question" as const, id };
+    const link = await makeLink(admin, target);
+    const edited = await admin.ok(questionRoutes.update, {
+      params: { id },
+      body: { revision, description: "Grouped sales" },
+    });
+    expect(await changed(link)).toBe(true);
+    await admin.ok(questionRoutes.update, {
+      params: { id },
+      body: { revision: edited.revision, description: null },
+    });
+    expect(await changed(link)).toBe(false);
+    await admin.ok(manage.publish, {
+      params: { id: link.id },
+      body: { target, revision, seal: link.preview.seal, linkRevision: 1 },
+    });
+  });
+
   it("compares the queries in the sealed copy, including sources of a standalone question", async () => {
     const { admin, ids } = w;
     const create = (name: string, query: Query) =>
@@ -260,7 +357,7 @@ describe("a published copy", () => {
       params: { id: base.id },
       body: { query: w.table("customers"), revision: base.revision },
     });
-    expect((await admin.ok(manage.list, { query: target })).links[0]?.changed).toBe(true);
+    expect(await changed(link)).toBe(true);
     const review = await read();
     expect(review.queries).toEqual([
       {
@@ -291,6 +388,7 @@ describe("a published copy", () => {
       body: { query: w.native("select 2"), revision: original.revision },
     });
     const read = await admin.ok(manage.preview, { body: { ...target, linkId: link.id } });
+    expect(await changed(link)).toBe(true);
     expect(link.preview.queries).toContainEqual({
       id: params.id,
       name: "Raw SQL",
@@ -311,29 +409,27 @@ describe("a published copy", () => {
     const revision = (await admin.ok(questionRoutes.get, { params })).revision;
     const trash = await admin.ok(questionRoutes.trash, { params, body: { revision } });
     const reduced = await makeLink(admin, target);
-    const changed = async (id: string) =>
-      (await admin.ok(manage.list, { query: target })).links.find((l) => l.id === id)?.changed;
-    expect(await changed(full.id)).toBe(true);
-    expect(await changed(reduced.id)).toBe(false);
+    expect(await changed(full)).toBe(true);
+    expect(await changed(reduced)).toBe(false);
     await admin.ok(questionRoutes.restore, { params, body: { revision: trash.revision } });
     const review = await admin.ok(manage.preview, { body: { ...target, linkId: reduced.id } });
     expect(review.revision).toBe(full.preview.revision);
     expect(review.changes.join(" ")).toContain("Added 1 card");
-    expect(await changed(reduced.id)).toBe(true);
+    expect(await changed(reduced)).toBe(true);
     expect(review.queries).toMatchObject([{ id: params.id, before: null, native: false }]);
     const restored = await makeLink(admin, target);
-    expect(await changed(restored.id)).toBe(false);
+    expect(await changed(restored)).toBe(false);
     const table = eq(tables.id, ids.orders);
     await server.services.db.update(tables).set({ active: false }).where(table);
     try {
-      expect(await changed(restored.id)).toBe(true);
+      expect(await changed(restored)).toBe(true);
       expect(
         (await admin.ok(manage.preview, { body: { ...target, linkId: restored.id } })).omitted,
       ).toHaveLength(1);
     } finally {
       await server.services.db.update(tables).set({ active: true }).where(table);
     }
-    expect(await changed(restored.id)).toBe(false);
+    expect(await changed(restored)).toBe(false);
   });
 
   it("freezes owned and nested questions, filters and layout, including across a stale confirmation", async () => {
@@ -370,7 +466,7 @@ describe("a published copy", () => {
       params: { id: q.id },
       body: { revision: q.revision, query: w.table("customers"), name: "Customers" },
     });
-    expect((await admin.ok(manage.list, { query: target })).links[0]?.changed).toBe(true);
+    expect(await changed(link)).toBe(true);
     await admin.fails(manage.publish, publish(before), "conflict");
     // An editor who can show a saved salary question cannot compose a query on salaries.
     const rights = await admin.ok(permissionRoutes.data, { params: { id: ids.source } });

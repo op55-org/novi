@@ -47,6 +47,8 @@ export const publicationSchema = z.strictObject({
   target: historyTargetSchema,
   revision,
   dashboard: dashboardSnapshotSchema.options[1].nullable(),
+  /** Hash of the choices the publisher approves, independent of names in metadata and run results. */
+  contentHash: z.string().length(64),
   /** For a question shown on its own, derived from its language at publication. */
   questionParameters: z.array(parameterSchema),
   omitted: z.array(z.string()),
@@ -59,8 +61,8 @@ export const publicationSchema = z.strictObject({
       sentence: z.string().nullable(),
     }),
   ),
-  tables: z.array(z.strictObject({ id: idSchema, datasourceId: idSchema, name: z.string() })),
-  nativeSources: z.array(z.strictObject({ id: idSchema, name: z.string() })),
+  tables: z.array(z.strictObject({ id: idSchema, datasourceId: idSchema })),
+  nativeSources: z.array(idSchema),
 });
 /** A complete copy, checked on both sides of storage. */
 export type Publication = z.infer<typeof publicationSchema>;
@@ -132,7 +134,7 @@ const preview = confirmation.extend({
     }),
   ),
 });
-/** The publisher confirms the target revision and the precise contents of the copy. */
+/** The target revision identifies the reading. The seal protects what the publisher approved. */
 export type PublicPreview = z.infer<typeof preview>;
 const path = "/api/v1/public-links";
 const changed = z.strictObject({ ok: z.literal(true) });

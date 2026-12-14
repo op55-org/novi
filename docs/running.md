@@ -1352,9 +1352,10 @@ and messages.
    day or clear the field for no end. Copy the address when
    shown. If it is lost, revoke it and make another.
 3. Edits stay private until **Publish changes**. Share marks a link as
-   changed when publishing now would produce a different copy, including
-   when a card can be included again or must be left out. The published queries
-   still read live sources. A cached answer can be reused for 1 minute
+   changed when the review would show a difference, including when a
+   card can be included again or must be left out. Refreshing a question's
+   result columns or renaming a data source does not require publishing
+   again. The published queries still read live sources. A cached answer can be reused for 1 minute
    (default), 5 minutes, 15 minutes or 1 hour. The selection applies even
    to a source whose ordinary caching is off. It is a reuse period on
    request, not a timer that refreshes a screen. Normal eviction and
