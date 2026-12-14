@@ -5,7 +5,7 @@ import { runEventSchema } from "../result.ts";
 import { defineRoute } from "../route.ts";
 import { entityNameSchema, idParamsSchema, instantSchema } from "./common.ts";
 import { cardInputSchema, dashboardSnapshotSchema, tabSchema } from "./dashboards.ts";
-import { historyTargetSchema } from "./history.ts";
+import { historyEntrySchema, historyTargetSchema } from "./history.ts";
 import { questionSnapshotSchema, visualizationSchema } from "./questions.ts";
 import { filterValuesSchema } from "./runs.ts";
 
@@ -49,7 +49,16 @@ export const publicationSchema = z.strictObject({
   dashboard: dashboardSnapshotSchema.options[1].nullable(),
   /** For a question shown on its own, derived from its language at publication. */
   questionParameters: z.array(parameterSchema),
-  questions: z.array(z.strictObject({ id: idSchema, revision, snapshot: questionSnapshotSchema })),
+  omitted: z.array(z.string()),
+  questions: z.array(
+    z.strictObject({
+      id: idSchema,
+      revision,
+      snapshot: questionSnapshotSchema,
+      /** A builder sentence uses names as they were read for publication. SQL is in the snapshot. */
+      sentence: z.string().nullable(),
+    }),
+  ),
   tables: z.array(z.strictObject({ id: idSchema, datasourceId: idSchema, name: z.string() })),
   nativeSources: z.array(z.strictObject({ id: idSchema, name: z.string() })),
 });
@@ -112,6 +121,16 @@ const preview = confirmation.extend({
   tables: z.array(z.string()),
   omitted: z.array(z.string()),
   changes: z.array(z.string()),
+  link: publicLinkSchema
+    .pick({ id: true, revision: true, label: true, maker: true, publishedAt: true })
+    .nullable(),
+  queries: z.array(
+    historyEntrySchema.shape.query.unwrap().extend({
+      id: idSchema,
+      name: z.string(),
+      before: z.string().nullable(),
+    }),
+  ),
 });
 /** The publisher confirms the target revision and the precise contents of the copy. */
 export type PublicPreview = z.infer<typeof preview>;

@@ -23,6 +23,7 @@ import {
   TextArea,
   TextField,
 } from "../../ui/index.ts";
+import { QueryDifference } from "../history/QueryDifference.tsx";
 
 type Action =
   | { kind: "make"; target: HistoryTarget }
@@ -353,6 +354,9 @@ function Summary({ preview }: { preview: PublicPreview }) {
           ))}
         </ul>
       ) : null}
+      {preview.queries.map((query) => (
+        <QueryDifference key={query.id} name={query.name} query={query} />
+      ))}
       {preview.omitted.length ? (
         <p className="sharing__change">
           {t("Left out because they can’t be shared · {names}", {

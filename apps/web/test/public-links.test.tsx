@@ -34,6 +34,8 @@ const preview = {
   omitted: [],
   changes: [],
   seal: "a".repeat(64),
+  queries: [{ id: target.id, name, native: true, before: null, after: "select 2" }],
+  link: null,
 };
 const example: PublicLink = {
   name,
@@ -51,6 +53,10 @@ const example: PublicLink = {
   state: "works",
 };
 
+function identity({ id, revision, maker, publishedAt, label }: PublicLink) {
+  return { id, revision, maker, publishedAt, label };
+}
+
 async function share(allowed = true, existing?: PublicLink) {
   const api = new FakeQuestionApi();
   api.questions.set(target.id, savedQuestion(target.id, name, ordersQuery()));
@@ -67,8 +73,22 @@ async function share(allowed = true, existing?: PublicLink) {
       query.get("kind") === target.kind
     )
       return ok({ links });
-    if (path === manage.preview.path && body?.id === target.id && body.kind === target.kind)
-      return ok({ ...preview, revision: state.revision });
+    const link = links.find((l) => l.id === body?.linkId || path.includes(l.id));
+    if (path === manage.preview.path && body?.id === target.id && body.kind === target.kind) {
+      if (body.linkId && !link) return refuse(409, "conflict", "Stopped.");
+      return ok({
+        ...preview,
+        revision: state.revision,
+        link: link ? identity(link) : null,
+        queries: preview.queries.map((q) => ({ ...q, before: link ? "select 1" : null })),
+      });
+    }
+    if (link && path === manage.stop.path.replace(":id", link.id)) {
+      if (body?.linkRevision !== link.revision)
+        return refuse(409, "conflict", "Review this link again.");
+      links.splice(links.indexOf(link), 1);
+      return ok({ ok: true });
+    }
     if (
       body?.revision !== state.revision ||
       body.seal !== preview.seal ||
@@ -79,7 +99,6 @@ async function share(allowed = true, existing?: PublicLink) {
       links.push({ ...example, label: body.label, changed: false });
       return ok({ id: example.id, token });
     }
-    const link = links[0];
     if (
       link &&
       path === manage.publish.path.replace(":id", link.id) &&
@@ -135,6 +154,21 @@ describe("public links in Share", () => {
     expect(screen.queryByDisplayValue(/novi_pub_test/)).toBeNull();
     expect(wire.callsTo("POST", /public-links$/)).toHaveLength(1);
   });
+  it("keeps each query folded until the publisher asks to see it", async () => {
+    await share(true, { ...example });
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    const first = await screen.findByText(/Show query.*Monthly orders/);
+    expect(first.closest("details")?.open).toBe(false);
+    fireEvent.click(first);
+    expect(first.closest("details")?.textContent).toContain("select 2");
+    click("Cancel");
+    fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));
+    const change = await screen.findByText(/Compare queries.*Monthly orders/);
+    expect(change.closest("details")?.open).toBe(false);
+    fireEvent.click(change);
+    expect(change.closest("details")?.textContent).toMatch(/Beforeselect 1Afterselect 2/);
+  });
+
   it("owns a failed publish and retries the reviewed copy even after an edit", async () => {
     const { wire, state } = await share(true, { ...example });
     fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));

@@ -311,7 +311,15 @@ are versioned and parsed at the database boundary.
   publisher composed, including unchanged SQL, and check every wire.
   Show the tables and the sources of native queries (SQL can read any
   table there). Name omitted cards. Compare a replacement with the prior
-  copy in history's words, including edits to referenced questions.
+  copy in history's words. The sealed copy includes omissions and the
+  builder sentences drawn from the authorized queries. For each added
+  or changed question, including sources of other questions, the same
+  response shows its sentence or SQL and the prior one when changed.
+  It identifies the link and its revision at this reading.
+- **Share.** Build one candidate publication as the reader and compare
+  its full document with each link by JSON value. A difference, including
+  a change to which cards can be published, marks the link as showing
+  an older version. The installation-wide list skips this comparison.
 - **Confirm.** Rebuild the document at repeatable read. Require the same
   target revision and a keyed digest of the publisher, copy and omissions.
   Lock the target and included questions against concurrent edits. Replacing

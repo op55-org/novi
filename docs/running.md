@@ -1342,13 +1342,17 @@ after `#`, like a password. It can survive in browser history, screenshots
 and messages.
 
 1. In **Share → Public links**, review the tables and omitted cards.
+   Open a question to check its sentence or SQL, including questions used
+   as sources. On replacement, compare the old and proposed queries.
    Anyone with the address can see answers as the publisher and change
    every filter. A filter or its default is never an access rule. Check
    text, links and SQL carefully. SQL may read any table at its source.
 2. Label each audience separately. Optionally choose an end day. The
    link stops at the **start** of that day in UTC. Copy the address when
    shown. If it is lost, revoke it and make another.
-3. Edits stay private until **Publish changes**. The published queries
+3. Edits stay private until **Publish changes**. Share marks a link as
+   changed when publishing now would produce a different copy, including
+   when a card can be included again or must be left out. The published queries
    still read live sources. A cached answer can be reused for 1 minute
    (default), 5 minutes, 15 minutes or 1 hour. The selection applies even
    to a source whose ordinary caching is off. It is a reuse period on

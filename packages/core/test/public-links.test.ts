@@ -41,10 +41,12 @@ describe("public link contracts", () => {
       revision: 1,
       questionParameters: [],
       questions: [],
+      omitted: [],
       tables: [],
       nativeSources: [],
       dashboard: null,
     };
+    expect(publicationSchema.parse(copy)).toEqual(copy);
     expect(publicationSchema.safeParse({ ...copy, version: 2 }).success).toBe(false);
     const request = { parameters: {}, publicationId: newId(), cardId: newId() };
     expect(visitorRoutes.run.body?.parse(request)).toEqual(request);

@@ -27,7 +27,7 @@ import { hashToken } from "../platform/tokens.ts";
 import { audit } from "../services/audit.ts";
 import { bumpCounter } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
-import { publication } from "./publication.ts";
+import { publication, reviewQueries } from "./publication.ts";
 
 type Manager = Actor & { subject: UserSubject };
 const conflict = () =>
@@ -59,11 +59,40 @@ export function configure(services: Services, actor: Manager, input: PublicSetti
   });
 }
 
-/** Lists without the documents. For Share, compare the target and every referenced revision. */
+/** Share compares every address against one consistent reading. Admin needs no publication. */
 export async function listLinks(services: Services, subject: UserSubject, target?: HistoryTarget) {
+  if (!target) return readLinks(services, subject);
+  return services.db.transaction((tx) => readLinks({ ...services, db: tx }, subject, target), {
+    isolationLevel: "repeatable read",
+    accessMode: "read only",
+  });
+}
+
+async function readLinks(services: Services, subject: UserSubject, target?: HistoryTarget) {
   const { db } = services;
   await requireLinks(db, subject, "list");
-  if (target) await publishable(db, subject, target);
+  const where = target
+    ? and(
+        eq(publicLinks.kind, target.kind),
+        eq(publicLinks.targetId, target.id),
+        isNull(publicLinks.stoppedAt),
+      )
+    : undefined;
+  let changed = sql<boolean>`false`;
+  if (target) {
+    const [existing] = await db
+      .select({ id: publicLinks.id })
+      .from(publicLinks)
+      .where(where)
+      .limit(1);
+    if (!existing) {
+      await publishable(db, subject, target);
+      return { links: [] };
+    }
+    const { copy } = await publication(services, subject, target);
+    // Compare jsonb by value in the database so a list never brings back N large copies.
+    changed = sql<boolean>`${publicLinks.copy} <> ${JSON.stringify(copy)}::jsonb`;
+  }
   const rows = await db
     .select({
       ...linkFacts,
@@ -73,22 +102,11 @@ export async function listLinks(services: Services, subject: UserSubject, target
       lifetime: publicLinks.lifetime,
       publishedAt: publicLinks.publishedAt,
       name: sql<string>`coalesce(${publicLinks.copy}->'dashboard'->>'name',${publicLinks.copy}->'questions'->0->'snapshot'->>'name','Unavailable')`,
-      changed: target
-        ? sql<boolean>`exists(select 1 from jsonb_array_elements(${publicLinks.copy}->'questions') as entry left join ${questions} q on q.id=(entry->>'id')::uuid where q.revision is distinct from (entry->>'revision')::int)`
-        : sql<boolean>`false`,
-      targetRevision: sql<number>`(${publicLinks.copy}->>'revision')::int`,
+      changed,
     })
     .from(publicLinks)
     .innerJoin(users, eq(users.id, publicLinks.makerId))
-    .where(
-      target
-        ? and(
-            eq(publicLinks.kind, target.kind),
-            eq(publicLinks.targetId, target.id),
-            isNull(publicLinks.stoppedAt),
-          )
-        : undefined,
-    )
+    .where(where)
     .orderBy(desc(publicLinks.publishedAt));
   const links: PublicLink[] = [];
   for (const row of rows) {
@@ -107,7 +125,7 @@ export async function listLinks(services: Services, subject: UserSubject, target
         publishedAt: row.publishedAt.toISOString(),
         lastUsed: row.lastUsed,
         state,
-        changed: row.changed || !!(current && current.revision !== row.targetRevision),
+        changed: row.changed,
       }),
     );
   }
@@ -126,8 +144,16 @@ export function preview(
       await requireLinks(tx, subject, linkId ? "publish" : "make");
       const [previous] = linkId
         ? await tx
-            .select({ copy: publicLinks.copy })
+            .select({
+              copy: publicLinks.copy,
+              id: publicLinks.id,
+              revision: publicLinks.revision,
+              label: publicLinks.label,
+              maker: users.name,
+              publishedAt: publicLinks.publishedAt,
+            })
             .from(publicLinks)
+            .innerJoin(users, eq(users.id, publicLinks.makerId))
             .where(
               and(
                 eq(publicLinks.id, linkId),
@@ -138,7 +164,20 @@ export function preview(
             )
         : [];
       if (linkId && !previous) throw conflict();
-      return (await publication({ ...services, db: tx }, subject, target, previous?.copy)).preview;
+      const { copy, preview } = await publication({ ...services, db: tx }, subject, target);
+      return {
+        ...preview,
+        ...reviewQueries(previous?.copy, copy),
+        link: previous
+          ? {
+              id: previous.id,
+              revision: previous.revision,
+              label: previous.label,
+              maker: previous.maker,
+              publishedAt: previous.publishedAt.toISOString(),
+            }
+          : null,
+      };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );

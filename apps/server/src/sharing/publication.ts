@@ -9,7 +9,13 @@ import {
   publicationSchema,
   tagParameter,
 } from "@novi/core";
-import { compareVersions, type HistoryNames, templateTags } from "@novi/query";
+import {
+  compareVersions,
+  type HistoryNames,
+  resolvedSentence,
+  sameExpr,
+  templateTags,
+} from "@novi/query";
 import { accessFor } from "../access/checker.ts";
 import { publishable } from "../access/public-links.ts";
 import { authorizeWire } from "../access/query-access.ts";
@@ -22,39 +28,54 @@ import { scopeFor } from "../pipeline/scope.ts";
 import { graphTable, type SourceGraph } from "../pipeline/sources.ts";
 import type { Services } from "../services.ts";
 
-/** Compare every question separately. History's dashboard comparison covers layout and wiring. */
-function changes(before: Publication, after: Publication): string[] {
+/** Compare questions once each, including those reached only through another question. */
+export function reviewQueries(before: Publication | undefined, after: Publication) {
+  const prior = new Map(before?.questions.map((q) => [q.id, q]));
+  const current = new Map(after.questions.map((q) => [q.id, q]));
+  const sentences = new Map(
+    [...prior.values(), ...current.values()].map((q) => [q.snapshot, q.sentence]),
+  );
   const names: HistoryNames = {
     collection: () => undefined,
-    sentence: () => null,
+    sentence: (q) => sentences.get(q) ?? null,
     question: (card, board) =>
       card.overrides?.title ??
-      (board === before.dashboard ? before : after).questions.find((q) => q.id === card.questionId)
-        ?.snapshot.name,
+      (board === before?.dashboard ? prior : current).get(card.questionId)?.snapshot.name,
   };
-  const words =
-    before.dashboard && after.dashboard
+  const changes =
+    before?.dashboard && after.dashboard
       ? compareVersions(before.dashboard, after.dashboard, names).changes
       : [];
+  const queries: PublicPreview["queries"] = [];
+  const text = (q: Publication["questions"][number]) =>
+    q.snapshot.query.type === "native" ? q.snapshot.query.text : q.sentence;
   for (const q of after.questions) {
-    const old = before.questions.find((other) => other.id === q.id);
-    if (!old || old.revision === q.revision) continue;
-    const changed = compareVersions(old.snapshot, q.snapshot, names).changes;
-    for (const word of changed)
-      words.push(
+    const old = prior.get(q.id);
+    const difference = old && compareVersions(old.snapshot, q.snapshot, names);
+    for (const word of difference?.changes ?? [])
+      changes.push(
         after.dashboard || q.id !== after.target.id ? `“${q.snapshot.name}” · ${word}` : word,
       );
+    if (old && sameExpr(old.snapshot.query, q.snapshot.query)) continue;
+    // History omits identical wording. Two distinct queries can read alike.
+    const next = text(q);
+    if (next === null)
+      throw new NoviError("unsupported", "This query cannot be shown for publication.");
+    queries.push({
+      id: q.id,
+      name: q.snapshot.name,
+      ...(difference?.query ?? {
+        before: old ? text(old) : null,
+        after: next,
+        native: q.snapshot.query.type === "native" || old?.snapshot.query.type === "native",
+      }),
+    });
   }
-  return words;
+  return { changes, queries };
 }
 
 /** Build and authorize the exact same document for a preview and for its confirmation. */
-export async function publication(
-  services: Services,
-  subject: UserSubject,
-  target: HistoryTarget,
-  previous?: Publication,
-) {
+export async function publication(services: Services, subject: UserSubject, target: HistoryTarget) {
   const { name, revision } = await publishable(services.db, subject, target);
   const checker = accessFor(services, subject);
   const scope = scopeFor(services, checker);
@@ -67,12 +88,17 @@ export async function publication(
   const nativeSources = new Map<string, Publication["nativeSources"][number]>();
   const omitted: string[] = [];
   const cards: CardInput[] = [];
-  const remember = (q: QuestionRow) => {
+  const remember = (q: QuestionRow, resolved: SourceGraph["root"]["resolved"]) => {
     if (!questions.has(q.id))
-      questions.set(q.id, { id: q.id, revision: q.revision, snapshot: questionSnapshot(q) });
+      questions.set(q.id, {
+        id: q.id,
+        revision: q.revision,
+        snapshot: questionSnapshot(q),
+        sentence: resolved ? resolvedSentence(resolved) : null,
+      });
   };
   const inspect = (graph: SourceGraph) => {
-    for (const { row } of graph.questions.values()) remember(row);
+    for (const { row, resolved } of graph.questions.values()) remember(row, resolved);
     for (const node of [graph.root, ...graph.questions.values()]) {
       for (const ref of node.reads.tables) {
         const table = graphTable(graph, ref);
@@ -123,7 +149,7 @@ export async function publication(
         if (!parameter) throw new NoviError("invalid-query", "This filter is unavailable.");
         wires.push(await authorizeWire(services, checker, q.query, parameter, wire.target));
       }
-      remember(q);
+      remember(q, graph.root.resolved);
       inspect(graph);
       for (const wired of wires) inspect(wired);
       if (card) cards.push(card);
@@ -167,6 +193,7 @@ export async function publication(
   }
   const copy = publicationSchema.parse({
     questionParameters,
+    omitted,
     version: 1,
     target: { kind: target.kind, id: target.id },
     revision,
@@ -183,7 +210,7 @@ export async function publication(
       "invalid-request",
       "This copy is too large to share. Try a dashboard with fewer questions.",
     );
-  const preview: PublicPreview = {
+  const preview = {
     target: copy.target,
     name,
     revision,
@@ -193,8 +220,7 @@ export async function publication(
       ...copy.tables.map((t) => t.name),
       ...copy.nativeSources.map((s) => `${s.name} · SQL (may read any table)`),
     ],
-    changes: previous ? changes(previous, copy) : [],
-    seal: services.secrets.digest("publication", JSON.stringify([subject.userId, bytes, omitted])),
+    seal: services.secrets.digest("publication", JSON.stringify([subject.userId, bytes])),
   };
   return { copy, preview };
 }
