@@ -56,6 +56,8 @@ export interface HoldingRelay {
   arm(): void;
   /** Settles once a connection's answers are held. */
   readonly holding: Promise<void>;
+  /** Settles when both sockets of the held connection have closed. */
+  readonly disconnected: Promise<void>;
   /** Lets the held answers through, and every answer after them. */
   release(): void;
   close(): Promise<void>;
@@ -65,9 +67,14 @@ export interface HoldingRelay {
  * A TCP relay on a local port of its own to the server on `port`, which,
  * once armed, holds back the server's answers on the first connection whose
  * client sends bytes containing `trigger`, until released: a statement kept
- * in flight for as long as a test needs.
+ * in flight for as long as a test needs. With a prefix, pass that many
+ * bytes of the reply through before holding the rest.
  */
-export async function holdingRelay(port: number, trigger: string): Promise<HoldingRelay> {
+export async function holdingRelay(
+  port: number,
+  trigger: string,
+  prefix = 0,
+): Promise<HoldingRelay> {
   const sockets = new Set<Socket>();
   let armed = false;
   let held: { client: Socket; chunks: Buffer[] } | null = null;
@@ -75,6 +82,10 @@ export async function holdingRelay(port: number, trigger: string): Promise<Holdi
   let markHolding: () => void = () => {};
   const holding = new Promise<void>((resolve) => {
     markHolding = resolve;
+  });
+  let markDisconnected = () => {};
+  const disconnected = new Promise<void>((resolve) => {
+    markDisconnected = resolve;
   });
   const server = createServer((client) => {
     const upstream = createConnection({ host: "127.0.0.1", port });
@@ -84,18 +95,34 @@ export async function holdingRelay(port: number, trigger: string): Promise<Holdi
       client.destroy();
       upstream.destroy();
     };
-    client.on("error", end).on("close", end);
-    upstream.on("error", end).on("close", end);
+    for (const socket of [client, upstream]) {
+      socket.on("error", end).on("close", () => {
+        sockets.delete(socket);
+        end();
+        if (held?.client === client && !sockets.has(client) && !sockets.has(upstream))
+          markDisconnected();
+      });
+    }
     client.on("data", (chunk: Buffer) => {
       if (armed && held === null && chunk.toString("latin1").includes(trigger)) {
         held = { client, chunks: [] };
-        markHolding();
+        if (prefix === 0) markHolding();
       }
       upstream.write(chunk);
     });
     upstream.on("data", (chunk: Buffer) => {
-      if (held?.client === client && !released) held.chunks.push(chunk);
-      else client.write(chunk);
+      if (held?.client !== client || released) {
+        client.write(chunk);
+        return;
+      }
+      if (prefix > 0) {
+        const sent = Math.min(prefix, chunk.length);
+        client.write(chunk.subarray(0, sent));
+        chunk = chunk.subarray(sent);
+        prefix -= sent;
+        if (prefix === 0) markHolding();
+      }
+      held.chunks.push(chunk);
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -107,6 +134,7 @@ export async function holdingRelay(port: number, trigger: string): Promise<Holdi
       armed = true;
     },
     holding,
+    disconnected,
     release: () => {
       released = true;
       if (held === null) return;

@@ -433,3 +433,18 @@ function rangeText(
     end?.kind === "literal" && typeof end.value === "string" ? end.value : undefined;
   return timeRangeText(text(from), text(to), timeZone);
 }
+
+/** A sentence as one line of text. */
+export function sentenceText(parts: readonly SentencePart[]): string {
+  return parts
+    .map((part) => part.text)
+    .join(" ")
+    .replace(/\s+,/g, ",")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** What a resolved query asks, as one line of text. */
+export function resolvedSentence(resolved: ResolvedQuery): string {
+  return sentenceText(sentenceOf(resolved));
+}

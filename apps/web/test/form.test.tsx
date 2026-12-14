@@ -1,5 +1,5 @@
 import type { FormSpec, FormValue } from "@novi/core";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
@@ -13,6 +13,7 @@ import {
   serverFieldErrors,
   validateForm,
 } from "../src/ui/formValue.ts";
+import { TooltipProvider } from "../src/ui/Tooltip.tsx";
 
 /** A form that keeps its value, and shows it so tests can read it. */
 function Harness({
@@ -39,6 +40,61 @@ function Harness({
 const sent = () => JSON.parse(screen.getByTestId("value").textContent ?? "{}") as FormValue;
 
 describe("Form", () => {
+  it("replaces a single name by keyboard and ignores a late list even if it finishes after cancellation", async () => {
+    const user = userEvent.setup();
+    const spec: FormSpec = {
+      sections: [
+        {
+          controls: [
+            {
+              kind: "listed",
+              key: "book",
+              label: "Book",
+              list: "books",
+              requires: [],
+              multiple: false,
+              required: true,
+            },
+          ],
+        },
+      ],
+    };
+    const value = { book: "History" };
+    let sent: FormValue = {};
+    const props = {
+      spec,
+      value,
+      onChange: (next: FormValue) => {
+        sent = next;
+      },
+    };
+    let finish: (() => void) | undefined;
+    const view = render(
+      <Form
+        {...props}
+        choices={(_, __, signal) =>
+          new Promise((resolve) => {
+            finish = () => {
+              expect(signal.aborted).toBe(true);
+              resolve({ choices: ["Earlier"], more: 0 });
+            };
+          })
+        }
+      />,
+      { wrapper: TooltipProvider },
+    );
+    await user.click(screen.getByRole("combobox", { name: "Book" }));
+    await waitFor(() => expect(finish).toBeDefined());
+    view.rerender(<Form {...props} choices={async () => ({ choices: ["Current"], more: 0 })} />);
+    await screen.findByRole("option", { name: "Current" });
+    await act(async () => finish?.());
+    expect(screen.queryByRole("option", { name: "Earlier" })).toBeNull();
+    await user.keyboard("{Enter}");
+    expect(sent).toEqual({});
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(sent).toEqual({ book: "Current" });
+  });
+
   it("renders a control for each kind", async () => {
     const spec: FormSpec = {
       sections: [

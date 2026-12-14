@@ -111,7 +111,12 @@ export function formValueToSubmit(spec: FormSpec, value: FormValue): FormValue {
         out[control.key] = current;
       continue;
     }
-    if (typeof current === "string" && current.trim() === "" && control.kind === "text") continue;
+    if (
+      typeof current === "string" &&
+      current.trim() === "" &&
+      (control.kind === "text" || control.kind === "listed")
+    )
+      continue;
     out[control.key] = current;
   }
   return out;

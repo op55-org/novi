@@ -90,6 +90,8 @@ export interface ConnectionManager {
    * releases it when its use (a run, a sync, a test) has ended.
    */
   lease(datasourceId: string): Promise<PoolLease>;
+  /** The same network and session rules for a driver listing names as for testing it. */
+  formContext(engine: EngineDefinition, timeZone: string | null): ConnectContext;
   /**
    * A connection that is not kept, for trying settings before they are
    * saved. The caller closes it.
@@ -399,6 +401,7 @@ export function createConnectionManager(deps: {
       }
     },
     open,
+    formContext: (engine, timeZone) => contextFor(engine, timeZone, null, null),
     async invalidate(id) {
       const [source] = await deps.db
         .select({ settingsVersion: dataSources.settingsVersion })

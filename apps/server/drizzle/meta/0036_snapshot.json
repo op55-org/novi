@@ -1,5 +1,5 @@
 {
-  "id": "fa049dfc-35ad-48cd-b150-33f48b86cd3c",
+  "id": "30895b62-4cef-4229-a347-85025e2ed361",
   "prevId": "d255c6dc-177c-4729-b75a-33082947ecdc",
   "version": "7",
   "dialect": "postgresql",
@@ -3608,6 +3608,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "restored_from": {
+          "name": "restored_from",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "note": {
           "name": "note",
           "type": "text",
@@ -3971,13 +3977,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "reserved": {
-          "name": "reserved",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "finished_at": {
           "name": "finished_at",
           "type": "timestamp with time zone",
@@ -4023,7 +4022,7 @@
       "checkConstraints": {
         "shared_executions_status_check": {
           "name": "shared_executions_status_check",
-          "value": "\"shared_executions\".\"status\" in ('waiting', 'running', 'done', 'failed', 'abandoned')"
+          "value": "\"shared_executions\".\"status\" in ('waiting', 'running', 'done', 'failed')"
         }
       },
       "isRLSEnabled": false

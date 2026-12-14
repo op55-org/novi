@@ -197,6 +197,7 @@ const WALKTHROUGHS = [
   {
     name: "dynamodb-source",
     script: "dynamodb-source.steps",
+    viewportOnly: true,
     sizes: "desktop,phone",
     serve: { cwd: join(ROOT, "packages/connectors"), script: "test/support/dynamodb-serve.ts" },
   },
@@ -229,6 +230,13 @@ const WALKTHROUGHS = [
     serve: { cwd: SERVER, script: "test/support/oidc-serve.ts" },
     prepare: { script: "sign-in-prepare.mjs" },
   },
+  ...["laptop", "phone"].map((size) => ({
+    name: size === "laptop" ? "history" : "history-phone",
+    script: "history.steps",
+    sizes: size,
+    viewportOnly: true,
+    prepare: { script: "history-prepare.mjs" },
+  })),
   // Last: the data sources they add would be listed on the others' screens.
   {
     name: "combined",
@@ -362,7 +370,7 @@ function freePort() {
  * with its address, the token of its setup link, and a way to stop it.
  */
 async function startServer(dataDir, log) {
-  const port = await freePort();
+  const port = Number(process.env.NOVI_WALKTHROUGH_PORT) || (await freePort());
   const base = `http://localhost:${port}`;
   const child = spawn(process.execPath, ["src/main.ts"], {
     cwd: SERVER,

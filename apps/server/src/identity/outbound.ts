@@ -74,7 +74,7 @@ export function createOutbound(options: OutboundOptions): Outbound {
 
   return {
     async fetch(target, init = {}) {
-      const prepared = await prepareOutbound(target, rules);
+      const prepared = await prepareOutbound(target, rules, init.signal);
       let answer: Awaited<ReturnType<typeof sendOutbound>>;
       try {
         answer = await sendOutbound(

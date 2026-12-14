@@ -410,6 +410,7 @@ Files must be in a folder [the operator allows](#what-data-sources-may-reach).
 | User name, Password | | An account that can only read (below). |
 | Encryption (TLS) | Encrypted and verified | [Encryption](#encryption). |
 | CA certificate (PEM) (advanced) | | [Encryption](#encryption). |
+| Schemas (advanced) | All | Choose from the schemas the account can use, or type an exact name. |
 | Connections at most (advanced) | 5 | How many connections Novi may open to the database at once. |
 
 Novi never writes, and runs each statement in a read-only transaction
@@ -926,7 +927,7 @@ its last sync, and every answer says so ("Data as of 14:05").
 | Setting | Default | Means |
 | --- | --- | --- |
 | Organization | | The name in `dev.azure.com/fabrikam`. |
-| Projects | Every project the account can read | Or chosen projects, by name, one per line. An account that cannot read every project must choose. |
+| Projects | Every project the account can read | Or choose projects from Analytics or type their names. An account that cannot read every project must choose. |
 | Sign in with | Personal access token | Or a Microsoft Entra service principal. |
 | Token | | A personal access token with the **Analytics (Read)** scope (`vso.analytics`), and no other. |
 | Tenant ID, Client ID, Client secret | | A service principal's (below). |
@@ -1087,8 +1088,8 @@ its last sync, and every answer says so.
 | Access key ID, Secret access key | | An IAM user's, with the policy below and nothing more. |
 | Role to assume | | With the server's role: optionally, a role (`arn:aws:iam::123456789012:role/novi-reader`) that Novi assumes through STS, to read as that role. |
 | External ID | | The one the role's trust policy asks for, if any. |
-| Tables | Every table in the region | Or chosen tables, typed one per line as DynamoDB names them. At most 500. Testing the connection (and so connecting, or saving a change) refuses a name DynamoDB cannot describe, beside the field. |
-| Split tables | | A table and the attribute that tells its kinds of item apart, one per line: `AppData: type` (below). |
+| Tables | Every table in the region | Or choose tables from the list or type their names. At most 500. Novi searches the first five pages of up to 100 names each. Testing the connection (and so connecting, or saving a change) refuses a name DynamoDB cannot describe, beside the field. |
+| Split tables | | Choose a table and enter the attribute that tells its kinds of item apart, or type both as `AppData: type`. The first colon and one optional space separate them. Other colons, commas and spaces belong to the attribute. |
 | Read units a second (advanced) | Automatic | The most a sync reads each second: a fifth of a provisioned table's read capacity, at most 100; 100 for an on-demand table. At most 40,000. |
 | Endpoint (advanced) | The region's | Only for a VPC endpoint, or DynamoDB Local. It is held to the same host rules as any other. With the server's role, it must be DynamoDB's own in the region (below). |
 | Sync (advanced) | Every hour | At most every 15 minutes. |
@@ -1117,7 +1118,8 @@ region and account:
 ```
 
 Name chosen tables in place of `table/*` to keep it to them;
-`ListTables` is needed only to read every table. To assume a role, the
+`ListTables` is needed to offer names on the form or to read every table.
+Without it, type the names of the tables to read. To assume a role, the
 server's role needs `sts:AssumeRole` on it, and the role's trust policy
 must name the server's role. Novi keeps the assumed role's credentials
 for an hour, asking again five minutes before they expire.

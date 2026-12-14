@@ -12,8 +12,8 @@ import type { ConnectContext } from "./types.ts";
  * A refusal destroys the socket with the context's `NoviError`, which the
  * client reports as its connection error. Unix sockets are refused.
  */
-export function checkedSocket(context: ConnectContext): Socket {
-  const socket = new Socket();
+export function checkedSocket(context: ConnectContext, signal?: AbortSignal): Socket {
+  const socket = new Socket({ signal });
   const connect = socket.connect.bind(socket) as (port: number, host: string) => Socket;
   socket.connect = ((...args: unknown[]) => {
     const [port, host] = args;

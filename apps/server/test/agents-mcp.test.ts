@@ -34,6 +34,8 @@ const TOOLS_READ = [
   "find_content",
   "read_question",
   "read_dashboard",
+  "read_history",
+  "read_version",
   "list_data_sources",
   "list_tables",
   "describe_table",

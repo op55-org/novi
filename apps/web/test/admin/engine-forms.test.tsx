@@ -97,6 +97,20 @@ async function fill(
   all: FormControl[],
 ): Promise<Json> {
   switch (control.kind) {
+    case "listed": {
+      await user.click(screen.getByRole("combobox", { name: labelled(control.label) }));
+      const name = `value-${control.key}`;
+      await user.type(
+        screen.getByRole("combobox", { name: "Search or type a name" }),
+        `${name}{Enter}`,
+      );
+      if (!control.detailLabel) return name;
+      await user.type(
+        screen.getByRole("textbox", { name: `${control.detailLabel} · ${name}` }),
+        "type",
+      );
+      return `${name}: type`;
+    }
     case "text":
     case "secret": {
       const box = screen.getByLabelText(labelled(control.label));

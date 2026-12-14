@@ -143,6 +143,7 @@ function samples(control: FormControl): (string | number | boolean)[] {
       const high = control.max ?? low + 100;
       return [control.default ?? low, low, Math.min(high, low + 1), high];
     }
+    case "listed":
     case "text":
     case "secret":
       return [
