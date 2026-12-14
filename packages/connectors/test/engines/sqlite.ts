@@ -15,6 +15,8 @@ import { contextFor } from "../support/languages.ts";
  */
 
 const FIXTURE = `
+CREATE TABLE bounds(day DATE, local_ts DATETIME, instant DATETIME, clock TIME, beyond DATE);
+INSERT INTO bounds VALUES ('271822-04-20 BC','275760-09-13 00:00','0001-01-01T00:00+01','24:00:00','275760-09-14');
 CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE orders (
   id INTEGER PRIMARY KEY,
@@ -94,6 +96,13 @@ export const SQLITE: ConformanceDescriptor = {
         engineLimit: {
           lacking: "SQLite has no time limit of its own: the driver stops a statement",
         },
+        timeBounds: [
+          ["SELECT day FROM bounds", -8.64e15],
+          ["SELECT local_ts FROM bounds", 8.64e15],
+          ["SELECT instant FROM bounds", -62135600400000],
+          ["SELECT clock FROM bounds", "24:00:00"],
+          ["SELECT beyond FROM bounds", null],
+        ],
         createdAt: "iso-text",
         stopWithinMs: 1500,
         rowPastRoom: "engine",

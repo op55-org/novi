@@ -529,12 +529,12 @@ class BooleanBuilder implements Builder {
  */
 type TimeMode = NonNullable<ColumnDecoding["time"]> | "auto";
 
-/** Epoch milliseconds a `Date` can hold; anything further is an engine's "infinity". */
+/** Epoch milliseconds a `Date` can hold. */
 const EPOCH_LIMIT = 8.64e15;
 const WITH_OFFSET =
-  /^(\d{4,6})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?\s*(z|[+-]\d{2}(?::?\d{2}(?::?\d{2})?)?)(\s+\(?bc\)?)?$/i;
+  /^([+-]?\d{4,7})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?\s*(z|[+-]\d{2}(?::?\d{2}(?::?\d{2})?)?)(\s+\(?bc\)?)?$/i;
 const LOCAL =
-  /^(\d{4,6})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?)?(\s+\(?bc\)?)?$/i;
+  /^([+-]?\d{4,7})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?)?(\s+\(?bc\)?)?$/i;
 const INFINITE_TEXT = /^[+-]?infinity$/i;
 /** Text longer than this is not read as a time. */
 const MAX_TIME_TEXT = 100;
@@ -587,7 +587,6 @@ type Unreadable = "bad" | "non-finite";
 class TimeBuilder implements Builder {
   #values: (number | null)[] = [];
   #lossy = false;
-  #nonFinite = false;
   #head: Head;
   #mode: TimeMode;
   #zones: Zones;
@@ -608,8 +607,10 @@ class TimeBuilder implements Builder {
       this.#lossy = true;
       this.#values.push(null);
     } else if (epoch === "non-finite" || !Number.isFinite(epoch) || Math.abs(epoch) > EPOCH_LIMIT) {
-      this.#nonFinite = true;
-      this.#values.push(null);
+      throw new NoviError(
+        "query-failed",
+        "A date or time is infinite or outside the range a result can hold. Filter it out or read it as text.",
+      );
     } else {
       this.#values.push(epoch);
     }
@@ -621,7 +622,8 @@ class TimeBuilder implements Builder {
     if (typeof value !== "string") return "bad";
     // No engine writes a time this long; it is not read as one.
     if (value.length > MAX_TIME_TEXT) return "bad";
-    const text = value.trim();
+    // DuckDB places the era next to the day and PostgreSQL after the time.
+    const text = value.trim().replace(/ \(BC\) (\d{2}:.*)$/i, " $1 BC");
     if (INFINITE_TEXT.test(text)) return "non-finite";
     const withOffset = WITH_OFFSET.exec(text);
     if (withOffset) {
@@ -671,7 +673,7 @@ class TimeBuilder implements Builder {
       ...this.#head,
       encoding: "epoch-ms",
       data: this.#values,
-      ...flags(this.#lossy, this.#nonFinite),
+      ...flags(this.#lossy, false),
     };
   }
 }

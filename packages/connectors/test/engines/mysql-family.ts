@@ -232,6 +232,13 @@ export async function startFamily(
       ...(encrypted ? { lookup: localhostLookup } : {}),
     });
   const { database, user, admin, drop } = await fixture(target, "conformance", CONFORMANCE);
+  const lastSecond = 2147483647;
+  await admin.query(
+    "CREATE TABLE time_bounds (first_stamp TIMESTAMP NULL, last_stamp TIMESTAMP NULL)",
+  );
+  await admin.query("INSERT INTO time_bounds VALUES (FROM_UNIXTIME(1),FROM_UNIXTIME(?))", [
+    lastSecond,
+  ]);
   return {
     driver: target.driver(),
     config: settings(
@@ -256,6 +263,16 @@ export async function startFamily(
     schema: database,
     comments: true,
     wideDecimals: true,
+    timeBounds: [
+      ["SELECT first_stamp FROM time_bounds", 1000],
+      ["SELECT last_stamp FROM time_bounds", lastSecond * 1000],
+      ["SELECT DATE '1000-01-01'", Date.parse("1000-01-01")],
+      ["SELECT DATE '9999-12-31'", Date.parse("9999-12-31")],
+      ["SELECT TIMESTAMP '1000-01-01 00:00:00'", Date.parse("1000-01-01")],
+      ["SELECT TIMESTAMP '9999-12-31 23:59:59.999999'", Date.parse("9999-12-31T23:59:59.999Z")],
+      ["SELECT CAST('-838:59:59' AS TIME)", "-838:59:59"],
+      ["SELECT CAST('838:59:59' AS TIME)", "838:59:59"],
+    ],
     createdAt: "local",
     stopWithinMs: 3000,
     rowPastRoom: "engine",

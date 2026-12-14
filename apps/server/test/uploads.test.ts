@@ -12,6 +12,7 @@ import {
   metadataRoutes,
   newId,
   permissionRoutes,
+  type Query,
   questionRoutes,
   ROOT_COLLECTION_ID,
   resultRows,
@@ -541,3 +542,75 @@ it("reviews filter-only uses, policies, saved fields and dependents and rechecks
   expect((await admin.ok(routes.status, { params: { id: remove.id } })).stage).toBe("failed");
   expect((await admin.ok(routes.manage, { params }))?.revision).toBe(1);
 }, 60000);
+
+it.each([false, true])(
+  "reads instants across year one in both question languages and downloads (explicit %s)",
+  async (explicit) => {
+    const name = explicit ? "Explicit dates" : "Detected dates";
+    const values = [
+      "0001-01-01T00:00+14:59",
+      "0001-01-01T00:00+01",
+      "0001-01-01T00:00Z",
+      "0001-01-01T00:00-01",
+      "9999-12-31T23:59-14:59",
+    ];
+    const days = [
+      "0001-12-31 (BC) 09:01:00+00",
+      "0001-12-31 (BC) 23:00:00+00",
+      "0001-01-01 00:00:00+00",
+      "0001-01-01 01:00:00+00",
+      "10000-01-01 14:58:00+00",
+    ];
+    const ms = [
+      -62135650740000,
+      -62135600400000,
+      -62135596800000,
+      -62135593200000,
+      Date.parse("+010000-01-01T14:58Z"),
+    ];
+    const labels = values.map((_, i) => `stamp${i}`);
+    const params = {
+      id: await ready([labels.join(","), ...Array(17).fill(values.join(","))].join("\n")),
+    };
+    const review = await admin.ok(routes.preview, {
+      params,
+      body: {
+        header: true,
+        ...(explicit ? { columns: labels.map(() => ({ type: "instant" as const })) } : {}),
+      },
+    });
+    expect(review.reading.columns.map((c) => c.type)).toEqual(labels.map(() => "instant"));
+    await admin.ok(routes.confirm, { params, body: { name, token: review.token } });
+    await jobs();
+    const { table } = await admin.ok(routes.status, { params });
+    if (!table) throw Error("No table");
+    for (const query of [
+      {
+        type: "structured",
+        version: 1,
+        datasourceId: table.source,
+        source: { type: "table", table: table.name, schema: null },
+        stages: [{}],
+      },
+      {
+        type: "native",
+        version: 1,
+        datasourceId: table.source,
+        language: "sql",
+        text: explicit ? 'SELECT * FROM "Explicit dates"' : 'SELECT * FROM "Detected dates"',
+        tags: [],
+      },
+    ] satisfies Query[]) {
+      const result = resultRows(await runResult(admin, runRoutes.adHoc, { body: { query } }));
+      expect(result).toHaveLength(17);
+      for (const i of [0, 13, 16]) expect(Object.values(result[i] ?? {})).toEqual(ms);
+      const download = await rawRequest(server, admin, runRoutes.downloadAdHoc, {
+        body: { query, format: "csv" },
+      });
+      expect((await download.text()).trim().split("\r\n").slice(1)).toEqual(
+        Array(17).fill(days.join(",")),
+      );
+    }
+  },
+  60000,
+);

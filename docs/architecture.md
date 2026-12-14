@@ -1989,6 +1989,12 @@ value. Extra leading zeros on a number suggest text.
 | Date and time | The hyphenated date, `T` or one space, `HH:MM` with optional `:SS` and then an optional point and 1–9 digits. Hours 00–23, minutes and seconds 00–59. Fractions are cut to milliseconds. Without a zone this reads the source's clock, set from the installation when created. |
 | Date and time with zone | The same date and time followed by `Z`, `±HH`, `±HHMM` or `±HH:MM`, through 14:59. See [Time](#time). |
 
+The year limit applies to the local spelling. An offset can move the
+instant across either end, including into 1 BC. Results use epoch
+milliseconds from −8,640,000,000,000,000 through +8,640,000,000,000,000.
+The collector accepts an era after the date or after the time. It refuses
+an infinity or a date outside this range with a query error.
+
 **Confirmation.** A preview token identifies the immutable input and its
 reading. Before replacing or removing a table Novi lists what depends
 on columns that will disappear or change type.

@@ -102,6 +102,28 @@ export const DUCKDB: ConformanceDescriptor = {
         schema: "main",
         comments: true,
         wideDecimals: true,
+        timeBounds: [
+          ["SELECT DATE '0001-12-31 (BC)'", Date.parse("0000-12-31")],
+          ["SELECT TIMESTAMP '0001-12-31 (BC) 09:01:00'", -62135650740000],
+          ["SELECT TIMESTAMPTZ '0001-01-01 00:00:00+01'", -62135600400000],
+          ["SELECT TIMESTAMP '10000-01-01 00:00:00'", Date.parse("+010000-01-01")],
+          ["SELECT TIME '00:00:00'", "00:00:00"],
+          ["SELECT TIME '24:00:00'", "24:00:00"],
+          ["SELECT DATE '275760-09-13'", 8.64e15],
+          ["SELECT TIMESTAMPTZ '275760-09-13 00:00:00+00'", 8.64e15],
+          ...["DATE", "TIMESTAMP", "TIMESTAMPTZ"].flatMap((type) =>
+            ["infinity", "-infinity"].map(
+              (value) => [`SELECT ${type} '${value}'`, null] as [string, null],
+            ),
+          ),
+          ["SELECT DATE '271822-04-20 (BC)'", -8.64e15],
+          ["SELECT DATE '5877642-06-25 (BC)'", null],
+          ["SELECT DATE '5881580-07-10'", null],
+          ["SELECT TIMESTAMP '290309-12-22 (BC) 00:00:00'", null],
+          ["SELECT TIMESTAMP '294247-01-10 04:00:54.775806'", null],
+          ["SELECT TIMESTAMPTZ '290309-12-22 (BC) 00:00:00+00'", null],
+          ["SELECT TIMESTAMPTZ '294247-01-10 04:00:54.775806+00'", null],
+        ],
         createdAt: "local",
         stopWithinMs: 1500,
         engineLimit: {
