@@ -5373,6 +5373,14 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. A data source whose tables are read offers "Ask a question" about it first (its tables on Browse data), then describing its tables. |
 | Sign-in | `/auth/*`, `/setup` | |
 
+- History on a question or dashboard reads ten changes at a time. A
+  past version opens over the page with its author and time in view.
+  Its own filter values and runs belong to that reading alone. It runs
+  like a draft, with no editing or saved changes. Leaving stops its
+  requests. A failed access check withdraws the version and its actions.
+- Restore sends the version chosen and the current revision seen on the
+  list together. A conflict opens the list afresh. A local draft stays
+  until the person confirms discarding it and the restore succeeds.
 - Features are folders (`features/questions`, `features/dashboards`, ...)
   over a design system (`ui/`); see [Design](design.md).
 - Menus, popovers, dialogs, tooltips, and lists attach to the page's body,

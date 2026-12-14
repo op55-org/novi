@@ -22,7 +22,9 @@ import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
   ChartColumnBig,
+  Ellipsis,
   Heading,
+  History as HistoryIcon,
   Link2,
   Maximize,
   Minimize,
@@ -75,6 +77,7 @@ import { invalidateContent } from "../collections/dialogs.tsx";
 import { type MovedAlong, ShareDialog } from "../collections/ShareDialog.tsx";
 import { DrillMenu, type MenuReturn, menuReturn } from "../drills/index.ts";
 import { fieldValuesSource, useReportZone, type ValuesSource } from "../filters/index.ts";
+import { History } from "../history/History.tsx";
 import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
 import { downloadRun, downloadSortOf, tableReads } from "../runs/index.ts";
 import {
@@ -137,6 +140,7 @@ import type { EditGridItem } from "./grid/EditGrid.tsx";
 import { ViewGrid, type ViewGridItem } from "./grid/ViewGrid.tsx";
 import { type Box, DEFAULT_SIZES, keyboardPlace, MIN_SIZES, readingOrder } from "./layout.ts";
 import type { ReplacedThing } from "./merge.ts";
+import { PastDashboard } from "./PastDashboard.tsx";
 import { QuestionPicker } from "./QuestionPicker.tsx";
 import {
   type CardQuestion,
@@ -259,6 +263,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     dashboard,
     (read): EditorState => (stash ? restoredEditor(stash, read, !asking) : initialEditor(read)),
   );
+  const [history, setHistory] = useState(false);
   const [editing, setEditing] = useState(stash !== null);
   useEffect(() => {
     if (stash && !asking) clearStashedEdit(keep, dashboard.id);
@@ -518,7 +523,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const undo = useCallback(() => dispatch({ type: "undo" }), []);
   const redo = useCallback(() => dispatch({ type: "redo" }), []);
   useEffect(() => {
-    if (!editing) return;
+    if (!editing || history) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || isTyping(event.target)) return;
       const key = event.key.toLowerCase();
@@ -532,7 +537,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editing, undo, redo]);
+  }, [editing, history, undo, redo]);
 
   // A new card is scrolled to and focused once it is on the page.
   useEffect(() => {
@@ -1592,6 +1597,12 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     }
   };
 
+  const showHistory: MenuEntry = {
+    label: t("History"),
+    icon: <HistoryIcon aria-hidden />,
+    onSelect: () => setHistory(true),
+    disabled: save.isPending,
+  };
   const addEntries: MenuEntry[] = [
     {
       label: t("Saved question"),
@@ -1634,7 +1645,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       <Menu
         align="end"
         trigger={<Button icon={<Plus aria-hidden />}>{t("Add")}</Button>}
-        entries={addEntries}
+        entries={[...addEntries, { kind: "separator" }, showHistory]}
       />
       <Button variant="quiet" disabled={save.isPending} onClick={discard}>
         {t("Discard")}
@@ -1668,14 +1679,17 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
           <IconButton
             label={
               refreshMinutes === 0
-                ? t("Refresh automatically")
+                ? t("More")
                 : t("Refreshing every {count} minutes", { count: refreshMinutes })
             }
-            icon={<Timer />}
+            icon={refreshMinutes === 0 ? <Ellipsis /> : <Timer />}
             variant={refreshMinutes === 0 ? "quiet" : "secondary"}
           />
         }
         entries={[
+          showHistory,
+          { kind: "separator" },
+          { kind: "label", label: t("Refresh automatically") },
           {
             kind: "radio",
             label: t("Refresh automatically"),
@@ -1840,6 +1854,36 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
                 )}
                 <div className="dash__actions">{actionsBar}</div>
               </header>
+              {history ? (
+                <History
+                  target={{ kind: "dashboard", id: dashboard.id }}
+                  dirty={editing && dirty}
+                  close={() => setHistory(false)}
+                  preview={(version, check) =>
+                    version.kind === "dashboard" ? (
+                      <PastDashboard id={dashboard.id} version={version} check={check} />
+                    ) : null
+                  }
+                  save={async (body, signal) => {
+                    const saved = await call(
+                      dashboardRoutes.restoreVersion,
+                      { params: { id: dashboard.id }, body },
+                      { signal },
+                    );
+                    if (signal.aborted) return;
+                    clearStashedEdit(keep, dashboard.id);
+                    queryClient.setQueryData(
+                      apiKey(dashboardRoutes.get, { params: { id: saved.id } }),
+                      saved,
+                    );
+                    dispatch({ type: "discard", dashboard: saved });
+                    setEditing(false);
+                    setPanel(null);
+                    setSaveErrors(new Map());
+                    void invalidateContent(queryClient);
+                  }}
+                />
+              ) : null}
               {dashboard.archived ? (
                 <Notice role="note">{t("This dashboard is in the trash.")}</Notice>
               ) : null}
