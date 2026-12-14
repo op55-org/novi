@@ -132,6 +132,7 @@ export class FakeNovi {
   syncLoopback: string[] = [];
   sources = new Map<string, DatasourceDetail>();
   tables = new Map<string, TableMetadata[]>();
+  tableParts: readonly number[] = [];
   /** What sync found, by table or field id, for putting values back. */
   private found = new Map<string, TableMetadata | Field>();
   /** The network to the fake: holds answers, fails requests, records calls (see `wire.ts`). */
@@ -181,7 +182,7 @@ export class FakeNovi {
     if (call.method === "GET" && listed) {
       if (!this.sources.has(listed))
         return refuse(404, "not-found", "There is no such data source.");
-      return tableListAnswer(this.tables.get(listed) ?? [], call);
+      return tableListAnswer(this.tables.get(listed) ?? [], call, { sizes: this.tableParts });
     }
     if (call.method === "POST" && read) {
       if (!this.sources.has(read)) return refuse(404, "not-found", "There is no such data source.");
@@ -189,7 +190,7 @@ export class FakeNovi {
     }
     if (call.method === "GET" && byId) {
       const table = this.findTable(byId);
-      return table && table.access.level !== "none"
+      return table?.active && table.access.level !== "none"
         ? ok(table)
         : refuse(404, "not-found", "There is no such table, or you do not have access to it.");
     }

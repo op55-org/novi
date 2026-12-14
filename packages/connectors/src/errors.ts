@@ -1,4 +1,4 @@
-import { type Json, NoviError } from "@novi/core";
+import { type Json, NoviError } from "@novi/core/engine";
 
 import { engineText } from "./message.ts";
 

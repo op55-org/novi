@@ -1,4 +1,4 @@
-import { NoviError } from "@novi/core";
+import { NoviError } from "@novi/core/engine";
 import type { RunControl } from "./run-control.ts";
 
 /** How a pool makes, judges, and discards what it holds. */

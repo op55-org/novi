@@ -41,7 +41,7 @@ import { BO, PASSWORD } from "../people.ts";
 import { tableFieldsAnswer, tableListAnswer } from "../tables.ts";
 import { registry } from "../visualization/harness.tsx";
 import { readOf, windowAsk, windowStream } from "../windows.ts";
-import { type Answer, type Call, messageOf, ok, partOf, refuse, Wire } from "../wire.ts";
+import { type Answer, type Call, listScope, messageOf, ok, partOf, refuse, Wire } from "../wire.ts";
 import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
 
 /**
@@ -195,6 +195,7 @@ export class FakeQuestionApi {
   savedEmptyFirst = false;
   /** The same for the first part of the tables listed. */
   tablesEmptyFirst = false;
+  tableParts: readonly number[] = [];
   /** The values each field lists, by field id. */
   fieldValues = new Map<string, FilterValues>();
   /** What a run the server accepts answers: a result, or an error the server would send. */
@@ -429,7 +430,7 @@ export class FakeQuestionApi {
     if (query.type === "native") return this.nativeRefusal(query, run.parameters ?? {}, !!saved);
     // As the server judges it: every table it reads, of its data source and of the others it joins.
     const visible = (tables: readonly TableMetadata[]) =>
-      tables.filter((table) => table.access.level !== "none");
+      tables.filter((table) => table.active && table.access.level !== "none");
     const known = questionMetadata(
       this.datasource,
       [...visible(this.tables), ...this.others.flatMap((other) => visible(other.tables))],
@@ -616,7 +617,10 @@ export class FakeQuestionApi {
       call.path.startsWith(`/api/v1/datasources/${each.source.id}/`),
     );
     if (route === `GET /api/v1/datasources/${DATASOURCE}/table-list`) {
-      return tableListAnswer(this.tables, call, { emptyFirst: this.tablesEmptyFirst });
+      return tableListAnswer(this.tables, call, {
+        emptyFirst: this.tablesEmptyFirst,
+        sizes: this.tableParts,
+      });
     }
     if (route === `POST /api/v1/datasources/${DATASOURCE}/tables/fields`) {
       return tableFieldsAnswer(this.tables, call.body);
@@ -628,7 +632,7 @@ export class FakeQuestionApi {
       return tableFieldsAnswer(other.tables, call.body);
     }
     if (other && route === `GET /api/v1/datasources/${other.source.id}/questions`) {
-      const part = partOf([], call.query);
+      const part = partOf([], call.query, listScope(call.path, call.query));
       return part
         ? ok({ questions: part.items, nextCursor: part.nextCursor })
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
@@ -653,7 +657,9 @@ export class FakeQuestionApi {
           native: question.query.type === "native",
           columnsKnown: question.query.type !== "native" || question.resultColumns.length > 0,
         }));
-      const part = partOf(listed, call.query, undefined, { emptyFirst: this.savedEmptyFirst });
+      const part = partOf(listed, call.query, listScope(call.path, call.query), {
+        emptyFirst: this.savedEmptyFirst,
+      });
       return part
         ? ok({ questions: part.items, nextCursor: part.nextCursor })
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
@@ -917,7 +923,7 @@ export class FakeQuestionApi {
     }
     const known = questionMetadata(
       this.datasource,
-      this.tables.filter((table) => table.access.level !== "none"),
+      this.tables.filter((table) => table.active && table.access.level !== "none"),
       {},
     );
     return requiredMetadata(question.query, known.provider).tables.every(

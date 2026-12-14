@@ -295,7 +295,7 @@
       "native": true,
       "schemas": false,
       "foreignKeys": true,
-      "cancellation": "disconnect",
+      "cancellation": "confirmed",
       "readOnly": "connection",
       "binds": true,
       "limits": { "time": false, "rows": false, "bytes": false, "read": false },

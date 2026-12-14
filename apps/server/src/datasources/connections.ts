@@ -204,12 +204,21 @@ export function createConnectionManager(deps: {
     engine: EngineDefinition,
     timeZone: string | null,
     folder: string | null,
+    datasourceId: string | null,
   ): ConnectContext => {
-    const context = deps.connectContext({
-      sourceTimeZone: timeZone ?? "UTC",
-      session: sessionNeeds(engine),
-      languages: languageSyntax(engine),
-    });
+    const context: ConnectContext = {
+      ...deps.connectContext({
+        sourceTimeZone: timeZone ?? "UTC",
+        session: sessionNeeds(engine),
+        languages: languageSyntax(engine),
+      }),
+      // Who ran what then is in the record of runs; a statement is never written here.
+      engineEnded: (end) =>
+        deps.logger.warn(
+          "A data source's engine process ended; what was running in it failed. It starts again when the data source is next asked.",
+          { datasourceId, engine: engine.driver.id, ...end },
+        ),
+    };
     if (folder === null) return context;
     return {
       ...context,
@@ -247,7 +256,7 @@ export function createConnectionManager(deps: {
 
   const open: ConnectionManager["open"] = async (id, config, timeZone) => {
     const engine = engineOf(deps.engines, id);
-    const context = contextFor(engine, timeZone, null);
+    const context = contextFor(engine, timeZone, null, null);
     if (engine.synced === undefined) return engine.driver.connect(config, context);
     return engine.driver.connect(config, {
       ...context,
@@ -344,6 +353,7 @@ export function createConnectionManager(deps: {
           engine,
           source.timeZone,
           workFolder({ datasourceId: id, generation, copyGeneration }),
+          id,
         );
         const opened: Pool = {
           datasourceId: id,

@@ -369,12 +369,12 @@ function EveryonesTokens() {
         <Loading label={t("Loading the tokens")}>
           <SkeletonText lines={3} />
         </Loading>
-      ) : list.error && list.items.length === 0 ? (
+      ) : list.firstError && list.items.length === 0 ? (
         <ErrorState
           size="compact"
           align="start"
           title={t("Novi could not load the tokens")}
-          error={list.error}
+          error={list.firstError}
           onRetry={list.refetch}
           headingLevel={3}
         />
@@ -399,7 +399,7 @@ function EveryonesTokens() {
           ))}
         </ul>
       )}
-      <LoadMore hasMore={list.hasMore} onMore={list.loadMore} loading={list.loadingMore} />
+      <LoadMore boundary={list.boundary} />
       <ConfirmDialog
         open={revoking !== null}
         onOpenChange={(open) => (open ? null : setRevoking(null))}

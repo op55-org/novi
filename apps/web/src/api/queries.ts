@@ -8,8 +8,9 @@ import {
   type RouteResponse,
 } from "@novi/core";
 import { QueryClient, queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { call } from "./api.ts";
+import { apiKey, call } from "./api.ts";
 import type { CallArgs } from "./client.ts";
+import { watchTableAccess } from "./tables.ts";
 
 /**
  * Server state, cached by TanStack Query. Each contract's answers are kept
@@ -22,17 +23,7 @@ import type { CallArgs } from "./client.ts";
  * ```
  */
 
-/**
- * The key of a contract's answer for an input. Without an input, the prefix
- * that covers every input of the contract.
- */
-export function apiKey<R extends RouteContract>(
-  contract: R,
-  input?: RouteInput<R>,
-): readonly unknown[] {
-  if (input === undefined) return ["api", contract.path];
-  return ["api", contract.path, input.params ?? null, input.query ?? null];
-}
+export { apiKey } from "./api.ts";
 
 /** Query options that fetch a contract's answer for an input. */
 export function apiQuery<R extends RouteContract>(contract: R, ...args: CallArgs<R>) {
@@ -74,6 +65,7 @@ export function createQueryClient(): QueryClient {
     refetchOnReconnect: false,
     structuralSharing: false,
   });
+  watchTableAccess(client);
   return client;
 }
 

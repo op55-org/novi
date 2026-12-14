@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
 
 /**
  * Keyboard movement through a list whose focus stays in a text field (a
@@ -13,48 +13,72 @@ import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "re
  */
 export function useListNavigation<Item>({
   items,
+  itemKey,
+  search = "",
   isDisabled,
   onChoose,
   optionId,
 }: {
   items: readonly Item[];
+  itemKey: (item: Item) => string;
+  search?: string;
   isDisabled?: (item: Item) => boolean;
   onChoose: (item: Item) => void;
   optionId: (index: number) => string;
 }) {
-  const [active, setActive] = useState(0);
-  // The option to scroll into view once it is drawn active; null when nothing moved by the keyboard.
-  const reveal = useRef<number | null>(null);
-  const latestId = useRef(optionId);
-  latestId.current = optionId;
-  useEffect(() => {
-    const index = reveal.current;
-    if (index === null) return;
-    reveal.current = null;
-    scrollOptionIntoView(latestId.current(index));
+  const [place, setPlace] = useState<{ key: string; search: string } | null>(null);
+  const reveal = useRef(false);
+  const enabled = (index: number) => {
+    const item = items[index];
+    return item !== undefined && !isDisabled?.(item);
+  };
+  const index =
+    place?.search === search ? items.findIndex((item) => itemKey(item) === place.key) : -1;
+  const active = enabled(index)
+    ? index
+    : Math.max(
+        0,
+        items.findIndex((_, i) => enabled(i)),
+      );
+  const item = items[active];
+  const key = item === undefined ? undefined : itemKey(item);
+  const setActive = (at: number) => {
+    const choice = items[at];
+    if (choice !== undefined) setPlace({ key: itemKey(choice), search });
+  };
+  const show = (at: number) => {
+    reveal.current = true;
+    setActive(at);
+  };
+  // Remember the row's position in the scrolling content, independent of how
+  // far the person has scrolled between renders. The page itself can scroll.
+  const anchor = useRef<{ key: string; box: Element; offset: number } | null>(null);
+  useLayoutEffect(() => {
+    const before = anchor.current;
+    anchor.current = null;
+    if (key === undefined) {
+      if (place) setPlace(null);
+      return;
+    }
+    if (index !== active) setPlace({ key, search });
+    const id = optionId(active);
+    if (reveal.current) {
+      reveal.current = false;
+      scrollOptionIntoView(id);
+    }
+    const element = document.getElementById(id);
+    if (!element) return;
+    let box = element.parentElement;
+    while (box && !/^(auto|scroll)$/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+    const root = box ?? document.scrollingElement;
+    if (!root) return;
+    const top = element.getBoundingClientRect().top;
+    const offset = top - (box?.getBoundingClientRect().top ?? 0) + root.scrollTop;
+    if (before?.box === root && before.key === key && place?.search === search) {
+      root.scrollTop += offset - before.offset;
+    }
+    anchor.current = { key, box: root, offset };
   });
-  /** Makes an option active and scrolls it into view. */
-  const show = useCallback((index: number) => {
-    reveal.current = index;
-    setActive(index);
-  }, []);
-
-  const enabled = useCallback(
-    (index: number) => {
-      const item = items[index];
-      return item !== undefined && !(isDisabled?.(item) ?? false);
-    },
-    [items, isDisabled],
-  );
-
-  // Keep the active option on the list as it changes (a search narrowed it).
-  useEffect(() => {
-    setActive((current) => {
-      if (current < items.length && enabled(current)) return current;
-      const first = items.findIndex((_, index) => enabled(index));
-      return first === -1 ? 0 : first;
-    });
-  }, [items, enabled]);
 
   const move = (from: number, step: 1 | -1) => {
     const count = items.length;
@@ -66,7 +90,10 @@ export function useListNavigation<Item>({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (items.length === 0) return;
+    if (items.length === 0) {
+      if (event.key === "Enter") event.preventDefault();
+      return;
+    }
     switch (event.key) {
       case "ArrowDown":
         event.preventDefault();

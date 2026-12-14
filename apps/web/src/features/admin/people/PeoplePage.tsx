@@ -28,14 +28,7 @@ import {
   TextField,
 } from "../../../ui/index.ts";
 import { AdminScreen } from "./AdminScreen.tsx";
-import {
-  groupsQuery,
-  invalidatePeople,
-  isForbidden,
-  statusOf,
-  usePeople,
-  useSettled,
-} from "./data.ts";
+import { groupsQuery, invalidatePeople, isForbidden, statusOf, usePeople } from "./data.ts";
 import { GroupsField } from "./GroupsField.tsx";
 import { LinkView } from "./links.tsx";
 import { membershipsOf } from "./memberships.ts";
@@ -56,15 +49,14 @@ export function statusWords(user: UserDetail): string {
 /** Everyone, searchable, a part at a time; inviting someone; and each person's actions. */
 export function PeoplePage() {
   const [search, setSearch] = useState("");
-  const settled = useSettled(search);
-  const list = usePeople(settled);
+  const list = usePeople(search);
   const [inviting, setInviting] = useState(false);
   const invite = (
     <Button variant="primary" icon={<UserPlus />} onClick={() => setInviting(true)}>
       {t("Invite someone")}
     </Button>
   );
-  const forbidden = isForbidden(list.error) && list.total === undefined;
+  const forbidden = isForbidden(list.firstError) && list.total === undefined;
   return (
     <AdminScreen area="people" title={t("People")} crumbs={[t("People")]}>
       <PageHeader title={t("People")} actions={forbidden ? undefined : invite} />
@@ -79,38 +71,36 @@ export function PeoplePage() {
             count={
               list.total === undefined
                 ? undefined
-                : settled.trim() === ""
+                : search.trim() === ""
                   ? t("{count} people", { count: list.total })
                   : t("{count} matches", { count: list.total })
             }
           />
           {list.isPending ? (
             <ListSkeleton label={t("Loading people")} />
-          ) : list.error && list.total === undefined ? (
+          ) : list.firstError && list.total === undefined ? (
             <ErrorState
               title={t("Novi could not load the people")}
-              error={list.error}
+              error={list.firstError}
               onRetry={list.refetch}
               retrying={list.refetching}
             />
-          ) : list.people.length === 0 ? (
+          ) : list.items.length === 0 ? (
             <EmptyState
-              title={t("No one matches “{search}”", { search: settled.trim() })}
+              title={t("No one matches “{search}”", { search: search.trim() })}
               action={<Button onClick={() => setSearch("")}>{t("Clear the search")}</Button>}
               size="compact"
             />
           ) : (
             <>
-              <PeopleTable people={list.people} />
+              <PeopleTable people={list.items} />
               <LoadMore
-                hasMore={list.hasMore}
-                onMore={list.loadMore}
-                loading={list.loadingMore}
+                boundary={list.boundary}
                 status={
                   list.total === undefined
                     ? undefined
                     : t("Showing {count} of {total}", {
-                        count: list.people.length,
+                        count: list.items.length,
                         total: list.total,
                       })
                 }

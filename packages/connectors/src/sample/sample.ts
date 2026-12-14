@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { HostLauncher } from "../host/process.ts";
 import { Random } from "./random.ts";
 import {
   CATEGORIES,
@@ -110,6 +111,15 @@ CREATE INDEX order_items_order ON order_items (order_id);
 CREATE INDEX order_items_product ON order_items (product_id);
 CREATE INDEX reviews_product ON reviews (product_id);`;
 
+const writer = new HostLauncher<{ write: typeof writeSample }>(
+  new URL("./sample.ts", import.meta.url),
+);
+
+/** A host writes only the temporary file. Publication and cleanup belong to the parent. */
+export default function sampleWriter() {
+  return { write: writeSample };
+}
+
 /** Writes the sample database to `path`, replacing what is there. */
 export async function createSampleDatabase(
   path: string,
@@ -119,7 +129,16 @@ export async function createSampleDatabase(
   // Servers sharing a folder may write it at the same moment: each to a file of its own.
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
-    const rows = writeSample(temporary, options.seed ?? 7, options.now ?? Date.now());
+    let rows: Record<string, number> = {};
+    const host = await writer.start(0, {}, async (child) => {
+      rows = await child.pipe.call(
+        "write",
+        temporary,
+        options.seed ?? 7,
+        options.now ?? Date.now(),
+      );
+    });
+    await host.kill();
     await rename(temporary, path);
     return { path, rows };
   } catch (error) {

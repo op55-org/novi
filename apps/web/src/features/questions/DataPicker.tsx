@@ -40,17 +40,12 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
       }));
   }, [usable]);
   const checked = useTables(remembered);
-  const checkedKey = checked.map((entry) => entry.dataUpdatedAt).join(",");
-  const recent = useMemo<DataOption[]>(
-    () =>
-      remembered.flatMap((address, index) => {
-        const table = checked[index]?.data;
-        return table && queryableTables([table]).length > 0
-          ? [{ kind: "table" as const, datasourceId: address.datasourceId, table }]
-          : [];
-      }),
-    [remembered, checkedKey],
-  );
+  const recent: DataOption[] = remembered.flatMap((address, index) => {
+    const table = checked[index]?.data;
+    return table && !checked[index]?.isError && queryableTables([table]).length > 0
+      ? [{ kind: "table" as const, datasourceId: address.datasourceId, table }]
+      : [];
+  });
 
   if (datasources.isPending) {
     return (

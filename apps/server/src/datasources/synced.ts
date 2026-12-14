@@ -578,6 +578,7 @@ async function syncHeld(
     return endRound(run, working, row.asOf, "too-old", 0);
   }
 
+  const limitBytes = await copyLimitBytes(services, datasourceId);
   const open = (file: string) =>
     WorkingCopy.open({
       file: join(folder, file),
@@ -606,7 +607,6 @@ async function syncHeld(
     tablesRead: 0,
     rows: copy.rows,
   };
-  const limitBytes = await copyLimitBytes(services, datasourceId);
   // Where the pass has got, written as it goes; whether an administrator asked it to stop; and
   // whether it still holds its claim (a pass that lost it stops).
   let watching = true;
@@ -636,7 +636,7 @@ async function syncHeld(
   };
   const closeAll = async () => {
     await unwatch();
-    copy.close();
+    await copy.close();
   };
 
   let end: PassEnd;
@@ -677,7 +677,7 @@ async function syncHeld(
   await connection.close().catch(() => undefined);
   counted({ rows: end.rows, requests });
   if (stop.signal.aborted && isNoviError(stop.signal.reason) && stop.signal.reason === lostReason) {
-    copy.close();
+    await copy.close();
     return lost(run);
   }
   const now = services.clock.now();
@@ -692,7 +692,7 @@ async function syncHeld(
   });
 
   if (!end.finished) {
-    copy.close();
+    await copy.close();
     // A pass that wrote nothing and ended no pull, for no reason but its time: the round is stuck.
     if (end.stoppedBy === "time-limit" && end.batches === 0 && end.pullsEnded === 0) {
       return endRound(
@@ -745,10 +745,10 @@ async function syncHeld(
   // Finished: the working copy becomes the next generation, if this sync still holds the claim
   // and its job is still its own.
   if (signal.aborted) {
-    copy.close();
+    await copy.close();
     return letGo(run, ours, requests, row.asOf);
   }
-  const marks = copy.marks();
+  const marks = await copy.marks();
   const declaration = { ...(await copy.finish()), release: RELEASE };
   const generation = row.generation + 1;
   // A name that says nothing: SQL on the copy can read its file's path (docs/architecture.md).

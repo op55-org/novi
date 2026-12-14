@@ -1,4 +1,4 @@
-import { NoviError } from "@novi/core";
+import { NoviError } from "@novi/core/engine";
 import type { DriverValue, RunEnd, RunOptions, StopOutcome } from "./types.ts";
 
 /** At least this much longer than Novi's own limit is the engine's, in milliseconds. */
