@@ -37,7 +37,7 @@ import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
 import { type Answer, type Call, me, ok, refuse } from "../admin/harness.tsx";
 import { BO, PASSWORD } from "../people.ts";
 import { customers, DATASOURCE, datasource, orders } from "../questions/fixtures.tsx";
-import { tableFieldsAnswer, tableListAnswer } from "../tables.ts";
+import { savedListAnswer, tableFieldsAnswer, tableListAnswer } from "../tables.ts";
 import { registry } from "../visualization/harness.tsx";
 import { readOf, windowAsk, windowStream } from "../windows.ts";
 import { partOf, readRequest } from "../wire.ts";
@@ -759,6 +759,14 @@ export class FakeDashboardApi {
     }
     if (route === "GET /api/v1/me" && this.person) return ok(this.person);
     if (route === "GET /api/v1/datasources") return ok({ datasources: [datasource] });
+    if (route === `GET /api/v1/datasources/${DATASOURCE}/questions`) {
+      return savedListAnswer(datasource, this.tables, this.questions, {
+        method,
+        path: url.pathname,
+        query: url.searchParams,
+        body,
+      });
+    }
     if (route === `GET /api/v1/datasources/${DATASOURCE}/table-list`) {
       return tableListAnswer(this.tables, {
         method,

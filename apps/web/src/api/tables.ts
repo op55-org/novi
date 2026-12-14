@@ -85,7 +85,9 @@ export function tableQuery(queryClient: QueryClient, address: TableAddress) {
 
 /** Puts a table another route brought into its entry. */
 export function holdTable(queryClient: QueryClient, table: TableMetadata): void {
-  queryClient.setQueryData<TableMetadata | null>(tableKey(addressOf(table)), table);
+  const key = tableKey(addressOf(table));
+  void queryClient.cancelQueries({ queryKey: key, exact: true });
+  queryClient.setQueryData<TableMetadata | null>(key, table);
   checkChoice(queryClient, table);
 }
 
@@ -227,6 +229,18 @@ function withdrawId(client: QueryClient, id: string, datasourceId: string) {
   resetOffers(client, datasourceId);
 }
 
+/** Recheck open tables and retire inactive entries under both ways of finding them. */
+function resetFields(client: QueryClient, id: string | undefined) {
+  void client.resetQueries({ queryKey: tablesKey(id) });
+  void client.resetQueries({
+    queryKey: apiKey(metadataRoutes.table),
+    predicate: (entry) =>
+      !id ||
+      entry.meta?.datasourceId === id ||
+      (entry.state.data as TableMetadata | undefined)?.datasourceId === id,
+  });
+}
+
 /**
  * A run does not identify which of its inputs is gone. Withdraw the
  * sources' offers and ask again for the ones still in use. A saved input
@@ -253,14 +267,7 @@ export function failedTableRun(
   };
   if (query) collect(query);
   for (const id of ids.size ? ids : [undefined]) {
-    void client.resetQueries({ queryKey: tablesKey(id) });
-    void client.resetQueries({
-      queryKey: apiKey(metadataRoutes.table),
-      predicate: (entry) =>
-        !id ||
-        entry.meta?.datasourceId === id ||
-        (entry.state.data as TableMetadata | undefined)?.datasourceId === id,
-    });
+    resetFields(client, id);
     resetOffers(client, id);
   }
   return true;
@@ -291,7 +298,7 @@ export function watchTableAccess(client: QueryClient): void {
       previous.set(event.query, ids);
       if (before && [...before].some((key) => !ids.has(key))) {
         resetOffers(client, id, queryKey);
-        void client.resetQueries({ queryKey: tablesKey(id) });
+        resetFields(client, id);
       }
       return;
     }
@@ -308,30 +315,34 @@ export function watchTableAccess(client: QueryClient): void {
           .find(([, part]) => part?.questions.some((item) => item.id === id))?.[0];
         const from = source ? sourceOf(source) : undefined;
         resetOffers(client, from);
-        void client.resetQueries({ queryKey: tablesKey(from) });
+        resetFields(client, from);
       }
       return;
     }
     if (!id) return;
     resetOffers(client, id, queryKey);
+    if (path !== metadataRoutes.tableList.path) {
+      // A saved or schema list cannot decide whether a table exists.
+      // End older entries, leaving the table's own read to decide.
+      resetFields(client, id);
+      return;
+    }
     // A list refusal only decides that list. Recheck open details under
     // their own permission, without reporting a deletion on their behalf.
-    for (const entry of client.getQueryCache().findAll({ queryKey: tablesKey(id) })) {
-      if (entry.isActive())
-        void client.invalidateQueries({ queryKey: entry.queryKey, exact: true });
-      else absent(client, entry.queryKey);
-    }
-    for (const entry of client
-      .getQueryCache()
-      .findAll({ queryKey: apiKey(metadataRoutes.table) })) {
-      if (
-        entry.meta?.datasourceId !== id &&
-        (entry.state.data as TableMetadata | undefined)?.datasourceId !== id
-      )
-        continue;
-      if (entry.isActive() && entry.state.data)
-        void client.invalidateQueries({ queryKey: entry.queryKey, exact: true });
-      else absent(client, entry.queryKey);
+    const cache = client.getQueryCache();
+    for (const entry of [
+      ...cache.findAll({ queryKey: tablesKey(id) }),
+      ...cache.findAll({
+        queryKey: apiKey(metadataRoutes.table),
+        predicate: (query) =>
+          query.meta?.datasourceId === id ||
+          (query.state.data as TableMetadata | undefined)?.datasourceId === id,
+      }),
+    ]) {
+      const exact = { queryKey: entry.queryKey, exact: true };
+      if (!entry.isActive()) absent(client, entry.queryKey);
+      else if (entry.state.data === undefined) void client.resetQueries(exact);
+      else void client.invalidateQueries(exact);
     }
   });
 }
