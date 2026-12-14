@@ -805,46 +805,55 @@ export function describeConformance(
     /**
      * What a driver holds is measured here, not taken from its own account
      * (`readAhead`): this thread's memory between batches, less the batch in
-     * hand, is no more than the room counts for the run.
+     * hand, is no more than the room counts for the run. Rows several times
+     * the measure's noise are among them: a driver that keeps the last row's
+     * bytes once it has handed the row over (a parser's last packet, a
+     * cursor's last read) holds a row of any size uncounted, and rows of a
+     * few hundred kilobytes would not show it.
      */
     it("holds between batches no more than its room counts, by this test's own measure", async (context) => {
-      // Rows from 8 kB to 380 kB, 9 MB in all: a first read brings more than a batch, and
-      // the rest waits in the driver for the reader.
-      const count = 48;
-      const room = new RecordingRoom(FIRST_ROOM);
-      const before = await settled();
-      const handle = await connection.run(
-        { kind: "sql", text: engine.unevenRows(count, 2_000_000), params: [], kinds: [] },
-        options({ room }),
-      );
-      const iterator = handle.batches[Symbol.asyncIterator]();
-      const seen = { rows: 0, uncounted: 0, most: 0, counted: 0 };
-      try {
-        for (;;) {
-          const next = await iterator.next();
-          if (next.done) break;
-          seen.rows += next.value.length;
-          // The batch in hand is the reader's, measured here by its text; the rest of what
-          // this thread holds is the driver's.
-          let inHand = 0;
-          for (const row of next.value) {
-            for (const value of row) inHand += typeof value === "string" ? value.length : 8;
+      for (const [shape, text, count] of [
+        // Rows from 8 kB to 380 kB, 9 MB in all: a first read brings more than a batch, and
+        // the rest waits in the driver for the reader.
+        ["rows of many sizes", engine.unevenRows(48, 2_000_000), 48],
+        // Each row larger than a batch, and four times what the measure allows for its noise.
+        ["rows of 8 MB", engine.wideRows(6, 8_000_000), 6],
+      ] as const) {
+        const room = new RecordingRoom(FIRST_ROOM);
+        const before = await settled();
+        const handle = await connection.run(
+          { kind: "sql", text, params: [], kinds: [] },
+          options({ room }),
+        );
+        const iterator = handle.batches[Symbol.asyncIterator]();
+        const seen = { rows: 0, uncounted: 0, most: 0, counted: 0 };
+        try {
+          for (;;) {
+            const next = await iterator.next();
+            if (next.done) break;
+            seen.rows += next.value.length;
+            // The batch in hand is the reader's, measured here by its text; the rest of what
+            // this thread holds is the driver's.
+            let inHand = 0;
+            for (const row of next.value) {
+              for (const value of row) inHand += typeof value === "string" ? value.length : 8;
+            }
+            const holds = (await settled()) - before - inHand;
+            seen.most = Math.max(seen.most, holds);
+            seen.counted = Math.max(seen.counted, room.taken);
+            seen.uncounted = Math.max(seen.uncounted, holds - room.taken);
           }
-          const holds = (await settled()) - before - inHand;
-          seen.most = Math.max(seen.most, holds);
-          seen.counted = Math.max(seen.counted, room.taken);
-          seen.uncounted = Math.max(seen.uncounted, holds - room.taken);
+        } finally {
+          await iterator.return?.();
         }
-      } finally {
-        await iterator.return?.();
+        await context.annotate(
+          `${shape}: held ${seen.most} bytes at most between batches, its room counting ${seen.counted} at most; ${Math.max(0, seen.uncounted)} beyond the count`,
+          "room",
+        );
+        expect(seen.rows, shape).toBe(count);
+        expect(seen.uncounted, shape).toBeLessThan(READ_SLACK + MEASURE_NOISE);
+        expect(room.taken, shape).toBe(0);
       }
-      await context.annotate(
-        `held ${seen.most} bytes at most between batches, its room counting ${seen.counted} at most; ${Math.max(0, seen.uncounted)} beyond the count`,
-        "room",
-      );
-      expect(seen.rows).toBe(count);
-      expect(seen.uncounted).toBeLessThan(READ_SLACK + MEASURE_NOISE);
-      expect(room.taken).toBe(0);
     });
 
     it("holds no connection, and sends its engine nothing, while its run waits for its first room", async (context) => {

@@ -243,6 +243,26 @@ interface Streamed {
   stream: NodeJS.EventEmitter & GateSocket;
 }
 
+/** `mysql2`'s parser, as far as the gate reaches into it. */
+interface Parsed {
+  packetParser?: { _reusablePacket?: { buffer?: unknown } };
+}
+
+const NOTHING = Buffer.alloc(0);
+
+/**
+ * Lets go of the last packet `mysql2` parsed. Its parser hands every
+ * packet to its handlers in one object of its own, which keeps the
+ * packet's bytes until the next packet arrives: the bytes of a row
+ * handed over would stay held, counted nowhere, for as long as the next
+ * row waits at the server. A packet's handlers are done with it when they
+ * return (`mysql2` copies one it keeps), so it is let go once they have.
+ */
+function forget(connection: object): void {
+  const packet = (connection as Parsed).packetParser?._reusablePacket;
+  if (packet !== undefined && Buffer.isBuffer(packet.buffer)) packet.buffer = NOTHING;
+}
+
 const gates = new WeakMap<object, PacketGate>();
 
 /**
@@ -259,6 +279,7 @@ export function packetGate(connection: object): PacketGate {
   stream.removeAllListeners("data");
   const gate = new PacketGate(stream, (bytes) => {
     for (const listener of listeners) listener.call(stream, bytes);
+    forget(connection);
   });
   stream.on("data", (chunk: Buffer) => gate.feed(chunk));
   gates.set(connection, gate);
