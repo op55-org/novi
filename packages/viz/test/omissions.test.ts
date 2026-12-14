@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { drawWith, resultStats } from "../src/index.ts";
+import { makeResult } from "../src/fixtures.ts";
+import { drawWith, english, omissionNotices, resultStats } from "../src/index.ts";
 import { crossBases } from "./cross.ts";
-import { fixtureResults, registry, staticContext } from "./helpers.ts";
+import { draw, fixtureResults, registry, staticContext } from "./helpers.ts";
 import { reported, unreportedMarks } from "./omissions.ts";
 import { SIZE } from "./read.ts";
 
@@ -39,5 +40,54 @@ describe("Herceg's account of what it left out", () => {
       }
     }
     expect([...found.keys()].sort()).toEqual(Object.keys(UNREPORTED).sort());
+  });
+});
+
+describe("what the finished chart adds to Novi’s notices", () => {
+  it("names a missing layer and counts each mark in its own units, without repeating rows already explained", async () => {
+    const result = makeResult(
+      [
+        { name: "team", baseType: "string" },
+        { name: "sales", baseType: "float", kind: "aggregation" },
+      ],
+      [
+        ["A", 20],
+        ["B", Infinity],
+        ["C", 100],
+      ],
+    );
+    const { drawing } = await draw("line", result, { columns: { sales: { title: "Revenue" } } });
+    if (drawing.kind !== "chart") throw new Error("Expected a chart");
+    expect(drawing.issues).toMatchObject([{ reason: "infinite", column: "sales", rows: 1 }]);
+    const notices = omissionNotices(
+      {
+        revision: 1,
+        marks: [
+          {
+            mark: "line",
+            omissions: [
+              { reason: "missing-value", field: "sales", unit: "row", count: 1 },
+              { reason: "negative", field: "sales", unit: "observation", count: 1 },
+            ],
+          },
+          {
+            mark: "other",
+            omissions: [{ reason: "overflow", unit: "slice", count: 2, sourceRows: 5 }],
+          },
+        ],
+        omittedLayers: ["basemap"],
+        omittedAxes: ["Margin", "Conversion"],
+      },
+      drawing,
+      result,
+      english(),
+    );
+    expect(notices.map(({ text }) => text)).toEqual([
+      "1 value not shown (negative Revenue).",
+      "2 slices not shown (the total is too large).",
+      "The street map is not shown.",
+      "The Margin axis does not fit. Its values are still shown.",
+      "The Conversion axis does not fit. Its values are still shown.",
+    ]);
   });
 });

@@ -8,6 +8,7 @@ import {
   parameterInputSchema,
   tabInputSchema,
   visualizationInputSchema,
+  visualizationSchema,
 } from "./api/index.ts";
 import { idSchema } from "./ids.ts";
 import { parameterValuesSchema, querySchema } from "./query.ts";
@@ -166,6 +167,10 @@ export const findContentOutput = z.strictObject({
 // read_question, read_dashboard
 // ---------------------------------------------------------------------------
 
+// Settings can contain a grouping's values and a person's words. Keep
+// the type available separately when results hold only names and structure.
+const drawingOutput = holds("content", visualizationSchema.nullable());
+
 export const readQuestionInput = z.strictObject({ questionId: idSchema });
 
 export const readQuestionOutput = z.strictObject({
@@ -182,6 +187,7 @@ export const readQuestionOutput = z.strictObject({
         /** Null when results may not hold stored SQL. */
         query: holds("query", querySchema.nullable()),
         visualization: holds("structure", z.string()),
+        drawing: drawingOutput,
         columns: z.array(toolColumnSchema),
         revision: z.number().int().min(1),
         /** Content: it says the values the query compares with. */
@@ -207,6 +213,8 @@ const dashboardCardOutput = z.discriminatedUnion("kind", [
     /** False when the person may not see the card's question; nothing else of it is said. */
     available: z.boolean(),
     title: holds("name", z.string().nullable()),
+    /** The card's own drawing, if it overrides the saved question. */
+    drawing: drawingOutput,
     wiring: z.array(
       z.strictObject({
         filterId: holds("structure", z.string()),
@@ -267,6 +275,7 @@ export const readDashboardOutput = z.strictObject({
             description: holds("content", z.string().nullable()),
             query: holds("query", querySchema.nullable()),
             visualization: holds("structure", z.string()),
+            drawing: drawingOutput,
             revision: z.number().int().min(1),
           }),
         ),
@@ -594,7 +603,11 @@ export const draftQuestionInput = z.strictObject({
   name: entityNameSchema,
   description: descriptionSchema.optional(),
   query: querySchema,
-  visualization: visualizationInputSchema.optional(),
+  visualization: visualizationInputSchema
+    .optional()
+    .describe(
+      "Use the drawing from read_question to keep its settings. For a measure with a choice of axis, settings.seriesSettings[measure].axis takes left, right, or own. Leave all axes unset for automatic placement.",
+    ),
   replaces: z
     .strictObject({ questionId: idSchema, revision: z.number().int().min(1) })
     .optional()

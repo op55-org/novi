@@ -30,6 +30,7 @@ import {
   ROUNDING,
   readDrawing,
   SYMBOLS,
+  valueSide,
 } from "./drawn.ts";
 import { handed } from "./handed.ts";
 import {
@@ -459,7 +460,7 @@ function chartFaults(
   );
   faults.push(...chartClickFaults(drawing, marks, result, listed, read.plots[0]));
   faults.push(...wholeTickFaults(read, marks, drawing.options, result));
-  faults.push(...twoAxesFaults(read, drawing.options, stored));
+  faults.push(...valueAxesFaults(read, drawing.options, stored));
   for (const issue of drawing.issues ?? []) {
     if (!read.description.includes(issue.message)) {
       faults.push(`its text alternative does not say "${issue.message}"`);
@@ -508,27 +509,31 @@ function chartFaults(
 }
 
 /**
- * Faults of a chart of two value axes: each runs through zero, so a
+ * Faults of a chart of several value axes: each runs through zero, so a
  * height on one is a share of the same whole as on the other, unless a
  * person set its range (the left's `yMin` or `yMax`) or made it
  * logarithmic. Read from the ticks each axis writes, at the plot's ends,
  * to within half a pixel.
  */
-function twoAxesFaults(read: DrawingRead, options: ChartConfig, stored: StoredSettings): string[] {
+function valueAxesFaults(
+  read: DrawingRead,
+  options: ChartConfig,
+  stored: StoredSettings,
+): string[] {
   // A legend on the right writes numbers there too (a year's series): only a declared axis is one.
-  if (options.yRight === undefined) return [];
+  if (options.yRight === undefined && !options.yAxes?.length) return [];
   const plot = read.plots[0];
   const log = logAxis(options, "y");
-  const left = axisMap(read, "left", log);
-  const right = axisMap(read, "right");
-  if (plot === undefined || left === undefined || right === undefined) return [];
+  if (plot === undefined) return [];
   const set = typeof stored.yMin === "number" || typeof stored.yMax === "number";
   const faults: string[] = [];
-  for (const [side, map, own] of [
-    ["left", left, set || log],
-    ["right", right, false],
-  ] as const) {
-    if (own) continue;
+  const sides: AxisSide[] = [];
+  if (!set && !log) sides.push("left");
+  if (options.yRight) sides.push("right");
+  for (const axis of options.yAxes ?? []) sides.push(valueSide(axis.name, options));
+  for (const side of sides) {
+    const map = axisMap(read, side);
+    if (!map) continue;
     const [low, high] = [map(plot.y1), map(plot.y0)].sort((a, b) => a - b) as [number, number];
     const half = Math.abs(map(plot.y0 + 0.5) - map(plot.y0));
     if (low > half || high < -half) {
@@ -557,12 +562,6 @@ function colorsOf({ spec }: DataMark, options: ChartConfig): Set<string> {
 function ownColors(mark: DataMark, options: ChartConfig): Set<string> | undefined {
   const colors = colorsOf(mark, options);
   return colors.size > 0 ? colors : undefined;
-}
-
-/** The side of the value axis a mark is read on. */
-function sideOf({ spec }: DataMark, horizontal: boolean): AxisSide {
-  if (horizontal) return "x";
-  return spec.axis === "right" ? "right" : "left";
 }
 
 // Bars.
@@ -674,7 +673,7 @@ function barFaults(
   const horizontal = marks.some(({ spec }) => spec.orient === "y");
   const sides = new Map<AxisSide, DataMark[]>();
   for (const mark of marks) {
-    const side = sideOf(mark, horizontal);
+    const side = horizontal ? "x" : valueSide(mark.spec.axis, options);
     sides.set(side, [...(sides.get(side) ?? []), mark]);
   }
   for (const [side, own] of sides) {
@@ -1037,8 +1036,9 @@ function lineFaults(
     const stepped = typeof spec.curve === "string" && spec.curve.startsWith("step");
     // Its own runs, told from other lines' and from areas' outlines by color.
     const runs = runPoints(read, ownColors(mark, options));
-    const side = sideOf(mark, false);
-    const map = axisMap(read, side, logAxis(options, "y"));
+    const side = valueSide(mark.spec.axis, options);
+    const log = side === "left" && logAxis(options, "y");
+    const map = axisMap(read, side, log);
     let past = 0;
     for (const run of runs) {
       for (let index = 1; index < run.points.length; index++) {
@@ -1057,7 +1057,6 @@ function lineFaults(
       faults.push(`${past} points pass the plot's edge, and no issue says so`);
     }
     const { position, values } = alongOf(spec);
-    const log = logAxis(options, "y");
     // Each row's value, in its series' color, and a point at zero for each
     // measure of a row filled in for a missing period, which stands for no row.
     const expected = placedOf(mark, options, result)
@@ -1245,7 +1244,7 @@ function areaFaults(
     const polygons = [...read.polygons, ...boxes].filter(
       (polygon) => colors === undefined || colors.has(polygon.fill.toLowerCase()),
     );
-    const map = axisMap(read, sideOf(mark, false));
+    const map = axisMap(read, valueSide(mark.spec.axis, options));
     const plot = read.plots[0];
     if (map === undefined || plot === undefined) continue;
     // An area is read as far as the plot shows it: Herceg draws it from

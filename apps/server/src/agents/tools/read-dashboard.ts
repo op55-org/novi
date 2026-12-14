@@ -54,6 +54,7 @@ export function dashboardContent(
           questionId: card.questionId,
           available: card.question.available,
           title: card.question.available ? (card.overrides.title ?? card.question.name) : null,
+          drawing: card.question.available ? (card.overrides.visualization ?? null) : null,
           wiring: card.question.available
             ? card.wiring.map((wire) => ({ filterId: wire.parameterId, target: wire.target }))
             : [],
@@ -83,6 +84,7 @@ export function dashboardContent(
       description: question.description,
       query: question.query,
       visualization: question.visualization.type,
+      drawing: question.visualization,
       revision: question.revision ?? 1,
     })),
   };

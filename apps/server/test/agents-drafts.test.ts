@@ -14,7 +14,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { pruneDrafts, readDraft } from "../src/agents/drafts.ts";
 import { agentUsage, drafts, revisions } from "../src/db/schema.ts";
 import { loadUserSubject, type UserSubject } from "../src/identity/subject.ts";
-import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
+import {
+  changeAgentSettings,
+  connect,
+  makeToken,
+  structured,
+  turnOnAgents,
+} from "./support/agents.ts";
 import { buildSampleWorld, type SampleWorld } from "./support/sample-world.ts";
 import { ORIGIN } from "./support/server.ts";
 
@@ -89,6 +95,64 @@ describe("a question drafted and published", () => {
       { params: { id: answer.draft.id } },
       "not-found",
     );
+  });
+
+  it("keeps a measure’s own axis through the tools and names the choices on refusal", async () => {
+    const input = {
+      name: "Orders and totals by status",
+      query: {
+        ...world.table("orders"),
+        stages: [
+          {
+            breakouts: [{ name: "status", expr: col("status") }],
+            aggregations: [
+              { name: "count", expr: call("count", []) },
+              { name: "total", expr: call("sum", [col("total")]) },
+            ],
+          },
+        ],
+      },
+    };
+    const chart = (axis: string) => ({
+      type: "combo",
+      settings: { seriesSettings: { count: { axis } } },
+    });
+    const drafted = (await callOk(analyst, "draft_question", {
+      ...input,
+      visualization: chart("own"),
+    })) as DraftAnswer;
+    const { published } = (await callOk(analyst, "publish_draft", {
+      draftId: drafted.draft.id,
+      change: "Shows the count on its own axis.",
+    })) as { published: { id: string } };
+    const read = () => callOk(analyst, "read_question", { questionId: published.id });
+    expect(await read()).toMatchObject({
+      data: { question: { visualization: "combo", drawing: null } },
+    });
+    await changeAgentSettings(world.clients.admin, { results: "rows" });
+    try {
+      expect(await read()).toMatchObject({
+        data: { question: { visualization: "combo", drawing: chart("own") } },
+      });
+    } finally {
+      await changeAgentSettings(world.clients.admin, { results: "metadata" });
+    }
+    expect(
+      await callRefused(analyst, "draft_question", {
+        ...input,
+        visualization: chart("fourth"),
+      }),
+    ).toMatchObject({
+      error: { code: "invalid-request" },
+      data: {
+        problems: [
+          {
+            path: "visualization.settings.seriesSettings.count.axis",
+            message: expect.stringContaining("left, right, or own"),
+          },
+        ],
+      },
+    });
   });
 
   it("publishes once, however often it is called, and records the change", async () => {

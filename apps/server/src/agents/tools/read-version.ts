@@ -30,6 +30,7 @@ export const readVersion = defineTool({
             queryType: query.type,
             query,
             visualization: visualization.type,
+            drawing: visualization,
             columns: resultColumns.map(toolColumn),
             sentence: version.sentence,
           },

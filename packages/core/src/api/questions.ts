@@ -49,6 +49,11 @@ export const COLUMN_SETTINGS_KEY = "columns";
 /** Where they keep the names a person gives series: `settings.seriesSettings[series].title`. */
 export const SERIES_SETTINGS_KEY = "seriesSettings";
 
+/** A measure can share a value axis on either side or have one to itself. */
+export const seriesAxisSchema = z.enum(["left", "right", "own"]);
+/** A measure's stored choice of value axis. */
+export type SeriesAxis = z.infer<typeof seriesAxisSchema>;
+
 /** The names a person gives inside a chart's settings, by where they are kept. */
 const OWN_NAMES: readonly { key: string; what: string }[] = [
   { key: COLUMN_SETTINGS_KEY, what: "A column's name" },
@@ -57,8 +62,8 @@ const OWN_NAMES: readonly { key: string; what: string }[] = [
 
 /**
  * A visualization as a save sends it: the names a person gives columns and
- * series in its settings held to the rule for names. Read as it is stored
- * (`visualizationSchema`), whatever they hold.
+ * series held to the rule for names, and each axis to its choices. Read
+ * as stored (`visualizationSchema`) so the panel can say what it cannot use.
  */
 export const visualizationInputSchema = visualizationSchema.superRefine(
   (visualization, context) => {
@@ -67,6 +72,17 @@ export const visualizationInputSchema = visualizationSchema.superRefine(
       if (entries === null || typeof entries !== "object" || Array.isArray(entries)) continue;
       for (const [name, entry] of Object.entries(entries)) {
         if (entry === null || typeof entry !== "object" || Array.isArray(entry)) continue;
+        if (
+          key === SERIES_SETTINGS_KEY &&
+          entry.axis !== undefined &&
+          !seriesAxisSchema.safeParse(entry.axis).success
+        ) {
+          context.addIssue({
+            code: "custom",
+            message: "Choose left, right, or own for a measure’s axis.",
+            path: ["settings", key, name, "axis"],
+          });
+        }
         const title = entry.title;
         if (typeof title !== "string") continue;
         const problem = nameCharacterProblem(title, what);

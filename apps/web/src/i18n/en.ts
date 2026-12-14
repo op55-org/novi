@@ -8,7 +8,6 @@ import type { Catalog } from "./translate.ts";
  */
 export const en: Catalog = {
   ...VIZ_MESSAGES,
-  "{count} rows": { one: "{count} row", other: "{count} rows" },
   "{name} changed their password and kept {count} tokens": {
     one: "{name} changed their password and kept {count} token",
     other: "{name} changed their password and kept {count} tokens",
