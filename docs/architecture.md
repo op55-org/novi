@@ -336,7 +336,11 @@ are versioned and parsed at the database boundary.
   After republication a card or choice conflict cancels outstanding
   requests and triggers one fresh document read. Keep compatible choices
   by filter id. A failed read or another conflict waits for Reload.
-  Saved questions resolve only inside the copy. A missing table can
+  Saved queries resolve only inside the copy. When the saved SQL and
+  tags still match, a visit takes the columns remembered by its latest
+  signed-in run, including for a source question in the trash. If the
+  question has changed or been deleted, the published SQL keeps its
+  own columns. A visit never updates a question. A missing table can
   prevent one card from running while the others still answer.
 
 ## Queries

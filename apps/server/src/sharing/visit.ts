@@ -9,7 +9,7 @@ import {
   type PublicPage,
   publicPageSchema,
 } from "@novi/core";
-import { parameterFilter } from "@novi/query";
+import { parameterFilter, sameExpr } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
 import type { openPublicLink } from "../access/public-links.ts";
 import type { QuestionRow } from "../content/items.ts";
@@ -54,7 +54,14 @@ class PublishedScope extends QueryScope {
   }
   override async stored(id: string): Promise<StoredQuestion | undefined> {
     const row = this.#rows.get(id);
-    return row ? { row, trashed: false } : undefined;
+    if (!row) return undefined;
+    // Only the columns of this exact SQL are live. Keep the published query,
+    // placement and revision even when the saved question moved or was edited.
+    if (row.query.type === "native") {
+      const live = await super.stored(id);
+      if (live && sameExpr(row.query, live.row.query)) row.resultColumns = live.row.resultColumns;
+    }
+    return { row, trashed: false };
   }
   override async canViewQuestion(row: QuestionRow) {
     return this.#rows.get(row.id) === row;
