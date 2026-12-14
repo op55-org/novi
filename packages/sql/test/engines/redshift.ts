@@ -19,6 +19,7 @@ type Query = (text: string, values: readonly SqlParam[]) => Promise<unknown[][]>
 
 interface Session {
   query: Query;
+  names(text: string, params?: readonly SqlParam[]): Promise<string[]>;
   close(): Promise<void>;
 }
 
@@ -45,6 +46,11 @@ async function standIn(): Promise<Session> {
       });
       return result.rows;
     },
+    async names(text, params = []) {
+      return (await db.query(onPostgres(text), [...params], { rowMode: "array" })).fields.map(
+        (field) => field.name,
+      );
+    },
     close: () => db.close(),
   };
 }
@@ -65,6 +71,11 @@ async function cluster(url: string): Promise<Session> {
         types: PG_TYPES,
       });
       return result.rows;
+    },
+    async names(text, params = []) {
+      return (await client.query({ text, values: [...params], rowMode: "array" })).fields.map(
+        (field) => field.name,
+      );
     },
     close: () => client.end(),
   };
@@ -91,6 +102,7 @@ async function open(): Promise<Engine> {
     inProcess: url === undefined || url === "",
     create: (table, columns, rows) =>
       createWith(session.query, qualified(OWN_SCHEMA, table), columns, rows),
+    names: session.names,
     raw: (text, params) => session.query(text, params),
     async close() {
       await clear();

@@ -927,12 +927,38 @@ native queries in its own languages only.
 
 A native question's columns are known only from running it: a run of the
 saved question with no values for its tags stores them, for the revision of
-the query it ran, when they differ from those stored. Changing its query
-clears them, and a question built on one whose columns are not known for
-its current query is refused with "run it first", since a question built
-on SQL reads its columns by position. Clients never write columns. A
-structured question's stored columns are `describe()`'s, refreshed the
-same way when a sync changed its tables; runs never read them.
+the query it ran, when they differ from those stored. Each keeps the exact
+name the driver reported (`reportedName`), even a blank or a duplicate,
+beside its unique name in Novi. A change of type in the database is known
+only when the SQL question itself runs again. Run it again without tag
+values to refresh the types. Changing the SQL clears its columns. A
+question built on one whose columns are unknown asks the person to run
+the SQL first. Clients never write columns. A structured question's
+stored columns are `describe()`'s, refreshed the same way when a sync
+changed its tables. Runs never read them.
+
+A question built on SQL selects just the outputs it reads, including
+those used by filters, joins, groups and sorts. The compiler qualifies
+and quotes each reported name before giving it an internal alias
+(`d0."orders" AS c0`). The names survive reordering, additions and
+removal of unused outputs. Selecting by name costs no extra statement.
+If binding the statement fails, the server can ask what the SQL returns
+now. A missing or ambiguous name gets a message naming the question and
+telling the person to run it again or ask its maintainer. An unrelated
+failure keeps its own error.
+
+Where a name cannot identify one output, the compiler gives the common
+table expression a column list. Examples include blank or repeated names,
+names the engine itself can make up for repeats, and stored columns
+without `reportedName`. Before trusting positions, the server asks for
+the output names without reading result rows (`describeNative`). The
+count and names in order must match, and so must the base types where
+both runs declare them. SQLite can infer an expression's type only from
+its values. Two outputs with identical names and types cannot be told
+apart this way. Give each a distinct alias in the SQL to make it safe
+to move independently. Each check, including those on failure, runs
+once per distinct SQL question in the statement, on its connection
+and within its deadline. The graph admits at most 32 saved questions.
 
 ### Parameters
 
@@ -1364,9 +1390,9 @@ written in, registered with the server as one entry
 - SQLite and DuckDB run in [engine hosts](#engine-hosts). The server
   can stop either, including during a single native step.
 - DuckDB uses no disk when a query outgrows its memory limit, unless its
-  form turns that on: queries may then write to the source's work folder
-  under Novi's data directory, within DuckDB's own cap on temporary space,
-  and the folder is emptied when the source opens and closes.
+  form turns that on. Each host then has its own folder under the
+  source's work folder and its own cap on temporary space. Opening or
+  closing an instance empties only its folder.
 - Limits: a pool size per source and server (the form's own setting),
   and the run gate's: a person's runs on a server, and a source's
   statements at once, all servers together, by class of work
@@ -1417,15 +1443,17 @@ nothing sent to a host waits there for another run. Each pull
 says what room the run has left: the host hands over the rows of its
 batch that fit and keeps the rest, and where the first does not fit it
 hands over none and says what that row needs, which the run asks for
-before it pulls again. The server counts each row as it arrives.
+before it pulls again. The host gives up each batch as it hands it
+over, including the first rows used to describe columns. The server
+counts each row as it arrives.
 Advanced serialization preserves bigint and binary lengths. Each side
 can ask the other a question while a call is pending. The server keeps
 the signal and clock, and counts the stop until it is confirmed.
 
 - SQLite has one process per open pool member. A cancellation or time
   limit kills just that member. Its exit confirms the stop.
-- DuckDB shares one instance and process across the connections of
-  one pool. A stop interrupts just that connection. If its driver fails
+- DuckDB ordinarily shares one instance and process across a pool's
+  connections. A stop interrupts just that connection. If its driver fails
   to confirm within two seconds the server kills the host. Other
   cursors there fail with instructions to run the question again.
   A synced copy uses this same driver with just its own file.
@@ -1443,15 +1471,46 @@ the signal and clock, and counts the stop until it is confirmed.
   Cursors never continue in a replacement. Only another request starts
   one. Repeated startup failures of one data source back off from
   250 ms to five seconds, and delay no other data source's start.
+  A writer backs off by data source across sync passes, a sample
+  database by destination file, a combining step by the question's
+  execution key, and a version check on its own. Each reports an
+  unexpected exit to its caller for the operator's log.
   An unused pool member closes after 30 seconds. If the server dies,
   the host exits on disconnect. A separate thread watches the parent
   and resident memory even when a native call blocks the event loop.
   See [running Novi](running.md#engine-hosts) for capacity planning.
 - A data source's host that ends without a run or its pool ending it,
   or that the server ends for not answering, is told to the server
-  (`ConnectContext.engineEnded`), which writes the data source, how
-  the process ended, and how many calls failed to its log. A stop that
-  kills a member is an ordinary end and is not written.
+  (`ConnectContext.engineEnded`). The server logs the source, how
+  the process ended, the counts of calls waiting and people running,
+  and whether the host ran apart. A stop that kills an exclusive
+  member is an ordinary end and is not written.
+
+**Running apart.** When a shared engine ends unexpectedly, every
+person with a statement in that process runs apart on that source
+for ten minutes from the exit. This includes a person alone, and
+another exit in their own host starts their ten minutes again. No
+attempt is made to identify which statement caused the exit.
+
+- The server keeps the person with the execution starter's pool
+  lease, through any outstanding stop. The run id covers a column
+  check, the statement and a retry. Downloads, value lists, windows,
+  background refreshes and inputs of combined questions use the same
+  rule. Agents and sessions count as their person. A run joining an
+  execution shares its failure but puts no statement in the host.
+- The driver reports the run ids still in the process, including
+  cursors between pulls, before releasing its turns. The connection
+  manager maps these to people and gives each an opaque key. The
+  driver asks for the key at admission and checks it after opening,
+  so a run queued before the exit also runs apart. Neither people nor
+  keys go to a child.
+- A `HostGroup` belongs to one source on this server across changes
+  of settings and published copies. It admits a run to the ordinary
+  host or to a host for its key alone, within the pool's `atOnce`.
+  At most two extra hosts exist. An idle one can make way for another
+  key, with its exit awaited before starting the replacement. Waiting
+  uses the run's own time and holds no result room. A run waiting for
+  its first room gives back both its turn and its place in the host.
 
 #### Files and access
 
@@ -2882,7 +2941,10 @@ inputs that are the same query of the same data source are one. The rest
 is the question from the first join of another data source on, each input
 read as a saved question (`input:1`, `input:2`, …), and each combined
 saved question it is built on read whole, its own rest beside it
-(`QueryPlan.questions`). A filter moves whole, and only as follows:
+(`QueryPlan.questions`). An input built on SQL binds the SQL question's
+columns at its data source. The rest reads the resulting table by the
+aliases assigned when loading that very input (`i1.c0`, `i1.c1`, …).
+A filter moves whole, and only as follows:
 
 | A filter that reads | Moves into | Only where |
 | --- | --- | --- |
@@ -3529,18 +3591,11 @@ missing.
   remembered columns serve (its last run without values); without
   either, the window says to run the SQL first. The reading holds a
   digest of those its first window took, and a window with others is
-  refused as expired. What the database returns can change under the
-  same text (a view replaced, a column dropped), so before a window's or
-  a download's statement runs, the same connection runs the text as a
-  subquery limited to no rows (`describeNative`), which the engine plans
-  and does not read, and its columns are compared with those it is read
-  with (`columnsStand`): as many, by the same names, and of the same
-  type where the engine declares one (SQLite types an expression by its
-  values, which such a statement has none of). A difference, or text
-  that no longer runs, ends the reading as out of date, and Refresh runs
-  the SQL again. Where its columns share a name, which MariaDB and MySQL
-  refuse in a subquery, they are told by position, as the window reads
-  them: their number and types.
+  refused as expired. A window and a download in its order read every
+  sealed column by the same rule as a question built on SQL. A column
+  moved keeps its heading, and an added column is left out. A missing
+  name or a failed check of positions ends the reading as out of date.
+  Refresh runs the SQL again.
 - A place is compiled as the order's keys compared with its values, key by
   key, each in its key's direction with missing values last (`k1 > v1 OR
   (k1 = v1 AND k2 > v2)`, and so on), every value bound. A time is

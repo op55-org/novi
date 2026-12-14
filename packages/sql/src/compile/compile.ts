@@ -9,6 +9,7 @@ import {
   type ResolvedQuery,
 } from "@novi/query";
 import type { Dialect } from "../dialect.ts";
+import { bindNative, type NativeRead } from "../native/columns.ts";
 import {
   isNumberOutOfRange,
   isStatementTooLarge,
@@ -40,6 +41,8 @@ export interface CompiledQuery {
   columns: QueryColumn[];
   /** How each column's driver values are to be read. */
   decoding: ColumnDecoding[];
+  /** SQL questions this statement reads. Check every positional read before execution. */
+  native?: NativeRead[];
 }
 
 export type CompileResult =
@@ -127,8 +130,8 @@ function compileStatement(
   const select = compiler.query(resolved, true, maxRows);
   if (statement.diagnostics.length > 0) return { ok: false, diagnostics: statement.diagnostics };
 
-  const body =
-    compiler.ctes.length > 0 ? sql`WITH ${join(compiler.ctes, ",\n")}\n${select.sql}` : select.sql;
+  const { ctes, reads } = bindNative(compiler.native, dialect);
+  const body = ctes.length > 0 ? sql`WITH ${join(ctes, ",\n")}\n${select.sql}` : select.sql;
   const rendered = render(body, dialect);
   const count = rendered.params.length;
   if (count > dialect.maxParams) {
@@ -165,6 +168,7 @@ function compileStatement(
   });
   return {
     ok: true,
+    ...(reads.length ? { native: reads } : {}),
     request: { kind: "sql", text: rendered.text, params: rendered.params, kinds: rendered.kinds },
     columns,
     decoding,
@@ -181,8 +185,10 @@ export function compile(
   options: CompileOptions,
 ): CompiledQuery {
   const result = tryCompile(resolved, dialect, options);
-  if (result.ok)
-    return { request: result.request, columns: result.columns, decoding: result.decoding };
+  if (result.ok) {
+    const { ok: _, ...compiled } = result;
+    return compiled;
+  }
   const first = result.diagnostics[0];
   const unsupported = result.diagnostics.every(
     (diagnostic) => diagnostic.code === "unsupported-function",

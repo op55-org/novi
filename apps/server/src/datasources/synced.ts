@@ -31,6 +31,7 @@ import { WouldRepeat } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { copyInputs, failFiles, publishFiles, reportFileRows } from "../uploads/copy.ts";
 import { copyFolder, datasourceSecret } from "./connections.ts";
+import { engineWarning } from "./engine-hosts.ts";
 import { advanceMetadataGeneration } from "./metadata.ts";
 import { MAX_UNENDED_PASSES, SYNC_JOB_TIMEOUT_MS, SYNC_ROUND_MS, type SyncHold } from "./sync.ts";
 import { claimSyncFolder, copyNotFound, ownsSyncFolder } from "./sync-folder.ts";
@@ -595,6 +596,10 @@ async function syncHeld(
         base,
         tempDirectory: join(folder, `${file}.tmp`),
         files: inputs?.paths,
+      },
+      {
+        of: datasourceId,
+        ended: engineWarning(services.logger, "writing a synced copy", datasourceId),
       },
       (rows) => {
         latest = { ...latest, rows };

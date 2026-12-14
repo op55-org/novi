@@ -46,7 +46,7 @@ export interface ConnectContextOptions {
    */
   languages?: Readonly<Record<string, NativeSyntax>> | undefined;
   /** The data source's own folder for temporary files (`ConnectContext.workDirectory`). */
-  workDirectory?: (() => Promise<string>) | undefined;
+  workDirectory?: ConnectContext["workDirectory"];
   /** Name resolution, for tests. The system resolver when absent. */
   lookup?: HostLookup | undefined;
 }

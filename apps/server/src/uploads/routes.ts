@@ -19,6 +19,7 @@ import {
   uploadImpact,
   uploadPermissions,
 } from "../access/uploads.ts";
+import { engineWarning } from "../datasources/engine-hosts.ts";
 import { advanceMetadataGeneration, holdSource } from "../datasources/metadata.ts";
 import { queueSync } from "../datasources/sync.ts";
 import type { Executor } from "../db/database.ts";
@@ -153,6 +154,10 @@ async function review(
     },
     signal,
     Math.min(300000, services.pipeline.limits.timeoutMs),
+    {
+      of: row.source,
+      ended: engineWarning(services.logger, "reading an uploaded file", row.source),
+    },
   );
   const { reading, problems } = sample;
   const accountOf = await account(services, services.db, user, row, reading);

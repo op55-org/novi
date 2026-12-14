@@ -171,6 +171,8 @@ export interface Waiter {
   signal: AbortSignal;
   /** When its own time is up, as `Date.now()` milliseconds: it leaves with `query-timeout`. */
   deadline: number;
+  /** Where its own time ran out, if the starter was still waiting for its engine. */
+  timeout?: () => NoviError;
   /** Told what the execution is doing, at once and on each change. */
   onState?: ((state: RunState) => void) | undefined;
   /** Told that its deadline moved later by `ms`: the execution waited for a turn (`ExecutionControl.pause`). */
@@ -286,7 +288,7 @@ export class Executions {
       const limit = () => {
         clearTimeout(timer);
         timer = setTimeout(
-          () => leave(stoppedError("timeout")),
+          () => leave(waiter.timeout?.() ?? stoppedError("timeout")),
           Math.max(0, deadline - Date.now()),
         );
         timer.unref?.();

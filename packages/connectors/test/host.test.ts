@@ -7,7 +7,10 @@ import { BATCH_BYTES } from "../src/batch-bytes.ts";
 import {
   createConnectContext,
   type EngineEnd,
+  HostGroup,
   hostedDriver,
+  type RunOptions,
+  type SourceEngineEnd,
   type StopOutcome,
   sqliteDriver,
 } from "../src/index.ts";
@@ -38,6 +41,192 @@ function alive(pid: number) {
 }
 
 describe("a hosted driver", { timeout: 15000 }, () => {
+  it("shares one process per key and keeps unkeyed runs apart from them", async () => {
+    const connection = await registration().connect(
+      {},
+      {
+        ...context,
+        engineKey: (id) => id.split("-")[0] || undefined,
+      },
+    );
+    const run = (runId: string) => connection.run({ kind: "ok" }, { ...options(), runId });
+    try {
+      const [a, a2, b, unkeyed, unkeyed2] = await Promise.all(
+        ["a-1", "a-2", "b-1", "-1", "-2"].map(run),
+      );
+      expect(a?.engineId).toBe(a2?.engineId);
+      expect(unkeyed?.engineId).toBe(unkeyed2?.engineId);
+      expect(new Set([a?.engineId, b?.engineId, unkeyed?.engineId]).size).toBe(3);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("bounds hosts apart across pools, waits without room and gives up a cancelled place", async () => {
+    const waiting = new Set<string>();
+    const group = {
+      ...context,
+      hosts: new HostGroup(),
+      engineKey: (id: string) => (id === "ordinary" ? undefined : id),
+      waitingForEngine(id: string, message: string | undefined) {
+        if (message) waiting.add(id);
+        else waiting.delete(id);
+      },
+    };
+    const driver = registration();
+    const old = await driver.connect({}, group);
+    const current = await driver.connect({}, group);
+    const run = (runId: string, extra: Partial<RunOptions> = {}) =>
+      current.run({ kind: "ok" }, { ...options(), runId, ...extra });
+    try {
+      const a = await old.run({ kind: "ok" }, { ...options(), runId: "a" });
+      const b = await run("b");
+      const room = new RecordingRoom(BATCH_BYTES);
+      const abort = new AbortController();
+      const cancelled = run("c", { room, signal: abort.signal });
+      const queued = waiting.has("c");
+      abort.abort();
+      await expect(cancelled).rejects.toMatchObject({ code: "query-cancelled" });
+      expect(queued).toBe(true);
+      expect(waiting.size).toBe(0);
+      await expect(run("d", { room, timeoutMs: 50 })).rejects.toMatchObject({
+        code: "query-timeout",
+        message: expect.stringContaining("waiting for this data source"),
+      });
+      const waitingForA = run("e", { room });
+      const ordinary = await run("ordinary");
+      expect(waiting).toEqual(new Set(["e"]));
+      expect(room.firsts).toBe(0);
+      await a.batches[Symbol.asyncIterator]().return?.();
+      const e = await waitingForA;
+      expect(room.firsts).toBe(1);
+      expect(waiting.size).toBe(0);
+      expect(alive(Number(a.engineId))).toBe(false);
+      expect(new Set([e.engineId, b.engineId, ordinary.engineId]).size).toBe(3);
+    } finally {
+      await Promise.all([old.close(), current.close()]);
+    }
+  });
+
+  it("reports just the runs in a host apart, even between pulls", async () => {
+    const ends: SourceEngineEnd[] = [];
+    const connection = await registration().connect(
+      {},
+      {
+        ...context,
+        engineKey: (id) => id[0],
+        engineEnded: (end) => ends.push(end),
+      },
+    );
+    const run = (runId: string) => connection.run({ kind: "ok" }, { ...options(), runId });
+    try {
+      const a = await run("a1");
+      const done = await run("a2");
+      await done.batches[Symbol.asyncIterator]().return?.();
+      const b = await run("b1");
+      const another = await run("a3");
+      process.kill(Number(a.engineId), "SIGKILL");
+      await expect.poll(() => ends.length).toBe(1);
+      expect(ends).toEqual([
+        expect.objectContaining({
+          apart: true,
+          shared: true,
+          waiting: 0,
+          runIds: ["a1", "a3"],
+        }),
+      ]);
+      await expect(another.batches[Symbol.asyncIterator]().next()).rejects.toMatchObject(restarted);
+      expect((await b.batches[Symbol.asyncIterator]().next()).done).toBe(false);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("checks the key again when an engine ends before a waiting run's turn", async () => {
+    let key: string | undefined;
+    const driver = hostedDriver(sqliteDriver(), {
+      entry: new URL("./support/host-engine.ts", import.meta.url),
+      languages: [],
+      configure: () => ({ atOnce: 1 }),
+    });
+    const connection = await driver.connect(
+      {},
+      {
+        ...context,
+        engineKey: () => key,
+        engineEnded: () => {
+          key = "apart";
+        },
+      },
+    );
+    try {
+      const first = await connection.run({ kind: "ok" }, options());
+      const queued = connection.run({ kind: "ok" }, options());
+      process.kill(Number(first.engineId), "SIGKILL");
+      const next = await queued;
+      await next.batches[Symbol.asyncIterator]().return?.();
+      expect((await connection.test()).version).not.toBe(next.engineId);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("checks the key again once its host has opened, and moves a run set apart meanwhile", async () => {
+    let key: string | undefined;
+    let stalled = false;
+    let open = () => {};
+    const held = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const connection = await registration().connect(
+      {},
+      {
+        ...context,
+        engineKey: (id) => (id === "moved" ? key : undefined),
+        // The first host's opening waits here, as a slow engine's would.
+        resolveFile: async (path: string) => {
+          if (path === "file" && !stalled) {
+            stalled = true;
+            await held;
+          }
+          return path;
+        },
+      },
+    );
+    try {
+      const moved = connection.run({ kind: "ok" }, { ...options(), runId: "moved" });
+      await expect.poll(() => stalled).toBe(true);
+      key = "apart";
+      open();
+      const apart = await moved;
+      const ordinary = await connection.run({ kind: "ok" }, { ...options(), runId: "other" });
+      expect(apart.engineId).not.toBe(ordinary.engineId);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("gives back a host apart before waiting for room and retires it when idle", async () => {
+    const connection = await registration(80).connect({}, { ...context, engineKey: (id) => id });
+    const room = new RecordingRoom(BATCH_BYTES, { notYet: 1 });
+    try {
+      const waiting = connection.run({ kind: "ok" }, { ...options(), runId: "a", room });
+      await room.turning();
+      const b = await connection.run({ kind: "ok" }, { ...options(), runId: "b" });
+      const c = await connection.run({ kind: "ok" }, { ...options(), runId: "c" });
+      await b.batches[Symbol.asyncIterator]().return?.();
+      room.offer();
+      const a = await waiting;
+      expect(room.firsts).toBe(2);
+      expect(a.engineId).not.toBe(c.engineId);
+      await a.batches[Symbol.asyncIterator]().return?.();
+      await expect.poll(() => alive(Number(a.engineId))).toBe(false);
+      expect(alive(Number(c.engineId))).toBe(true);
+    } finally {
+      await connection.close();
+    }
+  });
+
   it("receives no server environment, has its own heap and asks in both directions one batch at a time", async () => {
     const seen: string[] = [];
     vi.stubEnv("NOVI_HOST_CANARY", "server-only");
@@ -202,7 +391,9 @@ describe("a hosted driver", { timeout: 15000 }, () => {
     const dying = await driver.connect({ die: true }, told);
     await expect(dying.test()).rejects.toMatchObject(restarted);
     await dying.close();
-    expect(ends).toEqual([{ cause: "ended", code: 1, signal: null, waiting: 1 }]);
+    expect(ends).toEqual([
+      { cause: "ended", code: 1, signal: null, waiting: 1, shared: true, apart: false, runIds: [] },
+    ]);
 
     const connection = await driver.connect({}, told);
     try {
@@ -214,7 +405,15 @@ describe("a hosted driver", { timeout: 15000 }, () => {
       process.kill(Number(handle.engineId), "SIGKILL");
       await expect(next).rejects.toMatchObject(restarted);
       expect(ends.slice(1)).toEqual([
-        { cause: "ended", code: null, signal: "SIGKILL", waiting: 1 },
+        {
+          cause: "ended",
+          code: null,
+          signal: "SIGKILL",
+          waiting: 1,
+          shared: true,
+          apart: false,
+          runIds: [TEST_RUN],
+        },
       ]);
 
       // A statement whose stop is not answered, in a host that has started: the server ends
@@ -229,7 +428,15 @@ describe("a hosted driver", { timeout: 15000 }, () => {
       ).rejects.toMatchObject({ code: "query-timeout" });
       await expect(stops[0]).resolves.toEqual({ confirmed: true });
       expect(ends.slice(2)).toEqual([
-        { cause: "unresponsive", code: null, signal: "SIGKILL", waiting: 2 },
+        {
+          cause: "unresponsive",
+          code: null,
+          signal: "SIGKILL",
+          waiting: 2,
+          shared: true,
+          apart: false,
+          runIds: [TEST_RUN],
+        },
       ]);
 
       // A host its pool closes is an ordinary end.

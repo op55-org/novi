@@ -1,4 +1,5 @@
 import { type EngineHost, GRACE_MS, HostLauncher } from "../host/process.ts";
+import type { EngineWork } from "../types.ts";
 import type { SampleOptions } from "./delimited.ts";
 import {
   type CopyDeclaration,
@@ -31,9 +32,13 @@ export class WorkingCopy {
     this.#progress = progress;
   }
 
-  /** Open or resume a working file, giving the writer only the copy's settings. */
+  /**
+   * Open or resume a working file, giving the writer only the copy's settings.
+   * `report` hears how many rows the writer has read of the files it was given.
+   */
   static async open(
     options: WorkingCopyOptions,
+    work: EngineWork = { of: options.file },
     report?: (rows: number) => void,
   ): Promise<WorkingCopy> {
     let progress: Progress = { rows: 0, tablesDone: 0 };
@@ -43,6 +48,7 @@ export class WorkingCopy {
       async (child) => {
         progress = await child.pipe.call("open", options);
       },
+      work,
     );
     return new WorkingCopy(options.file, host, progress);
   }
@@ -103,8 +109,13 @@ export class WorkingCopy {
 }
 
 /** Preview in a disposable writer with no working copy and only one file. */
-export async function previewFile(options: SampleOptions, signal: AbortSignal, timeoutMs: number) {
-  const host = await launcher.start(WIDEST_WRITER_MB, {}, async () => {}, { signal });
+export async function previewFile(
+  options: SampleOptions,
+  signal: AbortSignal,
+  timeoutMs: number,
+  work: EngineWork = { of: options.file },
+) {
+  const host = await launcher.start(WIDEST_WRITER_MB, {}, async () => {}, { ...work, signal });
   const stop = () => void host.kill();
   signal.addEventListener("abort", stop, { once: true });
   try {
