@@ -995,7 +995,10 @@ It holds company data in plain files. The `uploads` subfolder holds both
 parts and original inputs needed to rebuild tables, under generated ids.
 An unused reservation lasts two minutes. Each received part and final
 assembly give a draft an hour. At most three uploads per
-person and twelve in all can be active. Each server also limits concurrent
+person and twelve in all can be active. Leaving the upload page gives a
+draft back at once; closing its tab leaves it for the hour, and a person
+whose three places are all held by such drafts is told that their own
+uploads are unfinished and when they are cleared. Each server also limits concurrent
 receivers to three per person and twelve in all, preview writers to two
 per person and four in all. A preview or file read uses a private DuckDB
 reader with a 384 MB memory setting in addition to the copy writer when

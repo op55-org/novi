@@ -86,7 +86,19 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
       },
     });
     const file = { body: { size: 1, fileName: "y.csv" } };
-    expect((await another.call(routes.begin, file)).status).toBe(429);
+    // Whoever holds three drafts is told so; whoever holds none is told that others are uploading.
+    const message = (answer: { body: unknown }) =>
+      (answer.body as { error?: { message?: string } }).error?.message;
+    const own = await reserve("admin", 0);
+    expect([own.status, message(own)]).toEqual([
+      429,
+      "You have uploads that are not finished. Finish or cancel one where it is open, or try again later: an unfinished upload is cleared after an hour.",
+    ]);
+    const refused = await another.call(routes.begin, file);
+    expect([refused.status, message(refused)]).toEqual([
+      429,
+      "Other files are being uploaded. Wait for one to finish and try again.",
+    ]);
     for (const { id, person } of all)
       if (id) {
         expect((await progress(id, 1, person)).stage).toBe("sending");

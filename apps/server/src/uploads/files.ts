@@ -136,11 +136,14 @@ export async function begin(
   return transaction(services.db, async (tx) => {
     const settings = await holdUploads(tx);
     const active = await tx
-      .select({ user: uploads.userId })
+      .select({ user: uploads.userId, stage: uploads.stage })
       .from(uploads)
       .where(and(live, inArray(uploads.stage, ["sending", "ready", "reading", "published"])));
-    if (active.length >= 12 || active.filter((a) => a.user === user.userId).length >= 3)
-      throw busy();
+    const own = active.filter((a) => a.user === user.userId);
+    // Waiting frees a place only while a file is being read: a draft the person left stays until it is cleared.
+    if (own.length >= 3)
+      throw own.some((a) => a.stage === "sending" || a.stage === "ready") ? unfinished() : busy();
+    if (active.length >= 12) throw busy();
     const source = await ensureSource(services, tx, user, settings.source);
     const [copy] = await tx
       .select({ bytes: syncedCopies.bytes })
@@ -181,6 +184,12 @@ export const busy = () =>
   new NoviError(
     "rate-limited",
     "Other files are being uploaded. Wait for one to finish and try again.",
+  );
+/** The person's own drafts hold their places, and nothing anyone else finishes will free one. */
+export const unfinished = () =>
+  new NoviError(
+    "rate-limited",
+    "You have uploads that are not finished. Finish or cancel one where it is open, or try again later: an unfinished upload is cleared after an hour.",
   );
 /** Conflicting table or audience change. */
 export const changed = () =>
