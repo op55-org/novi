@@ -1,4 +1,10 @@
-import { COLUMN_SETTINGS_KEY, type Json, SERIES_SETTINGS_KEY } from "@novi/core";
+import {
+  COLUMN_SETTINGS_KEY,
+  type Json,
+  SERIES_SETTINGS_KEY,
+  type SeriesAxis,
+  seriesAxisSchema,
+} from "@novi/core";
 import { isColor } from "./colors.ts";
 import { columnNamed, type VizColumn } from "./columns.ts";
 import type { SettingIssue, StoredSettings } from "./contracts.ts";
@@ -312,8 +318,8 @@ export interface SeriesSettings {
   color?: string | undefined;
   /** In a combo chart: drawn as bars, a line, or an area. */
   display?: "bar" | "line" | "area" | undefined;
-  /** In a combo chart: on the left or right axis. */
-  axis?: "left" | "right" | undefined;
+  /** A measure's value axis in a combined chart or a line chart. */
+  axis?: SeriesAxis | undefined;
 }
 
 /** Per-series settings by series key. Series come and go with the data, so none are dropped. */
@@ -332,8 +338,11 @@ export function readSeriesSettings(
     if (entry.display === "bar" || entry.display === "line" || entry.display === "area") {
       settings.display = entry.display;
     } else if (set("display")) reader.wrongEntry(key, name, "display", null);
-    if (entry.axis === "left" || entry.axis === "right") settings.axis = entry.axis;
-    else if (set("axis")) reader.wrongEntry(key, name, "axis", null);
+    if (set("axis")) {
+      const axis = seriesAxisSchema.safeParse(entry.axis);
+      if (axis.success) settings.axis = axis.data;
+      else reader.wrongEntry(key, name, "axis", null);
+    }
     return settings;
   });
 }
@@ -502,6 +511,7 @@ export const seriesSection = (options: { combo?: boolean; axis?: boolean } = {})
       options: [
         { value: "left", label: "Left" },
         { value: "right", label: "Right" },
+        { value: "own", label: "Its own" },
       ],
     });
   }

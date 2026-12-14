@@ -142,6 +142,7 @@ export {
   rowsMeeting,
 } from "./issues.ts";
 export { noticesOf, noticeTexts } from "./notices.ts";
+export { omissionNotices } from "./omissions.ts";
 export { PAIR_LABEL, pairKey, pairName, pairOf, seriesPair } from "./pairs.ts";
 export type {
   BandsControl,

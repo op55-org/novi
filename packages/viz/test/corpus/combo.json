@@ -147,7 +147,7 @@
               },
               {
                 "mark": {
-                  "axis": "left",
+                  "axis": "right",
                   "color": "#e0464f",
                   "continuity": { "maxGap": { "milliseconds": 4185000000 } },
                   "curve": "linear",
@@ -181,7 +181,7 @@
               },
               {
                 "mark": {
-                  "axis": "left",
+                  "axis": "Average of Total",
                   "color": "#c18300",
                   "continuity": { "maxGap": { "milliseconds": 4185000000 } },
                   "curve": "linear",
@@ -241,7 +241,20 @@
             },
             "timeZone": "UTC",
             "x": { "show": true, "ticks": { "finest": "month" } },
-            "y": { "format": { "maximumFractionDigits": 1, "notation": "compact" }, "show": true }
+            "y": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "show": true,
+              "zero": true
+            },
+            "yAxes": [
+              {
+                "format": { "maximumFractionDigits": 2 },
+                "name": "Average of Total",
+                "place": { "side": "right" },
+                "zero": true
+              }
+            ],
+            "yRight": { "ticks": { "finest": 1 }, "zero": true }
           },
           "series": [
             { "color": "#1f8fc8", "key": "sum_total", "label": "Sum of Total" },
