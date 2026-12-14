@@ -1457,8 +1457,9 @@ An address means one IPv4 address or an IPv6 /64.
 | Page, card and filter requests at one link from all addresses | 1,800 |
 
 A refusal gives the number of seconds to wait in `Retry-After`.
-All visitors at one link share one person's query limits, separate from
-the publisher. The visitor can retry a busy card.
+All visitors at one link share one person's query limits and share of
+result memory, separate from the publisher. If a card cannot get a turn
+or enough room for its answer, the visitor sees **Busy** and can retry.
 
 An idle page does not check for changes. If a visitor requests a card or
 filter list after the copy changes, the page loads the current copy once

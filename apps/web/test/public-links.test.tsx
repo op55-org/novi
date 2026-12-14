@@ -540,18 +540,28 @@ describe("a visitor", () => {
     await screen.findByRole("heading", { name: "After" });
     expect(wire.callsTo("GET", /page$/)).toHaveLength(2);
   });
-  it("waits for a manual retry on busy and replaces everything when the link closes", async () => {
-    const wire = visitor();
-    wire.interrupt("POST", /run$/, () => refuse(429, "rate-limited", "Try again in 10 seconds."));
-    render(<PublicView token={token} />);
-    await screen.findByText("Busy. Try again in a moment.");
-    expect(wire.callsTo("POST", /run$/)).toHaveLength(1);
-    wire.interrupt("POST", /run$/, () => refuse(404, "not-found", CLOSED_LINK));
-    click("Retry");
-    await screen.findByText(CLOSED_LINK);
-    expect(screen.queryByRole("heading")).toBeNull();
-    expect(screen.queryByRole("button")).toBeNull();
-  });
+  it.each(["request", "stream"])(
+    "offers Retry when the %s is busy and closes on revocation",
+    async (when) => {
+      const wire = visitor();
+      wire.interrupt("POST", /run$/, () =>
+        when === "request"
+          ? refuse(429, "rate-limited", "Try again in 10 seconds.")
+          : ok({
+              type: "error",
+              error: { code: "rate-limited", message: "Busy. Try again in a moment." },
+            }),
+      );
+      render(<PublicView token={token} />);
+      await screen.findByText("Busy. Try again in a moment.");
+      expect(wire.callsTo("POST", /run$/)).toHaveLength(1);
+      wire.interrupt("POST", /run$/, () => refuse(404, "not-found", CLOSED_LINK));
+      click("Retry");
+      await screen.findByText(CLOSED_LINK);
+      expect(screen.queryByRole("heading")).toBeNull();
+      expect(screen.queryByRole("button")).toBeNull();
+    },
+  );
 });
 
 describe("public link settings", () => {

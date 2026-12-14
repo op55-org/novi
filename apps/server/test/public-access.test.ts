@@ -44,7 +44,12 @@ for (const database of CLUSTER_DATABASES)
         database,
         statementLimit: 6,
         delayMs: 5,
-        runLimits: { perUser: 1 },
+        runLimits: {
+          perUser: 1,
+          userTurnQueueLength: 0,
+          queueWaitMs: 1000,
+          resultGrantBytes: 256 * 1024,
+        },
       });
       admin = on.client(0, "admin");
       maker = (await admin.me()).user.id;
@@ -166,6 +171,64 @@ for (const database of CLUSTER_DATABASES)
       30000,
     );
 
+    it("charges the link for its first grant and growth, and reports Busy for a full share or turn", async () => {
+      const { memory, turns, limits } = server(0).novi.services.pipeline;
+      const { id } = await admin.ok(questionRoutes.create, {
+        body: {
+          name: "A wide answer",
+          collectionId: ROOT_COLLECTION_ID,
+          query: on.native("select 'wide' as n"),
+        },
+      });
+      const wide = await makeLink(admin, { kind: "question", id });
+      const guest = visitor(0);
+      const page = await guest.ok(visit.page, {}, wide.options);
+      const read = () => answer(guest, wide, page.publicationId, page.cards[0]?.id ?? "");
+      const person = `link:${wide.id}`;
+      const signal = new AbortController().signal;
+      const busy = "Busy. Try again in a moment.";
+      const turn = await turns.take(person, signal);
+      try {
+        expect(await read()).toBe(busy);
+      } finally {
+        turn.end();
+      }
+
+      // Half the server is one person's share. There is still room for the publisher.
+      const full = await memory.reserve(person, limits.heldResultBytes / 2, signal);
+      const before = on.source.gaveBack;
+      try {
+        expect(await read()).toBe(busy);
+        expect(on.source.gaveBack).toBeGreaterThan(before);
+        expect((await run(on, 0, "admin", on.native("select 'publisher' as n"))).error).toBeNull();
+      } finally {
+        full.release();
+      }
+
+      const grants: number[] = [];
+      const publisher: number[] = [];
+      on.source.hold = () => {
+        grants.push(memory.heldBy(person));
+        return null;
+      };
+      on.source.large = () => ({ batches: 3, bytes: limits.resultGrantBytes, way: "ask" });
+      on.source.onBatch = () => {
+        grants.push(memory.heldBy(person));
+        publisher.push(memory.heldBy(maker));
+      };
+      try {
+        expect(await read()).toMatchObject({ rowCount: 3 });
+        expect(grants[0]).toBe(limits.resultGrantBytes);
+        expect(Math.max(...grants)).toBeGreaterThan(limits.resultGrantBytes);
+        expect(publisher).toEqual([0, 0, 0]);
+        expect(memory.heldBy(person)).toBe(0);
+      } finally {
+        on.source.hold = undefined;
+        on.source.large = undefined;
+        on.source.onBatch = undefined;
+      }
+    }, 30000);
+
     it.each(["address", "link", "miss"] as const)(
       "shares the %s budget, including the last permitted attempt",
       async (kind) => {
@@ -267,13 +330,17 @@ for (const database of CLUSTER_DATABASES)
         .values({ groupId: ADMIN_GROUP_ID, userId, origin: "manual", createdAt: new Date() });
       await on.db.update(users).set({ active: false }).where(eq(users.id, maker));
       await check();
-      expect((await next.ok(manage.list, { query: {} })).links[0]?.state).toBe("deactivated");
+      expect(
+        (await next.ok(manage.list, { query: {} })).links.find((row) => row.id === link.id)?.state,
+      ).toBe("deactivated");
       await on.db.update(users).set({ active: true }).where(eq(users.id, maker));
       await on.db
         .delete(memberships)
         .where(and(eq(memberships.userId, maker), eq(memberships.groupId, ADMIN_GROUP_ID)));
       await check();
-      expect((await next.ok(manage.list, { query: {} })).links[0]?.state).toBe("demoted");
+      expect(
+        (await next.ok(manage.list, { query: {} })).links.find((row) => row.id === link.id)?.state,
+      ).toBe("demoted");
       const { revision, seal } = await next.ok(manage.preview, {
         body: { ...target, linkId: link.id },
       });
