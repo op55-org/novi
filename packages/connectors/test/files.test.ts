@@ -165,3 +165,69 @@ describe("an immutable delimited input", () => {
     expect((await p.rows())[0]).toHaveLength(2000);
   }, 60000);
 });
+
+describe("one grammar from preview to copy", () => {
+  it.each([
+    ["integer", "9223372036854775807", ["9223372036854775808", "1.0", " 1"]],
+    ["decimal", "12.50", ["1e5", "12.", "1234567890123456.1"]],
+    ["boolean", "YES", ["true ", "Y", "2"]],
+    ["date", "2024-02-29", ["0000-02-29", "2026-02-29", "2026-4-03"]],
+    ["day-first", "31/1/2026", ["31/01/26", "1/1/0000", "29/2/2025", " 01/02/2024"]],
+    ["month-first", "1/31/2026", ["01/31/26", "1/1/0000", "2/29/2025", "01/02/2024 "]],
+    [
+      "local",
+      "2024-02-29 23:59:59.999999999",
+      [
+        "2026-12-31 24:00",
+        "2026-02-29T00:00",
+        "0000-01-01 01:00",
+        "2026-02-04 00:60",
+        "2026-03-01 12:12:60",
+      ],
+    ],
+    [
+      "instant",
+      "2024-02-29T12:00+14:59",
+      [
+        "2026-01-01T00:00+15:00",
+        "2026-01-01 24:00Z",
+        "2026-01-01T12:00-1360",
+        "0000-12-31 00:00Z",
+        "2025-02-29 01:00+14",
+      ],
+    ],
+  ] as const)(
+    "checks %s beyond the sample, even for an explicit choice",
+    async (type, valid, invalid) => {
+      const input = (values: readonly string[]) =>
+        ["value", ...Array(13).fill(valid), ...values].join("\n");
+      const good = await preview(input([valid]), { header: true });
+      expect(good.reading.columns[0]?.type).toBe(type);
+      const mixed = await preview(input(invalid), { header: true });
+      expect(mixed.reading.columns[0]?.type).toBe("text");
+      expect((await mixed.rows()).slice(13).flat()).toEqual(invalid);
+      const chosen = await preview(input(invalid), {
+        header: true,
+        columns: [{ type, emptyInvalid: true }],
+      });
+      expect(chosen.problems[0]?.count).toBe(invalid.length);
+      const rows = await chosen.rows();
+      expect(rows[12]?.[0]).not.toBeNull();
+      expect(rows.slice(13).flat()).toEqual(invalid.map(() => null));
+    },
+    30000,
+  );
+  it.each([
+    ['a,b\n1,2\n"unfinished\n', /quote.*line 3/i],
+    ['a;b\r\n"first\nsecond";2\r\n3;"unfinished\nmore', /quote.*line 4/i],
+    ["a,b\n1,2\n3,4,5", /line 3.*too many/i],
+    ['a|b\n"one\ntwo"|2\n3', /line 4.*too few/i],
+    ["a,b\n1,2\n3", /line 3.*too few/i],
+    ["a,b\n" + "1,2\n".repeat(3000) + '3,"open', /quote.*line 3002/i],
+  ] as const)("points at the physical line of error %#", async (file, message) => {
+    await expect(preview(file)).rejects.toThrow(message);
+  });
+  it("only blames the row size when the reader's 2 MB bound is exceeded", async () => {
+    await expect(preview("a,b\n1," + "x".repeat(2 * 1024 ** 2))).rejects.toThrow("2 MB");
+  });
+});

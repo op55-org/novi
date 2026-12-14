@@ -865,7 +865,9 @@ receivers to three per person and twelve in all, preview writers to two
 per person and four in all. A preview or file read uses a private DuckDB
 reader with a 384 MB memory setting in addition to the copy writer when
 publishing. A proxy must pass the content length of each part and allow
-4 MB bodies. The server must receive each within 30 seconds.
+4 MB bodies. The server must receive each within 30 seconds. A row can
+use up to 2,000,000 bytes. The [preview sample](architecture.md#uploaded-files)
+holds up to 12 rows, 2,400 cells and 1 MiB of row arrays.
 
 ### Azure DevOps Boards
 

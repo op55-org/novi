@@ -1904,22 +1904,30 @@ extension loading and a locked configuration. File and delimiter are
 bound values. Columns in the reader have generated ordinals. The copy
 uses the store's quoted identifiers. Each correction makes a fresh
 reading of the whole file under the query timeout (at most five minutes).
-Only a sample leaves the writer, at most 12 rows, 2,400 cells and 1 MB,
-further limited by the query row and byte limits. Long cells end in an
-ellipsis. Errors name the bad line where the reader provides it. Rows
-must have equal width.
+The sample contains at most 12 rows, 2,400 cells and 1 MiB of JSON row
+arrays, further limited by the query row and byte limits. Column names,
+types, examples of problems and affected uses are outside this byte count.
+Long cells end in an ellipsis. Rows have equal width and at most 2,000,000
+bytes. Refusals name physical lines, including those inside quoted fields.
 
 - Empty fields are missing. Quoted empties are empty text. Text keeps
   its blanks. Names are trimmed, bounded to 63 characters, numbered
   when repeated and filled by position when empty.
-- Leading zeros suggest text. Signed 64-bit integers keep every digit.
-  Decimals too precise for a result's 15 significant digits stay text.
-  Choosing a type that cannot hold a value shows a count and examples.
-  Those values become missing only with explicit agreement.
-- ISO dates and dates with a day or month first must agree throughout.
-  Ambiguous slash dates stay text until a person chooses a reading.
-  Times with an offset are instants. A time without one is a wall reading
-  in the source's report zone, set from the installation when created.
+
+A reading must fit every nonmissing value, including those past the sample.
+A correction counts failures across the file and shows examples. They
+become missing only with explicit agreement. Nothing is trimmed from a
+value. Extra leading zeros on a number suggest text.
+
+| Reading | Accepted values |
+| --- | --- |
+| Text | Any field, including quoted empty text |
+| Whole number | Optional sign and digits within signed 64-bit range |
+| Decimal | Optional sign, digits and optionally a point and more digits. At most 15 significant digits and 38 places including scale. Automatic selection requires the whole digits and scale together to fit 15. |
+| True or false | `true`, `false`, `yes`, `no` in any case, or `1`, `0`. Whole numbers take precedence. |
+| Date | `YYYY-MM-DD`, or day first or month first separated by slashes with a one- or two-digit day and month and a four-digit year last. Ambiguous slash dates stay text. All dates exist on the Gregorian calendar, years 0001–9999. |
+| Date and time | The hyphenated date, `T` or one space, `HH:MM` with optional `:SS` and then an optional point and 1–9 digits. Hours 00–23, minutes and seconds 00–59. Fractions are cut to milliseconds. Without a zone this reads the source's clock, set from the installation when created. |
+| Date and time with zone | The same date and time followed by `Z`, `±HH`, `±HHMM` or `±HH:MM`, through 14:59. See [Time](#time). |
 
 **Confirmation.** A preview token identifies the immutable input and its
 reading. Confirmation rechecks the revision, affected questions and

@@ -24,7 +24,7 @@ import { syncedEngine } from "../src/engines.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
 import { filePath, tidyUploads } from "../src/uploads/files.ts";
 import { addOwnedQuestion } from "./support/dashboards.ts";
-import { runResult } from "./support/sample-world.ts";
+import { rawRequest, runResult } from "./support/sample-world.ts";
 import { createTestServer, ORIGIN, type TestClient, type TestServer } from "./support/server.ts";
 
 let server: TestServer;
@@ -344,4 +344,34 @@ it("counts hidden uses without disclosing them, refuses stale readings, and chec
   while (await server.services.jobs.runNext()) {}
   expect((await admin.ok(routes.manage, { params: { id: table.id } }))?.revision).toBe(1);
   expect(await colleague.ok(routes.manage, { params: { id: table.id } })).toBeNull();
+}, 60000);
+
+it("preserves calendar outliers as text in answers and downloads and reads valid boundaries exactly", async () => {
+  const header = "iso,day,month,local,instant,leap,clock,offset";
+  const valid = "2024-02-29,31/01/2026,01/31/2026,2026-01-01 00:00,2026-01-01T00:00Z";
+  const edge = "0000-01-01,31/01/26,01/31/26,2026-12-31 24:00,2026-01-01T00:00+15:00";
+  const accepted = ",29/02/2024,2026-12-31 23:59:59.999999999,2026-12-31T23:59:00-14:59";
+  const id = await ready([header, ...Array(13).fill(valid + accepted), edge + accepted].join("\n"));
+  const saved = await save(id, "Calendar");
+  if (!saved.table) throw Error("No table");
+  const query: StructuredQuery = {
+    type: "structured",
+    version: 1,
+    datasourceId: saved.table.source,
+    source: { type: "table", table: saved.table.name, schema: null },
+    stages: [{}],
+  };
+  const result = await runResult(admin, runRoutes.adHoc, { body: { query } });
+  expect(Object.values(resultRows(result).at(-1) ?? {})).toEqual([
+    ...edge.split(","),
+    Date.parse("2024-02-29"),
+    Date.parse("2026-12-31T23:59:59.999Z"),
+    Date.parse("2027-01-01T14:58Z"),
+  ]);
+  const download = await rawRequest(server, admin, runRoutes.downloadAdHoc, {
+    body: { query, format: "csv" },
+  });
+  expect((await download.text()).trim().split("\r\n").at(-1)).toBe(
+    edge + ",2024-02-29,2026-12-31 23:59:59.999,2027-01-01 14:58:00+00",
+  );
 }, 60000);
