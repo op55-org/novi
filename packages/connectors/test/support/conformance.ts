@@ -936,6 +936,53 @@ export function describeConformance(
       expect(at(after.columns[0]?.data, 0)).toBe(11);
     });
 
+    it("takes no room while its run waits for a connection", async () => {
+      // The source's one connection is with a statement that has not ended.
+      const busy = new RecordingRoom(FIRST_ROOM);
+      const controller = new AbortController();
+      let over = false;
+      const holder = stopped(() =>
+        connection.run(
+          { kind: "sql", text: engine.slowQuery, params: [], kinds: [] },
+          options({ room: busy, signal: controller.signal }),
+        ),
+      ).finally(() => {
+        over = true;
+      });
+      const room = new RecordingRoom(FIRST_ROOM);
+      let waiting: Promise<RunHandle> | undefined;
+      try {
+        // It has its first room with its connection, so it has the connection from here.
+        while (busy.readied === 0 && !over) await sleep(5);
+        expect({ readied: busy.readied, over }).toEqual({ readied: 1, over: false });
+        waiting = connection.run(
+          { kind: "sql", text: engine.manyRows(10), params: [], kinds: [] },
+          options({ room }),
+        );
+        waiting.catch(() => undefined);
+        // A driver that comes for its room before its connection has come by now: it waits
+        // for nothing else. One that waits for the connection first comes only after.
+        for (let round = 0; round < 30 && room.firsts === 0; round++) await sleep(10);
+        expect({ firsts: room.firsts, readied: room.readied, early: room.early }).toEqual({
+          firsts: 0,
+          readied: 0,
+          early: 0,
+        });
+      } finally {
+        controller.abort();
+      }
+      expect((await holder).code).toBe("query-cancelled");
+      if (waiting === undefined) throw new Error("The second run was not started.");
+      const result = await rowsOf(await waiting);
+      expect(result.rowCount).toBe(10);
+      expect({
+        firsts: room.firsts,
+        readied: room.readied,
+        early: room.early,
+        left: room.taken,
+      }).toEqual({ firsts: 1, readied: 1, early: 0, left: 0 });
+    });
+
     it("takes in a row larger than a batch only once it has room for it", async (context) => {
       const width = 6 * 1024 * 1024;
       const room = new RecordingRoom(FIRST_ROOM);

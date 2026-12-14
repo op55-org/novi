@@ -1381,7 +1381,10 @@ not sandbox third-party code.
 A run opens a cursor and returns columns. Each pull asks for one batch
 or the reason the rows ended. Listings work one page at a time too.
 A run takes its host together with its first room, or neither, and
-nothing of it reaches a host before (`RunControl.leased`). Each pull
+nothing of it reaches a host before (`RunControl.leased`). A host that
+its runs share works on as many at once as its engine has connections
+(`atOnce`): more wait at the server for one to end, holding no room, so
+nothing sent to a host waits there for another run. Each pull
 says what room the run has left: the host hands over the rows of its
 batch that fit and keeps the rest, and where the first does not fit it
 hands over none and says what that row needs, which the run asks for

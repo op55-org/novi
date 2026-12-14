@@ -821,6 +821,13 @@ can import directly, including when deployed.
   `batches.next()` and listing page advance only on demand and release
   the cursor on return. A stopped read must settle before releasing its
   connection.
+- Where one process owns the pool and works on only so many operations
+  at once (its engine's connections), return that number as `atOnce`.
+  More then wait at the server for one to end, where a run that waits
+  holds no room and no request to the host runs out its time. Nothing
+  sent to a host may wait there for another operation to end; the
+  drivers' suite checks it ("takes no room while its run waits for a
+  connection").
 - Keep values in the driver contract's plain shapes. Child process
   advanced serialization preserves bigint. Translate binding errors
   inside the host into bounded `NoviError`s. Neither stacks nor native
