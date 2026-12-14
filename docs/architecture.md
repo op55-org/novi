@@ -114,6 +114,7 @@ The application database holds:
 | Table, field | Synced metadata and what admins say about it (see [Sync](#sync)). |
 | Collection | A folder of questions and dashboards; nested under one root, at most 30 levels deep; each user has a personal one. |
 | Question | A saved query, its visualization and settings, the columns it returns, and a revision number. It belongs to a collection, or to one dashboard. |
+| Public link | A label, a keyed digest, a publisher, a versioned copy of one question or dashboard, a publication id and revision, a cache lifetime, an optional end day and the last day used. Revocation keeps the row for the execution and audit records. |
 | Dashboard, tab, card | Layout on a grid; a card shows a question, text, a heading, or a link; parameters and their wiring to cards; a revision number. |
 | Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
 | Setting | Instance settings by key: site name, report time zone, week start, and how many days runs' records and the audit trail are kept. Session lifetimes are the operator's configuration; a choice of language is planned. A change is audited with each setting it changed, from what to what ("Audit trail kept: 730 days to 30 days" on Activity); a setting core declares a secret (`INSTANCE_SETTING_SECRETS`, beside the settings' schema, where every setting is declared one or the other) is recorded as changed, never with a value. The agents' settings are recorded by the same rule (`agents.settings`, `AGENT_SETTING_SECRETS`), a budget as one setting written a part at a time. |
@@ -292,6 +293,32 @@ The application database holds:
   A removed one comes back with its card. One missing, belonging elsewhere
   or unreadable refuses the save. The usual rules for stored unavailable
   cards, wiring and removal apply. The whole save commits together.
+
+### Public links
+
+A publication freezes the *instructions* for drawing the page. Rows come
+from running those instructions. Each address has its own copy, even when
+two addresses share a dashboard. A copy holds the layout, tabs, filters
+and wires, and the questions reachable from the cards, including questions
+saved in collections and those used as sources. Each question carries its
+own revision. A question on its own is drawn as one card. Stored documents
+are versioned and parsed at the database boundary.
+
+- **Review.** At repeatable read, decide each question as a query the
+  publisher composed, including unchanged SQL, and check every wire.
+  Show the tables and the sources of native queries (SQL can read any
+  table there). Name omitted cards. Compare a replacement with the prior
+  copy in history's words, including edits to referenced questions.
+- **Confirm.** Rebuild the document at repeatable read. Require the same
+  target revision and a keyed digest of the publisher, copy and omissions.
+  Lock the target and included questions against concurrent edits. Replacing
+  a copy or stopping an address also requires its link revision.
+- **Visit.** Check the address and publisher again for every request.
+  Return a projection for drawing, without queries, wires, people or
+  collection paths. The card and choice requests must name that publication.
+  An open tab meets a conflict after republication. Saved questions resolve
+  only inside the copy. A missing table can prevent one card from running
+  while the others still answer.
 
 ## Queries
 
@@ -2094,7 +2121,17 @@ reservation waiting for its person's share holds nobody else's up; a run
 of someone else that shares its execution waits on it, as it does on
 any wait of the run that started it.
 
-**Cache.** Off for a data source unless an administrator sets its cache
+**Public runs.** `personOf` gives each link its own turn, queue, places
+and share of result memory, distinct from the publisher. Executions record
+the publisher, link and publication ids. Card answers and database choices
+pass the same checks before cache lookup. The public lifetime is part of
+the statement key and replaces the source's lifetime for these answers,
+without early refresh or randomized expiry. A link grants no background
+work under a system identity. Combined questions cache their inputs as
+usual. Eviction, invalidation and installation-wide cache limits still
+apply.
+
+**Cache.** Outside public runs, off for a data source unless an administrator sets its cache
 lifetime (`cacheTtlSeconds`). Authorization always comes before a lookup,
 so a change of access applies to the next run. A run sent with `fresh`
 (Refresh, auto-refresh) skips the lookup and replaces the entry for every
@@ -3114,7 +3151,7 @@ it ran (`readsOnOf`, from the query library's `readingOrder`).
 | Cut, whose rows cannot be put in one order (`unsortable`), of which a limit keeps some (`limited`), or written in a language other than SQL (`language`) | From the answer; the notice of the cut says why it does not read on. |
 | Cut, of a question over several data sources (`several-sources`) | From the answer; the notice of the cut says why. Its answer is combined in the server's memory under a cap, and each window would read every input again, so a window of it is refused in the same words on every window route, once the person is found to be allowed to run it. |
 | A dashboard's card being edited, or out of date with its question | From the answer. |
-| Of a public link or a signed embed, when they are built | From the answer: neither has a window route. |
+| Of a public link or a future signed embed | From the answer: neither has a window route. |
 
 An engine says what it can do in its own files: it writes an offset
 (`Dialect.offset`), it reads a table in its key's order at no cost
@@ -4708,9 +4745,13 @@ Passwords set before are not checked when someone signs in. Someone guessing
 from 10 addresses or more can keep an owner out for 15 minutes at a
 time; the audit event says from where.
 
-Who is asking is a *subject*: a user, or the system itself (profiling);
-later an API key, an embedded view, or a public link. Access rules take a
-subject.
+A *subject* is a user or the system itself (profiling). An agent or
+[public link](#public-links) carries the person's subject narrowed to
+the invocation. For a link, `loadUserSubject` reads the publisher anew.
+The checker honors the person's grants, attributes and row policies
+within the published tables and native sources. Its ceiling is viewing
+answers. It has no administrator powers, collection access, query authoring,
+agent tools or session.
 
 ## Access
 
@@ -4783,6 +4824,9 @@ and by the admin screens to explain):
 | --- | --- |
 | See a question or run it as saved | `view` on its collection, and `view` on every table it reads, including through questions it is built on. For a native question, or one built on one: `view` on the whole source, with no row policy. |
 | See a dashboard | `view` on its collection. Each card is then judged as its question; one the person may not see shows as unavailable, without its title or query. |
+| Turn on public links or change framing sites | An administrator using their own session, even when sharing is off. |
+| Make, review, publish, list, take over or stop public links | An administrator using their own session while sharing is on. Publication also needs the current item outside the trash and the checks under [Public links](#public-links). Stopping needs no access to the item. |
+| Open a public page, run a card or list filter choices | Sharing on, matching digest, link in date and unrevoked, active publisher still allowed to publish and see the item, item outside the trash. Each read also needs access to the data it uses. |
 | Read history or one version | Seeing the thing today. A question version also needs sight of what it reads today. Card titles, overrides and wires are withheld as on a dashboard, and a collection out of sight is unnamed. |
 | Restore a version | Seeing the thing, and what an edit of it needs: `edit` where it is, out of the trash. The restored queries need the access of a query the person composed, including for identical SQL. |
 | Build or change a query, preview it, or drill through | `query` on every table read; `native` for native queries. |
@@ -5344,6 +5388,27 @@ logged by its kind alone.
 | Other sites' pages calling `/mcp` | A bearer token only, never a cookie; an `Origin` other than the site's refused. |
 | Data leaving through agents | Off by default; metadata only until an administrator lets rows out; rows per answer, bytes per answer, and budgets. |
 
+### Public requests
+
+The separate `/public` entry starts without a session check. The browser
+keeps the secret after `#` and sends it only in `X-Novi-Link` to
+`/api/v1/public/page`, `/run` and `/values` under the same prefix.
+The token has 256 random bits, the `novi_pub_` prefix and a CRC-32
+checksum. Only its HMAC under a purpose-specific installation key is
+stored. An invalid shape still does the digest, settings, publisher,
+group and placement lookups. All unusable links share a 404 response and
+an address budget. See [operating limits](running.md#public-links).
+
+The API ignores cookies. A POST needs the site's origin and request header
+and takes at most 64 KiB. No CORS preflight is granted. A visitor can
+supply filter values only, never SQL, a query, wiring or a table window.
+The page and data responses use `Cache-Control: no-store` to keep private
+answers out of browser and proxy caches, `X-Robots-Tag: noindex, nofollow`
+to discourage indexing and following links, and `Referrer-Policy:
+no-referrer` to suppress the referring address. Only this page can replace
+`frame-ancestors 'none'` with configured origins, dropping
+`X-Frame-Options: DENY` then. All other pages retain both protections.
+
 ### Content security policy
 
 Every response carries one (`apps/server/src/http/security.ts`).
@@ -5355,7 +5420,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | `style-src-attr 'none'` | No `style` attribute | The app and Herceg size and place elements through the CSSOM (`element.style`), which no policy governs; nothing writes a `style` attribute as markup. |
 | `img-src 'self' blob:` | Images from the site, and `blob:` addresses the page's own scripts made | A chart is saved as PNG by drawing its SVG picture, as an image from such an address, on a canvas ([A chart as a picture](#visualizations)). Nothing loads a `data:` URL. |
 | `font-src`, `worker-src`, `connect-src`, `base-uri`, `form-action` | The site | Fonts and icons are files of the build; nothing loads a `data:` or `blob:` URL, and the app starts no worker. |
-| `frame-ancestors 'none'`, `object-src 'none'` | Nothing | No framing or plugins. |
+| `frame-ancestors 'none'`, `object-src 'none'` | Only the configured ancestors on a public page | No other framing, no plugins. |
 
 - **The nonce.** The server makes 128 random bits for each response of
   the page and writes them in `<meta name="novi-style-nonce">`, where the
@@ -5394,6 +5459,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | Browse data | `/browse` | Data sources and their tables; a table opens as a new question. |
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
 | Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. A question written in SQL opens in the SQL editor for whoever may write SQL on its source (`/question/new?mode=sql` starts one); others see its answer and its variables' controls, and its text under More. |
+| Public page | `/public` | A separate entry for [a published copy](#public-links), with no application navigation. |
 | Dashboard | `/dashboard/:id` | Viewing, filtering, and editing on one page. |
 | Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. A data source whose tables are read offers "Ask a question" about it first (its tables on Browse data), then describing its tables. |
 | Sign-in | `/auth/*`, `/setup` | |

@@ -1,6 +1,7 @@
 import {
   type BaseType,
   baseTypeSchema,
+  type CardWiring,
   call,
   col,
   type DataLevel,
@@ -214,6 +215,7 @@ async function fromProfileOf(
   needed: DataLevel,
   search: string | undefined,
 ): Promise<Listed | null> {
+  if (env.scope.checker.link) return null;
   const [field] = await env.services.db
     .select({
       tableId: tables.id,
@@ -365,7 +367,7 @@ function searchedAs(parameter: Parameter): BaseType {
 
 /** What listing one wire of one card needs. */
 interface CardWire {
-  dashboardId: string;
+  dashboardId: string | undefined;
   question: QuestionRow;
   parameter: Parameter;
   target: ParameterTarget;
@@ -514,10 +516,11 @@ export async function parameterValues(
   search: string | undefined,
   limit: number | undefined,
   others: ParameterValues = {},
+  copy?: PublishedFilters,
 ): Promise<FilterValues> {
   // What to list is the request's own preparing: done in a turn of the person's, as a run's is.
   const planned = await inTurn(env, () =>
-    planValues(env, dashboardId, parameterId, search, limit, others),
+    planValues(env, dashboardId, parameterId, search, limit, others, copy),
   );
   if (!("plans" in planned)) return planned;
   const time = listingTime(env);
@@ -534,6 +537,13 @@ export async function parameterValues(
   return answer(lists, failures, planned.wanted);
 }
 
+/** Only the wires and parameters of the confirmed copy may supply a public list. */
+interface PublishedFilters {
+  standalone: boolean;
+  parameters: Parameter[];
+  cards: { questionId: string; wiring: CardWiring[] }[];
+}
+
 /**
  * What `parameterValues` answers without running anything (a filter's own
  * list, or nothing), or the lists to run for it, each once, and the
@@ -546,8 +556,9 @@ async function planValues(
   search: string | undefined,
   limit: number | undefined,
   others: ParameterValues,
+  copy?: PublishedFilters,
 ): Promise<FilterValues | { plans: ListPlan[]; refused: unknown[]; wanted: number }> {
-  const dashboard = await visibleDashboard(env, dashboardId);
+  const dashboard = copy ?? (await visibleDashboard(env, dashboardId));
   const parameters = new Map(dashboard.parameters.map((parameter) => [parameter.id, parameter]));
   const parameter = parameters.get(parameterId);
   if (!parameter) throw new NoviError("not-found", "This dashboard has no such filter.");
@@ -583,10 +594,14 @@ async function planValues(
 
   // Its own value does not narrow its choices.
   const values = Object.fromEntries(Object.entries(others).filter(([id]) => id !== parameterId));
-  const cards = await env.services.db
-    .select()
-    .from(dashboardCards)
-    .where(and(eq(dashboardCards.dashboardId, dashboardId), eq(dashboardCards.kind, "question")));
+  const cards =
+    copy?.cards ??
+    (await env.services.db
+      .select()
+      .from(dashboardCards)
+      .where(
+        and(eq(dashboardCards.dashboardId, dashboardId), eq(dashboardCards.kind, "question")),
+      ));
   const plans = new Map<string, ListPlan>();
   const refused: unknown[] = [];
   for (const card of cards) {
@@ -602,7 +617,7 @@ async function planValues(
         kind: "card",
         origin: "saved",
         source: { type: "question", questionId: question.id },
-        dashboardId,
+        dashboardId: copy?.standalone ? undefined : dashboardId,
       });
     } catch (error) {
       if (env.signal.aborted) throw error;
@@ -615,7 +630,7 @@ async function planValues(
     });
     for (const wire of wires) {
       const plan = planList(env, {
-        dashboardId,
+        dashboardId: copy?.standalone ? undefined : dashboardId,
         question,
         parameter,
         target: wire.target,

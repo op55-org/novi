@@ -11,7 +11,7 @@ import { getCookie } from "hono/cookie";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { z } from "zod";
 import { resolveSession, type SessionInfo, sessionCookieName } from "../identity/sessions.ts";
-import { loadUserSubject, type UserSubject } from "../identity/subject.ts";
+import { isAdministrator, loadUserSubject, type UserSubject } from "../identity/subject.ts";
 import type { Actor, RequestInfo, Services } from "../services.ts";
 import { BODY_CUT_SHORT, bodyText } from "./body.ts";
 
@@ -37,6 +37,7 @@ export interface AppEnv {
     auth: Promise<Authenticated | null>;
     /** Set on a page Novi serves: the nonce its `<style>` elements carry (`http/web.ts`). */
     styleNonce?: string;
+    frameSites?: string[];
   };
 }
 
@@ -71,7 +72,8 @@ export interface Router {
   /** Mounts a route of access `public`. */
   publicRoute<R extends RouteContract>(
     contract: R,
-    handler: (context: PublicHandlerContext<R>) => Promise<RouteResponse<R>>,
+    handler: (context: PublicHandlerContext<R>) => Promise<RouteResponse<R> | Response>,
+    options?: { session: false },
   ): void;
   /**
    * Mounts a route whose answer is a stream (`contract.stream`), of access
@@ -221,7 +223,7 @@ async function requireUser(
   if (!auth) {
     throw new NoviError("unauthenticated", "Sign in to continue. Your session may have ended.");
   }
-  if (contract.access === "admin" && !auth.subject.isAdmin) {
+  if (contract.access === "admin" && !isAdministrator(auth.subject)) {
     throw new NoviError("forbidden", "Only administrators can do this.");
   }
   return auth;
@@ -243,7 +245,7 @@ export function createRouter(app: Hono<AppEnv>, services: Services): Router {
   /** Mounts `run`, which reads the request itself, and checks its answer against the contract. */
   const mount = <R extends RouteContract>(
     contract: R,
-    run: (c: Context<AppEnv>) => Promise<RouteResponse<R>>,
+    run: (c: Context<AppEnv>) => Promise<RouteResponse<R> | Response>,
     limit?: number,
   ) => {
     if (!contract.path.startsWith("/api/v1/")) {
@@ -251,6 +253,7 @@ export function createRouter(app: Hono<AppEnv>, services: Services): Router {
     }
     const answer = async (c: Context<AppEnv>) => {
       const result = await run(c);
+      if (result instanceof Response) return guardedStream(result, c, services);
       if (services.validateResponses) {
         const checked = contract.response.safeParse(result);
         if (!checked.success) {
@@ -311,7 +314,7 @@ export function createRouter(app: Hono<AppEnv>, services: Services): Router {
       });
     },
 
-    publicRoute(contract, handler) {
+    publicRoute(contract, handler, options) {
       if (contract.access !== "public") {
         throw new Error(`Route ${contract.path} is not public: mount it with route.`);
       }
@@ -319,7 +322,7 @@ export function createRouter(app: Hono<AppEnv>, services: Services): Router {
         contract,
         async (c) => {
           const input = await parseInput(contract, c);
-          const auth = await authenticate(services, c);
+          const auth = options?.session === false ? null : await authenticate(services, c);
           return handler({
             ...input,
             subject: auth?.subject ?? null,

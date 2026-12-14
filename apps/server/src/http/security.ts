@@ -43,8 +43,10 @@ const POLICY: readonly (readonly [string, readonly string[]])[] = [
  * The content security policy of a response; a page's `styleNonce`, which
  * must be base64 text, is added to `style-src`.
  */
-export function contentSecurityPolicy(styleNonce?: string): string {
+export function contentSecurityPolicy(styleNonce?: string, frameSites?: readonly string[]): string {
   return POLICY.map(([directive, sources]) => {
+    if (directive === "frame-ancestors" && frameSites?.length)
+      return `frame-ancestors ${frameSites.join(" ")}`;
     const all =
       directive === "style-src" && styleNonce ? [...sources, `'nonce-${styleNonce}'`] : sources;
     return `${directive} ${all.join(" ")}`;
@@ -62,7 +64,14 @@ export function securityHeaders(config: Config): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     await others(c, next);
     // Written after the handler, which is what makes a page's nonce.
-    c.res.headers.set("Content-Security-Policy", contentSecurityPolicy(c.get("styleNonce")));
+    const sites = c.get("frameSites");
+    if (c.req.path === "/public" || c.req.path.startsWith("/api/v1/public/")) {
+      c.res.headers.set("X-Robots-Tag", "noindex, nofollow");
+      c.res.headers.set("Referrer-Policy", "no-referrer");
+      c.res.headers.set("Cache-Control", "no-store");
+      if (sites?.length) c.res.headers.delete("X-Frame-Options");
+    }
+    c.res.headers.set("Content-Security-Policy", contentSecurityPolicy(c.get("styleNonce"), sites));
   };
 }
 

@@ -12,6 +12,7 @@ import {
   groupMappingSchema,
   jsonSchema,
   parameterSchema,
+  publicationSchema,
   querySchema,
   ROOT_COLLECTION_ID,
   resultColumnsSchema,
@@ -1128,6 +1129,30 @@ export const auditEvents = pgTable(
   ],
 );
 
+/** A revocable address and the copy its publisher confirmed. Only the keyed digest is kept. */
+export const publicLinks = pgTable(
+  "public_links",
+  {
+    id: uuid("id").primaryKey(),
+    digest: text("digest").notNull().unique(),
+    label: text("label").notNull(),
+    kind: text("kind", { enum: ["dashboard", "question"] }).notNull(),
+    targetId: uuid("target_id").notNull(),
+    makerId: uuid("maker_id")
+      .notNull()
+      .references(() => users.id),
+    publishedAt: at("published_at").notNull(),
+    publicationId: uuid("publication_id").notNull(),
+    copy: document(publicationSchema, "published copy")("copy").notNull(),
+    revision: integer("revision").notNull().default(1),
+    lifetime: integer("lifetime").notNull(),
+    ends: text("ends"),
+    lastUsed: text("last_used"),
+    stoppedAt: at("stopped_at"),
+  },
+  (t) => [index("public_links_target_idx").on(t.kind, t.targetId)],
+);
+
 /** One row per query run: who, what, how long, how many rows, from the cache or not. */
 export const queryExecutions = pgTable(
   "query_executions",
@@ -1154,6 +1179,8 @@ export const queryExecutions = pgTable(
      * one on a large installation blocks the runs servers record meanwhile.
      */
     readingId: uuid("reading_id"),
+    publicLinkId: uuid("public_link_id"),
+    publicationId: uuid("publication_id"),
     /** What the statement read in the engine, by its account; null where it does not say, or nothing ran. */
     rowsRead: bigint("rows_read", { mode: "number" }),
     bytesRead: bigint("bytes_read", { mode: "number" }),

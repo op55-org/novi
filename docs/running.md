@@ -1327,6 +1327,60 @@ who could not sign in. Sessions already open go on until they end. If the
 provider breaks while it is required, the recovery command still works:
 see [Locked out](#locked-out).
 
+## Public links
+
+**Admin → Public links** controls sharing. It starts off. Turning it off
+makes every public address unusable on every server. Turning it back on
+reopens links still eligible. **Stop sharing** permanently revokes one
+address. It cannot recall data someone has already seen or copied.
+
+Before turning it on, use HTTPS and check what your reverse proxy records.
+Keep `X-Novi-Link`, request and response bodies and clipboard contents out
+of logs. Configure [trusted proxies](#behind-a-proxy) so visitors have
+separate address limits. Treat the entire address, including everything
+after `#`, like a password. It can survive in browser history, screenshots
+and messages. Changing the primary installation key invalidates addresses
+made with the old key.
+
+1. In **Share → Public links**, review the tables and omitted cards.
+   Anyone with the address can see answers as the publisher and change
+   every filter. A filter or its default is never an access rule. Check
+   text, links and SQL carefully. SQL may read any table at its source.
+2. Label each audience separately. Optionally choose an end day. The
+   link stops at the **start** of that day in UTC. Copy the address when
+   shown. If it is lost, revoke it and make another.
+3. Edits stay private until **Publish changes**. The published queries
+   still read live sources. A cached answer can be reused for 1 minute
+   (default), 5 minutes, 15 minutes or 1 hour. The selection applies even
+   to a source whose ordinary caching is off. It is a reuse period on
+   request, not a timer that refreshes a screen. Normal eviction and
+   installation-wide limits still apply.
+4. Check **Admin → Public links** for usage by UTC day and the publisher.
+   Trashing the item, disabling the publisher or removing administrator
+   access suspends the link. Restoring access can reopen it.
+   **Make it mine** publishes the current version as you at the same
+   address. Review what your access lets visitors see before confirming.
+
+**Sites that can frame public pages** starts blank, blocking all framing.
+Enter one exact origin per line, such as `https://reports.example.org`
+or `https://portal.example.org:8443`. Use at most 20, without paths,
+trailing slashes or wildcards. Every ancestor of a frame must be listed.
+This allows framing only. Anyone who has the address can still open it
+directly. The Novi application cannot be framed.
+
+Limits count across servers sharing the application database, per minute.
+An address means one IPv4 address or an IPv6 /64.
+
+| Requests | Limit |
+| --- | ---: |
+| Unusable addresses tried from one visitor address | 30 |
+| Page, card and filter requests at one link from one address | 180 |
+| Page, card and filter requests at one link from all addresses | 1,800 |
+
+A refusal gives the number of seconds to wait in `Retry-After`.
+All visitors at one link share one person's query limits, separate from
+the publisher. The visitor can retry a busy card.
+
 ## Agents
 
 Agents (a chat app, an editor, a script) can use Novi through the Model

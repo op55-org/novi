@@ -45,7 +45,9 @@ async function topFiles(dist: string): Promise<Set<string>> {
   const entries = await readdir(dist, { withFileTypes: true });
   return new Set(
     entries
-      .filter((entry) => entry.isFile() && entry.name !== "index.html")
+      .filter(
+        (entry) => entry.isFile() && entry.name !== "index.html" && entry.name !== "public.html",
+      )
       .map((entry) => entry.name),
   );
 }
@@ -61,7 +63,11 @@ const NOT_PAGES = /^\/(api|mcp|\.well-known)(\/|$)/;
 export const isPagePath = (path: string): boolean => !NOT_PAGES.test(path);
 
 /** Mounts the web app when `dist` holds a build; returns whether it did. */
-export function mountWebApp(app: Hono<AppEnv>, dist: string | null): boolean {
+export function mountWebApp(
+  app: Hono<AppEnv>,
+  dist: string | null,
+  frameSites: () => Promise<string[]>,
+): boolean {
   if (dist === null || !existsSync(join(dist, "index.html"))) return false;
   const files = serveStatic<AppEnv>({ root: dist });
 
@@ -83,7 +89,9 @@ export function mountWebApp(app: Hono<AppEnv>, dist: string | null): boolean {
   app.get("*", async (c, next) => {
     if (!isPagePath(c.req.path)) return next();
     // Read on each request, so a rebuild is served without a restart.
-    let page = await readFile(join(dist, "index.html"), "utf8");
+    const visitor = c.req.path === "/public";
+    let page = await readFile(join(dist, visitor ? "public.html" : "index.html"), "utf8");
+    if (visitor) c.set("frameSites", await frameSites());
     if (NONCE_META.test(page)) {
       const nonce = makeNonce();
       page = page.replace(NONCE_META, `<meta name="novi-style-nonce" nonce="${nonce}"`);

@@ -1,7 +1,14 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { authRoutes, collectionRoutes, healthRoutes, meRoutes, runRoutes } from "@novi/core";
+import {
+  authRoutes,
+  collectionRoutes,
+  healthRoutes,
+  meRoutes,
+  publicLinkRoutes,
+  runRoutes,
+} from "@novi/core";
 import { desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditEvents } from "../src/db/schema.ts";
@@ -30,6 +37,7 @@ describe("serving the web app", () => {
     dist = await mkdtemp(join(tmpdir(), "novi-web-"));
     await mkdir(join(dist, "assets"));
     await writeFile(join(dist, "index.html"), BUILT_PAGE);
+    await writeFile(join(dist, "public.html"), BUILT_PAGE.replace("id=app", "id=visitor"));
     await writeFile(join(dist, "assets", "app-1a2b3c.js"), "console.log('novi')");
     await writeFile(join(dist, "theme.js"), "/* theme */");
     server = await createTestServer({ webDist: dist });
@@ -37,6 +45,35 @@ describe("serving the web app", () => {
   afterAll(async () => {
     await server.stop();
     await rm(dist, { recursive: true, force: true });
+  });
+
+  it("only the visitor page allows the configured frame sites", async () => {
+    const admin = await server.setupAdmin();
+    const closed = await server.app.request("/public");
+    expect(closed.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    expect(closed.headers.get("x-frame-options")).toBe("DENY");
+    await admin.ok(publicLinkRoutes.configure, {
+      body: {
+        version: 1,
+        enabled: true,
+        revision: 0,
+        origins: ["https://example.org", "https://wall.example:8443"],
+      },
+    });
+    const page = await server.app.request("/public");
+    expect(await page.text()).toContain("id=visitor");
+    expect(page.headers.get("content-security-policy")).toContain(
+      "frame-ancestors https://example.org https://wall.example:8443;",
+    );
+    expect(page.headers.has("x-frame-options")).toBe(false);
+    expect(page.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(page.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(page.headers.get("cache-control")).toBe("no-store");
+    for (const path of ["/", "/admin", "/api/v1/public/page"]) {
+      const other = await server.app.request(path);
+      expect(other.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+      expect(other.headers.get("x-frame-options")).toBe("DENY");
+    }
   });
 
   it("serves files, with long caching for hashed assets", async () => {

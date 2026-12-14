@@ -215,6 +215,11 @@ export class AccessChecker {
     return isAdministrator(this.subject);
   }
 
+  /** The page that narrows data access and eliminates access to collections. */
+  get link() {
+    return this.subject.type === "user" ? this.subject.link : undefined;
+  }
+
   /** The agent acting for the person, when one is. */
   get invocation(): Invocation | null {
     return this.subject.type === "user" ? this.subject.invocation : null;
@@ -247,6 +252,7 @@ export class AccessChecker {
    */
   #narrowContent(level: ContentLevel, path: readonly CollectionNode[]): ContentLevel {
     const invocation = this.invocation;
+    if (this.link) return "none";
     if (!invocation) return level;
     if (!invocation.scopes.has("content:read")) return "none";
     const limit = invocation.collectionIds;
@@ -272,6 +278,7 @@ export class AccessChecker {
 
   /** Whether the agent may read this data source at all; true for a person. */
   #withinSources(datasourceId: string): boolean {
+    if (this.link && !this.link.sources.has(datasourceId)) return false;
     const limit = this.invocation?.dataSourceIds;
     return limit === null || limit === undefined || limit.has(datasourceId);
   }
@@ -402,6 +409,7 @@ export class AccessChecker {
   }
 
   async #decideContentReach(need: "view" | "edit"): Promise<ContentReach> {
+    if (this.link) return { kind: "none" };
     const invocation = this.invocation;
     if (invocation) {
       if (!invocation.scopes.has("content:read")) return { kind: "none" };
@@ -479,10 +487,11 @@ export class AccessChecker {
    * agent's; null for the system.
    */
   get person(): string | null {
-    return this.subject.type === "user" ? this.subject.userId : null;
+    return this.subject.type === "user" && !this.link ? this.subject.userId : null;
   }
 
   async #decideDataReach(need: "view" | "query"): Promise<DataReach> {
+    if (this.link) return { kind: "every", within: [] };
     const within = this.invocation?.dataSourceIds ? [...this.invocation.dataSourceIds] : null;
     if (this.#personIsAdmin) return { kind: "every", within };
     const groupIds = [...this.#groupIds];
@@ -693,13 +702,16 @@ export class AccessChecker {
     table: { tableId: string; schema: string | null },
   ): Promise<TableAccess> {
     if (!this.#withinSources(datasourceId)) return { level: "none", rows: [] };
-    if (this.#personIsAdmin) return { level: "query", rows: "all" };
-    return resolveTableAccess(
-      await this.dataGrants(datasourceId),
-      this.#groupIds,
-      datasourceId,
-      table,
-    );
+    if (this.link && !this.link.tables.has(table.tableId)) return { level: "none", rows: [] };
+    const access: TableAccess = this.#personIsAdmin
+      ? { level: "query", rows: "all" }
+      : resolveTableAccess(
+          await this.dataGrants(datasourceId),
+          this.#groupIds,
+          datasourceId,
+          table,
+        );
+    return this.link && access.level === "query" ? { ...access, level: "view" } : access;
   }
 
   /**
@@ -753,6 +765,12 @@ export class AccessChecker {
       ? { level: "query", native: true }
       : resolveSourceAccess(await this.dataGrants(datasourceId), this.#groupIds, datasourceId);
     const invocation = this.invocation;
+    if (this.link)
+      return {
+        level:
+          this.link.nativeSources.has(datasourceId) && access.level !== "none" ? "view" : "none",
+        native: false,
+      };
     if (invocation && !invocation.scopes.has("data:sql")) return { ...access, native: false };
     return access;
   }

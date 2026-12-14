@@ -391,6 +391,10 @@ export class DatabaseResultStore implements ResultStore {
     },
   ): Promise<number | null> {
     const { meta } = entry;
+    const lifetime =
+      meta.publicLifetime === undefined
+        ? dataSources.cacheTtlSeconds
+        : sql`${meta.publicLifetime}::int`;
     const values = sql`${entry.id}::uuid, ${entry.storedKey}, ${meta.kind}, ${meta.datasourceId}::uuid,
       ${meta.settingsVersion}::int, ${meta.metadataGeneration}::int, ${entry.resultBytes}::bigint,
       ${entry.storedBytes}::bigint, ${entry.chunks}::int, ${entry.computedAt.toISOString()}::timestamptz`;
@@ -405,13 +409,13 @@ export class DatabaseResultStore implements ResultStore {
         : await tx.execute(sql`insert into ${storedResults} ${columns}
             select ${values},
               now() - make_interval(secs => ${entry.ageSeconds})
-                + make_interval(secs => ${dataSources.cacheTtlSeconds} * ${meta.spread}::float8),
+                + make_interval(secs => ${lifetime} * ${meta.spread}::float8),
               now()
             from ${dataSources}
             where ${dataSources.id} = ${meta.datasourceId}
               and ${dataSources.settingsVersion} = ${meta.settingsVersion}
               and ${dataSources.metadataGeneration} = ${meta.metadataGeneration}
-              and ${dataSources.cacheTtlSeconds} > 0
+              and ${lifetime} > 0
             -- A change of the source's lifetime (made holding its row for update) waits for
             -- this write, whose entry it then removes, or this write waits for it, and reads it.
             for key share
