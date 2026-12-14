@@ -816,13 +816,16 @@ can import directly, including when deployed.
   and host check, and applies the session it receives.
 - Set `exclusive` in that return value to the maximum number of hosts
   for a pool if stopping one statement requires killing its process.
-  Otherwise one process owns the pool. It must interrupt individual
-  statements and confirm them through `lingering`. Make each
-  `batches.next()` and listing page advance only on demand and release
+  Otherwise statements normally share a process. The server may run
+  statements in separate hosts after an unexpected exit. Each opens
+  the same source for reading and has its own work folder. Each must
+  interrupt individual statements and confirm them through `lingering`.
+  Make each `batches.next()` and listing page advance only on demand and release
   the cursor on return. A stopped read must settle before releasing its
   connection.
-- Where one process owns the pool and works on only so many operations
-  at once (its engine's connections), return that number as `atOnce`.
+- Where a shared host works on only so many operations at once (its
+  engine's connections), return that number as `atOnce`. This bounds
+  all the pool's operations together, including hosts running apart.
   More then wait at the server for one to end, where a run that waits
   holds no room and no request to the host runs out its time. Nothing
   sent to a host may wait there for another operation to end; the

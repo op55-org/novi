@@ -10,6 +10,7 @@ import type {
   SessionNeeds,
   TemporalStorage,
 } from "@novi/core";
+import type { HostGroup } from "./host/slots.ts";
 import type { KeptColumn } from "./keep.ts";
 import type { RunRoom } from "./room.ts";
 import type { SyncedSourceContext } from "./synced/driver.ts";
@@ -195,6 +196,13 @@ export interface EngineEnd {
   waiting: number;
 }
 
+/** Statements in a data source's engine at exit, including open cursors between pulls. */
+export interface SourceEngineEnd extends EngineEnd {
+  shared: boolean;
+  apart: boolean;
+  runIds: readonly string[];
+}
+
 /** A restart delay belongs to one piece of work. Neither field goes to the engine. */
 export interface EngineWork {
   of: string;
@@ -245,15 +253,26 @@ export interface ConnectContext {
    * A folder of this data source's own under Novi's data directory, for
    * drivers that let an engine write temporary files (DuckDB's spill
    * space). Each call makes it if needed and returns its path; it is
-   * removed when the data source is deleted. Absent where the server has
-   * none to give.
+   * removed when the data source is deleted. A shared engine gets a folder
+   * per host member, so opening one cannot empty another's. Absent where
+   * the server has none to give.
    */
-  workDirectory?: (() => Promise<string>) | undefined;
+  workDirectory?: ((member?: number) => Promise<string>) | undefined;
   /**
    * Told when a process the driver runs its engine in ended without a run or the pool ending
    * it: what was running in it failed. For the operator's log.
    */
-  engineEnded?: ((end: EngineEnd) => void) | undefined;
+  engineEnded?: ((end: SourceEngineEnd) => void) | undefined;
+  /** Shared by all pools of one source, including a pool finishing work on an older copy. */
+  hosts?: HostGroup | undefined;
+  /**
+   * The opaque key on a run's lease. Only runs with that key may share
+   * its host. Read at admission, including after a wait or a room refusal.
+   * No key uses the ordinary host. Exclusive engines need no key.
+   */
+  engineKey?: (runId: string) => string | undefined;
+  /** The run's own time may expire while waiting for a separate host. */
+  waitingForEngine?: (runId: string, message: string | undefined) => void;
   /**
    * For a synced source's driver (`synced/driver.ts`): the copy its
    * questions read, and how its kind reaches the service. Absent for every

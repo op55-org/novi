@@ -39,6 +39,8 @@ export function stoppedError(reason: StopReason): NoviError {
  */
 export class RunControl {
   #reason: StopReason | null = null;
+  /** A more specific explanation when time runs out waiting for a resource. */
+  timeoutMessage?: string;
   #timer: NodeJS.Timeout | undefined;
   /** When the run's time is up, as `Date.now()` milliseconds; moved later by its wait for its first room. */
   #deadline: number;
@@ -193,6 +195,8 @@ export class RunControl {
    * (whatever the engine reported as it stopped), else `error` itself.
    */
   settle(error: unknown): unknown {
+    if (this.#reason === "timeout" && this.timeoutMessage)
+      return new NoviError("query-timeout", this.timeoutMessage);
     return this.#reason !== null ? stoppedError(this.#reason) : error;
   }
 

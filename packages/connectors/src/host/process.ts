@@ -60,9 +60,11 @@ export class EngineHost<Remote extends Methods<Remote>> {
       const end = (code: number | null, signal: NodeJS.Signals | null) => {
         this.#ending = true;
         const waiting = this.pipe.end();
-        for (const listener of this.#listeners) listener();
         const cause = this.#cause ?? "ended";
         if (cause !== "asked") ended?.({ cause, code, signal, waiting });
+        // Tell the owner while the leases still name this process, before
+        // releasing any turn that could admit work to its replacement.
+        for (const listener of this.#listeners) listener();
         resolve();
       };
       child.once("exit", end);
