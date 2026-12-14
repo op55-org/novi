@@ -225,8 +225,9 @@ words when a table or a field is hidden.
 
 **Points to.** When a field points to another table's key, people building
 a question on its table can use that table's fields too, without a join:
-on Orders, "Customer → Name". Keys the database declares are shown as
-declared and are not changed here.
+on Orders, "Customer → Name". A field can point only to a key that holds
+the same kind of value: a number to a number, text to text. Keys the
+database declares are shown as declared and are not changed here.
 
 **How values are written.** A field's number or time format applies
 everywhere it appears: tables, charts, and filters. A currency is its

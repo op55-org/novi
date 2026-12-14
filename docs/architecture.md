@@ -1729,7 +1729,10 @@ After a source is added, and on a schedule, Novi:
 
 Admins can edit display names, descriptions, semantic types, visibility,
 displays, how a column stores times, and foreign keys the database does not
-declare. A sync never overwrites an edit: every change to a source's tables
+declare. A key is saved only to a column the source has whose values `=`
+could compare with the field's (`compatible` in `packages/query`, the rule
+the resolver follows a key by); the data model offers only such keys. A
+sync never overwrites an edit: every change to a source's tables
 and fields (a sync's page, an edit, putting a property back) holds the
 source's row first and reads what it changes after, so a page and an edit
 wait for each other and an edit committed at any moment is kept. The lock
