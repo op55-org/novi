@@ -97,6 +97,9 @@ function MyTables() {
             <Link to="/upload" search={{ table: table.id }}>
               {table.name}
             </Link>
+            {table.canQuery ? null : (
+              <span>{t("You can manage this table but cannot ask questions about it.")}</span>
+            )}
           </li>
         ))}
       </ul>

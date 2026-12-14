@@ -8,11 +8,12 @@ import {
   uploadRoutes,
 } from "@novi/core";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
-import { accessFor } from "../access/checker.ts";
+import { uploadRelation } from "../access/upload-uses.ts";
 import {
   canUpload,
   managedTable,
   ownTables,
+  queryableUploads,
   requireUpload,
   requireUploadGroup,
   uploadImpact,
@@ -93,13 +94,17 @@ async function status(services: Services, user: UserSubject, row: Upload): Promi
     (await managedTable(services.db, user, row.tableId))
   ) {
     result.impact = await uploadImpact(
+      services,
       services.db,
-      services.secrets,
       user,
       row.source,
       row.physical,
       row.plan.impact.columns,
-      row.mode === "remove",
+      row.mode === "remove"
+        ? null
+        : row.plan.reading
+          ? await uploadRelation(services.db, row.tableId, row.physical, row.plan.reading)
+          : undefined,
     );
   }
   if (row.stage === "reading") result.rows = row.plan.rowsRead ?? 0;
@@ -113,11 +118,8 @@ async function status(services: Services, user: UserSubject, row: Upload): Promi
     if (
       table &&
       (
-        await accessFor(services, user).tableAccess(row.source, {
-          tableId: row.tableId,
-          schema: null,
-        })
-      ).level === "query"
+        await queryableUploads(services, services.db, user, [{ id: table.id, source: row.source }])
+      ).has(table.id)
     )
       result.table = { source: row.source, name: row.physical };
   }
@@ -292,7 +294,9 @@ export function registerUploads(router: Router, services: Services) {
   router.route(uploadRoutes.confirm, async ({ actor, params, body }) =>
     status(services, actor.subject, await confirm(services, actor, params.id, body)),
   );
-  router.route(uploadRoutes.mine, ({ subject, query }) => ownTables(db, subject, query.after));
+  router.route(uploadRoutes.mine, ({ subject, query }) =>
+    ownTables(services, subject, query.after),
+  );
   router.route(uploadRoutes.manage, async ({ subject, params }) => {
     const table = await managedTable(db, subject, params.id);
     if (!table) return null;
@@ -300,15 +304,7 @@ export function registerUploads(router: Router, services: Services) {
       id: table.id,
       name: table.displayName,
       revision: table.uploadRevision,
-      impact: await uploadImpact(
-        db,
-        services.secrets,
-        subject,
-        table.datasourceId,
-        table.name,
-        [],
-        true,
-      ),
+      impact: await uploadImpact(services, db, subject, table.datasourceId, table.name, [], null),
     };
   });
   router.route(uploadRoutes.rename, async ({ subject, params, body, actor }) =>
@@ -346,7 +342,7 @@ export function registerUploads(router: Router, services: Services) {
       await holdSource(tx, table.datasourceId);
       checkImpact(
         body.impact,
-        await uploadImpact(tx, services.secrets, subject, table.datasourceId, table.name, [], true),
+        await uploadImpact(services, tx, subject, table.datasourceId, table.name, [], null),
       );
       const [row] = await tx
         .insert(uploads)

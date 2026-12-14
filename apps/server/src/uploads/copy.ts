@@ -77,7 +77,7 @@ export async function publishFiles(
 ) {
   // Content writers take the shared side. Keep the checked set of
   // questions and wires fixed through commit, including new references.
-  if (pending?.mode === "remove" || pending?.plan.impact?.columns.length)
+  if (pending?.mode === "remove" || pending?.mode === "replace")
     await tx.execute(sql`select pg_advisory_xact_lock(${COLLECTION_TREE_LOCK})`);
   await holdUploads(tx);
   if (pending) {

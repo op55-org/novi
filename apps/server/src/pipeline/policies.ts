@@ -13,6 +13,7 @@ import { numberLiteral, type ResolveOptions, resolveTableExpression } from "@nov
 import { holdsExactNumber } from "@novi/sql";
 import { eq } from "drizzle-orm";
 import { engineOf } from "../datasources/connections.ts";
+import type { Executor } from "../db/database.ts";
 import { dataSources } from "../db/schema.ts";
 import type { Services } from "../services.ts";
 import { type LoadedTable, loadRelations } from "./metadata.ts";
@@ -206,10 +207,11 @@ export function applyAttributes(
  * explains a person's access says what the pipeline will do.
  */
 export async function policyProblems(
-  services: Pick<Services, "db" | "engines" | "pipeline">,
+  services: Pick<Services, "engines" | "pipeline"> & { db: Executor },
   datasourceId: string,
   limited: readonly { tableId: string; policies: Expr[] }[],
   attributes: UserAttributes,
+  proposed?: ReadonlyMap<string, Pick<LoadedTable, "displayName" | "relation">>,
 ): Promise<Map<string, string>> {
   const problems = new Map<string, string>();
   if (limited.length === 0) return problems;
@@ -223,14 +225,19 @@ export async function policyProblems(
     functions: services.pipeline.functions,
     ...(dialect ? { supports: services.pipeline.supported(dialect) } : {}),
   };
-  const relations = await loadRelations(
-    services.db,
-    datasourceId,
-    limited.map((table) => table.tableId),
-  );
+  const relations =
+    proposed ??
+    (await loadRelations(
+      services.db,
+      datasourceId,
+      limited.map((table) => table.tableId),
+    ));
   for (const { tableId, policies } of limited) {
     const table = relations.get(tableId);
-    if (!table) continue;
+    if (!table) {
+      problems.set(tableId, "This table is unavailable.");
+      continue;
+    }
     try {
       tablePolicy(
         { ...table, access: { level: "view", rows: policies } },

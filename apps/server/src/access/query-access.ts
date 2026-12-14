@@ -9,13 +9,7 @@ import {
   type Query,
   type QueryColumn,
 } from "@novi/core";
-import {
-  filterTargets,
-  followsForeignKeys,
-  outputColumns,
-  parameterFits,
-  withFilterTargets,
-} from "@novi/query";
+import { filterTargets, outputColumns, parameterFits, withFilterTargets } from "@novi/query";
 import type { Executor } from "../db/database.ts";
 import { inspectAccess, lowestLevel } from "../pipeline/authorize.ts";
 import { targetKey } from "../pipeline/parameters.ts";
@@ -208,33 +202,5 @@ async function authorizeWired(
     throw new NoviError(error.code, message, {
       details: { ...error.details, parameterId: parameter.id },
     });
-  }
-}
-
-/** A filter can follow a key the question alone never reads. Resolve all such
- * paths together, under the same authority used to record a question's reads. */
-export async function dependencyOrigins(
-  db: Executor,
-  checker: AccessChecker,
-  query: Query,
-  targets: ParameterTarget[],
-) {
-  if (query.type === "native" || (!targets.length && !followsForeignKeys(query))) return;
-  try {
-    const graph = await resolveSources(
-      scopeFor({ db }, checker),
-      withFilterTargets(query, targets),
-      {
-        rootScope: "all",
-        resolve: () => ({}),
-        trash: "read",
-      },
-    );
-    return graph.metadata.provider(graphColumns(graph), "all", undefined, (id) =>
-      graph.sources.get(id),
-    );
-  } catch (error) {
-    // A broken saved question can still name a table or field directly.
-    if (!isNoviError(error)) throw error;
   }
 }

@@ -77,7 +77,9 @@ class Files {
     if (!this.allowed) return refuse(403, "forbidden", "Ask your administrator.");
     if (path === tablePath.slice(0, -1))
       return ok({
-        tables: this.removed ? [] : [{ id: this.table.id, name: this.table.name }],
+        tables: this.removed
+          ? []
+          : [{ id: this.table.id, name: this.table.name, canQuery: this.shell.isAdmin }],
         next: null,
       });
     if (path === tablePath + this.table.id && !this.removed) {

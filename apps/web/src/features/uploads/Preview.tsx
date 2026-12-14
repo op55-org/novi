@@ -62,7 +62,7 @@ export function Impact({ impact }: { impact: UploadImpact }) {
   const list = new Intl.ListFormat(locale());
   const messages = [
     impact.columns.length
-      ? t("These columns will change or disappear: {columns}.", {
+      ? t("Columns added, changed or removed: {columns}.", {
           columns: list.format(impact.columns),
         })
       : null,

@@ -335,7 +335,7 @@ it("counts hidden uses without disclosing them, refuses stale readings, and chec
     colleague.call(routes.confirm, { params: replace, body: { token, name: "Markets" } });
   expect((await confirm(first.token)).status).toBe(409);
   const updated = await review();
-  expect(updated.impact).toMatchObject({ names: [], others: 2, columns: ["price"] });
+  expect(updated.impact).toMatchObject({ names: [], others: 2, columns: ["price", "quantity"] });
   expect((await confirm(first.token)).status).toBe(409);
   const all = await admin.ok(routes.manage, { params: { id: table.id } });
   expect(all?.impact.names.sort()).toEqual(["Just regions", "Prices", "Sales · Pricing"]);
@@ -614,3 +614,270 @@ it.each([false, true])(
   },
   60000,
 );
+
+it("resolves uses before and after each schema change and runs every question and wire", async () => {
+  const name = "Locations";
+  const { table } = await save(
+    await ready("id,region,qty,city\n1,North,2,London\n2,West,3,York"),
+    name,
+  );
+  if (!table) throw Error();
+  const owned = (await admin.ok(routes.mine, { query: {} })).tables.find((t) => t.name === name);
+  if (!owned) throw Error();
+  const collectionId = ROOT_COLLECTION_ID;
+  const root: StructuredQuery = {
+    type: "structured",
+    version: 1,
+    datasourceId: table.source,
+    source: { type: "table", schema: null, table: name },
+    stages: [{}],
+  };
+  const count = { aggregations: [{ name: "n", expr: call("count", []) }] };
+  const query = (...stages: StructuredQuery["stages"]): StructuredQuery => ({ ...root, stages });
+  const base = await admin.ok(questionRoutes.create, {
+    body: { collectionId, name: "All locations", query: root },
+  });
+  const on = (questionId: string, ...stages: StructuredQuery["stages"]): StructuredQuery => ({
+    ...query(...stages),
+    source: { type: "question", questionId },
+  });
+  const second = await admin.ok(questionRoutes.create, {
+    body: { collectionId, name: "One level", query: on(base.id, {}) },
+  });
+  const custom = { custom: [{ name: "territory", expr: col("id") }] };
+  const column = (name: string, stage = 0, join?: string) => ({
+    type: "column" as const,
+    column: col(name, join ? { join } : undefined),
+    stage,
+  });
+  const lower = {
+    fields: [col("id")],
+    custom: [{ name: "out", expr: call("lower", [col("region")]) }],
+  };
+  const uses: {
+    label: string;
+    query: Query;
+    fails?: number;
+    wire?: {
+      target: import("@novi/core").ParameterTarget;
+      type: "number" | "text";
+      value: string | number;
+      fails?: number;
+    };
+  }[] = [
+    { label: "Added name", query: query(custom), fails: 1 },
+    { label: "Two levels", query: on(second.id, custom), fails: 1 },
+    { label: "Unaffected", query: query({ custom: [{ name: "another", expr: col("id") }] }) },
+    {
+      label: "Wire only",
+      query: query(count),
+      wire: { target: column("region"), type: "text", value: "North", fails: 2 },
+    },
+    {
+      label: "Numeric wire",
+      query: query(count),
+      wire: { target: column("qty"), type: "number", value: 2 },
+    },
+    {
+      label: "Join wire",
+      query: query({
+        ...count,
+        joins: [
+          {
+            alias: "j",
+            source: root.source,
+            strategy: "left",
+            on: call("=", [col("id"), col("id", { join: "j" })]),
+          },
+        ],
+      }),
+      wire: { target: column("region", 0, "j"), type: "text", value: "North", fails: 2 },
+    },
+    {
+      label: "Two stages",
+      query: query(lower, {}, count),
+      fails: 2,
+      wire: { target: column("out", 2), type: "text", value: "north", fails: 2 },
+    },
+    {
+      label: "City lower",
+      query: query({ custom: [{ name: "label", expr: call("lower", [col("city")]) }] }),
+      fails: 2,
+    },
+    {
+      label: "SQL tag",
+      query: {
+        type: "native",
+        version: 1,
+        datasourceId: table.source,
+        language: "sql",
+        text: 'SELECT count(*) AS n FROM "Locations" WHERE {{where_sold}}',
+        tags: [
+          {
+            name: "where_sold",
+            type: "text",
+            kind: "field-filter",
+            required: true,
+            field: { schema: null, table: name, column: "region" },
+          },
+        ],
+      },
+      fails: 2,
+      wire: { target: { type: "tag", name: "where_sold" }, type: "text", value: "North", fails: 2 },
+    },
+  ];
+  const saved = [];
+  for (const use of uses) {
+    const q = await admin.ok(questionRoutes.create, {
+      body: { name: use.label, collectionId, query: use.query },
+    });
+    const run = () =>
+      runResult(admin, runRoutes.question, {
+        params: { id: q.id },
+        body: {
+          fresh: true,
+          ...(use.query.type === "native" ? { parameters: { where_sold: "North" } } : {}),
+        },
+      });
+    const b = await admin.ok(dashboardRoutes.create, { body: { collectionId, name: "Board" } });
+    const params = { id: b.id };
+    const doc = documentOf(await admin.ok(dashboardRoutes.get, { params }));
+    const card = newId();
+    const wire = use.wire;
+    await admin.ok(dashboardRoutes.save, {
+      params,
+      body: {
+        ...doc,
+        parameters: wire
+          ? [
+              {
+                id: "f",
+                name: "Filter",
+                slug: "filter",
+                type: wire.type,
+                values: { source: "targets" },
+              },
+            ]
+          : [],
+        cards: [
+          {
+            id: card,
+            kind: "question",
+            questionId: q.id,
+            x: 0,
+            y: 0,
+            w: 6,
+            h: 5,
+            tabId: doc.tabs[0]?.id ?? null,
+            wiring: wire ? [{ parameterId: "f", target: wire.target }] : [],
+          },
+        ],
+      },
+    });
+    const show = () =>
+      runResult(admin, runRoutes.dashboard, {
+        params,
+        body: { fresh: true, cardIds: [card], parameters: wire ? { f: wire.value } : {} },
+      });
+    await run();
+    await show();
+    saved.push({ ...use, run, show });
+  }
+  for (const [index, data] of [
+    "id,region,qty,city,territory\n1,North,2,London,N\n2,West,3,York,W",
+    "id,area,qty,city,territory\n1,North,2.00,1,N\n2,West,3.00,2,W",
+    "id,area,qty,city,territory,extra\n1,North,2.00,1,N,1\n2,West,3.00,2,W,1",
+  ].entries()) {
+    const revision = index + 1;
+    const params = { id: await ready(data, { id: owned.id, mode: "replace", revision }) };
+    const preview = await admin.ok(routes.preview, { params, body: { header: true } });
+    expect(preview.impact.names.sort()).toEqual(
+      uses.flatMap((u) => (u.fails === revision ? [u.label, `Board · ${u.label}`] : [])).sort(),
+    );
+    expect(preview.impact.filters.sort()).toEqual(
+      uses
+        .filter((u) => u.wire?.fails === revision)
+        .map((u) => `Board · ${u.label} · Filter`)
+        .sort(),
+    );
+    await admin.ok(routes.confirm, { params, body: { token: preview.token, name } });
+    await jobs();
+    expect((await admin.ok(routes.status, { params })).stage).toBe("done");
+    for (const use of saved) {
+      if (use.fails && use.fails <= revision)
+        await expect(use.run(), use.label).rejects.toThrow("run failed");
+      else await use.run();
+      if ((use.fails ?? Infinity) <= revision || (use.wire?.fails ?? Infinity) <= revision)
+        await expect(use.show(), use.label).rejects.toThrow("run failed");
+      else {
+        const answer = await use.show();
+        if (use.wire) expect(Object.values(resultRows(answer)[0] ?? {}), use.label).toEqual([1]);
+      }
+    }
+  }
+}, 120000);
+
+it("checks the sender's row policy for both reviewers, the receipt and the management list", async () => {
+  const name = "Restricted";
+  const groupId = EVERYONE_GROUP_ID;
+  await admin.ok(routes.grant, {
+    body: { groupId, allowed: true, revision: (await admin.ok(routes.permissions, {})).revision },
+  });
+  const params = { id: await ready("region,qty\nNorth,2\nWest,3", undefined, colleague) };
+  const review = await colleague.ok(routes.preview, { params, body: {} });
+  await colleague.ok(routes.confirm, { params, body: { token: review.token, name } });
+  await jobs();
+  const mine = async () =>
+    (await colleague.ok(routes.mine, { query: {} })).tables.find((t) => t.name === name);
+  const row = await mine();
+  if (!row) throw Error();
+  const source = (await admin.ok(routes.permissions, {})).source;
+  if (!source) throw Error();
+  const permissions = { id: source };
+  await admin.ok(permissionRoutes.replaceData, {
+    params: permissions,
+    body: {
+      revision: (await admin.ok(permissionRoutes.data, { params: permissions })).revision,
+      grants: [
+        {
+          groupId,
+          datasourceId: source,
+          level: "query",
+          scope: { kind: "table", tableId: row.id },
+          rowPolicy: call("=", [col("region"), lit("North")]),
+        },
+      ],
+    },
+  });
+  const ask = () =>
+    runResult(colleague, runRoutes.adHoc, {
+      body: {
+        query: {
+          type: "structured",
+          version: 1,
+          datasourceId: source,
+          source: { type: "table", schema: null, table: name },
+          stages: [{}],
+        },
+      },
+    });
+  expect(resultRows(await ask())).toHaveLength(1);
+  const target = { mode: "replace" as const, id: row.id, revision: 1 };
+  const file = "area,qty\nNorth,2\nWest,3";
+  const other = { id: await ready(file, target) };
+  expect(
+    (await admin.ok(routes.preview, { params: other, body: { header: true } })).impact.policies,
+  ).toEqual(["Everyone"]);
+  await admin.ok(routes.discard, { params: other });
+  const draft = { id: await ready(file, target, colleague) };
+  const next = await colleague.ok(routes.preview, { params: draft, body: { header: true } });
+  expect(next.canQuery).toBe(false);
+  expect(next.groups).toEqual([]);
+  expect(next.impact).toMatchObject({ others: 1, policies: [] });
+  expect(await mine()).toMatchObject({ canQuery: true });
+  await colleague.ok(routes.confirm, { params: draft, body: { token: next.token, name } });
+  await jobs();
+  expect((await colleague.ok(routes.status, { params: draft })).table).toBeNull();
+  expect(await mine()).toMatchObject({ canQuery: false });
+  await expect(ask()).rejects.toThrow("forbidden");
+}, 60000);

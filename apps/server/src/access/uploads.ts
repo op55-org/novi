@@ -1,10 +1,12 @@
-import { ADMIN_GROUP_ID, NoviError, resolveTableAccess, type UploadImpact } from "@novi/core";
 import {
-  followsForeignKeys,
-  targetUsesTableColumns,
-  usesColumns,
-  usesTableColumns,
-} from "@novi/query";
+  ADMIN_GROUP_ID,
+  type Expr,
+  NoviError,
+  type RelationInfo,
+  resolveTableAccess,
+  type UploadImpact,
+} from "@novi/core";
+import { resolveTableExpression } from "@novi/query";
 import { and, eq, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
@@ -19,10 +21,13 @@ import {
   uploadGrants,
   uploadSettings,
 } from "../db/schema.ts";
-import { systemSubject, type UserSubject } from "../identity/subject.ts";
-import type { SecretBox } from "../platform/secret-box.ts";
+import { isAdministrator, type UserSubject } from "../identity/subject.ts";
+import { loadRelations } from "../pipeline/metadata.ts";
+import { policyProblems } from "../pipeline/policies.ts";
+import type { Services } from "../services.ts";
 import { accessFor, toDataGrant } from "./checker.ts";
-import { canSeeData, dependencyOrigins, queryAccess } from "./query-access.ts";
+import { canSeeData, queryAccess } from "./query-access.ts";
+import { uploadUses } from "./upload-uses.ts";
 
 /** An agent gets no upload authority, even when acting for an administrator. */
 export async function canUpload(
@@ -31,7 +36,7 @@ export async function canUpload(
   owner?: string,
 ): Promise<boolean> {
   if (subject.invocation !== null) return false;
-  if (subject.isAdmin) return true;
+  if (isAdministrator(subject)) return true;
   if (owner !== undefined && owner !== subject.userId) return false;
   const [grant] = await db
     .select()
@@ -59,10 +64,15 @@ export async function managedTable(db: Executor, subject: UserSubject, id: strin
 }
 
 /** A grant to manage a file can outlast a grant to read its rows. */
-export async function ownTables(db: Executor, subject: UserSubject, after: string | undefined) {
+export async function ownTables(
+  services: Services,
+  subject: UserSubject,
+  after: string | undefined,
+) {
+  const db = services.db;
   await requireUpload(db, subject);
   const rows = await db
-    .select({ id: tables.id, name: tables.displayName })
+    .select({ id: tables.id, name: tables.displayName, source: tables.datasourceId })
     .from(tables)
     .where(
       and(
@@ -73,19 +83,93 @@ export async function ownTables(db: Executor, subject: UserSubject, after: strin
     )
     .orderBy(sql`${tables.id} desc`)
     .limit(51);
-  return { tables: rows.slice(0, 50), next: rows.length > 50 ? (rows[49]?.id ?? null) : null };
+  const page = rows.slice(0, 50);
+  const allowed = await queryableUploads(services, db, subject, page);
+  return {
+    tables: page.map(({ id, name }) => ({ id, name, canQuery: allowed.has(id) })),
+    next: rows.length > 50 ? (rows[49]?.id ?? null) : null,
+  };
+}
+
+/** Which uploaded tables the sender can run a question on. Apply their
+ * effective row policies to the proposed relation or the live fields. */
+export async function queryableUploads(
+  services: Services,
+  db: Executor,
+  subject: UserSubject,
+  items: readonly { id: string; source: string }[],
+  proposed?: RelationInfo,
+) {
+  const allowed = new Set<string>();
+  const checker = accessFor({ db }, subject);
+  const limited = new Map<string, { tableId: string; policies: Expr[] }[]>();
+  for (const { id, source } of items) {
+    const access = await checker.tableAccess(source, { tableId: id, schema: null });
+    if (access.level !== "query") continue;
+    allowed.add(id);
+    if (access.rows !== "all") {
+      const list = limited.get(source) ?? [];
+      list.push({ tableId: id, policies: access.rows });
+      limited.set(source, list);
+    }
+  }
+  for (const [source, tables] of limited) {
+    const problems = await policyProblems(
+      { db, engines: services.engines, pipeline: services.pipeline },
+      source,
+      tables,
+      subject.attributes,
+      proposed
+        ? new Map(
+            tables.map(({ tableId }) => [
+              tableId,
+              { relation: proposed, displayName: proposed.displayName },
+            ]),
+          )
+        : undefined,
+    );
+    for (const id of problems.keys()) allowed.delete(id);
+  }
+  return allowed;
+}
+
+// A grant applies to a group. Resolve its column expressions without
+// substituting one member's attributes for everybody else's.
+function applies(services: Services, policy: Expr, relation: RelationInfo) {
+  const check = resolveTableExpression(policy, relation, {
+    functions: services.pipeline.functions,
+  });
+  return (
+    check.expr.type === "boolean" &&
+    !check.diagnostics.some((d) => d.severity === "error" && d.code !== "attribute-not-allowed")
+  );
 }
 
 /** Group grants use the same most-specific-wins decision as a run. */
-export async function uploadAudience(db: Executor, source: string, tableId: string) {
+export async function uploadAudience(
+  services: Services,
+  db: Executor,
+  source: string,
+  tableId: string,
+  proposed?: RelationInfo,
+) {
   const grants = (
     await db.select().from(dataGrants).where(eq(dataGrants.datasourceId, source))
   ).map(toDataGrant);
-  const ids = [...new Set(grants.map((g) => g.groupId))].filter(
-    (id) =>
-      id !== ADMIN_GROUP_ID &&
-      resolveTableAccess(grants, new Set([id]), source, { tableId, schema: null }).level !== "none",
-  );
+  const relation =
+    proposed ??
+    (grants.some((g) => g.rowPolicy)
+      ? (await loadRelations(db, source, [tableId])).get(tableId)?.relation
+      : undefined);
+  const ids = [...new Set(grants.map((g) => g.groupId))].filter((id) => {
+    if (id === ADMIN_GROUP_ID) return false;
+    const access = resolveTableAccess(grants, new Set([id]), source, { tableId, schema: null });
+    return (
+      access.level !== "none" &&
+      (access.rows === "all" ||
+        (relation && access.rows.every((policy) => applies(services, policy, relation))))
+    );
+  });
   return (
     await db
       .select({ name: groups.name })
@@ -124,13 +208,13 @@ export async function requireUploadGroup(db: Executor, id: string) {
 /** Name only uses the person can see. The keyed digest distinguishes
  * different hidden uses even if the names and counts shown are identical. */
 export async function uploadImpact(
+  services: Services,
   db: Executor,
-  secrets: SecretBox,
   subject: UserSubject,
   source: string,
   table: string,
   columns: string[],
-  remove = false,
+  proposed?: RelationInfo | null,
 ): Promise<UploadImpact> {
   const result: UploadImpact = {
     names: [],
@@ -141,9 +225,13 @@ export async function uploadImpact(
     columns,
     signature: "",
   };
-  if (!remove && !columns.length) return result;
+  if (proposed === undefined) return result;
+
+  const comparison = await uploadUses(services, db, source, table, proposed);
+  const current = comparison.current;
+  if (!current) throw new NoviError("conflict", "This table is unavailable. Open it again.");
   const checker = accessFor({ db }, subject);
-  const system = accessFor({ db }, systemSubject("uploaded table dependencies"));
+
   const uses: unknown[] = [];
   const add = (list: string[], label: string, visible: boolean, identity: unknown[]) => {
     uses.push(identity);
@@ -155,7 +243,8 @@ export async function uploadImpact(
     .from(tables)
     .where(and(eq(tables.datasourceId, source), eq(tables.name, table)));
   if (!owned) throw new NoviError("conflict", "This table is unavailable. Open it again.");
-  const changed = new Set(columns);
+  const remaining = new Set(proposed?.columns.map((c) => c.name));
+  const changed = new Set(current.columns.filter((c) => !remaining.has(c.name)).map((c) => c.name));
   const saved = await db
     .select({ field: fields, table: tables.displayName })
     .from(fields)
@@ -169,13 +258,12 @@ export async function uploadImpact(
       ),
     )
     .orderBy(fields.id);
-  if (remove)
-    for (const { field } of saved) if (field.tableId === owned.id) changed.add(field.name);
+
   for (const { field: f, table: name } of saved) {
     const key = f.foreignKey;
     if (
       (f.tableId === owned.id && changed.has(f.name) && (f.edited.length || key || f.display)) ||
-      (key?.table === table && (remove || changed.has(key.column)))
+      (key?.table === table && changed.has(key.column))
     ) {
       add(result.metadata, `${name} · ${f.displayName}`, checker.isAdmin, [
         "field",
@@ -206,7 +294,11 @@ export async function uploadImpact(
     .where(eq(dataGrants.tableId, owned.id))
     .orderBy(groups.id);
   for (const { id, name, policy } of policies)
-    if (policy && (remove || usesColumns(policy, changed)))
+    if (
+      policy &&
+      applies(services, policy, current) &&
+      (!proposed || !applies(services, policy, proposed))
+    )
       add(result.policies, name, checker.isAdmin, ["policy", id, policy]);
 
   // Candidate cards include those reaching the table through a filter alone.
@@ -227,8 +319,7 @@ export async function uploadImpact(
     )
     .orderBy(questions.id);
   const seen = new Set<string>();
-  const wired = new Set<string>();
-  let dependent = false;
+
   while (level.length) {
     const cards = await db
       .select({
@@ -261,36 +352,27 @@ export async function uploadImpact(
     const ids: string[] = [];
     for (const q of level) {
       const showing = byQuestion.get(q.id) ?? [];
-      const targets = showing.flatMap((c) => c.card.wiring.map((w) => w.target));
-      const metadata = await dependencyOrigins(db, system, q.query, targets);
-      const readsTable = q.readTables?.some(
-        (r) => (r.datasourceId ?? q.datasourceId) === source && r.table === table,
-      );
-      const affected =
-        dependent ||
-        (remove && readsTable) ||
-        ((readsTable || q.query.type === "native" || followsForeignKeys(q.query)) &&
-          usesTableColumns(q.query, source, table, changed, metadata));
-      if (!affected && !targets.length) continue;
+      // Even a still-valid listing can now return a column that collides
+      // with one added two questions further down the graph.
+      seen.add(q.id);
+      ids.push(q.id);
+      const affected = await comparison.breaks(q.query);
+      if (!affected && !showing.some((c) => c.card.wiring.length)) continue;
       const visible =
         (await checker.questionContentLevel(q)) !== "none" &&
         canSeeData(await queryAccess({ db }, checker, q.query));
-      if (affected) {
-        seen.add(q.id);
-        ids.push(q.id);
-        if (q.collectionId) add(result.names, q.name, visible, ["question", q.id, q.revision]);
-      }
+      if (affected && q.collectionId)
+        add(result.names, q.name, visible, ["question", q.id, q.revision]);
       for (const { card, name, collection, parameters, revision } of showing) {
         const allowed = visible && (await checker.collectionLevel(collection)) !== "none";
         const title = `${name} · ${card.overrides.title ?? q.name}`;
         const identity = [card.id, revision, q.id, q.revision];
         if (affected) add(result.names, title, allowed, ["card", ...identity]);
-        if (wired.has(card.id)) continue;
-        wired.add(card.id);
         for (const { parameterId, target } of card.wiring) {
-          if (!targetUsesTableColumns(q.query, target, source, table, changed, metadata)) continue;
           const parameter = parameters.find((p) => p.id === parameterId);
-          add(result.filters, `${title} · ${parameter?.name ?? parameterId}`, allowed, [
+          if (!parameter || !(await comparison.breaks(q.query, { type: parameter.type, target })))
+            continue;
+          add(result.filters, `${title} · ${parameter.name}`, allowed, [
             "wire",
             ...identity,
             parameterId,
@@ -300,7 +382,7 @@ export async function uploadImpact(
       }
     }
     if (!ids.length) break;
-    dependent = true;
+
     level = (
       await db
         .select()
@@ -311,6 +393,6 @@ export async function uploadImpact(
         .orderBy(questions.id)
     ).filter((q) => !seen.has(q.id));
   }
-  result.signature = secrets.digest("upload-impact", JSON.stringify([owned.id, uses]));
+  result.signature = services.secrets.digest("upload-impact", JSON.stringify([owned.id, uses]));
   return result;
 }

@@ -48,6 +48,7 @@ import { createServer } from "node:net";
 import { loadavg } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { COLLECTION_TREE_LOCK } from "../apps/server/src/db/transactions.ts";
 import { setup as startPostgres, teardown as stopPostgres } from "./postgres-test-server.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -719,12 +720,74 @@ const CHECKS = {
         text: 'SELECT count(*) FROM "Stations"',
         tags: [],
       });
+      await on.grantSql(table.source);
+      const people = await on.people(3);
+      const results = await Promise.all(
+        people.map((cookie, index) =>
+          answerOf(
+            on,
+            index,
+            cookie,
+            native(
+              table.source,
+              [
+                'SELECT value,n FROM "Stations"',
+                'SELECT n,value FROM "Stations"',
+                'SELECT n*2 AS doubled,value FROM "Stations"',
+              ][index],
+            ),
+          ),
+        ),
+      );
+      const list = await (await on.request(0, "GET", "/api/v1/uploaded-tables")).json();
+      const more = Buffer.from("value,n,place\nstation,12,North");
+      const draft = await call(1, "POST", "", {
+        fileName: "new.csv",
+        size: more.length,
+        target: { id: list.tables[0].id, mode: "replace", revision: 1 },
+      });
+      await call(2, "PUT", `/${draft.id}/parts/0`, more);
+      await call(0, "POST", `/${draft.id}/finish`);
+      const preview = await call(0, "POST", `/${draft.id}/preview`, { header: true });
+      // A content writer has the shared side. The backend that publishes
+      // must wait for it even if the only change is one added field.
+      const lock = [COLLECTION_TREE_LOCK];
+      await on.db.query("select pg_advisory_lock_shared($1::bigint)", lock);
+      try {
+        await call(1, "POST", `/${draft.id}/confirm`, { token: preview.token, name: "Stations" });
+        await until(
+          async () => {
+            const state = await call(0, "GET", `/${draft.id}`);
+            if (state.stage !== "reading")
+              throw Error(state.error ?? "Added a column without waiting for the content writer.");
+            const { rows } = await on.db.query(
+              "select 1 from pg_locks where locktype='advisory' and not granted and mode='ExclusiveLock' and pg_backend_pid()=any(pg_blocking_pids(pid))",
+            );
+            return rows.length > 0;
+          },
+          120000,
+          "Publication never waited for the content writer.",
+        );
+      } finally {
+        await on.db.query("select pg_advisory_unlock_shared($1::bigint)", lock);
+      }
+      await until(
+        async () => {
+          const state = await call(0, "GET", `/${draft.id}`);
+          if (state.error) throw Error(state.error);
+          return state.stage === "done";
+        },
+        120000,
+        "The added column did not publish.",
+      );
       return {
         ok:
           !answer.error &&
           Number(answer.value) === reading.rows &&
-          reading.rows === Math.ceil(bytes / 11),
+          reading.rows === Math.ceil(bytes / 11) &&
+          results.every((r) => !r.error && r.rows === 10000 && r.truncated),
         lines: [
+          `Three simultaneous readers, rows returned at the limit: ${results.map((r) => (r.error ? describeError(r.error) : r.rows)).join(", ")}. Adding a column waited for the content writer.`,
           `Parts on 0 and 1, confirmed on 2. Preview saw ${reading.rows} rows, server 0 answered ${answer.error ? describeError(answer.error) : answer.value}.`,
         ],
       };

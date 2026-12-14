@@ -212,7 +212,7 @@ export const uploadRoutes = {
     path: "/api/v1/uploaded-tables",
     query: z.strictObject({ after: idSchema.optional() }),
     response: z.strictObject({
-      tables: z.array(z.strictObject({ id: idSchema, name: z.string() })),
+      tables: z.array(z.strictObject({ id: idSchema, name: z.string(), canQuery: z.boolean() })),
       next: idSchema.nullable(),
     }),
   }),

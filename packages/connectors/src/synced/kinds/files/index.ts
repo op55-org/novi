@@ -1,5 +1,17 @@
-import { NoviError } from "@novi/core";
-import type { SyncedKind, SyncedTable } from "../../types.ts";
+import { type FileReading, NoviError } from "@novi/core";
+import { duckdbColumnType } from "../../../drivers/duckdb/types.ts";
+import { storedType } from "../../store.ts";
+import type { SyncedColumn, SyncedKind, SyncedTable } from "../../types.ts";
+
+function stored({ name, type, scale }: FileReading["columns"][number]): SyncedColumn {
+  return { name, type: type === "day-first" || type === "month-first" ? "date" : type, scale };
+}
+
+/** The column the copy will expose, using the writer and driver's own types. */
+export function uploadedColumn(column: FileReading["columns"][number]) {
+  const databaseType = storedType(stored(column));
+  return { name: column.name, databaseType, ...duckdbColumnType(databaseType) };
+}
 
 /** The installation's immutable files, pulled whole in the order they were added. */
 export function uploadedFiles(): SyncedKind {
@@ -16,13 +28,7 @@ export function uploadedFiles(): SyncedKind {
         name,
         key: [],
         allRows: true,
-        columns: (inputs[0]?.reading.columns ?? [])
-          .filter((c) => !c.omit)
-          .map(({ name, type, scale }) => ({
-            name,
-            type: type === "day-first" || type === "month-first" ? "date" : type,
-            scale,
-          })),
+        columns: (inputs[0]?.reading.columns ?? []).filter((c) => !c.omit).map(stored),
       }));
       return {
         test: async () => ({ version: "Delimited text" }),

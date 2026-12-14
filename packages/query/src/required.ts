@@ -1,6 +1,5 @@
 import type {
   Expr,
-  FieldRef,
   JoinSource,
   MetadataProvider,
   ParameterTarget,
@@ -10,8 +9,6 @@ import type {
   StructuredQuery,
 } from "@novi/core";
 import { call, walkExpr } from "@novi/core";
-import { sameExpr } from "./equal.ts";
-import { filterTargets } from "./parameters.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import { followedKeys } from "./scope.ts";
 
@@ -196,149 +193,4 @@ export function withFilterTargets(
       };
   }
   return { ...query, stages };
-}
-
-/** A policy is an expression in the scope of its own table. */
-export function usesColumns(expr: Expr, changed: ReadonlySet<string>): boolean {
-  let used = false;
-  walkExpr(expr, (node) => {
-    if (
-      node.type === "column" &&
-      (changed.has(node.name) || node.via?.some((key) => changed.has(key)))
-    )
-      used = true;
-  });
-  return used;
-}
-
-function stageColumns(
-  query: StructuredQuery,
-  index: number,
-  source: string,
-  table: string,
-  changed: ReadonlySet<string>,
-  metadata?: MetadataProvider,
-) {
-  const stage = query.stages[index];
-  const aliases = new Set<string | undefined>();
-  if (
-    index === 0 &&
-    query.datasourceId === source &&
-    query.source.type === "table" &&
-    query.source.table === table
-  )
-    aliases.add(undefined);
-  for (const join of stage?.joins ?? []) {
-    if (
-      join.source.type === "table" &&
-      (join.source.datasourceId ?? query.datasourceId) === source &&
-      join.source.table === table
-    )
-      aliases.add(join.alias);
-  }
-  const names = (node: Expr): boolean => {
-    if (node.type !== "column") return false;
-    if (!node.via?.length) return aliases.has(node.join) && changed.has(node.name);
-    if (index !== 0 || query.datasourceId !== source) return false;
-    let current: TableRef | undefined = query.source.type === "table" ? query.source : undefined;
-    for (const [position, key] of node.via.entries()) {
-      // A saved result can rename the key. Follow its physical origin,
-      // only within this data source, just as the editor's scope does.
-      let name = key;
-      if (position === 0 && query.source.type === "question") {
-        const field = metadata
-          ?.question(query.source.questionId)
-          ?.columns.find((c) => c.name === key)?.field;
-        if (!field || field.datasourceId !== undefined) return false;
-        current = field;
-        name = field.column;
-      }
-      if (current?.table === table && changed.has(name)) return true;
-      const ref: FieldRef | undefined = current
-        ? (metadata?.table(current)?.columns.find((c) => c.name === name)?.foreignKey ?? undefined)
-        : undefined;
-      if (!ref) return false;
-      if (ref.table === table && changed.has(ref.column)) return true;
-      current = ref;
-    }
-    return current?.table === table && changed.has(node.name);
-  };
-  return { direct: aliases.size > 0, names };
-}
-
-/** Whether a question reading this table uses a changed field. All columns
- * and native SQL are conservative. Explicit projections only use their inputs. */
-export function usesTableColumns(
-  query: Query,
-  source: string,
-  table: string,
-  changed: ReadonlySet<string>,
-  metadata?: MetadataProvider,
-): boolean {
-  if (query.type === "native") return query.datasourceId === source;
-  let direct = false;
-  for (const [index, stage] of query.stages.entries()) {
-    const columns = stageColumns(query, index, source, table, changed, metadata);
-    if (columns.direct && !stage.fields && !stage.aggregations?.length && !stage.breakouts?.length)
-      return true;
-    direct ||= columns.direct;
-    let used = false;
-    visitStage(stage, (node) => {
-      if (columns.names(node)) used = true;
-    });
-    if (used) return true;
-  }
-  // A caller with no metadata may know a table was reached through keys.
-  return !direct && !metadata && followsForeignKeys(query);
-}
-
-/** A dashboard filter can use an input omitted by the question. Resolve
- * later stages and saved inputs by the same origins offered to the editor. */
-export function targetUsesTableColumns(
-  query: Query,
-  target: ParameterTarget,
-  source: string,
-  table: string,
-  changed: ReadonlySet<string>,
-  metadata?: MetadataProvider,
-): boolean {
-  if (query.type === "native") {
-    if (target.type !== "tag" || query.datasourceId !== source) return false;
-    const field = query.tags.find(
-      (tag) => tag.name === target.name && tag.kind === "field-filter",
-    )?.field;
-    return field?.table === table && changed.has(field.column);
-  }
-  if (target.type !== "column") return false;
-  const stage = query.stages[target.stage];
-  if (!stage) return false;
-  const columns = stageColumns(query, target.stage, source, table, changed, metadata);
-  const seen = new Set<string>();
-  let offered: ReturnType<typeof filterTargets> | undefined;
-  const uses = (node: Expr): boolean => {
-    if (node.type === "column") {
-      if (columns.names(node)) return true;
-      if (!metadata) return false;
-      offered ??= filterTargets(query, metadata);
-      const field = offered.find(
-        (t) => t.stage === target.stage && sameExpr(t.column, node),
-      )?.field;
-      return (
-        !!field &&
-        (field.datasourceId ?? query.datasourceId) === source &&
-        field.table === table &&
-        changed.has(field.column)
-      );
-    }
-    if (node.type !== "custom" || seen.has(node.name)) return false;
-    seen.add(node.name);
-    const custom = stage.custom?.find((c) => c.name === node.name);
-    let found = false;
-    if (custom)
-      walkExpr(custom.expr, (part) => {
-        if (uses(part)) found = true;
-      });
-    return found;
-  };
-  return uses(target.column);
 }

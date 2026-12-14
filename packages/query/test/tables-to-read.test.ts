@@ -1,13 +1,7 @@
 import type { Query, QueryColumn, RelationInfo, StructuredQuery } from "@novi/core";
 import { call, col, metadataFrom } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import {
-  scope,
-  type TableRef,
-  tablesToRead,
-  targetUsesTableColumns,
-  usesTableColumns,
-} from "../src/index.ts";
+import { resolve, scope, type TableRef, tablesToRead, withFilterTargets } from "../src/index.ts";
 import { DATASOURCE, orders, ordersQuery, people, products, vendors } from "./fixtures.ts";
 
 /**
@@ -103,18 +97,19 @@ describe("the tables a question's editor reads", () => {
     expect(offeredByKey(query, metadata)).toEqual(["Product"]);
     const category = col("category", { via: ["product_id"] });
     const via = { ...query, stages: [{ fields: [category] }] };
-    const change = new Set(["id"]);
-    expect(usesTableColumns(via, DATASOURCE, "products", change, metadata)).toBe(true);
-    expect(
-      targetUsesTableColumns(
-        query,
-        { type: "column", stage: 0, column: category },
-        DATASOURCE,
-        "products",
-        change,
-        metadata,
-      ),
-    ).toBe(true);
+    const missingKey = metadataFrom(
+      [{ ...products, columns: products.columns.filter((c) => c.name !== "id") }, orders],
+      questions,
+    );
+    const wired = withFilterTargets(query, [{ type: "column", stage: 0, column: category }]);
+    for (const reading of [via, wired]) {
+      expect(resolve(reading, metadata).diagnostics.filter((d) => d.severity === "error")).toEqual(
+        [],
+      );
+      expect(resolve(reading, missingKey).diagnostics.some((d) => d.severity === "error")).toBe(
+        true,
+      );
+    }
   });
 
   it("follows a chain of keys a round at a time, as far as the query's own path goes", () => {
@@ -163,18 +158,19 @@ describe("the tables a question's editor reads", () => {
     expect(offeredByKey(query, metadata)).toEqual(["Product"]);
     const category = col("category", { via: ["product_id"] });
     const via = { ...query, stages: [{ fields: [category] }] };
-    const change = new Set(["id"]);
-    expect(usesTableColumns(via, DATASOURCE, "products", change, metadata)).toBe(true);
-    expect(
-      targetUsesTableColumns(
-        query,
-        { type: "column", stage: 0, column: category },
-        DATASOURCE,
-        "products",
-        change,
-        metadata,
-      ),
-    ).toBe(true);
+    const missingKey = metadataFrom(
+      [{ ...products, columns: products.columns.filter((c) => c.name !== "id") }, orders],
+      {},
+    );
+    const wired = withFilterTargets(query, [{ type: "column", stage: 0, column: category }]);
+    for (const reading of [via, wired]) {
+      expect(resolve(reading, metadata).diagnostics.filter((d) => d.severity === "error")).toEqual(
+        [],
+      );
+      expect(resolve(reading, missingKey).diagnostics.some((d) => d.severity === "error")).toBe(
+        true,
+      );
+    }
   });
 
   it("names nothing a page already holds or knows is not there", () => {
@@ -185,110 +181,4 @@ describe("the tables a question's editor reads", () => {
       tablesToRead(query, metadata, (table) => table.table !== "products").map((t) => t.table),
     ).toEqual(["products"]);
   });
-});
-
-describe("a changed field of a table a question reads", () => {
-  it("distinguishes selected columns from join keys and columns with the same name in another table", () => {
-    const query = ordersQuery({
-      joins: [
-        {
-          alias: "customer",
-          source: { type: "table", schema: "public", table: "people" },
-          strategy: "left",
-          on: call("=", [col("user_id"), col("id", { join: "customer" })]),
-        },
-      ],
-      fields: [col("id"), col("name", { join: "customer" })],
-    });
-    const uses = (table: string, name: string) =>
-      usesTableColumns(query, DATASOURCE, table, new Set([name]));
-    expect(uses("people", "id")).toBe(true);
-    expect(uses("people", "name")).toBe(true);
-    expect(uses("orders", "name")).toBe(false);
-    expect(uses("orders", "user_id")).toBe(true);
-    expect(uses("orders", "amount")).toBe(false);
-  });
-  it("includes every field in an unqualified listing and only those an aggregate uses", () => {
-    const change = new Set(["amount"]);
-    expect(usesTableColumns(ordersQuery({}), DATASOURCE, "orders", change)).toBe(true);
-    expect(
-      usesTableColumns(
-        ordersQuery({ aggregations: [{ name: "all", expr: call("count", []) }] }),
-        DATASOURCE,
-        "orders",
-        change,
-      ),
-    ).toBe(false);
-  });
-});
-
-it("locates a filter even when the aggregate does not select its field, including joins and keys", () => {
-  const query = ordersQuery({
-    joins: [
-      {
-        alias: "person",
-        source: { type: "table", schema: "public", table: "people" },
-        strategy: "left",
-        on: call("=", [col("user_id"), col("id", { join: "person" })]),
-      },
-    ],
-    aggregations: [{ name: "rows", expr: call("count", []) }],
-  });
-  const uses = (column: ReturnType<typeof col>, table: string, field: string) =>
-    targetUsesTableColumns(
-      query,
-      { type: "column", column, stage: 0 },
-      DATASOURCE,
-      table,
-      new Set([field]),
-      metadataFrom(everything),
-    );
-  expect(uses(col("status"), "orders", "status")).toBe(true);
-  expect(uses(col("name", { join: "person" }), "people", "name")).toBe(true);
-  expect(uses(col("name", { join: "person" }), "orders", "name")).toBe(false);
-  expect(uses(col("category", { via: ["product_id"] }), "products", "category")).toBe(true);
-  expect(uses(col("category", { via: ["product_id"] }), "products", "id")).toBe(true);
-  expect(uses(col("category", { via: ["product_id"] }), "orders", "product_id")).toBe(true);
-  expect(uses(col("category", { via: ["product_id"] }), "orders", "category")).toBe(false);
-});
-
-it("matches a dashboard filter on a SQL field tag without treating value tags as fields", () => {
-  const query: Query = {
-    type: "native",
-    version: 1,
-    language: "sql",
-    datasourceId: DATASOURCE,
-    text: "select count(*) from orders where {{region}} and n > {{n}}",
-    tags: [
-      {
-        name: "region",
-        kind: "field-filter",
-        type: "text",
-        field: { schema: "public", table: "orders", column: "region" },
-      },
-      { name: "n", kind: "value", type: "number" },
-    ],
-  };
-  const used = (name: string) =>
-    targetUsesTableColumns(query, { type: "tag", name }, DATASOURCE, "orders", new Set(["region"]));
-  expect(used("region")).toBe(true);
-  expect(used("n")).toBe(false);
-});
-
-it("follows a filter on a custom column back through the preceding stage", () => {
-  const query = ordersQuery(
-    { fields: [col("status"), col("id")] },
-    { custom: [{ name: "category", expr: col("status") }] },
-  );
-  const uses = (field: string) =>
-    targetUsesTableColumns(
-      query,
-      { type: "column", stage: 1, column: { type: "custom", name: "category" } },
-      DATASOURCE,
-      "orders",
-      new Set([field]),
-      metadataFrom(everything),
-    );
-  expect(uses("status")).toBe(true);
-  expect(uses("id")).toBe(false);
 });

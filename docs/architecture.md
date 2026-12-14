@@ -1998,24 +1998,35 @@ The collector accepts an era after the date or after the time. It refuses
 an infinity or a date outside this range with a query error.
 
 **Confirmation.** A preview token identifies the immutable input and its
-reading. Before replacing or removing a table Novi lists what depends
-on columns that will disappear or change type.
+reading. A replacement compares the live schema with the proposed
+columns, including additions. Removal compares it with no table. Appending
+rows keeps the schema.
 
-- A question can use a column at any stage, including through an expression,
-  join, filter, sort or foreign key. Reading all fields counts. Native SQL on
-  the source counts conservatively because it can name tables dynamically.
-  Questions built on affected questions and their dashboard cards count too.
-- A dashboard filter wired to the column counts separately, even on a card
-  that can still answer by itself. This includes SQL field filters. The same
-  wire drives cross-filtering by click.
-- Row policies, edited field metadata, foreign keys and the table's sort
-  and partition keys count. The sender sees names they may read and a count
-  for the rest.
+- Novi resolves the saved question graph against each in a private scope
+  of the query pipeline. A use that resolves now and fails on the proposed
+  schema is named. This includes collisions with added columns, joined
+  fields, earlier calculations and questions built on other questions.
+  An already broken use is left out and does not block publication.
+- Each dashboard card's filters are checked separately, with their targets
+  in the query and the type rules of the filter bar. The same wiring
+  drives cross-filtering by click. For SQL, Novi checks declared field
+  filters. It cannot infer references in arbitrary SQL text and does not
+  run that text during review.
+- Row policies are resolved on both schemas. The sender's own effective
+  policies are also checked with their attributes for the preview, receipt
+  and list of tables. Losing access to ask questions leaves management
+  access intact. Field settings and keys are named when they lose the
+  fields they refer to. A sender sees names only for uses they may read
+  and a count for the rest.
+- Publication changes no saved query or dashboard wiring. Their revision
+  histories record edits to those documents and have no entry for a file
+  replacement.
 
 Confirmation and publication each check the revision, audience and uses
 again. A keyed digest includes the identities of hidden uses. A change
 requires another look, even if the counts stayed the same. Publication
-holds the collection tree lock against concurrent content edits.
+holds the collection tree lock against concurrent content edits, even
+for a replacement that only adds columns.
 Appends require matching names and types in any order, including the number
 of decimal places. A mismatch prevents adding rows and leaves the schema
 alone. Renaming keeps the physical identity for saved questions. Reusing

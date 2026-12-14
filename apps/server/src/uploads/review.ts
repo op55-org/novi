@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { type FileReading, NoviError, type UploadImpact } from "@novi/core";
 import { and, eq } from "drizzle-orm";
-import { accessFor } from "../access/checker.ts";
-import { managedTable, uploadAudience, uploadImpact } from "../access/uploads.ts";
+import { uploadRelation } from "../access/upload-uses.ts";
+import { managedTable, queryableUploads, uploadAudience, uploadImpact } from "../access/uploads.ts";
 import type { Executor } from "../db/database.ts";
 import { dataSources, uploads } from "../db/schema.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -26,7 +26,6 @@ export async function account(
   row: Upload,
   reading: FileReading,
 ) {
-  const groups = await uploadAudience(db, row.source, row.tableId);
   const [source] = await db
     .select({ zone: dataSources.timeZone })
     .from(dataSources)
@@ -57,27 +56,34 @@ export async function account(
       }
       next.delete(prior.name);
     }
+    if (row.mode === "replace") changedColumns.push(...next.keys());
     if (row.mode === "append" && next.size)
       problem ??= `Leave out “${next.keys().next().value}”. The table has no such column.`;
   }
+  const proposed = changedColumns.length
+    ? await uploadRelation(db, row.tableId, row.physical, reading)
+    : undefined;
+  const groups = await uploadAudience(services, db, row.source, row.tableId, proposed);
+  const allowed = await queryableUploads(
+    services,
+    db,
+    user,
+    [{ id: row.tableId, source: row.source }],
+    proposed,
+  );
   return {
     groups,
-    canQuery:
-      (
-        await accessFor({ db }, user).tableAccess(row.source, {
-          tableId: row.tableId,
-          schema: null,
-        })
-      ).level === "query",
+    canQuery: allowed.has(row.tableId),
     problem,
     timeZone,
     impact: await uploadImpact(
+      services,
       db,
-      services.secrets,
       user,
       row.source,
       row.physical,
       changedColumns,
+      proposed,
     ),
   };
 }
@@ -103,7 +109,7 @@ export async function checkReview(
   if (row.mode === "remove") {
     checkImpact(
       plan.impact,
-      await uploadImpact(tx, services.secrets, user, row.source, row.physical, [], true),
+      await uploadImpact(services, tx, user, row.source, row.physical, [], null),
     );
     return;
   }
