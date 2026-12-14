@@ -29,8 +29,21 @@ await admin("POST", "auth/sign-in", {
   email: process.env.NOVI_SCREENSHOT_EMAIL,
   password: process.env.NOVI_SCREENSHOT_PASSWORD,
 });
-if (!(await admin("GET", "users")).users.some((user) => user.email === reader.email)) {
-  const made = await admin("POST", "users", { name: "Jo Patel", email: reader.email });
+// The people walkthrough gives Everyone only view access to the sample data.
+const groupName = "History readers";
+const group =
+  (await admin("GET", "groups")).groups.find((g) => g.name === groupName) ??
+  (await admin("POST", "groups", { name: groupName }));
+if (
+  !(await admin("GET", `users?q=${encodeURIComponent(reader.email)}`)).users.some(
+    (user) => user.email === reader.email,
+  )
+) {
+  const made = await admin("POST", "users", {
+    name: "Jo Patel",
+    email: reader.email,
+    groupIds: [group.id],
+  });
   const token = new URL(made.invitation.url).hash.slice("#token=".length);
   await client()("POST", "auth/link/complete", { token, password: reader.password });
 }
@@ -54,6 +67,22 @@ await grant("edit");
 const source = (await admin("GET", "datasources")).datasources.find(
   (row) => row.name === "Sample data",
 );
+const { tables } = await admin("GET", `datasources/${source.id}/table-list?limit=100`);
+const orders = tables.find((table) => table.name === "orders");
+const dataPath = `permissions/data/${source.id}`;
+const data = await admin("GET", dataPath);
+await admin("PUT", dataPath, {
+  revision: data.revision,
+  grants: [
+    ...data.grants.filter((grant) => grant.groupId !== group.id),
+    {
+      groupId: group.id,
+      datasourceId: source.id,
+      scope: { kind: "table", tableId: orders.id },
+      level: "query",
+    },
+  ],
+});
 const stage = {
   breakouts: [{ name: "status", expr: { type: "column", name: "status" } }],
   aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }],
