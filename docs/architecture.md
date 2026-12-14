@@ -5806,7 +5806,11 @@ startup.
 
 - **Migrations** run at startup under an advisory lock, or as a separate
   `migrate` step, all of them in one transaction: one that fails leaves
-  the database as it was, and the error names the migration. A server is
+  the database as it was, and the error names the migration. A database
+  takes the migrations dated after the last one it has, so each is
+  numbered and dated after the one before it (`apps/server/drizzle`,
+  held by a test): one written on a branch takes its number and date when
+  it reaches main. A server is
   ready only when the schema is exactly the one it expects. Each
   migration records the release that made it (`settings`,
   `schema-release`), and a server of an older release refuses to start on
