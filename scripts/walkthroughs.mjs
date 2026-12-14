@@ -105,6 +105,13 @@ const WALKTHROUGHS = [
     viewportOnly: true,
     needs: ["sql"],
   },
+  {
+    name: "value-axis",
+    script: "value-axis.steps",
+    sizes: "laptop,phone",
+    viewportOnly: true,
+    prepare: { script: "value-axis-prepare.mjs" },
+  },
   { name: "waterfall", script: "waterfall.steps", sizes: "desktop", viewportOnly: true },
   {
     name: "content",

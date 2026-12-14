@@ -32,6 +32,7 @@ export const readDashboard = defineTool({
             questionId: card.questionId,
             available: card.question.available,
             title: card.question.available ? (card.overrides.title ?? card.question.name) : null,
+            drawing: card.question.available ? (card.overrides.visualization ?? null) : null,
             wiring: card.question.available
               ? card.wiring.map((wire) => ({ filterId: wire.parameterId, target: wire.target }))
               : [],
@@ -66,6 +67,7 @@ export const readDashboard = defineTool({
             description: question.description,
             query: question.query,
             visualization: question.visualization.type,
+            drawing: question.visualization,
             revision: question.revision ?? 1,
           })),
         },

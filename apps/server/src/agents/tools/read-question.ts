@@ -56,6 +56,7 @@ export const readQuestion = defineTool({
           queryType: question.query.type,
           query: question.query,
           visualization: question.visualization.type,
+          drawing: question.visualization,
           columns: question.resultColumns.map(toolColumn),
           revision: question.revision,
           sentence: native ? null : await sentenceOf(context, question.id),
