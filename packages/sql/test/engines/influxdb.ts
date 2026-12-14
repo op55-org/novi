@@ -192,6 +192,9 @@ export async function openInfluxdb(
         params: Object.fromEntries(params.map((value, index) => [String(index + 1), value])),
         format: "jsonl",
       }),
+    async names(text, params = []) {
+      return (await query(`DESCRIBE ${text}`, params)).map((row) => String(row.column_name));
+    },
     async raw(text, params) {
       const described = await query(`DESCRIBE ${text}`, params);
       const columns = described.map((row) => ({

@@ -76,6 +76,10 @@ export async function openFamily(
       );
       await connection.query(`INSERT INTO ${full} VALUES ${tuples.join(", ")}`, values);
     },
+    async names(text, params = []) {
+      const [, fields] = await connection.execute({ sql: text, values: [...params] });
+      return fields.map((field) => field.name);
+    },
     async raw(text, params) {
       const [rows] = await connection.execute({
         sql: text,

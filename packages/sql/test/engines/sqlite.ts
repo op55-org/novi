@@ -24,6 +24,11 @@ async function open(): Promise<Engine> {
     dialect: sqlite,
     descriptor: SQLITE,
     inProcess: true,
+    async names(text, params = []) {
+      const statement = db.prepare(text);
+      statement.all(...(params as never[]));
+      return statement.columns().map((column) => column.name);
+    },
     async raw(text, params, kinds) {
       const statement = db.prepare(text);
       statement.setReturnArrays(true);

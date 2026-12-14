@@ -216,6 +216,8 @@ export interface Engine {
    * a server, timed by the clock.
    */
   inProcess: boolean;
+  /** Column names as the engine reports them, before any are made unique. */
+  names(text: string, params?: readonly SqlParam[]): Promise<string[]>;
   /**
    * Runs a statement and gives its rows as the engine's driver would hand
    * them over; `kinds` are the parameters' kinds, which a driver may bind by.
