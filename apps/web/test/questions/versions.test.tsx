@@ -170,6 +170,11 @@ describe("a past version over the question", () => {
   it("holds one restore until it finishes and abandons the reply on leaving", async () => {
     const { first, api, user, app } = setup();
     const held = api.wire.hold("POST", restore);
+    // The page's own run is asked before the restore reaches the server, so its answer is for
+    // the revision shown: one for the restored revision has the page read the question again.
+    await waitFor(() =>
+      expect(api.runs).toContainEqual(expect.objectContaining({ questionId: id })),
+    );
     const dialog = await first();
     const action = within(dialog).getByRole("button", { name: "Restore this version" });
     await user.dblClick(action);
