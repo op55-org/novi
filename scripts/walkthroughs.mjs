@@ -260,6 +260,7 @@ const WALKTHROUGHS = [
     prepare: { script: "large-tables-prepare.mjs", dataDir: true },
   },
   { name: "tables-in-parts", script: "tables-in-parts.mjs" },
+  { name: "public-links", script: "public-links.mjs" },
 ];
 
 function parseArgs(argv) {

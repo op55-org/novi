@@ -43,7 +43,16 @@ export function cardShape(registry: VisualizationRegistry, card: DraftCard): Car
   if (card.kind !== "question") return card.kind;
   if (!card.question.available) return "chart";
   const visualization = card.overrides.visualization ?? card.question.visualization;
-  const type = expectedType(registry, visualization, card.question.resultColumns);
+  return drawingShape(registry, visualization, card.question.resultColumns);
+}
+
+/** The height and skeleton of a read-only drawing, also before the first result. */
+export function drawingShape(
+  registry: VisualizationRegistry,
+  visualization: Visualization,
+  columns: readonly QueryColumn[],
+): CardShape {
+  const type = expectedType(registry, visualization, columns);
   const skeleton = type === null ? undefined : registry.get(type)?.skeleton;
   if (skeleton === "number") return "number";
   if (skeleton === "rows") return "table";

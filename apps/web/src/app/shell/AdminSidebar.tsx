@@ -4,6 +4,7 @@ import {
   Database,
   History,
   KeyRound,
+  Link2,
   LogIn,
   Settings,
   ShieldCheck,
@@ -60,6 +61,12 @@ export function adminAreas(me: ReturnType<typeof useMe>) {
       label: t("Settings"),
       icon: <Settings aria-hidden />,
       shown: me.isAdmin || me.can.manageSettings,
+    },
+    {
+      to: "/admin/public-links",
+      label: t("Public links"),
+      icon: <Link2 aria-hidden />,
+      shown: me.isAdmin,
     },
     {
       to: "/admin/agents",

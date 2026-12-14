@@ -1,0 +1,307 @@
+import {
+  AUTO_VISUALIZATION,
+  CLOSED_LINK,
+  publicLinkRoutes as manage,
+  newId,
+  type PublicLink,
+  type PublicPage,
+  visitorRoutes as visit,
+} from "@novi/core";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiKey } from "../src/api/index.ts";
+import { PublicView } from "../src/features/public/PublicView.tsx";
+import { FakeNovi, openApp } from "./admin/harness.tsx";
+import { column, resultOf } from "./dashboards/harness.tsx";
+import { ordersQuery } from "./questions/fixtures.tsx";
+import { FakeQuestionApi, openQuestion, savedQuestion } from "./questions/harness.tsx";
+import { useBoxes } from "./visualization/harness.tsx";
+import { ok, refuse, Wire } from "./wire.ts";
+
+afterEach(() => vi.unstubAllGlobals());
+const target = { kind: "question" as const, id: newId() };
+const name = "Monthly orders";
+const token = "novi_pub_test";
+const button = (name: string) => screen.getByRole("button", { name });
+const click = (name: string) => fireEvent.click(button(name));
+const preview = {
+  name,
+  target,
+  revision: 1,
+  cards: 1,
+  tables: ["Shop · Orders"],
+  omitted: [],
+  changes: [],
+  seal: "a".repeat(64),
+};
+const example: PublicLink = {
+  name,
+  id: newId(),
+  target,
+  revision: 1,
+  changed: true,
+  label: "Website",
+  maker: "Bo",
+  makerId: newId(),
+  lifetime: 60,
+  publishedAt: "2026-09-09T12:00:00.000Z",
+  lastUsed: null,
+  ends: null,
+  state: "works",
+};
+
+async function share(allowed = true, existing?: PublicLink) {
+  const api = new FakeQuestionApi();
+  api.questions.set(target.id, savedQuestion(target.id, name, ordersQuery()));
+  api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[3]]);
+  const links = existing ? [existing] : [];
+  const state = { revision: 1, allowed };
+  const wire = new Wire(({ method, path, body, query }) => {
+    if (path === manage.allowed.path) return ok({ allowed: state.allowed });
+    if (!state.allowed) return refuse(403, "forbidden", "You may not make links.");
+    if (
+      path === manage.list.path &&
+      method === "GET" &&
+      query?.get("id") === target.id &&
+      query.get("kind") === target.kind
+    )
+      return ok({ links });
+    if (path === manage.preview.path && body?.id === target.id && body.kind === target.kind)
+      return ok({ ...preview, revision: state.revision });
+    if (
+      body?.revision !== state.revision ||
+      body.seal !== preview.seal ||
+      JSON.stringify(body.target) !== JSON.stringify(target)
+    )
+      return refuse(409, "conflict", "Review the changed question.");
+    if (method === "POST" && path === manage.make.path && typeof body.label === "string") {
+      links.push({ ...example, label: body.label, changed: false });
+      return ok({ id: example.id, token });
+    }
+    const link = links[0];
+    if (
+      link &&
+      path === manage.publish.path.replace(":id", link.id) &&
+      body.linkRevision === link.revision
+    ) {
+      link.revision++;
+      link.changed = false;
+      return ok({ ok: true });
+    }
+    return refuse(409, "conflict", "Review this link again.");
+  });
+  openQuestion(api, `/question/${target.id}`);
+  vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
+    String(url).includes("/public-links") ? wire.fetch(url, init) : api.fetch(url, init),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Share" }));
+  await waitFor(() => expect(wire.calls.length).toBeGreaterThan(0));
+  return { wire, state };
+}
+describe("public links in Share", () => {
+  useBoxes(1200, 800);
+  it("does not list or offer links without permission", async () => {
+    const { wire } = await share(false);
+    expect(wire.calls.map((c) => c.path)).toEqual([manage.allowed.path]);
+    expect(screen.queryByText("Public links")).toBeNull();
+  });
+  it("discards a review on Escape, then submits once and only shows the address until Done", async () => {
+    const { wire } = await share();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText("Reads Shop · Orders");
+    await user.type(screen.getByLabelText("Label"), "Discard");
+    await user.keyboard("{Escape}");
+    expect(wire.callsTo("POST", /public-links$/)).toHaveLength(0);
+    await user.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText("Reads Shop · Orders");
+    const input = screen.getByLabelText("Label");
+    expect((input as HTMLInputElement).value).toBe("");
+    await user.type(input, "Board pack");
+    const held = wire.hold("POST", /public-links$/);
+    const make = button("Make public link");
+    fireEvent.click(make);
+    fireEvent.click(make);
+    await waitFor(() => expect(held.count()).toBe(1));
+    expect((input as HTMLInputElement).disabled).toBe(true);
+    held.end();
+    const address = await screen.findByDisplayValue(/public#novi_pub_test$/);
+    expect((address as HTMLTextAreaElement).value).toBe(
+      `${window.location.origin}/public#${token}`,
+    );
+    click("Done");
+    await screen.findByText("Board pack");
+    expect(screen.queryByDisplayValue(/novi_pub_test/)).toBeNull();
+    expect(wire.callsTo("POST", /public-links$/)).toHaveLength(1);
+  });
+  it("owns a failed publish and retries the reviewed copy even after an edit", async () => {
+    const { wire, state } = await share(true, { ...example });
+    fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Publish changes" }));
+    await dialog.findByText("Reads Shop · Orders");
+    const publish = dialog.getByRole("button", { name: "Publish changes" });
+    wire.interrupt("POST", /publish$/, () => refuse(503, "unavailable", "Try again later."));
+    fireEvent.click(publish);
+    await dialog.findByText("Try again later.");
+    state.revision++;
+    fireEvent.click(publish);
+    await dialog.findByText("Review the changed question.");
+    expect(wire.callsTo("POST", /publish$/).map((c) => c.body?.revision)).toEqual([1, 1]);
+  });
+});
+
+const publicationId = newId();
+const cardId = newId();
+const page: PublicPage = {
+  publicationId,
+  kind: "dashboard",
+  timeZone: "UTC",
+  name: "<b>Sales</b>",
+  tabs: [],
+  parameters: [
+    { id: "total", slug: "total", name: "Total", type: "number", operator: "greater-than" },
+  ],
+  cards: [
+    {
+      id: cardId,
+      kind: "question",
+      title: "Orders",
+      visualization: AUTO_VISUALIZATION,
+      x: 0,
+      y: 0,
+      w: 6,
+      h: 4,
+      tabId: null,
+      filters: ["total"],
+    },
+    {
+      id: newId(),
+      kind: "link",
+      title: "Details",
+      url: "https://shop.example",
+      x: 6,
+      y: 0,
+      w: 6,
+      h: 4,
+      tabId: null,
+    },
+  ],
+};
+function visitor() {
+  vi.stubGlobal("IntersectionObserver", undefined);
+  const wire = new Wire(({ path, body }) => {
+    if (path === visit.page.path) return ok(page);
+    if (
+      path === visit.run.path &&
+      body?.publicationId === publicationId &&
+      body.cardId === cardId
+    ) {
+      const params = body.parameters;
+      if (
+        !params ||
+        typeof params !== "object" ||
+        Object.keys(params).some((k) => k !== "total") ||
+        ("total" in params && typeof params.total !== "string")
+      )
+        return refuse(400, "invalid-request", "Choose a value.");
+      return ok({
+        type: "result",
+        result: resultOf(
+          [column("count", "Count", "aggregation", "integer")],
+          [["total" in params ? 17 : 29]],
+        ),
+      });
+    }
+    return refuse(404, "not-found", CLOSED_LINK);
+  });
+  vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) => {
+    if (new Headers(init?.headers).get("x-novi-link") !== token)
+      return Response.json(refuse(404, "not-found", CLOSED_LINK).body, { status: 404 });
+    return wire.fetch(url, init);
+  });
+  return wire;
+}
+describe("a visitor", () => {
+  useBoxes(1200, 800);
+  it("has no session or application actions, stops a superseded request and keeps every digit", async () => {
+    const wire = visitor();
+    const held = wire.hold("POST", /run$/);
+    const view = render(<PublicView token={token} />);
+    await screen.findByText("<b>Sales</b>");
+    await waitFor(() => expect(held.count()).toBe(1));
+    const link = screen.getByRole("link", { name: /^Details/ });
+    expect(link.getAttribute("rel")).toContain("noreferrer");
+    expect(link.getAttribute("rel")).toContain("noopener");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^Total/ }));
+    const value = "9007199254740993";
+    await user.type(screen.getByRole("textbox", { name: "Total" }), value);
+    await user.click(button("Apply"));
+    await waitFor(() => expect(wire.callsTo("POST", /run$/)).toHaveLength(2));
+    expect(wire.fetch.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+    expect(wire.calls.at(-1)?.body).toEqual({
+      publicationId,
+      cardId,
+      parameters: { total: value },
+    });
+    expect(held.count()).toBe(1);
+    held.release();
+    await waitFor(() =>
+      expect(screen.getByRole("region", { name: "Orders" }).textContent).toContain("17"),
+    );
+    expect(screen.queryByRole("button", { name: /^(Download|Save|Share|Edit|More)/ })).toBeNull();
+    click("Reset filters");
+    await waitFor(() => expect(held.count()).toBe(1));
+    expect(screen.getByRole("region", { name: "Orders" }).textContent).not.toContain("17");
+    view.unmount();
+    await waitFor(() => expect(held.count()).toBe(0));
+    for (const [url, init] of wire.fetch.mock.calls) {
+      expect(String(url)).toMatch(/\/api\/v1\/public\/(page|run)$/);
+      expect(init?.credentials).toBe("omit");
+      expect(init?.redirect).toBe("error");
+    }
+  });
+  it("waits for a manual retry on busy and replaces everything when the link closes", async () => {
+    const wire = visitor();
+    wire.interrupt("POST", /run$/, () => refuse(429, "rate-limited", "Try again in 10 seconds."));
+    render(<PublicView token={token} />);
+    await screen.findByText("Busy. Try again in a moment.");
+    expect(wire.callsTo("POST", /run$/)).toHaveLength(1);
+    wire.interrupt("POST", /run$/, () => refuse(404, "not-found", CLOSED_LINK));
+    click("Retry");
+    await screen.findByText(CLOSED_LINK);
+    expect(screen.queryByRole("heading")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
+describe("public link settings", () => {
+  useBoxes(1200, 800);
+  it("holds an edit to its own revision through a fresh read, conflict and Escape", async () => {
+    const api = new FakeNovi();
+    const saved = { version: 1, revision: 0, enabled: false, origins: [] };
+    const other = { ...saved, revision: 1, origins: ["https://wall.example"] };
+    const route = /public-links\/settings$/;
+    api.wire.interrupt("GET", route, () => ok(saved));
+    const app = openApp("/admin/public-links", api);
+    const sites = await screen.findByRole("textbox", { name: /Sites that can frame public pages/ });
+    fireEvent.change(sites, { target: { value: "https://*.invalid" } });
+    expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(sites, { target: { value: "https://board.example" } });
+    api.wire.interrupt("GET", route, () => ok(other));
+    await app.queryClient.invalidateQueries({ queryKey: apiKey(manage.settings) });
+    api.wire.interrupt("PUT", route, () =>
+      refuse(409, "conflict", "Someone else changed these settings."),
+    );
+    click("Save");
+    await screen.findByText("Someone else changed these settings.");
+    expect(api.wire.callsTo("PUT", route).map((c) => c.body)).toEqual([
+      { ...saved, origins: ["https://board.example"] },
+    ]);
+    expect((sites as HTMLTextAreaElement).value).toBe("https://board.example");
+    fireEvent.keyDown(sites, { key: "Escape" });
+    expect((sites as HTMLTextAreaElement).value).toBe("https://wall.example");
+    expect(api.wire.callsTo("PUT", route)).toHaveLength(1);
+  });
+});
