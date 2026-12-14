@@ -298,6 +298,11 @@ describe("the instance's base map", () => {
       [null, ""],
       [map, "https://tiles.example"],
       [
+        { ...map, tiles: "https://xn--bcher-kva.example:8443/{x}/{y}/{z}" },
+        "https://xn--bcher-kva.example:8443",
+      ],
+      [{ ...map, tiles: "https://192.0.2.1:443/{x}/{y}/{z}" }, "https://192.0.2.1"],
+      [
         { ...map, tiles: "https://tiles.example/{z}/{x}/{y};script-src%20*?key=%0D%0Avalue" },
         "https://tiles.example",
       ],
@@ -326,6 +331,52 @@ describe("the instance's base map", () => {
     }
   });
 
+  it("refuses each unsafe address at its field, for the public and request hosts", async () => {
+    // app.request serves relative URLs on localhost. The public address is novi.test.
+    const split = {
+      ...map,
+      tiles: "https://{s}.test:8443/{x}/{y}/{z}",
+      subdomains: ["other", "NOVI"],
+      darkTiles: "https://localhost:3186/{x}/{y}/{z}",
+    };
+    const { revision } = await save(split);
+    const problem = await admin.fails(
+      settingsRoutes.update,
+      {
+        body: { revision, baseMap: { ...split, crossOrigin: null } },
+      },
+      "invalid-request",
+    );
+    expect(problem.details).toMatchObject({
+      issues: [
+        { path: "body.baseMap.tiles", message: expect.stringMatching(/CORS/) },
+        { path: "body.baseMap.darkTiles", message: expect.stringMatching(/CORS/) },
+      ],
+    });
+    for (const host of [
+      "https://tiles.example.",
+      "http://[::1]:3186",
+      "https://[2001:db8::1]",
+      "https://[::ffff:127.0.0.1]",
+    ]) {
+      for (const field of ["tiles", "darkTiles"] as const) {
+        const baseMap = { ...map, [field]: `${host}/{z}/{x}/{y}` };
+        const refused = await admin.fails(
+          settingsRoutes.update,
+          { body: { revision, baseMap } },
+          "invalid-request",
+        );
+        expect(refused.details).toMatchObject({ issues: [{ path: `body.baseMap.${field}` }] });
+      }
+    }
+    await page(
+      server,
+      split,
+      "https://other.test:8443 https://novi.test:8443 https://localhost:3186",
+    );
+    await save({ ...map, crossOrigin: null });
+  });
+
   it("checks the operator's exact HTTP place on every save and public read", async () => {
     const local = { ...map, tiles: "http://127.0.0.1:3186/{z}/{x}/{y}" };
     const { revision } = await save(local);
@@ -336,11 +387,12 @@ describe("the instance's base map", () => {
       "http://localhost:3186/{z}/{x}/{y}",
       "http://127.0.0.1:3187/{z}/{x}/{y}",
     ]) {
-      await admin.fails(
+      const refused = await admin.fails(
         settingsRoutes.update,
         { body: { revision, baseMap: { ...map, darkTiles } } },
         "invalid-request",
       );
+      expect(refused.details).toMatchObject({ issues: [{ path: "body.baseMap.darkTiles" }] });
     }
     await save(null);
   });

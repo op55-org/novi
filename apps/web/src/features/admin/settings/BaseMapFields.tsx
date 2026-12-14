@@ -1,5 +1,5 @@
 import { type BaseMap, baseMapSchema } from "@novi/core";
-import { useEffect, useRef } from "react";
+import { type ChangeEvent, type KeyboardEvent, useEffect, useRef } from "react";
 import { t } from "../../../i18n/index.ts";
 import { Button, Checkbox, Field, NumberField, Select, TextField } from "../../../ui/index.ts";
 
@@ -43,29 +43,45 @@ export function mapOf({ enabled, source, subdomains }: MapDraft): BaseMap | null
 export function BaseMapFields({
   draft,
   change,
-  tried,
-  error,
+  attempts,
+  errors,
 }: {
   draft: MapDraft;
   change: (draft: MapDraft) => void;
-  tried: boolean;
-  error?: string;
+  attempts: number;
+  errors: Readonly<Record<string, string>>;
 }) {
   const { source, enabled } = draft;
   const { attribution } = source;
   const set = (changes: Partial<MapDraft["source"]>) =>
     change({ ...draft, source: { ...source, ...changes } });
-  const checked = tried && enabled ? baseMapSchema.safeParse(mapOf(draft)) : undefined;
+  const original = useRef("");
+  const cancelEdit = (value: string, write: (text: string) => void) => ({
+    onFocus: () => {
+      original.current = value;
+    },
+    onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
+      if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+      event.preventDefault();
+      write(original.current);
+    },
+  });
+  const edit = (value: string, write: (text: string) => void) => ({
+    value,
+    onChange: (event: ChangeEvent<HTMLInputElement>) => write(event.target.value),
+    ...cancelEdit(value, write),
+  });
+  const checked = attempts > 0 && enabled ? baseMapSchema.safeParse(mapOf(draft)) : undefined;
   const issues = checked?.error?.issues ?? [];
   const problem = (key: string) =>
-    issues.find((issue) => issue.path.join(".").startsWith(key))?.message;
+    issues.find((issue) => issue.path.join(".").startsWith(key))?.message ?? errors[key];
   const policies = baseMapSchema.shape.referrerPolicy.unwrap().options;
   const advancedError = problem("darkTiles") ?? problem("subdomains") ?? problem("maxZoom");
   // Reveal a hidden error on submit. Let the person keep editing as it clears.
   const advanced = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
-    if (advancedError && advanced.current) advanced.current.open = true;
-  }, [advancedError]);
+    if (attempts > 0 && advancedError && advanced.current) advanced.current.open = true;
+  }, [advancedError, attempts]);
   return (
     <>
       <Checkbox
@@ -91,29 +107,22 @@ export function BaseMapFields({
               {t("Tile usage policy")}
             </a>
           </div>
-          <Field label={t("Tile address")} error={problem("tiles") ?? error}>
+          <Field label={t("Tile address")} error={problem("tiles")}>
             <TextField
-              value={source.tiles}
-              onChange={(event) => set({ tiles: event.target.value })}
+              {...edit(source.tiles, (tiles) => set({ tiles }))}
               autoComplete="off"
               placeholder="https://tiles.example/{z}/{x}/{y}.png"
             />
           </Field>
           <Field label={t("Credit")} error={problem("attribution.text")}>
             <TextField
-              value={attribution.text}
-              onChange={(event) =>
-                set({ attribution: { ...attribution, text: event.target.value } })
-              }
+              {...edit(attribution.text, (text) => set({ attribution: { ...attribution, text } }))}
               maxLength={255}
             />
           </Field>
           <Field label={t("Credit link")} error={problem("attribution.url")}>
             <TextField
-              value={attribution.url}
-              onChange={(event) =>
-                set({ attribution: { ...attribution, url: event.target.value } })
-              }
+              {...edit(attribution.url, (url) => set({ attribution: { ...attribution, url } }))}
               placeholder="https://"
             />
           </Field>
@@ -122,8 +131,7 @@ export function BaseMapFields({
             <div>
               <Field label={t("Tile address for dark mode")} error={problem("darkTiles")}>
                 <TextField
-                  value={source.darkTiles ?? ""}
-                  onChange={(event) => set({ darkTiles: event.target.value || undefined })}
+                  {...edit(source.darkTiles ?? "", (text) => set({ darkTiles: text || undefined }))}
                   autoComplete="off"
                   placeholder={source.tiles}
                 />
@@ -140,6 +148,9 @@ export function BaseMapFields({
               </Field>
               <Field label={t("Deepest zoom")} error={problem("maxZoom")}>
                 <NumberField
+                  {...cancelEdit(String(source.maxZoom ?? ""), (text) =>
+                    set({ maxZoom: text === "" ? undefined : Number(text) }),
+                  )}
                   integer
                   min={0}
                   max={30}
@@ -150,8 +161,7 @@ export function BaseMapFields({
               </Field>
               <Field label={t("Subdomains for {s}")} error={problem("subdomains")}>
                 <TextField
-                  value={draft.subdomains}
-                  onChange={(event) => change({ ...draft, subdomains: event.target.value })}
+                  {...edit(draft.subdomains, (subdomains) => change({ ...draft, subdomains }))}
                   placeholder="a, b, c"
                 />
               </Field>

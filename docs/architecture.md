@@ -5331,7 +5331,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   load. A page already open keeps both until reloaded. Only `img-src`
   gains sources, the distinct URL origins of both themes with each
   subdomain expanded. Parsed host labels are checked too, since URL
-  parsing alone admits characters with a meaning in a policy. No
+  parsing alone admits characters with a meaning in a policy. IPv6
+  literals cannot be policy host sources. Saving also checks the
+  [tile service's host](running.md#street-map-services). No
   wildcard, path, query or credit link enters the header. Unset or
   unreadable, the map adds nothing.
   `GET /api/v1/settings/base-map` gives any viewer just that setting,

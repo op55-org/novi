@@ -506,8 +506,8 @@ address, including any key in it. Never put a secret there.
   to eight subdomains for a host like `{s}.tiles.example`, separated by
   commas. Without a dark address both themes use the same tiles.
 - Keep **Request tiles with CORS** checked if the service allows it.
-  Uncheck it for a service that sends no CORS headers. The browser may
-  then send cookies for that service. The page sends no referrer to other
+  Uncheck it only for a service on a [separate host name](running.md#street-map-services)
+  that sends no CORS headers. The page sends no referrer to other
   sites unless you select a policy that shares the site's origin.
 - **Fill in OpenStreetMap** sets the credit, link, deepest zoom and
   referrer for [its standard tiles](https://operations.osmfoundation.org/policies/tiles/).

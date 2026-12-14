@@ -11,7 +11,7 @@ import {
   NoviError,
   type SettingChange,
   type SettingsRead,
-  tileOrigins,
+  tileAddressIssues,
 } from "@novi/core";
 import { eq, inArray, sql } from "drizzle-orm";
 import type { Config } from "../config.ts";
@@ -39,24 +39,6 @@ export const CONTENT_GRANTS_REVISION = "content-grants-revision";
 /** Bumped each time an administrator changes the instance settings. */
 export const SETTINGS_REVISION = "settings-revision";
 
-/** Check on both save and display. A local trial ends when its operator closes the port. */
-function allowed(map: BaseMap, config: Config): boolean {
-  const origins = tileOrigins(map);
-  return (
-    origins.length > 0 &&
-    origins.every((origin) => {
-      const url = new URL(origin);
-      return (
-        url.protocol === "https:" ||
-        config.baseMapLoopbackHttp.some(
-          ({ host, port }) =>
-            host === url.hostname.replace(/^\[|\]$/g, "") && port === Number(url.port || 80),
-        )
-      );
-    })
-  );
-}
-
 /** The map available without sign-in, read together with its image policy. */
 export async function readBaseMap(db: Executor, config: Config): Promise<BaseMap | null> {
   const [row] = await db
@@ -65,7 +47,10 @@ export async function readBaseMap(db: Executor, config: Config): Promise<BaseMap
     .where(eq(settings.key, KEYS.baseMap));
   if (row?.value == null) return null;
   const parsed = baseMapSchema.safeParse(row.value);
-  return parsed.success && allowed(parsed.data, config) ? parsed.data : null;
+  return parsed.success &&
+    tileAddressIssues(parsed.data, [], config.baseMapLoopbackHttp).length === 0
+    ? parsed.data
+    : null;
 }
 
 // An unreadable tile source must not change retention or the reporting zone.
@@ -115,16 +100,19 @@ export function readSettings(db: Database, limits: InstanceLimits): Promise<Sett
 export async function updateSettings(
   executor: Executor,
   config: Config,
+  request: URL,
   input: { revision: number } & Partial<InstanceSettings>,
   by: { userId: string | null; at: Date },
 ): Promise<SettingChange[]> {
   const { revision, ...changes } = input;
-  if (changes.baseMap && !allowed(changes.baseMap, config)) {
-    const message =
-      "Use HTTPS for tiles. A local HTTP test needs the host and port in NOVI_BASE_MAP_LOOPBACK_HTTP.";
-    throw new NoviError("invalid-request", message, {
-      details: { issues: [{ path: "body.baseMap", message }] },
-    });
+  if (changes.baseMap) {
+    const sites = [request, new URL(config.site.origin)];
+    const issues = tileAddressIssues(changes.baseMap, sites, config.baseMapLoopbackHttp).map(
+      ({ field, message }) => ({ path: `body.baseMap.${field}`, message }),
+    );
+    if (issues[0]) {
+      throw new NoviError("invalid-request", issues[0].message, { details: { issues } });
+    }
   }
   if (!(await bumpCounter(executor, SETTINGS_REVISION, revision, by.at))) {
     throw new NoviError(

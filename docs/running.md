@@ -196,6 +196,21 @@ as it was given, never the address a name resolved to.
   also allows Novi's own application database; never give that database's
   user to a data source.
 
+### Street map services
+
+Use a separate host name for the [tile service](guide-notes.md#street-maps).
+Give a DNS name for a service on IPv6. Browsers reject IPv6 literals in
+the page's image policy.
+
+With **Request tiles with CORS** off, the browser can send the service
+its own cookies. Cookies follow host names across ports, so a service
+on Novi's host name must allow anonymous CORS and use a different
+origin, such as a separate port. Even anonymous CORS sends cookies to
+the page's own origin. Novi checks both themes and each subdomain
+against the request and public addresses on save. The viewer's browser
+checks its own address too and shows outlines if a request would send
+Novi's session.
+
 ## Connecting data sources
 
 What each engine's connection form asks for. Settings marked *advanced*

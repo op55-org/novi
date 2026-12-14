@@ -189,7 +189,8 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
   const saving = once.isPending("save");
   const [base, setBase] = useState(saved);
   const [draft, setDraft] = useState(() => fieldsOf(saved));
-  const [tried, setTried] = useState(false);
+  const [attempts, setAttempts] = useState(0);
+  const tried = attempts > 0;
   const [error, setError] = useState<unknown>(null);
   const [theirs, setTheirs] = useState<SettingsRead | null>(null);
   const zones = useMemo(() => timeZoneOptions(base.reportTimeZone), [base.reportTimeZone]);
@@ -260,7 +261,7 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
   const auditError = (tried ? auditProblem : undefined) ?? server.auditKeptDays;
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    setTried(true);
+    setAttempts((count) => count + 1);
     if (draft.siteName.trim() === "" || runsProblem || auditProblem || !dirty) return;
     if (draft.map.enabled && !baseMapSchema.safeParse(mapOf(draft.map)).success) return;
     void save(base, draft);
@@ -333,8 +334,8 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
           setDraft({ ...draft, map });
           if (server.baseMap) setError(null);
         }}
-        tried={tried}
-        error={server.baseMap}
+        attempts={attempts}
+        errors={isNoviError(error) ? serverFieldErrors(error.details, "body.baseMap") : {}}
       />
       {/* Set where the server is started (`docs/running.md`), so shown and not changed. */}
       <dl className="settings-form__limits">

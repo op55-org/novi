@@ -1,13 +1,57 @@
 import { describe, expect, it } from "vitest";
-import { baseMapSchema, tileOrigins } from "../src/index.ts";
+import { type BaseMap, baseMapSchema, tileAddressIssues, tileOrigins } from "../src/index.ts";
 
 const map = {
-  version: 1,
+  version: 1 as const,
   tiles: "https://tiles.example/{z}/{x}/{y}.png",
   attribution: { text: "© Example", url: "https://example.org/#licence" },
 };
 
 describe("a base map", () => {
+  it.each([
+    ["https://Maps.Example:443", "https://maps.example"],
+    ["https://xn--bcher-kva.example:8443", "https://xn--bcher-kva.example:8443"],
+    ["https://bücher.example", "https://xn--bcher-kva.example"],
+    ["https://192.0.2.1:443", "https://192.0.2.1"],
+    ["http://127.0.0.1:80", "http://127.0.0.1"],
+    ["https://tiles.example.", null],
+    ["http://[::1]:3186", null],
+    ["https://[0:0:0:0:0:0:0:1]", null],
+    ["https://[2001:db8::1]", null],
+    ["https://[::ffff:127.0.0.1]", null],
+  ] as const)("admits only policy host sources for %s", (host, origin) => {
+    for (const field of ["tiles", "darkTiles"] as const) {
+      const source: BaseMap = { ...map, [field]: `${host}/{z}/{x}/{y}` };
+      const parsed = baseMapSchema.safeParse(source);
+      expect(parsed.success).toBe(origin !== null);
+      expect(tileOrigins(source)).toEqual(
+        origin === null ? [] : field === "tiles" ? [origin] : ["https://tiles.example", origin],
+      );
+      if (host.includes("[")) {
+        expect(parsed.error?.issues).toMatchObject([
+          { path: [field], message: expect.stringMatching(/host name/) },
+        ]);
+      }
+    }
+  });
+
+  it("checks the viewer's own origin and every expanded host, whatever the port", () => {
+    const sites = [new URL("https://Novi.example")];
+    const source = {
+      ...map,
+      tiles: "https://{s}.example:9443/{z}/{x}/{y}",
+      subdomains: ["other", "novi"],
+    };
+    expect(tileAddressIssues(source, sites)).toEqual([]);
+    expect(tileAddressIssues({ ...source, crossOrigin: null }, sites)).toMatchObject([
+      { field: "tiles" },
+    ]);
+    expect(
+      tileAddressIssues({ ...source, darkTiles: "https://novi.example:443/{x}/{y}/{z}" }, sites),
+    ).toMatchObject([{ field: "darkTiles" }]);
+    expect(tileAddressIssues({ ...map, crossOrigin: null }, sites)).toEqual([]);
+  });
+
   it.each([
     "tiles.example/{z}/{x}/{y}",
     "//tiles.example/{z}/{x}/{y}",

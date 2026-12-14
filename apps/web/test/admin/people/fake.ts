@@ -21,7 +21,7 @@ import {
   resolveSourceAccess,
   settingsRoutes,
   type TableMetadata,
-  tileOrigins,
+  tileAddressIssues,
 } from "@novi/core";
 import { vi } from "vitest";
 import { tableFieldsAnswer, tableListAnswer } from "../../tables.ts";
@@ -859,15 +859,11 @@ export class FakePeopleNovi {
         });
       }
       const { revision, ...changes } = parsed.data;
-      if (
-        changes.baseMap &&
-        tileOrigins(changes.baseMap).some((origin) => origin.startsWith("http:"))
-      ) {
-        const message =
-          "Use HTTPS for tiles. A local HTTP test needs the host and port in NOVI_BASE_MAP_LOOPBACK_HTTP.";
-        return refuse(400, "invalid-request", message, {
-          issues: [{ path: "body.baseMap", message }],
-        });
+      if (changes.baseMap) {
+        const issues = tileAddressIssues(changes.baseMap, [new URL(location.href)], []).map(
+          ({ field, message }) => ({ path: `body.baseMap.${field}`, message }),
+        );
+        if (issues[0]) return refuse(400, "invalid-request", issues[0].message, { issues });
       }
       if (revision !== this.settingsRevision) {
         return refuse(

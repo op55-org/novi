@@ -18,7 +18,7 @@ function address(text: string): URL | null {
  * meaning in a policy, even through percent escapes. Check the parsed host
  * too, and give the policy only literal origins, never any of the path.
  */
-function origins(template: string, labels: readonly string[]): string[] | null {
+function origins(template: string, labels: readonly string[]): string[] | "ipv6" | null {
   if (labels.length > 8 || template.length > 2048) return null;
   const match = /^https?:\/\/([^/?#]+)([^#]*)$/i.exec(template);
   if (!match) return null;
@@ -33,14 +33,10 @@ function origins(template: string, labels: readonly string[]): string[] | null {
     const url = address(template.replace("{s}", label));
     if (!url || url.hostname.length > 253 || url.port === "0") return null;
     const name = url.hostname;
-    if (!name.split(".").every((part) => LABEL.test(part)) && !/^\[[a-f0-9:]+\]$/.test(name))
-      return null;
-    if (
-      url.protocol === "http:" &&
-      name !== "localhost" &&
-      name !== "[::1]" &&
-      !/^127\.\d+\.\d+\.\d+$/.test(name)
-    )
+    // CSP host sources cannot represent an IPv6 literal, even a loopback address.
+    if (name.startsWith("[")) return "ipv6";
+    if (!name.split(".").every((part) => LABEL.test(part))) return null;
+    if (url.protocol === "http:" && name !== "localhost" && !/^127\.\d+\.\d+\.\d+$/.test(name))
       return null;
     result.push(url.origin);
   }
@@ -96,12 +92,16 @@ export const baseMapSchema = source.superRefine((map, context) => {
   }
   for (const key of ["tiles", "darkTiles"] as const) {
     const text = map[key];
-    if (text !== undefined && !origins(text, map.subdomains ?? ["a"])) {
+    if (text === undefined) continue;
+    const expanded = origins(text, map.subdomains ?? ["a"]);
+    if (!Array.isArray(expanded)) {
       context.addIssue({
         code: "custom",
         path: [key],
         message:
-          "Give an https:// tile address with {z}, {x} and {y} in its path or query. Only {s}. may start the host.",
+          expanded === "ipv6"
+            ? "Use a host name instead of an IPv6 address for map tiles."
+            : "Give an https:// tile address with {z}, {x} and {y} in its path or query. Only {s}. may start the host.",
       });
     }
   }
@@ -116,8 +116,66 @@ export function tileOrigins(map: BaseMap): string[] {
   for (const text of [map.tiles, map.darkTiles]) {
     if (text === undefined) continue;
     const expanded = origins(text, map.subdomains ?? []);
-    if (!expanded?.length) return [];
+    if (!Array.isArray(expanded) || !expanded.length) return [];
     for (const origin of expanded) result.add(origin);
   }
   return [...result];
+}
+
+/**
+ * Check each address of a parsed map against the origins Novi serves.
+ * The server also checks its operator's HTTP exceptions. The browser
+ * knows its own origin, including aliases unknown to the server.
+ */
+export function tileAddressIssues(
+  map: BaseMap,
+  sites: readonly URL[],
+  loopback?: readonly { host: string; port: number }[],
+): { field: "tiles" | "darkTiles"; message: string }[] {
+  const issues = [];
+  for (const field of ["tiles", "darkTiles"] as const) {
+    const text = map[field];
+    if (text === undefined) continue;
+    const expanded = origins(text, map.subdomains ?? []);
+    if (!Array.isArray(expanded) || !expanded.length) {
+      issues.push({ field, message: "Give a valid tile address." });
+      continue;
+    }
+    for (const origin of expanded) {
+      const url = new URL(origin);
+      // Anonymous CORS still sends same-origin cookies. Without CORS a
+      // host-only session cookie travels across ports and schemes too.
+      if (sites.some((site) => site.origin === origin)) {
+        issues.push({
+          field,
+          message: "Serve tiles under another host name, or use another port with CORS turned on.",
+        });
+        break;
+      }
+      if (
+        map.crossOrigin === null &&
+        sites.some((site) => site.hostname.replace(/\.$/, "") === url.hostname)
+      ) {
+        issues.push({
+          field,
+          message:
+            "Turn on CORS at the tile service and check Request tiles with CORS, or serve tiles under a different host name from Novi.",
+        });
+        break;
+      }
+      if (
+        loopback &&
+        url.protocol === "http:" &&
+        !loopback.some(({ host, port }) => host === url.hostname && port === Number(url.port || 80))
+      ) {
+        issues.push({
+          field,
+          message:
+            "Use HTTPS for tiles. A local HTTP test needs the host and port in NOVI_BASE_MAP_LOOPBACK_HTTP.",
+        });
+        break;
+      }
+    }
+  }
+  return issues;
 }

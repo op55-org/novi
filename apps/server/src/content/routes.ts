@@ -186,9 +186,9 @@ export function registerContentRoutes(router: Router, services: Services): void 
     baseMap: await readBaseMap(services.db, services.config),
   }));
   router.route(settingsRoutes.get, async () => readSettings(services.db, limits()));
-  router.route(settingsRoutes.update, async ({ subject, actor, body }) => {
+  router.route(settingsRoutes.update, async ({ subject, actor, body, c }) => {
     await transaction(services.db, async (tx) => {
-      const changed = await updateSettings(tx, services.config, body, {
+      const changed = await updateSettings(tx, services.config, new URL(c.req.url), body, {
         userId: subject.userId,
         at: services.clock.now(),
       });
