@@ -9,7 +9,7 @@ import {
   type TemporalStorage,
   typeFamily,
 } from "@novi/core";
-import { databaseName } from "@novi/query";
+import { compatible, databaseName } from "@novi/query";
 import { ChevronDown } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { useListParts, useTables } from "../../../api/index.ts";
@@ -330,7 +330,9 @@ const KEY_TABLES_PART = 50;
 /**
  * What a field points to, chosen in two steps: the table, searched on the
  * server, then among its key columns, read through the page's cache. A
- * table with one key is chosen with it; a table with no key says so.
+ * table with one key is chosen with it; a table with no key says so. Only
+ * keys holding values that can be compared with the field's are offered:
+ * the server saves no other, and a question could not follow one.
  */
 function ForeignKey({
   datasourceId,
@@ -386,7 +388,13 @@ function ForeignKey({
     place ? [{ datasourceId, schema: place.schema, table: place.name }] : [],
   );
   const target = entry?.data ?? undefined;
-  const keys = target ? keyFields(target) : [];
+  const everyKey = target ? keyFields(target) : [];
+  // The key saved stays shown whatever it holds: it is what is saved.
+  const keys = everyKey.filter(
+    (key) =>
+      compatible(field.baseType, key.baseType) ||
+      (!chosen && shown?.table === target?.name && shown?.column === key.name),
+  );
   const targetField =
     shown && !chosen
       ? target?.fields.find((candidate) => candidate.name === shown.column)
@@ -477,9 +485,16 @@ function ForeignKey({
           </p>
         ) : target === undefined ? (
           <p className="dm-text dm-muted">{t("{table} is not here.", { table: tableName })}</p>
-        ) : keys.length === 0 ? (
+        ) : everyKey.length === 0 ? (
           <p className="dm-text dm-muted">
             {t("{table} has no key to point to. Mark one of its fields as a key first.", {
+              table: tableName,
+            })}
+          </p>
+        ) : keys.length === 0 ? (
+          <p className="dm-text dm-muted">
+            {t("{field} cannot point to {table}: its key holds another kind of value.", {
+              field: field.displayName,
               table: tableName,
             })}
           </p>

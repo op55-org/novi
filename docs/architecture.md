@@ -1729,7 +1729,10 @@ After a source is added, and on a schedule, Novi:
 
 Admins can edit display names, descriptions, semantic types, visibility,
 displays, how a column stores times, and foreign keys the database does not
-declare. A sync never overwrites an edit: every change to a source's tables
+declare. A key is saved only to a column the source has whose values `=`
+could compare with the field's (`compatible` in `packages/query`, the rule
+the resolver follows a key by); the data model offers only such keys. A
+sync never overwrites an edit: every change to a source's tables
 and fields (a sync's page, an edit, putting a property back) holds the
 source's row first and reads what it changes after, so a page and an edit
 wait for each other and an edit committed at any moment is kept. The lock
@@ -2124,7 +2127,7 @@ milliseconds from −8,640,000,000,000,000 through +8,640,000,000,000,000.
 The collector accepts an era after the date or after the time. An
 engine's infinity, or a date outside this range, arrives as a missing
 value with the column marked (`nonFinite`), and the rest of the answer
-stands.
+stands; the drawing says so beside it.
 
 **Confirmation.** A preview token identifies the immutable input and its
 reading. A replacement compares the live schema with the proposed
@@ -4483,7 +4486,10 @@ says how.
   A ratio is rounded to 17 significant digits before placement or formatting.
   A trend compares the amounts, and a goal or a dial end is compared to
   the amount even where the two coincide on screen. A result marked
-  lossy carries a notice naming the approximate column. For a bounded
+  lossy carries a notice naming the approximate column, and one whose
+  column is marked `nonFinite` a notice that some of its values are
+  infinite or cannot be shown and appear as missing, on every
+  visualization. For a bounded
   table or pivot, each group, cell and total of a measure carried as
   digits has its own sum and display mapping (`grid-sums.ts`).
   A waterfall carries exact balances. Category order, stacked extents and

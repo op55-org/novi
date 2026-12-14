@@ -15,6 +15,7 @@ import {
   TABLE_EDITS,
   type TableMetadata,
 } from "@novi/core";
+import { compatible } from "@novi/query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
@@ -621,6 +622,25 @@ export class FakeNovi {
         if (!current) continue;
         const found = this.found.get(id) as Field;
         const reset = (body.reset as string[] | undefined) ?? [];
+        // As the server: a key is saved only to a column the source has that holds the same kind of value.
+        const key = body.foreignKey as
+          | { schema: string | null; table: string; column: string }
+          | null
+          | undefined;
+        if (key) {
+          const table = list.find((each) => each.schema === key.schema && each.name === key.table);
+          const column = table?.fields.find((each) => each.name === key.column);
+          if (!table || !column) {
+            return refuse(400, "invalid-request", "Choose a column this data source has.");
+          }
+          if (!compatible(current.baseType, column.baseType)) {
+            return refuse(
+              400,
+              "invalid-request",
+              `${current.displayName} cannot refer to ${table.displayName} · ${column.displayName}: the two hold different kinds of value. Choose a column that holds the same kind.`,
+            );
+          }
+        }
         const next: Field = { ...current };
         const edited = new Set(current.edited ?? []);
         for (const key of FIELD_EDITS) {

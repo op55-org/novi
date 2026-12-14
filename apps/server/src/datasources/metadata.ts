@@ -16,7 +16,8 @@ import {
   tableEditSchema,
   temporalStorageSchema,
 } from "@novi/core";
-import { and, asc, eq, getTableColumns, ilike, or, sql } from "drizzle-orm";
+import { compatible } from "@novi/query";
+import { and, asc, eq, getTableColumns, ilike, isNull, or, sql } from "drizzle-orm";
 import { type AccessChecker, dataAllows, seesAllRows, unseenSource } from "../access/checker.ts";
 import { tableAllows } from "../access/statements.ts";
 import { canUpload } from "../access/uploads.ts";
@@ -623,6 +624,46 @@ function syncedField(row: FieldRow, reset: readonly FieldEdit[]) {
   };
 }
 
+/**
+ * A key is saved only where a question could follow it: to a column the
+ * data source has, holding values `=` could compare with this one's. The
+ * resolver refuses to follow any other, so saving one would offer nothing.
+ */
+async function requireKeyTarget(
+  tx: Executor,
+  datasourceId: string,
+  field: typeof fields.$inferSelect,
+  key: FieldRef,
+) {
+  const [target] = await tx
+    .select({ table: tables.displayName, column: fields.displayName, baseType: fields.baseType })
+    .from(fields)
+    .innerJoin(tables, eq(tables.id, fields.tableId))
+    .where(
+      and(
+        eq(tables.datasourceId, datasourceId),
+        key.schema === null ? isNull(tables.schema) : eq(tables.schema, key.schema),
+        eq(tables.name, key.table),
+        eq(fields.name, key.column),
+        eq(tables.active, true),
+        eq(fields.active, true),
+      ),
+    );
+  if (!target) {
+    throw new NoviError("invalid-request", "Choose a column this data source has.");
+  }
+  const own = baseTypeSchema.safeParse(field.baseType);
+  const referred = baseTypeSchema.safeParse(target.baseType);
+  if (
+    !compatible(own.success ? own.data : "unknown", referred.success ? referred.data : "unknown")
+  ) {
+    throw new NoviError(
+      "invalid-request",
+      `${field.displayName} cannot refer to ${target.table} · ${target.column}: the two hold different kinds of value. Choose a column that holds the same kind.`,
+    );
+  }
+}
+
 /** An administrator's changes to what Novi says about a field, which sync then leaves alone. */
 export async function updateField(
   services: Services,
@@ -654,6 +695,7 @@ export async function updateField(
     }
     const [current] = await tx.select().from(fields).where(eq(fields.id, id));
     if (!current) throw new NoviError("not-found", "There is no such field.");
+    if (foreignKey) await requireKeyTarget(tx, owner.datasourceId, current, foreignKey);
     const edited = nextEdits(current.edited, changed, reset);
     const [updated] = await tx
       .update(fields)

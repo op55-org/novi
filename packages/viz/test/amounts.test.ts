@@ -95,6 +95,34 @@ it("says when a source has already lost digits", async () => {
   }
 });
 
+it("says when a column's values arrived missing for being infinite or not a number", async () => {
+  const when = { name: "seen", displayName: "Seen", baseType: "datetime" } as const;
+  const result = makeResult(
+    [group, { ...amount, baseType: "float", nonFinite: true }, { ...when, nonFinite: true }],
+    [
+      ["A", 1.5, Date.UTC(2026, 0, 1)],
+      ["B", null, null],
+    ],
+  );
+  const said = [
+    "Some Amount values are infinite or cannot be shown, and appear as missing.",
+    "Some Seen values are infinite or cannot be shown, and appear as missing.",
+  ];
+  for (const type of ["bar", "table"]) {
+    const texts = noticeTexts((await draw(type, result)).notices);
+    expect(texts).toEqual(expect.arrayContaining(type === "table" ? said : said.slice(0, 1)));
+  }
+  // A column that carries no such mark says nothing.
+  const plain = makeResult(
+    [group, { ...amount, baseType: "float" }],
+    [
+      ["A", 1.5],
+      ["B", null],
+    ],
+  );
+  expect(noticeTexts((await draw("table", plain)).notices).join(" ")).not.toContain("infinite");
+});
+
 it("uses the thirtieth decimal place of each period for a trend", async () => {
   const scale = 10n ** 30n;
   const periods = [scale + 1n, scale + 2n];

@@ -442,6 +442,84 @@ describe("putting edits back", () => {
     });
   });
 
+  it("saves a key only to a column the source has that holds the same kind of value", async () => {
+    const orders = byName(await tablesOf(admin), "orders");
+    const customer = orders.fields.find((field) => field.name === "customer_id")!;
+    const status = orders.fields.find((field) => field.name === "status")!;
+    const before = customer.foreignKey;
+    const refused: [
+      field: string,
+      key: { schema: string | null; table: string; column: string },
+      said: string,
+    ][] = [
+      // A number looked up among texts, and a text among numbers.
+      [
+        customer.id,
+        { schema: "public", table: "customers", column: "email" },
+        "Customer ID cannot refer to Customers · Email: the two hold different kinds of value. Choose a column that holds the same kind.",
+      ],
+      [
+        status.id,
+        { schema: "hr", table: "salaries", column: "amount" },
+        "Status cannot refer to Salaries · Amount: the two hold different kinds of value. Choose a column that holds the same kind.",
+      ],
+      // A column, a table, and a schema the source does not have.
+      [
+        customer.id,
+        { schema: "public", table: "customers", column: "gone" },
+        "Choose a column this data source has.",
+      ],
+      [
+        customer.id,
+        { schema: "public", table: "gone", column: "id" },
+        "Choose a column this data source has.",
+      ],
+      [
+        customer.id,
+        { schema: null, table: "customers", column: "id" },
+        "Choose a column this data source has.",
+      ],
+    ];
+    for (const [id, foreignKey, said] of refused) {
+      const error = await admin.fails(
+        metadataRoutes.updateField,
+        { params: { id }, body: { foreignKey, displayName: "Renamed with it" } },
+        "invalid-request",
+      );
+      expect(error.message).toBe(said);
+    }
+    // Nothing of a refused change is kept, the name sent with it included.
+    const after = byName(await tablesOf(admin), "orders");
+    expect(after.fields.find((field) => field.name === "customer_id")).toMatchObject({
+      foreignKey: before,
+      displayName: customer.displayName,
+    });
+    expect(after.fields.find((field) => field.name === "status")?.foreignKey).toBeNull();
+    // Whole numbers and decimals compare, and a text refers to a text.
+    const kept = await admin.ok(metadataRoutes.updateField, {
+      params: { id: customer.id },
+      body: { foreignKey: { schema: "hr", table: "salaries", column: "amount" } },
+    });
+    expect(kept.foreignKey).toMatchObject({
+      table: "salaries",
+      column: "amount",
+      declaredBy: "admin",
+    });
+    const text = await admin.ok(metadataRoutes.updateField, {
+      params: { id: status.id },
+      body: { foreignKey: { schema: "public", table: "customers", column: "country" } },
+    });
+    expect(text.foreignKey).toMatchObject({ table: "customers", column: "country" });
+    await admin.ok(metadataRoutes.updateField, {
+      params: { id: customer.id },
+      body: { reset: ["foreignKey"] },
+    });
+    await admin.ok(metadataRoutes.updateField, {
+      params: { id: status.id },
+      body: { foreignKey: null },
+    });
+  });
+
   it("refuses to change and put back the same value at once", async () => {
     const orders = byName(await tablesOf(admin), "orders");
     await admin.fails(

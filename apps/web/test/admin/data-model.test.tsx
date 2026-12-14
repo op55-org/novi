@@ -285,6 +285,78 @@ describe("the data model", () => {
     });
   });
 
+  it("offers only a key that holds the field's kind of value, and says when a table has none", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders, customers } = shop();
+    const codes = table(
+      source.id,
+      "codes",
+      [
+        field("number", { displayName: "Number", primaryKey: true }),
+        field("code", {
+          displayName: "Code",
+          primaryKey: true,
+          baseType: "string",
+          databaseType: "text",
+        }),
+      ],
+      { schema: "public", displayName: "Codes" },
+    );
+    api.seed(source, [customers, orders, codes]);
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "More about Status" }));
+    const points = () => screen.getByRole("combobox", { name: "What Status points to" });
+
+    // Customers' only key is a number; Status holds text.
+    await user.click(points());
+    await user.click(await screen.findByRole("option", { name: /^Customers/ }));
+    expect(
+      await screen.findByText(
+        "Status cannot point to Customers: its key holds another kind of value.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: /^Key of Customers/ })).toBeNull();
+    expect(api.callsTo("PATCH", /fields\//)).toHaveLength(0);
+
+    // Of Codes' two keys one holds text: it is the only one to choose, so it is chosen.
+    await user.click(points());
+    await user.click(await screen.findByRole("option", { name: /^Codes/ }));
+    await waitFor(() => expect(api.callsTo("PATCH", /fields\//)).toHaveLength(1));
+    expect(api.callsTo("PATCH", /fields\//)[0]?.body).toEqual({
+      foreignKey: { schema: "public", table: "codes", column: "code" },
+      semanticType: "foreign-key",
+    });
+    expect(fieldOf(api, source.id, "status")?.foreignKey).toMatchObject({ column: "code" });
+  });
+
+  it("refuses a key the server would refuse", async () => {
+    const { api, source, orders } = shop();
+    const status = orders.fields.find((each) => each.name === "status");
+    const send = async (foreignKey: { schema: string | null; table: string; column: string }) => {
+      const response = await api.fetch(`http://novi.test/api/v1/fields/${status?.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ foreignKey }),
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    expect(await send({ schema: "public", table: "customers", column: "id" })).toEqual({
+      status: 400,
+      body: {
+        error: {
+          code: "invalid-request",
+          message:
+            "Status cannot refer to Customers · ID: the two hold different kinds of value. Choose a column that holds the same kind.",
+        },
+      },
+    });
+    expect(await send({ schema: "public", table: "customers", column: "gone" })).toMatchObject({
+      status: 400,
+      body: { error: { message: "Choose a column this data source has." } },
+    });
+    expect(fieldOf(api, source.id, "status")?.foreignKey).toBeNull();
+  });
+
   it("shows what a sample showed as a sample", async () => {
     const user = userEvent.setup();
     const { api, source, orders } = shop();

@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DuckDBInstance } from "@duckdb/node-api";
-import type { FileChoices } from "@novi/core";
+import { type FileChoices, fileProblem } from "@novi/core";
 import { afterAll, describe, expect, it } from "vitest";
 import { previewFile, uploadedFiles } from "../src/index.ts";
 import { loadFile } from "../src/synced/delimited.ts";
@@ -231,6 +231,25 @@ describe("one grammar from preview to copy", () => {
   });
   it("only blames the row size when the reader's 2 MB bound is exceeded", async () => {
     await expect(preview("a,b\n1," + "x".repeat(2 * 1024 ** 2))).rejects.toThrow("2 MB");
+  });
+});
+
+describe("a file that holds no record", () => {
+  it.each([["\r"], ["\n"], ["\r\n\r\n"], ["\n\n\r\n\r"]])(
+    "is refused as an empty file is, with or without a heading asked for %#",
+    async (text) => {
+      const words = fileProblem("rows.csv", 0, 1);
+      expect(words).toBe("This file is empty. Choose a file with rows to read.");
+      for (const header of [undefined, true, false]) {
+        const refusal = preview(text, header === undefined ? {} : { header });
+        await expect(refusal).rejects.toMatchObject({ code: "invalid-request", message: words });
+      }
+    },
+  );
+
+  it("reads a file whose only record is blanks as one row", async () => {
+    const sample = await preview(" \n", { header: false });
+    expect(sample.reading.rows).toBe(1);
   });
 });
 

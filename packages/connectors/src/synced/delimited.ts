@@ -15,6 +15,8 @@ type Column = FileReading["columns"][number];
 const invalid = (message: string) =>
   new NoviError("invalid-request", message, { details: { discardWorking: true } });
 const encoding = "Save the file as UTF-8 delimited text and upload it again.";
+// A file of line ends alone holds nothing to read: the words a file of no bytes is refused with.
+const empty = "This file is empty. Choose a file with rows to read.";
 const format =
   "Check the quotes and give each row the same number of fields. Save the file as UTF-8 CSV.";
 
@@ -104,6 +106,7 @@ async function recordWidth(file: string, delimiter: string | undefined, header: 
     throw invalid(`Close the quote opened on line ${opening} and upload the file again.`);
   if (record) end();
   if (!expected && first.length) chooseWidth();
+  if (!expected) throw invalid(empty);
   return expected;
 }
 

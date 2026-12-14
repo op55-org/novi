@@ -137,8 +137,12 @@ export function drawWith(
   };
   let drawing = fitSizeKeys(implementation.build(input), input);
   const losses = new IssueList(input);
-  for (const column of result.columns)
+  // What the result says of a whole column, whatever draws it: its values
+  // rounded on the way, or missing for being infinite or not a number.
+  for (const column of result.columns) {
     if (column.lossy) losses.add("lossy", column.name, result.rowCount);
+    if (column.nonFinite) losses.add("not-finite", column.name, result.rowCount);
+  }
   if (losses.issues.length)
     drawing = { ...drawing, issues: [...(drawing.issues ?? []), ...losses.issues] };
   const changed = resolved.issues.filter((issue) => issue.reason !== "dropped");
