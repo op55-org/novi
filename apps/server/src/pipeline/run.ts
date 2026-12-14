@@ -2008,9 +2008,15 @@ async function runClaimed(
       }
     })();
   });
+  // Runs waiting on the claim on other servers stop their time whenever this server's do, and
+  // go on with them: for its place at the source, its result's first room, its whole limit.
+  control.watchClock({
+    stopped: () => void claim.waiting(),
+    restarted: () => void claim.running(context.deadline),
+  });
   // What was learned is the execution's on whichever server it runs: each takes the other's.
   if (claim.reserved) control.learned.reserved = true;
-  else if (control.learned.reserved) void claim.learn();
+  else if (control.learned.reserved) await claim.learn();
   let executed: Executed;
   try {
     executed = await executeStatement(context, control, claim);
@@ -2251,7 +2257,7 @@ async function executeStatement(
           turnBy: context.turnBy,
           pause: control.pause,
           learned: control.learned,
-          onLearned: () => void claim?.learn(),
+          onLearned: () => claim?.learn(),
           onWait: () => control.setState("waiting"),
           onRun: () => control.setState("running"),
         },

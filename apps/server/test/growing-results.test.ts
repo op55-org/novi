@@ -12,7 +12,7 @@ import {
   POSTGRES_URL,
   startCluster,
 } from "./support/cluster.ts";
-import { type Answer, open, opening, run, waitFor } from "./support/cluster-runs.ts";
+import { type Answer, open, opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
 import type { LargeAnswer } from "./support/counting-driver.ts";
 import { NOTHING, nothingHeld } from "./support/held.ts";
 
@@ -308,6 +308,36 @@ describe("results that grow", () => {
     expect(whole(await again)).toEqual([null, 2, false]);
     expect(on.source.received.length).toBe(3);
     expect(await nothingHeld(server, [])).toEqual(NOTHING);
+  });
+
+  it("write down what a run sent back learned before its statement is asked again", {
+    timeout: 120_000,
+  }, async () => {
+    cluster = await start(16 * MB, { queueWaitMs: 600_000 });
+    const on = cluster;
+    const server = on.servers[0];
+    if (!server) throw new Error("No server.");
+    const { memory } = server.novi.services.pipeline;
+    answerLarge(on, { wide: { batches: 2, bytes: 6 * MB } });
+    const others = await memory.reserve(null, 11 * MB, new AbortController().signal);
+    // The write of what its run learned is held, as a slow round trip would hold it.
+    const learning = server.stage.hold((text) =>
+      text.startsWith('update "shared_executions" set "reserved"'),
+    );
+    const sent = run(on, 0, "analyst", on.native("select 'wide' as n"));
+    await learning.reached;
+    // Its whole limit is there for it now: only the write keeps it from its source. A server
+    // lost here leaves a claim that learned nothing, and a statement asked once.
+    others.release();
+    await sleep(300);
+    expect({ received: on.source.received.length, held: memory.held }).toEqual({
+      received: 1,
+      held: 0,
+    });
+    learning.release();
+    expect(whole(await sent)).toEqual([null, 2, false]);
+    expect(on.source.received.length).toBe(2);
+    expect(await nothingHeld(server.novi, [])).toEqual(NOTHING);
   });
 
   it("refuse a run that cannot have its whole limit within its waits, in the words of what it waited for", {
@@ -664,9 +694,12 @@ for (const { kind, title } of ON) {
         });
         // The second server claims the statement where the first left it: with its place at the
         // source, it waits for its whole limit, holding nothing, and sends its source nothing.
-        await waitFor(() => there.memory.waiting === 1);
+        // Its claim says it waits, so no run's time runs on a server waiting on it.
+        await waitFor(
+          async () => there.memory.waiting === 1 && (await claims())[0]?.status === "waiting",
+        );
         expect(await claims()).toEqual([
-          { status: "running", reserved: true, server_id: second.novi.services.membership?.id },
+          { status: "waiting", reserved: true, server_id: second.novi.services.membership?.id },
         ]);
         expect({
           received: on.source.received.length,
@@ -682,6 +715,69 @@ for (const { kind, title } of ON) {
         expect(await nothingHeld(first.novi, [])).toEqual(NOTHING);
         expect(await nothingHeld(second.novi, [])).toEqual(NOTHING);
       });
+    });
+
+    describe("a claimed statement whose runner waits for its result's room", () => {
+      // A statement's time is two seconds here, and the runner waits longer than that for room
+      // (within its waits' thirty seconds): time that went on for the runs waiting on the other
+      // server would end them before the room is given back.
+      for (const wait of ["its first room", "its whole limit"] as const) {
+        it(`stops the time of runs waiting on another server while it waits for ${wait}`, {
+          timeout: 120_000,
+        }, async () => {
+          cluster = await startCluster({
+            servers: 2,
+            database: kind,
+            statementLimit: 8,
+            delayMs: 5,
+            runLimits: {
+              timeoutMs: 2_000,
+              queueWaitMs: 30_000,
+              maxResultBytes: 8 * MB,
+              heldResultBytes: 16 * MB,
+            },
+          });
+          const on = cluster;
+          const [first, second] = on.servers;
+          if (!first || !second) throw new Error("No servers.");
+          const here = first.novi.services.pipeline;
+          const again = wait === "its whole limit";
+          // A result of six megabytes in a room with five left: its run is sent back once it
+          // has started, and waits for its whole limit holding nothing.
+          if (again) answerLarge(on, { held: { batches: 1, bytes: 6 * MB, way: "take" } });
+          const others = await here.memory.reserve(
+            null,
+            (again ? 11 : 16) * MB,
+            new AbortController().signal,
+          );
+          const statuses = async () =>
+            rowsOf(await on.db.execute(sql`select status from ${sharedExecutions}`)).map(
+              (row) => row.status,
+            );
+          const query = on.native("select 'held' as n");
+          const local = run(on, 0, "analyst", query);
+          await waitFor(
+            async () => here.memory.waiting === 1 && (await statuses()).join() === "waiting",
+          );
+          expect(on.source.received.length).toBe(again ? 1 : 0);
+          const remote = run(on, 1, "admin", query);
+          await waitFor(async () => {
+            const [row] = rowsOf(
+              await on.db.execute(sql`select count(*)::int as n from ${executionWaiters}`),
+            );
+            return Number(row?.n ?? 0) === 1;
+          });
+          // Longer than a statement's time: only a stopped clock outlasts it.
+          await sleep(2_400);
+          expect(await statuses()).toEqual(["waiting"]);
+          expect(here.memory.waiting).toBe(1);
+          others.release();
+          expect([(await local).error, (await remote).error]).toEqual([null, null]);
+          expect(on.source.received.length).toBe(again ? 2 : 1);
+          expect(await nothingHeld(first.novi, [])).toEqual(NOTHING);
+          expect(await nothingHeld(second.novi, [])).toEqual(NOTHING);
+        });
+      }
     });
   });
 }

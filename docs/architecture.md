@@ -2151,8 +2151,12 @@ each person's runs are.
   out, the run that takes the execution over starts with its whole
   limit, waiting for it holding nothing, its statement not started
   again until it has it. Across servers the same: it is written to the
-  statement's claim (below), and the server that claims the statement
-  next reads it.
+  statement's claim (below) before the run asks its source again, and
+  the server that claims the statement next reads it. The bound is of
+  servers that go on. A server lost while its statement runs has asked
+  its source what it had asked, and the server that takes the statement
+  over asks once more where the claim had learned, and as for a new
+  statement where the server was lost before the write was done.
 - **Every wait has one budget.** A result's waits for room (to grow, and
   for its whole limit before it runs again) have 15 seconds together
   (`queueWaitMs`), beside its waits before its statement started; a wait
@@ -2284,7 +2288,13 @@ turn: its statement runs (Results held, above).
 - The time stops when the wait begins, for every run waiting on that
   execution (`ExecutionControl.pause` in `pipeline/executions.ts`), and
   for a run on another server waiting on it while its runner waits (the
-  claim's status is `waiting`). When the wait ends, each run's time limit
+  claim's status is `waiting`). A runner's claim follows its execution's
+  clock (`ExecutionControl.watchClock`): it says `waiting` at each stop
+  (for a place, a first grant, its whole limit) and `running`, with the
+  run's moved deadline, when time runs again, each written in the order
+  it happened and signalled, so a run waiting elsewhere stops and starts
+  its time when it hears, or at its next look where signals do not reach
+  it. When the wait ends, each run's time limit
   is armed again with what it had left. A run that joins an execution
   during a wait starts with its time stopped.
 - A statement that starts after a wait has the time left from when it
@@ -2572,7 +2582,8 @@ gets. A claim whose run was refused for a reason of its own is given up,
 not failed, and another run claims it. What the claim's runs learned
 about the statement's room (`reserved`: a run could not have its room
 once the statement had started) is written to the claim when it is
-learned, and stays with the key when the claim is given up (kept as
+learned, before its run asks its source again, and stays with the key
+when the claim is given up (kept as
 `abandoned`, which any server may claim) or its lease lapses: the server
 that claims the statement next starts with its whole limit. A claim that
 ends with an outcome, or whose statement finished with nobody else

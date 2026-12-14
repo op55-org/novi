@@ -317,8 +317,12 @@ export interface WithRoomOptions extends Omit<ServerRoomOptions, "whole"> {
    * it could not have its room, every run after reserves its whole limit.
    */
   learned: { reserved: boolean };
-  /** Told when the execution learns it, once: for where another server reads it. */
-  onLearned?: (() => void) | undefined;
+  /**
+   * Told when the execution learns it, once: for where another server reads
+   * it. Waited for before the run runs again or is refused, so what was
+   * learned is written down before anything more is asked of the source.
+   */
+  onLearned?: (() => Promise<void> | void) | undefined;
 }
 
 /**
@@ -342,11 +346,11 @@ export async function withRoom<T>(
 ): Promise<{ value: T; room: ServerRoom }> {
   const { signal, learned } = options;
   /** Whether a run refused so runs again; what its statement met once started is learned either way. */
-  const sentBack = (refused: RoomRefusal): boolean => {
+  const sentBack = async (refused: RoomRefusal): Promise<boolean> => {
     const again = refused.again && !learned.reserved && !signal.aborted;
     if (refused.started && !learned.reserved) {
       learned.reserved = true;
-      options.onLearned?.();
+      await options.onLearned?.();
     }
     return again;
   };
@@ -359,13 +363,13 @@ export async function withRoom<T>(
       room.release();
       const refused = room.refusal;
       if (refused === null) throw error;
-      if (sentBack(refused)) continue;
+      if (await sentBack(refused)) continue;
       throw refused.error;
     }
     const refused = room.refusal;
     if (refused !== null && outcome.cut) {
       room.release();
-      if (sentBack(refused)) continue;
+      if (await sentBack(refused)) continue;
       throw refused.error;
     }
     return { value: outcome.value, room };

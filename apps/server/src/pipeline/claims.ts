@@ -29,7 +29,10 @@ import type { SecretBox } from "../platform/secret-box.ts";
  *   and at a bounded interval: `pollMs`, or `fastPollMs` while signals do
  *   not reach it. Its runs leave on their own deadlines, whose time does
  *   not run while the claim's runner waits for its turn (status
- *   `waiting`), as a run's does not while its own execution waits. When
+ *   `waiting`), as a run's does not while its own execution waits: the
+ *   runner says `waiting` whenever its own runs' time is stopped (for its
+ *   place at the source, for its result's first room, for its whole
+ *   limit), and signals each change. When
  *   the claim has lapsed or was given up, the waiter claims the key itself.
  * - **The outcome.** The runner stores its result where every server reads
  *   it and marks the claim done with that entry, in one transaction that
@@ -82,10 +85,17 @@ export class ClaimLost extends Error {}
 /** A claim this server holds. */
 export interface Claim {
   /**
-   * Says the statement has its place and runs (waiters report it), and that
-   * its run's time is now up at `deadline` (`Date.now()` milliseconds).
+   * Says the statement's run has its turn and its time runs (waiters
+   * report it, and their own time runs), up at `deadline` (`Date.now()`
+   * milliseconds). Each change is written in the order it was said.
    */
   running(deadline: number): Promise<void>;
+  /**
+   * Says its run waits for a turn again with its time stopped (for its
+   * result's room): waiters' time stops too, and its lease is not held to
+   * the deadline it last said.
+   */
+  waiting(): Promise<void>;
   /** Ends the claim with a result already stored as `entryId`. */
   done(entryId: string): Promise<void>;
   /** Stores a result and ends the claim with it, in one transaction, while the claim holds. */
@@ -109,7 +119,12 @@ export interface Claim {
    * reserves its whole limit before it starts.
    */
   readonly reserved: boolean;
-  /** Records that, for whoever claims the statement after this claim. */
+  /**
+   * Records that, for whoever claims the statement after this claim. Its
+   * run waits for the write before it asks its source again: a server
+   * lost before the write is one whose statement the next server starts
+   * as new.
+   */
   learn(): Promise<void>;
   /** Whether runs on other servers wait on it; null when that cannot be told. */
   othersWaiting(): Promise<boolean | null>;
@@ -293,20 +308,54 @@ export class Claims {
       await this.#signals.publish("novi_executions", stored);
     };
     const open = and(mine, inArray(sharedExecutions.status, ["waiting", "running"]));
-    return {
-      running: async (deadline) => {
+    // What the claim last said of its run, and the writes that say it, one after another: a
+    // run that waits and goes on again within one write is never left saying the earlier.
+    let said: { status: "waiting" } | { status: "running"; deadline: number } = {
+      status: "waiting",
+    };
+    let saying: Promise<void> = Promise.resolve();
+    const say = (next: typeof said, write: () => Promise<unknown>) => {
+      said = next;
+      saying = saying.then(async () => {
+        if (ended) return;
         try {
-          await this.#db
+          await write();
+          // Waiters elsewhere stop and start their time when they see it.
+          await this.#signals.publish("novi_executions", stored);
+        } catch (error) {
+          // Its waiters go by what it said last: their own time ends them, or its outcome.
+          this.#logger.warn(`Marking a claimed statement as ${next.status} failed.`, { error });
+        }
+      });
+      return saying;
+    };
+    return {
+      running: (deadline) => {
+        if (said.status === "running" && said.deadline === deadline) return saying;
+        return say({ status: "running", deadline }, () =>
+          this.#db
             .update(sharedExecutions)
             .set({
               status: "running",
+              // What is left of its time when this is written, not when it was said.
               deadlineAt: this.#deadlineAt(deadline),
               leaseExpiresAt: this.#leaseUntil(deadline),
             })
-            .where(open);
-        } catch (error) {
-          this.#logger.warn("Marking a claimed statement as running failed.", { error });
-        }
+            .where(open),
+        );
+      },
+      waiting: () => {
+        if (said.status === "waiting") return saying;
+        const { leaseMs } = this.#membership.timing;
+        return say({ status: "waiting" }, () =>
+          this.#db
+            .update(sharedExecutions)
+            .set({
+              status: "waiting",
+              leaseExpiresAt: sql`now() + make_interval(secs => ${leaseMs / 1000})`,
+            })
+            .where(open),
+        );
       },
       done: (entryId) => end({ status: "done", entryId }),
       write: {
@@ -352,7 +401,7 @@ export class Claims {
         try {
           await this.#db.update(sharedExecutions).set({ reserved: true }).where(open);
         } catch (error) {
-          // Kept when the claim is given up; lost only with a server that dies first.
+          // Kept when the claim is given up; lost only with a server that dies before then.
           this.#logger.warn("Recording what a claimed statement's run learned failed.", { error });
         }
       },

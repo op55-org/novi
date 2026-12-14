@@ -112,8 +112,21 @@ export interface ExecutionControl {
   pause(): () => void;
   /** When the stop under way began, as `Date.now()` milliseconds; null while time runs. */
   stoppedSince(): number | null;
+  /**
+   * Tells `watcher` each time every waiter's time stops, and each time it
+   * runs again (once each waiter has been told its deadline moved), for
+   * whoever says so to waiters elsewhere; at once, when it is stopped now.
+   * One watcher: the run the execution runs as.
+   */
+  watchClock(watcher: ClockWatcher): void;
   /** What its runs learned, kept for whoever runs it after. */
   learned: Learned;
+}
+
+/** Told when an execution's waiters' time stops and runs again (`ExecutionControl.watchClock`). */
+export interface ClockWatcher {
+  stopped(): void;
+  restarted(): void;
 }
 
 /**
@@ -179,6 +192,8 @@ interface Entry {
   waiters: Set<Registered>;
   /** Its waiters' time, stopped while it waits for a turn. */
   clock: TurnClock;
+  /** Told of the clock's stops by the run it runs as. */
+  watch?: ClockWatcher | undefined;
   /** The run it runs as. */
   starter: Registered | null;
   idle?: ((idle: { cancel(): void; rejoined: AbortSignal }) => void) | undefined;
@@ -341,9 +356,11 @@ export class Executions {
       clock: new TurnClock(
         () => {
           for (const waiter of waiters) waiter.stop();
+          entry.watch?.stopped();
         },
         (from, to) => {
           for (const waiter of [...waiters]) waiter.restart(to - Math.max(from, waiter.joinedAt));
+          entry.watch?.restarted();
         },
       ),
       starter: null,
@@ -358,6 +375,7 @@ export class Executions {
     entry.starter = starter;
     starter.joined = false;
     entry.idle = undefined;
+    entry.watch = undefined;
     const control: ExecutionControl = {
       signal: entry.controller.signal,
       setState: (state) => {
@@ -369,6 +387,10 @@ export class Executions {
       },
       pause: () => entry.clock.pause(),
       stoppedSince: () => entry.clock.since,
+      watchClock: (watcher) => {
+        entry.watch = watcher;
+        if (entry.clock.since !== null) watcher.stopped();
+      },
       learned: entry.learned,
     };
     const forget = () => {
