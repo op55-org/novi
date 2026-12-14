@@ -365,7 +365,7 @@ back as written; MySQL holds 30 digits after the point, MariaDB 38).
 | --- | --- |
 | `{ type: "column", name }` | A column of the stage's input: the source in the first stage, the previous stage's output after. |
 | `{ type: "column", name, join }` | A column of the explicit join with that alias. A join may read a table or saved question of another data source ([Questions over several data sources](#questions-over-several-data-sources)). |
-| `{ type: "column", name, via: [fk, …] }` | A column of the table reached by following foreign keys from the source. The compiler adds the left joins, one per distinct path. This is what makes "Orders by product category" one click, and what lets a dashboard filter reach a card through a key. |
+| `{ type: "column", name, via: [fk, …] }` | A column of the table reached by following foreign keys from the source. The compiler adds the left joins, one per distinct path. This is what makes "Orders by product category" one click, and what lets a dashboard filter reach a card through a key. A key is followed only where its column and the column it refers to hold values that `=` could compare (two numbers, two texts): one set in the data model between a text and a number is refused with the two columns named, and the scope does not offer its table. |
 | `{ type: "custom", name }` | A custom column of the same stage. |
 | `{ type: "output", name }` | In `orderBy` of a stage that groups: one of its groupings or aggregations. |
 
@@ -2070,19 +2070,27 @@ rows keeps the schema.
 - Novi resolves the saved question graph against each in a private scope
   of the query pipeline. A use that resolves now and fails on the proposed
   schema is named. This includes collisions with added columns, joined
-  fields, earlier calculations and questions built on other questions.
-  An already broken use is left out and does not block publication.
+  fields, earlier calculations, questions built on other questions, and
+  a field looked up through a key whose two ends no longer hold the same
+  kind of value. An already broken use is left out and does not block
+  publication.
 - Each dashboard card's filters are checked separately, with their targets
   in the query and the type rules of the filter bar. The same wiring
   drives cross-filtering by click. For SQL, Novi checks declared field
-  filters. It cannot infer references in arbitrary SQL text and does not
-  run that text during review.
+  filters. It does not parse a SQL question's text or run it during
+  review, so what the text needs of the table is not known: a SQL
+  question on the source whose text spells the table's name, in any
+  letter case, is named whenever the table's columns change or the table
+  is removed, as one that may stop working. One that spells the name
+  only in a comment is named without need; none that reads the table is
+  missed.
 - Row policies are resolved on both schemas. The sender's own effective
   policies are also checked with their attributes for the preview, receipt
   and list of tables. Losing access to ask questions leaves management
   access intact. Field settings and keys are named when they lose the
-  fields they refer to. A sender sees names only for uses they may read
-  and a count for the rest.
+  fields they refer to, and a key when the column at either end stays
+  and holds another kind of value. A sender sees names only for uses
+  they may read and a count for the rest.
 - Publication changes no saved query or dashboard wiring. Their revision
   histories record edits to those documents and have no entry for a file
   replacement.

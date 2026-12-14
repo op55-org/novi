@@ -6,7 +6,7 @@ import {
   resolveTableAccess,
   type UploadImpact,
 } from "@novi/core";
-import { resolveTableExpression } from "@novi/query";
+import { compatible, resolveTableExpression } from "@novi/query";
 import { and, eq, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
@@ -245,6 +245,15 @@ export async function uploadImpact(
   if (!owned) throw new NoviError("conflict", "This table is unavailable. Open it again.");
   const remaining = new Set(proposed?.columns.map((c) => c.name));
   const changed = new Set(current.columns.filter((c) => !remaining.has(c.name)).map((c) => c.name));
+  // A column that stays under its name and holds another kind of value: a key to or from it joins nothing.
+  const retyped = new Set(
+    current.columns
+      .filter((c) => {
+        const next = proposed?.columns.find((n) => n.name === c.name);
+        return next && !compatible(c.baseType, next.baseType);
+      })
+      .map((c) => c.name),
+  );
   const saved = await db
     .select({ field: fields, table: tables.displayName })
     .from(fields)
@@ -263,7 +272,8 @@ export async function uploadImpact(
     const key = f.foreignKey;
     if (
       (f.tableId === owned.id && changed.has(f.name) && (f.edited.length || key || f.display)) ||
-      (key?.table === table && changed.has(key.column))
+      (f.tableId === owned.id && retyped.has(f.name) && key) ||
+      (key?.table === table && (changed.has(key.column) || retyped.has(key.column)))
     ) {
       add(result.metadata, `${name} · ${f.displayName}`, checker.isAdmin, [
         "field",

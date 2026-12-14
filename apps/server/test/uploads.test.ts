@@ -625,6 +625,20 @@ it("resolves uses before and after each schema change and runs every question an
   if (!table) throw Error();
   const owned = (await admin.ok(routes.mine, { query: {} })).tables.find((t) => t.name === name);
   if (!owned) throw Error();
+  // Another table whose town is looked up in this one's city, by a key an administrator set.
+  await save(await ready("office,town\nHQ,London\nDepot,York"), "Offices");
+  const offices = (await admin.ok(routes.mine, { query: {} })).tables.find(
+    (t) => t.name === "Offices",
+  );
+  if (!offices) throw Error();
+  const town = (await admin.ok(metadataRoutes.table, { params: { id: offices.id } })).fields.find(
+    (f) => f.name === "town",
+  );
+  if (!town) throw Error();
+  await admin.ok(metadataRoutes.updateField, {
+    params: { id: town.id },
+    body: { foreignKey: { schema: null, table: name, column: "city" } },
+  });
   const collectionId = ROOT_COLLECTION_ID;
   const root: StructuredQuery = {
     type: "structured",
@@ -655,10 +669,21 @@ it("resolves uses before and after each schema change and runs every question an
     fields: [col("id")],
     custom: [{ name: "out", expr: call("lower", [col("region")]) }],
   };
+  const written = (text: string): Query => ({
+    type: "native",
+    version: 1,
+    datasourceId: table.source,
+    language: "sql",
+    text,
+    tags: [],
+  });
   const uses: {
     label: string;
     query: Query;
+    /** The change from which running it fails. */
     fails?: number;
+    /** The changes whose preview names it, where that is not the one change it fails from. */
+    named?: number[];
     wire?: {
       target: import("@novi/core").ParameterTarget;
       type: "number" | "text";
@@ -723,8 +748,33 @@ it("resolves uses before and after each schema change and runs every question an
           },
         ],
       },
+      // Its text spells the table's name, so every change of columns names it while its field is there.
+      named: [1, 2],
       fails: 2,
       wire: { target: { type: "tag", name: "where_sold" }, type: "text", value: "North", fails: 2 },
+    },
+    // What a SQL question's text needs is not known: one that spells the table's name is named each time.
+    {
+      label: "SQL by name",
+      query: written('SELECT region FROM "Locations"'),
+      named: [1, 2, 3],
+      fails: 2,
+    },
+    {
+      label: "SQL in lower case",
+      query: written("SELECT count(*) AS n FROM locations"),
+      named: [1, 2, 3],
+    },
+    { label: "SQL of another table", query: written('SELECT count(*) AS n FROM "Offices"') },
+    {
+      // The town is text. Once the city it is looked up in holds numbers, the key joins nothing.
+      label: "Through a key",
+      query: {
+        ...root,
+        source: { type: "table", schema: null, table: "Offices" },
+        stages: [{ fields: [col("office"), col("qty", { via: ["town"] })] }],
+      },
+      fails: 2,
     },
   ];
   const saved = [];
@@ -737,7 +787,9 @@ it("resolves uses before and after each schema change and runs every question an
         params: { id: q.id },
         body: {
           fresh: true,
-          ...(use.query.type === "native" ? { parameters: { where_sold: "North" } } : {}),
+          ...(use.query.type === "native" && use.query.tags.length
+            ? { parameters: { where_sold: "North" } }
+            : {}),
         },
       });
     const b = await admin.ok(dashboardRoutes.create, { body: { collectionId, name: "Board" } });
@@ -793,8 +845,15 @@ it("resolves uses before and after each schema change and runs every question an
     const params = { id: await ready(data, { id: owned.id, mode: "replace", revision }) };
     const preview = await admin.ok(routes.preview, { params, body: { header: true } });
     expect(preview.impact.names.sort()).toEqual(
-      uses.flatMap((u) => (u.fails === revision ? [u.label, `Board · ${u.label}`] : [])).sort(),
+      uses
+        .flatMap((u) =>
+          (u.named ? u.named.includes(revision) : u.fails === revision)
+            ? [u.label, `Board · ${u.label}`]
+            : [],
+        )
+        .sort(),
     );
+    expect(preview.impact.metadata).toEqual(revision === 2 ? ["Offices · town"] : []);
     expect(preview.impact.filters.sort()).toEqual(
       uses
         .filter((u) => u.wire?.fails === revision)
@@ -816,6 +875,11 @@ it("resolves uses before and after each schema change and runs every question an
       }
     }
   }
+  const removal = await admin.ok(routes.manage, { params: { id: owned.id } });
+  expect(removal?.impact.names).toEqual(
+    expect.arrayContaining(["SQL by name", "SQL in lower case", "Unaffected"]),
+  );
+  expect(removal?.impact.names).not.toContain("SQL of another table");
 }, 120000);
 
 it("checks the sender's row policy for both reviewers, the receipt and the management list", async () => {

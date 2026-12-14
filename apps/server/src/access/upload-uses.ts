@@ -63,9 +63,22 @@ export async function uploadRelation(
   };
 }
 
+/** Whether a SQL question's own text may read the table. Its text is never
+ * parsed or run to find out, so spelling the table's name counts, in any
+ * letter case and with a quote in the name doubled as SQL writes it: a
+ * statement cannot read a table without spelling its name, and one that
+ * spells it in a comment is named without need. */
+function spells(text: string, table: string) {
+  const written = text.toLowerCase();
+  const name = table.toLowerCase();
+  return written.includes(name) || written.includes(name.replaceAll('"', '""'));
+}
+
 /** Resolve the whole graph twice without changing the metadata of any run.
  * A wire can reach a table the question alone never reads, so resolve it
- * as a filter too. A click on the card uses this same wiring. */
+ * as a filter too. A click on the card uses this same wiring. A SQL
+ * question that spells the table's name stands as broken by any change to
+ * the table's columns: what its text needs of them is not known. */
 export async function uploadUses(
   services: Services,
   db: Executor,
@@ -87,6 +100,7 @@ export async function uploadUses(
     query: Query,
     wire?: { type: ParameterType; target: ParameterTarget },
   ) {
+    const changed = scope === after;
     const target = wire?.target;
     const bound =
       target && query.type === "structured" ? withFilterTargets(query, [target]) : query;
@@ -97,6 +111,7 @@ export async function uploadUses(
       // Never run a person's SQL to discover other dependencies.
       for (const q of [query, ...Array.from(graph.questions.values(), (node) => node.row.query)]) {
         if (q.type !== "native") continue;
+        if (changed && !wire && q.datasourceId === source && spells(q.text, table)) return false;
         for (const tag of q.tags) {
           if (tag.kind !== "field-filter" || !tag.field) continue;
           const field = tag.field;
