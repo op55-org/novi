@@ -37,7 +37,7 @@ export function UploadPermissions() {
       }}
     >
       <PopoverTrigger asChild>
-        <Button>{label}</Button>
+        <Button className="perm-upload-trigger">{label}</Button>
       </PopoverTrigger>
       <PopoverContent align="end" aria-label={label} className="perm-uploads">
         {read.isPending ? (

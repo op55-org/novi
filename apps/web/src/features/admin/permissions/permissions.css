@@ -346,6 +346,7 @@
   font: var(--text-small);
 }
 @media (pointer: coarse), (max-width: 600px), (max-height: 600px) {
+  .perm-upload-trigger,
   .perm-uploads :is(.ui-choice, a, button) {
     display: inline-flex;
     align-items: center;
