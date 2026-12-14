@@ -275,6 +275,25 @@ describe("Amazon DynamoDB", { timeout: 120_000 }, () => {
     expect(standIn.count("Scan")).toBe(1);
   });
 
+  it("splits on the exact attribute and refuses repeated table names in a submitted split", async () => {
+    standIn.define("Shop", { partition: { name: "id", type: "S" } });
+    standIn.put("Shop", item({ id: "1", " type:kind,code ": "order", "type:kind,code": "wrong" }));
+    const harness = harnessFor({
+      ...KEYS(),
+      tables: "chosen",
+      tableNames: "Shop",
+      splits: "Shop:  type:kind,code ",
+    });
+    await harness.pass();
+    expect(harness.published?.declaration.tables.map((table) => table.name)).toEqual([
+      "Shop order",
+    ]);
+    expect(await testFails({ ...KEYS(), splits: "Shop: first\n Shop : second" })).toMatchObject({
+      details: { field: "splits" },
+      message: expect.stringContaining("split twice"),
+    });
+  });
+
   it("says before the first sync what one will read, in one line", async () => {
     standIn.define("events", { partition: { name: "id", type: "S" } });
     standIn.put(

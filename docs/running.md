@@ -1018,7 +1018,7 @@ its last sync, and every answer says so.
 | Role to assume | | With the server's role: optionally, a role (`arn:aws:iam::123456789012:role/novi-reader`) that Novi assumes through STS, to read as that role. |
 | External ID | | The one the role's trust policy asks for, if any. |
 | Tables | Every table in the region | Or choose tables from the list or type their names. At most 500. Novi searches the first five pages of up to 100 names each. Testing the connection (and so connecting, or saving a change) refuses a name DynamoDB cannot describe, beside the field. |
-| Split tables | | Choose or type a table name and enter the attribute that tells its kinds of item apart, such as `type` for `AppData` (below). |
+| Split tables | | Choose a table and enter the attribute that tells its kinds of item apart, or type both as `AppData: type`. The first colon and one optional space separate them. Other colons, commas and spaces belong to the attribute. |
 | Read units a second (advanced) | Automatic | The most a sync reads each second: a fifth of a provisioned table's read capacity, at most 100; 100 for an on-demand table. At most 40,000. |
 | Endpoint (advanced) | The region's | Only for a VPC endpoint, or DynamoDB Local. It is held to the same host rules as any other. With the server's role, it must be DynamoDB's own in the region (below). |
 | Sync (advanced) | Every hour | At most every 15 minutes. |

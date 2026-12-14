@@ -1,4 +1,4 @@
-import { type FormSpec, type FormValue, NoviError } from "@novi/core";
+import { type FormSpec, type FormValue, listedRows, NoviError } from "@novi/core";
 import type {
   Pull,
   PullRequest,
@@ -29,6 +29,8 @@ export interface AzureDevOpsOptions {
 }
 
 const DEFAULT_BOARD_DAYS = 365;
+
+const PROJECT_NAMES = { multiple: true, commas: true, ignoreCase: true };
 
 const FORM: FormSpec = {
   sections: [
@@ -108,8 +110,7 @@ const FORM: FormSpec = {
           label: "Project names",
           list: "projects",
           requires: ["organization", "serverUrl", "token", "tenantId", "clientId", "clientSecret"],
-          multiple: true,
-          commas: true,
+          ...PROJECT_NAMES,
           required: true,
           visibleWhen: { key: "projects", in: ["chosen"] },
         },
@@ -154,17 +155,7 @@ const invalid = (message: string) => new NoviError("invalid-request", message);
 
 /** The projects named one per line (or by commas), each once. */
 function projectNames(value: unknown): string[] {
-  const names = text(value)
-    .split(/[\n,]/)
-    .map((name) => name.trim())
-    .filter((name) => name !== "");
-  const seen = new Set<string>();
-  return names.filter((name) => {
-    const folded = name.toLowerCase();
-    if (seen.has(folded)) return false;
-    seen.add(folded);
-    return true;
-  });
+  return listedRows(PROJECT_NAMES, text(value)).map((row) => row.name);
 }
 
 function settings(config: FormValue, options: AzureDevOpsOptions): Settings {

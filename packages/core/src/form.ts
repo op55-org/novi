@@ -37,10 +37,58 @@ export const listedControlSchema = formListSchema.extend({
   multiple: z.boolean(),
   /** Also accept commas between names, as in a pasted list. */
   commas: z.boolean().optional(),
+  /** The service treats names differing only in case as the same name. */
+  ignoreCase: z.boolean().optional(),
   /** Each name takes a second field, stored as "name: detail". */
   detailLabel: z.string().min(1).max(120).optional(),
 });
 export type ListedControl = z.infer<typeof listedControlSchema>;
+
+/** How the form and its owner read names. An exact list, such as schemas, needs only multiple. */
+export type ListedFormat = Pick<
+  ListedControl,
+  "multiple" | "commas" | "detailLabel" | "ignoreCase"
+>;
+
+/** One name and the text of its own extra field, if any. */
+export interface ListedRow {
+  name: string;
+  detail: string;
+}
+
+/** The first colon and one optional space separate a name from its detail. */
+export function listedRow(format: ListedFormat, line: string): ListedRow {
+  const colon = format.detailLabel ? line.indexOf(":") : -1;
+  const name = colon < 0 ? line : line.slice(0, colon);
+  return {
+    name: format.commas || format.detailLabel ? name.trim() : name,
+    detail: colon < 0 ? "" : line.slice(colon + 1).replace(/^ /, ""),
+  };
+}
+
+/** Compare names as the service does, keeping the spelling of the first one entered. */
+export function listedKey(format: ListedFormat, name: string): string {
+  return format.ignoreCase ? name.toLowerCase() : name;
+}
+
+/** Entries in a typed or stored list, skipping blanks, repeats and names already chosen. */
+export function listedRows(
+  format: ListedFormat,
+  text: string,
+  chosen: readonly string[] = [],
+): ListedRow[] {
+  const seen = new Set(chosen.map((name) => listedKey(format, name)));
+  const lines = format.multiple ? text.split(format.commas ? /[\r\n,]/ : /[\r\n]/) : [text];
+  const rows: ListedRow[] = [];
+  for (const line of lines) {
+    const row = listedRow(format, line);
+    const key = listedKey(format, row.name);
+    if (key === "" || seen.has(key)) continue;
+    seen.add(key);
+    rows.push(row);
+  }
+  return rows;
+}
 
 /** One bounded answer. A null count means the service has more but gave no total. */
 export const FORM_CHOICE_LIMIT = 100;

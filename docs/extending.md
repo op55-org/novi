@@ -1027,9 +1027,14 @@ redirect sign-in provider.
   or removed. A driver that offers schemas for the sync filter declares
   `schemaChoices: { list: "schemas", requires: [...] }` beside its form.
 - `multiple: false` stores one name as text. Several are lines of text.
-  `commas: true` also reads comma-separated names. For one extra field
-  per name, give its `detailLabel`. Each line then holds `name: detail`.
-  The sync filter keeps its own array of exact schema names.
+  `commas: true` also reads comma-separated names. Use `ignoreCase: true`
+  if names differing only in case refer to the same thing. For one extra
+  field per name, give its `detailLabel`. Each line then holds `name: detail`.
+  The first colon and one optional space separate the fields. The rest
+  of the detail is exact. Both formats trim the name before comparing it.
+  Use `listedRows` from `@novi/core` for the same reading as the form, or
+  `listedRow` per line to check for duplicates yourself. The sync filter
+  keeps its own array of exact schema names, including commas and blanks.
 - Implement `listChoices(config, context, { list, search, limit, signal, heldSecret })`.
   Read only the connection details you need from this partial form. Use
   the driver's usual checked connection, a synced kind's `context.fetch`,

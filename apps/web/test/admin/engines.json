@@ -750,6 +750,7 @@
               ],
               "multiple": true,
               "commas": true,
+              "ignoreCase": true,
               "required": true,
               "visibleWhen": { "key": "projects", "in": ["chosen"] }
             },
@@ -865,8 +866,8 @@
               "list": "tables",
               "multiple": true,
               "requires": ["region", "accessKeyId", "secretAccessKey"],
-              "label": "Table names",
               "commas": true,
+              "label": "Table names",
               "required": true,
               "visibleWhen": { "key": "tables", "in": ["chosen"] }
             },
@@ -876,8 +877,8 @@
               "list": "tables",
               "multiple": true,
               "requires": ["region", "accessKeyId", "secretAccessKey"],
-              "label": "Split tables",
-              "detailLabel": "Split by attribute"
+              "detailLabel": "Split by attribute",
+              "label": "Split tables"
             },
             {
               "key": "readCeiling",

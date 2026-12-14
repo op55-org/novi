@@ -4,6 +4,7 @@ import {
   type FormList,
   formChoicesSchema,
   formSpecSchema,
+  listedRows,
   offeredFormList,
 } from "../src/index.ts";
 
@@ -53,6 +54,36 @@ describe("the lists a form offers", () => {
     expect(formChoicesSchema.parse({ choices: ["<b>", " West "], more: null }).choices).toEqual([
       "<b>",
       " West ",
+    ]);
+  });
+});
+
+describe("entering names on a form", () => {
+  it("reads several names using the control's separators and spelling rules", () => {
+    const names = { multiple: true, commas: true };
+    const text = " Shop , Events\r\nShop\rshop,   ";
+    expect(listedRows(names, text, ["Events"]).map((row) => row.name)).toEqual(["Shop", "shop"]);
+    expect(listedRows({ ...names, ignoreCase: true }, text, ["SHOP"])).toEqual([
+      { name: "Events", detail: "" },
+    ]);
+    expect(listedRows({ multiple: true }, " sales,west \n:ops\n  \n")).toEqual([
+      { name: " sales,west ", detail: "" },
+      { name: ":ops", detail: "" },
+      { name: "  ", detail: "" },
+    ]);
+    expect(listedRows({ multiple: false }, " one,two ")).toEqual([
+      { name: " one,two ", detail: "" },
+    ]);
+  });
+
+  it("pairs each split once and keeps punctuation and blanks in the attribute", () => {
+    const format = { multiple: true, detailLabel: "Attribute" };
+    expect(
+      listedRows(format, "Shop: type:kind\n Shop : other\nEvents:  x,y:z \nThird::code"),
+    ).toEqual([
+      { name: "Shop", detail: "type:kind" },
+      { name: "Events", detail: " x,y:z " },
+      { name: "Third", detail: ":code" },
     ]);
   });
 });

@@ -5,7 +5,7 @@ import {
   type ListTablesCommandOutput,
   type TableDescription,
 } from "@aws-sdk/client-dynamodb";
-import { type FormSpec, type FormValue, NoviError } from "@novi/core";
+import { type FormSpec, type FormValue, listedRow, listedRows, NoviError } from "@novi/core";
 import type {
   Pull,
   PullRequest,
@@ -73,6 +73,9 @@ const TABLES = {
   requires: ["region", "accessKeyId", "secretAccessKey"],
 };
 
+const TABLE_NAMES = { ...TABLES, commas: true };
+const SPLITS = { ...TABLES, detailLabel: "Split by attribute" };
+
 const FORM: FormSpec = {
   sections: [
     {
@@ -138,17 +141,15 @@ const FORM: FormSpec = {
         },
         {
           key: "tableNames",
-          ...TABLES,
+          ...TABLE_NAMES,
           label: "Table names",
-          commas: true,
           required: true,
           visibleWhen: { key: "tables", in: ["chosen"] },
         },
         {
           key: "splits",
-          ...TABLES,
+          ...SPLITS,
           label: "Split tables",
-          detailLabel: "Split by attribute",
         },
         {
           key: "readCeiling",
@@ -189,33 +190,21 @@ const text = (value: unknown) => (typeof value === "string" ? value.trim() : "")
 const invalid = (message: string, field: string) =>
   new NoviError("invalid-request", message, { details: { field } });
 
-/** Lines of a multiline setting, trimmed, without blanks. */
-const lines = (value: unknown) =>
-  text(value)
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "");
-
-/** The tables named one per line (or by commas), each once, as written: DynamoDB's names are exact. */
+/** Table names compare exactly, including case. */
 function tableNames(value: unknown): string[] {
-  return [
-    ...new Set(
-      text(value)
-        .split(/[\n,]/)
-        .map((name) => name.trim())
-        .filter((name) => name !== ""),
-    ),
-  ];
+  return listedRows(TABLE_NAMES, text(value)).map((row) => row.name);
 }
 
-/** `table: attribute` lines, as written; a table's name has no colon, an attribute's may. */
-function splitLines(value: unknown): { table: string; attribute: string; line: string }[] {
-  return lines(value).map((line) => {
-    const colon = line.indexOf(":");
-    return colon < 0
-      ? { table: line, attribute: "", line }
-      : { table: line.slice(0, colon).trim(), attribute: line.slice(colon + 1).trim(), line };
-  });
+/** Keep repeated lines here so a direct request splitting one table twice is refused. */
+function splitLines(value: unknown) {
+  if (typeof value !== "string") return [];
+  return value
+    .split(/[\r\n]/)
+    .filter((line) => line.trim() !== "")
+    .map((line) => {
+      const { name, detail } = listedRow(SPLITS, line);
+      return { table: name, attribute: detail, line };
+    });
 }
 
 /** A DynamoDB table's name: 3 to 255 of letters, digits, `_`, `-`, and `.`. */
