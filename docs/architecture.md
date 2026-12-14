@@ -4992,14 +4992,14 @@ checker decides as for the person, then narrows:
 | Tool | Scope | Results hold | Does |
 | --- | --- | --- | --- |
 | `find_content` | `content:read` | metadata | Questions, dashboards, collections by words, a part at a time. With metadata only it searches names alone. |
-| `read_question` | `content:read` | metadata | One question: its query document, columns, sentence, revision. Stored SQL, the values a built query compares with, and the sentence only where results may hold rows. |
-| `read_dashboard` | `content:read` | metadata | Filters, tabs, cards, and its own questions. A text card's text, and a link card's address and text, only where results may hold rows. |
+| `read_question` | `content:read` | metadata | One question with its query document, columns, chart type and revision. Only where results may hold rows does it give stored SQL, the values a built query compares with, the sentence and the full `drawing` with its settings. |
+| `read_dashboard` | `content:read` | metadata | Filters, tabs, cards, and its own questions. Only where results may hold rows does it give card text, link addresses and drawings of its own questions and card overrides. |
 | `list_data_sources` | `content:read` | metadata | What the agent may read; whether questions can be built on each source; the languages queries may be written in by hand there, by the engine's own names; and whether it may send such queries. |
 | `list_tables` | `content:read` | metadata | Tables of a source, a part at a time. |
 | `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages. Profiles and value lists only where results may hold rows. |
 | `check_query` | `content:read` | metadata | Resolves and compiles a query document for its engine as running it would, and says what the query library or the compiler refuses, where, in their words. Runs nothing. |
 | `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out, and, from a [synced source](#synced-sources), when its copy was taken (`asOf`). |
-| `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. |
+| `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. To keep a drawing, pass it as `visualization`. A measure’s `axis` takes `left`, `right` or `own`. |
 | `publish_draft` | `content:publish` | metadata | Saves one of the token's own drafts, into the person's own collection or the collections the token is limited to. |
 
 A query written by hand names its `language` as the source's languages
@@ -5118,7 +5118,7 @@ nullable).
 | Name | A question's, dashboard's, collection's, table's, field's, tab's, filter's name; a card's title; a heading | Kept |
 | Structure | Ids, kinds, types, keys, positions, the engine and what it takes | Kept |
 | Query | A structured query document; what is said of a query the agent sent (its sentence, its problems) | Kept, with the value of every literal null (what its filters compare with, its constants); a query written by hand (SQL) is left out |
-| Content | Descriptions; a text card's text; a link card's address and text; a field's profile and values; a saved question's sentence, which says the values it compares with | Left out (null) |
+| Content | Descriptions, text cards, link addresses and text, field profiles and values, a saved question's sentence, and drawing settings that can hold a grouping's values | Left out (null) |
 | Rows | Rows of data | Never in such a result: the tools that answer with rows are not offered |
 | Novi's own | Notes, links into the app, cursors | Kept |
 
