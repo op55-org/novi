@@ -26,6 +26,7 @@ import {
   ISO_LOCAL,
   ISO_ZONED,
   limitClause,
+  limitedColumns,
   NUMBER_GRAMMAR,
   numberOverflow,
   offsetClause,
@@ -770,6 +771,11 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
       placeholders: { question: true, dollarNumber: false, named: [] },
     },
     defaultTemporalStorage: "local",
+    nativeColumns: {
+      key: (name) => name.toLowerCase(),
+      uniqueRequired: true,
+      describe: limitedColumns,
+    },
     // A TIMESTAMP holds instants and reads as its UTC reading; a DATETIME holds wall-clock times.
     nativeTimes: [
       { pattern: /^timestamp\b/i, time: "instant" },

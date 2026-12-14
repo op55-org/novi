@@ -1,7 +1,7 @@
 import { NoviError, type RelationInfo, type TimeUnit } from "@novi/core";
 import { likePattern } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, StoredRead, TextMatch } from "../dialect.ts";
-import { raw, type Sql, sql, word } from "../sql.ts";
+import { raw, render, type Sql, sql, word } from "../sql.ts";
 
 /** Pieces several dialects share. */
 
@@ -182,6 +182,20 @@ export function singleKeyOrder(table: RelationInfo): string[] {
   const key = table.columns.filter((column) => column.primaryKey);
   return key.length === 1 ? key.map((column) => column.name) : [];
 }
+
+/** Engines that keep duplicate names in a subquery, and distinguish case in quoted names. */
+export const namedColumns: Dialect["nativeColumns"] = {
+  key: (name) => name,
+  describe: (text, dialect) => render(sql`SELECT * FROM (\n${text}\n) AS d0 LIMIT 0`, dialect),
+};
+
+/** A top-level limit keeps repeated names intact where a derived table changes or refuses them. */
+export const limitedColumns: Dialect["nativeColumns"]["describe"] = (text, dialect) =>
+  render(sql`(\n${text}\n) LIMIT 0`, dialect);
+
+/** Quoted identifiers that ignore the case of ASCII letters only. */
+export const asciiName = (name: string): string =>
+  name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 
 /** A checked `LIMIT`. */
 export function limitClause(rows: number): Sql {

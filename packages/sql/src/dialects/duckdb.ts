@@ -17,6 +17,7 @@ import type {
 } from "../dialect.ts";
 import { join, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
+  asciiName,
   engineError,
   errorField,
   finiteRead,
@@ -24,6 +25,7 @@ import {
   ISO_ZONED,
   likeMatch,
   limitClause,
+  limitedColumns,
   NUMBER_GRAMMAR,
   noList,
   nullsLast,
@@ -530,6 +532,11 @@ export const duckdb: Dialect = {
     placeholders: { question: true, dollarNumber: true, named: ["$"] },
   },
   defaultTemporalStorage: "local",
+  nativeColumns: {
+    key: asciiName,
+    synthetic: (name) => /_[1-9][0-9]*$/.test(name),
+    describe: limitedColumns,
+  },
   nativeTimes: [
     { pattern: /^TIMESTAMP(?:_NS)? WITH TIME ZONE$|^TIMESTAMPTZ$|^TIMESTAMP_TZ/, time: "instant" },
     { pattern: /^(?:TIMESTAMP|DATETIME)/, time: "source-local" },

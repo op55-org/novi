@@ -1104,6 +1104,15 @@ covers. What most often needs care:
   ranges of the stored column), truncation and arithmetic in a zone, and
   `instantAs` when a column of a type without a zone holds instants and an
   instant must be bound as its reading to compare with it as stored.
+- **Columns of SQL questions** (`nativeColumns`). Give quoted names that
+  the engine treats alike the same `key`. Declare names a subquery can
+  make up for a duplicate (`synthetic`), whether even unused duplicates
+  require a column list (`uniqueRequired`), and any case where that list
+  cannot safely rename the outputs (`canPosition`). `describe` must give
+  the original column names in order, including duplicates, without
+  reading result rows. A driver that already plans each statement to
+  learn its columns may take `describeOnly` and stop there. Check this
+  with the engine's own `names` in the compiler tests.
 - **Time types of hand-written questions** (`nativeTimes`): every
   date-and-time type the driver reports for a column of a statement's
   result, as a pattern of its name, and whether it holds instants or

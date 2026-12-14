@@ -426,6 +426,8 @@ export type RunRequest =
       text: string;
       params: readonly SqlParam[];
       kinds: readonly ParamKind[];
+      /** A dialect whose driver describes before running may ask it to stop after the description. */
+      describeOnly?: true;
     }
   | { kind: string; [key: string]: unknown };
 

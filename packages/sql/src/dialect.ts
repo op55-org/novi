@@ -11,7 +11,7 @@ import type {
 } from "@novi/core";
 import type { ExpansionBuilder, FunctionRegistry, ResolvedCall, ResolvedExpr } from "@novi/query";
 import { writerFor } from "./functions.ts";
-import type { ParamKind, RenderTarget, Sql } from "./sql.ts";
+import type { ParamKind, RenderedSql, RenderTarget, Sql } from "./sql.ts";
 
 /**
  * Dialects: what differs between SQL engines. The compiler writes every
@@ -782,6 +782,22 @@ export interface Dialect extends RenderTarget {
    * tests hold every time type their fixtures report to it.
    */
   nativeTimes: readonly NativeTimeType[];
+  /** How this engine reads the output of a SQL question embedded in another statement. */
+  nativeColumns: NativeColumns;
+}
+
+/** How the engine identifies and describes an embedded statement's columns. */
+export interface NativeColumns {
+  /** Names with the same key cannot be told apart, even quoted. */
+  key(name: string): string;
+  /** Names the engine might invent while making a subquery's names unique. */
+  synthetic?: (name: string) => boolean;
+  /** A subquery with any repeated names needs a column list, even if they are unused. */
+  uniqueRequired?: boolean;
+  /** Whether a column list can safely rename these outputs by position. */
+  canPosition?: (names: string[]) => boolean;
+  /** One statement giving the original names in order without reading any rows. */
+  describe(text: Sql, dialect: Dialect): RenderedSql & { describeOnly?: true };
 }
 
 /** How the values of one kind of date-and-time type a driver reports read (`Dialect.nativeTimes`). */
