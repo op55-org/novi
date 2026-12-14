@@ -17,6 +17,7 @@ import {
   idParamsSchema,
   instantSchema,
   personSummarySchema,
+  restoreVersionSchema,
 } from "./common.ts";
 
 /**
@@ -255,10 +256,7 @@ export const questionRoutes = {
     method: "POST",
     path: "/api/v1/questions/:id/restore-version",
     params: idParamsSchema,
-    body: z.strictObject({
-      revision: z.number().int().positive(),
-      version: z.number().int().positive().max(2147483647),
-    }),
+    body: restoreVersionSchema,
     response: changedQuestionSchema,
     summary:
       "Saves the content of version over revision, keeping the question's current place and trash state.",

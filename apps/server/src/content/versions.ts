@@ -11,6 +11,7 @@ import {
   type QuestionSnapshot,
   questionRoutes,
   questionSnapshotSchema,
+  type RestoreVersion,
 } from "@novi/core";
 import { compareVersions, type HistoryNames, resolvedSentence } from "@novi/query";
 import { and, desc, eq, lt, sql } from "drizzle-orm";
@@ -342,13 +343,11 @@ export async function readVersion(
   };
 }
 
-type Restore = { revision: number; version: number };
-
 async function restoring(
   services: Services,
   checker: AccessChecker,
   target: HistoryTarget,
-  input: Restore,
+  input: RestoreVersion,
 ) {
   const { facts, revision } = await current(services, checker, target);
   requireAction(versionFacts(facts), "edit");
@@ -380,7 +379,7 @@ export async function restoreQuestionVersion(
   checker: AccessChecker,
   actor: Actor & { subject: UserSubject },
   id: string,
-  input: Restore,
+  input: RestoreVersion,
 ) {
   const { snapshot, within } = await restoring(services, checker, { kind: "question", id }, input);
   if (!("query" in snapshot)) throw unavailable();
@@ -402,7 +401,7 @@ export async function restoreDashboardVersion(
   checker: AccessChecker,
   actor: Actor & { subject: UserSubject },
   id: string,
-  input: Restore,
+  input: RestoreVersion,
 ) {
   const { snapshot, within } = await restoring(services, checker, { kind: "dashboard", id }, input);
   if (!("cards" in snapshot)) throw unavailable();

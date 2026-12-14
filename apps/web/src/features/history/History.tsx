@@ -5,6 +5,7 @@ import {
   historyRoutes,
   isNoviError,
   type PastVersion,
+  type RestoreVersion,
 } from "@novi/core";
 import { changedText, revisionWords } from "@novi/query";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
@@ -30,7 +31,7 @@ interface Props {
   target: HistoryTarget;
   dirty: boolean;
   close: () => void;
-  save: (input: { revision: number; version: number }, signal: AbortSignal) => Promise<void>;
+  save: (input: RestoreVersion, signal: AbortSignal) => Promise<void>;
   preview: (version: PastVersion, check: () => void) => ReactNode;
 }
 
@@ -67,7 +68,7 @@ function Difference({ query }: { query: NonNullable<HistoryEntry["query"]> }) {
 
 /** The list and the version chosen from it each own their reads for as long as they are on screen. */
 export function History(props: Props) {
-  const [chosen, choose] = useState<{ revision: number; version: number } | null>(null);
+  const [chosen, choose] = useState<RestoreVersion | null>(null);
   const [conflict, setConflict] = useState(false);
   if (chosen)
     return (
@@ -195,7 +196,7 @@ function Version({
   close,
   onConflict,
   preview,
-}: Props & { chosen: { revision: number; version: number }; onConflict: () => void }) {
+}: Props & { chosen: RestoreVersion; onConflict: () => void }) {
   const read = useQuery({
     ...apiQuery(historyRoutes.get, { params: { ...target, version: chosen.version } }),
     gcTime: 0,

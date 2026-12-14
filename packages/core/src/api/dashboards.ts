@@ -17,6 +17,7 @@ import {
   instantSchema,
   personSummarySchema,
   placeNameSchema,
+  restoreVersionSchema,
   safeUrlSchema,
 } from "./common.ts";
 import { visualizationInputSchema, visualizationSchema } from "./questions.ts";
@@ -368,10 +369,7 @@ export const dashboardRoutes = {
     method: "POST",
     path: "/api/v1/dashboards/:id/restore-version",
     params: idParamsSchema,
-    body: z.strictObject({
-      revision: z.number().int().positive(),
-      version: z.number().int().positive().max(2147483647),
-    }),
+    body: restoreVersionSchema,
     response: dashboardSchema,
     summary:
       "Saves the content of version over revision, keeping the dashboard's current place and trash state.",
