@@ -1,0 +1,1 @@
+ALTER TABLE "revisions" ADD COLUMN "restored_from" timestamp with time zone;

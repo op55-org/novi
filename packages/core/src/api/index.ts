@@ -11,6 +11,7 @@ export * from "./collections.ts";
 export * from "./common.ts";
 export * from "./dashboards.ts";
 export * from "./datasources.ts";
+export * from "./history.ts";
 export * from "./metadata.ts";
 export * from "./people.ts";
 export * from "./permissions.ts";

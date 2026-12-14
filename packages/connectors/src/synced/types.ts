@@ -1,4 +1,5 @@
 import type { FormSpec, FormValue, Json } from "@novi/core";
+import type { ListChoices } from "../types.ts";
 
 /**
  * The synced source contract: a service Novi cannot ask its questions of
@@ -357,6 +358,8 @@ export interface SyncedKind {
   displayName: string;
   /** The connection form. Controls of kind `secret` are stored encrypted, never returned or logged. */
   form: FormSpec;
+  /** Names offered before the form is complete, through the service alone. */
+  listChoices?: ListChoices<SyncedContext>;
   limits: SyncedLimits;
   /**
    * What the data of a copy depends on in a form's value: the account and

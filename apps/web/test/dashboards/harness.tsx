@@ -9,6 +9,7 @@ import {
   type DashboardDraftRun,
   type DataAudience,
   type Draft,
+  dashboardDocumentSchema,
   dashboardRoutes,
   errorCodeSchema,
   type FieldOrigin,
@@ -34,6 +35,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
 import { createNoviApp, NoviApp } from "../../src/app/create.tsx";
+import { documentOf, draftOf } from "../../src/features/dashboards/document.ts";
 import { type Answer, type Call, me, ok, refuse } from "../admin/harness.tsx";
 import { BO, PASSWORD } from "../people.ts";
 import { customers, DATASOURCE, datasource, orders } from "../questions/fixtures.tsx";
@@ -296,6 +298,8 @@ export class FakeDashboardApi {
   /** Who may sign in, each with `PASSWORD`. */
   people: Me[] = [me(true), BO];
   board: Dashboard = dashboard();
+  /** One older dashboard, with the cards this person may still read. */
+  past: Dashboard | null = null;
   /** How many questions are built on each question, by id; none when absent. */
   dependents = new Map<string, number>();
   /**
@@ -864,6 +868,53 @@ export class FakeDashboardApi {
         ...list,
         values: list.values.filter((entry) => String(entry.value).toLowerCase().includes(search)),
       });
+    }
+    const history = `GET /api/v1/history/dashboard/${DASHBOARD_ID}`;
+    const restore = `POST /api/v1/dashboards/${DASHBOARD_ID}/restore-version`;
+    if (route === history || route.startsWith(`${history}/`) || route === restore) {
+      if (this.refuseDashboard) return this.refuseDashboard;
+      const stamp = (board: Dashboard) => ({
+        revision: board.revision,
+        by: board.updatedBy,
+        at: board.updatedAt,
+        restoredFrom: null,
+      });
+      const past = this.past;
+      if (route === history) {
+        if (url.searchParams.has("cursor"))
+          return refuse(400, "invalid-request", "The cursor is not valid.");
+        return ok({
+          entries: [this.board, ...(past ? [past] : [])].map((board) => ({
+            ...stamp(board),
+            available: true,
+            changes: [],
+            query: null,
+          })),
+          nextCursor: null,
+        });
+      }
+      const version = route === restore ? body.version : Number(url.pathname.split("/").at(-1));
+      if (!past || version !== past.revision)
+        return refuse(404, "not-found", "This version is no longer available.");
+      const { name, description, parameters, tabs, cards, questions } = past;
+      const canRestore = this.board.actions.edit;
+      const draft = { name, description, parameters, tabs, cards, questions };
+      for (const card of cards) {
+        if (card.kind !== "question") continue;
+        const stored = this.questions.get(card.questionId);
+        if (!stored || (stored.archived && !questions.some((q) => q.id === stored.id)))
+          return refuse(404, "not-found", "There is no such question.");
+      }
+      if (route !== restore)
+        return ok({ ...stamp(past), kind: "dashboard", canRestore, dashboard: draft });
+      if (!canRestore) return refuse(403, "forbidden", "You cannot change this dashboard.");
+      if (body.revision !== this.board.revision)
+        return refuse(409, "conflict", "Someone saved this dashboard after you opened it.");
+      const parsed = dashboardDocumentSchema.safeParse(
+        documentOf(draftOf(draft), this.board.revision),
+      );
+      if (!parsed.success) return refuse(400, "invalid-request", "Check the dashboard settings.");
+      return this.save(parsed.data);
     }
     if (route === `GET /api/v1/dashboards/${DASHBOARD_ID}`) {
       return this.refuseDashboard ?? ok(this.board);

@@ -1,4 +1,5 @@
 import {
+  canListChoices,
   type DatasourceDetail,
   DEFAULT_COPY_LIMIT_GB,
   DEFAULT_INSTANCE_SETTINGS,
@@ -6,8 +7,10 @@ import {
   type Engine,
   FIELD_EDITS,
   type Field,
+  FORM_CHOICE_LIMIT,
   type FormValue,
   type Me,
+  offeredFormList,
   secretKeys,
   TABLE_EDITS,
   type TableMetadata,
@@ -122,6 +125,8 @@ export function table(
 export class FakeNovi {
   isAdmin = true;
   engines: Engine[] = ENGINES;
+  /** What the service can list with this account. */
+  choices: string[] = [];
   /** The folders file sources may open files from, as the server's operator set them. */
   fileRoots: string[] = ["/data/files", "/mnt/shared"];
   /** The places on the server's machine its operator opened to synced sources (`NOVI_SYNC_LOOPBACK_HTTP`). */
@@ -226,6 +231,36 @@ export class FakeNovi {
     if (route === "GET /api/v1/datasources") {
       return ok({
         datasources: [...this.sources.values()].map((detail) => summary(detail, this.isAdmin)),
+      });
+    }
+    if (route === "POST /api/v1/forms/choices") {
+      if (!this.isAdmin) return adminOnly();
+      const invalid = () => refuse(400, "invalid-request", "This form cannot list those names.");
+      const parsed = datasourceRoutes.choices.body?.safeParse(body);
+      if (!parsed?.success) return invalid();
+      const { owner, list, settings, search } = parsed.data;
+      if (owner.kind !== "datasource") return invalid();
+      const engine = this.engines.find((item) => item.id === owner.engine);
+      if (!engine) return invalid();
+      const saved = owner.saved ? this.sources.get(owner.saved.id) : undefined;
+      if (owner.saved) {
+        if (!saved) return refuse(404, "not-found", "There is no such data source.");
+        if (saved.engine !== engine.id) return invalid();
+        if (saved.settingsVersion !== owner.saved.revision)
+          return refuse(409, "conflict", "The connection changed. Open the data source again.");
+      }
+      const controls = engine.form.sections.flatMap((section) => section.controls);
+      if (Object.keys(settings).some((key) => !controls.some((control) => control.key === key)))
+        return invalid();
+      const offered = offeredFormList(engine.form, list, settings, engine.schemaChoices);
+      if (!offered || !canListChoices(engine.form, offered, settings, saved?.secrets))
+        return invalid();
+      const matches = this.choices.filter((name) =>
+        name.toLowerCase().includes(search.toLowerCase()),
+      );
+      return ok({
+        choices: matches.slice(0, FORM_CHOICE_LIMIT),
+        more: Math.max(0, matches.length - FORM_CHOICE_LIMIT),
       });
     }
     if (route === "POST /api/v1/datasources/test") return this.test(body);

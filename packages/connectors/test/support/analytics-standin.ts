@@ -932,6 +932,15 @@ function tokenize(text: string): string[] {
 }
 
 function parseFilter(text: string): Expression {
+  const contains = /^contains\(ProjectName,'((?:[^']|'')*)'\)$/.exec(text);
+  if (contains)
+    return {
+      kind: "compare",
+      path: "ProjectName",
+      op: "contains",
+      value: (contains[1] ?? "").replaceAll("''", "'"),
+      instant: false,
+    };
   const tokens = tokenize(text);
   let at = 0;
   const peek = () => tokens[at];
@@ -1020,6 +1029,8 @@ function test(
         : false;
   }
   switch (expression.op) {
+    case "contains":
+      return String(value).includes(String(wanted));
     case "eq":
       return value === wanted;
     case "ne":
@@ -1042,8 +1053,11 @@ function namesProjects(expression: Expression): boolean {
       ? namesProjects(expression.left) && namesProjects(expression.right)
       : namesProjects(expression.left) || namesProjects(expression.right);
   }
-  return ["ProjectName", "ProjectSK", "Project/ProjectName", "Project/ProjectSK"].includes(
-    expression.path,
+  return (
+    expression.op !== "contains" &&
+    ["ProjectName", "ProjectSK", "Project/ProjectName", "Project/ProjectSK"].includes(
+      expression.path,
+    )
   );
 }
 

@@ -5,7 +5,7 @@ import {
   type ListTablesCommandOutput,
   type TableDescription,
 } from "@aws-sdk/client-dynamodb";
-import { type FormSpec, type FormValue, NoviError } from "@novi/core";
+import { type FormSpec, type FormValue, listedRow, listedRows, NoviError } from "@novi/core";
 import type {
   Pull,
   PullRequest,
@@ -65,6 +65,16 @@ export const PROVISIONED_SHARE = 0.2;
 const MAX_CEILING = 40_000;
 /** The most tables a source reads. */
 const MAX_TABLES = 500;
+
+const TABLES = {
+  kind: "listed" as const,
+  list: "tables",
+  multiple: true,
+  requires: ["region", "accessKeyId", "secretAccessKey"],
+};
+
+const TABLE_NAMES = { ...TABLES, commas: true };
+const SPLITS = { ...TABLES, detailLabel: "Split by attribute" };
 
 const FORM: FormSpec = {
   sections: [
@@ -131,20 +141,15 @@ const FORM: FormSpec = {
         },
         {
           key: "tableNames",
-          kind: "text",
+          ...TABLE_NAMES,
           label: "Table names",
-          help: "One per line, as DynamoDB names them.",
-          multiline: true,
           required: true,
           visibleWhen: { key: "tables", in: ["chosen"] },
         },
         {
           key: "splits",
-          kind: "text",
+          ...SPLITS,
           label: "Split tables",
-          placeholder: "AppData: type",
-          help: "A table and the attribute that tells its kinds of item apart, one per line: each kind becomes a table.",
-          multiline: true,
         },
         {
           key: "readCeiling",
@@ -185,33 +190,21 @@ const text = (value: unknown) => (typeof value === "string" ? value.trim() : "")
 const invalid = (message: string, field: string) =>
   new NoviError("invalid-request", message, { details: { field } });
 
-/** Lines of a multiline setting, trimmed, without blanks. */
-const lines = (value: unknown) =>
-  text(value)
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "");
-
-/** The tables named one per line (or by commas), each once, as written: DynamoDB's names are exact. */
+/** Table names compare exactly, including case. */
 function tableNames(value: unknown): string[] {
-  return [
-    ...new Set(
-      text(value)
-        .split(/[\n,]/)
-        .map((name) => name.trim())
-        .filter((name) => name !== ""),
-    ),
-  ];
+  return listedRows(TABLE_NAMES, text(value)).map((row) => row.name);
 }
 
-/** `table: attribute` lines, as written; a table's name has no colon, an attribute's may. */
-function splitLines(value: unknown): { table: string; attribute: string; line: string }[] {
-  return lines(value).map((line) => {
-    const colon = line.indexOf(":");
-    return colon < 0
-      ? { table: line, attribute: "", line }
-      : { table: line.slice(0, colon).trim(), attribute: line.slice(colon + 1).trim(), line };
-  });
+/** Keep repeated lines here so a direct request splitting one table twice is refused. */
+function splitLines(value: unknown) {
+  if (typeof value !== "string") return [];
+  return value
+    .split(/[\r\n]/)
+    .filter((line) => line.trim() !== "")
+    .map((line) => {
+      const { name, detail } = listedRow(SPLITS, line);
+      return { table: name, attribute: detail, line };
+    });
 }
 
 /** A DynamoDB table's name: 3 to 255 of letters, digits, `_`, `-`, and `.`. */
@@ -405,6 +398,29 @@ function described(name: string, table: TableDescription | undefined): Described
   };
 }
 
+async function tablePage(
+  client: DynamoDBClient,
+  region: string,
+  after: string | undefined,
+  signal: AbortSignal,
+): Promise<ListTablesCommandOutput> {
+  let page: ListTablesCommandOutput;
+  try {
+    page = await client.send(
+      new ListTablesCommand({
+        Limit: 100,
+        ...(after === undefined ? {} : { ExclusiveStartTableName: after }),
+      }),
+      { abortSignal: signal },
+    );
+  } catch (error) {
+    throw awsError(error, { region, action: "list" });
+  }
+  if ((page.TableNames?.length ?? 0) > 100)
+    throw new NoviError("datasource-unavailable", "DynamoDB sent more tables than requested.");
+  return page;
+}
+
 class DynamoDbConnection implements SyncedConnection {
   readonly #settings: Settings;
   readonly #client: DynamoDBClient;
@@ -435,18 +451,7 @@ class DynamoDbConnection implements SyncedConnection {
     const names: string[] = [];
     let after: string | undefined;
     do {
-      let page: ListTablesCommandOutput;
-      try {
-        page = await this.#client.send(
-          new ListTablesCommand({
-            Limit: 100,
-            ...(after === undefined ? {} : { ExclusiveStartTableName: after }),
-          }),
-          { abortSignal: signal },
-        );
-      } catch (error) {
-        throw awsError(error, { region: this.#region, action: "list" });
-      }
+      const page = await tablePage(this.#client, this.#region, after, signal);
       const next = page.LastEvaluatedTableName;
       if (next !== undefined && next === after) {
         throw new NoviError(
@@ -612,6 +617,19 @@ class DynamoDbConnection implements SyncedConnection {
 
 /** Amazon DynamoDB, its tables read whole by `Scan`. */
 export function amazonDynamoDb(options: DynamoDbOptions = {}): SyncedKind {
+  const readSettings = (config: FormValue, context: SyncedContext) =>
+    settings(config, {
+      dynamoEndpoint: options.dynamoEndpoint,
+      serverAllowed: context.serverCredentials === true,
+    });
+
+  const clientFor = (read: Settings, context: SyncedContext, signal: AbortSignal) => {
+    const credentials = credentialsFor(read, context, signal, {
+      now: options.now ?? Date.now,
+      stsEndpoint: options.stsEndpoint,
+    });
+    return dynamoClient(read, context, signal, credentials, SCAN_ANSWER_BYTES);
+  };
   return {
     id: "amazon-dynamodb",
     displayName: "Amazon DynamoDB",
@@ -633,18 +651,40 @@ export function amazonDynamoDb(options: DynamoDbOptions = {}): SyncedKind {
           .sort(),
       };
     },
+    async listChoices(config, context, { search, signal, limit }) {
+      // Only where and how to sign in must be complete. A split may still lack its attribute.
+      const read = readSettings({ ...config, tables: "all", splits: "" }, context);
+      const client = clientFor(read, context, signal);
+      try {
+        const names = new Set<string>();
+        const needle = search.toLowerCase();
+        let after: string | undefined;
+        // ListTables has no filter. Bound the pages too, even when a page is empty.
+        for (let page = 0; page < MAX_TABLES / 100; page++) {
+          const answer = await tablePage(client, read.region, after, signal);
+          for (const name of answer.TableNames ?? []) {
+            if (!TABLE_NAME.test(name))
+              throw new NoviError("datasource-unavailable", "DynamoDB sent an invalid table name.");
+            if (name.toLowerCase().includes(needle)) names.add(name);
+          }
+          after = answer.LastEvaluatedTableName;
+          if (after === undefined) break;
+          if (!TABLE_NAME.test(after))
+            throw new NoviError("datasource-unavailable", "DynamoDB sent an invalid page.");
+        }
+        return {
+          choices: [...names].slice(0, limit),
+          more: after === undefined ? Math.max(0, names.size - limit) : null,
+        };
+      } finally {
+        client.destroy();
+      }
+    },
     async connect(config, context: SyncedContext) {
-      const read = settings(config, {
-        dynamoEndpoint: options.dynamoEndpoint,
-        serverAllowed: context.serverCredentials === true,
-      });
+      const read = readSettings(config, context);
       // The connection's own signal: a call that gives none is stopped when the connection closes.
       const closing = new AbortController();
-      const credentials = credentialsFor(read, context, closing.signal, {
-        now: options.now ?? Date.now,
-        stsEndpoint: options.stsEndpoint,
-      });
-      const client = dynamoClient(read, context, closing.signal, credentials, SCAN_ANSWER_BYTES);
+      const client = clientFor(read, context, closing.signal);
       return new DynamoDbConnection(read, client, closing, options);
     },
   };

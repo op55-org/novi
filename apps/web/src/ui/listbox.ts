@@ -16,6 +16,7 @@ export function useListNavigation<Item>({
   items,
   itemKey,
   search = "",
+  autoActivate = true,
   isDisabled,
   onChoose,
   optionId,
@@ -23,6 +24,8 @@ export function useListNavigation<Item>({
   items: readonly Item[];
   itemKey: (item: Item) => string;
   search?: string;
+  /** Leave Enter to a field that also accepts typed text until the person moves. */
+  autoActivate?: boolean;
   isDisabled?: (item: Item) => boolean;
   onChoose: (item: Item) => void;
   optionId: (index: number) => string;
@@ -37,10 +40,12 @@ export function useListNavigation<Item>({
     place?.search === search ? items.findIndex((item) => itemKey(item) === place.key) : -1;
   const active = enabled(index)
     ? index
-    : Math.max(
-        0,
-        items.findIndex((_, i) => enabled(i)),
-      );
+    : autoActivate
+      ? Math.max(
+          0,
+          items.findIndex((_, i) => enabled(i)),
+        )
+      : -1;
   const item = items[active];
   const key = item === undefined ? undefined : itemKey(item);
   const setActive = (at: number) => {
@@ -82,6 +87,7 @@ export function useListNavigation<Item>({
       if (event.key === "Enter") event.preventDefault();
       return;
     }
+    const editing = ["INPUT", "TEXTAREA"].includes(event.currentTarget.tagName);
     switch (event.key) {
       case "ArrowDown":
         event.preventDefault();
@@ -89,16 +95,16 @@ export function useListNavigation<Item>({
         break;
       case "ArrowUp":
         event.preventDefault();
-        show(move(active, -1));
+        show(move(Math.max(active, 0), -1));
         break;
       case "Home":
-        if (event.ctrlKey || event.metaKey || event.currentTarget.tagName !== "INPUT") {
+        if (event.ctrlKey || event.metaKey || !editing) {
           event.preventDefault();
           show(move(items.length - 1, 1));
         }
         break;
       case "End":
-        if (event.ctrlKey || event.metaKey || event.currentTarget.tagName !== "INPUT") {
+        if (event.ctrlKey || event.metaKey || !editing) {
           event.preventDefault();
           show(move(0, -1));
         }

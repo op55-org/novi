@@ -1,0 +1,200 @@
+import {
+  AUTO_VISUALIZATION,
+  type CardInput,
+  type DashboardSnapshot,
+  newId,
+  type QuestionSnapshot,
+} from "@novi/core";
+import { describe, expect, it } from "vitest";
+import { changedText, compareVersions, type HistoryNames, revisionWords } from "../src/index.ts";
+
+const place = newId();
+const question: QuestionSnapshot = {
+  name: "Sales",
+  description: null,
+  collectionId: place,
+  dashboardId: null,
+  archived: false,
+  version: 1,
+  query: {
+    type: "native",
+    version: 1,
+    language: "sql",
+    datasourceId: newId(),
+    text: "select 1",
+    tags: [],
+  },
+  visualization: AUTO_VISUALIZATION,
+  resultColumns: [],
+};
+const card: Extract<CardInput, { kind: "question" }> = {
+  id: newId(),
+  kind: "question",
+  questionId: newId(),
+  tabId: null,
+  x: 0,
+  y: 0,
+  w: 4,
+  h: 3,
+};
+const filter = { id: "region", slug: "region", type: "text" as const, name: "Region" };
+const tab = { id: newId(), name: "Daily" };
+const dashboard: DashboardSnapshot = {
+  version: 2,
+  collectionId: place,
+  name: "Sales",
+  description: null,
+  archived: false,
+  questions: [],
+  cards: [card],
+  tabs: [tab],
+  parameters: [filter],
+};
+const names: HistoryNames = {
+  collection: (id) => (id === place ? "Sales" : undefined),
+  question: () => "Orders",
+  sentence: () => null,
+};
+type Snapshot = QuestionSnapshot | DashboardSnapshot;
+
+describe("the words of a revision", () => {
+  it.each<[Snapshot, Snapshot, string[]]>([
+    [
+      question,
+      {
+        ...question,
+        name: "Profit",
+        description: "private",
+        collectionId: newId(),
+        archived: true,
+      },
+      [
+        "Renamed “Sales” to “Profit”",
+        "Added a description",
+        "Moved from Sales to a collection you cannot see",
+        "Moved to the trash",
+      ],
+    ],
+    [
+      { ...question, description: "secret", archived: true },
+      question,
+      ["Removed the description", "Taken out of the trash"],
+    ],
+    [
+      question,
+      { ...question, visualization: { type: "line", settings: {} } },
+      ["Changed the chart"],
+    ],
+    [
+      question,
+      { ...question, visualization: { ...AUTO_VISUALIZATION, settings: { x: 1 } } },
+      ["Changed the chart settings"],
+    ],
+    [
+      dashboard,
+      { ...dashboard, cards: [], tabs: [], parameters: [] },
+      ["Removed 1 card (“Orders”)", "Removed the filter “Region”", "Removed the tab “Daily”"],
+    ],
+    [
+      { ...dashboard, cards: [], tabs: [], parameters: [] },
+      dashboard,
+      ["Added 1 card (“Orders”)", "Added the filter “Region”", "Added the tab “Daily”"],
+    ],
+    [
+      dashboard,
+      {
+        ...dashboard,
+        cards: [{ ...card, x: 1, w: 5, overrides: { title: "All orders" } }],
+        tabs: [{ ...tab, name: "Weekly" }],
+        parameters: [{ ...filter, default: "hidden" }],
+      },
+      [
+        "Moved 1 card (“Orders”)",
+        "Resized 1 card (“Orders”)",
+        "Changed the settings on 1 card (“Orders”)",
+        "Changed the filter “Region”",
+        "Changed the tab “Weekly”",
+      ],
+    ],
+    [
+      { ...dashboard, cards: [{ ...card, kind: "text", text: "some" }] },
+      { ...dashboard, cards: [{ ...card, kind: "text", text: "other" }] },
+      ["Changed the text on 1 card"],
+    ],
+    [
+      dashboard,
+      { ...dashboard, questions: [{ id: card.questionId, revision: 2 }] },
+      ["Changed the question on 1 card (“Orders”)"],
+    ],
+    [
+      dashboard,
+      { ...dashboard, cards: Array.from({ length: 4 }, () => ({ ...card, id: newId() })) },
+      ["Removed 1 card (“Orders”)", "Added 4 cards"],
+    ],
+    [
+      { ...question, description: "First" },
+      { ...question, description: "Last" },
+      ["Changed the description"],
+    ],
+    [
+      { ...dashboard, tabs: [tab, { id: "two", name: "Two" }] },
+      { ...dashboard, tabs: [{ id: "two", name: "Two" }, tab] },
+      ["Reordered the tabs"],
+    ],
+    [
+      { ...dashboard, cards: [{ ...card, kind: "link", url: "https://example.org/" }] },
+      { ...dashboard, cards: [{ ...card, kind: "link", url: "https://example.org/orders" }] },
+      ["Changed the link on 1 card"],
+    ],
+    [
+      { ...dashboard, cards: [{ ...card, kind: "heading", text: "January" }] },
+      { ...dashboard, cards: [{ ...card, kind: "heading", text: "February" }] },
+      ["Changed the text on 1 card (“February”)"],
+    ],
+    [question, { ...question, version: 1 }, []],
+  ])("describes pair %#", (before, after, expected) =>
+    expect(compareVersions(before, after, names).changes).toEqual(expected),
+  );
+
+  it("marks the differing run without splitting characters or dropping blanks", () => {
+    if (question.query.type !== "native") throw new Error();
+    const result = compareVersions(
+      question,
+      { ...question, query: { ...question.query, text: "select 2" } },
+      names,
+    );
+    expect(result).toEqual({
+      changes: ["Changed the query"],
+      query: { before: "select 1", after: "select 2", native: true },
+    });
+    expect(changedText("  🦕 a", "  🦖 a")).toEqual([
+      { start: "  ", changed: "🦕", end: " a" },
+      { start: "  ", changed: "🦖", end: " a" },
+    ]);
+  });
+
+  it("says nothing of a hidden title or the contents of an unreadable version", () => {
+    const change = compareVersions(
+      { ...dashboard, cards: [] },
+      { ...dashboard, cards: [{ ...card, overrides: { title: "secret" } }] },
+      { ...names, question: () => undefined },
+    );
+    expect(change.changes).toEqual(["Added 1 card"]);
+    const hidden = compareVersions(
+      dashboard,
+      { ...dashboard, cards: [{ ...card, overrides: { title: "secret" } }] },
+      { ...names, question: () => undefined },
+    );
+    expect(hidden.changes).toEqual([]);
+    const entry = {
+      ...change,
+      revision: 2,
+      by: null,
+      at: "",
+      restoredFrom: null,
+      available: false,
+    };
+    expect(revisionWords(entry)).toEqual(["This version cannot be shown"]);
+    expect(revisionWords({ ...entry, available: true, changes: [] })).toEqual(["Saved"]);
+  });
+});
