@@ -2,11 +2,13 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { keepsServiceWords, postgresDriver, type SyncedKind } from "@novi/connectors";
 import {
+  AGENT_SCOPES,
   DEFAULT_ADMISSION,
   datasourceRoutes,
   type FormSpec,
   NoviError,
   newId,
+  type RouteInput,
   signInProviderRoutes,
 } from "@novi/core";
 import { postgres } from "@novi/sql";
@@ -14,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { syncedEngine } from "../src/engines.ts";
 import { createOidcProvider } from "../src/identity/oidc/provider.ts";
 import { createSignInRegistry } from "../src/identity/providers.ts";
+import { makeToken, turnOnAgents } from "./support/agents.ts";
 import { freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
@@ -84,6 +87,9 @@ let admin: TestClient;
 let member: TestClient;
 let address: string;
 let saved: { id: string; revision: number };
+let savedProvider: typeof saved;
+let basic: string;
+let full: string;
 
 beforeAll(async () => {
   service.listen(0, "127.0.0.1");
@@ -92,16 +98,17 @@ beforeAll(async () => {
   if (!bound || typeof bound === "string") throw new Error("No port");
   address = `http://127.0.0.1:${bound.port}`;
   const signIn = createSignInRegistry();
-  signIn.register({
-    ...createOidcProvider(),
-    type: "library",
-    form,
-    normalize: async (_, settings) => settings,
-    async listChoices(config, fetch) {
-      if (config.token !== secret) throw new Error("No saved token");
-      return { choices: [await (await fetch(String(config.address))).text(), secret], more: 0 };
-    },
-  });
+  for (const type of ["library", "other"])
+    signIn.register({
+      ...createOidcProvider(),
+      type,
+      form,
+      normalize: async (_, settings) => settings,
+      async listChoices(config, fetch) {
+        if (config.token !== secret) throw new Error("No saved token");
+        return { choices: [await (await fetch(String(config.address))).text(), secret], more: 0 };
+      },
+    });
   server = await createTestServer({
     signIn,
     engines: [syncedEngine(kind), { driver: postgresDriver(), dialect: postgres }],
@@ -118,6 +125,21 @@ beforeAll(async () => {
     },
   });
   saved = { id: source.id, revision: source.settingsVersion };
+  const provider = await admin.ok(signInProviderRoutes.create, {
+    body: {
+      type: "library",
+      name: "Library",
+      slug: "library",
+      settings: { address, token: secret, book: "sales" },
+      admission: DEFAULT_ADMISSION,
+      groupMappings: [],
+      attributeMappings: [],
+    },
+  });
+  savedProvider = { id: provider.id, revision: provider.revision };
+  await turnOnAgents(admin, { results: "rows" });
+  basic = (await makeToken(admin, [])).secret;
+  full = (await makeToken(admin, [...AGENT_SCOPES])).secret;
 });
 afterAll(async () => {
   service.close();
@@ -132,49 +154,60 @@ const draft = (search = "") => ({
 });
 describe("names a form offers", () => {
   it.each([
-    ["visitor", false, 401],
-    ["visitor", true, 401],
-    ["reader", false, 403],
-    ["reader", true, 403],
-    ["admin", false, 200],
-    ["admin", true, 200],
-  ] as const)("%s, saved %s → %s", async (who, editing, status) => {
-    const client = who === "admin" ? admin : who === "reader" ? member : server.client();
-    const before = requests;
-    const result = await client.call(route, {
-      body: editing
-        ? draft()
-        : { ...draft(), owner, settings: { address, token: "fresh-credential" } },
-    });
-    expect(result.status).toBe(status);
-    expect(requests - before).toBe(status === 200 ? 1 : 0);
-    if (status === 200)
-      expect(result.body).toEqual({ choices: [markup, editing ? "saved" : "replaced"], more: 3 });
-  });
-  it("holds a draft to its owner, form, and connection revision before reaching the service", async () => {
-    const before = requests;
-    await admin.fails(
-      route,
-      { body: { ...draft(), owner: { ...owner, saved: { ...saved, id: newId() } } } },
-      "not-found",
-    );
-    await admin.fails(
-      route,
-      {
-        body: {
-          ...draft(),
-          owner: { ...owner, saved: { ...saved, revision: saved.revision + 1 } },
+    ["visitor", () => server.client(), (): undefined => undefined, 401],
+    ["reader", () => member, (): undefined => undefined, 403],
+    ["administrator", () => admin, (): undefined => undefined, null],
+    ["administrator’s token with no optional scopes", () => server.client(), () => basic, 401],
+    ["administrator’s token with every scope", () => server.client(), () => full, 401],
+  ] as const)("%s asking for names", async (_, client, bearer, refusal) => {
+    const token = bearer();
+    const options = token ? { headers: { authorization: `Bearer ${token}` } } : {};
+    const provider = { kind: "provider", type: "library" } as const;
+    const editing = { ...draft(), owner: { ...provider, saved: savedProvider } };
+    const fresh = { ...draft(), owner, settings: { address, token: secret } };
+    const missing = { id: newId(), revision: 1 };
+    const cases: [string, RouteInput<typeof route>["body"], number][] = [
+      ["unsaved data source", fresh, 200],
+      ["unsaved provider", { ...fresh, owner: provider }, 200],
+      ["saved data source", draft(), 200],
+      ["saved provider", editing, 200],
+      ["missing source", { ...draft(), owner: { ...owner, saved: missing } }, 404],
+      ["missing provider", { ...editing, owner: { ...provider, saved: missing } }, 404],
+      ["another engine", { ...draft(), owner: { ...owner, engine: "postgres", saved } }, 400],
+      ["another provider type", { ...editing, owner: { ...editing.owner, type: "other" } }, 400],
+      ["unknown source list", { ...draft(), list: "other" }, 400],
+      ["unknown provider list", { ...editing, list: "other" }, 400],
+      [
+        "stale source",
+        { ...draft(), owner: { ...owner, saved: { ...saved, revision: saved.revision + 1 } } },
+        409,
+      ],
+      [
+        "stale provider",
+        {
+          ...editing,
+          owner: { ...provider, saved: { ...savedProvider, revision: savedProvider.revision + 1 } },
         },
-      },
-      "conflict",
-    );
-    await admin.fails(
-      route,
-      { body: { ...draft(), owner: { ...owner, engine: "postgres", saved } } },
-      "invalid-request",
-    );
+        409,
+      ],
+    ];
+    for (const [what, body, allowed] of cases) {
+      const before = requests;
+      const result = await client().call(route, { body }, options);
+      const status = refusal ?? allowed;
+      expect(result.status, what).toBe(status);
+      expect(requests - before, what).toBe(status === 200 ? 1 : 0);
+      if (status === 200)
+        expect(result.body, what).toEqual(
+          body.owner.kind === "provider"
+            ? { choices: [markup], more: 0 }
+            : { choices: [markup, "saved"], more: 3 },
+        );
+    }
+  });
+  it("checks a partial form before reaching the service and honours a replaced secret", async () => {
+    const before = requests;
     for (const patch of [
-      { list: "other" },
       { settings: { address, token: null } },
       { settings: { address, other: 1 } },
       { settings: { address, book: 123 } },
@@ -252,29 +285,6 @@ describe("names a form offers", () => {
       }
     },
   );
-  it("lists through the provider's own fetch with its saved secret", async () => {
-    const provider = await admin.ok(signInProviderRoutes.create, {
-      body: {
-        type: "library",
-        name: "Library",
-        slug: "library",
-        settings: { address, token: secret, book: "sales" },
-        admission: DEFAULT_ADMISSION,
-        groupMappings: [],
-        attributeMappings: [],
-      },
-    });
-    const body = {
-      ...draft(),
-      owner: {
-        kind: "provider" as const,
-        type: "library",
-        saved: { id: provider.id, revision: provider.revision },
-      },
-    };
-    await member.fails(route, { body }, "forbidden");
-    expect(await admin.ok(route, { body })).toEqual({ choices: [markup], more: 0 });
-  });
   it("limits lists per administrator without using up connection tests", async () => {
     let status = 0;
     for (let i = 0; i <= 60; i++) {
