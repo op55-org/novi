@@ -187,7 +187,7 @@ export function preview(
             id: previous.id,
             revision: previous.revision,
             label: previous.label,
-            lifetime: previous.lifetime,
+            lifetime: publicLinkSchema.shape.lifetime.parse(previous.lifetime),
             ends: previous.ends,
             maker: previous.maker,
             publishedAt: previous.publishedAt.toISOString(),

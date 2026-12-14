@@ -533,7 +533,7 @@ describe("a published copy", () => {
         after: expect.stringMatching(/customers/i),
       },
     ]);
-    expect(review.link).toMatchObject({ id: link.id, revision: 1 });
+    expect(review.link).toMatchObject({ id: link.id, revision: 1, lifetime: 60, ends: null });
     await admin.ok(manage.publish, {
       params: { id: link.id },
       body: { target, revision: review.revision, seal: review.seal, linkRevision: 1 },

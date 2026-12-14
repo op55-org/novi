@@ -1436,6 +1436,8 @@ and messages.
    Anyone with the address can see answers as the publisher and change
    every filter. A filter or its default is never an access rule. Check
    text, links and SQL carefully. SQL may read any table at its source.
+   Public maps use country outlines. Visitors receive no street map
+   settings and their browsers make no requests to the tile service.
 2. Label each audience separately. Optionally choose an end day. The
    link stops at the **start** of that day in UTC. Enter a complete future
    day or clear the field for no end. Copy the address when
