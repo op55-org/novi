@@ -348,15 +348,15 @@ statement already has a process of its own.
 - The source's statement limit and “Queries at once” still apply.
   When both extra hosts are busy a run can wait for one within its
   query or download time. An idle host can be replaced at once.
+  Allow for up to **9 GiB** in resident thresholds for one DuckDB
+  pool at the defaults, or **6 GiB** for one synced copy, plus
+  headroom for spikes. Each process has its own memory and disk
+  allowances.
 - A host apart stays with its account for as long as a statement of
   theirs runs in it. Two accounts with a long statement each can keep
   both in use. Anyone else set apart on that source and server then
   waits until one is idle or their own ten minutes end. People who
   were not set apart are not affected.
-  Allow for up to **9 GiB** in resident thresholds for one DuckDB
-  pool at the defaults, or **6 GiB** for one synced copy, plus
-  headroom for spikes. Each process has its own memory and disk
-  allowances.
 
 When a data source's host ends without the server ending it, or the
 server ends one that stopped answering, the log says so at `warn`: the
