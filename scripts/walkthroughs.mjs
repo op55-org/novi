@@ -257,7 +257,7 @@ const WALKTHROUGHS = [
     script: "upload-a-file.steps",
     sizes: "laptop",
     viewportOnly: true,
-    prepare: { script: "colleague-prepare.mjs" },
+    prepare: { script: "colleague-prepare.mjs", args: ["--people-only"] },
   },
   {
     name: "upload-small",
@@ -613,6 +613,7 @@ async function installation(theme, walkthroughs, options) {
               join("scripts/walkthroughs", each.prepare.script),
               "--base",
               server.base,
+              ...(each.prepare.args ?? []),
               ...(each.prepare.dataDir ? ["--data-dir", dataDir] : []),
             ],
             {

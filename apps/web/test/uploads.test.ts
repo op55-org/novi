@@ -5,13 +5,14 @@ import {
   type UploadStatus,
   uploadRoutes,
 } from "@novi/core";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ADMIN_ID, FakeNovi, newId, openApp } from "./admin/harness.tsx";
 import { type Call, ok, refuse, Wire } from "./wire.ts";
 
 afterEach(() => {
+  cleanup();
   vi.unstubAllGlobals();
   sessionStorage.clear();
 });
@@ -45,6 +46,7 @@ class Files {
   exists = false;
   token = "";
   blocked = false;
+  late = false;
   wire = new Wire((call) => this.answer(call));
   fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -55,6 +57,8 @@ class Files {
       if (!(init?.body instanceof Blob) || init.body.size !== expected)
         return Response.json(invalid().body, { status: 400 });
     }
+    if (this.late && path.endsWith("/preview"))
+      return this.wire.fetch(input, { ...init, signal: null });
     return this.wire.fetch(input, init);
   });
   answer({ path, method, body }: Call) {
@@ -145,18 +149,23 @@ async function choose(file = new File(["City\n<city>"], "Rows.csv")) {
     target: { files: [file] },
   });
 }
-it("refuses workbooks and file sizes locally and retries only the part that failed", async () => {
+it("refuses workbooks and oversized files before reserving", async () => {
   const api = new Files();
-  const user = userEvent.setup();
   openApp("/upload", api);
   await choose(new File(["x"], "sheet.xlsx"));
   expect(await screen.findByText(/Save the sheet as CSV/)).toBeTruthy();
   await choose(new File([new ArrayBuffer(fileBytes + 1)], "too-big.csv"));
   expect(await screen.findByText(/at most/)).toBeTruthy();
   expect(api.wire.callsTo("POST", /uploads$/)).toHaveLength(0);
+});
+it("retries only the part that failed", async () => {
+  const api = new Files();
+  const user = userEvent.setup();
+  openApp("/upload", api);
   api.wire.interrupt("PUT", /parts\/1$/, invalid);
   await choose(new File([new ArrayBuffer(fileBytes)], "Rows.csv"));
-  await user.click(await button("Retry"));
+  const main = within(await screen.findByRole("main"));
+  await user.click(await main.findByRole("button", { name: "Retry" }));
   await button("Create table");
   expect(api.wire.callsTo("PUT", /parts/).map((c) => c.path.at(-1))).toEqual(["0", "1", "1"]);
 });
@@ -228,4 +237,23 @@ it("keeps the draft revision across a fresh read and keeps the failed rename", a
   expect(await screen.findByText("Check the table again.")).toBeTruthy();
   expect((name as HTMLInputElement).value).toBe("Places near me");
   expect(api.table.name).toBe("Elsewhere");
+});
+
+it("disowns a stale preview even if the server replies after the current reading", async () => {
+  const api = new Files();
+  api.late = true;
+  const user = userEvent.setup();
+  openApp("/upload", api);
+  await choose();
+  await button("Create table");
+  const held = api.wire.hold("POST", /preview$/);
+  const header = screen.getByRole("checkbox", { name: "First row has column names" });
+  await user.click(header);
+  await user.click(header);
+  expect(held.count()).toBe(2);
+  held.release(1);
+  await button("Create table");
+  await act(async () => held.end());
+  expect(screen.queryByText("City")).toBeNull();
+  expect(screen.getByText("<city>")).toBeTruthy();
 });
