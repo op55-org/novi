@@ -165,7 +165,9 @@ it("reserves bytes across senders and releases abandoned files", async () => {
   }
 });
 it("publishes once, asks through the pipeline and changes only what the person confirmed", async () => {
-  const id = await ready("id,price\n00123,12345678901234567890.1234567890\n");
+  const id = await ready(
+    "id,price,ticket\n00123,12345678901234567890.1234567890,1234567890123456789\n",
+  );
   const params = { id };
   const bad = await admin.ok(routes.preview, { params, body: { columns: [{ type: "date" }] } });
   expect(bad.problems[0]?.count).toBe(1);
@@ -189,7 +191,9 @@ it("publishes once, asks through the pipeline and changes only what the person c
         },
       }),
     );
-  expect(await ask()).toEqual([{ id: "00123", price: "12345678901234567890.1234567890" }]);
+  expect(await ask()).toEqual([
+    { id: "00123", price: "12345678901234567890.1234567890", ticket: "1234567890123456789" },
+  ]);
   const [table] = await server.services.db.select().from(tables);
   if (!table) throw Error();
   const ref = { id: table.id, revision: 1 };
@@ -201,10 +205,13 @@ it("publishes once, asks through the pipeline and changes only what the person c
       })
     ).status,
   ).toBe(404);
-  const add = await ready("price,id\n12345678901234567891.1234567890,00456", {
-    ...ref,
-    mode: "append",
-  });
+  const add = await ready(
+    "ticket,price,id\n1234567890123456790,12345678901234567891.1234567890,00456",
+    {
+      ...ref,
+      mode: "append",
+    },
+  );
   await save(add, "Invoices");
   expect(await ask()).toHaveLength(2);
   const replace = await ready("id,count\n7,1", { ...ref, revision: 2, mode: "replace" });

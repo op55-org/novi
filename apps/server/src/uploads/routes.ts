@@ -105,7 +105,7 @@ async function status(services: Services, user: UserSubject, row: Upload): Promi
   if (row.stage === "reading" || source?.status !== "ok") {
     result.stage = "reading";
     result.rows = row.stage === "done" ? (row.plan.reading?.rows ?? 0) : (row.plan.rowsRead ?? 0);
-    if (source?.status === "failed" || source?.status === "unfinished") {
+    if (row.stage === "done" && (source?.status === "failed" || source?.status === "unfinished")) {
       result.stage = "failed";
       result.error =
         "The table could not be read. Ask an administrator to check the data source’s last sync.";
