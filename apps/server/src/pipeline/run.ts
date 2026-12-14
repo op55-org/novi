@@ -2656,6 +2656,7 @@ function nativeColumns(collected: Collected): ResultColumn[] {
     used.add(name);
     const description: QueryColumn = {
       name,
+      reportedName: column.name,
       displayName: base,
       baseType: column.baseType,
       kind: "raw",

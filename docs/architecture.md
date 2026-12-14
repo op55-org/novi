@@ -927,7 +927,11 @@ native queries in its own languages only.
 
 A native question's columns are known only from running it: a run of the
 saved question with no values for its tags stores them, for the revision of
-the query it ran, when they differ from those stored. Changing its query
+the query it ran, when they differ from those stored. Each keeps the exact
+name the driver reported (`reportedName`), even a blank or a duplicate,
+beside its unique name in Novi. A change of type in the database is known
+only when the SQL question itself runs again. Run it again without tag
+values to refresh the types. Changing its query
 clears them, and a question built on one whose columns are not known for
 its current query is refused with "run it first", since a question built
 on SQL reads its columns by position. Clients never write columns. A

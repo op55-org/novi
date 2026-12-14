@@ -90,6 +90,23 @@ describe("a question built on SQL", () => {
     expect((await get(sql)).resultColumns.map((column) => column.name)).toEqual(["id", "status"]);
   });
 
+  it("remembers the names the driver gave before making blank and repeated names unique", async () => {
+    const id = await save(
+      "Labels",
+      world.native('SELECT 1 AS x, 2 AS x, 3 AS x_2, 4 AS "   ", 5 AS ""'),
+    );
+    await run(id);
+    expect(
+      (await get(id)).resultColumns.map(({ name, reportedName }) => [name, reportedName]),
+    ).toEqual([
+      ["x", "x"],
+      ["x_2", "x"],
+      ["x_2_2", "x_2"],
+      ["column_4", "   "],
+      ["column_5", ""],
+    ]);
+  });
+
   it("takes no columns from a client", async () => {
     const sql = await save("Claimed", world.native("SELECT 1 AS one"));
     const current = await get(sql);
