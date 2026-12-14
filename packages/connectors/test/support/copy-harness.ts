@@ -84,11 +84,8 @@ export class CopyHarness {
         ...(options.now ? { now: options.now } : {}),
         ...(options.progress ? { progress: options.progress } : {}),
       });
-      if (!end.finished) {
-        copy.close();
-        return end;
-      }
-      const marks = copy.marks();
+      if (!end.finished) return end;
+      const marks = await copy.marks();
       const declaration = await copy.finish();
       this.generation++;
       const file = join(this.folder, `copy-${this.generation}.duckdb`);
@@ -97,6 +94,7 @@ export class CopyHarness {
       this.published = { file, declaration, marks };
       return end;
     } finally {
+      await copy.close();
       await connection.close();
     }
   }

@@ -36,7 +36,7 @@ drawn by [Herceg](https://github.com/op55-org/herceg).
 | Breadth of charts | Every chart Herceg draws is reachable from a registry of visualizations; adding one is its own folder and one registration, and a chart Herceg does not draw can draw itself ([Adding a chart type](extending.md#adding-a-chart-type)). |
 | Customizable | Dashboards, cards, charts, field displays, and themes are settings, not code. |
 | Safe to share | Single sign-on, groups, permissions on content and on data, row policies, audit events. |
-| Self-hosted | One process and one container. An embedded database for trying it; PostgreSQL for production. |
+| Self-hosted | One server with child processes for embedded engines, in one container. An embedded database for trying it; PostgreSQL for production. |
 | Modular | Drivers, dialects, functions, visualizations, and sign-in providers are registries with public contracts. |
 | Usable by agents | Everything a person builds is a typed document, and everything the app does is a typed route, so an assistant in the app and outside agents (through the Model Context Protocol) work with the same tools and the same access rules as people ([Agents](#agents)). |
 
@@ -1293,7 +1293,7 @@ written in, registered with the server as one entry
   packet (a row, up to the server's `max_allowed_packet`) before the
   driver can measure it; past that it reads ahead at most 64 KB, and
   8,192 rows. SQLite measures a value in
-  its worker thread, so the server's thread never holds it.
+  its host, so the server never holds an oversized value.
 - A stopped run ends at once for its caller, and keeps its places until
   the engine confirms its statement ended or a bound passes: the driver
   hands each stop it sends to `RunOptions.lingering`, which settles with
@@ -1316,21 +1316,8 @@ written in, registered with the server as one entry
   on another server waits for it; that wait is the run's own, counted
   against its time for a turn as any wait for a place. The pipeline counts
   stops (`Pipeline.stops`) and logs each that was not confirmed.
-- SQLite runs in worker threads and DuckDB on its own threads, so a long
-  query does not hold up the server. SQLite cannot be interrupted from
-  outside: a stopped run ends at once for the caller, but its thread
-  finishes the step it is in (one step can be a whole sort or aggregate)
-  before it exits. Until it has exited, the thread still counts against
-  the source's "queries at once", and the run still holds its places for
-  its person and its source: stopping and restarting a query cannot grow
-  threads without bound, and a run stopped at its time limit can keep a
-  place past that limit for as long as the step takes. So a statement on
-  SQLite can be neither stopped nor timed: a large table there lets
-  anyone who may view it start a scan with each window and a whole sort
-  with a download in the order on screen, which ends only when SQLite
-  does, holding a place meanwhile. The person's and the source's places
-  bound how many run at once, nothing bounds how long; data of that size
-  belongs in an engine that can stop a statement.
+- SQLite and DuckDB run in [engine hosts](#engine-hosts). The server
+  can stop either, including during a single native step.
 - DuckDB uses no disk when a query outgrows its memory limit, unless its
   form turns that on: queries may then write to the source's work folder
   under Novi's data directory, within DuckDB's own cap on temporary space,
@@ -1362,6 +1349,57 @@ says how to add one.
 | `influxdb` | InfluxDB 3 Core and Enterprise over HTTP, with SQL, and InfluxQL for hand-written questions | First release, tested against InfluxDB 3 Core 3.12 |
 | | InfluxDB 1 and 2 with InfluxQL; InfluxDB Cloud (Arrow Flight) | Planned |
 | `bigquery`, `snowflake`, `athena`, `trino`, `databricks`, `mssql` | | [Roadmap](roadmap.md) |
+
+#### Engine hosts
+
+A driver registered with `hostedDriver` opens a proxy for each pool.
+The host is a Node child process started on demand. It loads the binding
+and the driver's own module. It receives the source's form values, time
+zone, session requirements and language syntax over a private pipe.
+It asks the server to check each file or address and to supply the work
+folder. The server passes no environment, startup flags, or standard
+streams of its own. These are trusted drivers running as the same OS
+user as the server. Process isolation contains native faults and does
+not sandbox third-party code.
+
+A run opens a cursor and returns columns. Each pull asks for one batch
+or the reason the rows ended. Listings work one page at a time too.
+Advanced serialization preserves bigint and binary lengths. Each side
+can ask the other a question while a call is pending. The server keeps
+the signal and clock, and counts the stop until it is confirmed.
+
+- SQLite has one process per open pool member. A cancellation or time
+  limit kills just that member. Its exit confirms the stop.
+- DuckDB shares one instance and process across the connections of
+  one pool. A stop interrupts just that connection. If its driver fails
+  to confirm within two seconds the server kills the host. Other
+  cursors there fail with instructions to run the question again.
+  A synced copy uses this same driver with just its own file.
+- Each sync pass owns a separate writer. Novi supplies its SQL, but
+  values from the service can still exhaust memory or fail in the
+  binding. The writer receives copy paths, table declarations, batches
+  and progress marks. Service access stays in the server. A failed
+  pass never publishes. A later pass resumes at a committed batch.
+- A temporary SQLite host builds the sample database. The server
+  publishes the file only after the host has finished and exited.
+- Combining opens a private process for the step's in-memory database.
+  Each input is loaded before the next. Closing drops the process and
+  its entire database.
+- Exit fails all outstanding calls and releases the pool member.
+  Cursors never continue in a replacement. Only another request starts
+  one. Repeated startup failures of one data source back off from
+  250 ms to five seconds, and delay no other data source's start.
+  An unused pool member closes after 30 seconds. If the server dies,
+  the host exits on disconnect. A separate thread watches the parent
+  and resident memory even when a native call blocks the event loop.
+  See [running Novi](running.md#engine-hosts) for capacity planning.
+- A data source's host that ends without a run or its pool ending it,
+  or that the server ends for not answering, is told to the server
+  (`ConnectContext.engineEnded`), which writes the data source, how
+  the process ended, and how many calls failed to its log. A stop that
+  kills a member is an ordinary end and is not written.
+
+#### Files and access
 
 **Reading only.** Novi never needs to write to a data source, and says so
 in three layers: documentation asks for credentials that can only read;
@@ -2274,9 +2312,8 @@ the rows of servers that died) runs on the pool, on its own.
    statements of others until it notices its request closed, as with a
    server that dies.
 
-It ends within 8 seconds of step 1. When a statement it stopped has not
-ended in its engine (SQLite cannot be stopped mid-step from outside its
-thread), it ends by the signal itself rather than wait for that thread.
+It ends within 8 seconds of step 1. The server closes the pools and
+their engine hosts. A host that loses the server exits on its own.
 
 **Limits.** A server takes places at a source only where the parts the
 servers that are up hold together stay within the limit: each server
@@ -2917,8 +2954,8 @@ before it answers (`apps/server/src/db/sort-keys.ts`).
 
 - The server's work for a run is proportional to the answer, never to the
   table. Drivers hand rows over in bounded batches; the server normalizes
-  them into columns, yielding between batches. SQLite runs in worker
-  threads and DuckDB on its own.
+  them into columns, yielding between batches. SQLite and DuckDB run
+  in child processes.
 - From the server to the chart a result is columnar: numeric columns are
   arrays of numbers, text with few values is a dictionary, and nothing is
   one object per row.
@@ -3567,8 +3604,8 @@ of its own past the cache, the median of three after one to warm. The
 first window of an order, then one 100,000, 1 million, and 10 million
 rows past the place after it. Memory by the engine's own account:
 ClickHouse's `memory_usage`, and PostgreSQL's temporary files
-(`log_temp_files`); DuckDB runs inside the server, whose memory does not
-tell its statements apart.
+(`log_temp_files`). The DuckDB host's memory covers all its statements
+together.
 
 | Order, engine | First | 100,000 past | 1 million past | 10 million past | Memory, first / past |
 | --- | --- | --- | --- | --- | --- |

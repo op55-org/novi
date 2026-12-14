@@ -796,6 +796,36 @@ and queried through the real pipeline. [The example](#the-engines-example)
 is an engine built from the entry points alone and run through both
 packages' suites.
 
+### Running an engine in a child process
+
+For an embedded engine, register the object returned by
+`hostedDriver(description, hosting)`. The description is the driver
+without `connect`. Keep the binding and all engine work in a separate
+module whose default export is `serveDriver(settings => ({ connect }))`.
+Both helpers come from `@novi/connectors`. The entry must be a file Node
+can import directly, including when deployed.
+
+- Set `hosting.entry` to the module URL relative to the registration
+  (`new URL("./engine.ts", import.meta.url)`). List the dialect's
+  language ids in `languages`.
+- `configure(config, context)` validates the form and returns the engine's
+  native memory allowance in MiB (`nativeMb`, default zero) and any
+  serializable driver-specific `settings`. The driver in the host
+  validates the form again, uses the supplied context for every file
+  and host check, and applies the session it receives.
+- Set `exclusive` in that return value to the maximum number of hosts
+  for a pool if stopping one statement requires killing its process.
+  Otherwise one process owns the pool. It must interrupt individual
+  statements and confirm them through `lingering`. Make each
+  `batches.next()` and listing page advance only on demand and release
+  the cursor on return. A stopped read must settle before releasing its
+  connection.
+- Keep values in the driver contract's plain shapes. Child process
+  advanced serialization preserves bigint. Translate binding errors
+  inside the host into bounded `NoviError`s. Neither stacks nor native
+  exceptions go to the server. See [engine hosts](running.md#engine-hosts)
+  for process and memory limits.
+
 ### The driver
 
 The contract and its rules are written beside its types
@@ -1447,8 +1477,9 @@ from the driver: its process list).
 
 ### The suites and how to run them
 
-Every suite runs on every engine it can start. Embedded engines (SQLite,
-DuckDB, PGlite for PostgreSQL) start in the test process; a PostgreSQL
+Every suite runs on every engine it can start. The SQLite and DuckDB
+drivers start hosts. Compiler fixtures and PGlite run in the test
+process. A PostgreSQL
 server starts from its programs (`scripts/postgres-test-server.mjs`, the
 global setup of the `server`, `sql`, and `connectors` packages), found at
 `NOVI_TEST_POSTGRES` or where Homebrew or the system put them, and the

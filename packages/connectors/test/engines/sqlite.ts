@@ -76,8 +76,6 @@ export const SQLITE: ConformanceDescriptor = {
         config: { path, maxConnections: 1 },
         context,
         param: () => "?",
-        // Each row takes many steps, so the thread returns to JavaScript between
-        // them and a stopped worker exits soon.
         slowQuery:
           "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000000) SELECT x FROM c WHERE x % 5000000 = 0",
         manyRows: (count) =>
@@ -98,8 +96,7 @@ export const SQLITE: ConformanceDescriptor = {
         stopWithinMs: 1500,
         confirmsStops: true,
         running: {
-          lacking:
-            "SQLite runs in this process, in the driver's worker: nothing apart from the driver sees what it runs",
+          lacking: "SQLite has no separate process list of statements",
         },
         failsAfterReading: { lacking: "SQLite does not say what a statement read" },
         failures: [
