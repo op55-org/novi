@@ -121,7 +121,22 @@ await api("PUT", `dashboards/${tests.id}`, {
   tabs: [],
   cards: [smallCard, card("Large", 4, 20, 12), expanded],
 });
+// Only the first map asks for tiles. The polar maps leave enough room
+// to scroll it completely out of view even when cards stack on a phone.
+const scrolling = await api("POST", "dashboards", { name: "Coastlines", collectionId });
+await api("PUT", `dashboards/${scrolling.id}`, {
+  name: scrolling.name,
+  revision: scrolling.revision,
+  description: null,
+  parameters: [],
+  tabs: [],
+  cards: [
+    card("Bay", 0, 24, 12),
+    ...[1, 2, 3].map((i) => ({ ...card(`North ${i}`, 0, 24, 12), y: i * 12, questionId: pole.id })),
+  ],
+});
 await checkMaps({
+  scrolling,
   base,
   api,
   cookie,

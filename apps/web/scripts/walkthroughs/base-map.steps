@@ -1,6 +1,8 @@
 # The preset fills the credit, zoom and referrer. Replace both tile
 # addresses and the credit before saving. No public tile service is used.
 /admin/settings
+  # Count the preparation's requests separately from the saved question.
+  stand-in=check
   click=text=Use a street map
   click=role=button[name="Fill in OpenStreetMap"]
   fill=role=textbox[name="Tile address" s]::${NOVI_WALKTHROUGH_STAND_IN}/light/{z}/{x}/{y}.png
@@ -24,6 +26,9 @@
   tree=question::.viz-chart
   shot=02-map
   stand-in=check
+  # Cross a tile level so the zoom asks the service for a fresh view.
+  click=role=button[name="Zoom in"]
+  click=role=button[name="Zoom in"]
   click=role=button[name="Zoom in"]
   click=role=button[name="Zoom in"]
   click=role=button[name="Pan right"]
@@ -33,6 +38,10 @@
   expect=text=Pictures use country outlines without the street map.
   download=role=menuitem[name="SVG"]
   download-has=Shops by the bay
+  download-has=Montenegro
+  download-has=Kotor
+  download-has=Budva
+  download-has=Herceg Novi
   click=role=button[name="Download"]
   download=role=menuitem[name="PNG"]
   click=role=button[name="Settings"]

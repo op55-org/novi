@@ -33,6 +33,7 @@ function recordFrame() {
   }
 }
 
+const wrapping = { ...map, attribution: { ...map.attribution, text: "W".repeat(42) } };
 const desktop = { width: 1280, height: 820 };
 const phone = { width: 390, height: 844 };
 const chart = ".viz-chart";
@@ -66,6 +67,7 @@ export async function checkMaps({
   pole,
   single,
   dashboard,
+  scrolling,
   smallCard,
   expanded,
 }) {
@@ -75,20 +77,30 @@ export async function checkMaps({
   };
   const browser = await chromium.launch({ channel: "chrome" });
   try {
-    const page = await browser.newPage({ viewport: desktop, colorScheme: theme });
-    page.setDefaultTimeout(15000);
-    const [name, value] = cookie.split("=", 2);
-    await page.context().addCookies([{ name, value, url: base, httpOnly: true, sameSite: "Lax" }]);
-    await page.addInitScript(recordFrame);
-    const requests = [];
     const problems = [];
-    page.on("request", (r) => {
-      if (new URL(r.url()).port === "3186") requests.push(r.url());
-    });
-    page.on("pageerror", (error) => problems.push(error.message));
-    page.on("console", (message) => {
-      if (["error", "warning"].includes(message.type())) problems.push(message.text());
-    });
+    const open = async (viewport) => {
+      const page = await browser.newPage({
+        viewport,
+        colorScheme: theme,
+        deviceScaleFactor: viewport === phone ? 2 : 1,
+      });
+      page.setDefaultTimeout(15000);
+      const [name, value] = cookie.split("=", 2);
+      await page
+        .context()
+        .addCookies([{ name, value, url: base, httpOnly: true, sameSite: "Lax" }]);
+      await page.addInitScript(recordFrame);
+      const requests = [];
+      page.on("request", (r) => {
+        if (new URL(r.url()).port === "3186") requests.push(r.url());
+      });
+      page.on("pageerror", (error) => problems.push(error.message));
+      page.on("console", (message) => {
+        if (["error", "warning"].includes(message.type())) problems.push(message.text());
+      });
+      return { page, requests };
+    };
+    const { page, requests } = await open(desktop);
     const question = async (q) => {
       await page.goto(`${base}/question/${q.id}`);
       await page.locator(chart).waitFor();
@@ -179,6 +191,8 @@ export async function checkMaps({
       await page.getByText(/within 80° of the equator/).waitFor();
     }
 
+    // At 820 px the preset still fits, but a longer credit needs a wider card.
+    await save(wrapping);
     await page.setViewportSize({ width: 820, height: 820 });
     await page.goto(dash);
     await page
@@ -218,9 +232,12 @@ export async function checkMaps({
     await question(single);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByText(/administrator needs to set up a street map/).waitFor();
-    await save(map);
-    if (process.env.NOVI_HERCEG_MAP_CHECKS) {
-      await checkHerceg({ page, save, question, places, small, dash, requests });
+    await checkCredit({ page, save, question, places, small, dash });
+    await checkWorld(page, question, places);
+    for (const viewport of [desktop, phone]) {
+      const view = await open(viewport);
+      await checkQueue(view.page, view.requests, `${base}/dashboard/${scrolling.id}`);
+      await view.page.close();
     }
     assert.deepEqual(problems, []);
     console.log(`Checked tile requests, coverage, zoom, layout and theme recovery in ${theme}`);
@@ -230,39 +247,38 @@ export async function checkMaps({
   }
 }
 
-// Enable these independently when the renderer supports a credit strip,
-// one world and pausing a mounted map. The normal walkthrough still runs.
-async function checkHerceg({ page, save, question, places, small, dash, requests }) {
-  const checks = process.env.NOVI_HERCEG_MAP_CHECKS.split(",");
-  if (checks.includes("credit")) {
-    const edge = await places(
-      "South west",
-      "SELECT 'A' AS city, -80 AS latitude, -180 AS longitude",
-    );
-    for (const text of [credit, "W".repeat(255)]) {
-      await save({ ...map, attribution: { ...map.attribution, text } });
-      for (const viewport of [{ width: 1050, height: 820 }, phone]) {
-        await page.setViewportSize(viewport);
-        await page.goto(dash);
-        await clearCredit(page, small);
-        await question(edge);
-        await clearCredit(page, chart);
-      }
+async function checkCredit({ page, save, question, places, small, dash }) {
+  const edge = await places("South west", "SELECT 'A' AS city, -80 AS latitude, -180 AS longitude");
+  for (const text of [credit, "W".repeat(255)]) {
+    await save({ ...map, attribution: { ...map.attribution, text } });
+    for (const viewport of [{ width: 1050, height: 820 }, desktop, phone]) {
+      await page.setViewportSize(viewport);
+      await page.goto(dash);
+      // On a phone even the smallest card gets a full row.
+      const noRoom = text !== credit && viewport !== phone;
+      await clearCredit(page, small, text, noRoom);
+      await question(edge);
+      await clearCredit(page, chart, text);
     }
-    await save(map);
   }
-  if (checks.includes("world")) {
-    const world = await places(
-      "Three continents",
-      "SELECT 'Paris' AS city, 48.85 AS latitude, 2.35 AS longitude UNION ALL SELECT 'Sydney', -33.867, 151.21 UNION ALL SELECT 'New York', 40.7128, -74.006",
-    );
-    await page.setViewportSize({ width: 1366, height: 800 });
+  await save(map);
+}
+
+async function checkWorld(page, question, places) {
+  const world = await places(
+    "Three continents",
+    "SELECT 'Paris' AS city, 48.85 AS latitude, 2.35 AS longitude UNION ALL SELECT 'Sydney', -33.867, 151.21 UNION ALL SELECT 'New York', 40.7128, -74.006",
+  );
+  for (const viewport of [{ width: 1366, height: 800 }, desktop, phone]) {
+    await page.setViewportSize(viewport);
     await question(world);
     await drawn(page);
     await page.waitForLoadState("networkidle");
     const canvas = page.locator(`${chart} canvas`).first();
     const out = page.getByRole("button", { name: "Zoom out" });
-    const width = await canvas.evaluate((c) => c.frame.tiles[0].width);
+    const { tiles: initial, points: original } = await canvas.evaluate((c) => c.frame);
+    const width = initial[0].width;
+    assert.equal(original.length, 3);
     if (await out.isEnabled()) await out.click();
     await settle(page);
     assert.equal(
@@ -272,7 +288,7 @@ async function checkHerceg({ page, save, question, places, small, dash, requests
     );
     for (let i = 0; i < 10; i++) {
       const { tiles, points } = await canvas.evaluate((c) => c.frame);
-      if (!i) assert.equal(points.length, 3);
+      assert.deepEqual(points, original, "Panning moved the fitted world");
       assert(tiles.length, "Panning lost the whole world");
       assert.equal(
         new Set(tiles.map((t) => t.url)).size,
@@ -283,12 +299,26 @@ async function checkHerceg({ page, save, question, places, small, dash, requests
       if (await pan.isEnabled()) await pan.click();
       await settle(page);
     }
+    await canvas.scrollIntoViewIfNeeded();
+    const box = await canvas.boundingBox();
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width / 4, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.75, y, { steps: 8 });
+    await page.mouse.up();
+    await settle(page);
+    assert.deepEqual(
+      await canvas.evaluate((c) => c.frame.points),
+      original,
+      "Dragging moved the fitted world",
+    );
   }
+}
+
+// Hold the first six requests until the map is hidden, then check that
+// the same chart resumes its queue without requesting those tiles again.
+async function checkQueue(page, requests, dash) {
   for (const mode of ["covered", "offscreen"]) {
-    if (!checks.includes(mode)) continue;
-    // The small card cannot fit a credit at this width. Only the large
-    // card asks for tiles, with a second batch queued behind the first.
-    await page.setViewportSize({ width: 820, height: 700 });
     await page.goto("about:blank");
     requests.length = 0;
     const release = Promise.withResolvers();
@@ -303,6 +333,7 @@ async function checkHerceg({ page, save, question, places, small, dash, requests
       await page.goto(dash, { waitUntil: "domcontentloaded" });
       await Promise.race([ready.promise, page.waitForTimeout(10000)]);
       assert.equal(requests.length, 6);
+      const canvas = await page.locator(".viz-chart canvas").first().elementHandle();
       if (mode === "covered") {
         await page.keyboard.press("Control+k");
         await page.getByRole("dialog").waitFor();
@@ -321,6 +352,11 @@ async function checkHerceg({ page, save, question, places, small, dash, requests
       await drawn(page, ".dash-card .viz-chart");
       await page.waitForLoadState("networkidle");
       assert(requests.length > 6, "The visible chart did not resume");
+      assert(await canvas.evaluate((el) => el.isConnected), "The chart was replaced");
+      assert.equal(new Set(requests).size, requests.length, "A tile was requested twice");
+      console.log(
+        `${mode} at ${page.viewportSize().width}px: 6 held, 6 hidden, ${requests.length} after resuming`,
+      );
     } finally {
       release.resolve();
       await page.unroute(pattern);
@@ -328,25 +364,31 @@ async function checkHerceg({ page, save, question, places, small, dash, requests
   }
 }
 
-async function clearCredit(page, selector) {
+async function clearCredit(page, selector, text, noRoom = false) {
   const root = page.locator(selector);
   await root.locator("[role=figure]").waitFor();
   await page.waitForLoadState("networkidle");
-  if (!(await root.locator("a").count())) {
+  if (noRoom) {
+    assert.equal(await root.locator("a").count(), 0);
+    assert.equal(await root.locator("canvas").count(), 0);
     assert.match(await root.evaluate((el) => el.closest(".viz").textContent), /needs more room/);
     await root.locator("svg path").first().waitFor({ state: "attached" });
     return;
   }
   await drawn(page, selector);
+  const link = root.getByRole("link", { name: text, exact: true });
+  assert.equal(await link.getAttribute("href"), map.attribution.url);
+  assert.equal(await link.evaluate((a) => a.tabIndex), 0);
   const clear = await root.evaluate((el) => {
     const canvas = el.querySelector("canvas");
     const box = canvas.getBoundingClientRect();
-    const credit = el.querySelector("a").parentElement.getBoundingClientRect();
+    const strip = el.querySelector("a").parentElement;
+    const credit = strip.getBoundingClientRect();
     return (
+      strip.scrollWidth <= strip.clientWidth &&
+      credit.bottom <= box.bottom &&
       canvas.frame.points.length === 1 &&
-      canvas.frame.points.every(
-        ([x, y, r]) => y + box.top + r < credit.top || x + box.left - r > credit.right,
-      )
+      canvas.frame.points.every(([, y, r]) => y + box.top + r < credit.top)
     );
   });
   assert(clear, "The credit covers a point");
