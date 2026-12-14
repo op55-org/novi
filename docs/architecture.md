@@ -118,7 +118,7 @@ The application database holds:
 | Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
 | Setting | Instance settings by key: site name, report time zone, week start, and how many days runs' records and the audit trail are kept. Session lifetimes are the operator's configuration; a choice of language is planned. A change is audited with each setting it changed, from what to what ("Audit trail kept: 730 days to 30 days" on Activity); a setting core declares a secret (`INSTANCE_SETTING_SECRETS`, beside the settings' schema, where every setting is declared one or the other) is recorded as changed, never with a value. The agents' settings are recorded by the same rule (`agents.settings`, `AGENT_SETTING_SECRETS`), a budget as one setting written a part at a time. |
 | Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
-| Revision | A snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). A dashboard's snapshot names the questions that belong to it by id and revision; their documents are in their own history. One thing keeps its last 100 snapshots, and none older than a year but its last; jobs prune them, never a save (`content/history.ts`). The age bound reads only snapshots a newer one follows (`superseded`, set by the next save), from where its batch before ended, so its cost follows what it removes; it never removes a question's snapshot that a dashboard's snapshot still there names. |
+| Revision | [History](#history) holds a snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). A dashboard's snapshot names the questions that belong to it by id and revision; their documents are in their own history. One thing keeps its last 100 snapshots, and none older than a year but its last; jobs prune them, never a save (`content/history.ts`). The age bound reads only snapshots a newer one follows (`superseded`, set by the next save), from where its batch before ended, so its cost follows what it removes; it never removes a question's snapshot that a dashboard's snapshot still there names. |
 | Audit event | Who did what to which entity, when, from where. Its kind is one of core's `AUDIT_ACTIONS` (the server's `audit` takes no other), and administrators read them on Admin → Activity (`GET /api/v1/activity`, decided in `access/activity.ts`): newest first in parts, by person (who did it, or whom it was done to) and by kind, each with the names of what it names as they are now, or as a deletion recorded them. The page has a sentence for every kind, and shows one it does not know by its name. Kept for the days an administrator sets, at least 30 (730 unless changed; or all of it): Activity, its only reader, goes back no further. |
 | Query execution | One row per run: who, what, duration, row count, cache hit, error code, and the rows and bytes the engine read (and billed) where it says. Kept for the days an administrator sets (90 unless changed; or all of them). Only the run that wrote one reads it back (an agent's `run_query`, for what was read and billed): nothing on a page lists runs, and agents' budgets are counted apart (`agent_usage`), so a shorter time removes only what an operator could query in the database. |
 | Server, share, claim, stored result | What servers on one database share of query work: each server that is up, its part of each source's statement limit, the statements claimed to run once, and results kept for every server ([Several servers](#several-servers)). |
@@ -152,7 +152,7 @@ The application database holds:
   Something is in the trash when it was put there, or when a collection it
   is in, or the dashboard it belongs to, is; listings, search, recent
   items, pages, cards, and runs all decide it in one place
-  (`content/placement.ts`). Something in the trash is not changed, moved,
+  (`content/placement.ts`). Apart from [restoring content](#history), something in the trash is not changed, moved,
   or put there again; it comes back only when what holds it is not in the
   trash, and the refusal says to restore that first. A card whose question
   is in the trash is unavailable, and says so to whoever may see the
@@ -265,6 +265,30 @@ The application database holds:
 - A collection above one the
   person may see, but that they may not see themselves, is in its path
   without its name: the web app shows it as a restricted collection.
+
+### History
+
+- A history belongs to a question or dashboard. Its list reads at most ten
+  snapshots in descending revision order and one more for the last
+  comparison. The cursor seals the last revision with the kind, id and
+  reader. `compareVersions` in the query library compares neighbours,
+  never across a gap. The few question cards it names are judged as
+  cards today. Listing reads no question history for a dashboard.
+- A question snapshot is version 1. A dashboard's version 1 embeds its own
+  questions, version 2 names their ids and revisions. Opening one reads
+  those pairs together. Cards from collections have no recorded question
+  revision and use the saved question as it stands today. A format Novi
+  cannot read keeps its author and time in the list but cannot be opened
+  or restored. A name or chart setting is read as stored.
+- Restoring passes the document through the input schema and save of an
+  edit, using the revision the reader saw as current. It writes another
+  revision, with the selected version's date in `revisions.restored_from`
+  so pruning that version leaves the event legible. The collection and
+  trash state stay as they are. A dashboard's own questions are restored
+  only through its save, each from its snapshot over its revision today.
+  A removed one comes back with its card. One missing, belonging elsewhere
+  or unreadable refuses the save. The usual rules for stored unavailable
+  cards, wiring and removal apply. The whole save commits together.
 
 ## Queries
 
@@ -4735,6 +4759,8 @@ and by the admin screens to explain):
 | --- | --- |
 | See a question or run it as saved | `view` on its collection, and `view` on every table it reads, including through questions it is built on. For a native question, or one built on one: `view` on the whole source, with no row policy. |
 | See a dashboard | `view` on its collection. Each card is then judged as its question; one the person may not see shows as unavailable, without its title or query. |
+| Read history or one version | Seeing the thing today. A question version also needs sight of what it reads today. Card titles, overrides and wires are withheld as on a dashboard, and a collection out of sight is unnamed. |
+| Restore a version | Seeing the thing and editing where it is, even in the trash. The restored queries need the access of a query the person composed, including for identical SQL. |
 | Build or change a query, preview it, or drill through | `query` on every table read; `native` for native queries. |
 | Edit a question's name, description, or chart; move or archive it | `edit` on its collection (and on the destination's, to move). |
 | Move, trash, or restore a collection | `edit` on it, on its parent (and on the destination, to move), and on every collection inside it. |

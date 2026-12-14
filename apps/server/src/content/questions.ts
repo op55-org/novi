@@ -21,6 +21,7 @@ import {
   isTrashed,
   requireAction,
   requireMove,
+  versionFacts,
 } from "../access/actions.ts";
 import {
   type AccessChecker,
@@ -76,7 +77,7 @@ async function people(
  * to someone who may see where it is, that it was saved by a newer
  * version; to anyone else, as one that does not exist.
  */
-async function loadQuestion(
+export async function loadQuestion(
   executor: Executor,
   checker: AccessChecker,
   id: string,
@@ -451,9 +452,22 @@ async function changeQuestion(
   change: QuestionChange,
   within?: WithinChange,
   mode: ChangeMode = "change",
+  restoring = false,
 ): Promise<ChangedQuestion> {
   const placed = await changeOrDecide(services.db, mode, "shared", (tx) =>
-    changeQuestionIn(tx, services, checker, actor, id, revision, action, change, within, mode),
+    changeQuestionIn(
+      tx,
+      services,
+      checker,
+      actor,
+      id,
+      revision,
+      action,
+      change,
+      within,
+      mode,
+      restoring,
+    ),
   );
   const checkerAfter = accessFor(services, actor.subject);
   try {
@@ -491,6 +505,7 @@ async function changeQuestionIn(
   change: QuestionChange,
   within?: WithinChange,
   mode: ChangeMode = "change",
+  restoring = false,
 ): Promise<PlacedQuestion> {
   // Locks in the one order (`db/transactions.ts`): its dashboard's row before its own. Which
   // dashboard a question belongs to never changes, so it is read before either is locked.
@@ -508,9 +523,9 @@ async function changeQuestionIn(
   const facts = await questionFacts(decide, current, owner);
   // Someone who may not change it is told so before anything of its state.
   if (!contentAllows(facts.level, "edit")) requireAction(facts, action);
-  if (decide.changesOnlyWhatItSees) await requireSeen(tx, decide, current);
+  if (decide.changesOnlyWhatItSees || restoring) await requireSeen(tx, decide, current);
   if (revision !== null && current.revision !== revision) throw new NoviError("conflict", STALE);
-  requireAction(facts, action);
+  requireAction(restoring ? versionFacts(facts) : facts, action);
   const set = await change(tx, decide, current, facts);
   const [updated] = await tx
     .update(questions)
@@ -547,7 +562,7 @@ export async function updateQuestion(
     query?: Query;
     visualization?: Visualization;
   },
-  options: { within?: WithinChange } = {},
+  options: { within?: WithinChange; restoring?: boolean } = {},
 ): Promise<ChangedQuestion> {
   const { revision, ...fields } = changes;
   const action =
@@ -576,7 +591,7 @@ export async function updateQuestion(
     checkSentChart(fields.visualization);
   }
   const sent = fields.query;
-  const authorized = sent !== undefined && !sameJson(sent, before.query);
+  const authorized = sent !== undefined && (options.restoring || !sameJson(sent, before.query));
   // Data access is decided as a run of the new query would be, before the change's transaction.
   const described = authorized
     ? (await authorizeQueryChange(services, checker, sent, id)).resultColumns
@@ -627,6 +642,8 @@ export async function updateQuestion(
       };
     },
     options.within,
+    "change",
+    options.restoring,
   );
 }
 

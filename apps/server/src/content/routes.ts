@@ -1,6 +1,7 @@
 import {
   collectionRoutes,
   dashboardRoutes,
+  historyRoutes,
   questionRoutes,
   searchRoutes,
   settingsRoutes,
@@ -42,6 +43,12 @@ import {
   updateQuestion,
 } from "./questions.ts";
 import { search, searchCollections } from "./search.ts";
+import {
+  listHistory,
+  readVersion,
+  restoreDashboardVersion,
+  restoreQuestionVersion,
+} from "./versions.ts";
 
 /** Collections, questions, dashboards, search, recent items, the trash, and instance settings. */
 export function registerContentRoutes(router: Router, services: Services): void {
@@ -75,6 +82,19 @@ export function registerContentRoutes(router: Router, services: Services): void 
   );
   router.route(trashRoutes.list, async ({ subject, query }) =>
     trashItems(services, accessFor(services, subject), query),
+  );
+
+  router.route(historyRoutes.list, ({ subject, params, query }) =>
+    listHistory(services, accessFor(services, subject), params, query),
+  );
+  router.route(historyRoutes.get, ({ subject, params }) =>
+    readVersion(services, accessFor(services, subject), params, params.version),
+  );
+  router.route(questionRoutes.restoreVersion, ({ subject, params, actor, body }) =>
+    restoreQuestionVersion(services, accessFor(services, subject), actor, params.id, body),
+  );
+  router.route(dashboardRoutes.restoreVersion, ({ subject, params, actor, body }) =>
+    restoreDashboardVersion(services, accessFor(services, subject), actor, params.id, body),
   );
 
   // A save from an agent's draft finishes it in the save's transaction (`finishedByPage`).
