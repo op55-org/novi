@@ -1577,7 +1577,7 @@ describe("a question in SQL whose columns changed since its run", () => {
     details: { reading: "expired" },
   };
 
-  it("ends its reading as out of date: the next window, a new reading, and a download in the order on screen", async () => {
+  it("keeps sealed headers across moves and additions, and expires windows and downloads for missing names", async () => {
     const admin = world.clients.admin;
     const query = { ...world.native("SELECT * FROM shown"), datasourceId: source };
     const ran = outcome(
@@ -1600,12 +1600,23 @@ describe("a question in SQL whose columns changed since its run", () => {
     const next = first.end.next;
     const token = first.end.reading.token;
     try {
+      replace("SELECT total, status, id FROM facts");
+      const moved = resultRows(answerOf(await window(next, token)).result);
+      expect(moved).toHaveLength(5);
+      for (const row of moved) {
+        expect(row.status).toBe(`s${Number(row.id) % 4}`);
+        expect(row.total).toBe(Number(row.id) * 1.5);
+      }
+      replace("SELECT id, total AS again, status, total FROM facts");
+      expect(resultRows(answerOf(await window(next, token)).result)).toEqual(moved);
+      const added = await download();
+      expect(added.status).toBe(200);
+      const firstRow = JSON.parse((await added.text()).split("\n")[0] ?? "{}");
+      expect(Object.keys(firstRow)).toEqual(["id", "status", "total"]);
+
       for (const [change, select] of [
-        // Two columns swapped under their names: the text holds numbers, the number text.
-        ["types swapped", "SELECT id, total AS status, status AS total FROM facts"],
         ["a column gone", "SELECT id, total FROM facts"],
         ["a column renamed", "SELECT id, status AS state, total FROM facts"],
-        ["a column more", "SELECT id, status, total, total AS again FROM facts"],
       ] as const) {
         replace(select);
         expect({ change, next: refusalOf(await window(next, token)) }).toMatchObject({

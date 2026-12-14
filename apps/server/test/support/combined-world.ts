@@ -53,6 +53,8 @@ import { tablesWithFields } from "./tables.ts";
  * Every person but admin may see the Shared collection.
  */
 export interface CombinedWorld {
+  /** Shop's file, for changing a view between runs. */
+  shopPath: string;
   server: TestServer;
   clients: Record<CombinedPerson, TestClient>;
   /** The group of each person but admin, by the person. */
@@ -316,6 +318,7 @@ async function buildIn(dir: string, options: CombinedWorldOptions): Promise<Comb
     source === "ledger" || source === "ledgerCopy" ? "main" : null;
   return {
     server,
+    shopPath,
     clients,
     groups: {
       analyst: groups.analysts,

@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import {
   call,
   col,
@@ -40,6 +41,51 @@ const ownSource = (query: StructuredQuery): StructuredQuery =>
   );
 
 describe("a question over several data sources", () => {
+  it("binds SQL columns at the source before combining the input by position", async () => {
+    const writer = new DatabaseSync(world.shopPath);
+    const { analyst } = world.clients;
+    try {
+      writer.exec("CREATE VIEW activity AS SELECT 300 AS orders, 1 AS customer_id");
+      const { id } = await world.clients.admin.ok(questionRoutes.create, {
+        body: {
+          name: "Activity",
+          collectionId: world.ids.shared,
+          query: {
+            type: "native",
+            version: 1,
+            language: "sql",
+            datasourceId: world.ids.shop,
+            text: "SELECT * FROM activity",
+            tags: [],
+          },
+        },
+      });
+      await runResult(analyst, runRoutes.question, { params: { id }, body: {} });
+      const query: StructuredQuery = {
+        ...world.table("shop", "orders"),
+        source: { type: "question", questionId: id },
+        stages: [
+          {
+            joins: [customersOf("copy", "inner")],
+            fields: [col("orders"), col("name", { join: "c" })],
+          },
+        ],
+      };
+      writer.exec(
+        "DROP VIEW activity; CREATE VIEW activity AS SELECT 1 AS customer_id, 300 AS orders",
+      );
+      const answer = await runResult(analyst, runRoutes.adHoc, { body: { query } });
+      expect(rowsOf(answer)).toEqual([[300, "Ada"]]);
+      writer.exec(
+        "DROP VIEW activity; CREATE VIEW activity AS SELECT 1 AS customer_id, 20 AS returns",
+      );
+      const error = await runError(analyst, runRoutes.adHoc, { body: { query, fresh: true } });
+      expect(error.message).toMatch(/Activity.*no longer returns.*orders/);
+    } finally {
+      writer.close();
+    }
+  });
+
   it("answers as one source does: grouped and summed over a left join", async () => {
     const query: StructuredQuery = {
       ...world.table("shop", "orders"),
