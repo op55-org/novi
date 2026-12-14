@@ -2,27 +2,26 @@ import type { ResultSet } from "@novi/core";
 import { renderToSVG } from "herceg";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
-import type { ChartDrawing, StoredSettings } from "../src/index.ts";
+import {
+  type ChartDrawing,
+  drawPicture,
+  english,
+  omissionNotices,
+  type StoredSettings,
+} from "../src/index.ts";
 import { axisMap, readDrawing } from "./drawn.ts";
 import { faultsOf } from "./every.ts";
-import { draw, registry } from "./helpers.ts";
-
-/**
- * Which axis each measure of a line or a combined chart stands on, where
- * no one chose (`withAxes`): one axis, unless the measures fall into two
- * groups whose largest values differ ten times or more, the smaller then
- * on the right.
- */
+import { draw, registry, render, staticContext } from "./helpers.ts";
 
 /** Months with a measure for each of `peaks`, each rising to its peak. */
-function measures(peaks: readonly number[], series = false) {
+function measures(peaks: readonly (number | null)[], series = false) {
   const names = peaks.map((_, index) => `m${index + 1}`);
   const months = [0, 1, 2, 3].map((month) => Date.UTC(2025, month, 1));
   const rows = (series ? ["North", "South"] : [null]).flatMap((region) =>
     months.map((month, at) => [
       month,
       ...(region === null ? [] : [region]),
-      ...peaks.map((peak) => (peak * (at + 1)) / months.length),
+      ...peaks.map((peak) => (peak === null ? null : (peak * (at + 1)) / months.length)),
     ]),
   );
   return fixtures.makeResult(
@@ -48,7 +47,7 @@ async function rightOf(type: string, peaks: readonly number[], stored: StoredSet
     .map(([name]) => name);
 }
 
-describe("a second axis chosen for measures of sizes far apart", () => {
+describe("value axes chosen for measures of sizes far apart", () => {
   for (const type of ["line", "combo"]) {
     it(`${type}: nine times apart share one axis; eleven times apart, the smaller goes right`, async () => {
       expect(await rightOf(type, [900, 100])).toEqual([]);
@@ -56,10 +55,50 @@ describe("a second axis chosen for measures of sizes far apart", () => {
       expect(await rightOf(type, [100, 1100])).toEqual(["m1"]);
     });
 
-    it(`${type}: three measures in two groups take two axes, and in three groups one`, async () => {
+    it(`${type}: three measures in two groups take two axes`, async () => {
       expect(await rightOf(type, [1000, 50, 900])).toEqual(["m2"]);
       expect(await rightOf(type, [40, 50, 900])).toEqual(["m1", "m2"]);
-      expect(await rightOf(type, [10, 100, 1000])).toEqual([]);
+    });
+
+    it(`${type}: the smallest group of one takes its own axis at two tenfold steps`, async () => {
+      for (const [peaks, choices] of [
+        [
+          [100, -10, 1000],
+          ["right", "own", "left"],
+        ],
+        [
+          [1, 10, 12, 120, 121],
+          ["own", "right", "right", "left", "left"],
+        ],
+        [
+          [1, 2, -20, 200, 201],
+          ["right", "right", "own", "left", "left"],
+        ],
+        [
+          [1, 2, 20, 21, 210],
+          ["right", "right", "left", "left", "own"],
+        ],
+        [[1, 2, 20, 21, 210, 220], Array(6).fill("left")],
+        [[1, 10, 100, 1000], Array(4).fill("left")],
+        [[0, 1, 10, 100], Array(4).fill("left")],
+        [[null, 1, 10, 100], Array(4).fill("left")],
+      ] as const) {
+        const drawn = await draw(type, measures(peaks));
+        expect(drawn.settings, String(peaks)).toMatchObject({
+          seriesSettings: Object.fromEntries(choices.map((axis, i) => [`m${i + 1}`, { axis }])),
+        });
+      }
+    });
+
+    it(`${type}: a choice for one of three turns off both automatic splits`, async () => {
+      for (const axis of ["left", "right", "own"]) {
+        const drawn = await draw(type, measures([1, 10, 100]), {
+          seriesSettings: { m3: { axis } },
+        });
+        expect(drawn.settings).toMatchObject({
+          seriesSettings: { m1: { axis: "left" }, m2: { axis: "left" }, m3: { axis } },
+        });
+      }
     });
 
     it(`${type}: an axis a person chose for any measure is kept, and none is chosen for the others`, async () => {
@@ -175,5 +214,239 @@ describe("two value axes", () => {
   it("line: one axis, logarithmic or with a measure of none, keeps its own extent", async () => {
     expect((await spans("line", [1100, 100], { yScale: "log" })).right).toBeUndefined();
     expect((await spans("line", [1100, 0])).right).toBeUndefined();
+  });
+});
+
+/** The measures have different peaks and shapes, so a mark on the wrong scale moves. */
+function sales(along: "names" | "months" | "instants" | "numbers", four = false) {
+  const time = along === "months" || along === "instants";
+  return fixtures.makeResult(
+    [
+      {
+        name: "place",
+        baseType: time ? "datetime" : along === "numbers" ? "integer" : "string",
+        ...(along === "months" ? { unit: "month" as const } : {}),
+      },
+      { name: "revenue", baseType: "float", kind: "aggregation" },
+      { name: "orders", baseType: "integer", kind: "aggregation" },
+      {
+        name: "rate",
+        displayName: "Conversion",
+        baseType: "float",
+        kind: "aggregation",
+        display: {
+          format: { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 },
+        },
+      },
+      ...(four
+        ? [{ name: "items", baseType: "integer" as const, kind: "aggregation" as const }]
+        : []),
+    ],
+    [
+      [500000, 300, 0.25, 3],
+      [800000, 400, 0.12, 5],
+      [750000, 240, 0.3, 4],
+    ].map((values, index) => [
+      time
+        ? Date.UTC(2025, index, 1)
+        : along === "numbers"
+          ? index + 1
+          : (["A", "B", "C"][index] ?? ""),
+      ...values,
+    ]),
+  );
+}
+
+describe("a measure on its own axis", () => {
+  for (const along of ["names", "months", "instants", "numbers"] as const) {
+    for (const type of ["combo", "line"]) {
+      for (const four of [false, true]) {
+        it(`${type}: draws ${four ? "four" : "three"} separate axes along ${along}`, async () => {
+          const result = sales(along, four);
+          const stored: StoredSettings = four
+            ? {
+                seriesSettings: {
+                  orders: { axis: "right" },
+                  rate: { axis: "own" },
+                  items: { axis: "own", ...(type === "combo" ? { display: "area" } : {}) },
+                },
+              }
+            : {};
+          const drawing = (await draw(type, result, stored)).drawing as ChartDrawing;
+          const read = readDrawing(render(drawing, result));
+          const titles = read.writings
+            .filter((word) => word.turned)
+            .sort((a, b) => a.x - b.x)
+            .map((word) => word.text);
+          expect(titles).toEqual(["Revenue", "Orders", "Conversion", ...(four ? ["Items"] : [])]);
+          const plot = read.plots[0];
+          if (!plot) throw new Error("Missing plot");
+          for (const side of ["left", "right", 1, ...(four ? [2] : [])] as const) {
+            const map = axisMap(read, side);
+            if (!map) throw new Error(`No ticks on ${side}`);
+            expect(map(plot.y1)).toBeLessThanOrEqual(0.0001);
+            expect(map(plot.y0)).toBeGreaterThan(0);
+          }
+          expect(faultsOf(await registry.load(type), type, result, stored)).toEqual([]);
+        });
+      }
+    }
+
+    if (along !== "instants") {
+      it(`stands three bars side by side along ${along}, the last on its own axis`, async () => {
+        const result = sales(along);
+        const stored = {
+          seriesSettings: { orders: { display: "bar" }, rate: { display: "bar" } },
+          labels: true,
+        };
+        const drawing = (await draw("combo", result, stored)).drawing as ChartDrawing;
+        const { items } = renderToSVG(
+          { ...drawing.options, width: 640, height: 360 },
+          { report: "items" },
+        );
+        for (let row = 0; row < result.rowCount; row++) {
+          const bars = items.filter((item) => item.row === row).sort((a, b) => a.box.x - b.box.x);
+          expect(bars.map((bar) => bar.markId)).toEqual([
+            "bar-left",
+            "bar-right",
+            "bar-Conversion",
+          ]);
+          for (const [i, bar] of bars.entries()) {
+            const next = bars[i + 1];
+            if (next) expect(bar.box.x + bar.box.width).toBeLessThanOrEqual(next.box.x + 0.1);
+          }
+        }
+        expect(faultsOf(await registry.load("combo"), "combo", result, stored)).toEqual([]);
+      });
+    }
+  }
+
+  for (const display of ["line", "area"]) {
+    it(`places the ${display}'s dots and value labels against its percentage ticks`, async () => {
+      const result = sales("names");
+      const stored = { seriesSettings: { rate: { display } }, markers: true, labels: true };
+      const drawing = (await draw("combo", result, stored)).drawing as ChartDrawing;
+      const read = readDrawing(render(drawing, result));
+      const map = axisMap(read, 1);
+      if (!map) throw new Error("No percentage axis");
+      const color = drawing.series.find(({ key }) => key === "rate")?.color.toLowerCase();
+      const dots = read.glyphs.filter((dot) => dot.fill.toLowerCase() === color);
+      expect(dots.map((dot) => Number(map(dot.y).toFixed(3)))).toEqual([0.25, 0.12, 0.3]);
+      const label = read.writings.find((word) => word.text === "12.0%" && word.halo);
+      expect(map((label?.y ?? 0) + 10)).toBeCloseTo(0.12, 2);
+    });
+  }
+
+  it("places the goal on the first measure’s own scale", async () => {
+    const result = sales("names");
+    const drawing = (
+      await draw("line", result, {
+        y: ["rate", "orders", "revenue"],
+        goal: 0.15,
+        goalLabel: "Target",
+      })
+    ).drawing as ChartDrawing;
+    const read = readDrawing(render(drawing, result));
+    const map = axisMap(read, 1);
+    if (!map) throw new Error("No percentage axis");
+    expect(map(read.writings.find((word) => word.text === "Target")?.y ?? 0)).toBeCloseTo(0.15, 1);
+    expect(drawing.options.marks.find((mark) => mark.spec?.id === "goal")?.spec).toMatchObject({
+      axis: "Conversion",
+    });
+  });
+
+  it("counts cut rows on the left alone and keeps an independent area linear beside a log axis", async () => {
+    const result = sales("names");
+    const stored = {
+      yScale: "log",
+      yMin: 490000,
+      yMax: 770000,
+      seriesSettings: {
+        revenue: { display: "line" },
+        orders: { axis: "right" },
+        rate: { axis: "own", display: "area" },
+      },
+    };
+    const drawn = await draw("combo", result, stored);
+    expect(drawn.changed).toEqual([]);
+    expect(drawn.drawing.issues).toMatchObject([{ reason: "cut-off", rows: 1, column: "revenue" }]);
+    const read = readDrawing(render(drawn.drawing, result));
+    expect(axisMap(read, 1)?.(read.plots[0]?.y1 ?? 0)).toBeCloseTo(0);
+  });
+
+  it("writes the axis, its values and the full tooltip in the description and exported picture", async () => {
+    const result = sales("names");
+    const picture = drawPicture(
+      await registry.load("combo"),
+      "combo",
+      result,
+      {},
+      { title: "Sales", theme: "light", locale: "en-US" },
+    );
+    expect(picture.svg).toContain("Conversion (axis Conversion): 3 points, from 12.0% to 30.0%");
+    expect(picture.svg).toContain("<title>A\nConversion: 25.0%</title>");
+    expect(picture.svg.match(/transform="rotate\(-?90 /g)).toHaveLength(3);
+  });
+
+  it("reports an omitted axis by its series name and still draws its values and tooltips", async () => {
+    const result = sales("names");
+    const size = { width: 155, height: 200 };
+    const stored = { seriesSettings: { rate: { title: "Win rate" } } };
+    const drawing = (await draw("line", result, stored, { ...staticContext(), ...size }))
+      .drawing as ChartDrawing;
+    const { reports, output, items } = renderToSVG(
+      { ...drawing.options, ...size },
+      { report: "items", tooltip: "title" },
+    );
+    const report = reports[0];
+    if (!report) throw new Error("No report");
+    expect(report.omittedAxes).toEqual(["Win rate"]);
+    expect(omissionNotices(report, drawing, result, english()).map((n) => n.text)).toEqual([
+      "The Win rate axis does not fit. Its values are still shown.",
+    ]);
+    expect(readDrawing(output).description).toContain('Value axis "Win rate" omitted for width.');
+    expect(items.filter((item) => item.markId === "line-Win rate")).toHaveLength(3);
+    expect(output).toContain("Win rate: 25.0%");
+    const picture = drawPicture(await registry.load("line"), "line", result, stored, {
+      title: "Sales",
+      theme: "light",
+      locale: "en-US",
+      ...size,
+    });
+    expect(picture.notices.map((notice) => notice.text)).toContain(
+      "The Win rate axis does not fit. Its values are still shown.",
+    );
+  });
+
+  it("keeps namesakes distinct even if the chart reserves their name", async () => {
+    const result = sales("months");
+    const stored = {
+      seriesSettings: {
+        rate: { axis: "own", title: "right" },
+        orders: { axis: "own", title: "right" },
+      },
+    };
+    const drawing = (await draw("combo", result, stored)).drawing as ChartDrawing;
+    const read = readDrawing(render(drawing, result));
+    expect(read.description).toContain("axis right (2)");
+    expect(read.description).toContain("axis right (3)");
+  });
+
+  it("says that an unknown stored choice is invalid, and keeps split measures together", async () => {
+    const rejected = await draw("line", sales("names"), {
+      seriesSettings: { rate: { axis: "fourth" } },
+    });
+    expect(rejected.issues).toMatchObject([
+      {
+        reason: "invalid",
+        message: "Axis of Conversion could not be used as saved; it is automatic.",
+      },
+    ]);
+    const split = (
+      await draw("line", measures([1, 10, 100], true), { seriesSettings: { m1: { axis: "own" } } })
+    ).drawing as ChartDrawing;
+    expect(split.options.yAxes).toBeUndefined();
+    expect(split.options.marks).toHaveLength(1);
+    expect(split.series.every((one) => !one.controls?.includes("axis"))).toBe(true);
   });
 });

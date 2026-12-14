@@ -175,8 +175,8 @@ export function chartClickFaults(
   return faults;
 }
 
-/** The value axis a mark draws along: the right one, or the left. */
-const axisOf = (spec: Spec): string => (spec.axis === "right" ? "right" : "left");
+/** The value axis a mark draws along. */
+const axisOf = (spec: Spec): string => (typeof spec.axis === "string" ? spec.axis : "left");
 
 /**
  * The size an item draws: its value field's values over its rows, where

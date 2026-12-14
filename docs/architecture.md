@@ -3825,23 +3825,31 @@ says how.
   areas are drawn in the axis's order whatever the rows' order. Bars along
   times need times grouped by a unit: Herceg makes bars as wide as the two
   closest times allow, so a combo along single times draws its measures
-  as lines unless one is set to bars. A combo's bars on both axes stand
+  as lines unless one is set to bars. A combo's bars on different axes stand
   side by side, along names, times, and numbers alike. Bars and areas start at zero,
   which a logarithmic axis does not have: an axis with either on it stays
   linear, and the settings say so.
-- **Measures of sizes far apart stand on two axes.** A combo's and a
-  line's measures (unsplit: pairs share one axis) go on the left, but
-  where no one chose an axis for any of them and they fall into two
-  groups whose largest values differ ten times or more (exactly one step
-  that large between neighbours ranked by size), the smaller group goes
-  on the right (`withAxes`); a logarithmic axis takes them on one. A
-  chosen axis is always kept. An axis holding one measure is named by
-  it, on either side; one holding several is named by none, and the
-  legend names them. Two value axes each run through zero, for bars and
-  lines alike, so equal heights are equal shares of their axes; the left
-  keeps a range a person set (`yMin`, `yMax`) or a logarithmic scale.
-  Both measures can still share the left axis. `test/axes.test.ts` holds
-  the rule at its edges, and the suite each axis' name and its zero.
+- **Measures of sizes far apart can have separate axes.** A combo or line
+  chart ranks unsplit measures by their largest absolute value. A jump of
+  tenfold or more between neighbours starts a group. With two groups the
+  smaller goes right. With three, the smallest group of one takes an axis
+  of its own, the larger remaining group goes left and the smaller goes
+  right. If none stands alone, there are more groups, a peak is zero or
+  missing, or the left scale is logarithmic, all share the left.
+  Choosing an axis for any measure keeps each choice and puts the rest on
+  the left (`withAxes`). Measures split by a grouping share one axis.
+- **A measure's own axis** (`seriesSettings[measure].axis` set to `own`)
+  stands outside the shared right axis. Each stands alone, in measure
+  order. `valueAxes` groups the marks and their labels. With named axes
+  the goal follows the first measure. With only shared axes the goal is
+  on the left. Each linear scale runs through zero on a chart with
+  several axes. Only the left can be logarithmic or have set ends
+  (`yMin`, `yMax`), and only its values count towards rows cut off.
+  An axis holding one measure takes its title and format. With named axes
+  it takes its color too. Small cards leave off titles. Each axis too
+  wide to fit is named in the notices. The measure stays in the plot,
+  tooltips, keyboard readings and exports. `test/axes.test.ts` checks
+  the choices and reads the scales and marks from the drawing.
 - **A pair of a number and a value** is a series of its own: its key is
   `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a name
   and a color of its own. Herceg's scale and names take it by its parts
@@ -4101,7 +4109,7 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | --- | --- |
 | Tables | Table (Herceg grid), pivot table (one grouping down by one across, with totals when every measure adds up) |
 | Numbers | Number, trend, gauge, progress |
-| Time and comparison | Line, area, bar, row, combo (bars and lines, two axes), waterfall |
+| Time and comparison | Line, area, bar, row, combo (bars, lines and areas), waterfall |
 | Part of a whole | Pie and donut, funnel, treemap, sunburst |
 | Distribution and relation | Scatter and bubble, histogram, box plot, heatmap |
 | Flow and other | Sankey, radar, candlestick, map of points |
