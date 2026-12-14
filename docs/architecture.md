@@ -1998,8 +1998,10 @@ value. Extra leading zeros on a number suggest text.
 The year limit applies to the local spelling. An offset can move the
 instant across either end, including into 1 BC. Results use epoch
 milliseconds from −8,640,000,000,000,000 through +8,640,000,000,000,000.
-The collector accepts an era after the date or after the time. It refuses
-an infinity or a date outside this range with a query error.
+The collector accepts an era after the date or after the time. An
+engine's infinity, or a date outside this range, arrives as a missing
+value with the column marked (`nonFinite`), and the rest of the answer
+stands.
 
 **Confirmation.** A preview token identifies the immutable input and its
 reading. A replacement compares the live schema with the proposed

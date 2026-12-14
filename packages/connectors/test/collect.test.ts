@@ -223,9 +223,11 @@ describe("dates", () => {
   });
 
   it.each(["infinity", "-infinity", "5881580-07-10", "5877642-06-25 (BC)"])(
-    "refuses an out-of-range date %s",
+    "turns the date %s, which a result cannot hold, into null with nonFinite",
     async (value) => {
-      await expect(one("date", [value])).rejects.toThrow("outside the range");
+      const result = await one("date", [value, "2024-03-10"]);
+      expect(result.data).toEqual([null, utc("2024-03-10T00:00:00Z")]);
+      expect(result.nonFinite).toBe(true);
     },
   );
 
@@ -279,9 +281,11 @@ describe("date-times without a decoding", () => {
   });
 
   it.each(["infinity", 9.3e15, Number.NaN, "294247-01-10 04:00:54.775806"])(
-    "refuses an out-of-range instant %s",
+    "turns the instant %s, which a result cannot hold, into null with nonFinite",
     async (value) => {
-      await expect(one("datetime", [value])).rejects.toThrow("outside the range");
+      const result = await one("datetime", [value]);
+      expect(result.data).toEqual([null]);
+      expect(result.nonFinite).toBe(true);
     },
   );
 

@@ -75,7 +75,10 @@ export interface CollectedColumn {
    * in a numeric column, which then reads as missing).
    */
   lossy?: true;
-  /** Set when a non-finite number became null. Out-of-range dates fail the run. */
+  /**
+   * Set when a value that is not finite became null: a number that is not one or is infinite, an
+   * engine's infinite date, and a date or time outside the epoch milliseconds a result holds.
+   */
   nonFinite?: true;
 }
 
@@ -587,6 +590,7 @@ type Unreadable = "bad" | "non-finite";
 class TimeBuilder implements Builder {
   #values: (number | null)[] = [];
   #lossy = false;
+  #nonFinite = false;
   #head: Head;
   #mode: TimeMode;
   #zones: Zones;
@@ -607,10 +611,9 @@ class TimeBuilder implements Builder {
       this.#lossy = true;
       this.#values.push(null);
     } else if (epoch === "non-finite" || !Number.isFinite(epoch) || Math.abs(epoch) > EPOCH_LIMIT) {
-      throw new NoviError(
-        "query-failed",
-        "A date or time is infinite or outside the range a result can hold. Filter it out or read it as text.",
-      );
+      // An engine's "infinity" (a row valid for ever) must not cost a person the whole answer.
+      this.#nonFinite = true;
+      this.#values.push(null);
     } else {
       this.#values.push(epoch);
     }
@@ -673,7 +676,7 @@ class TimeBuilder implements Builder {
       ...this.#head,
       encoding: "epoch-ms",
       data: this.#values,
-      ...flags(this.#lossy, false),
+      ...flags(this.#lossy, this.#nonFinite),
     };
   }
 }

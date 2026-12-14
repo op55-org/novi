@@ -560,7 +560,7 @@ export function describeConformance(
       }
     });
 
-    it("reads temporal boundaries or explicitly refuses values outside a result", async () => {
+    it("reads temporal boundaries, and says which values a result cannot hold", async () => {
       expect(engine.timeBounds.length).toBeGreaterThan(0);
       for (const [sql, expected] of engine.timeBounds) {
         const result = rowsOf(
@@ -568,13 +568,15 @@ export function describeConformance(
             throw new Error(sql, { cause: error });
           }),
         );
+        const found = (await result).columns[0];
         if (expected === null) {
-          await expect(result, sql).rejects.toMatchObject({
-            code: "query-failed",
-            message: expect.stringContaining("outside the range"),
+          expect({ sql, value: at(found?.data, 0), nonFinite: found?.nonFinite }).toEqual({
+            sql,
+            value: null,
+            nonFinite: true,
           });
         } else {
-          expect(at((await result).columns[0]?.data, 0), sql).toEqual(expected);
+          expect(at(found?.data, 0), sql).toEqual(expected);
         }
       }
     });
