@@ -809,7 +809,7 @@ function AddException({
           />
           <div className="perm-condition__actions">
             <Button
-              className="ui-list-target"
+              className="ui-list-target ui-list-square"
               type="submit"
               variant="primary"
               size="compact"

@@ -84,6 +84,12 @@ try {
     });
     const button = (name) => page.getByRole("button", { name, exact: true });
     const shot = (name) => page.screenshot({ path: join(out, `${viewport.width}-${name}.png`) });
+    const touchTarget = async (control) => {
+      if (viewport.width !== 390) return;
+      await control.waitFor();
+      const { width, height } = await control.boundingBox();
+      assert.ok(height >= 44 && width >= 44, `${control} is ${width} by ${height}`);
+    };
     const stable = () =>
       page.evaluate(
         () =>
@@ -165,6 +171,8 @@ try {
       await held.choose();
       await page.getByRole("listbox", { name: "Schema or table" }).waitFor({ state: "hidden" });
       assert.equal(await trigger.textContent(), "T0001");
+      await touchTarget(trigger);
+      await touchTarget(button("Add"));
       await page.unroute(schemas);
 
       const waits = [Promise.withResolvers(), Promise.withResolvers()];
@@ -194,6 +202,33 @@ try {
       await page.waitForURL(new URL(expected, base).href);
       for (const path of paths) await page.unroute(path);
     }
+    // Hold the first group until the person is on a later one. Its end
+    // stays visible after it arrives and must not walk the whole catalog.
+    const arrivals = Promise.withResolvers();
+    const target = `**/${wide}/table-list*`;
+    let requests = 0;
+    await page.route(target, async (route) => {
+      requests++;
+      const response = await route.fetch();
+      await arrivals.promise;
+      await route.fulfill({ response });
+    });
+    await button("Add to the question").click();
+    await page.getByRole("option", { name: "Data from another table", exact: true }).click();
+    const choice = page
+      .getByRole("group", { name: "Sample data", exact: true })
+      .getByRole("option", { name: "Orders", exact: true });
+    const waiting = await place(choice, "pointer");
+    await touchTarget(page.getByRole("combobox", { name: "Search tables and saved questions" }));
+    arrivals.resolve();
+    await page
+      .getByRole("group", { name: "A warehouse", exact: true })
+      .getByRole("option", { name: "T0049", exact: true })
+      .waitFor();
+    await wait(500);
+    await waiting.check();
+    assert.equal(requests, 1);
+    await page.unroute(target);
     const reads = [];
     await page.route(`**/${wide}/table-list*`, async (route) => {
       const query = new URL(route.request().url()).searchParams;
@@ -212,12 +247,15 @@ try {
       .getByRole("link", { name: /^T0000/ })
       .first()
       .click();
+    await touchTarget(button("More about Label"));
     await button("More about Label").click();
+    await touchTarget(page.getByRole("combobox", { name: "What Label points to" }));
     await page.getByRole("combobox", { name: "What Label points to" }).click();
     const list = page.getByRole("listbox", { name: "What Label points to" });
     await list.getByRole("option", { name: /^T0049/ }).waitFor();
     const input = page.getByRole("combobox", { name: "Search tables" });
     await wait(500);
+    await touchTarget(input);
     assert.deepEqual(reads, [null]);
     assert.ok(await list.evaluate((e) => e.clientHeight >= 100));
     await list.evaluate((e) => {
@@ -230,6 +268,11 @@ try {
     assert.deepEqual(reads, [null, reads[1], reads[1]]);
     assert.ok(await input.evaluate((e) => e === document.activeElement));
     await shot("retry");
+    if (viewport.width === 390) {
+      await page.goto("/question/new?mode=sql");
+      await button("Tables").click();
+      await touchTarget(page.getByPlaceholder("Search tables"));
+    }
     console.log(
       `${viewport.width}: both arrivals stayed in place for click and Enter. One first part, one failure and one Retry. Search has focus.`,
     );
