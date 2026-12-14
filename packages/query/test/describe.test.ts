@@ -1,4 +1,4 @@
-import { call, col, custom, lit } from "@novi/core";
+import { call, col, custom, lit, metadataFrom } from "@novi/core";
 import { expect, describe as group, it } from "vitest";
 import {
   describe,
@@ -15,7 +15,17 @@ import {
   uniqueName,
   wholeTable,
 } from "../src/index.ts";
-import { DATASOURCE, metadata, ordersQuery, QUESTION } from "./fixtures.ts";
+import {
+  column,
+  DATASOURCE,
+  metadata,
+  orders,
+  ordersQuery,
+  people,
+  products,
+  QUESTION,
+  vendors,
+} from "./fixtures.ts";
 
 group("describe", () => {
   it("describes groupings, aggregations, units, fields, and roles", () => {
@@ -214,6 +224,30 @@ group("scope", () => {
       "via",
       "via",
     ]);
+  });
+
+  it("offers a key's table only where the resolver would follow the key", () => {
+    const offered = (id: ReturnType<typeof column> | undefined) =>
+      scope(
+        ordersQuery(),
+        0,
+        "filters",
+        metadataFrom([
+          orders,
+          {
+            ...products,
+            columns: products.columns.flatMap((c) => (c.name === "id" ? (id ? [id] : []) : [c])),
+          },
+          vendors,
+          people,
+        ]),
+      )
+        .filter((g) => g.kind === "via")
+        .map((g) => g.displayName);
+    expect(offered(column("id", "integer"))).toEqual(["Product", "User"]);
+    expect(offered(column("id", "decimal"))).toEqual(["Product", "User"]);
+    expect(offered(column("id", "string"))).toEqual(["User"]);
+    expect(offered(undefined)).toEqual(["User"]);
   });
 
   it("offers a summarized stage's outputs to its sort", () => {
