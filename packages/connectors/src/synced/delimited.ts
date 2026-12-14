@@ -18,77 +18,93 @@ const encoding = "Save the file as UTF-8 delimited text and upload it again.";
 const format =
   "Check the quotes and give each row the same number of fields. Save the file as UTF-8 CSV.";
 
-// The CSV sniffer can sample past bad bytes, and strings with NUL cannot travel through
-// the application database. Validate the byte stream independently of record boundaries.
-async function checkText(file: string) {
-  let quoted = false;
+// The sniffer guesses a dialect. Its padded width can include the very
+// field we should refuse. Use the physical records to set read_csv's
+// width, retaining at most three records' dimensions and no field values.
+async function recordWidth(file: string, delimiter: string | undefined, header: boolean) {
+  type RecordSize = { line: number; width: number; trailing: boolean };
+  const first: RecordSize[] = [];
+  const fits = (row: RecordSize, width: number) =>
+    row.width === width || (row.width === width + 1 && row.trailing);
+  let expected = 0;
+  function check(row: RecordSize) {
+    if (!fits(row, expected))
+      throw invalid(
+        `The row on line ${row.line} has too ${row.width > expected ? "many" : "few"} fields. Give each row ${expected} fields and upload the file again.`,
+      );
+  }
+  function chooseWidth() {
+    // A heading sets the width. Without one, don't blame the second
+    // record just because the first is different. Two must agree.
+    const candidates = first
+      .map((r) => r.width)
+      .filter((w) => first.filter((r) => fits(r, w)).length >= Math.min(first.length, 2));
+    expected = header ? (first[0]?.width ?? 0) : Math.min(...candidates);
+    if (!Number.isFinite(expected)) throw invalid(format);
+    for (const row of first) check(row);
+  }
+  let line = 1,
+    start = 1,
+    width = 1,
+    opening = 0;
+  let record = false,
+    trailing = false,
+    closing = false,
+    carriageReturn = false;
+  const end = () => {
+    if (record) {
+      const row = { line: start, width, trailing };
+      if (expected) check(row);
+      else {
+        first.push(row);
+        if (header || first.length === 3) chooseWidth();
+      }
+    }
+    width = 1;
+    trailing = false;
+    record = false;
+    start = line + 1;
+  };
   const decoder = new TextDecoder("utf-8", { fatal: true });
   try {
     for await (const bytes of createReadStream(file)) {
       const text = decoder.decode(bytes, { stream: true });
-      // An unterminated final record can be silently dropped beyond the sniffer's
-      // sample. Doubled quotes leave parity unchanged, even across chunks.
-      for (let i = text.indexOf('"'); i >= 0; i = text.indexOf('"', i + 1)) quoted = !quoted;
-      // A binary database or Parquet file contains NUL or invalid UTF-8.
-      // Its printable magic bytes alone can equally be a valid field name.
       if (text.includes("\0") || text.includes("PK\x03\x04")) throw invalid(encoding);
+      for (let i = 0; i < text.length; i++) {
+        const char = text[i];
+        const paired = carriageReturn && char === "\n";
+        carriageReturn = char === "\r";
+        if (paired) continue;
+        // A second quote escapes the first, even across a chunk boundary.
+        if (closing) {
+          closing = false;
+          if (char === '"') continue;
+          opening = 0;
+        }
+        if (carriageReturn || char === "\n") {
+          if (!opening) end();
+          line++;
+          continue;
+        }
+        record = true;
+        trailing = !opening && char === delimiter;
+        if (trailing) width++;
+        if (char === '"') {
+          if (opening) closing = true;
+          else opening = line;
+        }
+      }
     }
     decoder.decode();
-    if (quoted) throw await diagnose(file);
   } catch (error) {
     if (error instanceof TypeError) throw invalid(encoding);
     throw error;
   }
-}
-
-// DuckDB reports logical records (and with padding may blame the header).
-// Only on a refusal, locate the fault in physical lines. Never decode fields
-// here. A quoted newline advances the line but does not end the record.
-async function diagnose(file: string, delimiter?: string) {
-  let line = 1,
-    start = 1,
-    opening = 0,
-    width = 1,
-    expected = 0;
-  let record = false,
-    closing = false,
-    carriageReturn = false;
-  const end = () => {
-    if (!expected) expected = width;
-    if (width !== expected)
-      throw invalid(
-        `The row on line ${start} has too ${width > expected ? "many" : "few"} fields. Give each row ${expected} fields and upload the file again.`,
-      );
-    record = false;
-    width = 1;
-    start = line + 1;
-  };
-  for await (const chunk of createReadStream(file, { encoding: "utf8" })) {
-    for (const char of String(chunk)) {
-      const paired = carriageReturn && char === "\n";
-      carriageReturn = char === "\r";
-      if (paired) continue;
-      record = true;
-      // Only a following character distinguishes a closing quote from
-      // the first half of a doubled one. Keep the original opening line.
-      if (closing) {
-        closing = false;
-        if (char === '"') continue;
-        opening = 0;
-      }
-      if (char === '"') {
-        if (opening) closing = true;
-        else opening = line;
-      } else if (carriageReturn || char === "\n") {
-        if (!opening) end();
-        line++;
-      } else if (!opening && char === delimiter) width++;
-    }
-  }
   if (opening && !closing)
-    return invalid(`Close the quote opened on line ${opening} and upload the file again.`);
+    throw invalid(`Close the quote opened on line ${opening} and upload the file again.`);
   if (record) end();
-  return invalid(format);
+  if (!expected && first.length) chooseWidth();
+  return expected;
 }
 
 /** A private instance per file. The copy writer sees native chunks, never a CSV statement. */
@@ -148,8 +164,10 @@ function names(header: readonly unknown[], choices: FileChoices) {
 
 // Only generated ordinals and fixed SQL fragments are used for the reader's schema.
 // Delimiter and path are bound, and a header is read as data to preserve duplicates.
+// With one column DuckDB returns blank lines as nulls. Read the heading
+// as the first nonblank record even when a file starts with blank lines.
 const source = (width: number, header: boolean) =>
-  `read_csv($1,auto_detect=false,compression='none',parallel=false,hive_partitioning=false,header=${header ? "true" : "false"},delim=$2,allow_quoted_nulls=false,columns={${Array.from({ length: width }, (_, i) => `c${i}:'VARCHAR'`).join(",")}})`;
+  `(select * from read_csv($1,auto_detect=false,compression='none',parallel=false,hive_partitioning=false,header=false,delim=$2,allow_quoted_nulls=false,columns={${Array.from({ length: width }, (_, i) => `c${i}:'VARCHAR'`).join(",")}}) ${width === 1 ? "where c0 is not null" : ""} ${header ? "offset 1" : ""})`;
 const numberPattern = "'[+-]?[0-9]+([.][0-9]+)?'";
 // Regular expressions in DuckDB use RE2. Spell out years instead of a
 // lookahead, and the Gregorian leap rule (centuries only if divisible by 400).
@@ -252,35 +270,31 @@ export async function sampleFile({
   maxBytes,
 }: SampleOptions): Promise<FileSample> {
   return read(file, async (db) => {
-    await checkText(file);
     const [sniff] = (
-      await db.runAndReadAll(
-        `select Delimiter,HasHeader,len(Columns) from sniff_csv($1,sample_size=1024,compression='none',comment='',quote='"',escape='"',null_padding=true)`,
-        [file],
-      )
+      await db
+        .runAndReadAll(
+          `select Delimiter,HasHeader from sniff_csv($1,sample_size=1024,compression='none',comment='',quote='"',escape='"',null_padding=true)`,
+          [file],
+        )
+        .catch(async (error) => {
+          // Even when no dialect was detected, report invalid bytes and
+          // unfinished quotes without guessing which separator was used.
+          await recordWidth(file, undefined, false);
+          throw error;
+        })
     ).getRowsJson();
     const delimiter = sniff?.[0];
     if (delimiter !== "," && delimiter !== ";" && delimiter !== "\t" && delimiter !== "|")
       throw invalid(format);
-    const width = Number(sniff?.[2]);
+    const header = choices.header ?? sniff?.[1] === true;
+    const width = await recordWidth(file, delimiter, header);
     if (width > maxColumns || width > 2000)
       throw invalid(
         `A file can have at most ${maxColumns.toLocaleString("en-US")} columns. Remove columns or ask the operator about the column limit.`,
       );
     if (!width) throw invalid(format);
-    const header = choices.header ?? sniff?.[1] === true;
-    const query = async (sql: string) => {
-      try {
-        return (await db.runAndReadAll(sql, [file, delimiter])).getRowsJson();
-      } catch (error) {
-        if (
-          error instanceof Error &&
-          /Expected Number of Columns: [0-9]+ Found:/.test(error.message)
-        )
-          throw await diagnose(file, delimiter);
-        throw error;
-      }
-    };
+    const query = async (sql: string) =>
+      (await db.runAndReadAll(sql, [file, delimiter])).getRowsJson();
     const first = (await query(`select * from ${source(width, false)} limit 1`))[0];
     if (!first) throw invalid("This file has no rows. Choose another file.");
     const labels = names(header ? first : first.map(() => null), choices);

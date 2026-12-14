@@ -233,3 +233,62 @@ describe("one grammar from preview to copy", () => {
     await expect(preview("a,b\n1," + "x".repeat(2 * 1024 ** 2))).rejects.toThrow("2 MB");
   });
 });
+
+describe("record boundaries shared with the copy", () => {
+  it.each([
+    ["id,city\n1,North\n\n2,South,22", true, /line 4.*too many/],
+    ["id,city\n1,North\n\n2", true, /line 4.*too few/],
+    ['id,city\n1,North\n\n2,"South', true, /quote.*line 4/],
+    ["\nid,city\n1,North\n2,South,22", true, /line 4.*too many/],
+    ["1,North,special\n2,South\n3,West\n4,East", false, /line 1.*too many/],
+    ["1\n2,South\n3,West", false, /line 1.*too few/],
+    ["1,North\n2,South,West", false, /^((?!line).)*$/],
+    ['id,city\n1,North\n2,South,""', true, /line 3.*too many/],
+    ["id,city\r1,North\r2,South,22", true, /line 3.*too many/],
+    ["id,city\r\n1,North\r2,South,22\n", true, /^((?!line).)*$/],
+    ["id,city\n1,North\n2,South\n\n3", true, /line 5.*too few/],
+    ["id,city\n\n\n1,North\n2,South,22", true, /line 5.*too many/],
+    ['id,city\r\n\r\n1,"A\r\n""B"""\r\n2,South,,', true, /line 5.*too many/],
+  ] as const)("identifies only the malformed record %#", async (text, header, message) => {
+    await expect(preview(text, { header })).rejects.toThrow(message);
+  });
+  it.each([
+    [
+      "id,city\n1,North\n2,South,",
+      [
+        [1, "North"],
+        [2, "South"],
+      ],
+    ],
+    [
+      "\nid,city\n1,North\n\n2,South",
+      [
+        [1, "North"],
+        [2, "South"],
+      ],
+    ],
+    [
+      "id,city\n1,North,\n2,South,",
+      [
+        [1, "North"],
+        [2, "South"],
+      ],
+    ],
+    [
+      'id,city\n1,North\n2,"South" "West"',
+      [
+        [1, "North"],
+        [2, "South West"],
+      ],
+    ],
+    ["id\n1\n\n2", [[1], [2]]],
+  ] as const)(
+    "uses the same width and skips blank lines in the copy %#",
+    async (text, expected) => {
+      const result = await preview(text, { header: true });
+      expect((await result.rows()).map((row) => row.map(String))).toEqual(
+        expected.map((row) => row.map(String)),
+      );
+    },
+  );
+});

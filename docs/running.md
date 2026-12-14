@@ -934,6 +934,14 @@ use **Who can upload files** on the data permissions page. Set who can
 build questions separately on **Uploaded files**. See
 [how a file becomes a table](architecture.md#uploaded-files).
 
+Give each record as many fields as the heading. Novi accepts one
+extra unquoted empty field at the end of a row, as in `1,North,` below
+`id,city`. A quoted empty field counts. Blank lines are skipped but count
+toward the line number, as do line breaks inside quotes. Without a heading,
+two of the first three records must agree on a width when they differ.
+If the reader cannot identify the offending record, it reports a file
+problem without a line number.
+
 Use years 0001–9999 in the file. The earliest instant is
 `0001-01-01T00:00+14:59`, which falls in 1 BC on the UTC clock.
 See the [readings and result limits](architecture.md#uploaded-files).

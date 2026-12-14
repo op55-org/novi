@@ -1967,8 +1967,10 @@ reading of the whole file under the query timeout (at most five minutes).
 The sample contains at most 12 rows, 2,400 cells and 1 MiB of JSON row
 arrays, further limited by the query row and byte limits. Column names,
 types, examples of problems and affected uses are outside this byte count.
-Long cells end in an ellipsis. Rows have equal width and at most 2,000,000
-bytes. Refusals name physical lines, including those inside quoted fields.
+Long cells end in an ellipsis. The same scan sets the width for preview
+and copy and locates malformed records. It counts physical lines, including
+blank lines and line breaks in quoted fields. See [record shape and
+limits](running.md#uploaded-files).
 
 - Empty fields are missing. Quoted empties are empty text. Text keeps
   its blanks. Names are trimmed, bounded to 63 characters, numbered
