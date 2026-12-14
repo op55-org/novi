@@ -1,5 +1,5 @@
 import type { CollectionNode, MovePreview } from "@novi/core";
-import { collectionRoutes } from "@novi/core";
+import { collectionRoutes, publicLinkRoutes } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { apiQuery, useMe } from "../../api/index.ts";
@@ -18,6 +18,7 @@ import { isShared, readersSentence } from "./audience.ts";
 import { CollectionPicker, type PickedCollection } from "./CollectionPicker.tsx";
 import { invalidateContent, withWhoCanChange } from "./dialogs.tsx";
 import { collectionName } from "./items.tsx";
+import { PublicLinks } from "./PublicLinks.tsx";
 import { losesWords, ThereLines, useMovePreview } from "./preview.tsx";
 
 /** A question moved with a dashboard, at the revision the server's account read it at. */
@@ -76,6 +77,12 @@ export function ShareDialog({
   const me = useMe();
   const queryClient = useQueryClient();
   const move = useSubmit();
+  const allowed = useQuery({
+    ...apiQuery(publicLinkRoutes.allowed),
+    enabled: open,
+    staleTime: 0,
+    retry: false,
+  });
   // Where it went, until the page has read it there.
   const [movedTo, setMovedTo] = useState<string | null>(null);
   const here = movedTo ?? collectionId;
@@ -145,6 +152,7 @@ export function ShareDialog({
 
   // Who can open it where it is, with its data where some of them cannot see it; the
   // collection's audience alone where the server's account could not be read.
+  const publicLinks = open && allowed.data?.allowed && !allowed.isError;
   const sentence =
     place.data === undefined || (atHere.isPending && !atHere.isError) ? null : (
       <p className="app-share__who" role="status">
@@ -217,6 +225,7 @@ export function ShareDialog({
       size="medium"
     >
       <div className="app-dialog-form">
+        {publicLinks ? <h3>{t("Access in Novi")}</h3> : null}
         {sentence ?? <SkeletonText lines={1} />}
         {act}
         {listed.length > 0 ? (
@@ -245,7 +254,7 @@ export function ShareDialog({
             ))}
           </fieldset>
         ) : null}
-        <Field label={t("Link")}>
+        <Field label={publicLinks ? t("Link for people with access") : t("Link")}>
           <TextField
             readOnly
             value={url}
@@ -258,6 +267,7 @@ export function ShareDialog({
             {t("Novi could not copy the link. Select it and copy it.")}
           </p>
         ) : null}
+        {publicLinks ? <PublicLinks key={id} target={{ kind, id }} /> : null}
         <DialogError error={move.error ? withWhoCanChange(move.error) : null} />
         <DialogFooter>
           <Button disabled={move.busy} onClick={close}>

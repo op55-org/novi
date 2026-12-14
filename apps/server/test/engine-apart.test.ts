@@ -1,18 +1,23 @@
 import { hostedDriver } from "@novi/connectors";
 import {
+  dashboardRoutes,
   datasourceRoutes,
   EVERYONE_GROUP_ID,
   permissionRoutes,
   type Query,
+  ROOT_COLLECTION_ID,
   runRoutes,
   valueAt,
+  visitorRoutes,
 } from "@novi/core";
 import { postgres } from "@novi/sql";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { countingState, createCountingDriver } from "./support/counting-driver.ts";
+import { addOwnedQuestion } from "./support/dashboards.ts";
 import { expectEngineWait } from "./support/engine-host.ts";
 import { createHolds } from "./support/holds.ts";
+import { answer, makeLink, sharing } from "./support/public-links.ts";
 import { rawRequest, runEvents } from "./support/sample-world.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
@@ -184,6 +189,35 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
     const person = await ask(b, "own");
     expect(person).not.toBe(await ask(c, "ordinary"));
     expect(await askAgent("again")).toMatchObject({ data: { rows: [[person]] } });
+  });
+
+  it("sets a public link apart, and neither its publisher nor another link of theirs", async () => {
+    await sharing(a);
+    /** A published dashboard with a card per marker; answers with a visitor's run of a card. */
+    async function publish(name: string, markers: string[]) {
+      const { id } = await a.ok(dashboardRoutes.create, {
+        body: { collectionId: ROOT_COLLECTION_ID, name },
+      });
+      const cards: string[] = [];
+      for (const marker of markers)
+        cards.push((await addOwnedQuestion(a, id, { name: marker, query: query(marker) })).cardId);
+      const link = await makeLink(a, { kind: "dashboard", id });
+      const guest = server.client();
+      const { publicationId } = await guest.ok(visitorRoutes.page, {}, link.options);
+      return async (card: number) => {
+        const result = await answer(guest, link, publicationId, cards[card] ?? "");
+        return typeof result === "string" ? result : Number(valueAt(result.data[0] ?? [], 0));
+      };
+    }
+    const first = await publish("First", ["restart_marker", "first_after"]);
+    const second = await publish("Second", ["second_after"]);
+    expect(await first(0)).toBeTypeOf("string");
+    const shared = await ask(a, "publisher");
+    expect(shared).toBeTypeOf("number");
+    const apart = await first(1);
+    expect(apart).toBeTypeOf("number");
+    expect(apart).not.toBe(shared);
+    expect(await second(0)).toBe(shared);
   });
 
   it("fails joined runs together but sets only the starter apart", async () => {

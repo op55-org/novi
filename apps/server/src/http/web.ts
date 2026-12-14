@@ -46,7 +46,9 @@ async function topFiles(dist: string): Promise<Set<string>> {
   const entries = await readdir(dist, { withFileTypes: true });
   return new Set(
     entries
-      .filter((entry) => entry.isFile() && entry.name !== "index.html")
+      .filter(
+        (entry) => entry.isFile() && entry.name !== "index.html" && entry.name !== "public.html",
+      )
       .map((entry) => entry.name),
   );
 }
@@ -61,11 +63,19 @@ const NOT_PAGES = /^\/(api|mcp|\.well-known)(\/|$)/;
 /** Whether a path is one the page may answer. */
 export const isPagePath = (path: string): boolean => !NOT_PAGES.test(path);
 
+/** What a page's document and headers take from the installation's settings, read for each page. */
+export interface PageSettings {
+  /** The sites that may frame a visitor's page. */
+  frameSites: () => Promise<string[]>;
+  /** The street map's source, or null when none is set up or the settings cannot be read yet. */
+  baseMap: () => Promise<BaseMap | null>;
+}
+
 /** Mounts the web app when `dist` holds a build; returns whether it did. */
 export function mountWebApp(
   app: Hono<AppEnv>,
   dist: string | null,
-  baseMap: () => Promise<BaseMap | null>,
+  { frameSites, baseMap }: PageSettings,
 ): boolean {
   if (dist === null || !existsSync(join(dist, "index.html"))) return false;
   const files = serveStatic<AppEnv>({ root: dist });
@@ -88,7 +98,9 @@ export function mountWebApp(
   app.get("*", async (c, next) => {
     if (!isPagePath(c.req.path)) return next();
     // Read on each request, so a rebuild is served without a restart.
-    let page = await readFile(join(dist, "index.html"), "utf8");
+    const visitor = c.req.path === "/public";
+    let page = await readFile(join(dist, visitor ? "public.html" : "index.html"), "utf8");
+    if (visitor) c.set("frameSites", await frameSites());
     if (NONCE_META.test(page)) {
       const nonce = makeNonce();
       page = page.replace(NONCE_META, `<meta name="novi-style-nonce" nonce="${nonce}"`);
@@ -96,7 +108,9 @@ export function mountWebApp(
     }
     // A page keeps its policy until reloaded. Read the source once for both,
     // so a second server or a concurrent edit cannot give it a different one.
-    const map = await baseMap();
+    // A visitor's page draws no street map: it is given no source, and its
+    // image policy admits no tile origin.
+    const map = visitor ? null : await baseMap();
     if (map) {
       c.set("baseMap", map);
       const encoded = encodeURIComponent(JSON.stringify(map));

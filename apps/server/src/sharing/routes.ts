@@ -1,0 +1,59 @@
+import { publicLinkRoutes as links, visitorRoutes } from "@novi/core";
+import {
+  mayManageLinks,
+  openPublicLink,
+  publicSettings,
+  requireLinks,
+} from "../access/public-links.ts";
+import type { PublicHandlerContext, Router } from "../http/router.ts";
+import type { Services } from "../services.ts";
+import { configure, listLinks, preview, publish, stop } from "./manage.ts";
+import { publicPage, publicRun, publicValues } from "./visit.ts";
+
+/** The two surfaces use separate credentials. A visitor request has no session, even when sent with a cookie. */
+export function registerSharing(router: Router, services: Services) {
+  router.route(links.allowed, async ({ subject }) => ({
+    allowed: mayManageLinks(subject, "make", (await publicSettings(services.db)).enabled),
+  }));
+  router.route(links.settings, ({ subject }) => requireLinks(services.db, subject, "switch"));
+  router.route(links.configure, ({ actor, body }) => configure(services, actor, body));
+  router.route(links.list, ({ subject, query }) =>
+    listLinks(services, subject, query.kind ? { kind: query.kind, id: query.id } : undefined),
+  );
+  router.route(links.preview, ({ subject, body }) => preview(services, subject, body, body.linkId));
+  router.route(links.make, async ({ actor, body }) => {
+    const { id, token } = await publish(services, actor, { action: "make", input: body });
+    if (!token) throw new Error("Missing public address");
+    return { id, token };
+  });
+  for (const action of ["publish", "take-over"] as const) {
+    router.route(
+      action === "publish" ? links.publish : links.takeOver,
+      async ({ actor, params, body }) => {
+        await publish(services, actor, { action, id: params.id, input: body });
+        return { ok: true as const };
+      },
+    );
+  }
+  router.route(links.stop, ({ actor, body, params }) =>
+    stop(services, actor, params.id, body.linkRevision),
+  );
+  const visit = ({
+    c,
+    request,
+  }: Pick<PublicHandlerContext<typeof visitorRoutes.page>, "c" | "request">) =>
+    openPublicLink(services, c.req.header("x-novi-link") ?? "", request.ipAddress);
+  router.publicRoute(visitorRoutes.page, async (ctx) => publicPage(services, await visit(ctx)), {
+    session: false,
+  });
+  router.publicRoute(
+    visitorRoutes.run,
+    async (ctx) => publicRun(services, await visit(ctx), ctx.body, ctx.c.req.raw.signal),
+    { session: false },
+  );
+  router.publicRoute(
+    visitorRoutes.values,
+    async (ctx) => publicValues(services, await visit(ctx), ctx.body, ctx.c.req.raw.signal),
+    { session: false },
+  );
+}

@@ -268,6 +268,7 @@ const WALKTHROUGHS = [
     prepare: { script: "base-map-prepare.mjs" },
   },
   { name: "tables-in-parts", script: "tables-in-parts.mjs" },
+  { name: "public-links", script: "public-links.mjs" },
 ];
 
 function parseArgs(argv) {

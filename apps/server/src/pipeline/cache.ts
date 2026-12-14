@@ -91,6 +91,8 @@ export interface CachedResult {
 
 /** What a result is kept with, besides its key. */
 export interface EntryMeta {
+  /** A public page has its own cache lifetime, independent of a source. */
+  publicLifetime?: number | undefined;
   datasourceId: string;
   settingsVersion: number;
   metadataGeneration: number;

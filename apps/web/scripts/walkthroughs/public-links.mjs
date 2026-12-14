@@ -1,0 +1,529 @@
+// An administrator and a separate browser with an empty cookie jar use
+// the same served build. Only the administrator ever opens the application.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { ADMIN_GROUP_ID, ROOT_COLLECTION_ID } from "@novi/core";
+import { chromium } from "playwright-core";
+
+const option = (name) => process.argv[process.argv.indexOf(name) + 1];
+const base = option("--base");
+const out = option("--out");
+mkdirSync(out, { recursive: true });
+const browser = await chromium.launch({ channel: "chrome" });
+const errors = [];
+const button = (page, name) => page.getByRole("button", { name, exact: true });
+const safe = (message) => message.replace(/novi_pub_[^\s"']+/g, "[address]");
+async function open(context, visitor = false) {
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  page.on("pageerror", (error) => errors.push(safe(error.message)));
+  page.on("console", (entry) => {
+    if (!["warning", "error"].includes(entry.type())) return;
+    if (entry.location().url.endsWith("/public/page") && entry.text().includes("404")) return;
+    if (
+      entry.text().includes("409") &&
+      /\/public\/(run|values)$|\/public-links\/[^/]+\/(publish|take-over|stop)$/.test(
+        entry.location().url,
+      )
+    )
+      return;
+    errors.push(safe(entry.text()));
+  });
+  await page.addInitScript(() =>
+    document.addEventListener("securitypolicyviolation", (e) =>
+      console.error(`Blocked by ${e.effectiveDirective}`),
+    ),
+  );
+  if (visitor)
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (
+        url.origin !== base ||
+        (url.pathname.startsWith("/api/") && !url.pathname.startsWith("/api/v1/public/")) ||
+        url.pathname.includes("novi_pub_") ||
+        url.search ||
+        request.headers().cookie
+      )
+        errors.push("Unexpected request by the visitor");
+    });
+  return page;
+}
+async function walk(viewport) {
+  const options = {
+    baseURL: base,
+    viewport,
+    hasTouch: viewport.width === 390,
+    colorScheme: option("--themes"),
+    reducedMotion: "reduce",
+  };
+  const admin = await browser.newContext({
+    ...options,
+    permissions: ["clipboard-read", "clipboard-write"],
+  });
+  const request = async (context, path, data, method = data ? "POST" : "GET") => {
+    const response = await context.request.fetch(`/api/v1/${path}`, {
+      method,
+      data,
+      headers: { Origin: base, "X-Novi-Request": "1" },
+    });
+    assert.ok(response.ok(), `${path} returned ${response.status()}`);
+    return response.json();
+  };
+  const send = (...args) => request(admin, ...args);
+  await send("auth/sign-in", {
+    email: process.env.NOVI_SCREENSHOT_EMAIL,
+    password: process.env.NOVI_SCREENSHOT_PASSWORD,
+  });
+  const page = await open(admin);
+  const phone = viewport.width === 390;
+  const small = [];
+  async function measure(p, screen) {
+    if (!phone) return;
+    const controls = await p
+      .locator("button, input, textarea, select, summary, a[href], [role=option], [role=combobox]")
+      .evaluateAll((nodes) =>
+        nodes.flatMap((el) => {
+          if (
+            !el.closest(
+              ".public-page, .public-state, .sharing, .sharing__settings, .ui-dialog, .ui-select__content",
+            ) ||
+            !el.checkVisibility({ visibilityProperty: true }) ||
+            el.closest("[inert]")
+          )
+            return [];
+          // The whole native label activates a radio, switch or checkbox.
+          const target = el.closest("label") ?? el;
+          const { width, height } = target.getBoundingClientRect();
+          if (!width || !height) return [];
+          return [
+            {
+              control:
+                el.getAttribute("aria-label") ||
+                (!el.matches("textarea,input") && el.textContent?.trim().slice(0, 35)) ||
+                el.type ||
+                el.tagName,
+              width,
+              height,
+            },
+          ];
+        }),
+      );
+    if (screen !== "question") assert.ok(controls.length, screen);
+    console.log(
+      screen,
+      controls
+        .map(
+          ({ control, width, height }) => `${control} ${Math.floor(width)}×${Math.floor(height)}`,
+        )
+        .join(", "),
+    );
+    small.push(
+      ...controls.filter((c) => c.width < 44 || c.height < 44).map((c) => ({ ...c, screen })),
+    );
+  }
+  const shot = async (p, name) => {
+    await p.evaluate(() =>
+      document.fonts.ready.then(
+        () =>
+          new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+      ),
+    );
+    assert.ok(
+      await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      `${name} overflows the page`,
+    );
+    if (name !== "closed") await measure(p, name);
+    await p.screenshot({
+      path: join(out, `${viewport.width}-${name}.png`),
+      animations: "disabled",
+      mask: name === "address" ? [p.locator("textarea[readonly]")] : [],
+    });
+  };
+  await page.goto("/admin/public-links");
+  const toggle = page.getByRole("switch", { name: /Allow public links/ });
+  await toggle.waitFor();
+  if (!(await toggle.isChecked())) {
+    await page.locator("label").filter({ has: toggle }).click();
+    await measure(page, "settings");
+    await button(page, "Save").click();
+    await button(page, "Save").waitFor({ state: "hidden" });
+  }
+  if (phone) {
+    await page.locator("label").filter({ has: toggle }).click();
+    await measure(page, "settings");
+    await button(page, "Discard").click();
+  }
+  const collectionId = ROOT_COLLECTION_ID;
+  const datasourceId = (await send("datasources")).datasources.find(
+    (source) => source.name === "Sample data",
+  ).id;
+  const column = (name) => ({ type: "column", name });
+  const call = (fn, args, options) => ({ type: "call", fn, args, options });
+  const sum = { name: "Revenue", expr: call("sum", [column("total")]) };
+  const count = { name: "Orders", expr: call("count", []) };
+  const byMonth = {
+    name: "Month",
+    expr: call("time-bucket", [column("created_at")], { unit: "month" }),
+  };
+  const byChannel = { name: "Channel", expr: column("channel") };
+  const cards = [];
+  for (const [name, measure, dimension] of [
+    ["Orders", count],
+    ["Revenue", sum],
+    ["Average order", { name: "Average", expr: call("avg", [column("total")]) }],
+    ["Orders by month", count, byMonth],
+    ["Revenue by channel", sum, byChannel],
+  ]) {
+    const index = cards.length;
+    const query = {
+      version: 1,
+      type: "structured",
+      datasourceId,
+      source: { type: "table", schema: null, table: "orders" },
+      stages: [{ aggregations: [measure], breakouts: dimension ? [dimension] : [] }],
+    };
+    const { id } = await send("questions", { name, query, collectionId });
+    cards.push({
+      id: randomUUID(),
+      questionId: id,
+      kind: "question",
+      tabId: null,
+      ...(index < 3
+        ? { x: 8 * index, y: 0, w: 8, h: 4 }
+        : { x: 12 * (index - 3), y: 4, w: 12, h: 8 }),
+      wiring: [
+        { parameterId: "status", target: { type: "column", stage: 0, column: column("status") } },
+      ],
+    });
+  }
+  const name = "Shop activity";
+  const board = await send("dashboards", { name, collectionId });
+  const sales = randomUUID(),
+    notes = randomUUID();
+  const layout = {
+    revision: board.revision,
+    name,
+    description: null,
+    tabs: [
+      { id: sales, name: "Sales" },
+      { id: notes, name: "Notes" },
+    ],
+    cards: [
+      ...cards.map((c) => ({ ...c, tabId: sales })),
+      {
+        id: randomUUID(),
+        kind: "text",
+        tabId: notes,
+        x: 0,
+        y: 0,
+        w: 12,
+        h: 4,
+        text: "[More](https://example.com)",
+      },
+      {
+        id: randomUUID(),
+        kind: "link",
+        tabId: notes,
+        x: 12,
+        y: 0,
+        w: 12,
+        h: 4,
+        url: "https://example.com",
+        title: "Go",
+      },
+    ],
+    questions: [],
+    parameters: [
+      { name: "Sale day", id: "day", slug: "day", type: "date" },
+      { name: "Period", id: "period", slug: "period", type: "date-range" },
+      { name: "Status", id: "status", slug: "status", type: "text", values: { source: "targets" } },
+    ],
+  };
+  const save = (data) => send(`dashboards/${board.id}`, data, "PUT");
+  const saved = await save(layout);
+  const share = async () => {
+    await page.goto(`/dashboard/${board.id}`);
+    if (phone) {
+      const filter = page.getByRole("button", { name: /^Filters/ }).first();
+      await filter.waitFor();
+      const size = await filter.boundingBox();
+      if (size) console.log(`signed-in Filters ${size.width}×${size.height}`);
+      if (!size || size.height < 44 || size.width < 44)
+        small.push({ screen: "signed-in Filters", ...size });
+    }
+    await button(page, "Share").first().click();
+    await button(page, "Make a link").waitFor();
+  };
+  await share();
+  await button(page, "Make a link").click();
+  await page.getByText(/Shop activity · 7 cards/).waitFor();
+  await page.getByLabel("Label", { exact: true }).fill("Board pack");
+  const end = page.locator("input[type=date]");
+  const confirmMake = button(page, "Make public link");
+  const makes = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/v1/public-links") && request.method() === "POST")
+      makes.push(request.postDataJSON().ends);
+  });
+  await end.focus();
+  await page.keyboard.type("12");
+  assert.equal(await end.evaluate((input) => input.validity.badInput), true);
+  await confirmMake.click();
+  await page.getByText(/Finish entering/).waitFor();
+  assert.ok(await end.evaluate((input) => document.activeElement === input));
+  assert.deepEqual(makes, []);
+  await shot(page, "unfinished");
+  await end.fill(new Date().toISOString().slice(0, 10));
+  await confirmMake.click();
+  await page.getByText(/Choose a future day/).waitFor();
+  assert.deepEqual(makes, []);
+  await end.fill("2099-09-23");
+  if (viewport.width === 390) await end.clear();
+  const expectedEnd = viewport.width === 390 ? null : "2099-09-23";
+  await page.getByRole("combobox", { name: "Refresh data after" }).click();
+  await page.getByRole("option").first().waitFor();
+  await measure(page, "refresh choices");
+  await page.keyboard.press("Escape");
+  const queries = page.locator(".sharing__summary details");
+  assert.equal(await queries.count(), 5);
+  assert.equal(await page.locator(".sharing__summary details[open]").count(), 0);
+  await queries.first().locator("summary").click();
+  assert.match(await queries.first().locator("div").first().textContent(), /orders/i);
+  await shot(page, "review");
+  await button(page, "Make public link").click();
+  await button(page, "Copy").waitFor();
+  assert.deepEqual(makes, [expectedEnd]);
+  assert.equal(
+    await page.locator(".ui-dialog:visible").count(),
+    1,
+    "Only the address dialog is visible",
+  );
+  await shot(page, "address");
+  await button(page, "Copy").click();
+  await button(page, "Copied").waitFor();
+  const address = await page.evaluate(() => navigator.clipboard.readText());
+  assert.ok(address.startsWith(`${base}/public#novi_pub_`));
+  await button(page, "Done").click();
+  await page.getByText("Board pack", { exact: true }).waitFor();
+  assert.ok(!(await page.locator("body").textContent()).includes("novi_pub_"));
+  await shot(page, "list");
+  const guest = await browser.newContext(options);
+  const view = await open(guest, true);
+  const heading = (title) =>
+    view.getByRole("heading", { name: title, exact: true }).first().waitFor();
+  const read = async (title) => {
+    await heading(title);
+    for (const card of await view.locator(".dash-card").all()) {
+      await card.scrollIntoViewIfNeeded();
+      await card.locator(".viz-skeleton").waitFor({ state: "hidden" });
+    }
+    await view.evaluate(() => scrollTo(0, 0));
+    await view.waitForLoadState("networkidle");
+  };
+  await view.goto(address);
+  await read(name);
+  assert.equal(await view.locator(".dash-card").count(), 5);
+  assert.equal(await view.getByText("This question cannot be shown.").count(), 0);
+  await shot(view, "dashboard");
+  const openFilters = async () => {
+    if (phone) await view.getByRole("button", { name: /^Filters/ }).click();
+  };
+  await openFilters();
+  await measure(view, "filter list");
+  for (const [name, label] of [
+    [/^Sale day/, "Sale day"],
+    [/^Period/, "Last day"],
+  ]) {
+    const chip = view.getByRole("button", { name });
+    await chip.click();
+    const day = view.getByLabel(label, { exact: true }).and(view.locator("input"));
+    if (label === "Last day") await view.getByLabel("First day").fill("2027-03-01");
+    await day.focus();
+    await view.keyboard.type("12");
+    assert.ok(await day.evaluate((e) => e.validity.badInput));
+    await button(view, "Apply").click();
+    assert.ok(await day.isVisible(), "An unfinished day must keep the editor open");
+    await measure(view, label);
+    await day.fill("2027-03-15");
+    await button(view, "Apply").click();
+    await chip.waitFor();
+    await chip.click();
+    assert.equal(await day.inputValue(), "2027-03-15");
+    await day.clear();
+    await button(view, "Apply").click();
+    await chip.waitFor();
+  }
+  if (phone) await view.keyboard.press("Escape");
+  const orders = view.locator(".dash-card").first();
+  const before = await orders.textContent();
+  await openFilters();
+  await view.getByRole("button", { name: /^Status/ }).click();
+  await view.getByRole("radio").first().waitFor();
+  await measure(view, "choices");
+  await view.getByText("Completed", { exact: true }).last().click();
+  if (await button(view, "Apply").isVisible()) await button(view, "Apply").click();
+  if (viewport.width === 390) await view.keyboard.press("Escape");
+  await view.waitForLoadState("networkidle");
+  await view.waitForFunction(
+    (text) => document.querySelector(".dash-card")?.textContent !== text,
+    before,
+  );
+  await read(name);
+  assert.notEqual(await orders.textContent(), before);
+  assert.equal((await guest.cookies()).length, 0);
+  const target = { kind: "dashboard", id: board.id };
+  const { links } = await send(`public-links?kind=dashboard&id=${board.id}`);
+  const { id, maker } = links[0];
+  const second = await browser.newContext(options);
+  const { invitation } = await send("users", {
+    name: "Kim Lane",
+    email: `${randomUUID()}@example.test`,
+    groupIds: [ADMIN_GROUP_ID],
+  });
+  const token = new URLSearchParams(new URL(invitation.url, base).hash.slice(1)).get("token");
+  await request(second, "auth/link/complete", { token, password: randomUUID() });
+  const replace = async () => {
+    const { revision, seal, link } = await request(second, "public-links/preview", {
+      ...target,
+      linkId: id,
+    });
+    await request(second, `public-links/${id}/take-over`, {
+      target,
+      revision,
+      seal,
+      linkRevision: link.revision,
+    });
+  };
+  const conflict = async (dialog, verb) => {
+    const confirm = button(dialog, verb);
+    const refused = page.waitForResponse((r) => r.status() === 409 && r.url().includes(id));
+    await confirm.click();
+    await refused;
+    await dialog.getByText(/changed while/).waitFor();
+    await dialog.getByText(/Published by Kim Lane/).waitFor();
+    assert.match(await dialog.textContent(), /Dashboard.*Board pack/);
+    await measure(page, verb);
+    await confirm.click();
+    await dialog.waitFor({ state: "hidden" });
+  };
+  // A second session publishes while the first still has its review open.
+  const changed = "Orders and revenue";
+  const renamed = await save({ ...layout, revision: saved.revision, name: changed });
+  await share();
+  await button(page, "Publish changes").waitFor();
+  await measure(page, "changed");
+  await button(page, "Publish changes").click();
+  const review = page.getByRole("dialog", { name: "Publish changes", exact: true });
+  await review
+    .getByText(/Orders and revenue/)
+    .first()
+    .waitFor();
+  await replace();
+  const latest = "Weekly orders";
+  await save({ ...layout, revision: renamed.revision, name: latest });
+  await conflict(review, "Publish changes");
+
+  // A tab requests its cards under the old publication. One document read
+  // replaces them all and keeps the visitor's selection.
+  const documents = [];
+  view.on("request", (r) => {
+    if (r.url().endsWith("/public/page")) documents.push(r);
+  });
+  await view.getByRole("tab", { name: "Notes" }).click();
+  await view.getByRole("link", { name: "More" }).waitFor();
+  await measure(view, "links");
+  const updated = view.waitForResponse((r) => r.url().endsWith("/public/run") && r.ok());
+  await view.getByRole("tab", { name: "Sales" }).click();
+  await read(latest);
+  assert.equal((await updated).request().postDataJSON().parameters.status, "Completed");
+  assert.equal(documents.length, 1);
+  await replace();
+  await openFilters();
+  await view.getByRole("button", { name: /^Status/ }).click();
+  await button(view, "Reload").waitFor();
+  assert.equal(documents.length, 1);
+  await measure(view, "reload");
+  await button(view, "Reload").click();
+  await read(latest);
+  assert.equal(documents.length, 2);
+
+  await page.goto("/admin/public-links");
+  const entry = page
+    .locator(".sharing__list > li")
+    .filter({ hasText: /Weekly orders · Board pack/ })
+    .first();
+  await button(entry, "Make it mine").waitFor();
+  await shot(page, "admin");
+  await button(entry, "Make it mine").click();
+  const takeover = page.getByRole("dialog", { name: "Make it mine" });
+  await takeover.getByText(/Published by Kim Lane/).waitFor();
+  await replace();
+  await conflict(takeover, "Make it mine");
+  await entry.getByText(`Published by ${maker} on`).waitFor();
+  await button(entry, "Stop sharing").click();
+  const stop = page.getByRole("dialog", { name: "Stop sharing" });
+  await stop.getByText(`Published by ${maker} on`).waitFor();
+  await replace();
+  await conflict(stop, "Stop sharing");
+  await second.close();
+  await view.reload();
+  await view.getByText("This link does not work. Ask whoever sent it for a new one.").waitFor();
+  await shot(view, "closed");
+
+  async function showQuestion(id, title, shotName) {
+    const target = { kind: "question", id };
+    const { revision, seal } = await send("public-links/preview", target);
+    const made = await send("public-links", {
+      target,
+      revision,
+      seal,
+      label: "Weekly update",
+      ends: null,
+      lifetime: 60,
+    });
+    await view.goto(`/public#${made.token}`);
+    await heading(title);
+    await view.waitForLoadState("networkidle");
+    if (shotName === "unavailable")
+      await view.getByText("This question cannot be shown.").waitFor();
+    await shot(view, shotName);
+    await send(`public-links/${made.id}/stop`, { linkRevision: 1 });
+  }
+  await showQuestion(cards[3].questionId, "Orders by month", "question");
+  // The query is allowed, but the table it expects does not exist.
+  const missing = await send("questions", {
+    name: "Returned items",
+    collectionId,
+    query: {
+      type: "native",
+      version: 1,
+      datasourceId,
+      language: "sql",
+      tags: [],
+      text: "select * from missing_returns",
+    },
+  });
+  await showQuestion(missing.id, "Returned items", "unavailable");
+  assert.deepEqual(small, []);
+  await guest.close();
+  await admin.close();
+  console.log(`${viewport.width} passed`);
+}
+try {
+  for (const viewport of [
+    { width: 1280, height: 820 },
+    { width: 390, height: 844 },
+  ])
+    await walk(viewport);
+} catch (error) {
+  console.error(safe(error.stack));
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+}
+if (errors.length) {
+  console.error(errors.join("\n"));
+  if (process.argv.includes("--strict")) process.exitCode = 1;
+}

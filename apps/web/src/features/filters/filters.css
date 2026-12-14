@@ -139,3 +139,19 @@
   display: grid;
   gap: var(--space-2);
 }
+
+@media (pointer: coarse) {
+  .filter-values__chip,
+  .filter-values__chip button,
+  .filter-values__search input {
+    min-height: 44px;
+  }
+
+  .filter-values__chip button {
+    min-width: 44px;
+  }
+
+  .filter-values__search {
+    height: 46px;
+  }
+}

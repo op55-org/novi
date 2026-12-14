@@ -7,7 +7,6 @@ import {
   newId,
   type PersonSummary,
   type Query,
-  type QueryColumn,
   type Question,
   type QuestionDependents,
   type Visualization,
@@ -293,7 +292,7 @@ export async function authorizeQueryChange(
   checker: AccessChecker,
   query: Query,
   questionId?: string,
-): Promise<{ resultColumns: QueryColumn[] | null }> {
+): ReturnType<typeof authorizeQuery> {
   // A source the subject may not use answers as one that does not exist.
   if (!(await checker.hasAnyDataAccess(query.datasourceId))) throw unseenSource();
   const [source] = await services.db

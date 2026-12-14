@@ -369,6 +369,22 @@ A question is shown, and edited, as a sentence of parts:
 - One filled button: **Save** while editing. A destructive choice beside
   it (removing a filter, discarding changes) is a plain button.
 
+### Public pages
+
+A visitor sees the title, tabs, filters and cards in the dashboard grid.
+A single question uses the page for its answer. The visitor's system
+chooses light or dark. On a phone the filters open in a sheet, with cards
+in reading order. There is no navigation, sign-in prompt, branding, card
+menu, download, picture command or drill. A card that cannot answer says
+so in one line and offers Retry. A changed page reloads once and offers
+Reload if it cannot catch up. A closed link replaces everything with
+“This link does not work. Ask whoever sent it for a new one.”
+
+In Share, distinguish access in Novi from an address anyone can use.
+Before publishing, show the item, tables, card count, omissions and what
+will change. Show the address once with Copy. Use its label, publisher,
+day and state to identify it afterwards.
+
 ## Words
 
 - Name things as people do: *data source*, *table*, *question*,

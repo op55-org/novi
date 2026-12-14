@@ -1,0 +1,530 @@
+import "./public-links.css";
+import {
+  formatDay,
+  type HistoryTarget,
+  isNoviError,
+  PUBLIC_LIFETIMES,
+  type PublicLink,
+  type PublicPreview,
+  publicLinkRoutes as routes,
+} from "@novi/core";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
+import { useSubmit } from "../../app/saving.tsx";
+import { t } from "../../i18n/index.ts";
+import {
+  Button,
+  DateField,
+  Dialog,
+  DialogError,
+  DialogFooter,
+  Field,
+  Loading,
+  readDay,
+  Select,
+  SkeletonText,
+  TextArea,
+  TextField,
+} from "../../ui/index.ts";
+import { QueryDifference } from "../history/QueryDifference.tsx";
+
+type Action =
+  | { kind: "make"; target: HistoryTarget }
+  | { kind: "publish" | "take-over" | "stop"; link: PublicLink };
+const day = (iso: string) =>
+  new Date(iso).toLocaleDateString(undefined, {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+const freshness = (seconds: number) =>
+  seconds === 60
+    ? t("1 minute")
+    : seconds === 3600
+      ? t("1 hour")
+      : t("{count} minutes", { count: seconds / 60 });
+
+function state(link: PublicLink) {
+  switch (link.state) {
+    case "works":
+      return t("Works");
+    case "ended":
+      return t("Ended");
+    case "deactivated":
+      return t("Publisher deactivated");
+    case "demoted":
+      return t("Publisher may no longer share");
+    case "trash":
+      return t("In the trash");
+    case "unavailable":
+      return t("Unavailable");
+    case "stopped":
+      return t("Stopped");
+  }
+}
+
+// A repeated label gets a short reference from the address's public id.
+// Extend it only as far as needed to distinguish even matching suffixes.
+function references(links: PublicLink[]) {
+  const groups = new Map<string, string[]>();
+  for (const { target, label, id } of links) {
+    const key = JSON.stringify([target.kind, target.id, label]);
+    const group = groups.get(key) ?? [];
+    group.push(id);
+    groups.set(key, group);
+  }
+  const references = new Map<string, string>();
+  for (const ids of groups.values()) {
+    if (ids.length < 2) continue;
+    let length = 6;
+    while (length < 36 && new Set(ids.map((id) => id.slice(-length))).size !== ids.length)
+      length += 2;
+    for (const id of ids) references.set(id, id.slice(-length).toUpperCase());
+  }
+  return references;
+}
+
+function Identity({
+  link,
+  target,
+  name,
+  reference,
+}: {
+  link: NonNullable<PublicPreview["link"]>;
+  target: HistoryTarget;
+  name: string;
+  reference: string | undefined;
+}) {
+  return (
+    <div className="sharing__identity">
+      <strong>
+        {target.kind === "dashboard" ? t("Dashboard") : t("Question")} · {name} ·{" "}
+        <span>{link.label}</span>
+      </strong>
+      <span>
+        {t("Published by {maker} on {day} at {time} UTC", {
+          maker: link.maker,
+          day: day(link.publishedAt),
+          time: new Date(link.publishedAt).toISOString().slice(11, 16),
+        })}
+      </span>
+      <span>
+        {link.ends ? t("End date {day} UTC", { day: day(link.ends) }) : t("No end date")} ·{" "}
+        {t("Reuse answers for {duration}", { duration: freshness(link.lifetime) })}
+        {reference ? ` · ${t("Link {reference}", { reference })}` : null}
+      </span>
+    </div>
+  );
+}
+
+/** The list belongs to one item in Share, or to the installation in Admin. */
+export function PublicLinks({ target }: { target?: HistoryTarget }) {
+  const me = useMe();
+  const [action, setAction] = useState<Action | null>(null);
+  const list = useQuery({ ...apiQuery(routes.list, { query: target ?? {} }), staleTime: 0 });
+  const links = list.data?.links ?? [];
+  const codes = references(links);
+  return (
+    <div className="sharing" data-reviewing={action ? "" : undefined}>
+      {target ? (
+        <div className="sharing__actions">
+          <h3>{t("Public links")}</h3>
+          <Button size="compact" onClick={() => setAction({ kind: "make", target })}>
+            {t("Make a link")}
+          </Button>
+        </div>
+      ) : null}
+      {list.isPending ? (
+        <Loading label={t("Loading links")}>
+          <SkeletonText lines={2} />
+        </Loading>
+      ) : list.isError ? (
+        <div>
+          <DialogError error={list.error} />
+          <Button onClick={() => void list.refetch()} loading={list.isFetching}>
+            {t("Retry")}
+          </Button>
+        </div>
+      ) : links.length ? (
+        <ul className="sharing__list">
+          {links.map((link) => {
+            const active = link.state !== "stopped" && link.state !== "ended";
+            return (
+              <li key={link.id}>
+                <div className="sharing__facts">
+                  <Identity
+                    link={link}
+                    target={link.target}
+                    name={link.name}
+                    reference={codes.get(link.id)}
+                  />
+                  {target && link.changed ? (
+                    <span className="sharing__change">
+                      {t("Shows the version of {day}, changed since", {
+                        day: day(link.publishedAt),
+                      })}
+                    </span>
+                  ) : null}
+                  <span>
+                    {state(link)}
+                    {!target
+                      ? ` · ${link.lastUsed ? t("Last used {day}", { day: day(link.lastUsed) }) : t("Never used")}`
+                      : ""}
+                  </span>
+                </div>
+                {active ? (
+                  <div className="sharing__buttons">
+                    {target && link.changed ? (
+                      <Button size="compact" onClick={() => setAction({ kind: "publish", link })}>
+                        {t("Publish changes")}
+                      </Button>
+                    ) : null}
+                    {!target && link.makerId !== me.user.id && link.state !== "trash" ? (
+                      <Button size="compact" onClick={() => setAction({ kind: "take-over", link })}>
+                        {t("Make it mine")}
+                      </Button>
+                    ) : null}
+                    <Button
+                      size="compact"
+                      variant="quiet"
+                      onClick={() => setAction({ kind: "stop", link })}
+                    >
+                      {t("Stop sharing")}
+                    </Button>
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : target ? null : (
+        <p>{t("No public links yet.")}</p>
+      )}
+      {action ? (
+        <Review
+          action={action}
+          reference={action.kind === "make" ? undefined : codes.get(action.link.id)}
+          close={() => setAction(null)}
+          refresh={async () => (await list.refetch({ throwOnError: true })).data?.links ?? []}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function Review({
+  action,
+  reference,
+  close,
+  refresh,
+}: {
+  action: Action;
+  reference: string | undefined;
+  close: () => void;
+  refresh: () => Promise<PublicLink[]>;
+}) {
+  const client = useQueryClient();
+  const submit = useSubmit();
+  const [address, setAddress] = useState("");
+  const [copied, setCopied] = useState<"yes" | "failed">();
+  const [label, setLabel] = useState("");
+  const end = useRef<HTMLInputElement>(null);
+  const [endDay, setEndDay] = useState<string | null>(null);
+  const [endError, setEndError] = useState<string>();
+  const [lifetime, setLifetime] = useState<PublicLink["lifetime"]>(60);
+  const link = action.kind === "make" ? undefined : action.link;
+  const target = action.kind === "make" ? action.target : action.link.target;
+  const stop = action.kind === "stop";
+  const verb = stop
+    ? t("Stop sharing")
+    : action.kind === "make"
+      ? t("Make public link")
+      : action.kind === "publish"
+        ? t("Publish changes")
+        : t("Make it mine");
+  const [round, setRound] = useState(0);
+  const result = useQuery({
+    queryKey: ["review-public-link", action.kind, target, link?.id, link?.revision, round],
+    queryFn: async ({ signal }) => {
+      // Revocation is possible even if the target can no longer be published.
+      if (action.kind === "stop") {
+        const row =
+          round === 0 ? action.link : (await refresh()).find((l) => l.id === action.link.id);
+        return row && row.state !== "stopped" ? { link: row, name: row.name, preview: null } : null;
+      }
+      const preview = await call(
+        routes.preview,
+        { body: { ...target, linkId: link?.id } },
+        { signal },
+      );
+      if (link && preview.link?.id !== link.id) return null;
+      return { link: preview.link, name: preview.name, preview };
+    },
+    gcTime: 0,
+    staleTime: Infinity,
+    retry: false,
+  });
+  const reading = result.data;
+  const unavailable =
+    reading === null || (isNoviError(result.error) && result.error.code === "not-found");
+  const send = () => {
+    if (!reading) return;
+    const ends = action.kind === "make" && end.current ? readDay(end.current) : null;
+    if (ends === undefined || (ends && ends <= formatDay(Date.now(), "UTC"))) {
+      setEndError(
+        ends === undefined
+          ? t("Finish entering the date or clear it.")
+          : t("Choose a future day for the link to end."),
+      );
+      end.current?.focus();
+      return;
+    }
+    const { link: reviewed, preview } = reading;
+    const confirm = async (signal: AbortSignal) => {
+      if (stop && reviewed) {
+        await call(
+          routes.stop,
+          { params: { id: reviewed.id }, body: { linkRevision: reviewed.revision } },
+          { signal },
+        );
+        return null;
+      }
+      if (!preview) return null;
+      const { revision, seal } = preview;
+      if (action.kind === "make") {
+        const made = await call(
+          routes.make,
+          { body: { target, revision, seal, label, ends, lifetime } },
+          { signal },
+        );
+        return new URL(`/public#${made.token}`, window.location.href).href;
+      }
+      if (reviewed)
+        await call(
+          action.kind === "publish" ? routes.publish : routes.takeOver,
+          {
+            params: { id: reviewed.id },
+            body: { target, revision, seal, linkRevision: reviewed.revision },
+          },
+          { signal },
+        );
+      return null;
+    };
+    void submit.run(
+      async ({ signal }) => {
+        try {
+          return { address: await confirm(signal) };
+        } catch (error) {
+          if (isNoviError(error) && error.code === "conflict") return { conflict: true };
+          throw error;
+        }
+      },
+      {
+        done: (outcome) => {
+          if ("conflict" in outcome) {
+            if (!stop) void client.invalidateQueries({ queryKey: apiKey(routes.list) });
+            setRound((r) => r + 1);
+            return;
+          }
+          void client.invalidateQueries({ queryKey: apiKey(routes.list) });
+          if (outcome.address) setAddress(outcome.address);
+          else close();
+        },
+      },
+    );
+  };
+  return (
+    <Dialog
+      open
+      held={submit.busy}
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+      size="medium"
+      title={address ? t("Public link for “{label}”", { label }) : verb}
+    >
+      {address ? (
+        <div className="app-dialog-form sharing__review">
+          <Field label={t("Copy this address now. You won’t see it again.")}>
+            <TextArea readOnly value={address} rows={3} onFocus={(e) => e.currentTarget.select()} />
+          </Field>
+          {copied === "failed" ? <p role="alert">{t("Select the address and copy it.")}</p> : null}
+          <DialogFooter>
+            <Button onClick={close}>{t("Done")}</Button>
+            <Button
+              variant="primary"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(address);
+                  setCopied("yes");
+                } catch {
+                  setCopied("failed");
+                }
+              }}
+            >
+              {copied === "yes" ? t("Copied") : t("Copy")}
+            </Button>
+          </DialogFooter>
+        </div>
+      ) : unavailable ? (
+        <div className="app-dialog-form sharing__review">
+          {reading === null ? (
+            <p>{t("This link has been stopped.")}</p>
+          ) : (
+            <DialogError error={result.error} />
+          )}
+          <DialogFooter>
+            <Button onClick={close}>{t("Done")}</Button>
+          </DialogFooter>
+        </div>
+      ) : (
+        <div className="app-dialog-form sharing__review">
+          {round > 0 ? (
+            <p className="sharing__change" role="alert">
+              {t(
+                "This changed while you were reviewing it. Check the details again before confirming.",
+              )}
+            </p>
+          ) : null}
+          {result.isError ? (
+            <div>
+              <DialogError error={result.error} />
+              <Button onClick={() => void result.refetch()} loading={result.isFetching}>
+                {t("Retry")}
+              </Button>
+            </div>
+          ) : reading ? (
+            <>
+              {reading.link ? (
+                <div className="sharing__facts">
+                  <Identity
+                    link={reading.link}
+                    target={target}
+                    name={reading.name}
+                    reference={reference}
+                  />
+                </div>
+              ) : null}
+              {reading.preview ? <Summary preview={reading.preview} /> : null}
+              {stop ? (
+                <p>
+                  {t(
+                    "This address will stop working for everyone who has it. You can’t undo this.",
+                  )}
+                </p>
+              ) : reading.link ? (
+                <p>{t("The link keeps its address and will run as you.")}</p>
+              ) : null}
+            </>
+          ) : (
+            <Loading label={t("Checking what will be public")}>
+              <SkeletonText lines={3} />
+            </Loading>
+          )}
+          {action.kind === "make" ? (
+            <>
+              <Field label={t("Label")}>
+                <TextField
+                  disabled={submit.busy}
+                  value={label}
+                  maxLength={255}
+                  placeholder={t("Board pack")}
+                  onChange={(e) => setLabel(e.currentTarget.value)}
+                />
+              </Field>
+              <div className="sharing__options">
+                <Field label={t("Ends at midnight UTC")} optional error={endError}>
+                  <DateField
+                    ref={end}
+                    disabled={submit.busy}
+                    day={endDay}
+                    onDayChange={(day) => {
+                      setEndDay(day);
+                      setEndError(undefined);
+                    }}
+                  />
+                </Field>
+                <Field label={t("Refresh data after")}>
+                  <Select
+                    disabled={submit.busy}
+                    value={String(lifetime)}
+                    onValueChange={(value) =>
+                      setLifetime(PUBLIC_LIFETIMES.find((n) => String(n) === value) ?? 60)
+                    }
+                    options={PUBLIC_LIFETIMES.map((n) => ({
+                      label: freshness(n),
+                      value: String(n),
+                    }))}
+                  />
+                </Field>
+              </div>
+            </>
+          ) : null}
+          <DialogError error={submit.error} />
+          <DialogFooter>
+            <Button disabled={submit.busy} onClick={close}>
+              {t("Cancel")}
+            </Button>
+            <Button
+              variant={stop ? "danger" : "primary"}
+              loading={submit.busy}
+              disabled={!reading || result.isError || (!link && !label.trim())}
+              onClick={send}
+            >
+              {verb}
+            </Button>
+          </DialogFooter>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+function Summary({ preview }: { preview: PublicPreview }) {
+  return (
+    <div className="sharing__summary">
+      {!preview.link || preview.target.kind === "dashboard" ? (
+        <strong>
+          {preview.link ? null : preview.name}
+          {preview.target.kind === "dashboard" ? (
+            <>
+              {preview.link ? null : " · "}
+              {preview.cards === 1 ? t("1 card") : t("{count} cards", { count: preview.cards })}
+            </>
+          ) : null}
+        </strong>
+      ) : null}
+      {preview.tables.length ? (
+        <p>{t("Reads {tables}", { tables: preview.tables.join(", ") })}</p>
+      ) : null}
+      {preview.changes.length ? (
+        <ul>
+          {preview.changes.map((word) => (
+            <li key={word}>{word}</li>
+          ))}
+        </ul>
+      ) : null}
+      {preview.queries.length ? (
+        <div>
+          {preview.queries.map((query) => (
+            <QueryDifference key={query.id} name={query.name} query={query} />
+          ))}
+        </div>
+      ) : null}
+      {preview.omitted.length ? (
+        <p className="sharing__change">
+          {t("Left out because they can’t be shared · {names}", {
+            names: preview.omitted.join(", "),
+          })}
+        </p>
+      ) : null}
+      <p>
+        {t(
+          "Anyone with the link can see the data you see here, including other values they can choose in the filters.",
+        )}
+      </p>
+    </div>
+  );
+}

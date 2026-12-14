@@ -41,12 +41,20 @@ const POLICY: readonly (readonly [string, readonly string[]])[] = [
 ];
 
 /**
- * The content security policy of a response; a page's `styleNonce`, which
- * must be base64 text, is added to `style-src`.
+ * The content security policy of a response. A page's `styleNonce`, which
+ * must be base64 text, is added to `style-src`; the tile origins of the
+ * street map the page received (`baseMap`) are added to `img-src`; the
+ * sites that may frame a visitor's page (`frameSites`), when there are
+ * any, stand in place of `frame-ancestors 'none'`.
  */
-export function contentSecurityPolicy(styleNonce?: string, map?: BaseMap): string {
-  const images = map ? tileOrigins(map) : [];
+export function contentSecurityPolicy(
+  styleNonce?: string,
+  page: { baseMap?: BaseMap; frameSites?: readonly string[] } = {},
+): string {
+  const images = page.baseMap ? tileOrigins(page.baseMap) : [];
   return POLICY.map(([directive, sources]) => {
+    if (directive === "frame-ancestors" && page.frameSites?.length)
+      return `frame-ancestors ${page.frameSites.join(" ")}`;
     const all = [...sources];
     if (directive === "style-src" && styleNonce) all.push(`'nonce-${styleNonce}'`);
     if (directive === "img-src") all.push(...images);
@@ -65,9 +73,19 @@ export function securityHeaders(config: Config): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     await others(c, next);
     // Written after the handler, which is what makes a page's nonce.
+    const sites = c.get("frameSites");
+    if (c.req.path === "/public" || c.req.path.startsWith("/api/v1/public/")) {
+      c.res.headers.set("X-Robots-Tag", "noindex, nofollow");
+      c.res.headers.set("Referrer-Policy", "no-referrer");
+      c.res.headers.set("Cache-Control", "no-store");
+      if (sites?.length) c.res.headers.delete("X-Frame-Options");
+    }
     c.res.headers.set(
       "Content-Security-Policy",
-      contentSecurityPolicy(c.get("styleNonce"), c.get("baseMap")),
+      contentSecurityPolicy(c.get("styleNonce"), {
+        baseMap: c.get("baseMap"),
+        frameSites: sites,
+      }),
     );
   };
 }
