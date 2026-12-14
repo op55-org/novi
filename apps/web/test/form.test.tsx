@@ -90,6 +90,8 @@ describe("Form", () => {
     await act(async () => finish?.());
     expect(screen.queryByRole("option", { name: "Earlier" })).toBeNull();
     await user.keyboard("{Enter}");
+    expect(sent).toEqual({});
+    await user.keyboard("{ArrowDown}{Enter}");
     expect(sent).toEqual({ book: "Current" });
   });
 

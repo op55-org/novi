@@ -29,10 +29,19 @@
   |expect=text=/Novi cannot describe the table Shopp in eu-west-1/
   |expect-none=role=button[name="Connect anyway"]|shot=misnamed
   |click=role=button[name="Remove Shopp"]
+  |click=role=combobox[name="Table names"]|fill=role=combobox[name="Search or type a name"]::Shop\nEvents, Shop|press=Enter
+  |click=role=button[name="Remove Shop" s]|click=role=button[name="Remove Events" s]
   |click=role=combobox[name="Table names"]|expect=role=option[name="Events"]
   |expect=role=option[name="Shop"]|shot=table-list|click=role=option[name="Shop"]
   |click=role=combobox[name="Table names"]|click=role=option[name="Events"]
   |expect=role=button[name="Remove Shop"]|expect=role=button[name="Remove Events"]
+  |click=role=combobox[name=/Split tables/]
+  |fill=role=combobox[name="Search or type a name"]::Inventory_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  |expect=role=option[name=/Inventory_/]
+  |eval=(() => { const list = document.querySelector('[role=listbox]'); if (list.scrollWidth > list.clientWidth) throw new Error("The long choice does not fit."); })()
+  |press=Enter|expect=role=textbox[name=/Split by attribute.*Inventory_/]
+  |eval=(() => { if (document.documentElement.scrollWidth > innerWidth) throw new Error("The split widens the page."); })()
+  |click=role=button[name=/Remove Inventory_/]
   |click=role=combobox[name=/Split tables/]|click=role=option[name="Shop"]
   |fill=role=textbox[name=/Split by attribute.*Shop/]::type|shot=chosen-tables
   |click=role=button[name="Test connection"]|expect=text=Connected

@@ -3,9 +3,12 @@ import {
   type FormChoices,
   type FormList,
   type ListedControl,
+  type ListedFormat,
+  type ListedRow,
+  listedRows,
 } from "@novi/core";
 import { markBlanks } from "@novi/query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../i18n/index.ts";
 import { Combobox } from "./Combobox.tsx";
 import { EntryList } from "./Entries.tsx";
@@ -23,20 +26,20 @@ export type AskForChoices = (
 
 interface Props {
   list: FormList;
-  names: string[];
-  multiple: boolean;
+  rows: ListedRow[];
+  format: ListedFormat;
   listLabel: string;
   placeholder?: string;
   ask: AskForChoices | undefined;
   disabled: boolean | undefined;
-  onChange: (names: string[]) => void;
+  onChange: (rows: ListedRow[]) => void;
 }
 
 /** Select a name or enter one, with the same keyboard and search field for both. */
 export function ListedChoices({
   list,
-  names,
-  multiple,
+  rows,
+  format,
   listLabel,
   ask,
   disabled,
@@ -46,9 +49,10 @@ export function ListedChoices({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [retry, setRetry] = useState(0);
+  const searchRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
   const request = useMemo(
     () =>
-      open && !disabled && ask && search.length <= FORM_CHOICE_LENGTH
+      open && !disabled && ask && search.length <= FORM_CHOICE_LENGTH && !/[\r\n]/.test(search)
         ? { ask, list, search, retry }
         : null,
     [ask, list, open, disabled, search, retry],
@@ -79,43 +83,50 @@ export function ListedChoices({
   }, [request]);
   // A render can precede the old effect's cleanup. Never show its options under the new search.
   const page = answer?.request === request ? answer.page : undefined;
+  const names = useMemo(() => rows.map((row) => row.name), [rows]);
   const available = useMemo(
-    () => page?.choices.filter((name) => !names.includes(name)) ?? [],
-    [page, names],
+    () => listedRows(format, page?.choices ?? [], names).map((row) => row.name),
+    [page, names, format],
   );
   const { shown, hasMore, more } = useShownPart(available);
-  // Enter must keep the typed value when a reply arrives with a partial match first.
-  const options = shown
-    .filter((name) => name !== search)
-    .map((value) => ({ value, label: markBlanks(value) }));
-  if (search !== "" && !names.includes(search)) {
+  const options = shown.map((value) => ({ value, label: markBlanks(value) }));
+  const typed = listedRows(format, search, names);
+  const duplicate = typed.length === 0 && listedRows(format, search).length > 0;
+  if (typed.length && !shown.includes(search)) {
     const name = markBlanks(search);
-    options.unshift({
+    options.push({
       value: search,
-      label: available.includes(search) ? name : t("Use “{name}”", { name }),
+      label:
+        typed.length > 1
+          ? t("Add {count} names", { count: typed.length })
+          : t("Use “{name}”", { name }),
     });
   }
   return (
     <div className="ui-entries">
       <EntryList
-        entries={names.map((text, index) => ({ key: String(index), text }))}
+        entries={names.map((text) => ({ key: text, text }))}
         listLabel={listLabel}
         removeLabel={(name) => t("Remove {name}", { name })}
         disabled={disabled}
-        onRemove={(key) => onChange(names.filter((_, index) => String(index) !== key))}
+        onRemove={(key) => onChange(rows.filter((row) => row.name !== key))}
       />
       <Combobox
         value={null}
-        onValueChange={(name) => onChange(multiple ? [...names, name] : [name])}
+        entry={{ multiple: format.multiple, searchRef }}
+        onValueChange={(text) => {
+          const added = text === search ? typed : listedRows(format, text, names);
+          if (added.length) onChange(format.multiple ? [...rows, ...added] : added);
+        }}
         options={options}
         onOpenChange={setOpen}
         onSearch={setSearch}
         searchLabel={t("Search or type a name")}
-        emptyText={page === null ? null : request && !page ? t("Loading…") : t("Type a name")}
+        emptyText={request && !page ? t("Loading…") : t("Type a name")}
         placeholder={
           names.length === 0
             ? (placeholder ?? t("Choose or type a name"))
-            : multiple
+            : format.multiple
               ? t("Add another")
               : t("Change")
         }
@@ -133,6 +144,10 @@ export function ListedChoices({
                 ? t("More choices available")
                 : t("{count} more", { count: page.more })}
             </p>
+          ) : duplicate ? (
+            <p role="status" className="ui-listbox__empty">
+              {t("Already chosen")}
+            </p>
           ) : null
         }
       />
@@ -140,7 +155,7 @@ export function ListedChoices({
   );
 }
 
-/** A form's text representation. Split the first colon only, since a detail may contain others. */
+/** The setting stores rows on lines. A row and its own detail always move together. */
 export function ListedSetting({
   control,
   value,
@@ -154,21 +169,8 @@ export function ListedSetting({
   disabled: boolean | undefined;
   onChange: (value: string) => void;
 }) {
-  const rows = useMemo(() => {
-    const lines = control.multiple ? value.split(control.commas ? /[\n,]/ : "\n") : [value];
-    return lines
-      .filter((line) => line.trim() !== "")
-      .map((line) => {
-        const at = control.detailLabel ? line.indexOf(":") : -1;
-        const name = at < 0 ? line : line.slice(0, at);
-        return {
-          name: control.commas || control.detailLabel ? name.trim() : name,
-          detail: at < 0 ? "" : line.slice(at + 1).trimStart(),
-        };
-      });
-  }, [control, value]);
-  const names = useMemo(() => rows.map((row) => row.name), [rows]);
-  const write = (items: typeof rows) =>
+  const rows = useMemo(() => listedRows(control, value), [control, value]);
+  const write = (items: ListedRow[]) =>
     onChange(
       items
         .map((row) => (control.detailLabel ? `${row.name}: ${row.detail}` : row.name))
@@ -179,24 +181,26 @@ export function ListedSetting({
       <ListedChoices
         list={control}
         listLabel={control.label}
-        names={names}
-        multiple={control.multiple}
+        rows={rows}
+        format={control}
         ask={ask}
         disabled={disabled}
-        onChange={(next) =>
-          write(next.map((name) => rows.find((row) => row.name === name) ?? { name, detail: "" }))
-        }
+        onChange={write}
       />
       {control.detailLabel
-        ? rows.map((row, index) => (
-            <Field key={index} label={`${control.detailLabel} · ${row.name}`}>
+        ? rows.map((row) => (
+            <Field
+              key={row.name}
+              className="ui-entry-detail"
+              label={`${control.detailLabel} · ${row.name}`}
+            >
               <TextField
                 value={row.detail}
                 disabled={disabled}
                 onChange={(event) =>
                   write(
-                    rows.map((item, at) =>
-                      at === index ? { ...item, detail: event.target.value } : item,
+                    rows.map((item) =>
+                      item === row ? { ...item, detail: event.target.value } : item,
                     ),
                   )
                 }

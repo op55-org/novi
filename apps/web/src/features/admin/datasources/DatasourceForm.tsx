@@ -7,6 +7,7 @@ import {
   type FormSpec,
   type FormValue,
   isNoviError,
+  listedRows,
   type RouteInput,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -99,9 +100,12 @@ interface Draft {
   schemaTyping: string;
 }
 
+const SCHEMAS = { multiple: true };
+
 /** The schemas a draft names, as the API takes them: null for every schema. */
 function schemasOf(draft: Pick<Draft, "schemas" | "schemaTyping">): string[] | null {
-  const names = draft.schemaTyping === "" ? draft.schemas : [...draft.schemas, draft.schemaTyping];
+  const added = listedRows(SCHEMAS, draft.schemaTyping, draft.schemas);
+  const names = [...draft.schemas, ...added.map((row) => row.name)];
   return names.length === 0 ? null : names;
 }
 
@@ -793,6 +797,10 @@ function AdvancedSettings({
   change: (patch: Partial<Draft>) => void;
   errors: Record<string, string>;
 }) {
+  const schemaRows = useMemo(
+    () => draft.schemas.map((name) => ({ name, detail: "" })),
+    [draft.schemas],
+  );
   const zones = useMemo(
     () => [
       { value: "", label: t("UTC (the default)") },
@@ -848,27 +856,23 @@ function AdvancedSettings({
           <ListedChoices
             list={engine.schemaChoices}
             ask={choices}
-            multiple
-            names={draft.schemas}
+            format={SCHEMAS}
+            rows={schemaRows}
             listLabel={t("Schemas Novi reads")}
             placeholder={t("All schemas")}
             disabled={disabled}
-            onChange={(schemas) => change({ schemas })}
+            onChange={(rows) => change({ schemas: rows.map((row) => row.name) })}
           />
         </Field>
       ) : engine.capabilities.schemas ? (
         <Field label={t("Schemas")} help={t("Enter adds another schema.")} error={errors.schemas}>
           <Entries
-            // Names can repeat only until the server refuses them, so each is keyed by its place.
-            entries={draft.schemas.map((text, index) => ({ key: String(index), text }))}
+            lines
+            entries={draft.schemas.map((text) => ({ key: text, text }))}
             typing={draft.schemaTyping}
             onTyping={(schemaTyping) => change({ schemaTyping })}
-            onAdd={() =>
-              change({ schemas: [...draft.schemas, draft.schemaTyping], schemaTyping: "" })
-            }
-            onRemove={(key) =>
-              change({ schemas: draft.schemas.filter((_, index) => String(index) !== key) })
-            }
+            onAdd={() => change({ schemas: schemasOf(draft) ?? [], schemaTyping: "" })}
+            onRemove={(key) => change({ schemas: draft.schemas.filter((name) => name !== key) })}
             listLabel={t("Schemas Novi reads")}
             removeLabel={(schema) => t("Remove {schema}", { schema })}
             field={{

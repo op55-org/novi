@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { engine } from "./engines.ts";
@@ -122,5 +122,66 @@ describe("a form's listed choices", () => {
     await waitFor(() => expect(delayed.count()).toBe(1));
     view.unmount();
     expect(delayed.count()).toBe(0);
+  });
+
+  it("only takes a suggestion after a key or pointer moves there, including after reopening", async () => {
+    const { api, user } = await editing();
+    api.choices = ["orders", "ordersArchive", "ordersHistory"];
+    await user.click(picker());
+    const search = screen.getByRole("combobox", { name });
+    await user.type(search, "orders");
+    await screen.findByRole("option", { name: "ordersArchive" });
+    expect(search.hasAttribute("aria-activedescendant")).toBe(false);
+    expect(screen.getByText("Already chosen")).toBeTruthy();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("button", { name: "Remove ordersArchive" })).toBeNull();
+    await user.click(picker());
+    await screen.findByRole("option", { name: "ordersArchive" });
+    await user.keyboard("{ArrowUp}{Escape}");
+    await user.click(picker());
+    const last = await screen.findByRole("option", { name: "ordersHistory" });
+    const again = screen.getByRole("combobox", { name });
+    expect(again.hasAttribute("aria-activedescendant")).toBe(false);
+    fireEvent.mouseMove(last);
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Remove ordersHistory" })).toBeTruthy();
+    await user.click(picker());
+    await user.keyboard("ord");
+    await screen.findByRole("option", { name: "ordersArchive" });
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(screen.getByRole("button", { name: "Remove ordersArchive" })).toBeTruthy();
+  });
+
+  it("reads pasted lines and commas once and keeps each split's attribute with its table", async () => {
+    const { api, user } = await editing();
+    await user.click(picker());
+    await user.paste(" Shop, sales\r\nEvents\nShop");
+    await user.keyboard("{Enter}");
+    const splits = screen.getByRole("combobox", { name: /Split tables/ });
+    await user.click(splits);
+    await user.paste("Shop: type:kind\n Shop : another\nEvents:  type,kind:code ");
+    await user.keyboard("{Enter}");
+    const shop = () =>
+      screen.getByRole<HTMLInputElement>("textbox", { name: /Split by attribute.*Shop/ });
+    const events = () =>
+      screen.getByRole<HTMLInputElement>("textbox", { name: /Split by attribute.*Events/ });
+    expect(shop().value).toBe("type:kind");
+    expect(events().value).toBe(" type,kind:code ");
+    await user.click(splits);
+    await user.keyboard(" Shop {Enter}");
+    expect(shop().value).toBe("type:kind");
+    fireEvent.change(events(), { target: { value: " new,name:code " } });
+    const list = screen.getByRole("list", { name: "Split tables" });
+    await user.click(within(list).getByRole("button", { name: "Remove Shop" }));
+    expect(events().value).toBe(" new,name:code ");
+    await user.click(screen.getByRole("button", { name: "Test connection" }));
+    await waitFor(() =>
+      expect(api.callsTo("POST", /datasources\/test$/)[0]?.body).toMatchObject({
+        settings: {
+          tableNames: "orders\nsales\nproducts\nShop\nEvents",
+          splits: "orders: type:kind\nsales: kind\nEvents:  new,name:code ",
+        },
+      }),
+    );
   });
 });

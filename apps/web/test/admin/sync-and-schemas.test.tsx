@@ -189,4 +189,40 @@ describe("the schemas a source syncs", () => {
     expect(screen.queryByRole("textbox", { name: "Schemas" })).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Schemas" })).toBeNull();
   });
+
+  it.each(["postgres", "duckdb"])(
+    "reads exact names on separate lines for %s and ignores repeats",
+    async (id) => {
+      const user = userEvent.setup();
+      const api = new FakeNovi();
+      const source = savedSource(engine(id), {
+        settings:
+          id === "postgres"
+            ? { host: "db.internal", database: "shop", user: "reader", tls: "require" }
+            : { path: "/data/shop.duckdb" },
+        schemas: ["Hotel"],
+      });
+      api.choices = ["Hotel", "HotelAudits"];
+      api.seed(source);
+      openApp(`/admin/datasources/${source.id}`, api);
+      await user.click(await screen.findByRole("button", { name: "Advanced options" }));
+      if (id === "postgres") {
+        const picker = screen.getByRole("combobox", { name: "Schemas" });
+        await user.click(picker);
+        await user.keyboard("Hotel");
+        await screen.findByRole("option", { name: "HotelAudits" });
+        await user.keyboard("{Enter}");
+        expect(screen.queryByRole("button", { name: "Remove HotelAudits" })).toBeNull();
+        await user.click(picker);
+      } else {
+        await user.click(screen.getByRole("textbox", { name: "Schemas" }));
+      }
+      await user.paste(" sales,west \nHotel\r\n:ops\n:ops");
+      await user.keyboard("{Enter}");
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() =>
+        expect(api.sources.get(source.id)?.schemas).toEqual(["Hotel", " sales,west ", ":ops"]),
+      );
+    },
+  );
 });

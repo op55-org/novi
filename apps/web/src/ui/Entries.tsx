@@ -2,7 +2,7 @@ import "./Entries.css";
 import { markBlanks } from "@novi/query";
 import { X } from "lucide-react";
 import { IconButton } from "./IconButton.tsx";
-import { TextField, type TextFieldProps } from "./TextField.tsx";
+import { TextArea, TextField, type TextFieldProps } from "./TextField.tsx";
 
 /** One value among entries: its text, and a key that stays its own while others come and go. */
 export interface Entry {
@@ -23,7 +23,12 @@ export interface EntriesProps {
   /** Names the button that removes an entry, from its text. */
   removeLabel: (text: string) => string;
   /** The field's own properties: its name, placeholder, validity, description. */
-  field?: Omit<TextFieldProps, "value" | "onChange" | "onKeyDown">;
+  field?: Pick<
+    TextFieldProps,
+    "placeholder" | "invalid" | "aria-label" | "aria-describedby" | "disabled"
+  >;
+  /** Preserve line breaks until the caller reads the names on Enter. */
+  lines?: boolean;
 }
 
 /**
@@ -41,7 +46,9 @@ export function Entries({
   listLabel,
   removeLabel,
   field,
+  lines,
 }: EntriesProps) {
+  const Input = lines ? TextArea : TextField;
   return (
     <div className="ui-entries">
       <EntryList
@@ -50,14 +57,21 @@ export function Entries({
         removeLabel={removeLabel}
         onRemove={onRemove}
       />
-      <TextField
+      <Input
+        rows={lines ? 1 : undefined}
         autoComplete="off"
         spellCheck={false}
         {...field}
         value={typing}
         onChange={(event) => onTyping(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key !== "Enter" || typing === "") return;
+          if (
+            event.key !== "Enter" ||
+            typing === "" ||
+            (lines && event.shiftKey) ||
+            event.nativeEvent.isComposing
+          )
+            return;
           event.preventDefault();
           onAdd();
         }}

@@ -67,18 +67,23 @@ export function listedRow(format: ListedFormat, line: string): ListedRow {
 }
 
 /** Compare names as the service does, keeping the spelling of the first one entered. */
-export function listedKey(format: ListedFormat, name: string): string {
+function listedKey(format: ListedFormat, name: string): string {
   return format.ignoreCase ? name.toLowerCase() : name;
 }
 
-/** Entries in a typed or stored list, skipping blanks, repeats and names already chosen. */
+/** Read stored or typed text, or separate service choices. Keep each unchosen name once. */
 export function listedRows(
   format: ListedFormat,
-  text: string,
+  text: string | readonly string[],
   chosen: readonly string[] = [],
 ): ListedRow[] {
   const seen = new Set(chosen.map((name) => listedKey(format, name)));
-  const lines = format.multiple ? text.split(format.commas ? /[\r\n,]/ : /[\r\n]/) : [text];
+  const lines =
+    typeof text !== "string"
+      ? text
+      : format.multiple
+        ? text.split(format.commas ? /[\r\n,]/ : /[\r\n]/)
+        : [text];
   const rows: ListedRow[] = [];
   for (const line of lines) {
     const row = listedRow(format, line);

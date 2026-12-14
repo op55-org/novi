@@ -443,6 +443,10 @@ their database name if the schema is the same too. New rows keep the active choi
 place, even when a slower group arrives above it. On a touch screen a
 choice and its expand button each have at least 44 px to press.
 
+On a form that also accepts typed names, Enter adds exactly what was
+typed unless the person moved to a suggestion. A repeated name stays
+chosen once. Paste several lines or use Shift and Enter between names.
+
 A refusal withdraws the table’s fields and any list offering it, including
 recent choices, until the server answers again. A result kept on screen
 from before the refusal is out of date and cannot be used.
