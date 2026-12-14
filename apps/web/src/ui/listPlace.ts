@@ -11,7 +11,9 @@ const adjusted = new WeakMap<Element, number>();
 
 /** A correction to the person's place does not ask for another part. */
 export function movedByList(root: Element) {
-  return adjusted.get(root) === root.scrollTop;
+  if (adjusted.get(root) === root.scrollTop) return true;
+  adjusted.delete(root);
+  return false;
 }
 
 /**

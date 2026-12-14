@@ -31,6 +31,7 @@ it("keeps final labels distinct even when a display name includes qualifiers", (
   for (const order of [tables, tables.toReversed()]) {
     const labels = order.map(tableNames(order)).map((words) => words.label);
     expect(new Set(labels).size).toBe(3);
+    expect(labels).toContain("Mirror (no_key) (has spaces)");
   }
   expect(databaseName({ schema: "a.b", name: "c" })).toBe('"a.b".c');
   expect(databaseName({ schema: "a", name: "b.c" })).toBe('a."b.c"');

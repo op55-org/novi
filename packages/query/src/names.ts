@@ -152,13 +152,17 @@ export function tableNames(
   // Reserve the final wording, including every qualifier we have added.
   const labels = new Map<string, ReturnType<typeof describe>>();
   const taken = new Set<string>();
+  const described = tables.map(describe);
+  const counts = new Map<string, number>();
+  for (const { label } of described) counts.set(label, (counts.get(label) ?? 0) + 1);
   const identity = (table: ListedTable) =>
     JSON.stringify([table.datasourceId, table.schema, table.name]);
-  for (const table of tables) {
+  for (const [index, table] of tables.entries()) {
     const id = identity(table);
     if (labels.has(id)) continue;
-    let words = describe(table);
-    for (let n = 1; taken.has(words.label); n++) {
+    let words = described[index] ?? describe(table);
+    const collides = (counts.get(words.label) ?? 0) > 1;
+    for (let n = 1; (n === 1 && collides) || taken.has(words.label); n++) {
       const detail = [
         sources.get(table.datasourceId),
         databaseName(table),
