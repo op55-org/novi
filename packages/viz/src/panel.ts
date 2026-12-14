@@ -27,6 +27,8 @@ export type PanelVisibility =
 export interface PanelState<C extends VizColumn = VizColumn> {
   panel: SettingsPanel;
   resources?: VizResources;
+  /** A control may explain why its resource cannot be used here. */
+  settingHelp?: Readonly<Record<string, string>> | undefined;
   /** The result's columns. */
   columns: readonly C[];
   /** The result's statistics (`resultStats`): what a picker offers may depend on its values. */
@@ -50,7 +52,12 @@ export function shownWhen<C extends VizColumn>(
   control: PanelControl,
   context: PanelState<C>,
 ): boolean {
-  if ("requires" in control && control.requires && !context.resources?.[control.requires])
+  if (
+    "requires" in control &&
+    control.requires &&
+    !context.resources?.[control.requires] &&
+    !context.settingHelp?.[control.key]
+  )
     return false;
   const when = "visibleWhen" in control ? control.visibleWhen : undefined;
   if (when !== undefined) {

@@ -4125,16 +4125,19 @@ grouping only, so it has no ramp to make logarithmic.
 
 **Street maps under points.** The page supplies its
 [configured service](#content-security-policy) through `VizContext`.
-The panel shows controls requiring an instance resource only where the
-page has it. A question or card stores only the choice to show the
-street map, on by default when available. It never carries a service
-address or credit.
+A drawing can give its panel a line of help for a setting that cannot
+apply, including when a resource is missing. A question or card stores
+only the choice to show the street map, on by default when available.
+It never carries a service address or credit.
 
 - An interactive map can use tiles when every point drawn lies within
   80° of the equator. Omitted rows do not decide the projection.
-  A tiled map uses Mercator even for the world, clips a regional
-  margin at the band, and leaves the country layer out. Without tiles,
-  a world view uses Equal Earth.
+  A tiled map uses Mercator even for the world and leaves the country
+  layer out. A regional view centers and pads the points in the
+  projection's plane, so the toolbar zooms around their middle. The
+  minimum span is 256 pixels at level 12, or seven levels below the
+  service's deepest level if that is closer. Without tiles, a world
+  view uses Equal Earth.
 - The page hands Herceg only the active theme's address, after checking
   it against the [viewer's origin](running.md#street-map-services).
   A tiled chart waits for its first frame until it is in the viewport,

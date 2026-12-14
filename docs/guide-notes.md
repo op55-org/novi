@@ -96,7 +96,7 @@ the screen they belong to.
 | Gauge: Bands | Colored ranges of the dial, each up to its end. |
 | Pie: Smallest slice | A share of the whole (0.02 is 2%). Smaller slices join "Other". |
 | Histogram: Height | Empty counts rows. |
-| Map of points · Street map | Shown and on by default when an administrator [sets up street maps](#street-maps). Turn it off for country outlines. |
+| Map of points · Street map | On by default. Turn it off for country outlines. It says when the points are too near a pole or an administrator needs to [set up street maps](#street-maps). |
 
 On a street map, drag to pan. Hold Control or Command and scroll to
 zoom. The wheel alone scrolls the page. Use the map's buttons, or

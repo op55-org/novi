@@ -85,6 +85,9 @@ describe("places at the edges of the world", () => {
         fit: "world",
       });
       expect(Boolean(drawing.options.basemap)).toBe(tiled);
+      expect(drawing.settingHelp?.showBaseMap).toBe(
+        tiled ? undefined : "Street maps only cover points within 80° of the equator.",
+      );
       expect(drawing.options.marks.map((mark) => specOf(mark)?.id)).toEqual(
         tiled ? ["points"] : ["countries", "points"],
       );
@@ -92,23 +95,39 @@ describe("places at the edges of the world", () => {
     }
   });
 
-  it("clips a margin near the edge of the band and ignores a row with no longitude", async () => {
-    const result = places([
-      [79, 10],
-      [89, 200],
-    ]);
-    const { drawing } = await draw("map", result, {}, { ...interactiveContext(), baseMap });
-    if (drawing.kind !== "chart") throw new Error("not a chart");
-    expect(drawing.options.projection).toEqual({
-      type: "mercator",
-      fit: [
-        [4, 75.5],
-        [16, 80],
-      ],
-    });
-    expect(drawing.options.basemap).toBeDefined();
-    expect(account(drawing, result).shown).toEqual([{ mark: "points", rows: 1, left: 1 }]);
-  });
+  it.each([
+    [42.44, 18.54, 19],
+    [-80, -180, 22],
+    [79.998, 179.995, 19],
+    [10, 179.997, 19],
+  ] as const)(
+    "centers %s in the Mercator plane down to street level",
+    async (latitude, longitude, maxZoom) => {
+      const result = places([
+        [latitude, longitude],
+        [latitude + 0.002, longitude + 0.005 > 180 ? longitude + 0.005 - 360 : longitude + 0.005],
+        [89, 200],
+      ]);
+      const { drawing } = await draw(
+        "map",
+        result,
+        {},
+        { ...interactiveContext(), baseMap: { ...baseMap, maxZoom, tileSize: 256 } },
+      );
+      if (drawing.kind !== "chart") throw new Error("not a chart");
+      const view = drawing.options.projection;
+      if (typeof view !== "object" || typeof view.fit !== "object")
+        throw new Error("not a regional map");
+      const [[west, south], [east, north]] = view.fit;
+      const y = (degrees: number) => Math.log(Math.tan(Math.PI / 4 + (degrees * Math.PI) / 360));
+      expect(view.centralMeridian).toBeCloseTo(longitude + 0.0025, 10);
+      expect(y(north) + y(south)).toBeCloseTo(y(latitude) + y(latitude + 0.002), 10);
+      expect((east - west + 360) % 360).toBeCloseTo(360 / 2 ** (maxZoom - 7), 10);
+      expect(drawing.options.basemap).toBeDefined();
+      expect(drawing.settingHelp).toBeUndefined();
+      expect(account(drawing, result).shown).toEqual([{ mark: "points", rows: 2, left: 1 }]);
+    },
+  );
 
   const cases: Record<string, readonly (readonly [number, number])[]> = {
     "the equator": [[0, 0]],
@@ -177,7 +196,11 @@ describe("the street map", () => {
     const result = fixtures.customersByCity();
     const interactive = interactiveContext();
     const off = await draw("map", result, { showBaseMap: false }, { ...interactive, baseMap });
-    expect(accountOf(off)).toEqual(accountOf(await draw("map", result, {}, interactive)));
+    const absent = await draw("map", result, {}, interactive);
+    if (absent.drawing.kind !== "chart") throw new Error("not a chart");
+    const { settingHelp, ...drawing } = absent.drawing;
+    expect(settingHelp?.showBaseMap).toMatch(/administrator/);
+    expect(accountOf(off)).toEqual(accountOf({ ...absent, drawing }));
     const plain = await draw("map", result);
     const picture = await draw(
       "map",

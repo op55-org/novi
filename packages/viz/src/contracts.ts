@@ -322,6 +322,8 @@ export interface ChartDrawing {
   options: ChartConfig;
   /** What the chart shows in place of a layer that failed, in English. */
   layerNotice?: string;
+  /** Explanations by setting key when a choice cannot apply to this answer. */
+  settingHelp?: Readonly<Record<string, string>>;
   /** How to replace an interactive layer when an existing drawing is exported directly. */
   imageOptions?: (options: ChartConfig) => ChartConfig;
   /** What differs in a picture, said where it is offered. */

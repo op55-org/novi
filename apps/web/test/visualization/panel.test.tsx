@@ -120,11 +120,12 @@ describe("the order and words of every visualization's panel", () => {
 describe("the panel's fields", () => {
   useBoxes();
 
-  it("offers a street map only with a service, on until turned off", async () => {
+  it("explains a missing street map service and clears the explanation when available", async () => {
     const panel = <Panel result={fixtures.customersByCity()} type="map" start={{}} />;
     const { rerender } = renderWithRegistry(panel);
     await screen.findByText("Legend");
-    expect(screen.queryByRole("switch", { name: /Street map/ })).toBeNull();
+    await screen.findByText("An administrator needs to set up a street map.");
+    expect(screen.getByRole("switch", { name: /Street map/ })).toBeTruthy();
     rerender(
       <VizResourcesContext.Provider
         value={{
@@ -139,6 +140,7 @@ describe("the panel's fields", () => {
       </VizResourcesContext.Provider>,
     );
     const toggle = await screen.findByRole("switch", { name: /Street map/, checked: true });
+    expect(screen.queryByText(/administrator needs to set up/)).toBeNull();
     await userEvent.setup().click(toggle);
     expect(screen.getByRole("switch", { name: /Street map/, checked: false })).toBeTruthy();
   });

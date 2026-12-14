@@ -8,7 +8,6 @@ import {
   type PerColumnControl,
   type PerSeriesControl,
   resolveSettings,
-  type SeriesInfo,
   type SettingIssue,
   type StoredSettings,
   sectionPurpose,
@@ -97,25 +96,27 @@ export function VisualizationSettings({
         : resolveSettings(ready, result.columns, statsOf(result), settings, t),
     [ready, result, settings],
   );
-  const hasSeries =
+  const needsDrawing =
     ready?.panel.sections.some((section) =>
-      section.controls.some((control) => control.kind === "per-series"),
+      section.controls.some(
+        (control) => control.kind === "per-series" || ("requires" in control && control.requires),
+      ),
     ) ?? false;
-  const series = useMemo((): SeriesInfo[] => {
-    if (!hasSeries || ready === null || result === undefined || drawn === null) return [];
-    if (module.status !== "ready") return [];
+  const drawing = useMemo(() => {
+    if (!needsDrawing || ready === null || result === undefined || drawn === null) return;
+    if (module.status !== "ready") return;
     const outcome = module.value.draw(
       ready,
       drawn,
       result,
       settings,
-      { ...SERIES_CONTEXT, timeZone: result.timeZone, locale: locale() },
+      { ...SERIES_CONTEXT, ...resources, timeZone: result.timeZone, locale: locale() },
       statsOf(result),
     );
     return outcome.status === "drawn" && outcome.drawn.drawing.kind === "chart"
-      ? outcome.drawn.drawing.series
-      : [];
-  }, [hasSeries, ready, result, drawn, settings, module]);
+      ? outcome.drawn.drawing
+      : undefined;
+  }, [needsDrawing, ready, result, drawn, settings, module, resources]);
 
   if (implementation.status === "failed") {
     return (
@@ -155,7 +156,8 @@ export function VisualizationSettings({
     panel: ready.panel,
     stored: settings,
     resolved: resolved.settings,
-    series,
+    series: drawing?.series ?? [],
+    settingHelp: drawing?.settingHelp,
     // What was written for a column stays with it (`ColumnControl.owns`).
     set: (path, value) =>
       onChange(

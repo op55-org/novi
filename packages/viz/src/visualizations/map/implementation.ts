@@ -254,18 +254,26 @@ export const implementation: VisualizationImplementation<MapSettings> = {
     ]);
 
     const lat = extent(points.numbers(latitude.name));
-    const lon = extent(points.numbers(longitude.name));
+    const longitudes = points.numbers(longitude.name);
+    const lon = extent(longitudes);
+    const polar = lat && (lat.min < -MERCATOR_BAND || lat.max > MERCATOR_BAND);
+    const unavailable = !context.baseMap
+      ? "An administrator needs to set up a street map."
+      : polar
+        ? "Street maps only cover points within 80° of the equator."
+        : undefined;
     const source =
-      context.mode === "interactive" &&
-      settings.showBaseMap &&
-      lat &&
-      lon &&
-      lat.min >= -MERCATOR_BAND &&
-      lat.max <= MERCATOR_BAND
+      context.mode === "interactive" && settings.showBaseMap && lat && lon && !polar
         ? context.baseMap
         : null;
     const failure = source && context.baseMapFailure;
     const tiles = source && !failure ? streetMap(source, context.width) : null;
+    // A cluster straddling the date line can still fit in one region.
+    // Keep the original extent for the untiled picture.
+    const tiledLon =
+      tiles && lon && lon.max - lon.min > 270
+        ? extent(longitudes.map((x) => (x < 0 ? x + 360 : x)))
+        : lon;
     const outlines = () =>
       geoshape(worldTable(), {
         id: "countries",
@@ -276,7 +284,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
     const options: ChartConfig = {
       ...baseOptions(input, settings),
       fields,
-      projection: projectionFor(lat, lon, tiles !== null),
+      projection: projectionFor(lat, tiledLon, tiles ? source : null),
       ...tiles,
       legend: legendOption(
         settings.legend,
@@ -304,6 +312,9 @@ export const implementation: VisualizationImplementation<MapSettings> = {
       series,
       // The countries are the ground the points stand on, no row of the result.
       annotations: tiles ? [] : ["countries"],
+      ...(unavailable && context.mode === "interactive"
+        ? { settingHelp: { showBaseMap: unavailable } }
+        : {}),
       ...(tiles
         ? {
             pictureNote: "Pictures use country outlines without the street map.",
@@ -315,7 +326,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
             }: ChartConfig) {
               return {
                 ...chart,
-                projection: projectionFor(lat, lon, false),
+                projection: projectionFor(lat, lon, null),
                 marks: [outlines(), ...chart.marks],
               };
             },
@@ -364,19 +375,19 @@ interface Extent {
 function projectionFor(
   lat: Extent | undefined,
   lon: Extent | undefined,
-  tiles: boolean,
+  tiles: BaseMap | null | undefined,
 ): NonNullable<ChartConfig["projection"]> {
   if (lat === undefined || lon === undefined) return { type: "equal-earth", fit: "world" };
   const width = lon.max - lon.min;
   const height = lat.max - lat.min;
   if (width > 90 || height > 50) return { type: tiles ? "mercator" : "equal-earth", fit: "world" };
+  if (tiles) return streetProjection(lat, lon, tiles);
   // A margin of a fifth each way, and at least a region's span (12° by 7°),
   // so points in one country show the country and its neighbors.
   const padX = Math.max(width * 0.2, (12 - width) / 2);
   const padY = Math.max(height * 0.2, (7 - height) / 2);
-  // With tiles, only the margin can be cut to fit the band.
-  const south = tiles ? Math.max(-MERCATOR_BAND, lat.min - padY) : lat.min - padY;
-  const north = tiles ? Math.min(MERCATOR_BAND, lat.max + padY) : lat.max + padY;
+  const south = lat.min - padY;
+  const north = lat.max + padY;
   if (south < -MERCATOR_BAND || north > MERCATOR_BAND) {
     return { type: "equal-earth", fit: "world" };
   }
@@ -390,7 +401,42 @@ function projectionFor(
   };
 }
 
-/** The latitudes a Mercator view may reach, margin and all: short of its 85° limit. */
+// Mercator northing in the same units as longitude, 360 per world.
+const DEGREE = Math.PI / 180;
+const northing = (latitude: number) => Math.asinh(Math.tan(latitude * DEGREE)) / DEGREE;
+const latitudeOf = (y: number) => Math.atan(Math.sinh(y * DEGREE)) / DEGREE;
+
+/** Center in the projected plane, the fixed point of the toolbar's zoom. */
+function streetProjection(
+  lat: Extent,
+  lon: Extent,
+  source: BaseMap,
+): NonNullable<ChartConfig["projection"]> {
+  const south = northing(lat.min);
+  const north = northing(lat.max);
+  const x = (lon.min + lon.max) / 2;
+  const y = (south + north) / 2;
+  // At least a tile at level 12 (about 10 km at the equator). With a
+  // deeper service leave seven doublings to its last level, within the
+  // toolbar's eight even when the short side is only half a tile.
+  const level = Math.max(12, (source.maxZoom ?? 22) - 7) + (source.tileSize === 512 ? 1 : 0);
+  const minimum = 360 / 2 ** level;
+  const halfWidth = Math.max(minimum / 2, 0.7 * (lon.max - lon.min));
+  const halfHeight = Math.max(minimum / 2, 0.7 * (north - south));
+  // Center the cut opposite this region, including points on the date line.
+  const wrap = (longitude: number) =>
+    longitude > 180 ? longitude - 360 : longitude < -180 ? longitude + 360 : longitude;
+  return {
+    type: "mercator",
+    centralMeridian: wrap(x),
+    fit: [
+      [wrap(x - halfWidth), latitudeOf(y - halfHeight)],
+      [wrap(x + halfWidth), latitudeOf(y + halfHeight)],
+    ],
+  };
+}
+
+/** Beyond the band use country outlines so no point is dropped at Mercator's limit. */
 const MERCATOR_BAND = 80;
 
 /** The least and greatest finite values, or undefined for none. */
