@@ -8,25 +8,32 @@ import {
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { pruneHistoryOf } from "../src/content/history.ts";
+import { CLUSTER_DATABASES } from "./support/cluster.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
+import { type FreshDatabase, freshDatabase, testSession, watch } from "./support/postgres.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
-let world: World;
-beforeAll(async () => {
-  world = await buildWorld();
-});
-afterAll(() => world.server.stop());
-
-const create = async () =>
-  world.analyst.ok(questionRoutes.create, {
-    body: { name: "Orders", query: world.orders(), collectionId: world.ids.shared },
+describe.each(CLUSTER_DATABASES)("seeing history and restoring it on %s", (kind) => {
+  let world: World;
+  let database: FreshDatabase | undefined;
+  beforeAll(async () => {
+    database = kind === "postgres" ? await freshDatabase() : undefined;
+    world = await buildWorld(database ? { database: await database.open() } : {});
   });
-const board = async () =>
-  world.analyst.ok(dashboardRoutes.create, {
-    body: { name: "Team", collectionId: world.ids.shared },
+  afterAll(async () => {
+    await world?.server.stop();
+    await database?.drop();
   });
 
-describe("seeing history and restoring it", () => {
+  const create = async () =>
+    world.analyst.ok(questionRoutes.create, {
+      body: { name: "Orders", query: world.orders(), collectionId: world.ids.shared },
+    });
+  const board = async () =>
+    world.analyst.ok(dashboardRoutes.create, {
+      body: { name: "Team", collectionId: world.ids.shared },
+    });
+
   it.each([
     ["viewer", "ordersQuestion", 200, 403],
     ["analyst", "ordersQuestion", 200, 409],
@@ -241,9 +248,24 @@ describe("seeing history and restoring it", () => {
         params,
         body: { revision: 2, version: 1 },
       });
-    expect(
-      (await Promise.all([restore(), restore()])).map((result) => result.status).sort(),
-    ).toEqual([200, 409]);
+    // Hold the row until both requests have validated the same current
+    // revision and are waiting to write. PGlite serializes its transactions.
+    const session = database ? await testSession(database.url) : null;
+    try {
+      await session?.query("begin");
+      await session?.query("select 1 from questions where id=$1 for update", [id]);
+      const requests = [watch(restore()), watch(restore())];
+      if (session) {
+        expect(
+          await session.settledOrWaiting(() => requests.some((request) => request.settled()), 2),
+        ).toBe(false);
+        await session.query("rollback");
+      }
+      const replies = await Promise.all(requests.map((request) => request.promise));
+      expect(replies.map((result) => result.status).sort()).toEqual([200, 409]);
+    } finally {
+      await session?.end();
+    }
     const history = await world.viewer.ok(historyRoutes.list, { params: { kind: "question", id } });
     expect(history.entries.map((row) => row.revision)).toEqual([3, 2, 1]);
     expect(history.entries[0]?.restoredFrom).toBe(history.entries[2]?.at);
