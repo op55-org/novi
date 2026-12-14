@@ -296,14 +296,25 @@ const page: PublicPage = {
     },
   ],
 };
-function visitor() {
+function visitor(state: { page: PublicPage } = { page }) {
   vi.stubGlobal("IntersectionObserver", undefined);
   const wire = new Wire(({ path, body }) => {
-    if (path === visit.page.path) return ok(page);
+    if (path === visit.page.path) return ok(state.page);
+    if (body?.publicationId !== state.page.publicationId)
+      return refuse(409, "conflict", "The page changed.");
+    if (
+      path === visit.values.path &&
+      state.page.parameters.some((p) => p.id === body.filterId && p.values)
+    )
+      return ok({
+        values: [{ value: "North" }],
+        truncated: false,
+        timedOut: false,
+        someFailed: false,
+      });
     if (
       path === visit.run.path &&
-      body?.publicationId === publicationId &&
-      body.cardId === cardId
+      state.page.cards.some((c) => c.id === body.cardId && c.kind === "question")
     ) {
       const params = body.parameters;
       if (
@@ -369,6 +380,115 @@ describe("a visitor", () => {
       expect(init?.credentials).toBe("omit");
       expect(init?.redirect).toBe("error");
     }
+  });
+  it("keeps compatible choices on a card conflict and reloads only once until asked", async () => {
+    const state = { page };
+    const wire = visitor(state);
+    render(<PublicView token={token} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /^Total/ }));
+    await user.type(screen.getByRole("textbox", { name: "Total" }), "9007199254740993");
+    const next = { ...page, publicationId: newId(), name: "After" };
+    state.page = next;
+    await user.click(button("Apply"));
+    await screen.findByRole("heading", { name: "After" });
+    await waitFor(() =>
+      expect(wire.callsTo("POST", /run$/).at(-1)?.body).toMatchObject({
+        publicationId: next.publicationId,
+        parameters: { total: "9007199254740993" },
+      }),
+    );
+    state.page = { ...page, publicationId: newId(), name: "Latest", parameters: [], cards: [] };
+    click("Reset filters");
+    await screen.findByRole("button", { name: "Reload" });
+    expect(wire.callsTo("GET", /page$/)).toHaveLength(2);
+    expect(screen.queryByText("Retry")).toBeNull();
+    click("Reload");
+    await screen.findByRole("heading", { name: "Latest" });
+    expect(wire.callsTo("GET", /page$/)).toHaveLength(3);
+  });
+
+  it("replaces the document on a choices conflict and cancels an older card", async () => {
+    const choice = {
+      id: "region",
+      slug: "region",
+      type: "text" as const,
+      name: "Region",
+      values: { source: "targets" as const },
+    };
+    const state = { page: { ...page, parameters: [...page.parameters, choice] } };
+    const wire = visitor(state);
+    const cards = wire.hold("POST", /run$/);
+    render(<PublicView token={token} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /^Total/ }));
+    await user.type(screen.getByRole("textbox", { name: "Total" }), "58");
+    await user.click(button("Apply"));
+    await waitFor(() => expect(wire.callsTo("POST", /run$/)).toHaveLength(2));
+    const old = wire.fetch.mock.calls.at(-1)?.[1]?.signal;
+    state.page = {
+      ...page,
+      name: "After",
+      publicationId: newId(),
+      parameters: [choice],
+      cards: page.cards.map((c) => (c.kind === "question" ? { ...c, filters: ["region"] } : c)),
+    };
+    await user.click(screen.getByRole("button", { name: /^Region/ }));
+    await screen.findByRole("heading", { name: "After" });
+    expect(old?.aborted).toBe(true);
+    await waitFor(() => expect(cards.count()).toBe(1));
+    cards.end();
+    expect(screen.queryByRole("button", { name: /^Total/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Region/ }));
+    await screen.findByText("North");
+    expect(wire.callsTo("POST", /values$/).at(-1)?.body).toMatchObject({
+      publicationId: state.page.publicationId,
+      parameters: {},
+    });
+    expect(wire.callsTo("GET", /page$/)).toHaveLength(2);
+  });
+
+  it("offers Reload when the replacement document fails, then respects revocation", async () => {
+    const state = { page };
+    const wire = visitor(state);
+    const held = wire.hold("GET", /page$/);
+    render(<PublicView token={token} />);
+    await waitFor(() => expect(held.count()).toBe(1));
+    state.page = { ...page, publicationId: newId() };
+    wire.interrupt("GET", /page$/, () => refuse(503, "unavailable", "Busy."));
+    held.end();
+    await screen.findByRole("button", { name: "Reload" });
+    expect(screen.getByText(/page changed/)).toBeTruthy();
+    wire.interrupt("GET", /page$/, () => refuse(404, "not-found", CLOSED_LINK));
+    click("Reload");
+    await screen.findByText(CLOSED_LINK);
+    expect(wire.callsTo("GET", /page$/)).toHaveLength(3);
+  });
+
+  it("coalesces simultaneous conflicts and disowns late answers in the same publication", async () => {
+    const original = page.cards[0];
+    if (original?.kind !== "question") throw new Error("Missing card");
+    const state = {
+      page: {
+        ...page,
+        cards: [original, { ...original, id: newId(), title: "Second", x: 6 }],
+      } as PublicPage,
+    };
+    const wire = visitor(state);
+    const doc = wire.hold("GET", /page$/);
+    const runs = wire.hold("POST", /run$/);
+    render(<PublicView token={token} />);
+    await waitFor(() => expect(doc.count()).toBe(1));
+    state.page = { ...page, name: "After", publicationId: newId() };
+    doc.release();
+    await waitFor(() => expect(runs.count()).toBe(2));
+    runs.release(1);
+    await waitFor(() => expect(doc.count()).toBe(1));
+    expect(runs.count()).toBe(0);
+    runs.end();
+    doc.end();
+    await screen.findByRole("heading", { name: "After" });
+    expect(wire.callsTo("GET", /page$/)).toHaveLength(2);
   });
   it("waits for a manual retry on busy and replaces everything when the link closes", async () => {
     const wire = visitor();

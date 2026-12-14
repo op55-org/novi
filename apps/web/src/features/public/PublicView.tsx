@@ -2,6 +2,7 @@ import "../dashboards/dashboard.css";
 import "./public.css";
 import {
   CLOSED_LINK,
+  col,
   isNoviError,
   NoviError,
   type ParameterValues,
@@ -9,6 +10,7 @@ import {
   type ResultSet,
   visitorRoutes,
 } from "@novi/core";
+import { parameterFilter } from "@novi/query";
 import { builtinVisualizations, createVisualizationRegistry } from "@novi/viz";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -34,6 +36,9 @@ type Question = Extract<PublicPage["cards"][number], { kind: "question" }>;
 /** One isolated client per fragment. The token is never in a URL, a query key or persistent storage. */
 export function PublicView({ token }: { token: string }) {
   const [closed, setClosed] = useState(false);
+  const [reading, setReading] = useState({ number: 0, automatic: false, blocked: false });
+  const reload = () =>
+    setReading((r) => ({ number: r.number + 1, automatic: false, blocked: false }));
   const [client] = useState(
     () =>
       new QueryClient({
@@ -48,8 +53,8 @@ export function PublicView({ token }: { token: string }) {
       }),
   );
   const [registry] = useState(() => createVisualizationRegistry(builtinVisualizations()));
-  const [api] = useState(() =>
-    createApiClient({
+  const [api] = useState(() => {
+    const visitor = createApiClient({
       fetch: async (url, init) => {
         const headers = new Headers(init?.headers);
         headers.set("X-Novi-Link", token);
@@ -60,11 +65,20 @@ export function PublicView({ token }: { token: string }) {
           redirect: "error",
           cache: "no-store",
         });
-        if (response.status === 404 && !init?.signal?.aborted) setClosed(true);
+        if (!init?.signal?.aborted) {
+          if (response.status === 404) setClosed(true);
+          if (response.status === 409 && init?.method === "POST") {
+            // All cards and choice lists belong to this reading. Abort together
+            // before another response can schedule a second document read.
+            visitor.endRequests();
+            setReading((r) => ({ number: r.number + 1, automatic: true, blocked: r.automatic }));
+          }
+        }
         return response;
       },
-    }),
-  );
+    });
+    return visitor;
+  });
   useEffect(
     () => () => {
       api.endRequests();
@@ -81,7 +95,7 @@ export function PublicView({ token }: { token: string }) {
               <p>{CLOSED_LINK}</p>
             </main>
           ) : (
-            <Page api={api} />
+            <Page api={api} reading={reading.number} blocked={reading.blocked} reload={reload} />
           )}
         </TooltipProvider>
       </VisualizationRegistryProvider>
@@ -89,9 +103,23 @@ export function PublicView({ token }: { token: string }) {
   );
 }
 
-function Page({ api }: { api: ApiClient }) {
+function Page({
+  api,
+  reading,
+  blocked,
+  reload,
+}: {
+  api: ApiClient;
+  reading: number;
+  blocked: boolean;
+  reload: () => void;
+}) {
+  const [selected, select] = useState<string>();
+  const [values, setValues] = useState<ParameterValues>({});
+  const registry = useVisualizationRegistry();
   const query = useQuery({
-    queryKey: ["page"],
+    queryKey: ["page", reading],
+    enabled: !blocked,
     queryFn: ({ signal }) => api.call(visitorRoutes.page, {}, { signal }),
   });
   const title = query.data?.name;
@@ -101,6 +129,13 @@ function Page({ api }: { api: ApiClient }) {
       document.title = t("Shared view");
     };
   }, [title]);
+  if (blocked || (reading > 0 && query.isError))
+    return (
+      <main className="public-state">
+        <p>{t("This page changed. Reload it to see the latest version.")}</p>
+        <Button onClick={reload}>{t("Reload")}</Button>
+      </main>
+    );
   if (query.isPending)
     return (
       <main className="public-page">
@@ -118,20 +153,20 @@ function Page({ api }: { api: ApiClient }) {
         </Button>
       </main>
     );
-  return <Drawing page={query.data} api={api} />;
-}
+  const page = query.data;
+  // A removed filter must not return with its old value on a later publication.
+  const choices = Object.entries(values).filter(([id, value]) => {
+    const parameter = page.parameters.find((p) => p.id === id);
+    if (!parameter) return false;
+    const filter = parameterFilter(parameter, col("value"), value);
+    return !filter || !("error" in filter);
+  });
+  if (choices.length !== Object.keys(values).length) {
+    setValues(Object.fromEntries(choices));
+    return null;
+  }
 
-function busy(error: unknown) {
-  return isNoviError(error) && error.code === "rate-limited"
-    ? t("Busy. Try again in a moment.")
-    : null;
-}
-
-function Drawing({ page, api }: { page: PublicPage; api: ApiClient }) {
-  const [selected, select] = useState<string>();
-  const [values, setValues] = useState<ParameterValues>({});
   const tab = currentTab(page.tabs, selected);
-  const registry = useVisualizationRegistry();
   const items = readingOrder(page.cards.filter((c) => !tab || c.tabId === tab)).map((c) => ({
     ...c,
     phoneHeight: phoneHeight(
@@ -208,6 +243,12 @@ function Drawing({ page, api }: { page: PublicPage; api: ApiClient }) {
   );
 }
 
+function busy(error: unknown) {
+  return isNoviError(error) && error.code === "rate-limited"
+    ? t("Busy. Try again in a moment.")
+    : null;
+}
+
 function Answer({
   api,
   card,
@@ -270,12 +311,7 @@ function Answer({
           <p className="dash-card__state">{t("Choose a value for the required filter.")}</p>
         ) : error ? (
           <div className="dash-card__state">
-            <span>
-              {busy(error) ??
-                (isNoviError(error) && error.code === "conflict"
-                  ? t("This page changed. Reload it.")
-                  : t("This question cannot be shown."))}
-            </span>
+            <span>{busy(error) ?? t("This question cannot be shown.")}</span>
             <Button
               size="compact"
               variant="quiet"

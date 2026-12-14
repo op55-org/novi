@@ -327,7 +327,10 @@ are versioned and parsed at the database boundary.
 - **Visit.** Check the address and publisher again for every request.
   Return a projection for drawing, without queries, wires, people or
   collection paths. The card and choice requests must name that publication.
-  An open tab meets a conflict after republication. Saved questions resolve
+  After republication a card or choice conflict cancels outstanding
+  requests and triggers one fresh document read. Keep compatible choices
+  by filter id. A failed read or another conflict waits for Reload.
+  Saved questions resolve
   only inside the copy. A missing table can prevent one card from running
   while the others still answer.
 

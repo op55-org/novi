@@ -1387,6 +1387,11 @@ A refusal gives the number of seconds to wait in `Retry-After`.
 All visitors at one link share one person's query limits, separate from
 the publisher. The visitor can retry a busy card.
 
+An idle page does not check for changes. If a visitor requests a card or
+filter list after the copy changes, the page loads the current copy once
+and keeps choices that still fit. If it cannot load or changes again,
+choose **Reload**. A closed address replaces the page with a message.
+
 ## Agents
 
 Agents (a chat app, an editor, a script) can use Novi through the Model
