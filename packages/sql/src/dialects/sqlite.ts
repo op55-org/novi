@@ -1,11 +1,11 @@
 import type { TimeUnit } from "@novi/core";
 import { SQLITE_FUNCTIONS } from "@novi/core";
-import { lex } from "@novi/query";
 import { binWriter, likePattern, roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
-import { join, numberOutOfRange, param, raw, render, type Sql, sql, word } from "../sql.ts";
+import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   asciiName,
+  describeSelect,
   divisionOperands,
   doubleHolds,
   engineError,
@@ -147,45 +147,6 @@ const functions: Record<string, FunctionWriter> = {
 
 /** Text with the connection's case folding, for matching that ignores case. */
 const fold = (text: Sql): Sql => sql`NOVI_FOLD(${text})`;
-
-/**
- * A subquery silently renames repeated columns (x, x:1). Limit the SELECT
- * itself instead. Replace only its outer LIMIT, leaving quoted names,
- * comments, and inner SELECTs alone. ?N is numbered in order of first use.
- * A VALUES statement takes no LIMIT and gives its columns distinct names.
- */
-const describeColumns: Dialect["nativeColumns"]["describe"] = (fragment, dialect) => {
-  const { text, params, kinds } = render(fragment, dialect);
-  let start = 0;
-  let depth = 0;
-  let end = text.length;
-  let values = false;
-  const scan = (to: number) => {
-    for (const match of text.slice(start, to).matchAll(/[()]|[\w$\u0080-\uffff]+/gu)) {
-      const word = match[0].toUpperCase();
-      if (word === "(") depth++;
-      else if (word === ")") depth--;
-      else if (depth === 0 && word === "LIMIT") end = Math.min(end, start + match.index);
-      else if (depth === 0 && (word === "VALUES" || word === "SELECT")) values = word === "VALUES";
-    }
-  };
-  const { tokens } = lex(text, dialect.syntax, (_, from, to) => {
-    scan(from);
-    start = to;
-  });
-  scan(text.length);
-  if (values) return render(sql`SELECT * FROM (\n${fragment}\n) AS d0 LIMIT 0`, dialect);
-  let retained = 0;
-  for (const token of tokens) {
-    if (token.kind === "placeholder" && token.start < end)
-      retained = Math.max(retained, Number(token.text.slice(1)));
-  }
-  return {
-    text: `${text.slice(0, end)}\nLIMIT 0`,
-    params: params.slice(0, retained),
-    kinds: kinds.slice(0, retained),
-  };
-};
 
 export const sqlite: Dialect = {
   id: "sqlite",
@@ -409,7 +370,7 @@ export const sqlite: Dialect = {
   nativeColumns: {
     key: asciiName,
     synthetic: (name) => /:[0-9]+$/.test(name),
-    describe: describeColumns,
+    describe: describeSelect,
   },
   // SQLite has no type for times: a column declared DATETIME or TIMESTAMP holds ISO text, read
   // as a wall-clock time where it names no offset.

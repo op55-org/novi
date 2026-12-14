@@ -17,6 +17,7 @@ import type {
 } from "../dialect.ts";
 import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
+  describeSelect,
   divisionOperands,
   engineError,
   errorField,
@@ -26,7 +27,6 @@ import {
   ISO_LOCAL,
   ISO_ZONED,
   limitClause,
-  limitedColumns,
   NUMBER_GRAMMAR,
   numberOverflow,
   offsetClause,
@@ -774,7 +774,7 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     nativeColumns: {
       key: (name) => name.toLowerCase(),
       uniqueRequired: true,
-      describe: limitedColumns,
+      describe: describeSelect,
     },
     // A TIMESTAMP holds instants and reads as its UTC reading; a DATETIME holds wall-clock times.
     nativeTimes: [

@@ -15,7 +15,7 @@ import type {
   FunctionWriter,
   StoredText,
 } from "../dialect.ts";
-import { join, param, raw, type Sql, sql, word } from "../sql.ts";
+import { join, param, raw, render, type Sql, sql, word } from "../sql.ts";
 import {
   asciiName,
   engineError,
@@ -25,7 +25,6 @@ import {
   ISO_ZONED,
   likeMatch,
   limitClause,
-  limitedColumns,
   NUMBER_GRAMMAR,
   noList,
   nullsLast,
@@ -535,7 +534,8 @@ export const duckdb: Dialect = {
   nativeColumns: {
     key: asciiName,
     synthetic: (name) => /_[1-9][0-9]*$/.test(name),
-    describe: limitedColumns,
+    // A subquery adds suffixes to duplicate names. A top-level limit keeps them.
+    describe: (text, dialect) => render(sql`(\n${text}\n) LIMIT 0`, dialect),
   },
   nativeTimes: [
     { pattern: /^TIMESTAMP(?:_NS)? WITH TIME ZONE$|^TIMESTAMPTZ$|^TIMESTAMP_TZ/, time: "instant" },
