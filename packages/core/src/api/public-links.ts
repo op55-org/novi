@@ -57,7 +57,7 @@ export const publicationSchema = z.strictObject({
       id: idSchema,
       revision,
       snapshot: questionSnapshotSchema,
-      /** A builder sentence uses names as they were read for publication. SQL is in the snapshot. */
+      /** Builder sentence or tag descriptions with authorized names. SQL is in the snapshot. */
       sentence: z.string().nullable(),
     }),
   ),

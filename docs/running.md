@@ -1430,7 +1430,9 @@ and messages.
 
 1. In **Share → Public links**, review the tables and omitted cards.
    Open a question to check its sentence or SQL, including questions used
-   as sources. On replacement, compare the old and proposed queries.
+   as sources. For SQL, check each variable’s field, type, comparison,
+   required value and default along with the text. On replacement,
+   compare the old and proposed queries.
    Anyone with the address can see answers as the publisher and change
    every filter. A filter or its default is never an access rule. Check
    text, links and SQL carefully. SQL may read any table at its source.

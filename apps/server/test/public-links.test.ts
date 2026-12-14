@@ -3,6 +3,7 @@ import {
   dashboardRoutes as boards,
   CLOSED_LINK,
   EVERYONE_GROUP_ID,
+  historyRoutes,
   publicLinkRoutes as manage,
   newId,
   permissionRoutes,
@@ -143,6 +144,69 @@ describe("a published copy", () => {
     }
   });
 
+  it("shows the same SQL bindings and defaults in publication and readable history", async () => {
+    const { admin, viewer, ids } = w;
+    const text = "select count(*) from public.orders where {{selection}}";
+    const query = (column: string, value: number): Query => ({
+      type: "native",
+      version: 1,
+      datasourceId: ids.source,
+      language: "sql",
+      text,
+      tags: [
+        {
+          name: "selection",
+          displayName: "Selection",
+          kind: "field-filter",
+          type: "number",
+          operator: "greater-than",
+          required: true,
+          default: value,
+          field: { schema: "public", table: "orders", column },
+        },
+      ],
+    });
+    const { id } = await admin.ok(questionRoutes.create, {
+      body: { name: "Count", collectionId: ids.shared, query: query("id", 1) },
+    });
+    const target = { kind: "question" as const, id };
+    const link = await makeLink(admin, target);
+    const first = link.preview.queries[0]?.after;
+    expect(first).toContain(text);
+    expect(first).toMatch(
+      /Selection.*field filter.*public\.orders\.id.*number.*greater than.*required.*default 1/i,
+    );
+    for (const [revision, value] of [
+      [1, 1],
+      [2, 0],
+    ] as const) {
+      await admin.ok(questionRoutes.update, {
+        params: { id },
+        body: { revision, query: query("customer_id", value) },
+      });
+      const review = await admin.ok(manage.preview, { body: { ...target, linkId: link.id } });
+      const history = await admin.ok(historyRoutes.list, { params: target });
+      const difference = history.entries[0]?.query;
+      expect(review.queries[0]).toMatchObject({ ...difference, native: true });
+      expect(difference?.before).not.toBe(difference?.after);
+      if (revision === 1) expect(difference?.before).toBe(first);
+      else expect(difference?.before).toContain("default 1");
+      expect(difference?.after).toContain("public.orders.customer_id");
+      expect(difference?.after).toContain(`default ${value}`);
+      await admin.ok(manage.publish, {
+        params: { id: link.id },
+        body: { target, revision: review.revision, seal: review.seal, linkRevision: revision },
+      });
+    }
+    await admin.ok(questionRoutes.update, {
+      params: { id },
+      body: { revision: 3, query: w.orders() },
+    });
+    const hidden = await viewer.ok(historyRoutes.list, { params: target });
+    expect(hidden.entries[1]).toMatchObject({ available: false, changes: [], query: null });
+    expect(JSON.stringify(hidden)).not.toMatch(/customer_id|selection|default 1/i);
+  });
+
   it("publishes native controls with required values and live field choices, without the statement or location", async () => {
     const { admin, server, ids } = w;
     const { id } = await admin.ok(questionRoutes.create, {
@@ -170,6 +234,7 @@ describe("a published copy", () => {
     const link = await makeLink(admin, { kind: "question", id });
     const guest = server.client();
     const page = await guest.ok(visit.page, {}, link.options);
+    expect(link.preview.queries[0]?.after).toMatch(/minimum.*value.*number.*required/i);
     expect(JSON.stringify(page)).not.toMatch(/public.orders|select id|field-filter/);
     expect(JSON.stringify(page)).not.toContain(id);
     expect(page.parameters).toMatchObject([

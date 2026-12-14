@@ -273,7 +273,10 @@ The application database holds:
   snapshots in descending revision order and one more for the last
   comparison. The cursor seals the last revision with the kind, id and
   reader. `compareVersions` in the query library compares neighbours,
-  never across a gap. Card names and changes to their settings are judged
+  never across a gap. A SQL comparison shows the text and the bindings
+  of its variables. A version whose query the reader cannot see is
+  unavailable and has no comparison. A field without a readable name
+  is shown as “a field you can’t see”, without its path or alias. Card names and changes to their settings are judged
   with today's access. A removed question of the dashboard's own keeps its
   name where the removal itself archived that revision. Listing reads no
   question history for a dashboard.
@@ -311,8 +314,11 @@ are versioned and parsed at the database boundary.
   publisher composed, including unchanged SQL, and check every wire.
   Show the tables and the sources of native queries (SQL can read any
   table there). Name omitted cards. Compare a replacement with the prior
-  copy in history's words. Keep the builder sentences drawn from the
-  authorized queries for future comparisons. For each added
+  copy in history's words. Keep the builder sentences and SQL variable
+  descriptions drawn from the authorized queries for future comparisons.
+  A variable shows its name, kind, field and alias when bound, type,
+  operator, whether it takes multiple values, whether a value is required
+  and its default. For each added
   or changed question, including sources of other questions, the same
   response shows its sentence or SQL and the prior one when changed.
   It identifies the link and its revision at this reading.

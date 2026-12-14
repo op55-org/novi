@@ -13,7 +13,7 @@ import {
   questionSnapshotSchema,
   type RestoreVersion,
 } from "@novi/core";
-import { compareVersions, type HistoryNames, resolvedSentence } from "@novi/query";
+import { compareVersions, type HistoryNames } from "@novi/query";
 import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { actionsOf, requireAction } from "../access/actions.ts";
 import { type AccessChecker, unseen } from "../access/checker.ts";
@@ -26,6 +26,7 @@ import { resolveSources } from "../pipeline/sources.ts";
 import type { Actor, Services } from "../services.ts";
 import { cardQuestions, draftCards, loadDashboard, saveDashboard } from "./dashboards.ts";
 import { dashboardFacts, ownerDashboards, questionFacts } from "./placement.ts";
+import { querySentence } from "./query-sentence.ts";
 import { canSeeQuestion, loadQuestion, updateQuestion, type WithinChange } from "./questions.ts";
 
 type Snapshot = DashboardSnapshot | QuestionSnapshot;
@@ -110,15 +111,14 @@ async function readable(
 }
 
 async function sentence(services: Services, checker: AccessChecker, question: QuestionSnapshot) {
-  if (question.query.type === "native") return null;
+  if (question.query.type === "native" && !question.query.tags.length) return null;
   try {
     const graph = await resolveSources(scopeFor(services, checker), question.query, {
       rootScope: "all",
       trash: "read",
       resolve: () => ({ functions: services.pipeline.functions }),
     });
-    const resolved = graph.root.resolved;
-    return resolved ? resolvedSentence(resolved) : null;
+    return querySentence(services, graph, question.query, graph.root.resolved);
   } catch (error) {
     if (isNoviError(error)) return null;
     throw error;
@@ -302,7 +302,7 @@ export async function readVersion(
       ...base,
       kind: "question",
       question: { name, description, query, visualization, resultColumns },
-      sentence: await sentence(services, checker, snapshot),
+      sentence: query.type === "native" ? null : await sentence(services, checker, snapshot),
     };
   }
   if (!place) throw unseen("dashboard");

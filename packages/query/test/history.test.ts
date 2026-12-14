@@ -2,11 +2,18 @@ import {
   AUTO_VISUALIZATION,
   type CardInput,
   type DashboardSnapshot,
+  type NativeQuery,
   newId,
   type QuestionSnapshot,
 } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { changedText, compareVersions, type HistoryNames, revisionWords } from "../src/index.ts";
+import {
+  changedText,
+  compareVersions,
+  type HistoryNames,
+  revisionWords,
+  tagWords,
+} from "../src/index.ts";
 
 const place = newId();
 const question: QuestionSnapshot = {
@@ -155,6 +162,56 @@ describe("the words of a revision", () => {
   ])("describes pair %#", (before, after, expected) =>
     expect(compareVersions(before, after, names).changes).toEqual(expected),
   );
+
+  it("describes tag values exactly and never names an unavailable field", () => {
+    const query: NativeQuery = {
+      type: "native",
+      version: 1,
+      datasourceId: newId(),
+      language: "sql",
+      text: "select * where {{shop}}",
+      tags: [
+        {
+          name: "shop",
+          kind: "field-filter",
+          type: "text",
+          field: { schema: "private", table: "customers", column: "secret", alias: "alias" },
+          multiple: true,
+          default: [" A ", "B"],
+        },
+        { name: "flag", kind: "value", type: "boolean", required: true, default: false },
+        {
+          name: "when",
+          kind: "value",
+          type: "date-range",
+          default: { type: "absolute", from: "2026-04-01", to: "2026-04-12" },
+        },
+        {
+          name: "period",
+          kind: "value",
+          type: "date-range",
+          default: {
+            type: "relative",
+            amount: 3,
+            direction: "last",
+            unit: "day",
+            includeCurrent: true,
+          },
+        },
+      ],
+    };
+    const words = tagWords(query, () => undefined);
+    expect(words).not.toMatch(/private|customers|secret|alias/);
+    expect(words).toContain(
+      'a field you can’t see · text · equals · multiple values · optional · default " A ", "B"',
+    );
+    expect(words).toContain("value · boolean · required · default false");
+    expect(words).toContain("2026-04-01 to 2026-04-12");
+    expect(words).toContain("last 3 days including this one");
+    expect(tagWords(query, () => "Customers · Contact")).toContain(
+      "Customers · Contact (private.customers.secret) as alias",
+    );
+  });
 
   it("marks the differing run without splitting characters or dropping blanks", () => {
     if (question.query.type !== "native") throw new Error();

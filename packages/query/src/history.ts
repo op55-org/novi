@@ -1,5 +1,17 @@
 import type { CardInput, DashboardSnapshot, HistoryEntry, QuestionSnapshot } from "@novi/core";
+import {
+  type NativeQuery,
+  type NativeSyntax,
+  neededTags,
+  type ParameterValue,
+  parameterOperator,
+  type Stage,
+  type StructuredQuery,
+  type TemplateTag,
+  tagLabel,
+} from "@novi/core";
 import { sameExpr } from "./equal.ts";
+import { templateTags } from "./template.ts";
 
 type Snapshot = QuestionSnapshot | DashboardSnapshot;
 
@@ -11,6 +23,84 @@ export interface HistoryNames {
     dashboard: DashboardSnapshot,
   ): string | undefined;
   sentence(question: QuestionSnapshot): string | null;
+}
+
+function defaultWords(value: ParameterValue): string {
+  if (value === null) return "none";
+  if (Array.isArray(value)) return value.length ? value.map(defaultWords).join(", ") : "empty list";
+  if (typeof value !== "object") return JSON.stringify(value);
+  if (value.type === "absolute") return `${value.from ?? "any start"} to ${value.to ?? "any end"}`;
+  if (value.direction === "current") return `this ${value.unit}`;
+  const units = value.amount === 1 ? value.unit : `${value.unit}s`;
+  return `${value.direction} ${value.amount} ${units}${value.includeCurrent ? " including this one" : ""}`;
+}
+
+/** The bindings beside a statement, only naming fields the reader may see. */
+export function tagWords(
+  query: NativeQuery,
+  fieldName: (field: NonNullable<TemplateTag["field"]>) => string | undefined,
+  syntax?: NativeSyntax,
+): string | null {
+  if (!query.tags.length) return null;
+  const needed = neededTags(query.tags, syntax ? templateTags(query.text, syntax).uses : []);
+  return query.tags
+    .map((tag) => {
+      const field = tag.field;
+      const name = field && fieldName(field);
+      const path =
+        field && [field.schema, field.table, field.column].filter((s) => s !== null).join(".");
+      const parts = [
+        `{{${tag.name}}} · ${tagLabel(tag)}`,
+        tag.kind === "field-filter" ? "field filter" : "value",
+      ];
+      if (field)
+        parts.push(
+          name
+            ? `${name} (${path})${field.alias ? ` as ${field.alias}` : ""}`
+            : "a field you can’t see",
+        );
+      parts.push(tag.type.replace("-", " "));
+      if (tag.kind === "field-filter" || tag.operator)
+        parts.push(parameterOperator(tag).replaceAll("-", " "));
+      if (tag.multiple) parts.push("multiple values");
+      parts.push(tag.required || needed.has(tag.name) ? "required" : "optional");
+      parts.push(tag.default === undefined ? "no default" : `default ${defaultWords(tag.default)}`);
+      return parts.join(" · ");
+    })
+    .join("\n");
+}
+
+/** A readable query, including its bindings on first publication as well as in a comparison. */
+export function queryWords(question: QuestionSnapshot, names: HistoryNames) {
+  const { query } = question;
+  if (query.type === "structured") return names.sentence(question);
+  if (query.tags.length === 0) return query.text;
+  const tags = names.sentence(question) ?? tagWords(query, () => undefined);
+  return `${query.text}\n\n${tags}`;
+}
+
+// A sentence can use the same display name for distinct fields or tables.
+const clauses: Record<keyof Stage, string> = {
+  joins: "joins",
+  custom: "custom columns",
+  filters: "filters",
+  breakouts: "grouping",
+  aggregations: "summaries",
+  fields: "columns",
+  orderBy: "sort order",
+  limit: "row limit",
+};
+
+function builderChanges(before: StructuredQuery, after: StructuredQuery): string[] {
+  const changes: string[] = [];
+  if (!sameExpr(before.source, after.source))
+    changes.push("Changed the starting table or question");
+  if (before.stages.length !== after.stages.length) changes.push("Changed the number of steps");
+  for (const key of Object.keys(clauses) as (keyof Stage)[]) {
+    if (after.stages.some((stage, i) => !sameExpr(before.stages[i]?.[key], stage[key])))
+      changes.push(`Changed the query’s ${clauses[key]}`);
+  }
+  return changes;
 }
 
 /** Changes between adjacent readable snapshots. Neither text nor filter values become names. */
@@ -40,10 +130,22 @@ export function compareVersions(
   if ("query" in before && "query" in after) {
     if (!sameExpr(before.query, after.query)) {
       changes.push("Changed the query");
-      const words = (q: QuestionSnapshot) =>
-        q.query.type === "native" ? q.query.text : names.sentence(q);
-      const from = words(before);
-      const to = words(after);
+      const from = queryWords(before, names);
+      const to = queryWords(after, names);
+      if (before.query.datasourceId !== after.query.datasourceId)
+        changes.push("Changed the data source");
+      if (before.query.type === "native" && after.query.type === "native") {
+        if (before.query.language !== after.query.language)
+          changes.push("Changed the query language");
+        if (from === to && !sameExpr(before.query.tags, after.query.tags))
+          changes.push("Changed the variable settings");
+      }
+      if (before.query.type === "structured" && after.query.type === "structured") {
+        if (!sameExpr(before.query.options, after.query.options))
+          changes.push("Changed the query’s time settings");
+        if (from !== null && from === to)
+          changes.push(...builderChanges(before.query, after.query));
+      }
       if (from !== null && to !== null && from !== to)
         query = {
           before: from,

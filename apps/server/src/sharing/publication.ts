@@ -13,7 +13,7 @@ import {
 import {
   compareVersions,
   type HistoryNames,
-  resolvedSentence,
+  queryWords,
   sameExpr,
   templateTags,
 } from "@novi/query";
@@ -21,6 +21,7 @@ import { accessFor } from "../access/checker.ts";
 import { publishable } from "../access/public-links.ts";
 import { authorizeWire } from "../access/query-access.ts";
 import type { QuestionRow } from "../content/items.ts";
+import { querySentence } from "../content/query-sentence.ts";
 import { authorizeQueryChange } from "../content/questions.ts";
 import { dashboardSnapshot, questionSnapshot } from "../content/revisions.ts";
 import { queryLanguage } from "../engines.ts";
@@ -35,7 +36,7 @@ import type { Services } from "../services.ts";
  * confirmation still matches the review. The order of discovering questions
  * and sources is incidental. Card layout, filter order and tab order are not.
  */
-function contentHash({
+export function publicationChoices({
   target,
   dashboard,
   questions,
@@ -43,7 +44,7 @@ function contentHash({
   tables,
   nativeSources,
 }: Omit<Publication, "contentHash">) {
-  return digestOf({
+  return {
     target,
     dashboard: dashboard && {
       name: dashboard.name,
@@ -64,7 +65,7 @@ function contentHash({
     omitted,
     tables,
     nativeSources,
-  });
+  };
 }
 
 /** Compare questions once each, including those reached only through another question. */
@@ -103,8 +104,7 @@ export function reviewQueries(before: Publication | undefined, after: Publicatio
   )
     changes.push("Changed the tables or SQL data sources read by the link");
   const queries: PublicPreview["queries"] = [];
-  const text = (q: Publication["questions"][number]) =>
-    q.snapshot.query.type === "native" ? q.snapshot.query.text : q.sentence;
+  const text = (q: Publication["questions"][number]) => queryWords(q.snapshot, names);
   for (const q of after.questions) {
     const old = prior.get(q.id);
     const difference = old && compareVersions(old.snapshot, q.snapshot, names);
@@ -113,7 +113,7 @@ export function reviewQueries(before: Publication | undefined, after: Publicatio
         after.dashboard || q.id !== after.target.id ? `“${q.snapshot.name}” · ${word}` : word,
       );
     if (old && sameExpr(old.snapshot.query, q.snapshot.query)) continue;
-    // History omits identical wording. Two distinct queries can read alike.
+    // History names changes with identical wording. Show that query once.
     const next = text(q);
     if (next === null)
       throw new NoviError("unsupported", "This query cannot be shown for publication.");
@@ -121,7 +121,7 @@ export function reviewQueries(before: Publication | undefined, after: Publicatio
       id: q.id,
       name: q.snapshot.name,
       ...(difference?.query ?? {
-        before: old ? text(old) : null,
+        before: null,
         after: next,
         native: q.snapshot.query.type === "native" || old?.snapshot.query.type === "native",
       }),
@@ -164,7 +164,11 @@ export async function publication(
   const nativeSources = new Map<string, string>();
   const omitted: string[] = [];
   const cards: CardInput[] = [];
-  const remember = (q: QuestionRow, resolved: SourceGraph["root"]["resolved"]) => {
+  const remember = (
+    q: QuestionRow,
+    graph: SourceGraph,
+    resolved: SourceGraph["root"]["resolved"],
+  ) => {
     if (!questions.has(q.id))
       questions.set(q.id, {
         id: q.id,
@@ -172,11 +176,11 @@ export async function publication(
         // PublishedScope needs the remembered columns for questions built on SQL.
         // The saved question's placement is checked live and never published.
         snapshot: { ...questionSnapshot(q), collectionId: null, dashboardId: null },
-        sentence: resolved ? resolvedSentence(resolved) : null,
+        sentence: querySentence(services, graph, q.query, resolved),
       });
   };
   const inspect = (graph: SourceGraph) => {
-    for (const { row, resolved } of graph.questions.values()) remember(row, resolved);
+    for (const { row, resolved } of graph.questions.values()) remember(row, graph, resolved);
     for (const node of [graph.root, ...graph.questions.values()]) {
       for (const ref of node.reads.tables) {
         const table = graphTable(graph, ref);
@@ -225,7 +229,7 @@ export async function publication(
         if (!parameter) throw new NoviError("invalid-query", "This filter is unavailable.");
         wires.push(await authorizeWire(services, checker, q.query, parameter, wire.target));
       }
-      remember(q, graph.root.resolved);
+      remember(q, graph, graph.root.resolved);
       inspect(graph);
       for (const wired of wires) inspect(wired);
       if (card) cards.push(card);
@@ -270,7 +274,10 @@ export async function publication(
       .sort((a, b) => a.id.localeCompare(b.id)),
     nativeSources: [...nativeSources.keys()].sort(),
   } satisfies Omit<Publication, "contentHash">;
-  const copy = publicationSchema.parse({ ...document, contentHash: contentHash(document) });
+  const copy = publicationSchema.parse({
+    ...document,
+    contentHash: digestOf(publicationChoices(document)),
+  });
   const bytes = JSON.stringify(copy);
   if (Buffer.byteLength(bytes) > 8 * 1024 * 1024)
     throw new NoviError(
