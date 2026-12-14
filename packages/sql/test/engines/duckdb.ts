@@ -50,6 +50,15 @@ async function open(): Promise<Engine> {
         prepared.destroySync();
       }
     },
+    async names(text, params = []) {
+      const prepared = await connection.prepare(text);
+      try {
+        bind(prepared, params);
+        return (await prepared.run()).columnNames();
+      } finally {
+        prepared.destroySync();
+      }
+    },
     async raw(text, params) {
       const prepared = await connection.prepare(text);
       bind(prepared, params);

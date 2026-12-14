@@ -1,0 +1,215 @@
+import { hostedDriver } from "@novi/connectors";
+import {
+  datasourceRoutes,
+  EVERYONE_GROUP_ID,
+  permissionRoutes,
+  type Query,
+  runRoutes,
+  valueAt,
+} from "@novi/core";
+import { postgres } from "@novi/sql";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
+import { countingState, createCountingDriver } from "./support/counting-driver.ts";
+import { expectEngineWait } from "./support/engine-host.ts";
+import { createHolds } from "./support/holds.ts";
+import { rawRequest, runEvents } from "./support/sample-world.ts";
+import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
+
+const holds = createHolds();
+const driver = holds.driver(
+  hostedDriver(createCountingDriver(countingState()), {
+    entry: new URL("./support/ending-engine.ts", import.meta.url),
+    languages: [],
+    configure: () => ({ atOnce: 4 }),
+  }),
+);
+let server: TestServer;
+let a: TestClient;
+let b: TestClient;
+let c: TestClient;
+let source: string;
+let start: Date;
+let sources = 0;
+
+async function addSource() {
+  const { id } = await a.ok(datasourceRoutes.create, {
+    body: {
+      name: `Source ${++sources}`,
+      engine: driver.id,
+      settings: { host: "here" },
+      access: "query",
+    },
+  });
+  const { revision } = await a.ok(permissionRoutes.data, { params: { id } });
+  await a.ok(permissionRoutes.replaceData, {
+    params: { id },
+    body: {
+      revision,
+      grants: [
+        {
+          groupId: EVERYONE_GROUP_ID,
+          datasourceId: id,
+          level: "query",
+          native: true,
+          scope: { kind: "source" },
+        },
+      ],
+    },
+  });
+  return id;
+}
+
+beforeAll(async () => {
+  server = await createTestServer({ engines: [{ driver, dialect: postgres }] });
+  start = server.clock.now();
+  a = await server.setupAdmin();
+  b = await server.addUser(a, { name: "Bert", email: "bert@example.com" });
+  c = await server.addUser(a, { name: "Cara", email: "cara@example.com" });
+}, 60_000);
+beforeEach(async () => {
+  source = await addSource();
+});
+afterEach(() => server.clock.set(start));
+afterAll(() => server?.stop());
+
+const query = (marker: string, datasourceId = source): Query => ({
+  version: 1,
+  type: "native",
+  language: "sql",
+  datasourceId,
+  text: `SELECT 1 AS ${marker}`,
+  tags: [],
+});
+
+const restart = {
+  code: "query-failed",
+  message: expect.stringMatching(/engine was restarted.*Run the question again/),
+};
+
+async function ask(client: TestClient, marker: string, id = source) {
+  const events = await runEvents(client, runRoutes.adHoc, {
+    body: { query: query(marker, id), fresh: true },
+  });
+  for (const event of events) {
+    if (event.type === "error") {
+      expect(event.error).toMatchObject(restart);
+      return "restarted";
+    }
+    if (event.type === "result") {
+      const pid = Number(valueAt(event.result.data[0] ?? [], 0));
+      expect(pid).toBeGreaterThan(1);
+      return pid;
+    }
+  }
+  throw new Error("No result or refusal.");
+}
+
+/** Hold the first pull so that the statement still owns its host when the marker runs. */
+async function beside(people: TestClient[], work: () => Promise<void>) {
+  const held = people.map((_, index) =>
+    holds.hold({ at: "rows", text: new RegExp(`held_${index}`) }),
+  );
+  const answers = people.map((client, index) => ask(client, `held_${index}`));
+  try {
+    await Promise.all(held.map((h) => h.reached));
+    await work();
+  } finally {
+    for (const h of held) h.release();
+  }
+  return Promise.all(answers);
+}
+
+describe("a shared engine that ends", { timeout: 30_000 }, () => {
+  it("sets every runner apart, so B fails once and C never fails as A repeats", async () => {
+    const log = server.logs.lines.length;
+    const failures = { a: 0, b: 0, c: 0 };
+    for (const [people, expected] of [
+      [[b], { a: 1, b: 1, c: 0 }],
+      [[b, c], { a: 2, b: 1, c: 0 }],
+      [[b, c], { a: 3, b: 1, c: 0 }],
+    ] as const) {
+      const [bert, cara] = await beside([...people], async () => {
+        if ((await ask(a, "restart_marker")) === "restarted") failures.a++;
+      });
+      if (bert === "restarted") failures.b++;
+      if (cara === "restarted") failures.c++;
+      expect(failures).toEqual(expected);
+      if (cara !== undefined) expect(bert).not.toBe(cara);
+    }
+    const warnings = server.logs.lines
+      .slice(log)
+      .filter((line) => line.level === "warn" && line.datasourceId === source);
+    expect(warnings.map(({ people, apart }) => ({ people, apart }))).toEqual([
+      { people: 2, apart: false },
+      { people: 1, apart: true },
+      { people: 1, apart: true },
+    ]);
+    expect(JSON.stringify(warnings)).not.toMatch(/restart_marker|held_|runIds/);
+  });
+
+  it("returns to the shared host ten minutes from the last end, including an end alone", async () => {
+    expect(await ask(a, "restart_marker")).toBe("restarted");
+    const ordinary = await ask(c, "later");
+    expect(await ask(a, "alone")).not.toBe(ordinary);
+    const other = await addSource();
+    expect(await ask(a, "another", other)).toBe(await ask(c, "also", other));
+    server.clock.advance(9 * 60_000);
+    expect(await ask(a, "restart_marker")).toBe("restarted");
+    server.clock.advance(10 * 60_000 - 1);
+    const apart = await ask(a, "still_apart");
+    expect(apart).not.toBe(await ask(c, "ordinary"));
+    const download = await rawRequest(server, a, runRoutes.downloadAdHoc, {
+      body: { query: query("download"), format: "csv" },
+    });
+    expect(await download.text()).toContain(String(apart));
+    server.clock.advance(1);
+    expect(await ask(a, "together")).toBe(await ask(c, "ordinary"));
+  });
+
+  it("keeps a person and their agents together across tokens and a session", async () => {
+    await turnOnAgents(a, { results: "rows" });
+    async function askAgent(marker: string) {
+      const token = await makeToken(b, ["data:read", "data:sql"]);
+      const agent = await connect(server, token.secret);
+      try {
+        return structured(
+          await agent.callTool({ name: "run_query", arguments: { query: query(marker) } }),
+        );
+      } finally {
+        await agent.close();
+      }
+    }
+    expect(await askAgent("restart_marker")).toMatchObject({ error: { code: "query-failed" } });
+    const person = await ask(b, "own");
+    expect(person).not.toBe(await ask(c, "ordinary"));
+    expect(await askAgent("again")).toMatchObject({ data: { rows: [[person]] } });
+  });
+
+  it("fails joined runs together but sets only the starter apart", async () => {
+    const hold = holds.hold({ at: "rows", text: /restart_marker/ });
+    const first = ask(a, "restart_marker");
+    await hold.reached;
+    const joined = ask(b, "restart_marker");
+    try {
+      await expect.poll(() => server.services.pipeline.executions.waiters).toBe(2);
+      expect(server.services.pipeline.executions.size).toBe(1);
+    } finally {
+      hold.release();
+    }
+    expect(await Promise.all([first, joined])).toEqual(["restarted", "restarted"]);
+    const ordinary = await ask(c, "later");
+    expect(await ask(b, "waiter")).toBe(ordinary);
+    expect(await ask(a, "starter")).not.toBe(ordinary);
+  });
+
+  it("says where the starter's time ran out when both hosts apart are busy", async () => {
+    expect(
+      await beside([b, c], async () => {
+        expect(await ask(a, "restart_marker")).toBe("restarted");
+      }),
+    ).toEqual(["restarted", "restarted"]);
+    await beside([a, b], () => expectEngineWait(server, c, query("waiting")));
+    expect(await ask(c, "again")).toBeTypeOf("number");
+  });
+});

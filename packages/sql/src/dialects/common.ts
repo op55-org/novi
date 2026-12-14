@@ -1,7 +1,8 @@
 import { NoviError, type RelationInfo, type TimeUnit } from "@novi/core";
+import { lex } from "@novi/query";
 import { likePattern } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, StoredRead, TextMatch } from "../dialect.ts";
-import { raw, type Sql, sql, word } from "../sql.ts";
+import { raw, render, type Sql, sql, word } from "../sql.ts";
 
 /** Pieces several dialects share. */
 
@@ -182,6 +183,56 @@ export function singleKeyOrder(table: RelationInfo): string[] {
   const key = table.columns.filter((column) => column.primaryKey);
   return key.length === 1 ? key.map((column) => column.name) : [];
 }
+
+/** Engines that keep duplicate names in a subquery, and distinguish case in quoted names. */
+export const namedColumns: Dialect["nativeColumns"] = {
+  key: (name) => name,
+  describe: (text, dialect) => render(sql`SELECT * FROM (\n${text}\n) AS d0 LIMIT 0`, dialect),
+};
+
+/**
+ * A subquery renames duplicates on SQLite and refuses them on MySQL
+ * and MariaDB. Even (SELECT ... LIMIT n) LIMIT 0 can do that. Limit the
+ * SELECT itself, replacing only its outer LIMIT. Keep the corresponding
+ * bindings: ? in order, ?N numbered in order of first use. A VALUES
+ * statement takes no LIMIT on SQLite and has distinct generated names.
+ */
+export const describeSelect: Dialect["nativeColumns"]["describe"] = (fragment, dialect) => {
+  const { text, params, kinds } = render(fragment, dialect);
+  let start = 0;
+  let depth = 0;
+  let end = text.length;
+  let values = false;
+  const scan = (to: number) => {
+    for (const match of text.slice(start, to).matchAll(/[()]|[\w$\u0080-\uffff]+/gu)) {
+      const word = match[0].toUpperCase();
+      if (word === "(") depth++;
+      else if (word === ")") depth--;
+      else if (depth === 0 && word === "LIMIT") end = Math.min(end, start + match.index);
+      else if (depth === 0 && (word === "VALUES" || word === "SELECT")) values = word === "VALUES";
+    }
+  };
+  const { tokens } = lex(text, dialect.syntax, (_, from, to) => {
+    scan(from);
+    start = to;
+  });
+  scan(text.length);
+  if (values) return render(sql`SELECT * FROM (\n${fragment}\n) AS d0 LIMIT 0`, dialect);
+  let retained = 0;
+  for (const token of tokens) {
+    if (token.kind !== "placeholder" || token.start >= end) continue;
+    retained = token.text === "?" ? retained + 1 : Math.max(retained, Number(token.text.slice(1)));
+  }
+  return {
+    text: `${text.slice(0, end)}\nLIMIT 0`,
+    params: params.slice(0, retained),
+    kinds: kinds.slice(0, retained),
+  };
+};
+
+/** Quoted identifiers that ignore the case of ASCII letters only. */
+export const asciiName = (name: string): string =>
+  name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 
 /** A checked `LIMIT`. */
 export function limitClause(rows: number): Sql {

@@ -18,13 +18,14 @@ interface Operation {
   reading?: Promise<unknown>;
   iterator?: AsyncIterator<unknown>;
   /** Rows of the driver's last batch that the server's run had no room for yet. */
-  kept?: DriverValue[][];
+  kept?: DriverValue[][] | undefined;
 }
 
 /**
- * The first rows of `rows` that fit `room` bytes (`rowBytes`), taken
- * from it; with `granted`, the first whatever the room. Where none fits,
- * what the first needs, and `rows` keeps them all.
+ * The first rows of `rows` that fit `room` bytes (`rowBytes`), the whole
+ * batch itself where it fits and otherwise taken from it. With `granted`,
+ * the first whatever the room. Where none fits, what the first needs,
+ * and `rows` keeps them all.
  */
 function fitting(rows: DriverValue[][], room: number, granted: boolean): NextRows {
   let bytes = 0;
@@ -36,7 +37,7 @@ function fitting(rows: DriverValue[][], room: number, granted: boolean): NextRow
     count++;
   }
   if (count === 0) return { wants: rowBytes(rows[0] as DriverValue[]) };
-  return { rows: rows.splice(0, count) };
+  return { rows: count === rows.length ? rows : rows.splice(0, count) };
 }
 
 /**
@@ -86,7 +87,9 @@ export function serveStatements(
           }
           op.kept = result.value;
         }
-        return fitting(op.kept, room, granted);
+        const next = fitting(op.kept, room, granted);
+        if ("rows" in next && next.rows === op.kept) op.kept = undefined;
+        return next;
       } catch (error) {
         operations.delete(id);
         throw error;

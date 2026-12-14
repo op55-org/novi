@@ -252,7 +252,7 @@ forEachEngine(({ engines, it }) => {
       }
     });
 
-    it("inlines a native question, renaming its columns by position", async () => {
+    it("inlines a SQL question whose two names differ only in case", async () => {
       for (const engine of engines) {
         const table = nativeTable(engine, "people");
         const native: NativeQuery = {
@@ -271,6 +271,7 @@ forEachEngine(({ engines, it }) => {
               {
                 name: "who",
                 displayName: "Who",
+                reportedName: "who",
                 baseType: "string",
                 kind: "raw",
                 role: "dimension",
@@ -278,6 +279,7 @@ forEachEngine(({ engines, it }) => {
               {
                 name: "who_2",
                 displayName: "Who 2",
+                reportedName: "WHO",
                 baseType: "integer",
                 kind: "raw",
                 role: "dimension",
@@ -383,6 +385,7 @@ forEachEngine(({ engines, it }) => {
           columns: columns.map((column) => ({
             ...column,
             displayName: column.name,
+            reportedName: column.name,
             kind: "raw" as const,
             role: "dimension" as const,
           })),

@@ -20,6 +20,7 @@ export {
 } from "./dialects/common.ts";
 export * from "./dialects/index.ts";
 export * from "./functions.ts";
+export { changedColumn, describeNative, type NativeRead } from "./native/columns.ts";
 export * from "./native/language.ts";
 export * from "./native/render.ts";
 export * from "./sql.ts";

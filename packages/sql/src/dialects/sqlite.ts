@@ -4,6 +4,8 @@ import { binWriter, likePattern, roundDigits, STANDARD_FUNCTIONS } from "../comp
 import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
 import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
+  asciiName,
+  describeSelect,
   divisionOperands,
   doubleHolds,
   engineError,
@@ -365,6 +367,11 @@ export const sqlite: Dialect = {
     placeholders: { question: true, dollarNumber: false, named: [":", "@", "$"] },
   },
   defaultTemporalStorage: "iso-text",
+  nativeColumns: {
+    key: asciiName,
+    synthetic: (name) => /:[0-9]+$/.test(name),
+    describe: describeSelect,
+  },
   // SQLite has no type for times: a column declared DATETIME or TIMESTAMP holds ISO text, read
   // as a wall-clock time where it names no offset.
   nativeTimes: [{ pattern: /^(?:DATETIME|TIMESTAMP)\b/i, time: "source-local" }],

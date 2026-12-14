@@ -1,7 +1,7 @@
 import { call, col, type Query, runRoutes } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world.ts";
-import { killOn } from "./support/engine-host.ts";
+import { expectEngineWait, killOn } from "./support/engine-host.ts";
 import { NOTHING, nothingHeld } from "./support/held.ts";
 import { createHolds } from "./support/holds.ts";
 import { rawRequest, runError, runResult } from "./support/sample-world.ts";
@@ -115,6 +115,44 @@ describe("losing an engine during a request", { timeout: 60_000 }, () => {
     await free();
   });
 
+  it("says when a combined question ran out of time waiting for an input's engine", async () => {
+    const { admin, analyst, builder } = world.clients;
+    const accounts = world.table("ledgerCopy", "accounts");
+    for (const client of [admin, analyst, builder]) {
+      const error = await killOn("duckdb/engine.ts", 1, () =>
+        runError(client, runRoutes.adHoc, { body: { query: accounts, fresh: true } }),
+      );
+      expect(error.code).toBe("query-failed");
+    }
+    const held = [admin, analyst].map((client, i) => {
+      const hold = holds.hold({ at: "rows", text: new RegExp(`held_${i}`) });
+      const query = sql(world.ids.ledgerCopy, `SELECT 1 AS held_${i}`);
+      return { hold, answer: runResult(client, runRoutes.adHoc, { body: { query } }) };
+    });
+    try {
+      await Promise.all(held.map(({ hold }) => hold.reached));
+      await expectEngineWait(world.server, builder, {
+        ...world.table("shop", "orders"),
+        stages: [
+          {
+            joins: [
+              {
+                alias: "a",
+                strategy: "left",
+                source: world.joined("ledgerCopy", "accounts"),
+                on: call("=", [col("customer_id"), col("customer_id", { join: "a" })]),
+              },
+            ],
+            fields: [col("id"), col("tier", { join: "a" })],
+          },
+        ],
+      });
+    } finally {
+      for (const { hold } of held) hold.release();
+      await Promise.all(held.map(({ answer }) => answer));
+    }
+  });
+
   it("releases both inputs and the combining database when its cursor dies", async () => {
     const query: Query = {
       ...world.table("shop", "orders"),
@@ -133,6 +171,13 @@ describe("losing an engine during a request", { timeout: 60_000 }, () => {
       ],
     };
     expect(await killOn("duckdb/combining.ts", 1, () => failure(query))).toMatchObject(restart);
+    expect(world.server.logs.lines).toContainEqual(
+      expect.objectContaining({
+        level: "warn",
+        msg: "An engine process ended while combining data sources.",
+        signal: "SIGKILL",
+      }),
+    );
     await free();
     expect(holds.seen.opened).toBe(holds.seen.closed);
     expect((await run(query)).rowCount).toBe(1);

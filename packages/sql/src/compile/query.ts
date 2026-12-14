@@ -21,6 +21,7 @@ import {
   type ScopeColumn,
 } from "@novi/query";
 import type { Compiled, Dialect, StoredRead, TimeRep } from "../dialect.ts";
+import type { NativeSource } from "../native/columns.ts";
 import { nativeFragment } from "../native/render.ts";
 import { chunkSize, empty, ident, isEmpty, join, raw, type Sql, sql, word } from "../sql.ts";
 import { bounded, type ColumnReader, ExprCompiler, Statement } from "./expr.ts";
@@ -53,7 +54,13 @@ export interface TableRef {
  */
 export type NestedQuestion =
   | { type: "structured"; resolved: ResolvedQuery }
-  | { type: "native"; query: NativeQuery; values: ParameterValues }
+  | {
+      type: "native";
+      query: NativeQuery;
+      values: ParameterValues;
+      /** A view of a SQL table depends on every column sealed for the reading. */
+      whole?: boolean;
+    }
   /**
    * An input of a question over several data sources, loaded where they
    * are combined into the table `table` (`i1`, `i2`, …: a name the
@@ -179,6 +186,8 @@ interface FromItem {
   alias: string;
   /** For subqueries: their columns by position. */
   columns?: SubqueryColumn[] | undefined;
+  /** Which of a SQL question's columns this statement actually references. */
+  used?: Set<number>;
 }
 
 /** A sort key a stage's rows keep for the stage after it: a column of its select and a direction. */
@@ -321,8 +330,8 @@ function customLevels(custom: readonly ResolvedNamed[]): number[] {
 export class QueryCompiler {
   private readonly statement: Statement;
   private readonly options: StatementOptions;
-  /** Common table expressions for native questions, written before the statement. */
-  readonly ctes: Sql[] = [];
+  /** The select determines which names each native question must supply. */
+  readonly native: NativeSource[] = [];
   private questionReads = 0;
   /** What each part computed once in a select of its own stands for, copied out, in characters. */
   private readonly merged = new Map<Sql, number>();
@@ -510,10 +519,9 @@ export class QueryCompiler {
         "A question can be built only on questions written in SQL. Write this one in SQL, or build it from the tables themselves.",
       );
     }
-    // A native question's own column names are renamed by position, so the
-    // statement never refers to a name its author wrote.
     const cte = this.statement.alias("n");
-    const names = columns.map((_, index) => raw(`c${index}`));
+    const used = new Set<number>();
+    if (nested.whole) for (const index of columns.keys()) used.add(index);
     const text = nativeFragment(nested.query, nested.values, this.statement.dialect, {
       reportTimeZone: this.statement.settings.reportTimeZone,
       sourceTimeZone: this.statement.settings.sourceTimeZone,
@@ -523,12 +531,13 @@ export class QueryCompiler {
       functions: this.statement.functions,
       nested: true,
     });
-    this.ctes.push(sql`${raw(cte)} (${join(names, ", ")}) AS (\n${text}\n)`);
+    this.native.push({ id, cte, text, columns, used });
     // What the driver said of each column travels with it, so the dialect
     // treats it as it treats a table's column of that type.
     return {
       sql: sql`${raw(cte)} AS ${raw(alias)}`,
       alias,
+      used,
       columns: columns.map((column, index) => ({
         alias: `c${index}`,
         type: column.baseType,
@@ -852,6 +861,7 @@ export class QueryCompiler {
       if (column.read.type === "table") return this.tableColumn(item.alias, column);
       const found = item.columns?.[column.read.index];
       if (!found) return { sql: raw("NULL"), type: column.baseType };
+      item.used?.add(column.read.index);
       return this.subqueryColumn(sql`${raw(item.alias)}.${raw(found.alias)}`, found);
     };
 

@@ -799,6 +799,19 @@ class InfluxdbConnection implements Connection {
         databaseType: column.type,
         baseType: influxdbBaseType(column.type),
       }));
+      if (language === SQL_LANGUAGE && request.describeOnly === true) {
+        lease.complete = true;
+        control.dispose();
+        this.#release(lease);
+        return {
+          columns,
+          batches: {
+            [Symbol.asyncIterator]: () => ({ next: async () => ({ done: true, value: COMPLETE }) }),
+          },
+          engineId: label,
+          readAhead: () => ({ rows: 0, bytes: 0 }),
+        };
+      }
       readers = described.map((column) => valueReader(column.type));
       lease.sent = true;
       response = await untilStopped(
