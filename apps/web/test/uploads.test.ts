@@ -2,6 +2,7 @@ import {
   fileChoicesSchema,
   fileProblem,
   UPLOAD_PART_BYTES,
+  type UploadImpact,
   type UploadStatus,
   uploadRoutes,
 } from "@novi/core";
@@ -24,7 +25,7 @@ afterEach(async () => {
 
 const root = "/api/v1/uploads";
 const tablePath = "/api/v1/uploaded-tables/";
-const impact = {
+const impact: UploadImpact = {
   signature: "",
   policies: [],
   metadata: [],
