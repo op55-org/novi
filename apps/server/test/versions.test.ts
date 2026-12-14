@@ -87,7 +87,7 @@ describe.each(CLUSTER_DATABASES)("seeing history and restoring it on %s", (kind)
     );
   });
 
-  it("keeps the current place and trash state without naming a restricted collection", async () => {
+  it("keeps the current place without naming a restricted collection, and refuses in the trash as an edit is", async () => {
     const { id } = await create();
     const params = { id };
     await world.admin.ok(questionRoutes.move, {
@@ -103,14 +103,28 @@ describe.each(CLUSTER_DATABASES)("seeing history and restoring it on %s", (kind)
     const list = await world.seller.ok(historyRoutes.list, { params: { id, kind: "question" } });
     expect(JSON.stringify(list)).not.toContain("Finance");
     expect(list.entries[1]?.changes.join()).toContain("a collection you cannot see");
+    const version = { params: { id, kind: "question" as const, version: 1 } };
+    expect(await world.seller.ok(historyRoutes.get, version)).toMatchObject({ canRestore: false });
+    const refused = await world.seller.fails(
+      questionRoutes.restoreVersion,
+      { params, body: { revision: 4, version: 1 } },
+      "conflict",
+    );
+    expect(refused.message).toBe("This question is in the trash. Restore it before changing it.");
+    expect(await world.admin.ok(questionRoutes.get, { params })).toMatchObject({
+      archived: true,
+      revision: 4,
+    });
+    await world.admin.ok(questionRoutes.restore, { params, body: { revision: 4 } });
+    expect(await world.seller.ok(historyRoutes.get, version)).toMatchObject({ canRestore: true });
     const restored = await world.seller.ok(questionRoutes.restoreVersion, {
       params,
-      body: { revision: 4, version: 1 },
+      body: { revision: 5, version: 1 },
     });
     expect(restored).toMatchObject({
-      archived: true,
+      archived: false,
       collectionId: world.ids.salesTeam,
-      revision: 5,
+      revision: 6,
     });
   });
 
@@ -464,7 +478,7 @@ describe.each(CLUSTER_DATABASES)("seeing history and restoring it on %s", (kind)
     });
   });
 
-  it("keeps an archived dashboard in the trash and refuses a restore of its own question alone", async () => {
+  it("refuses a restore on a dashboard in the trash, and of its own question alone", async () => {
     const { id } = await board();
     const own = await addOwnedQuestion(world.analyst, id, {
       name: "Orders",
@@ -477,11 +491,25 @@ describe.each(CLUSTER_DATABASES)("seeing history and restoring it on %s", (kind)
     );
     const params = { id };
     await world.admin.ok(dashboardRoutes.trash, { params, body: { revision: 2 } });
+    expect(
+      await world.analyst.ok(historyRoutes.get, { params: { id, kind: "dashboard", version: 2 } }),
+    ).toMatchObject({ canRestore: false });
+    const refused = await world.analyst.fails(
+      dashboardRoutes.restoreVersion,
+      { params, body: { revision: 3, version: 2 } },
+      "conflict",
+    );
+    expect(refused.message).toBe("This dashboard is in the trash. Restore it before changing it.");
+    await world.admin.ok(dashboardRoutes.restore, { params, body: { revision: 3 } });
     const restored = await world.analyst.ok(dashboardRoutes.restoreVersion, {
       params,
-      body: { revision: 3, version: 2 },
+      body: { revision: 4, version: 2 },
     });
-    expect(restored).toMatchObject({ revision: 4, archived: true, collectionId: world.ids.shared });
+    expect(restored).toMatchObject({
+      revision: 5,
+      archived: false,
+      collectionId: world.ids.shared,
+    });
   });
 
   it("refuses a missing table before writing", async () => {

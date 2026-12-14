@@ -21,7 +21,6 @@ import {
   isTrashed,
   requireAction,
   requireMove,
-  versionFacts,
 } from "../access/actions.ts";
 import {
   type AccessChecker,
@@ -525,7 +524,7 @@ async function changeQuestionIn(
   if (!contentAllows(facts.level, "edit")) requireAction(facts, action);
   if (decide.changesOnlyWhatItSees || restoring) await requireSeen(tx, decide, current);
   if (revision !== null && current.revision !== revision) throw new NoviError("conflict", STALE);
-  requireAction(restoring ? versionFacts(facts) : facts, action);
+  requireAction(facts, action);
   const set = await change(tx, decide, current, facts);
   const [updated] = await tx
     .update(questions)

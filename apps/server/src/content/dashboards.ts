@@ -29,7 +29,6 @@ import {
   isTrashed,
   requireAction,
   requireMove,
-  versionFacts,
 } from "../access/actions.ts";
 import {
   type AccessChecker,
@@ -1372,7 +1371,7 @@ export async function saveDashboard(
   options: { within?: WithinChange; restoring?: boolean } = {},
 ): Promise<Dashboard> {
   const current = await loadDashboard(services.db, checker, id);
-  await requireCurrent(checker, current, document.revision, "edit", options.restoring);
+  await requireCurrent(checker, current, document.revision, "edit");
   const { rows, owned, storedCards, now } = await prepareSave(
     services,
     checker,
@@ -1385,13 +1384,7 @@ export async function saveDashboard(
   const row = await treeChange(services.db, "shared", async (tx) => {
     // Decided again on the dashboard's place as this transaction sees it.
     const decide = accessFor({ db: tx }, checker.subject);
-    await requireCurrent(
-      decide,
-      await lockDashboard(tx, id),
-      document.revision,
-      "edit",
-      options.restoring,
-    );
+    await requireCurrent(decide, await lockDashboard(tx, id), document.revision, "edit");
     if (decide.changesOnlyWhatItSees) {
       await requireUnseenCardsKept(tx, decide, storedCards, rows);
     }
@@ -1640,12 +1633,11 @@ async function requireCurrent(
   row: Pick<DashboardRow, "collectionId" | "archivedAt" | "revision">,
   revision: number | null,
   action: ContentAction,
-  restoring = false,
 ): Promise<ContentFacts> {
   const facts = await dashboardFacts(checker, row);
   if (!contentAllows(facts.level, "edit")) requireAction(facts, action);
   if (revision !== null && row.revision !== revision) throw new NoviError("conflict", STALE);
-  requireAction(restoring ? versionFacts(facts) : facts, action);
+  requireAction(facts, action);
   return facts;
 }
 

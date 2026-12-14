@@ -152,7 +152,7 @@ The application database holds:
   Something is in the trash when it was put there, or when a collection it
   is in, or the dashboard it belongs to, is; listings, search, recent
   items, pages, cards, and runs all decide it in one place
-  (`content/placement.ts`). Apart from [restoring content](#history), something in the trash is not changed, moved,
+  (`content/placement.ts`). Something in the trash is not changed, moved,
   or put there again; it comes back only when what holds it is not in the
   trash, and the refusal says to restore that first. A card whose question
   is in the trash is unavailable, and says so to whoever may see the
@@ -285,8 +285,9 @@ The application database holds:
 - Restoring passes the document through the input schema and save of an
   edit, using the revision the reader saw as current. It writes another
   revision, with the selected version's date in `revisions.restored_from`
-  so pruning that version leaves the event legible. The collection and
-  trash state stay as they are. A dashboard's own questions are restored
+  so pruning that version leaves the event legible. The thing stays in
+  the collection it is in, and one in the trash is refused as an edit of
+  it is. A dashboard's own questions are restored
   only through its save, each from its snapshot over its revision today.
   A removed one comes back with its card. One missing, belonging elsewhere
   or unreadable refuses the save. The usual rules for stored unavailable
@@ -4778,7 +4779,7 @@ and by the admin screens to explain):
 | See a question or run it as saved | `view` on its collection, and `view` on every table it reads, including through questions it is built on. For a native question, or one built on one: `view` on the whole source, with no row policy. |
 | See a dashboard | `view` on its collection. Each card is then judged as its question; one the person may not see shows as unavailable, without its title or query. |
 | Read history or one version | Seeing the thing today. A question version also needs sight of what it reads today. Card titles, overrides and wires are withheld as on a dashboard, and a collection out of sight is unnamed. |
-| Restore a version | Seeing the thing and editing where it is, even in the trash. The restored queries need the access of a query the person composed, including for identical SQL. |
+| Restore a version | Seeing the thing, and what an edit of it needs: `edit` where it is, out of the trash. The restored queries need the access of a query the person composed, including for identical SQL. |
 | Build or change a query, preview it, or drill through | `query` on every table read; `native` for native queries. |
 | Edit a question's name, description, or chart; move or archive it | `edit` on its collection (and on the destination's, to move). |
 | Move, trash, or restore a collection | `edit` on it, on its parent (and on the destination, to move), and on every collection inside it. |

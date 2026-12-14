@@ -246,11 +246,3 @@ function restoreAboveFirst(facts: ContentFacts): NoviError {
     `The collection this ${facts.kind} is in is in the trash too. Restore that collection first.`,
   );
 }
-
-/**
- * Restoring content keeps the trash state. It needs edit where the thing
- * is now, including in the trash. An owned question still needs its dashboard's save.
- */
-export function versionFacts(facts: ContentFacts): ContentFacts {
-  return { ...facts, trash: { self: false, above: false } };
-}

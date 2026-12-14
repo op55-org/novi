@@ -15,7 +15,7 @@ import {
 } from "@novi/core";
 import { compareVersions, type HistoryNames, resolvedSentence } from "@novi/query";
 import { and, desc, eq, lt, sql } from "drizzle-orm";
-import { actionsOf, requireAction, versionFacts } from "../access/actions.ts";
+import { actionsOf, requireAction } from "../access/actions.ts";
 import { type AccessChecker, unseen } from "../access/checker.ts";
 import { canSeeData, queryAccess } from "../access/query-access.ts";
 import { cursorSeal, decodeCursor, encodeCursor } from "../db/pages.ts";
@@ -294,7 +294,7 @@ export async function readVersion(
 ): Promise<PastVersion> {
   const { facts, place } = await current(services, checker, target);
   const { row, snapshot } = await one(services, checker, target, version);
-  const base = { ...stamp(row), canRestore: actionsOf(versionFacts(facts)).edit };
+  const base = { ...stamp(row), canRestore: actionsOf(facts).edit };
   const { name, description } = snapshot;
   if ("query" in snapshot) {
     const { query, visualization, resultColumns } = snapshot;
@@ -350,7 +350,7 @@ async function restoring(
   input: RestoreVersion,
 ) {
   const { facts, revision } = await current(services, checker, target);
-  requireAction(versionFacts(facts), "edit");
+  requireAction(facts, "edit");
   if (input.revision !== revision)
     throw new NoviError(
       "conflict",
