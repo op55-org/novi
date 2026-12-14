@@ -715,10 +715,18 @@ export function describeConformance(
      * Reads `text` through `room` as the pipeline reads a run, to its end or
      * to a row the driver dropped, checking at each batch that what the
      * driver holds by its own account (`readAhead`) is what the room counts
-     * for it. Returns what was seen, or the error the run ended with.
+     * for it. Returns what was seen, or the error the run ended with:
+     * `handed` is the most text one batch held, in characters, which its
+     * driver had in hand, and so counted, before it handed the batch over.
      */
     const throughRoom = async (text: string, room: RecordingRoom) => {
-      const seen = { rows: 0, unaccounted: 0, dropped: null as number | null, largest: 0 };
+      const seen = {
+        rows: 0,
+        unaccounted: 0,
+        dropped: null as number | null,
+        largest: 0,
+        handed: 0,
+      };
       let iterator: AsyncIterator<DriverValue[][]> | null = null;
       try {
         const handle = await connection.run(
@@ -733,6 +741,7 @@ export function describeConformance(
             seen.unaccounted,
             Math.abs(room.taken - handle.readAhead().bytes),
           );
+          let characters = 0;
           for (const row of next.value) {
             const first = row[0];
             if (typeof first === "object" && first !== null && "oversize" in first) {
@@ -741,7 +750,9 @@ export function describeConformance(
             }
             seen.rows++;
             seen.largest = Math.max(seen.largest, valueBytes(row[1] ?? null));
+            for (const value of row) if (typeof value === "string") characters += value.length;
           }
+          seen.handed = Math.max(seen.handed, characters);
           if (seen.dropped !== null) break;
         }
       } catch (error) {
@@ -768,6 +779,8 @@ export function describeConformance(
           dropped: null,
           unaccounted: 0,
         });
+        // A batch was counted while its driver held it: the room saw at least its text.
+        expect(room.peak, shape).toBeGreaterThanOrEqual(seen.handed);
         // Its first room was taken once, before any row, and nothing past what it was given.
         expect({
           shape,
