@@ -1564,7 +1564,7 @@ export const uploads = pgTable(
     size: bigint("size", { mode: "number" }).notNull(),
     parts: integer("parts").array().notNull().default([]),
     stage: text("stage", {
-      enum: ["sending", "ready", "reading", "done", "failed", "retired"],
+      enum: ["sending", "ready", "reading", "published", "done", "failed", "retired"],
     }).notNull(),
     mode: text("mode", { enum: ["create", "append", "replace", "remove"] }).notNull(),
     tableId: uuid("table_id").notNull(),

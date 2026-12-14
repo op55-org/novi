@@ -7,6 +7,7 @@ import { dataSources, fields, syncedCopies, tables } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { queueProfile } from "../pipeline/profile.ts";
 import type { Services } from "../services.ts";
+import { finishPublishedFiles } from "../uploads/copy.ts";
 import { advanceMetadataGeneration } from "./metadata.ts";
 import { humanize, inferSemanticType } from "./naming.ts";
 
@@ -477,6 +478,7 @@ export async function syncDatasource(
   const { source } = began;
   if (!source) return; // Deleted since the job was queued.
   const { round, schemas: chosen } = source;
+  const files = services.syncedKinds.get(source.engine)?.managedFiles;
   const resumes = services.engines.get(source.engine)?.driver.capabilities.resumesListing === true;
   const tooOld =
     source.startedAt !== null && begun.getTime() - source.startedAt.getTime() >= SYNC_ROUND_MS;
@@ -610,6 +612,7 @@ export async function syncDatasource(
           syncRound: round + 1,
         })
         .where(eq(dataSources.id, datasourceId));
+      if (files) await finishPublishedFiles(tx, datasourceId);
       return true;
     });
     if (!finished) return roundEnded();
@@ -629,6 +632,13 @@ export async function syncDatasource(
         .set(state)
         .where(stillThisRound)
         .returning({ id: dataSources.id });
+      if (
+        files &&
+        recorded.length &&
+        !signal?.aborted &&
+        (state.syncStatus === "failed" || state.syncStatus === "unfinished")
+      )
+        await finishPublishedFiles(tx, datasourceId, true);
       return recorded.length > 0;
     });
   if (read === 0 && failure !== null) {

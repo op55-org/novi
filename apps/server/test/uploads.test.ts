@@ -16,7 +16,7 @@ import {
   UPLOAD_PART_BYTES,
   type UploadStatus,
 } from "@novi/core";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { canUpload } from "../src/access/uploads.ts";
 import { dataSources, tables, uploads } from "../src/db/schema.ts";
@@ -375,3 +375,20 @@ it("preserves calendar outliers as text in answers and downloads and reads valid
     edge + ",2024-02-29,2026-12-31 23:59:59.999,2027-01-01 14:58:00+00",
   );
 }, 60000);
+
+it("returns an unseen reservation after two minutes and gives a received part an hour", async () => {
+  const id = (await begin(3)).id;
+  const ttl = async () => {
+    const [row] = await server.services.db
+      .select({ ms: sql<number>`extract(epoch from (${uploads.expiresAt}-now()))::int` })
+      .from(uploads)
+      .where(eq(uploads.id, id));
+    return row?.ms ?? 0;
+  };
+  const initial = await ttl();
+  expect((await send(id, "a\n1")).status).toBe(200);
+  expect(await ttl()).toBeGreaterThan(3500);
+  await admin.ok(routes.discard, { params: { id } });
+  expect(initial).toBeLessThanOrEqual(120);
+  expect(initial).toBeGreaterThan(0);
+});

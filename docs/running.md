@@ -859,7 +859,8 @@ finished copy. Leave extra disk space for assembly, the working copy and
 older generations still in use. Keep the sync folder private to Novi.
 It holds company data in plain files. The `uploads` subfolder holds both
 parts and original inputs needed to rebuild tables, under generated ids.
-A reserve lasts an hour before confirmation. At most three uploads per
+An unused reservation lasts two minutes. Each received part and final
+assembly give a draft an hour. At most three uploads per
 person and twelve in all can be active. Each server also limits concurrent
 receivers to three per person and twelve in all, preview writers to two
 per person and four in all. A preview or file read uses a private DuckDB

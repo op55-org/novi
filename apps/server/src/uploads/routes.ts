@@ -10,7 +10,7 @@ import {
   type UploadStatus,
   uploadRoutes,
 } from "@novi/core";
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { accessFor } from "../access/checker.ts";
 import {
   canUpload,
@@ -78,7 +78,6 @@ async function available(tx: Executor, source: string, id: string, name: string)
 }
 
 async function status(services: Services, user: UserSubject, row: Upload): Promise<UploadStatus> {
-  if (row.stage === "retired") throw noTable();
   const result: UploadStatus = {
     id: row.id,
     fileName: row.fileName,
@@ -87,7 +86,7 @@ async function status(services: Services, user: UserSubject, row: Upload): Promi
     received: received(row),
     parts: row.parts,
     ...(row.stage === "sending" && row.plan.hashes ? { hashes: row.plan.hashes } : {}),
-    stage: row.stage,
+    stage: row.stage === "published" ? "reading" : row.stage === "retired" ? "done" : row.stage,
     error: row.error,
     target:
       row.mode === "append" || row.mode === "replace"
@@ -97,26 +96,23 @@ async function status(services: Services, user: UserSubject, row: Upload): Promi
     rows: 0,
     table: null,
   };
-  if (row.stage !== "reading" && row.stage !== "done") return result;
-  const [source] = await services.db
-    .select({ status: dataSources.syncStatus })
-    .from(dataSources)
-    .where(eq(dataSources.id, row.source));
-  if (row.stage === "reading" || source?.status !== "ok") {
-    result.stage = "reading";
-    result.rows = row.stage === "done" ? (row.plan.reading?.rows ?? 0) : (row.plan.rowsRead ?? 0);
-    if (row.stage === "done" && (source?.status === "failed" || source?.status === "unfinished")) {
-      result.stage = "failed";
-      result.error =
-        "The table could not be read. Ask an administrator to check the data source’s last sync.";
-    }
-  } else {
+  if (row.stage === "reading") result.rows = row.plan.rowsRead ?? 0;
+  if (row.stage === "published" || result.stage === "done")
     result.rows = row.plan.reading?.rows ?? 0;
-    const access = await accessFor(services, user).tableAccess(row.source, {
-      tableId: row.tableId,
-      schema: null,
-    });
-    if (row.mode !== "remove" && access.level === "query")
+  if (result.stage === "done" && row.mode !== "remove" && !row.error) {
+    const [table] = await services.db
+      .select({ id: tables.id })
+      .from(tables)
+      .where(and(eq(tables.id, row.tableId), eq(tables.active, true)));
+    if (
+      table &&
+      (
+        await accessFor(services, user).tableAccess(row.source, {
+          tableId: row.tableId,
+          schema: null,
+        })
+      ).level === "query"
+    )
       result.table = { source: row.source, name: row.physical };
   }
   return result;
@@ -224,7 +220,7 @@ async function schedule(services: Services, tx: Executor, actor: UserActor, row:
   const [other] = await tx
     .select({ id: uploads.id })
     .from(uploads)
-    .where(and(eq(uploads.stage, "reading"), ne(uploads.id, row.id)))
+    .where(and(inArray(uploads.stage, ["reading", "published"]), ne(uploads.id, row.id)))
     .limit(1);
   if (other || !(await queueSync(services, tx, row.source))) throw busy();
   await tx
@@ -252,7 +248,7 @@ async function confirm(
     const row = await own(tx, user, id, true);
     const plan = row.plan;
     if (input.token !== plan.token || !plan.reading) throw changed();
-    if (row.stage === "reading" || row.stage === "done") {
+    if (row.stage === "reading" || row.stage === "published" || row.stage === "done") {
       if (row.mode === "create" && input.name !== row.name) throw changed();
       return row;
     }

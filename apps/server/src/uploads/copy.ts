@@ -13,7 +13,9 @@ export async function copyInputs(services: Services, source: string) {
   const rows = await services.db
     .select()
     .from(uploads)
-    .where(and(eq(uploads.source, source), inArray(uploads.stage, ["done", "reading"])))
+    .where(
+      and(eq(uploads.source, source), inArray(uploads.stage, ["done", "published", "reading"])),
+    )
     .orderBy(uploads.generation);
   const pending = rows.find((row) => row.stage === "reading");
   const files: NonNullable<SyncedContext["files"]> = [];
@@ -151,14 +153,14 @@ export async function publishFiles(
     if (row.mode === "replace" || row.mode === "remove") {
       await tx
         .update(uploads)
-        .set({ stage: "retired" })
+        .set({ stage: "retired", expiresAt: expires })
         .where(
           and(eq(uploads.tableId, row.tableId), eq(uploads.stage, "done"), ne(uploads.id, row.id)),
         );
     }
     const [applied] = await tx
       .update(uploads)
-      .set({ stage: "done", generation })
+      .set({ stage: "published", generation })
       .where(and(eq(uploads.id, row.id), eq(uploads.stage, "reading")))
       .returning({ id: uploads.id });
     if (!applied) throw changed();
@@ -166,8 +168,24 @@ export async function publishFiles(
   await checkSpace(tx, services.config.uploads.totalBytes, bytes);
 }
 
+/** Close the receipt in the metadata transaction holding the copy's claim.
+ * A successor may finish the listing after a crash. Published inputs must
+ * remain available to rebuild the copy even if listing failed. */
+export async function finishPublishedFiles(tx: Executor, source: string, failed = false) {
+  await tx
+    .update(uploads)
+    .set({
+      stage: "done",
+      error: failed
+        ? "The rows were saved, but the table could not be opened. Ask an administrator to sync the data source."
+        : null,
+    })
+    .where(and(eq(uploads.source, source), eq(uploads.stage, "published")));
+}
+
 /** End an unrecoverable request with its copy's claim. Never let a later sync apply it. */
 export async function failFiles(tx: Executor, source: string, message: string) {
+  await finishPublishedFiles(tx, source, true);
   await tx
     .update(uploads)
     .set({ stage: "failed", error: message, expiresAt: expires })

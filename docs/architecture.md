@@ -1894,7 +1894,9 @@ then holds the reservation while it installs the part once. Finishing
 requires every part and installs one assembled file. Another server can
 do any step. The browser keeps only the id across a reload and checks
 the chosen file against the SHA-256 digests of the parts already received.
-A draft expires an hour from reservation. Leaving the page discards it.
+An unused reservation expires in two minutes by the database clock. Receiving
+a part or finishing the file gives the draft an hour. Leaving the page
+discards it, including a reservation answered after the sender left.
 The minute job reclaims abandoned files under `NOVI_SYNC_DIR/uploads`.
 
 **Reading.** A disposable copy writer checks the encoding and uses
@@ -1943,8 +1945,12 @@ ordered file ids enter the round's digest. A full pull reads the retained
 files in order, preserving duplicate rows. Under the publish claim Novi
 checks authority, revision, audience and space, records the change and
 retires replaced inputs in the transaction that publishes the copy.
-Ordinary metadata sync exposes the table, then the app opens a question
-when the sender can build one. Questions, previews of those questions,
+Each file in `uploads` keeps its own outcome. A published input waits
+for the metadata pass under the copy's claim, which can finish on a
+successor. A failed publication keeps its error. A later sync never
+changes a final answer. Replaced and removed inputs lose their files,
+keeping their receipts for an hour. Each progress request checks current
+table access before offering a question. Questions, previews of those questions,
 downloads and cached answers use the same pipeline as other sources.
 
 ## Running a query

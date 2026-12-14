@@ -30,7 +30,10 @@ const folder = (services: Services, id: string) => join(root(services), id);
 /** Only generated ids are used on disk. */
 export const filePath = (services: Services, id: string) => join(folder(services, id), "data");
 const temporary = (services: Services, id: string) => join(folder(services, id), newId());
-const live = or(inArray(uploads.stage, ["reading", "done"]), gt(uploads.expiresAt, DB_NOW));
+const live = or(
+  inArray(uploads.stage, ["reading", "published", "done"]),
+  gt(uploads.expiresAt, DB_NOW),
+);
 const partSize = (size: number, index: number) =>
   Math.max(0, Math.min(UPLOAD_PART_BYTES, size - index * UPLOAD_PART_BYTES));
 /** Total of complete parts, including those past a gap. */
@@ -43,7 +46,7 @@ export async function own(db: Executor, user: UserSubject, id: string, lock = fa
     .from(uploads)
     .where(and(eq(uploads.userId, user.userId), eq(uploads.id, id), live));
   const [row] = await (lock ? query.for("update") : query);
-  if (!row || row.stage === "retired")
+  if (!row)
     throw new NoviError(
       "not-found",
       "This upload is unavailable or has expired. Choose the file again.",
@@ -105,7 +108,7 @@ export async function checkSpace(tx: Executor, limit: number, bytes: number) {
   const [row] = await tx
     .select({ size: sql<string>`coalesce(sum(${uploads.size}),0)` })
     .from(uploads)
-    .where(and(live, inArray(uploads.stage, ["sending", "ready", "reading", "done"])));
+    .where(and(live, inArray(uploads.stage, ["sending", "ready", "reading", "published", "done"])));
   if (Number(row?.size ?? 0) + bytes > limit)
     throw new NoviError(
       "invalid-request",
@@ -135,7 +138,7 @@ export async function begin(
     const active = await tx
       .select({ user: uploads.userId })
       .from(uploads)
-      .where(and(live, inArray(uploads.stage, ["sending", "ready", "reading"])));
+      .where(and(live, inArray(uploads.stage, ["sending", "ready", "reading", "published"])));
     if (active.length >= 12 || active.filter((a) => a.user === user.userId).length >= 3)
       throw busy();
     const source = await ensureSource(services, tx, user, settings.source);
@@ -165,7 +168,8 @@ export async function begin(
         tableId: target?.id ?? newId(),
         revision: target?.uploadRevision ?? 0,
         plan: { version: 1, choices: {}, folder: folderId },
-        expiresAt: expires,
+        // A lost reservation reply must not occupy a full draft slot for an hour.
+        expiresAt: sql`${DB_NOW} + ${interval(120000)}`,
       })
       .returning();
     if (!row) throw busy();
@@ -254,7 +258,7 @@ export async function part(
           const hashes = { ...current.plan.hashes, [index]: digest.digest("hex") };
           await tx
             .update(uploads)
-            .set({ parts: current.parts, plan: { ...current.plan, hashes } })
+            .set({ parts: current.parts, plan: { ...current.plan, hashes }, expiresAt: expires })
             .where(eq(uploads.id, id));
         }
         return { received: received(current) };
@@ -296,7 +300,7 @@ export async function finish(services: Services, user: UserSubject, id: string) 
           await rename(temp, filePath(services, id));
           await tx
             .update(uploads)
-            .set({ stage: "ready", plan: { version: 1, choices: {} } })
+            .set({ stage: "ready", expiresAt: expires, plan: { version: 1, choices: {} } })
             .where(eq(uploads.id, id));
           current.stage = "ready";
         }
@@ -340,7 +344,7 @@ export async function tidyUploads(services: Services) {
     .delete(uploads)
     .where(
       or(
-        eq(uploads.stage, "retired"),
+        and(eq(uploads.stage, "retired"), lt(uploads.expiresAt, DB_NOW)),
         and(eq(uploads.mode, "remove"), eq(uploads.stage, "done"), lt(uploads.expiresAt, DB_NOW)),
         and(inArray(uploads.stage, ["sending", "ready", "failed"]), lt(uploads.expiresAt, DB_NOW)),
       ),
@@ -351,7 +355,8 @@ export async function tidyUploads(services: Services) {
       .select({ stage: uploads.stage })
       .from(uploads)
       .where(eq(uploads.id, id));
-    if (!row) await rm(folder(services, id), { recursive: true, force: true });
+    if (!row || row.stage === "retired")
+      await rm(folder(services, id), { recursive: true, force: true });
     else if (row.stage !== "sending") {
       for (const part of await readdir(folder(services, id)).catch(() => [] as string[])) {
         if (part !== "data") await rm(join(folder(services, id), part), { force: true });
