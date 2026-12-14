@@ -143,6 +143,7 @@ describe("a question built for the dashboard", () => {
     const { app, user } = await editing(api, "Orders");
     await user.click(screen.getByRole("button", { name: "Add" }));
     await user.click(await screen.findByRole("menuitem", { name: "New question" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe("/question/new"));
     await act(() =>
       app.router.navigate({
         to: "/question/new",
