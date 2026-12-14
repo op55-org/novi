@@ -17,9 +17,9 @@ import {
   serverFieldErrors,
   TextField,
 } from "../../ui/index.ts";
+import { tryAgainIn, useWait } from "../../ui/rateLimit.ts";
 import { AuthAlert, AuthFrame } from "./AuthLayout.tsx";
 import { linkToken } from "./next.ts";
-import { tryAgainIn, useWait } from "./rateLimit.ts";
 import { useSession } from "./session.ts";
 
 /**

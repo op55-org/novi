@@ -2,10 +2,12 @@ import {
   FORM_CHOICE_LENGTH,
   type FormChoices,
   type FormList,
+  isNoviError,
   type ListedControl,
   type ListedFormat,
   type ListedRow,
   listedRows,
+  type NoviError,
 } from "@novi/core";
 import { markBlanks } from "@novi/query";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -14,6 +16,7 @@ import { Combobox } from "./Combobox.tsx";
 import { EntryList } from "./Entries.tsx";
 import { Field } from "./Field.tsx";
 import { LoadMore, useShownPart } from "./LoadMore.tsx";
+import { retryAfterSeconds, tryAgainIn, useWait } from "./rateLimit.ts";
 import { ListFailure } from "./States.tsx";
 import { TextField } from "./TextField.tsx";
 
@@ -33,6 +36,17 @@ interface Props {
   ask: AskForChoices | undefined;
   disabled: boolean | undefined;
   onChange: (rows: ListedRow[]) => void;
+}
+
+function Limited({ error, retry }: { error: NoviError; retry: () => void }) {
+  const wait = useWait(error);
+  if (wait === null && retryAfterSeconds(error) !== null)
+    return <ListFailure onRetry={retry}>{t("Try loading choices again.")}</ListFailure>;
+  return (
+    <p role="alert" className="ui-list-failure">
+      {wait === null ? error.message : t("Too many requests. {wait}", { wait: tryAgainIn(wait) })}
+    </p>
+  );
 }
 
 /** Select a name or enter one, with the same keyboard and search field for both. */
@@ -57,8 +71,18 @@ export function ListedChoices({
         : null,
     [ask, list, open, disabled, search, retry],
   );
-  const [answer, setAnswer] = useState<{ request: typeof request; page: FormChoices | null }>();
+  const [answer, setAnswer] = useState<{
+    request: NonNullable<typeof request>;
+    page: FormChoices | null;
+    refusal?: NoviError;
+  }>();
+  // Changing the search cannot resolve a conflict or lift the server's limit.
+  const refusal =
+    open && answer?.request.ask === ask && answer?.request.list === list
+      ? answer.refusal
+      : undefined;
   useEffect(() => {
+    if (refusal) return;
     if (!request) {
       setAnswer(undefined);
       return;
@@ -70,8 +94,13 @@ export function ListedChoices({
         try {
           const page = await request.ask(request.list, request.search, signal);
           if (!signal.aborted) setAnswer({ request, page: page ?? { choices: [], more: 0 } });
-        } catch {
-          if (!signal.aborted) setAnswer({ request, page: null });
+        } catch (error) {
+          if (signal.aborted) return;
+          const refusal =
+            isNoviError(error) && (error.code === "conflict" || error.code === "rate-limited")
+              ? error
+              : undefined;
+          setAnswer({ request, page: null, refusal });
         }
       },
       request.search === "" ? 0 : 250,
@@ -80,7 +109,12 @@ export function ListedChoices({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [request]);
+  }, [request, refusal]);
+  const retryList = () => {
+    searchRef.current?.focus();
+    setAnswer(undefined);
+    setRetry((n) => n + 1);
+  };
   // A render can precede the old effect's cleanup. Never show its options under the new search.
   const page = answer?.request === request ? answer.page : undefined;
   const names = useMemo(() => rows.map((row) => row.name), [rows]);
@@ -132,10 +166,14 @@ export function ListedChoices({
         }
         disabled={disabled}
         more={
-          page === null ? (
-            <ListFailure onRetry={() => setRetry((n) => n + 1)}>
-              {t("Could not load choices.")}
-            </ListFailure>
+          refusal?.code === "conflict" ? (
+            <p role="alert" className="ui-list-failure">
+              {refusal.message}
+            </p>
+          ) : refusal ? (
+            <Limited error={refusal} retry={retryList} />
+          ) : page === null ? (
+            <ListFailure onRetry={retryList}>{t("Could not load choices.")}</ListFailure>
           ) : hasMore ? (
             <LoadMore hasMore onMore={more} />
           ) : page && page.more !== 0 ? (

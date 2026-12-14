@@ -184,4 +184,43 @@ describe("a form's listed choices", () => {
       }),
     );
   });
+
+  it("keeps focus in the search when Retry succeeds, ready to choose by key", async () => {
+    const { api, user } = await editing();
+    api.choices = ["Events", "Shop"];
+    api.wire.interrupt("POST", route, () => refuse(502, "datasource-unavailable", "Unavailable"));
+    await user.click(picker());
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    await user.tab();
+    expect(document.activeElement).toBe(retry);
+    await user.keyboard("{Enter}");
+    await screen.findByRole("option", { name: "Events" });
+    expect(document.activeElement).toBe(screen.getByRole("combobox", { name }));
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(screen.getByRole("button", { name: "Remove Events" })).toBeTruthy();
+  });
+
+  it.each(["conflict", "rate-limited"])(
+    "explains a %s, leaves typing available and avoids a futile Retry",
+    async (code) => {
+      const { api, user, source } = await editing();
+      if (code === "conflict") api.seed({ ...source, settingsVersion: source.settingsVersion + 1 });
+      else
+        api.wire.interrupt("POST", route, () =>
+          refuse(429, "rate-limited", "Too many requests.", { retryAfterSeconds: 45 }),
+        );
+      await user.click(picker());
+      const message =
+        code === "conflict"
+          ? /The connection changed. Open the data source again./
+          : /Too many requests. Try again in 45 seconds./;
+      await screen.findByText(message);
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      await user.keyboard("private");
+      expect(screen.getByText(message)).toBeTruthy();
+      await user.keyboard("{Enter}");
+      expect(screen.getByRole("button", { name: "Remove private" })).toBeTruthy();
+      expect(api.callsTo("POST", route)).toHaveLength(1);
+    },
+  );
 });

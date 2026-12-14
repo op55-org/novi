@@ -446,6 +446,9 @@ choice and its expand button each have at least 44 px to press.
 On a form that also accepts typed names, Enter adds exactly what was
 typed unless the person moved to a suggestion. A repeated name stays
 chosen once. Paste several lines or use Shift and Enter between names.
+When a list fails, Retry returns focus to the search. A changed form says
+to reopen it, and a request limit says how long to wait. Names can still
+be typed in each case.
 
 A refusal withdraws the table’s fields and any list offering it, including
 recent choices, until the server answers again. A result kept on screen

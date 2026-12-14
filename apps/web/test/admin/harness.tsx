@@ -246,7 +246,7 @@ export class FakeNovi {
         if (!saved) return refuse(404, "not-found", "There is no such data source.");
         if (saved.engine !== engine.id) return invalid();
         if (saved.settingsVersion !== owner.saved.revision)
-          return refuse(409, "conflict", "The connection changed.");
+          return refuse(409, "conflict", "The connection changed. Open the data source again.");
       }
       const controls = engine.form.sections.flatMap((section) => section.controls);
       if (Object.keys(settings).some((key) => !controls.some((control) => control.key === key)))
