@@ -74,6 +74,88 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
       await fixture?.stop();
     });
 
+    it("searches accessible schema names literally, including a percent sign", async () => {
+      const list = postgresDriver().listChoices;
+      if (!list) throw new Error("No schema list");
+      const ask = (search: string) =>
+        list(fixture.settings(), contextFor("postgres"), {
+          list: "schemas",
+          search,
+          limit: 1,
+          signal: AbortSignal.timeout(10_000),
+          heldSecret: () => {},
+        });
+      expect(await ask("PubL")).toEqual({ choices: ["public"], more: 0 });
+      expect(await ask("%")).toEqual({ choices: [], more: 0 });
+      expect(await ask("pg_catalog")).toEqual({ choices: [], more: 0 });
+    });
+
+    // The relay can recognize individual statements on PGlite's unencrypted connection.
+    if (!server) {
+      it("ends a schema read while the checked address is still unknown", async () => {
+        const list = postgresDriver().listChoices;
+        if (!list) throw new Error("No schema list");
+        const controller = new AbortController();
+        let release = () => {};
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const context = contextFor("postgres", {
+          lookup: async () => {
+            queueMicrotask(() => controller.abort());
+            await held;
+            return [{ address: "127.0.0.1", family: 4 }];
+          },
+        });
+        try {
+          await expect(
+            list(fixture.settings({ host: "db.example" }), context, {
+              list: "schemas",
+              search: "",
+              limit: 1,
+              signal: controller.signal,
+              heldSecret: () => {},
+            }),
+          ).rejects.toThrow();
+        } finally {
+          release();
+        }
+      }, 5000);
+
+      it.each([
+        ["signing in", "user", 0],
+        ["starting a transaction", "BEGIN READ ONLY", 0],
+        ["asking for names", "pg_catalog.pg_namespace", 0],
+        ["reading the reply", "pg_catalog.pg_namespace", 8],
+        ["ending the transaction", "ROLLBACK", 0],
+      ] as const)(
+        "disconnects a schema read while %s",
+        async (_, trigger, prefix) => {
+          const list = postgresDriver().listChoices;
+          if (!list) throw new Error("No schema list");
+          const relay = await holdingRelay(Number(fixture.settings().port), trigger, prefix);
+          try {
+            relay.arm();
+            const controller = new AbortController();
+            const answer = list(fixture.settings({ port: relay.port }), contextFor("postgres"), {
+              list: "schemas",
+              search: "",
+              limit: 1,
+              signal: controller.signal,
+              heldSecret: () => {},
+            });
+            await relay.holding;
+            controller.abort();
+            await expect(answer).rejects.toThrow();
+            await relay.disconnected;
+          } finally {
+            await relay.close();
+          }
+        },
+        5000,
+      );
+    }
+
     it("replaces a connection whose row parser threw and keeps the next run usable", async () => {
       let broken = true;
       const pool = new WirePool(

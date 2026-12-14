@@ -3,6 +3,7 @@ import {
   cardSaveSchema,
   descriptionSchema,
   entityNameSchema,
+  historyTargetSchema,
   ownedQuestionInputSchema,
   parameterInputSchema,
   tabInputSchema,
@@ -282,6 +283,77 @@ export const readDashboardOutput = z.strictObject({
     })
     .describe(DATA_FIELD),
   link: holds("own", z.string()),
+  note: toolNoteSchema,
+});
+
+/** One bounded part of a question's or dashboard's history. */
+export const readHistoryInput = historyTargetSchema.extend({
+  cursor: cursorInput,
+  limit: z.number().int().min(1).max(10).optional(),
+});
+const made = {
+  revision: z.number().int().positive(),
+  at: holds("structure", z.string()),
+  by: holds("name", z.string().nullable()),
+};
+
+/** Change labels contain names only. Each side of a query comparison can hold values. */
+export const readHistoryOutput = z.strictObject({
+  data: z
+    .strictObject({
+      entries: z.array(
+        z.strictObject({
+          ...made,
+          available: z.boolean(),
+          changes: z.array(holds("name", z.string())),
+          comparison: holds(
+            "content",
+            z
+              .strictObject({ before: z.string(), after: z.string(), native: z.boolean() })
+              .nullable(),
+          ),
+        }),
+      ),
+    })
+    .describe(DATA_FIELD),
+  nextCursor: nextCursorSchema,
+  note: toolNoteSchema,
+});
+
+/** One past document, at the revision returned by read_history. */
+export const readVersionInput = historyTargetSchema.extend({
+  revision: z.number().int().positive().max(2147483647),
+});
+const board = readDashboardOutput.shape.data.shape.dashboard;
+/** No placement or audience. The document follows the disclosure rules of its current counterpart. */
+export const readVersionOutput = z.strictObject({
+  data: z
+    .strictObject({
+      ...made,
+      question: readQuestionOutput.shape.data.shape.question
+        .omit({ collectionId: true, dashboardId: true, id: true, revision: true })
+        .nullable(),
+      dashboard: board
+        .omit({ collectionId: true, id: true, revision: true })
+        .extend({
+          filters: z.array(
+            board.shape.filters.element.extend({
+              default: holds("content", jsonSchema.nullable()),
+            }),
+          ),
+          layout: z.array(
+            z.strictObject({
+              id: idSchema,
+              x: z.number(),
+              y: z.number(),
+              w: z.number(),
+              h: z.number(),
+            }),
+          ),
+        })
+        .nullable(),
+    })
+    .describe(DATA_FIELD),
   note: toolNoteSchema,
 });
 

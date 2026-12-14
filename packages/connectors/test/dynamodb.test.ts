@@ -275,6 +275,25 @@ describe("Amazon DynamoDB", { timeout: 120_000 }, () => {
     expect(standIn.count("Scan")).toBe(1);
   });
 
+  it("splits on the exact attribute and refuses repeated table names in a submitted split", async () => {
+    standIn.define("Shop", { partition: { name: "id", type: "S" } });
+    standIn.put("Shop", item({ id: "1", " type:kind,code ": "order", "type:kind,code": "wrong" }));
+    const harness = harnessFor({
+      ...KEYS(),
+      tables: "chosen",
+      tableNames: "Shop",
+      splits: "Shop:  type:kind,code ",
+    });
+    await harness.pass();
+    expect(harness.published?.declaration.tables.map((table) => table.name)).toEqual([
+      "Shop order",
+    ]);
+    expect(await testFails({ ...KEYS(), splits: "Shop: first\n Shop : second" })).toMatchObject({
+      details: { field: "splits" },
+      message: expect.stringContaining("split twice"),
+    });
+  });
+
   it("says before the first sync what one will read, in one line", async () => {
     standIn.define("events", { partition: { name: "id", type: "S" } });
     standIn.put(
@@ -805,4 +824,21 @@ describe("AWS's errors", () => {
       expect(refusal(name)).toBe("DynamoDB refused Novi's request for orders (400).");
     }
   });
+});
+
+it("offers filtered table names from later pages with a split still unfinished", async () => {
+  for (let index = 0; index < 105; index++)
+    standIn.define(`A${String(index).padStart(3, "0")}`, { partition: { name: "id", type: "S" } });
+  const list = kind().listChoices;
+  if (!list) throw new Error("No tables list");
+  const ask = (search: string) =>
+    list({ ...KEYS(), tables: "chosen", splits: "orders:" }, service(), {
+      list: "tables",
+      search,
+      limit: 2,
+      signal: AbortSignal.timeout(10_000),
+      heldSecret: () => {},
+    });
+  expect(await ask("")).toEqual({ choices: ["A000", "A001"], more: 104 });
+  expect(await ask("RDE")).toEqual({ choices: ["orders"], more: 0 });
 });

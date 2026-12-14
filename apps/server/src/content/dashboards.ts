@@ -104,7 +104,7 @@ type CardRow = typeof dashboardCards.$inferSelect;
  * answers, to someone who may see where it is, that it was saved by a newer
  * version; to anyone else, as one that does not exist.
  */
-async function loadDashboard(
+export async function loadDashboard(
   executor: Executor,
   checker: AccessChecker,
   id: string,
@@ -168,7 +168,7 @@ interface Shown {
 
 /** The questions of a dashboard's cards as the subject may see them. */
 interface CardQuestions {
-  /** Those shown: ones the subject may see that are not in the trash. */
+  /** The questions the subject may see here, including removed ones only in their dashboard’s history. */
   visible: Map<string, Shown>;
   /** Why one the subject may see is not shown, by id. */
   unavailable: Map<string, string>;
@@ -182,12 +182,14 @@ interface CardQuestions {
 /**
  * Which of these questions the subject may see on a dashboard. One in the
  * trash, by the rule everything uses (`content/placement.ts`), is not
- * shown; the subject is told why only when they may see it.
+ * shown on the live dashboard. Its own history can name a removed question.
  */
-async function cardQuestions(
+export async function cardQuestions(
   services: Pick<Services, "db">,
   checker: AccessChecker,
   ids: readonly string[],
+  /** A dashboard's history may name its own removed questions, after the same access check. */
+  historyOf?: string,
 ): Promise<CardQuestions> {
   const visible = new Map<string, Shown>();
   const unavailable = new Map<string, string>();
@@ -221,7 +223,7 @@ async function cardQuestions(
   for (const row of rows) {
     if (!(await canSeeQuestion(services, checker, row))) continue;
     const trash = await questionTrash(checker, row, owners.get(row.dashboardId ?? ""));
-    if (isTrashed(trash)) {
+    if (isTrashed(trash) && row.dashboardId !== historyOf) {
       const words = trashWords(trash, row.dashboardId !== null);
       unavailable.set(row.id, words);
       trashed.set(row.id, words);
@@ -1017,6 +1019,7 @@ async function ownedChanges(
   checker: AccessChecker,
   dashboardId: string,
   document: DashboardDocument,
+  restoring: boolean,
 ): Promise<OwnedChange[]> {
   const listed = document.questions ?? [];
   const invalid = (message: string) => new NoviError("invalid-request", message);
@@ -1057,11 +1060,12 @@ async function ownedChanges(
       row.name !== input.name ||
       row.description !== input.description ||
       !sameJson(row.visualization, input.visualization);
+    const described =
+      queryChanged || restoring
+        ? (await authorizeQueryChange(services, checker, input.query, row ? row.id : undefined))
+            .resultColumns
+        : null;
     if (!changed) continue;
-    const described = queryChanged
-      ? (await authorizeQueryChange(services, checker, input.query, row ? row.id : undefined))
-          .resultColumns
-      : null;
     const reads = queryChanged ? await questionReads(services.db, input.query, input.id) : null;
     changes.push({ input, stored: row, resultColumns: described, reads, queryChanged });
   }
@@ -1166,6 +1170,7 @@ async function prepareSave(
   id: string,
   current: DashboardRow | null,
   document: DashboardDocument,
+  restoring = false,
 ): Promise<PreparedSave> {
   checkDocument(document);
 
@@ -1174,7 +1179,7 @@ async function prepareSave(
       ? []
       : await services.db.select().from(dashboardCards).where(eq(dashboardCards.dashboardId, id));
   const storedById = new Map(storedCards.map((card) => [card.id, card]));
-  const owned = await ownedChanges(services, checker, id, document);
+  const owned = await ownedChanges(services, checker, id, document, restoring);
   const now = services.clock.now();
   const questionIds = [
     ...document.cards.flatMap((card) => (card.kind === "question" ? [card.questionId] : [])),
@@ -1363,7 +1368,7 @@ export async function saveDashboard(
   actor: Actor & { subject: UserSubject },
   id: string,
   document: DashboardDocument,
-  options: { within?: WithinChange } = {},
+  options: { within?: WithinChange; restoring?: boolean } = {},
 ): Promise<Dashboard> {
   const current = await loadDashboard(services.db, checker, id);
   await requireCurrent(checker, current, document.revision, "edit");
@@ -1373,6 +1378,7 @@ export async function saveDashboard(
     id,
     current,
     document,
+    options.restoring,
   );
 
   const row = await treeChange(services.db, "shared", async (tx) => {

@@ -17,6 +17,7 @@ import {
   instantSchema,
   personSummarySchema,
   placeNameSchema,
+  restoreVersionSchema,
   safeUrlSchema,
 } from "./common.ts";
 import { visualizationInputSchema, visualizationSchema } from "./questions.ts";
@@ -184,8 +185,8 @@ export type CardQuestion = z.infer<typeof cardQuestionSchema>;
 export const ownedQuestionSchema = z.strictObject({
   /** Made by the client (`newId()`) for a question this save makes, so cards can show it. */
   id: idSchema,
-  name: entityNameSchema,
-  description: descriptionSchema,
+  name: z.string(),
+  description: z.string().nullable(),
   query: querySchema,
   visualization: visualizationSchema,
   /** The revision read; absent for a question this save makes. */
@@ -195,6 +196,8 @@ export type OwnedQuestion = z.infer<typeof ownedQuestionSchema>;
 
 /** A question that belongs to a dashboard as its save sends it, its chart's names held to the rule. */
 export const ownedQuestionInputSchema = ownedQuestionSchema.extend({
+  name: entityNameSchema,
+  description: descriptionSchema,
   visualization: visualizationInputSchema,
 });
 
@@ -361,6 +364,15 @@ export const dashboardRoutes = {
     response: dashboardSchema,
     summary:
       "Saves the whole document and writes a revision. Refused with `conflict` when someone saved since `revision`. With `draftId`, finishes the person's own draft of that id, if it is still open; one another save finished already as another dashboard refuses the save with `conflict` (`details.draftSaved`, and `details.savedAs` where the person may see it); any other id changes nothing.",
+  }),
+  restoreVersion: defineRoute({
+    method: "POST",
+    path: "/api/v1/dashboards/:id/restore-version",
+    params: idParamsSchema,
+    body: restoreVersionSchema,
+    response: dashboardSchema,
+    summary:
+      "Saves the content of version over revision, keeping the dashboard's current place and trash state.",
   }),
   movePreview: defineRoute({
     method: "GET",

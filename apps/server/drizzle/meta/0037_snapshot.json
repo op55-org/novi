@@ -1,6 +1,6 @@
 {
-  "id": "c3e6a2cb-f92d-44f7-b3ff-afe4d65c79fb",
-  "prevId": "d255c6dc-177c-4729-b75a-33082947ecdc",
+  "id": "075d587b-4d9e-45c5-afa2-5be4bd88ae44",
+  "prevId": "30895b62-4cef-4229-a347-85025e2ed361",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3607,6 +3607,12 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
+        },
+        "restored_from": {
+          "name": "restored_from",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         },
         "note": {
           "name": "note",

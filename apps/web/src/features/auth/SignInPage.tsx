@@ -8,9 +8,9 @@ import { useKeptWork } from "../../app/keep.ts";
 import { useDocumentTitle } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import { Button, errorMessage, Field, Notice, PasswordField, TextField } from "../../ui/index.ts";
+import { tryAgainIn, useWait } from "../../ui/rateLimit.ts";
 import { AuthAlert, AuthFrame } from "./AuthLayout.tsx";
 import { failureWords } from "./failures.ts";
-import { tryAgainIn, useWait } from "./rateLimit.ts";
 import { useSession } from "./session.ts";
 import { useStartProvider } from "./startProvider.ts";
 

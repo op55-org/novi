@@ -33,6 +33,7 @@ import {
   Code,
   Ellipsis,
   FolderInput,
+  History as HistoryIcon,
   LayoutDashboard,
   Redo2,
   Share2,
@@ -85,6 +86,7 @@ import { AddToDashboardDialog } from "../dashboards/AddToDashboard.tsx";
 import { PAGE_KEYS } from "../dashboards/filters.ts";
 import { keepStashedEditForSignIn, returnQuestion, stashedEditKey } from "../dashboards/stash.ts";
 import { useReportZone } from "../filters/index.ts";
+import { History } from "../history/History.tsx";
 import { type DownloadSort, downloadRun } from "../runs/index.ts";
 import { preloadDrawing } from "../visualization/index.ts";
 import { takeChangedQuestion } from "./changes.ts";
@@ -123,6 +125,7 @@ import {
 import { carry, type EditNotice, editorReducer, initialEditor } from "./history.ts";
 import { type QuestionMetadata, useQuestionMetadata } from "./metadata.ts";
 import { sentenceText } from "./naming.ts";
+import { PastQuestion } from "./PastQuestion.tsx";
 import { ResultArea } from "./result/ResultArea.tsx";
 import { type RunRequest, useQuestionRun } from "./runs.ts";
 import { QuestionSentence } from "./sentence/QuestionSentence.tsx";
@@ -526,6 +529,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   const [dialog, setDialog] = useState<
     | "save"
     | "save-as"
+    | "history"
     | "dashboard"
     | "sql"
     | "move"
@@ -884,6 +888,12 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       onSelect: () => setDialog("sql"),
     });
   }
+  if (question && !forDashboard)
+    moreEntries.push({
+      label: t("History"),
+      icon: <HistoryIcon aria-hidden />,
+      onSelect: () => setDialog("history"),
+    });
   if (question?.actions.move || question?.actions.trash) {
     if (moreEntries.length > 0) moreEntries.push({ kind: "separator" });
     if (question.actions.move) {
@@ -1163,6 +1173,34 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         ) : null}
       </div>
 
+      {dialog === "history" && question ? (
+        <History
+          target={{ kind: "question", id: question.id }}
+          dirty={changed}
+          close={() => setDialog(null)}
+          preview={(version, check) =>
+            version.kind === "question" ? <PastQuestion version={version} check={check} /> : null
+          }
+          save={async (body, signal) => {
+            // Wait for any rename already sent, but never advance the revision confirmed in History.
+            const answer = await inTurn.run(body.revision, () =>
+              call(
+                questionRoutes.restoreVersion,
+                { params: { id: question.id }, body },
+                { signal },
+              ),
+            );
+            if (signal.aborted) return;
+            const restored = takeChangedQuestion(queryClient, answer);
+            if (restored) {
+              known.current.set(restored.revision, savedVersion(restored));
+              replaceNext.current = true;
+              dispatch({ type: "reset", draft: savedDraft(restored) });
+            }
+            void invalidateContent(queryClient);
+          }}
+        />
+      ) : null}
       {ready ? (
         <SaveDialog
           open={dialog === "save" || dialog === "save-as"}

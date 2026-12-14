@@ -118,11 +118,15 @@ export function createServiceFetch(
   };
 
   return async (target, request) => {
-    const prepared = await prepareOutbound(target, {
-      caller: SERVICE_CALLER,
-      resolveHost: context.resolveHost,
-      loopbackHttp: options.loopbackHttp ?? [],
-    }).catch((error: unknown) => {
+    const prepared = await prepareOutbound(
+      target,
+      {
+        caller: SERVICE_CALLER,
+        resolveHost: context.resolveHost,
+        loopbackHttp: options.loopbackHttp ?? [],
+      },
+      request.signal,
+    ).catch((error: unknown) => {
       throw serviceError(error, request.signal);
     });
     const { host } = prepared;

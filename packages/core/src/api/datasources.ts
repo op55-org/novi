@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { dataLevelSchema } from "../access.ts";
-import { formSpecSchema, formValueSchema } from "../form.ts";
+import {
+  FORM_CHOICE_LENGTH,
+  formChoicesSchema,
+  formListSchema,
+  formSpecSchema,
+  formValueSchema,
+} from "../form.ts";
 import { idSchema } from "../ids.ts";
 import { JOIN_STRATEGIES, languageIdSchema, nativeSyntaxSchema } from "../query.ts";
 import { defineRoute } from "../route.ts";
@@ -82,6 +88,8 @@ export const engineSchema = z.strictObject({
   id: z.string(),
   displayName: z.string(),
   form: formSpecSchema,
+  /** Schema names for the sync settings, stored apart from the connection form. */
+  schemaChoices: formListSchema.optional(),
   capabilities: engineCapabilitiesSchema,
   /**
    * The languages its questions may be written in by hand, the first the
@@ -360,6 +368,22 @@ const cacheTtlSchema = z
   .max(7 * 24 * 60 * 60, "Keep results at most a week.")
   .nullable();
 
+/** The draft's own revision, so its untouched secrets come from the same read. */
+const savedFormSchema = z.strictObject({ id: idSchema, revision: z.number().int().positive() });
+export const formOwnerSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("datasource"),
+    engine: z.string().min(1).max(64),
+    saved: savedFormSchema.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("provider"),
+    type: z.string().min(1).max(64),
+    saved: savedFormSchema.optional(),
+  }),
+]);
+export type FormOwner = z.infer<typeof formOwnerSchema>;
+
 export const datasourceRoutes = {
   engines: defineRoute({
     method: "GET",
@@ -478,6 +502,20 @@ export const datasourceRoutes = {
     response: okSchema,
     summary:
       "Removes a data source with its tables and grants. Questions on it stay and say their data source is gone.",
+  }),
+  choices: defineRoute({
+    method: "POST",
+    path: "/api/v1/forms/choices",
+    access: "admin",
+    body: z.strictObject({
+      owner: formOwnerSchema,
+      settings: formValueSchema,
+      list: formListSchema.shape.list,
+      search: z.string().max(FORM_CHOICE_LENGTH),
+    }),
+    response: formChoicesSchema,
+    summary:
+      "Lists names for a data source or sign-in provider form with the settings entered so far.",
   }),
   test: defineRoute({
     method: "POST",

@@ -7,6 +7,7 @@ import {
   type FormSpec,
   type FormValue,
   isNoviError,
+  listedRows,
   type RouteInput,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -42,6 +43,8 @@ import {
   useToast,
   validateForm,
 } from "../../../ui/index.ts";
+import { type AskForChoices, ListedChoices } from "../../../ui/ListedChoices.tsx";
+import { choicesFor } from "../choices.ts";
 import { enginesQuery, invalidateDatasources } from "./data.ts";
 import { accessChoices, type InitialAccess, syncIntervalChoices, timeZones } from "./words.ts";
 
@@ -97,9 +100,12 @@ interface Draft {
   schemaTyping: string;
 }
 
+const SCHEMAS = { multiple: true };
+
 /** The schemas a draft names, as the API takes them: null for every schema. */
 function schemasOf(draft: Pick<Draft, "schemas" | "schemaTyping">): string[] | null {
-  const names = draft.schemaTyping === "" ? draft.schemas : [...draft.schemas, draft.schemaTyping];
+  const added = listedRows(SCHEMAS, draft.schemaTyping, draft.schemas);
+  const names = [...draft.schemas, ...added.map((row) => row.name)];
   return names.length === 0 ? null : names;
 }
 
@@ -369,6 +375,20 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   const resultId = useId();
 
   const { base, draft } = held;
+  const choices = useMemo(
+    () =>
+      choicesFor(
+        {
+          kind: "datasource",
+          engine: engine.id,
+          ...(base ? { saved: { id: base.id, revision: base.settingsVersion } } : {}),
+        },
+        engine.form,
+        draft.settings,
+        base?.secrets,
+      ),
+    [engine, base, draft.settings],
+  );
   const changes = base ? changesOf(engine, base, draft) : null;
   // A largest copy typed that cannot be sent is a change too: it is kept, and saving says why not.
   const limitTyped =
@@ -669,13 +689,21 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
 
       <Form
         spec={engine.form}
+        choices={choices}
         value={draft.settings}
         onChange={changeSettings}
         secrets={secrets}
         errors={settingErrors}
         disabled={busy === "saving"}
         advanced={
-          <AdvancedSettings engine={engine} draft={draft} change={change} errors={fieldErrors} />
+          <AdvancedSettings
+            choices={choices}
+            disabled={busy === "saving"}
+            engine={engine}
+            draft={draft}
+            change={change}
+            errors={fieldErrors}
+          />
         }
         advancedInvalid={ADVANCED_FIELDS.some((key) => fieldErrors[key] !== undefined)}
         serverFolders={engines.data?.fileRoots}
@@ -757,16 +785,24 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
  * sync, and, where the engine has schemas, which ones to read.
  */
 function AdvancedSettings({
+  choices,
+  disabled,
   engine,
   draft,
   change,
   errors,
 }: {
   engine: Engine;
+  choices: AskForChoices;
+  disabled: boolean;
   draft: Draft;
   change: (patch: Partial<Draft>) => void;
   errors: Record<string, string>;
 }) {
+  const schemaRows = useMemo(
+    () => draft.schemas.map((name) => ({ name, detail: "" })),
+    [draft.schemas],
+  );
   const zones = useMemo(
     () => [
       { value: "", label: t("UTC (the default)") },
@@ -819,19 +855,28 @@ function AdvancedSettings({
           />
         </Field>
       ) : null}
-      {engine.capabilities.schemas ? (
+      {engine.schemaChoices ? (
+        <Field label={t("Schemas")} error={errors.schemas}>
+          <ListedChoices
+            list={engine.schemaChoices}
+            ask={choices}
+            format={SCHEMAS}
+            rows={schemaRows}
+            listLabel={t("Schemas Novi reads")}
+            placeholder={t("All schemas")}
+            disabled={disabled}
+            onChange={(rows) => change({ schemas: rows.map((row) => row.name) })}
+          />
+        </Field>
+      ) : engine.capabilities.schemas ? (
         <Field label={t("Schemas")} help={t("Enter adds another schema.")} error={errors.schemas}>
           <Entries
-            // Names can repeat only until the server refuses them, so each is keyed by its place.
-            entries={draft.schemas.map((text, index) => ({ key: String(index), text }))}
+            lines
+            entries={draft.schemas.map((text) => ({ key: text, text }))}
             typing={draft.schemaTyping}
             onTyping={(schemaTyping) => change({ schemaTyping })}
-            onAdd={() =>
-              change({ schemas: [...draft.schemas, draft.schemaTyping], schemaTyping: "" })
-            }
-            onRemove={(key) =>
-              change({ schemas: draft.schemas.filter((_, index) => String(index) !== key) })
-            }
+            onAdd={() => change({ schemas: schemasOf(draft) ?? [], schemaTyping: "" })}
+            onRemove={(key) => change({ schemas: draft.schemas.filter((name) => name !== key) })}
             listLabel={t("Schemas Novi reads")}
             removeLabel={(schema) => t("Remove {schema}", { schema })}
             field={{

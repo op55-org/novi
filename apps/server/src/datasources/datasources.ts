@@ -51,6 +51,7 @@ export function describeEngine(engine: EngineDefinition): Engine {
     id: driver.id,
     displayName: driver.displayName,
     form: driver.form,
+    ...(driver.schemaChoices ? { schemaChoices: driver.schemaChoices } : {}),
     capabilities: driver.capabilities,
     languages: describeLanguages(engine),
     ...(synced
@@ -612,16 +613,11 @@ function closeLater(services: Pick<Services, "logger">, connection: Promise<Conn
   );
 }
 
-/**
- * Tries settings that are not saved yet. With `datasourceId`, secrets left
- * out of `settings` come from that saved source, so editing a form does not
- * mean typing its password again.
- */
-export async function testSettings(
+/** The draft with the saved secrets it left alone, for tests and lists alike. */
+export async function connectionForm(
   services: Services,
-  input: { engine: string; settings: FormValue; datasourceId?: string },
-  options: TestOptions = {},
-): Promise<{ version: string }> {
+  input: { engine: string; settings: FormValue; datasourceId?: string; settingsVersion?: number },
+) {
   const driver = requireDriver(services, input.engine);
   const config: FormValue = { ...input.settings };
   let timeZone: string | null = null;
@@ -630,6 +626,9 @@ export async function testSettings(
     const source = await loadSource(services, input.datasourceId);
     if (source.engine !== input.engine) {
       throw new NoviError("invalid-request", "That data source uses another engine.");
+    }
+    if (input.settingsVersion !== undefined && source.settingsVersion !== input.settingsVersion) {
+      throw new NoviError("conflict", "The connection changed. Open the data source again.");
     }
     timeZone = source.timeZone;
     stored = new Set(Object.keys(source.secrets));
@@ -640,6 +639,20 @@ export async function testSettings(
       }
     }
   }
+  return { driver, config, timeZone, stored };
+}
+
+/**
+ * Tries settings that are not saved yet. With `datasourceId`, secrets left
+ * out of `settings` come from that saved source, so editing a form does not
+ * mean typing its password again.
+ */
+export async function testSettings(
+  services: Services,
+  input: { engine: string; settings: FormValue; datasourceId?: string },
+  options: TestOptions = {},
+): Promise<{ version: string }> {
+  const { driver, config, timeZone, stored } = await connectionForm(services, input);
   checkFormValue(driver.form, input.settings, stored);
   const connection = services.connections.open(input.engine, config, timeZone);
   try {

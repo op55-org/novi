@@ -965,6 +965,8 @@ export const revisions = pgTable(
     snapshot: document(jsonSchema, "revision")("snapshot").notNull(),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
+    /** The date of the version restored, kept even after that snapshot is pruned. */
+    restoredFrom: at("restored_from"),
     /** What the change was, as an agent that published it said. */
     note: text("note"),
     /** The token of the agent that published it; null for a person's own save. */

@@ -1,6 +1,4 @@
 import type { QueryColumn, ResultSet, ToolColumn } from "@novi/core";
-import type { ResolvedQuery } from "@novi/query";
-import { type SentencePart, sentenceOf } from "@novi/query";
 import { type EngineDefinition, engineLanguages } from "../engines.ts";
 
 /**
@@ -97,20 +95,7 @@ export function rowsWithin(
   return { rows, bytes, cut: false };
 }
 
-/** A sentence as one line of text. */
-export function sentenceText(parts: readonly SentencePart[]): string {
-  return parts
-    .map((part) => part.text)
-    .join(" ")
-    .replace(/\s+,/g, ",")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-/** What a resolved query asks, as one line of text. */
-export function resolvedSentence(resolved: ResolvedQuery): string {
-  return sentenceText(sentenceOf(resolved));
-}
+export { resolvedSentence, sentenceText } from "@novi/query";
 
 /** A link into the app at `path`, on the site people open. */
 export function appLink(site: string, path: string): string {
