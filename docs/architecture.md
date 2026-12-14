@@ -1445,6 +1445,10 @@ the signal and clock, and counts the stop until it is confirmed.
   Cursors never continue in a replacement. Only another request starts
   one. Repeated startup failures of one data source back off from
   250 ms to five seconds, and delay no other data source's start.
+  A writer backs off by data source across sync passes, a sample
+  database by destination file, a combining step by the question's
+  execution key, and a version check on its own. Each reports an
+  unexpected exit to its caller for the operator's log.
   An unused pool member closes after 30 seconds. If the server dies,
   the host exits on disconnect. A separate thread watches the parent
   and resident memory even when a native call blocks the event loop.

@@ -1,6 +1,6 @@
 import { fork } from "node:child_process";
 import { channel } from "node:diagnostics_channel";
-import type { EngineEnd } from "../types.ts";
+import type { EngineEnd, EngineWork } from "../types.ts";
 import { Channel, type Methods, restarted } from "./channel.ts";
 
 const events = channel("novi.engine.host");
@@ -118,16 +118,9 @@ export class EngineHost<Remote extends Methods<Remote>> {
 }
 
 /** What a start may be given beside what it starts. */
-export interface StartOptions {
+export interface StartOptions extends EngineWork {
   /** Ends the start, and the host with it. */
   signal?: AbortSignal;
-  /**
-   * What is being started, where a registration starts hosts for several things (a data
-   * source's settings): one's failures to start delay only its own next start.
-   */
-  of?: string;
-  /** Told how the host ended, when nothing here asked it to. */
-  ended?: (end: EngineEnd) => void;
 }
 
 /** Delays kept this long after they ran out, in milliseconds, so a count of failures outlives a pause. */
@@ -148,7 +141,7 @@ export class HostLauncher<Remote extends Methods<Remote>> {
     nativeMb: number,
     local: object,
     open: (host: EngineHost<Remote>) => Promise<unknown>,
-    { signal, of = "", ended }: StartOptions = {},
+    { signal, of, ended }: StartOptions,
   ): Promise<EngineHost<Remote>> {
     if (Date.now() < (this.#delays.get(of)?.retryAt ?? 0)) throw restarted();
     let host: EngineHost<Remote> | undefined;

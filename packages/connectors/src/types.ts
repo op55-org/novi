@@ -177,7 +177,6 @@ export interface DriverCapabilities {
   resumesListing: boolean;
 }
 
-/** What the operator allows connections to reach. The server supplies it; drivers must use it. */
 /**
  * How a process a driver ran its engine in ended, when no run's or pool's ordinary end asked
  * for it. Holds no statement and no value.
@@ -196,6 +195,13 @@ export interface EngineEnd {
   waiting: number;
 }
 
+/** A restart delay belongs to one piece of work. Neither field goes to the engine. */
+export interface EngineWork {
+  of: string;
+  ended?: ((end: EngineEnd) => void) | undefined;
+}
+
+/** What the operator allows connections to reach. The server supplies it; drivers must use it. */
 export interface ConnectContext {
   /**
    * Checks that a host may be connected to, on the address it resolves to,
@@ -605,13 +611,15 @@ export interface ReadAhead {
  */
 export interface Combiner {
   /** The engine and its version, as the cache's keys hold it: an answer computed by another is not reused. */
-  version(): Promise<string>;
+  version(ended?: (end: EngineEnd) => void): Promise<string>;
   /** A database for one combining step, nothing else in it and nothing outside reachable from it. */
   open(options: CombiningOptions): Promise<CombiningDatabase>;
 }
 
 /** What a combining step's database may use. */
 export interface CombiningOptions {
+  /** The question's key for a delay on failure to open, and notice of an unexpected end. */
+  host?: EngineWork;
   /** The most memory the database may take, in bytes; a step that needs more fails. */
   memoryBytes: number;
   /** The threads it may use. */

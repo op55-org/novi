@@ -133,6 +133,13 @@ describe("losing an engine during a request", { timeout: 60_000 }, () => {
       ],
     };
     expect(await killOn("duckdb/combining.ts", 1, () => failure(query))).toMatchObject(restart);
+    expect(world.server.logs.lines).toContainEqual(
+      expect.objectContaining({
+        level: "warn",
+        msg: "An engine process ended while combining data sources.",
+        signal: "SIGKILL",
+      }),
+    );
     await free();
     expect(holds.seen.opened).toBe(holds.seen.closed);
     expect((await run(query)).rowCount).toBe(1);

@@ -320,7 +320,10 @@ server ends one that stopped answering, the log says so at `warn`: the
 data source, the exit code or signal, and how many calls failed, never a
 statement. A `SIGKILL` is the watchdog or the system's memory limit; a
 `SIGABRT` is the host's own heap limit. The `query_executions` rows of
-that moment say who was running what.
+that moment say who was running what. An unexpected end while writing
+a synced copy, creating sample data or combining data sources also
+gives a warning naming the work. A failure to start delays retries of
+that work alone, from a quarter second up to five seconds.
 
 ### Encryption
 
