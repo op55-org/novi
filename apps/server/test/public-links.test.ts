@@ -368,7 +368,6 @@ describe("a published copy", () => {
       .where(eq(publicLinks.id, link.id));
     expect((await guest.fails(visit.page, {}, "not-found", link.options)).message).toBe(
       CLOSED_LINK,
-      EVERYONE_GROUP_ID,
     );
   });
 });
