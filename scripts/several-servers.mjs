@@ -12,6 +12,8 @@
 //
 // | Check           | Holds |
 // | --------------- | ----- |
+// | upload         | Three servers receive, confirm and query one file. |
+// | upload-recovery | A successor completes a part, assembly and publication interrupted by process death, leaving one input and one copy. |
 // | limit           | Three servers never run more statements on a source than its limit, counted by the source itself, at limits 1 and 2, and refuse none. |
 // | takeover-term   | A run that waited 20 s on another server's statement takes it over when that server stops (SIGTERM), and answers; never two at once. |
 // | takeover-kill   | The same when that server is killed (SIGKILL): the taker waits out the lease. The dead server's statement ends within seconds where PostgreSQL checks for dead clients (14 and later), so never two at once there. |
@@ -28,7 +30,16 @@
 
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { loadavg } from "node:os";
@@ -402,6 +413,94 @@ async function ask(on, { servers, people, seconds, statementSeconds, tagged = ""
 const describeError = (error) => `${error.code}: ${String(error.message).slice(0, 110)}`;
 
 const CHECKS = {
+  async "upload-recovery"(url, keep) {
+    const on = await installation(url, "upload-recovery");
+    const start = () =>
+      on.start(0, {
+        env: { NOVI_HOLD_UPLOAD: on.dir },
+        nodeArgs: ["--import", join(ROOT, "scripts/several-servers/hold-upload.mjs")],
+      });
+    const call = async (method, path, body) => {
+      const res = await on.request(0, method, "/api/v1/uploads" + path, body);
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    };
+    async function interrupt(point, action) {
+      const flag = join(on.dir, point);
+      const marker = join(on.dir, `held-${on.servers[0].pid}`);
+      writeFileSync(flag, "");
+      const response = action().catch(() => null);
+      await until(() => existsSync(marker), 60000, `Did not reach ${point}`);
+      const file = readFileSync(marker, "utf8");
+      await on.signal(0, "SIGKILL");
+      await response;
+      rmSync(flag);
+      if (!existsSync(file)) throw Error(`No interrupted file at ${point}`);
+      return file;
+    }
+    try {
+      await start();
+      await on.setUpAdmin();
+      const data = Buffer.from("team,n\nEast,1\nWest,2");
+      const { id } = await call("POST", "", { fileName: "Teams.csv", size: data.length });
+      const part = () => call("PUT", `/${id}/parts/0`, data);
+      const finish = () => call("POST", `/${id}/finish`);
+      const status = () => call("GET", `/${id}`);
+      const partial = await interrupt("write", part);
+      await start();
+      if ((await status()).received !== 0) throw Error("A partial part counted.");
+      await part();
+      const assembly = await interrupt("write", finish);
+      await start();
+      if ((await status()).stage !== "sending") throw Error("A partial assembly counted.");
+      await finish();
+      const { token } = await call("POST", `/${id}/preview`, { header: true });
+      const copy = await interrupt("publish", () =>
+        call("POST", `/${id}/confirm`, { token, name: "Teams" }),
+      );
+      // No live server owns the job. Advance just its lease and the
+      // abandoned copy's age so the next server can reclaim them on startup.
+      await on.db.query(
+        "update jobs set lease_expires_at=now()-interval '1 second' where kind='sync' and status='running'",
+      );
+      utimesSync(copy, 1, 1);
+      await start();
+      await until(
+        async () => {
+          const row = await status();
+          if (row.error) throw Error(row.error);
+          return row.stage === "done" && !!row.table;
+        },
+        120000,
+        "No successor published the file.",
+      );
+      const { table } = await status();
+      const answer = await on.ask(0, {
+        type: "native",
+        version: 1,
+        datasourceId: table.source,
+        text: 'SELECT sum(n) FROM "Teams"',
+        tags: [],
+      });
+      const input = join(dirname(partial), "data");
+      const folder = dirname(copy);
+      const copies = readdirSync(folder).filter((file) => file.endsWith(".duckdb"));
+      return {
+        ok:
+          !answer.error &&
+          Number(answer.value) === 3 &&
+          readFileSync(input).equals(data) &&
+          [partial, assembly, copy].every((file) => !existsSync(file)) &&
+          copies.length === 1 &&
+          readdirSync(dirname(partial)).length === 1,
+        lines: [
+          `Killed during a part, assembly and publication. Sum after takeover: ${answer.value}. Copies: ${copies.length}, inputs: ${readdirSync(dirname(partial)).length}.`,
+        ],
+      };
+    } finally {
+      await on.close(keep);
+    }
+  },
   async upload(url, keep) {
     const on = await installation(url, "upload");
     try {
