@@ -2127,7 +2127,7 @@ milliseconds from −8,640,000,000,000,000 through +8,640,000,000,000,000.
 The collector accepts an era after the date or after the time. An
 engine's infinity, or a date outside this range, arrives as a missing
 value with the column marked (`nonFinite`), and the rest of the answer
-stands.
+stands; the drawing says so beside it.
 
 **Confirmation.** A preview token identifies the immutable input and its
 reading. A replacement compares the live schema with the proposed
@@ -4486,7 +4486,10 @@ says how.
   A ratio is rounded to 17 significant digits before placement or formatting.
   A trend compares the amounts, and a goal or a dial end is compared to
   the amount even where the two coincide on screen. A result marked
-  lossy carries a notice naming the approximate column. For a bounded
+  lossy carries a notice naming the approximate column, and one whose
+  column is marked `nonFinite` a notice that some of its values are
+  infinite or cannot be shown and appear as missing, on every
+  visualization. For a bounded
   table or pivot, each group, cell and total of a measure carried as
   digits has its own sum and display mapping (`grid-sums.ts`).
   A waterfall carries exact balances. Category order, stacked extents and

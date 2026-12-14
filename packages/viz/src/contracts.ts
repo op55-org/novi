@@ -235,6 +235,7 @@ export type DrawingIssueReason =
   | "approximate"
   | "rounded-shares"
   | "lossy"
+  | "not-finite"
   | "size-key"
   | "unnamed"
   | "unbalanced";

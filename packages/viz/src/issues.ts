@@ -69,6 +69,7 @@ export const ISSUE_MESSAGES: Readonly<Record<DrawingIssueReason, string>> = {
   approximate:
     "Some {column} labels and totals are approximate. From the original values: {examples}.",
   lossy: "{column} values are approximate because the data source rounded them.",
+  "not-finite": "Some {column} values are infinite or cannot be shown, and appear as missing.",
   "size-key": "Point size shows {column}. There is no room for its key.",
   unnamed:
     "{count} series are drawn with no legend, for want of room to name them; point at one to see its name.",
@@ -81,7 +82,9 @@ export const PAST_DIAL = "{count} rows go past the ends set for the dial and are
 /**
  * Reasons whose rows are drawn, only not as they are: cut off at a set
  * end, gathered with others into one part, of series a legend does
- * not name, or a balance the steps before it do not add up to.
+ * not name, a balance the steps before it do not add up to, or of a
+ * column whose values the data source rounded or that arrived missing
+ * for being infinite or not a number.
  */
 export const DRAWN_OTHERWISE: ReadonlySet<DrawingIssueReason> = new Set([
   "cut-off",
@@ -90,6 +93,7 @@ export const DRAWN_OTHERWISE: ReadonlySet<DrawingIssueReason> = new Set([
   "approximate",
   "rounded-shares",
   "lossy",
+  "not-finite",
   "size-key",
   "unbalanced",
 ]);

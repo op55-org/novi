@@ -140,6 +140,20 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: {},
   },
   {
+    source: "Some {column} values are infinite or cannot be shown, and appear as missing.",
+    where: "beside",
+    type: "table",
+    result: () =>
+      fixtures.makeResult(
+        [TEAM, { ...AVERAGE, nonFinite: true }],
+        [
+          ["A", 1.5],
+          ["B", null],
+        ],
+      ),
+    settings: {},
+  },
+  {
     source:
       "Some {column} labels and totals are approximate. From the original values: {examples}.",
     where: "beside",
