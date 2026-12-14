@@ -385,19 +385,26 @@ describe("a run that cannot have room", () => {
     const others = await memory.reserve(null, 60, never);
     const seen: number[] = [];
     const budget = new WaitBudget(40);
+    let begun = 0;
+    const attempt = taking(45, seen);
     const refused = await withRoom(
       { ...makings(memory, "ada", { cap: 50, budget }), learned: { reserved: false } },
-      taking(45, seen),
+      (room) => {
+        begun++;
+        return attempt(room);
+      },
     ).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(MemoryRefusal);
     expect(refused).toMatchObject({
       why: "waited",
       message: expect.stringMatching(/The server is busy holding other large results/),
     });
-    // It ran once: the wait for its whole limit ran out before it could run again.
+    // It ran once: the wait for its whole limit ran out before it could run again. It was
+    // begun twice and no more: a run refused its whole limit is not sent round again.
     // Spent: a timer may fire within a millisecond of its end, as the clock reads it.
-    expect({ attempts: seen.length, spent: budget.left < 1, held: memory.held }).toEqual({
+    expect({ attempts: seen.length, begun, spent: budget.left < 1, held: memory.held }).toEqual({
       attempts: 1,
+      begun: 2,
       spent: true,
       held: 60,
     });
