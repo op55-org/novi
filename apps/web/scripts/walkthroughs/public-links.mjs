@@ -375,7 +375,7 @@ async function walk(viewport) {
   assert.equal((await guest.cookies()).length, 0);
   const target = { kind: "dashboard", id: board.id };
   const { links } = await send(`public-links?kind=dashboard&id=${board.id}`);
-  const id = links[0].id;
+  const { id, maker } = links[0];
   const second = await browser.newContext(options);
   const { invitation } = await send("users", {
     name: "Kim Lane",
@@ -461,10 +461,10 @@ async function walk(viewport) {
   await takeover.getByText(/Published by Kim Lane/).waitFor();
   await replace();
   await conflict(takeover, "Make it mine");
-  await entry.getByText(/Published by Ada Admin/).waitFor();
+  await entry.getByText(`Published by ${maker} on`).waitFor();
   await button(entry, "Stop sharing").click();
   const stop = page.getByRole("dialog", { name: "Stop sharing" });
-  await stop.getByText(/Published by Ada Admin/).waitFor();
+  await stop.getByText(`Published by ${maker} on`).waitFor();
   await replace();
   await conflict(stop, "Stop sharing");
   await second.close();
