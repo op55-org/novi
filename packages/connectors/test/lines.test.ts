@@ -1,7 +1,9 @@
 import { Readable } from "node:stream";
 import { expect, it } from "vitest";
+import { READ_SLACK } from "../src/batch-bytes.ts";
 import { Lines, TOO_LONG } from "../src/lines.ts";
 import { MESSAGE_BYTES } from "../src/message.ts";
+import { RecordingRoom } from "./support/room.ts";
 
 /** A stream of `text`, handed over in pieces of `size` bytes. */
 function pieces(text: string, size: number): Readable {
@@ -50,4 +52,37 @@ it("still refuses a row's line past its limit", async () => {
   const lines = new Lines(pieces(`${"x".repeat(500)}\nnext\n`, 64));
   expect((await lines.peek(13))?.toString()).toBe("x".repeat(13));
   expect(await lines.line(100)).toBe(TOO_LONG);
+});
+
+it("counts nothing in its run's room to look at a line, however its pieces fall", async () => {
+  for (const size of [1, 2, 5, 64]) {
+    const room = new RecordingRoom(0);
+    const lines = new Lines(pieces('{"row":[1]}\nlast', size), room);
+    expect((await lines.peek(13))?.toString()).toBe('{"row":[1]}');
+    expect(room.taken).toBe(0);
+    expect(await lines.line(100)).toBe('{"row":[1]}');
+    expect((await lines.peek(13))?.toString()).toBe("last");
+    expect(room.taken).toBe(0);
+    expect(await lines.line(100)).toBe("last");
+    // A line is given back as it is returned, for the driver to count its row.
+    expect(room.taken).toBe(0);
+    expect(room.peak).toBeLessThanOrEqual(11);
+  }
+});
+
+it("reads a message on without room, and a row's line only with it", async () => {
+  const room = new RecordingRoom(READ_SLACK, { grant: "refuse" });
+  const lines = new Lines(pieces(`${"x".repeat(300_000)}\n{"row":2}\nrest`, 1000), room);
+  // The run's rows hold the room: there is none to read another piece of a row with.
+  room.take(1000);
+  expect((await lines.message())?.bytes).toBe(300_000);
+  expect(room.asks).toEqual([]);
+  expect(room.taken).toBe(1000);
+  // What the last piece already holds needs no reading on.
+  expect((await lines.peek(13))?.toString()).toBe('{"row":2}');
+  expect(await lines.line(100)).toBe('{"row":2}');
+  // The rest of the line after it does: refused, the reading ends.
+  await expect(lines.peek(13)).rejects.toThrow("no room");
+  expect(lines.refused).toBe(true);
+  expect(room.taken).toBe(1000);
 });

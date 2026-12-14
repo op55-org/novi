@@ -10,6 +10,7 @@ import {
   zonedToEpoch,
 } from "@novi/core";
 import { binaryText, valueBytes } from "./batch-bytes.ts";
+import type { RunRoom } from "./room.ts";
 import { stoppedError } from "./run-control.ts";
 import type { DriverValue, RunColumn, RunHandle } from "./types.ts";
 
@@ -42,6 +43,21 @@ export interface CollectOptions {
   signal?: AbortSignal | undefined;
   /** When the run's time is up, as `Date.now()` milliseconds: reading stops with `query-timeout`. */
   deadline?: number | undefined;
+  /**
+   * The run's room (`RunRoom`, the one its driver was given): each batch's
+   * rows are counted in it as they are taken in, in place of what the
+   * driver counted for them. Nothing is counted without it.
+   */
+  room?: RunRoom | undefined;
+}
+
+/**
+ * Counts `bytes` of rows in hand in `room`, where there is one: at once,
+ * or not at all, and then the rows end there, as at a value too large
+ * (the room keeps why, for whoever ran the statement).
+ */
+export function takeIn(room: RunRoom | undefined, bytes: number): boolean {
+  return room === undefined || bytes === 0 || room.take(bytes);
 }
 
 /** One column of a collected result: what it is, and its values in their encoding. */
@@ -83,7 +99,8 @@ export interface Collected {
  * when it stops early, and when reading fails. Between batches it
  * checks the run's signal and deadline, and lets the event loop turn, so a
  * large result read from a fast source starves neither heartbeats nor
- * cancellation.
+ * cancellation. Each batch's rows are counted in the run's room as they
+ * are taken in (`room`).
  */
 export async function collect(handle: RunHandle, options: CollectOptions): Promise<Collected> {
   const { columns } = handle;
@@ -106,7 +123,7 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
   let finished = false;
   const iterator = handle.batches[Symbol.asyncIterator]();
   try {
-    reading: while (true) {
+    while (true) {
       const next = await iterator.next();
       if (next.done) {
         finished = true;
@@ -114,15 +131,15 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
         if (next.value?.complete !== true) truncated = true;
         break;
       }
-      await nextTurn();
-      if (options.signal?.aborted) throw stoppedError("cancelled");
-      if (options.deadline !== undefined && Date.now() >= options.deadline) {
-        throw stoppedError("timeout");
-      }
-      for (const row of next.value) {
-        if (rowCount >= options.maxRows) {
-          truncated = true;
-          break reading;
+      const rows = next.value;
+      // The rows of the batch that are taken in, and their bytes; past them the rows end.
+      let taken = 0;
+      let batchBytes = 0;
+      let ends = false;
+      for (const row of rows) {
+        if (rowCount + taken >= options.maxRows) {
+          ends = true;
+          break;
         }
         // Counted as collected: binary as its placeholder; a value the driver
         // did not hand over because it was too large ends the rows here.
@@ -133,13 +150,33 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
           if (isOversize(value)) oversize = true;
           rowBytes += valueBytes(value);
         }
-        if (oversize || bytes + rowBytes > options.maxBytes) {
-          truncated = true;
-          break reading;
+        if (oversize || bytes + batchBytes + rowBytes > options.maxBytes) {
+          ends = true;
+          break;
         }
-        bytes += rowBytes;
+        batchBytes += rowBytes;
+        taken++;
+      }
+      // Counted before the turn below, in which the driver may read ahead into the room.
+      if (!takeIn(options.room, batchBytes)) {
+        taken = 0;
+        batchBytes = 0;
+        ends = true;
+      }
+      await nextTurn();
+      if (options.signal?.aborted) throw stoppedError("cancelled");
+      if (options.deadline !== undefined && Date.now() >= options.deadline) {
+        throw stoppedError("timeout");
+      }
+      for (let r = 0; r < taken; r++) {
+        const row = rows[r] as DriverValue[];
         for (let c = 0; c < builders.length; c++) builders[c]?.add(row[c] ?? null);
-        rowCount++;
+      }
+      rowCount += taken;
+      bytes += batchBytes;
+      if (ends) {
+        truncated = true;
+        break;
       }
     }
   } finally {

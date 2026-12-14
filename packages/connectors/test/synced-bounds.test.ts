@@ -449,9 +449,22 @@ describe("Azure DevOps against a service that sends too much", { timeout: 120_00
     const flood = `{"value":[${"{},".repeat(10_000_000)}{}]}`;
     expect(flood.length).toBeLessThan(PAGE_BYTES);
     standIn.pageText = (set) => (set === "WorkItems" ? flood : null);
-    const { connection, items } = await workItems(kind, standIn.service());
+    // What the reader took in of the service: pages, the largest, and the most it asked for.
+    const inner = standIn.service();
+    const taken = { pages: 0, largest: 0, asked: 0 };
+    const counting: SyncedContext = {
+      fetch: async (url, request) => {
+        const answer = await inner.fetch(url, request);
+        if (new URL(url).pathname.endsWith("/WorkItems")) {
+          taken.pages++;
+          taken.largest = Math.max(taken.largest, answer.text.length);
+          taken.asked = Math.max(taken.asked, request.maxBytes ?? 0);
+        }
+        return answer;
+      },
+    };
+    const { connection, items } = await workItems(kind, counting);
     const parse = vi.spyOn(JSON, "parse");
-    const before = process.memoryUsage().rss;
     try {
       const pull = await connection.pull(items, {
         mark: null,
@@ -467,7 +480,12 @@ describe("Azure DevOps against a service that sends too much", { timeout: 120_00
         ([text]) => typeof text === "string" && text.length > 1_000_000,
       );
       expect(parsedTheFlood).toBe(false);
-      expect(process.memoryUsage().rss - before).toBeLessThan(256 * 1024 * 1024);
+      // It held one page's text, within what it asked the service for, and built nothing of it.
+      expect({
+        pages: taken.pages,
+        asked: taken.asked,
+        within: taken.largest <= taken.asked,
+      }).toEqual({ pages: 1, asked: PAGE_BYTES, within: true });
     } finally {
       parse.mockRestore();
       await connection.close();

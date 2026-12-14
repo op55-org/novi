@@ -19,7 +19,7 @@ import {
   type RunEnvironment,
   type RunSpec,
 } from "./run.ts";
-import { QUEUE_BYTES } from "./stream.ts";
+import { bytePieces, QUEUE_BYTES } from "./stream.ts";
 
 /**
  * Downloads: every row of a saved question, a dashboard card, or a query
@@ -181,10 +181,12 @@ const outOfTime = () =>
 
 /**
  * The response for a download whose statement is running: the file,
- * written as the client reads it (at most `QUEUE_BYTES` wait to be read).
- * It ends at its time limit (`OpenDownload.deadline`) unless its client has
- * read its last byte by then: the file is closed only once nothing of it
- * waits to be read, and until then the limit breaks it as a stall does.
+ * written as the client reads it, a piece of at most `PIECE_BYTES` at a
+ * time (at most `QUEUE_BYTES` and a piece wait to be read, whatever a
+ * row's size). It ends at its time limit (`OpenDownload.deadline`) unless
+ * its client has read its last byte by then: the file is closed only once
+ * nothing of it waits to be read, and until then the limit breaks it as a
+ * stall does.
  */
 function fileResponse(
   env: RunEnvironment,
@@ -198,8 +200,10 @@ function fileResponse(
   let rows = 0;
   let stall: NodeJS.Timeout | undefined;
   let limit: NodeJS.Timeout | undefined;
-  /** Every row the file holds is in its queue: what it read is given back. */
+  /** Every row the file holds is read from the data source: its place is given back. */
   let written = false;
+  /** The rest of the last batch's text, queued a piece at a time as the client reads. */
+  let rest: Generator<Uint8Array> | null = null;
   let released = false;
   let ended = false;
   /**
@@ -247,44 +251,49 @@ function fileResponse(
       async pull(controller) {
         clearTimeout(stall);
         if (ended) return;
-        if (written) {
-          // Closed once the client has read what waited: its last byte is taken.
-          if ((controller.desiredSize ?? 0) >= QUEUE_BYTES) {
-            controller.close();
-            end();
-          }
-          return;
-        }
         try {
-          const next = await batches.next();
-          if (ended) return;
-          let text = "";
-          let full = next.done === true;
-          if (next.done) {
-            // Rows the driver says were cut end the file at a limit, as Novi's own do.
-            release(next.value.complete);
-          } else {
-            for (const row of next.value) {
-              const oversize = row.some(
-                (value) => typeof value === "object" && value !== null && "oversize" in value,
-              );
-              if (rows >= maxRows || oversize) {
-                full = true;
+          for (;;) {
+            if (rest !== null) {
+              const piece = rest.next();
+              if (!piece.done) {
+                controller.enqueue(piece.value);
                 break;
               }
-              text += format.row(row, columns);
-              rows++;
+              rest = null;
             }
-          }
-          if (text !== "") controller.enqueue(encoder.encode(text));
-          if (full) {
-            written = true;
-            release(false);
-            if ((controller.desiredSize ?? 0) >= QUEUE_BYTES) {
-              controller.close();
-              end();
+            if (written) {
+              // Closed once the client has read what waited: its last byte is taken.
+              if ((controller.desiredSize ?? 0) >= QUEUE_BYTES) {
+                controller.close();
+                end();
+              }
               return;
             }
+            const next = await batches.next();
+            if (ended) return;
+            let text = "";
+            let full = next.done === true;
+            if (next.done) {
+              // Rows the driver says were cut end the file at a limit, as Novi's own do.
+              release(next.value.complete);
+            } else {
+              for (const row of next.value) {
+                const oversize = row.some(
+                  (value) => typeof value === "object" && value !== null && "oversize" in value,
+                );
+                if (rows >= maxRows || oversize) {
+                  full = true;
+                  break;
+                }
+                text += format.row(row, columns);
+                rows++;
+              }
+            }
+            if (full) {
+              written = true;
+              release(false);
+            }
+            if (text !== "") rest = bytePieces(text);
           }
           // The queue is full and the client reads nothing: stop rather than hold what it holds.
           if ((controller.desiredSize ?? 1) <= 0) {

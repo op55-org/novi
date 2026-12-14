@@ -1,8 +1,13 @@
 import type { Readable } from "node:stream";
+import { READ_SLACK } from "./batch-bytes.ts";
 import { MessageHead } from "./message.ts";
+import type { RunRoom } from "./room.ts";
 
 /** What `Lines` gives for a line longer than it was allowed to take in. */
 export const TOO_LONG = Symbol("too long");
+
+/** What `Lines` gives for a line its run's room could not take: its pieces were dropped. */
+export const NO_ROOM = Symbol("no room");
 
 const NEWLINE = 0x0a;
 
@@ -21,9 +26,17 @@ export interface MessageLine {
  * proportion to its length. A line that is a message and not a row (an
  * error the server wrote into the response) is read with `message`, which
  * keeps its head only; `peek` tells which a line is before it is read.
+ *
+ * Given its run's room (`RunRoom`), a line is counted in it as its pieces
+ * are kept, and the stream is read on only with room for another piece
+ * (`READ_SLACK`): until then the rest waits at the server, unread. A line
+ * is given back as it is returned, for the driver to count its row. A
+ * message is read on without room: only its head is kept, so what it holds
+ * does not grow with it.
  */
 export class Lines {
   readonly #stream: Readable;
+  readonly #room: RunRoom | null;
   readonly #iterator: AsyncIterator<Buffer>;
   readonly #decoder = new TextDecoder();
   /** The pieces of the line being read, and how many bytes they hold. */
@@ -34,27 +47,45 @@ export class Lines {
   #offset = 0;
   #done = false;
 
-  constructor(stream: Readable) {
+  constructor(stream: Readable, room?: RunRoom) {
     this.#stream = stream;
+    this.#room = room ?? null;
     this.#iterator = stream[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
   }
+
+  /** Bytes of the line being read that are kept, and counted in the room. */
+  get held(): number {
+    return this.#held;
+  }
+
+  /** Bytes of the line `NO_ROOM` was given for, as far as it had arrived. */
+  dropped = 0;
+
+  /** Whether reading ended because the room refused what it waited for; `line` rejected with the refusal. */
+  refused = false;
 
   /**
    * The next line without its newline; null once the stream has ended;
    * `TOO_LONG` for a line of more than `limit` bytes, after which nothing
-   * more is read. A stream that fails (a connection closed early) rejects.
+   * more is read; `NO_ROOM` for one the room could not take, after which
+   * nothing more is read either. A stream that fails (a connection closed
+   * early) rejects; so does a refusal of the room it waited for.
    */
-  async line(limit: number): Promise<string | null | typeof TOO_LONG> {
+  async line(limit: number): Promise<string | null | typeof TOO_LONG | typeof NO_ROOM> {
     for (;;) {
       const piece = this.#piece;
       if (piece !== null) {
         const newline = piece.indexOf(NEWLINE, this.#offset);
         const end = newline < 0 ? piece.length : newline;
         const part = piece.subarray(this.#offset, end);
-        if (this.#held + part.length > limit) return this.#stop();
+        if (this.#held + part.length > limit) return this.#stop(TOO_LONG);
         if (newline < 0) {
           this.#piece = null;
           if (part.length > 0) {
+            if (this.#room !== null && !this.#room.take(part.length)) {
+              this.dropped = this.#held + part.length;
+              return this.#stop(NO_ROOM);
+            }
             this.#pieces.push(part);
             this.#held += part.length;
           }
@@ -64,44 +95,28 @@ export class Lines {
         }
       }
       if (this.#done) return this.#held === 0 ? null : this.#take(Buffer.alloc(0));
-      const { done, value } = await this.#iterator.next();
-      if (done) this.#done = true;
-      else {
-        this.#piece = value;
-        this.#offset = 0;
-      }
+      await this.#readOn(true);
     }
   }
 
   /**
    * The first `bytes` bytes of the next line, or all of it where it is
    * shorter, without reading it; null once the stream has ended. What it
-   * takes in to look stays for the read that follows.
+   * takes in to look stays, unread, for the read that follows: it is of the
+   * piece being scanned, which no room counts.
    */
   async peek(bytes: number): Promise<Buffer | null> {
     for (;;) {
       const piece = this.#piece;
+      const unread = piece === null ? 0 : piece.length - this.#offset;
       if (piece !== null) {
         const newline = piece.indexOf(NEWLINE, this.#offset);
         const end = newline < 0 ? piece.length : newline;
-        if (newline >= 0 || this.#held + end - this.#offset >= bytes) {
-          const start = Buffer.concat([...this.#pieces, piece.subarray(this.#offset, end)]);
-          return start.subarray(0, bytes);
-        }
-        this.#piece = null;
-        if (end > this.#offset) {
-          this.#pieces.push(piece.subarray(this.#offset, end));
-          this.#held += end - this.#offset;
-        }
+        if (newline >= 0 || unread >= bytes)
+          return piece.subarray(this.#offset, Math.min(end, this.#offset + bytes));
       }
-      if (this.#done)
-        return this.#held === 0 ? null : Buffer.concat(this.#pieces).subarray(0, bytes);
-      const { done, value } = await this.#iterator.next();
-      if (done) this.#done = true;
-      else {
-        this.#piece = value;
-        this.#offset = 0;
-      }
+      if (this.#done) return piece === null || unread === 0 ? null : piece.subarray(this.#offset);
+      await this.#readOn(true);
     }
   }
 
@@ -113,10 +128,8 @@ export class Lines {
   async message(): Promise<MessageLine | null> {
     const head = new MessageHead();
     for (const held of this.#pieces) head.add(held);
-    const any = this.#held > 0;
-    this.#pieces = [];
-    this.#held = 0;
-    let read = any;
+    let read = this.#held > 0;
+    this.#drop();
     for (;;) {
       const piece = this.#piece;
       if (piece !== null) {
@@ -131,34 +144,64 @@ export class Lines {
         }
       }
       if (this.#done) return read ? { text: head.text(), bytes: head.bytes } : null;
-      const { done, value } = await this.#iterator.next();
-      if (done) this.#done = true;
-      else {
-        this.#piece = value;
-        this.#offset = 0;
-      }
+      await this.#readOn(false);
     }
   }
 
-  /** The line made of the pieces held and `last`, which ends it. */
+  /**
+   * Reads the next piece off the stream, after what is unread of the piece
+   * being scanned. With `wait` and a room, only once the room has room for
+   * another piece; a refusal of that room ends the reading and rejects.
+   */
+  async #readOn(wait: boolean): Promise<void> {
+    const room = this.#room;
+    if (wait && room !== null && room.held - room.taken < READ_SLACK) {
+      try {
+        await room.ask(READ_SLACK);
+      } catch (error) {
+        this.refused = true;
+        this.destroy();
+        throw error;
+      }
+    }
+    const { done, value } = await this.#iterator.next();
+    if (done) {
+      this.#done = true;
+      return;
+    }
+    const piece = this.#piece;
+    this.#piece =
+      piece !== null && this.#offset < piece.length
+        ? Buffer.concat([piece.subarray(this.#offset), value])
+        : value;
+    this.#offset = 0;
+  }
+
+  /** The line made of the pieces held and `last`, which ends it; given back in the room. */
   #take(last: Buffer): string {
     const bytes = this.#pieces.length === 0 ? last : Buffer.concat([...this.#pieces, last]);
-    this.#pieces = [];
-    this.#held = 0;
+    this.#drop();
     return this.#decoder.decode(bytes);
   }
 
   /** Stops reading: what is held is dropped, and the stream is not read further. */
-  #stop(): typeof TOO_LONG {
-    this.#pieces = [];
-    this.#held = 0;
+  #stop<T extends typeof TOO_LONG | typeof NO_ROOM>(why: T): T {
+    this.#drop();
     this.#piece = null;
     this.#done = true;
     this.destroy();
-    return TOO_LONG;
+    return why;
+  }
+
+  /** Forgets the pieces held, given back in the room. */
+  #drop(): void {
+    this.#room?.take(-this.#held);
+    this.#pieces = [];
+    this.#held = 0;
   }
 
   destroy(): void {
+    this.#drop();
     this.#stream.destroy();
   }
 }

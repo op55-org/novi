@@ -1425,13 +1425,22 @@ export const sourceShares = pgTable(
   ],
 );
 
-export const SHARED_EXECUTION_STATUSES = ["waiting", "running", "done", "failed"] as const;
+export const SHARED_EXECUTION_STATUSES = [
+  "waiting",
+  "running",
+  "done",
+  "failed",
+  "abandoned",
+] as const;
 
 /**
  * Statements claimed by one server for every server: a run whose statement
  * is claimed waits for its outcome instead of running it again. The key is
  * a keyed digest of the run's cache key, so it reveals nothing of the
  * statement. A claim is held while its server is up and its lease lasts.
+ * One given up without an outcome is deleted, unless its runs learned
+ * something the next to claim the statement needs: that one is kept as
+ * `abandoned`, which any server may claim.
  */
 export const sharedExecutions = pgTable(
   "shared_executions",
@@ -1452,6 +1461,12 @@ export const sharedExecutions = pgTable(
     entryId: uuid("entry_id"),
     /** Once failed: the error, sealed by the secret box (it may hold the database's own words). */
     error: text("error"),
+    /**
+     * That a run of the statement could not have its room once it had
+     * started: whoever claims it next reserves its whole limit first. It
+     * stays with the key until a claim ends with an outcome.
+     */
+    reserved: boolean("reserved").notNull().default(false),
     finishedAt: at("finished_at"),
   },
   (t) => [

@@ -118,10 +118,15 @@ export function duckdbDriver(options: DuckdbDriverOptions = {}): Driver {
     {
       entry: new URL("./engine.ts", import.meta.url),
       languages: [SQL_LANGUAGE],
-      configure: (config) => ({
-        nativeMb: readSettings(config).memoryLimitMb,
-        settings: openWords,
-      }),
+      configure: (config) => {
+        const settings = readSettings(config);
+        return {
+          // A statement has a connection of the engine's for as long as it runs.
+          atOnce: settings.size,
+          nativeMb: settings.memoryLimitMb,
+          settings: openWords,
+        };
+      },
     },
   );
 }

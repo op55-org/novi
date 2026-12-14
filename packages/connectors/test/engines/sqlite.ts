@@ -82,6 +82,8 @@ export const SQLITE: ConformanceDescriptor = {
           `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ${count}) SELECT x, 'row ' || x AS label FROM c`,
         wideRows: (count, width) =>
           `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ${count}) SELECT x, replace(hex(zeroblob(${width})), '00', 'x') AS label FROM c`,
+        unevenRows: (count, most) =>
+          `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ${count}) SELECT x, replace(hex(zeroblob((x * 7919) % ${most})), '00', 'x') AS label FROM c`,
         denseRows: (count) =>
           `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ${count}) SELECT x % 2 AS x FROM c`,
         schema: null,
@@ -94,6 +96,7 @@ export const SQLITE: ConformanceDescriptor = {
         },
         createdAt: "iso-text",
         stopWithinMs: 1500,
+        rowPastRoom: "engine",
         confirmsStops: true,
         running: {
           lacking: "SQLite has no separate process list of statements",

@@ -89,7 +89,7 @@ export function registerJobs(services: Services): void {
         .delete(sharedExecutions)
         .where(
           and(
-            inArray(sharedExecutions.status, ["done", "failed"]),
+            inArray(sharedExecutions.status, ["done", "failed", "abandoned"]),
             lt(sharedExecutions.finishedAt, sql`now() - interval '1 hour'`),
           ),
         );

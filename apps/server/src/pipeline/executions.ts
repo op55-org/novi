@@ -1,7 +1,7 @@
 import { stoppedError } from "@novi/connectors";
 import { NoviError, type RunState } from "@novi/core";
 import type { CachedResult } from "./cache.ts";
-import type { MemoryHold } from "./memory.ts";
+import type { MemoryHold, MemoryPerson } from "./memory.ts";
 
 /**
  * Statements running on this server, by cache key, so that identical ones
@@ -33,8 +33,14 @@ import type { MemoryHold } from "./memory.ts";
  *   (`OwnRefusal`: its person's limit, its server's memory, its server not
  *   current, its own wait for a turn) ends that run alone, and the
  *   execution passes to the next run waiting on it, which starts it as
- *   itself. Only what the statement did (it failed, its source refused it)
- *   reaches every waiter.
+ *   itself. A refusal for its person's share of memory ends every run of
+ *   that person waiting on it: theirs is the same share. Only what the
+ *   statement did (it failed, its source refused it) reaches every waiter.
+ * - **What a run learned is its execution's** (`ExecutionControl.learned`):
+ *   a run that could not have its room runs again with its whole limit
+ *   reserved, and a run that takes the execution over starts there, so
+ *   an execution runs its statement at its source at most twice for want
+ *   of room, whoever runs it.
  */
 
 /**
@@ -43,12 +49,24 @@ import type { MemoryHold } from "./memory.ts";
  */
 export class OwnRefusal extends Error {
   readonly refusal: NoviError;
+  /**
+   * Set where the refusal was for this person's share of memory: every run
+   * of theirs waiting on the execution is refused with it.
+   */
+  readonly share: { person: MemoryPerson } | undefined;
 
-  constructor(refusal: NoviError) {
+  constructor(refusal: NoviError, share?: { person: MemoryPerson }) {
     super(refusal.message);
     this.name = "OwnRefusal";
     this.refusal = refusal;
+    this.share = share;
   }
+}
+
+/** What runs of an execution learned, for whoever runs it next. */
+export interface Learned {
+  /** That its run could not have its room as it grew: it reserves its whole limit. */
+  reserved: boolean;
 }
 
 /** What an execution hands its waiters: the result, and the memory it holds. */
@@ -94,6 +112,21 @@ export interface ExecutionControl {
   pause(): () => void;
   /** When the stop under way began, as `Date.now()` milliseconds; null while time runs. */
   stoppedSince(): number | null;
+  /**
+   * Tells `watcher` each time every waiter's time stops, and each time it
+   * runs again (once each waiter has been told its deadline moved), for
+   * whoever says so to waiters elsewhere; at once, when it is stopped now.
+   * One watcher: the run the execution runs as.
+   */
+  watchClock(watcher: ClockWatcher): void;
+  /** What its runs learned, kept for whoever runs it after. */
+  learned: Learned;
+}
+
+/** Told when an execution's waiters' time stops and runs again (`ExecutionControl.watchClock`). */
+export interface ClockWatcher {
+  stopped(): void;
+  restarted(): void;
 }
 
 /**
@@ -142,6 +175,8 @@ export interface Waiter {
   onState?: ((state: RunState) => void) | undefined;
   /** Told that its deadline moved later by `ms`: the execution waited for a turn (`ExecutionControl.pause`). */
   onMoved?: ((ms: number) => void) | undefined;
+  /** Whose run it is, as memory counts people (`MemoryPerson`); none for one that is no one's. */
+  person?: MemoryPerson | undefined;
   /**
    * Told that the execution stopped its time to wait for a turn; what it
    * returns is called once when its time runs again, or when it leaves
@@ -157,15 +192,19 @@ interface Entry {
   waiters: Set<Registered>;
   /** Its waiters' time, stopped while it waits for a turn. */
   clock: TurnClock;
+  /** Told of the clock's stops by the run it runs as. */
+  watch?: ClockWatcher | undefined;
   /** The run it runs as. */
   starter: Registered | null;
   idle?: ((idle: { cancel(): void; rejoined: AbortSignal }) => void) | undefined;
   /** Aborted when a run joins while the idle handler decides. */
   rejoin?: AbortController | undefined;
+  learned: Learned;
 }
 
 interface Registered {
   onState?: ((state: RunState) => void) | undefined;
+  person: MemoryPerson | undefined;
   resolve(joined: Joined): void;
   reject(error: unknown): void;
   /** Whether it shares another run's execution; false for the run the execution runs as. */
@@ -259,6 +298,7 @@ export class Executions {
       };
       const registered: Registered = {
         onState: waiter.onState,
+        person: waiter.person,
         resolve,
         reject,
         joined: !starts,
@@ -316,12 +356,15 @@ export class Executions {
       clock: new TurnClock(
         () => {
           for (const waiter of waiters) waiter.stop();
+          entry.watch?.stopped();
         },
         (from, to) => {
           for (const waiter of [...waiters]) waiter.restart(to - Math.max(from, waiter.joinedAt));
+          entry.watch?.restarted();
         },
       ),
       starter: null,
+      learned: { reserved: false },
     };
     this.#entries.set(key, entry);
     return entry;
@@ -332,6 +375,7 @@ export class Executions {
     entry.starter = starter;
     starter.joined = false;
     entry.idle = undefined;
+    entry.watch = undefined;
     const control: ExecutionControl = {
       signal: entry.controller.signal,
       setState: (state) => {
@@ -343,6 +387,11 @@ export class Executions {
       },
       pause: () => entry.clock.pause(),
       stoppedSince: () => entry.clock.since,
+      watchClock: (watcher) => {
+        entry.watch = watcher;
+        if (entry.clock.since !== null) watcher.stopped();
+      },
+      learned: entry.learned,
     };
     const forget = () => {
       if (this.#entries.get(key) === entry) this.#entries.delete(key);
@@ -378,10 +427,20 @@ export class Executions {
         },
         (error: unknown) => {
           if (error instanceof OwnRefusal && !entry.controller.signal.aborted) {
-            // Its run alone is refused; the next run waiting starts it as itself.
-            if (entry.waiters.delete(starter)) {
-              starter.cleanup();
-              starter.reject(error.refusal);
+            // Its run alone is refused (with its person's, for their share); the next run
+            // waiting starts it as itself.
+            const share = error.share;
+            const refused = [starter];
+            if (share !== undefined) {
+              for (const waiter of entry.waiters) {
+                if (waiter !== starter && waiter.person === share.person) refused.push(waiter);
+              }
+            }
+            for (const waiter of refused) {
+              if (entry.waiters.delete(waiter)) {
+                waiter.cleanup();
+                waiter.reject(error.refusal);
+              }
             }
             const next = entry.waiters.values().next();
             if (!next.done) {

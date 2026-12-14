@@ -1,5 +1,6 @@
+import { droppedRow, rowBytes } from "../batch-bytes.ts";
 import { BatchStream, CONFIRMED, RunControl, untilStopped } from "../run-control.ts";
-import type { RunHandle, RunOptions, RunRequest } from "../types.ts";
+import type { DriverValue, RunHandle, RunOptions, RunRequest } from "../types.ts";
 import type { Channel } from "./channel.ts";
 import { GRACE_MS } from "./process.ts";
 import type { Statements } from "./protocol.ts";
@@ -12,7 +13,14 @@ export interface StatementLease {
   release(): void;
 }
 
-/** Runs a statement on a leased host. The server owns the signal and timer even during native calls. */
+/**
+ * Runs a statement on a leased host. The server owns the signal and timer
+ * even during native calls, and the run's room: the lease is had with the
+ * run's first room or not at all, the host is told with each batch asked
+ * for what room is left, and a row is counted as it arrives. The host's
+ * rows are outside the server's memory until then: one the room has no
+ * place for stays there while the run asks for its room.
+ */
 export async function runHosted(
   acquire: (control: RunControl) => Promise<StatementLease>,
   request: RunRequest,
@@ -32,7 +40,11 @@ export async function runHosted(
     held.release();
   };
   try {
-    lease = await acquire(control);
+    // Nothing is sent to a host before its run has its first room.
+    lease = await control.leased(
+      () => acquire(control),
+      (unused) => unused.release(),
+    );
     control.throwIfStopped();
     const held = lease;
     const { id, pipe } = held;
@@ -52,12 +64,39 @@ export async function runHosted(
       control,
     );
     let ended = false;
+    const { room } = control;
     const batches = new BatchStream(
       {
         async read() {
-          const next = await untilStopped(pipe.call("next", id), control);
-          ended = next.done === true;
-          return next.value;
+          let granted = false;
+          for (;;) {
+            const left = Math.max(0, room.held - room.taken);
+            const next = await untilStopped(pipe.call("next", id, left, granted), control);
+            if ("end" in next) {
+              ended = true;
+              return next.end;
+            }
+            if ("wants" in next) {
+              await untilStopped(room.ask(next.wants), control);
+              granted = true;
+              continue;
+            }
+            // The host ends its rows at the room it was told. A room is
+            // granted only as far as its result's limit: a row it cannot
+            // take at once is dropped, and the rows end there.
+            const { rows } = next;
+            let taken = 0;
+            for (let r = 0; r < rows.length; r++) {
+              const row = rows[r] as DriverValue[];
+              const bytes = rowBytes(row);
+              if (!room.take(bytes)) {
+                droppedRow(row, bytes);
+                return control.counted(rows.slice(0, r + 1), taken);
+              }
+              taken += bytes;
+            }
+            return control.counted(rows, taken);
+          }
         },
         release: () => release(ended),
         translate: (error) => error,
@@ -65,7 +104,8 @@ export async function runHosted(
       control,
       null,
     );
-    return { ...answer, batches };
+    // Rows arrive only when asked for, and are counted as they do.
+    return { ...answer, batches, readAhead: () => ({ rows: 0, bytes: 0 }) };
   } catch (error) {
     control.dispose();
     if (!stopping) await release(true);

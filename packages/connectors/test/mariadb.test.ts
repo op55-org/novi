@@ -5,6 +5,7 @@ import {
   type Connection,
   collect,
   type IntrospectedTable,
+  READ_SLACK,
   type StopOutcome,
 } from "../src/index.ts";
 import {
@@ -17,6 +18,7 @@ import {
   settings,
 } from "./engines/mysql-family.ts";
 import { contextFor } from "./support/languages.ts";
+import { RecordingRoom } from "./support/room.ts";
 
 /**
  * The MariaDB driver against a real server, started for the run
@@ -299,28 +301,72 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       expect(await running(base.admin, id)).toBe(0);
     });
 
-    it("holds little while a slow reader takes large rows", async () => {
-      const text = target.rows(2000, 64 * 1024);
-      const options = () => ({ runId: runId(), signal: signal(), timeoutMs: 60_000 });
-      // The resident size counts what the process took once and keeps: its first read of
-      // large rows grows the heap. Read them once first, so what is measured is what the
-      // driver holds, whatever ran in this process before.
-      const warm = await connection.run({ kind: "sql", text, params: [], kinds: [] }, options());
-      for await (const _ of warm.batches) {
-        // Read everything.
+    it("stops statements whose rows wait at the server, and the server goes on", async () => {
+      // Rows longer than the sockets hold, for runs whose room never grows: each
+      // statement's server thread is left writing a row nobody reads, then stopped.
+      const text = target.rows(8, 16 * 1024 * 1024);
+      const source = await target
+        .driver()
+        .connect(settings(target, base.database, base.user, { maxConnections: 12 }), context());
+      for (let round = 0; round < 3; round++) {
+        const runs = Array.from({ length: 12 }, () => {
+          const controller = new AbortController();
+          const room = new RecordingRoom(1024 * 1024, { grant: "wait" });
+          const outcomes: Promise<StopOutcome>[] = [];
+          const started = source.run(
+            { kind: "sql", text, params: [], kinds: [] },
+            {
+              runId: runId(),
+              signal: controller.signal,
+              timeoutMs: 60_000,
+              room,
+              lingering: (stopped) => outcomes.push(stopped),
+            },
+          );
+          started.catch(() => undefined);
+          return { controller, room, outcomes, started };
+        });
+        for (let waited = 0; runs.some((run) => run.room.asks.length === 0); waited += 50) {
+          if (waited > 20_000) throw new Error("A run never waited for room.");
+          await sleep(50);
+        }
+        // The server fills the socket and waits to write the rest of the row.
+        await sleep(500);
+        for (const run of runs) run.controller.abort();
+        for (const run of runs) {
+          await expect(run.started).rejects.toMatchObject({ code: "query-cancelled" });
+          expect(await Promise.all(run.outcomes)).toEqual([{ confirmed: true }]);
+        }
       }
-      const handle = await connection.run({ kind: "sql", text, params: [], kinds: [] }, options());
-      const before = process.memoryUsage().rss;
-      let peak = 0;
+      await source.close();
+      expect((await rowsOf(connection, "SELECT 1 AS one")).column("one").values).toEqual([1]);
+    });
+
+    it("reads ahead of a slow reader no more than its slack, by its own account", async () => {
+      const width = 64 * 1024;
+      const text = target.rows(2000, width);
+      const handle = await connection.run(
+        { kind: "sql", text, params: [], kinds: [] },
+        { runId: runId(), signal: signal(), timeoutMs: 60_000 },
+      );
+      const readAhead = handle.readAhead;
+      if (readAhead === undefined)
+        throw new Error("The driver keeps no account of its read-ahead.");
+      const most = { rows: 0, bytes: 0 };
       let rows = 0;
       for await (const batch of handle.batches) {
         rows += batch.length;
+        // A slow reader: the server has every chance to send the rest.
         await sleep(20);
-        peak = Math.max(peak, process.memoryUsage().rss - before);
+        const now = readAhead();
+        most.rows = Math.max(most.rows, now.rows);
+        most.bytes = Math.max(most.bytes, now.bytes);
       }
-      // 128 MB arrive; the driver holds a batch and the read-ahead at a time.
+      // 128 MB arrive. Ahead of the reader: the slack, the row that passed it, and the rest of
+      // the network read that row came in (rows are parsed a read at a time, 64 kB at most).
       expect(rows).toBe(2000);
-      expect(peak).toBeLessThan(64 * 1024 * 1024);
+      expect(most.bytes).toBeGreaterThan(0);
+      expect(most.bytes).toBeLessThanOrEqual(READ_SLACK + width + 64 * 1024 + 1024);
     });
 
     it("reads the catalog a page at a time, and stops when cancelled", async () => {

@@ -295,7 +295,8 @@ function open(path: string, context: ConnectContext): Connection {
           new RunControl(options),
           first,
         );
-        return { columns, batches, engineId: null };
+        // A batch is read from SQLite when it is asked for.
+        return { columns, batches, engineId: null, readAhead: () => ({ rows: 0, bytes: 0 }) };
       } catch (error) {
         throw translate(error);
       }

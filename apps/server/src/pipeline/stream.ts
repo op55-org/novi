@@ -25,6 +25,15 @@ import type { Logger } from "../platform/logger.ts";
  * in pieces of about `PIECE_BYTES` (`result-values` events, then its
  * `result` without values), each its own line, with the event loop free
  * between them: no line, and no step of the server, holds the whole result.
+ * A line longer than a piece (one large value) is made as it is written,
+ * from the value itself (`eventLine`), and queued a piece of bytes at a
+ * time, each once the client has read enough: what waits to be read is
+ * `QUEUE_BYTES` and a piece at most, whatever a value's size, and no copy
+ * of a value is made whole. A result is written once the client has
+ * taken all of it (`result` resolves then): the response's writer takes
+ * the next bytes only once the socket has taken the last, so its memory
+ * is given back once its bytes have left the process, but for the last
+ * piece.
  */
 
 /** Bytes written and not yet read by the client before a write waits. */
@@ -67,13 +76,15 @@ export function eventStream(
   work: (stream: RunStream, signal: AbortSignal) => Promise<void>,
 ): Response {
   const abort = new AbortController();
-  const encoder = new TextEncoder();
   const states = new Map<string, RunState>();
   let open = true;
   let heartbeat: NodeJS.Timeout | undefined;
   let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
-  /** Resolves when the client has read enough for another write. */
-  let room: (() => void) | null = null;
+  /** What waits for the client to read: each is told when it reads, or when the stream stops. */
+  const waiting = new Set<() => void>();
+  const read = () => {
+    for (const wake of [...waiting]) wake();
+  };
   /** Writes in order, one at a time. */
   let writing: Promise<void> = Promise.resolve();
   const onRequestAbort = () => stop();
@@ -84,45 +95,64 @@ export function eventStream(
     clearInterval(heartbeat);
     options.requestSignal.removeEventListener("abort", onRequestAbort);
     abort.abort();
-    room?.();
+    read();
   };
 
   const full = () => (controller?.desiredSize ?? 0) <= 0;
+  /** Whether the client has taken everything queued. */
+  const taken = () => (controller?.desiredSize ?? QUEUE_BYTES) >= QUEUE_BYTES;
 
-  /** Queues one line, then waits while the client has not read what is queued. */
-  const write = async (line: string): Promise<void> => {
-    if (!open || controller === undefined) return;
-    try {
-      controller.enqueue(encoder.encode(line));
-    } catch {
-      // The stream was closed under us: the client went away.
-      stop();
-      return;
+  /**
+   * Waits until `ready()`, checking each time the client reads, or until
+   * the client has read nothing for `stallMs`: then its runs are cancelled.
+   */
+  const waitFor = async (ready: () => boolean): Promise<void> => {
+    while (open && controller !== undefined && !ready()) {
+      const waited = await new Promise<boolean>((resolve) => {
+        const wake = () => {
+          clearTimeout(timer);
+          waiting.delete(wake);
+          resolve(true);
+        };
+        const timer = setTimeout(() => {
+          waiting.delete(wake);
+          resolve(false);
+        }, options.stallMs);
+        timer.unref?.();
+        waiting.add(wake);
+      });
+      if (!waited && open) {
+        options.logger.info("A run's client stopped reading; its runs were cancelled.", {});
+        stop();
+        try {
+          controller.error(new Error("The client stopped reading."));
+        } catch {
+          // Already closed.
+        }
+      }
     }
-    if (!full()) return;
-    const waited = await new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => resolve(false), options.stallMs);
-      timer.unref?.();
-      room = () => {
-        clearTimeout(timer);
-        room = null;
-        resolve(true);
-      };
-    });
-    if (!waited && open) {
-      options.logger.info("A run's client stopped reading; its runs were cancelled.", {});
-      stop();
-      try {
-        controller.error(new Error("The client stopped reading."));
-      } catch {
-        // Already closed.
+  };
+
+  /** Queues one line a piece of bytes at a time, each once the client has read enough for it. */
+  const write = async (line: Iterable<string>): Promise<void> => {
+    for (const text of line) {
+      for (const piece of bytePieces(text)) {
+        if (!open || controller === undefined) return;
+        try {
+          controller.enqueue(piece);
+        } catch {
+          // The stream was closed under us: the client went away.
+          stop();
+          return;
+        }
+        await waitFor(() => !full());
       }
     }
   };
 
   const emit = (event: RunEvent): Promise<void> => {
     if (options.validate) runEventSchema.parse(event);
-    const next = writing.then(() => write(`${JSON.stringify(event)}\n`));
+    const next = writing.then(() => write(eventLine(event)));
     writing = next.catch(() => undefined);
     return next;
   };
@@ -136,6 +166,9 @@ export function eventStream(
         // The event loop turns between pieces, whatever the client's pace.
         await nextTurn();
       }
+      // Written once the client has taken it all: its memory is given back after.
+      await writing;
+      await waitFor(taken);
     },
     state(key, state) {
       if (state === null) states.delete(key);
@@ -186,7 +219,7 @@ export function eventStream(
         })();
       },
       pull() {
-        room?.();
+        read();
       },
       cancel() {
         stop();
@@ -203,6 +236,84 @@ export function eventStream(
       "x-content-type-options": "nosniff",
     },
   });
+}
+
+const ENCODER = new TextEncoder();
+
+/** Whether `unit` is the first of a character written as two code units. */
+const isHigh = (unit: number): boolean => unit >= 0xd800 && unit <= 0xdbff;
+
+/** Where to end a part of `text` from `start` of at most `size` code units, keeping a pair together. */
+function partEnd(text: string, start: number, size: number): number {
+  const end = Math.min(text.length, start + size);
+  return end < text.length && end - start > 1 && isHigh(text.charCodeAt(end - 1)) ? end - 1 : end;
+}
+
+/**
+ * `text` in UTF-8, in pieces of at most `PIECE_BYTES`, none splitting a
+ * character: encoded a piece at a time, so the text is never encoded whole.
+ */
+export function* bytePieces(text: string): Generator<Uint8Array> {
+  let start = 0;
+  while (start < text.length) {
+    // A character takes at most three bytes for each of its code units.
+    const piece = new Uint8Array(Math.min(PIECE_BYTES, 3 * (text.length - start)));
+    const { read, written } = ENCODER.encodeInto(
+      text.slice(start, partEnd(text, start, piece.length)),
+      piece,
+    );
+    start += read;
+    // What is queued is counted by its length: it holds no more than that.
+    yield written === piece.length ? piece : piece.slice(0, written);
+  }
+}
+
+/** A text longer than a piece: written a piece at a time. */
+const isLong = (value: unknown): value is string =>
+  typeof value === "string" && value.length > PIECE_BYTES;
+
+/**
+ * `event`'s JSON line, as `JSON.stringify` writes it and a newline, in
+ * parts made as they are written. A text longer than a piece in one of
+ * its lists (a large value of a result) is written a piece at a time from
+ * the value itself: the line is never made whole, so writing a value holds
+ * no copy of it beyond the piece being written.
+ */
+export function* eventLine(event: RunEvent): Generator<string> {
+  const long = Object.entries(event).find(
+    (entry): entry is [string, unknown[]] => Array.isArray(entry[1]) && entry[1].some(isLong),
+  );
+  if (long === undefined) {
+    yield `${JSON.stringify(event)}\n`;
+    return;
+  }
+  const [name, values] = long;
+  // The event without that list, its closing brace left for after the list.
+  const rest = JSON.stringify({ ...event, [name]: undefined });
+  yield `${rest.slice(0, -1)}${rest === "{}" ? "" : ","}${JSON.stringify(name)}:`;
+  let next = "[";
+  let start = 0;
+  for (let at = 0; at <= values.length; at++) {
+    const value = values[at];
+    if (at < values.length && !isLong(value)) continue;
+    if (at > start) {
+      yield `${next}${JSON.stringify(values.slice(start, at)).slice(1, -1)}`;
+      next = ",";
+    }
+    if (isLong(value)) {
+      yield `${next}"`;
+      // Parts never split a pair of code units, so each escapes as the whole would.
+      for (let from = 0; from < value.length; ) {
+        const end = partEnd(value, from, PIECE_BYTES);
+        yield JSON.stringify(value.slice(from, end)).slice(1, -1);
+        from = end;
+      }
+      yield '"';
+      next = ",";
+      start = at + 1;
+    }
+  }
+  yield "]}\n";
 }
 
 /**

@@ -25,6 +25,13 @@ export interface Hosting {
     context: ConnectContext,
   ): {
     exclusive?: number;
+    /**
+     * For a host its operations share: how many it works on at once (its
+     * engine's connections). More wait here for one to end, where a run
+     * that waits holds no room and no request to the host is running out
+     * its time; unset where the host makes none wait.
+     */
+    atOnce?: number;
     nativeMb?: number;
     settings?: unknown;
   };
@@ -37,7 +44,7 @@ export function hostedDriver(driver: Omit<Driver, "connect">, hosting: Hosting):
   return {
     ...driver,
     async connect(config, context) {
-      const { exclusive, nativeMb = 0, settings } = hosting.configure(config, context);
+      const { exclusive, atOnce, nativeMb = 0, settings } = hosting.configure(config, context);
       // One data source's settings, without keeping what they hold: a restart delay is its own.
       const of = createHash("sha256").update(JSON.stringify(config)).digest("base64");
       const session: Session = {
@@ -48,6 +55,7 @@ export function hostedDriver(driver: Omit<Driver, "connect">, hosting: Hosting):
       };
       return new HostedConnection(
         exclusive,
+        atOnce,
         (reports, signal) => {
           const calls: ServerCalls = {
             resolveFile: (path) => context.resolveFile(path),
@@ -151,12 +159,29 @@ interface Lease extends StatementLease {
 class HostedConnection implements Connection {
   readonly #shared?: Slot;
   readonly #pool?: ResourcePool<Slot>;
+  /**
+   * The turns at a shared host that works on so many operations at once
+   * (`Hosting.atOnce`): a lease has one from before it reaches the host
+   * until it is given back, so nothing sent to the host waits there.
+   */
+  readonly #turns?: ResourcePool<object>;
   readonly #controls = new Set<RunControl>();
   #closed = false;
 
-  constructor(exclusive: number | undefined, start: Start, idleMs: number) {
-    if (exclusive === undefined) this.#shared = new Slot(start, idleMs);
-    else
+  constructor(
+    exclusive: number | undefined,
+    atOnce: number | undefined,
+    start: Start,
+    idleMs: number,
+  ) {
+    if (exclusive === undefined) {
+      this.#shared = new Slot(start, idleMs);
+      if (atOnce !== undefined)
+        this.#turns = new ResourcePool(atOnce, {
+          create: async () => ({}),
+          destroy: () => undefined,
+        });
+    } else
       this.#pool = new ResourcePool(exclusive, {
         create: async () => new Slot(start, idleMs),
         destroy: (slot) => slot.close(true),
@@ -166,10 +191,12 @@ class HostedConnection implements Connection {
   async #lease(control: RunControl, options?: RunOptions): Promise<Lease> {
     if (this.#closed) throw new NoviError("datasource-unavailable", "This data source was closed.");
     control.throwIfStopped();
+    const turn = await this.#turns?.acquire(control);
     const slot = this.#shared ?? (await this.#pool?.acquire(control));
     if (!slot) throw new NoviError("internal", "This data source has no pool.");
     if (this.#closed || control.reason) {
       this.#pool?.release(slot, true);
+      if (turn) this.#turns?.release(turn, true);
       control.throwIfStopped();
       throw new NoviError("datasource-unavailable", "This data source was closed.");
     }
@@ -182,6 +209,7 @@ class HostedConnection implements Connection {
       this.#controls.delete(control);
       slot.give();
       this.#pool?.release(slot, true);
+      if (turn) this.#turns?.release(turn, true);
     };
     let host: EngineHost<Source>;
     const detach = control.onStop(() => {
@@ -275,6 +303,7 @@ class HostedConnection implements Connection {
   async close() {
     this.#closed = true;
     for (const control of this.#controls) control.stop("cancelled");
+    this.#turns?.close();
     this.#pool?.close();
     await this.#shared?.close(true);
     await this.#pool?.drained(GRACE_MS * 2);
