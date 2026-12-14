@@ -53,7 +53,9 @@ export function describeEngine(engine: EngineDefinition): Engine {
     form: driver.form,
     capabilities: driver.capabilities,
     languages: describeLanguages(engine),
-    ...(synced ? { synced: { ...synced.limits } } : {}),
+    ...(synced
+      ? { synced: { ...synced.limits, ...(synced.managedFiles ? { managedFiles: true } : {}) } }
+      : {}),
   };
 }
 
@@ -315,6 +317,11 @@ export async function createDatasource(
 ): Promise<DatasourceDetail> {
   const driver = requireDriver(services, input.engine);
   const engine = services.engines.get(input.engine);
+  if (engine?.synced?.managedFiles)
+    throw new NoviError(
+      "invalid-request",
+      "Choose Upload a file to add a table to this data source.",
+    );
   checkFormValue(driver.form, input.settings);
   checkSchemas(driver, input.schemas);
   checkInterval(engine, input.syncIntervalMinutes);
@@ -532,6 +539,8 @@ export async function deleteDatasource(
   id: string,
 ): Promise<void> {
   const current = await loadSource(services, id);
+  if (services.syncedKinds.get(current.engine)?.managedFiles)
+    throw new NoviError("conflict", "Remove uploaded tables individually from Browse data.");
   await transaction(services.db, async (tx) => {
     await tx.delete(dataSources).where(eq(dataSources.id, id));
     await audit(services, tx, actor, {

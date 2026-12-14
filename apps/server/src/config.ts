@@ -58,6 +58,7 @@ export interface Config {
    * see. The data directory's `synced` folder when not set.
    */
   syncDir: string;
+  uploads: { fileBytes: number; totalBytes: number; columns: number };
   /**
    * The loopback addresses and ports a synced source's service may be at,
    * reached there over plain `http` too (`NOVI_SYNC_LOOPBACK_HTTP`), for
@@ -285,6 +286,12 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
       `NOVI_SYNC_LOOPBACK_HTTP: ${(error as Error).message} It names each place on this machine it opens, separated by commas.`,
     );
   }
+  const MB = 1024 * 1024;
+  const uploads = {
+    fileBytes: read("NOVI_UPLOAD_FILE_MB", intIn(1, 10240), 200, "use 1 to 10240 MB.") * MB,
+    totalBytes: read("NOVI_UPLOAD_TOTAL_GB", intIn(1, 65536), 10, "use 1 to 65536 GB.") * 1024 * MB,
+    columns: read("NOVI_UPLOAD_COLUMNS", intIn(1, 2000), 2000, "use 1 to 2000 columns."),
+  };
   const syncDir = resolve(cwd, env.NOVI_SYNC_DIR?.trim() || join(dataDir, "synced"));
   const syncServerCredentials = read(
     "NOVI_SYNC_SERVER_CREDENTIALS",
@@ -318,7 +325,6 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     `it must be one of ${LOG_LEVELS.join(", ")}.`,
   );
 
-  const MB = 1024 * 1024;
   const queryTimeoutSeconds = read(
     "NOVI_QUERY_TIMEOUT_SECONDS",
     z.coerce
@@ -419,6 +425,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     filesDir: join(dataDir, "files"),
     fileRoots,
     syncDir,
+    uploads,
     syncLoopbackHttp,
     syncServerCredentials: syncServerCredentials === "true",
     allowedHosts,

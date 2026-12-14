@@ -1866,6 +1866,79 @@ asks its questions there.
   other: they list it, describe its tables, and run queries on its copy;
   nothing of its connection is in their answers.
 
+### Uploaded files
+
+**New → Upload a file** takes UTF-8 delimited text, including a byte order
+mark. Save a workbook one sheet at a time as CSV. For the installation's
+limits and the files to back up, see [Uploaded files](running.md#uploaded-files).
+
+**Authority.** In Admin → Permissions → Data, **Who can upload files**
+gives a group permission to send files. Only administrators start with
+it. A person with that permission can replace, add to, rename and remove
+tables they uploaded. Administrators can manage them all. An agent token
+cannot upload or manage a file. A draft is private to its sender.
+
+The first reservation or group grant creates one synced data source,
+**Uploaded files**. An administrator may rename it. Its ordinary grants
+and row policies decide who sees each table. The preview names the groups
+with access. Sending a file grants no access to its rows. A sender without
+permission to build questions can still reach **Manage my uploaded
+tables** from the upload page. Otherwise **Manage** is beside the table
+in Browse data and in the administrator's data model.
+
+**Transport.** A reservation in PostgreSQL records a generated id, sender,
+declared size, intended operation and revision. The name the sender gave
+is only for display. Numbered parts of up to 4 MB arrive independently
+with a content length. A server writes the stream to a private file,
+then holds the reservation while it installs the part once. Finishing
+requires every part and installs one assembled file. Another server can
+do any step. The browser keeps only the id across a reload and checks
+the chosen file against the SHA-256 digests of the parts already received.
+A draft expires an hour from reservation. Leaving the page discards it.
+The minute job reclaims abandoned files under `NOVI_SYNC_DIR/uploads`.
+
+**Reading.** A disposable copy writer checks the encoding and uses
+DuckDB's CSV sniffer for comma, tab, semicolon or pipe and the header.
+The reader has external access disabled except for that file, no
+extension loading and a locked configuration. File and delimiter are
+bound values. Columns in the reader have generated ordinals. The copy
+uses the store's quoted identifiers. Each correction makes a fresh
+reading of the whole file under the query timeout (at most five minutes).
+Only a sample leaves the writer, at most 12 rows, 2,400 cells and 1 MB,
+further limited by the query row and byte limits. Long cells end in an
+ellipsis. Errors name the bad line where the reader provides it. Rows
+must have equal width.
+
+- Empty fields are missing. Quoted empties are empty text. Text keeps
+  its blanks. Names are trimmed, bounded to 63 characters, numbered
+  when repeated and filled by position when empty.
+- Leading zeros suggest text. Signed 64-bit integers keep every digit.
+  Decimals too precise for a result's 15 significant digits stay text.
+  Choosing a type that cannot hold a value shows a count and examples.
+  Those values become missing only with explicit agreement.
+- ISO dates and dates with a day or month first must agree throughout.
+  Ambiguous slash dates stay text until a person chooses a reading.
+  Times with an offset are instants. A time without one is a wall reading
+  in the source's report zone, set from the installation when created.
+
+**Confirmation.** A preview token identifies the immutable input and its
+reading. Confirmation rechecks the revision, affected questions and
+dashboard cards, and audience. Uses the sender cannot see are counted.
+Native SQL on the source counts conservatively because it can name
+tables dynamically. Appends match names and types in any order, including
+the number of decimal places. Renaming changes the display name and keeps
+the physical identity for saved questions. A removed name never gives a
+different table its grants.
+
+One pending change at a time goes through the source's sync job. The
+ordered file ids enter the round's digest. A full pull reads the retained
+files in order, preserving duplicate rows. Under the publish claim Novi
+checks authority, revision, audience and space, records the change and
+retires replaced inputs in the transaction that publishes the copy.
+Ordinary metadata sync exposes the table, then the app opens a question
+when the sender can build one. Questions, previews of those questions,
+downloads and cached answers use the same pipeline as other sources.
+
 ## Running a query
 
 There are three ways to run a query, and they are separate operations with
@@ -5264,9 +5337,9 @@ logged by its kind alone.
 
 | Risk | Defence |
 | --- | --- |
-| SQL injection | The compiler quotes every identifier and binds every value; names people type never become identifiers; native tags bind as parameters. The one name written as a literal is a time zone on InfluxDB, whose SQL takes a zone in no parameter: what is written is the name from Node's own list of zones that the zone resolves to, as a function's unit is a word Novi holds, never the text supplied, and is checked again to be of letters, digits, `/`, `_`, `+`, and `-`. |
+| SQL injection | The compiler quotes every identifier and binds every value; uploaded table and column names use the copy store’s quoted identifiers; native tags bind as parameters. The one name written as a literal is a time zone on InfluxDB, whose SQL takes a zone in no parameter: what is written is the name from Node's own list of zones that the zone resolves to, as a function's unit is a word Novi holds, never the text supplied, and is checked again to be of letters, digits, `/`, `_`, `+`, and `-`. |
 | Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
-| Requests that never finish arriving | Node's HTTP server answers `408` and closes a request whose headers have not arrived in 15 seconds, or whose whole (body included) has not in 30, checked each second, on every route; the server reads such a request as refused (`http/body.ts`), never as its own fault, so stalling fills no error log; the API's bodies are at most 4 MB, which arrive in that time over any link of 1.1 Mbit/s or more, and the app takes no larger uploads. A token holds at most 8 bodies being read at once on a server (`429` past them). Answers are not bounded so: a run streams as long as it runs. |
+| Requests that never finish arriving | Node's HTTP server answers `408` and closes a request whose headers have not arrived in 15 seconds, or whose whole (body included) has not in 30, checked each second, on every route; the server reads such a request as refused (`http/body.ts`), never as its own fault, so stalling fills no error log; the API's bodies are at most 4 MB, which arrive in that time over any link of 1.1 Mbit/s or more, and [uploaded files](#uploaded-files) arrive in parts of at most that size. A token holds at most 8 bodies being read at once on a server (`429` past them). Answers are not bounded so: a run streams as long as it runs. |
 | Learning of a data source or table from its id | Access is decided before either is looked for: one that is not there and one the person (or the token) may not use answer alike, in the pipeline, the tables' metadata, and the tools. |
 | Learning of what one may not see from a list | Lists hold only what the person may see, decided in their statements and judged again after reading; a part holds the next things they may see and gives a cursor only when another follows, so what it holds and where it stops depend on nothing else; a cursor is sealed with the installation's key, padded to one length, and bound to its list and its person. |
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
@@ -5732,7 +5805,8 @@ startup.
 | `NOVI_TRUSTED_PROXIES` | | Comma-separated addresses or networks whose `X-Forwarded-For` is believed. |
 | `NOVI_SESSION_IDLE_DAYS`, `NOVI_SESSION_MAX_DAYS` | `7`, `30` | Session lifetimes. |
 | `NOVI_SIGN_IN_LOOPBACK_HTTP` | `false` | `true` lets a sign-in provider be reached over plain `http` at a loopback address (a provider on the same machine, for trying and testing). |
-| `NOVI_SYNC_DIR` | `<NOVI_DATA_DIR>/synced` | Where synced sources keep their copies. Several servers must share it. |
+| `NOVI_SYNC_DIR` | `<NOVI_DATA_DIR>/synced` | Where synced sources keep their copies and uploaded files. Several servers must share it. |
+| `NOVI_UPLOAD_FILE_MB`, `NOVI_UPLOAD_TOTAL_GB`, `NOVI_UPLOAD_COLUMNS` | 200, 10, 2,000 | [Upload limits](running.md#uploaded-files) for one file, all files with the published copy, and columns in one file. |
 | `NOVI_SYNC_LOOPBACK_HTTP` | none | The places on this machine (`127.0.0.1:3241`, separated by commas) a synced source's service may be at, over plain `http` too (a stand-in, for trying and testing); the server warns at every start that it is set. Other private addresses still need `NOVI_ALLOWED_HOSTS`. See [running.md](running.md#who-may-reach-what). |
 | `NOVI_SYNC_SERVER_CREDENTIALS` | `false` | `true` lets a synced source's form choose to sign in as the server itself (its cloud role, or its environment's credentials); the server warns at every start that it is set. See [running.md](running.md#who-may-reach-what). |
 | `NOVI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON lines. |

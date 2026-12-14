@@ -903,5 +903,24 @@
     },
     "languages": [{ "id": "sql", "displayName": "SQL" }],
     "synced": { "defaultIntervalMinutes": 60, "minIntervalMinutes": 15 }
+  },
+  {
+    "id": "uploaded-files",
+    "displayName": "Uploaded files",
+    "form": { "sections": [] },
+    "capabilities": {
+      "structured": true,
+      "native": true,
+      "schemas": false,
+      "foreignKeys": true,
+      "cancellation": "confirmed",
+      "readOnly": "connection",
+      "binds": true,
+      "limits": { "time": false, "rows": false, "bytes": false, "read": false },
+      "billsByRead": false,
+      "resumesListing": true
+    },
+    "languages": [{ "id": "sql", "displayName": "SQL" }],
+    "synced": { "defaultIntervalMinutes": 1440, "minIntervalMinutes": 1, "managedFiles": true }
   }
 ]

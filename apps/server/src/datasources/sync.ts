@@ -114,6 +114,7 @@ async function applyPage(
   datasourceId: string,
   round: number,
   page: readonly IntrospectedTable[],
+  literalNames: boolean,
 ): Promise<{ read: number; changed: boolean }> {
   if (page.length === 0) return { read: 0, changed: false };
   const names = [...new Set(page.map((table) => table.name))];
@@ -213,7 +214,10 @@ async function applyPage(
     )
     .returning({ id: fields.id });
   if (gone.length > 0) changed = true;
-  if (inserts.length > 0) await tx.insert(fields).values(inserts);
+  if (literalNames) for (const field of inserts) field.displayName = field.name;
+  // Stay under the statement parameter limit when the listing holds several wide tables.
+  for (let i = 0; i < inserts.length; i += 1000)
+    await tx.insert(fields).values(inserts.slice(i, i + 1000));
   return { read: toRead.length, changed };
 }
 
@@ -544,7 +548,14 @@ export async function syncDatasource(
       const progress = { ...progressNow(before?.stoppedBy ?? "time-limit"), through: listed };
       const applied = await transaction(services.db, async (tx) => {
         if (!(await holds(tx)) || !(await holdRound(tx, datasourceId, round))) return null;
-        const result = await applyPage(tx, now, datasourceId, round, page);
+        const result = await applyPage(
+          tx,
+          now,
+          datasourceId,
+          round,
+          page,
+          services.syncedKinds.get(source.engine)?.managedFiles === true,
+        );
         let changed = result.changed;
         for (const schema of finished) {
           if (await retireUnread(tx, now, datasourceId, round, schema)) changed = true;
@@ -679,6 +690,7 @@ export async function queueDueSyncs(services: Services): Promise<void> {
   const sources = await services.db
     .select({
       id: dataSources.id,
+      engine: dataSources.engine,
       interval: dataSources.syncIntervalMinutes,
       startedAt: dataSources.syncStartedAt,
       progress: dataSources.syncProgress,
@@ -696,6 +708,7 @@ export async function queueDueSyncs(services: Services): Promise<void> {
     if (held) continue;
     const continuing =
       source.progress?.stoppedBy === "time-limit" || source.progress?.stoppedBy === "stopped";
+    if (!continuing && services.syncedKinds.get(source.engine)?.managedFiles) continue;
     const due =
       continuing ||
       source.startedAt === null ||

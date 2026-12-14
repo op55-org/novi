@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { createSyncedKindRegistry } from "@novi/connectors";
-import { isNoviError, NoviError, newId } from "@novi/core";
+import { isNoviError, NoviError, newId, UPLOAD_PART_BYTES, uploadRoutes } from "@novi/core";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
@@ -108,7 +108,7 @@ export interface NoviApp {
 }
 
 /** Largest request body accepted: dashboards with many cards fit well within it. */
-const BODY_LIMIT_BYTES = 4 * 1024 * 1024;
+const BODY_LIMIT_BYTES = UPLOAD_PART_BYTES;
 
 export function createApp(deps: AppDependencies): NoviApp {
   const clock = deps.clock ?? systemClock;
@@ -222,6 +222,16 @@ export function createApp(deps: AppDependencies): NoviApp {
     });
   });
   app.use("*", securityHeaders(deps.config));
+  // The body limiter buffers requests of unknown size. A file part must stream
+  // directly into its private file. Browsers give a Blob its byte length.
+  app.use(uploadRoutes.part.path, async (c, next) => {
+    if (
+      c.req.method === "PUT" &&
+      (!c.req.header("content-length") || c.req.header("transfer-encoding"))
+    )
+      throw new NoviError("invalid-request", "Send each part with its length, at most 4 MB.");
+    await next();
+  });
   app.use(
     "/api/*",
     bodyLimit({

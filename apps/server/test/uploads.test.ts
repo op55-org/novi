@@ -1,0 +1,322 @@
+import { mkdtemp, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { uploadedFiles } from "@novi/connectors";
+import {
+  dashboardRoutes,
+  EVERYONE_GROUP_ID,
+  meRoutes,
+  newId,
+  questionRoutes,
+  ROOT_COLLECTION_ID,
+  resultRows,
+  uploadRoutes as routes,
+  runRoutes,
+  type StructuredQuery,
+  UPLOAD_PART_BYTES,
+  type UploadStatus,
+} from "@novi/core";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { canUpload } from "../src/access/uploads.ts";
+import { dataSources, tables, uploads } from "../src/db/schema.ts";
+import { syncedEngine } from "../src/engines.ts";
+import { loadUserSubject } from "../src/identity/subject.ts";
+import { filePath, tidyUploads } from "../src/uploads/files.ts";
+import { addOwnedQuestion } from "./support/dashboards.ts";
+import { runResult } from "./support/sample-world.ts";
+import { createTestServer, ORIGIN, type TestClient, type TestServer } from "./support/server.ts";
+
+let server: TestServer;
+let admin: TestClient;
+let colleague: TestClient;
+const folder = await mkdtemp(join(tmpdir(), "novi-file-"));
+beforeAll(async () => {
+  server = await createTestServer({
+    engines: [syncedEngine(uploadedFiles())],
+    env: { NOVI_SYNC_DIR: folder },
+  });
+  admin = await server.setupAdmin();
+  colleague = await server.addUser(admin, { email: "clara@example.com", name: "Clara" });
+});
+afterAll(async () => {
+  await server.stop();
+  await rm(folder, { recursive: true, force: true });
+});
+const begin = (size: number, client = admin) =>
+  client.ok(routes.begin, { body: { fileName: "rows.csv", size } });
+async function send(id: string, body: string | Uint8Array<ArrayBuffer>, index = 0, client = admin) {
+  const res = await server.app.request(`/api/v1/uploads/${id}/parts/${index}`, {
+    method: "PUT",
+    body,
+    headers: {
+      "X-Novi-Request": "1",
+      origin: ORIGIN,
+      cookie: client.cookie ?? "",
+      "content-type": "application/octet-stream",
+      "content-length": String(Buffer.byteLength(body)),
+    },
+  });
+  return { status: res.status, body: await res.json() };
+}
+async function ready(data: string, target?: NonNullable<UploadStatus["target"]>, client = admin) {
+  const { id } = await client.ok(routes.begin, {
+    body: { fileName: "rows.csv", size: Buffer.byteLength(data), ...(target ? { target } : {}) },
+  });
+  expect(await send(id, data, 0, client)).toMatchObject({ status: 200 });
+  await client.ok(routes.finish, { params: { id } });
+  return id;
+}
+async function jobs() {
+  while (await server.services.jobs.runNext()) {}
+  const [source] = await server.services.db.select().from(dataSources);
+  expect(source?.lastSyncError).toBeNull();
+  expect(source?.syncStatus).toBe("ok");
+}
+async function save(id: string, name: string) {
+  const params = { id };
+  const review = await admin.ok(routes.preview, { params, body: {} });
+  const body = { name, token: review.token };
+  const results = await Promise.all([
+    admin.ok(routes.confirm, { params, body }),
+    admin.ok(routes.confirm, { params, body }),
+  ]);
+  expect(results[0]?.id).toBe(results[1]?.id);
+  await jobs();
+  return admin.ok(routes.status, { params });
+}
+it("asks the access module before accepting a file and never lets an agent upload", async () => {
+  const body = { fileName: "rows.csv", size: 12 };
+  for (const [client, status] of [
+    [server.client(), 401],
+    [colleague, 403],
+  ] as const) {
+    expect((await client.call(routes.begin, { body })).status).toBe(status);
+  }
+  const db = server.services.db;
+  const user = await loadUserSubject(db, (await admin.ok(meRoutes.get, {})).user.id, null);
+  if (!user) throw Error();
+  expect(
+    await canUpload(db, {
+      ...user,
+      invocation: {
+        client: { id: newId(), kind: "personal", name: null },
+        tokenId: newId(),
+        tool: null,
+        collectionIds: null,
+        dataSourceIds: null,
+        scopes: new Set(),
+      },
+    }),
+  ).toBe(false);
+  await admin.ok(routes.grant, {
+    body: { groupId: EVERYONE_GROUP_ID, revision: 0, allowed: true },
+  });
+  const id = await ready("a\n1", undefined, colleague);
+  expect(
+    (await admin.call(routes.confirm, { params: { id }, body: { name: "Other", token: newId() } }))
+      .status,
+  ).toBe(404);
+  await colleague.ok(routes.discard, { params: { id } });
+});
+it("counts complete parts once, in any order, with bounded writes and an hour's expiry", async () => {
+  const limit = server.services.config.uploads.fileBytes;
+  expect(
+    (await admin.call(routes.begin, { body: { fileName: "rows.csv", size: limit + 1 } })).status,
+  ).toBe(400);
+  const full = await begin(limit);
+  await admin.ok(routes.discard, { params: { id: full.id } });
+  const { id } = await begin(UPLOAD_PART_BYTES + 1);
+  const params = { id };
+  expect((await send(id, "z", 1)).body).toEqual({ received: 1 });
+  expect((await send(id, "b", 1)).body).toEqual({ received: 1 });
+  expect((await admin.call(routes.finish, { params })).status).toBe(400);
+  expect((await send(id, new Uint8Array(UPLOAD_PART_BYTES + 1))).status).toBe(400);
+  expect((await send(id, new Uint8Array(UPLOAD_PART_BYTES))).status).toBe(200);
+  const finished = await Promise.all([
+    admin.ok(routes.finish, { params }),
+    admin.ok(routes.finish, { params }),
+  ]);
+  expect(finished[0]).toEqual(finished[1]);
+  expect((await stat(filePath(server.services, id))).size).toBe(UPLOAD_PART_BYTES + 1);
+  await server.services.db
+    .update(uploads)
+    .set({ expiresAt: new Date(0) })
+    .where(eq(uploads.id, id));
+  expect(
+    (await admin.call(routes.confirm, { params, body: { name: "Expired", token: newId() } }))
+      .status,
+  ).toBe(404);
+  await tidyUploads(server.services);
+  await expect(stat(filePath(server.services, id))).rejects.toThrow();
+});
+it("reserves bytes across senders and releases abandoned files", async () => {
+  const limits = server.services.config.uploads;
+  const total = limits.totalBytes;
+  limits.totalBytes = 15;
+  try {
+    const a = await begin(11),
+      b = await begin(4, colleague);
+    expect((await admin.call(routes.begin, { body: { fileName: "x", size: 1 } })).status).toBe(400);
+    await admin.ok(routes.discard, { params: { id: a.id } });
+    await colleague.ok(routes.discard, { params: { id: b.id } });
+  } finally {
+    limits.totalBytes = total;
+  }
+});
+it("publishes once, asks through the pipeline and changes only what the person confirmed", async () => {
+  const id = await ready("id,price\n00123,12345678901234567890.1234567890\n");
+  const params = { id };
+  const bad = await admin.ok(routes.preview, { params, body: { columns: [{ type: "date" }] } });
+  expect(bad.problems[0]?.count).toBe(1);
+  expect(
+    (await admin.call(routes.confirm, { params, body: { name: "Invoices", token: bad.token } }))
+      .status,
+  ).toBe(400);
+  const saved = await save(id, "Invoices");
+  const source = saved.table?.source ?? "";
+  const ask = async () =>
+    resultRows(
+      await runResult(admin, runRoutes.adHoc, {
+        body: {
+          query: {
+            type: "structured",
+            version: 1,
+            datasourceId: source,
+            source: { type: "table", table: "Invoices", schema: null },
+            stages: [{}],
+          },
+        },
+      }),
+    );
+  expect(await ask()).toEqual([{ id: "00123", price: "12345678901234567890.1234567890" }]);
+  const [table] = await server.services.db.select().from(tables);
+  if (!table) throw Error();
+  const ref = { id: table.id, revision: 1 };
+  expect(
+    (
+      await colleague.call(routes.rename, {
+        params: { id: ref.id },
+        body: { revision: 1, name: "Stolen" },
+      })
+    ).status,
+  ).toBe(404);
+  const add = await ready("price,id\n12345678901234567891.1234567890,00456", {
+    ...ref,
+    mode: "append",
+  });
+  await save(add, "Invoices");
+  expect(await ask()).toHaveLength(2);
+  const replace = await ready("id,count\n7,1", { ...ref, revision: 2, mode: "replace" });
+  await save(replace, "Invoices");
+  expect(await ask()).toEqual([{ id: 7, count: 1 }]);
+  await admin.ok(routes.rename, {
+    params: { id: ref.id },
+    body: { name: "Receipts", revision: 3 },
+  });
+  const info = await admin.ok(routes.manage, { params: { id: ref.id } });
+  if (!info) throw Error();
+  expect(info.name).toBe("Receipts");
+  await admin.ok(routes.remove, {
+    params: { id: ref.id },
+    body: { revision: 4, impact: info.impact },
+  });
+  await jobs();
+  expect(await admin.ok(routes.manage, { params: { id: ref.id } })).toBeNull();
+}, 60000);
+
+it("limits simultaneous reservations and checks the configured width and file format at the routes", async () => {
+  for (const [fileName, size] of [
+    ["book.xlsx", 3],
+    ["book.ods", 3],
+    ["book.xls", 3],
+    ["line.csv", 1024 ** 3],
+  ] as const) {
+    expect((await admin.call(routes.begin, { body: { fileName, size } })).status).toBe(400);
+  }
+  const held = await Promise.all([begin(1), begin(1), begin(1)]);
+  expect((await admin.call(routes.begin, { body: { fileName: "x", size: 1 } })).status).toBe(429);
+  for (const { id } of held) await admin.ok(routes.discard, { params: { id } });
+  const limits = server.services.config.uploads;
+  const columns = limits.columns;
+  limits.columns = 2;
+  try {
+    for (const [file, status] of [
+      ["a,b\n1,2", 200],
+      ["a,b,c\n1,2,3", 400],
+    ] as const) {
+      const params = { id: await ready(file) };
+      expect((await admin.call(routes.preview, { params, body: {} })).status).toBe(status);
+      await admin.ok(routes.discard, { params });
+    }
+  } finally {
+    limits.columns = columns;
+  }
+});
+it("counts hidden uses without disclosing them, refuses stale readings, and checks permission again", async () => {
+  const groupId = EVERYONE_GROUP_ID;
+  const grant = async (allowed: boolean) => {
+    const { revision } = await admin.ok(routes.permissions, {});
+    await admin.ok(routes.grant, { body: { groupId, allowed, revision } });
+  };
+  await grant(true);
+  const params = { id: await ready("region,price\nSouth,15", undefined, colleague) };
+  const read = await colleague.ok(routes.preview, { params, body: {} });
+  expect(read.groups).toEqual([]);
+  const body = { token: read.token, name: "Markets" };
+  await grant(false);
+  expect((await colleague.call(routes.confirm, { params, body })).status).toBe(403);
+  await grant(true);
+  await colleague.ok(routes.confirm, { params, body });
+  await jobs();
+  expect((await colleague.ok(routes.status, { params })).table).toBeNull();
+  const [table] = await server.services.db.select().from(tables).where(eq(tables.name, "Markets"));
+  if (!table) throw Error();
+  const target = { id: table.id, mode: "replace" as const, revision: 1 };
+  const append = {
+    id: await ready("region,quantity\nEast,1", { ...target, mode: "append" }, colleague),
+  };
+  const mismatch = await colleague.ok(routes.preview, { params: append, body: {} });
+  expect(mismatch.problem).toContain("price");
+  await colleague.ok(routes.discard, { params: append });
+  const replace = { id: await ready("region,quantity\nEast,1", target, colleague) };
+  const review = () => colleague.ok(routes.preview, { params: replace, body: {} });
+  const first = await review();
+  const query: StructuredQuery = {
+    type: "structured",
+    version: 1,
+    datasourceId: table.datasourceId,
+    source: { type: "table", schema: null, table: table.name },
+    stages: [{ fields: [{ type: "column", name: "price" }] }],
+  };
+  const collectionId = ROOT_COLLECTION_ID;
+  await admin.ok(questionRoutes.create, { body: { name: "Prices", collectionId, query } });
+  await admin.ok(questionRoutes.create, {
+    body: {
+      name: "Just regions",
+      collectionId,
+      query: { ...query, stages: [{ fields: [{ type: "column", name: "region" }] }] },
+    },
+  });
+  const board = await admin.ok(dashboardRoutes.create, { body: { name: "Sales", collectionId } });
+  await addOwnedQuestion(admin, board.id, { name: "Pricing", query });
+  const confirm = (token: string) =>
+    colleague.call(routes.confirm, { params: replace, body: { token, name: "Markets" } });
+  expect((await confirm(first.token)).status).toBe(409);
+  const updated = await review();
+  expect(updated.impact).toEqual({ names: [], others: 2, columns: ["price"] });
+  expect((await confirm(first.token)).status).toBe(409);
+  const all = await admin.ok(routes.manage, { params: { id: table.id } });
+  expect(all?.impact.names.sort()).toEqual(["Just regions", "Prices", "Sales · Pricing"]);
+  const name = { id: await ready("x\n1") };
+  const token = (await admin.ok(routes.preview, { params: name, body: {} })).token;
+  expect(
+    (await admin.call(routes.confirm, { params: name, body: { token, name: "mARKets" } })).status,
+  ).toBe(409);
+  await admin.ok(routes.discard, { params: name });
+  expect((await confirm(updated.token)).status).toBe(200);
+  await grant(false);
+  while (await server.services.jobs.runNext()) {}
+  expect((await admin.ok(routes.manage, { params: { id: table.id } }))?.revision).toBe(1);
+  expect(await colleague.ok(routes.manage, { params: { id: table.id } })).toBeNull();
+}, 60000);

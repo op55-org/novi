@@ -156,10 +156,12 @@ async function installation(url, name) {
         headers: {
           origin: state.site,
           "x-novi-request": "1",
-          "content-type": "application/json",
+          "content-type": Buffer.isBuffer(body) ? "application/octet-stream" : "application/json",
           cookie: state.cookie,
         },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(body === undefined
+          ? {}
+          : { body: Buffer.isBuffer(body) ? body : JSON.stringify(body) }),
       });
     },
     /** The application database, for a check that reads what the servers keep. */
@@ -400,6 +402,55 @@ async function ask(on, { servers, people, seconds, statementSeconds, tagged = ""
 const describeError = (error) => `${error.code}: ${String(error.message).slice(0, 110)}`;
 
 const CHECKS = {
+  async upload(url, keep) {
+    const on = await installation(url, "upload");
+    try {
+      for (const index of [0, 1, 2]) await on.start(index);
+      await on.setUpAdmin();
+      const call = async (index, method, path, body) => {
+        const answer = await on.request(index, method, "/api/v1/uploads" + path, body);
+        if (!answer.ok) throw new Error(await answer.text());
+        return answer.json();
+      };
+      const bytes = 4 * 1024 * 1024;
+      const first = Buffer.from("value,n\n" + "station,12\n".repeat(Math.ceil(bytes / 11)));
+      const { id } = await call(0, "POST", "", { fileName: "stations.csv", size: first.length });
+      await call(0, "PUT", `/${id}/parts/0`, first.subarray(0, bytes));
+      await call(1, "PUT", `/${id}/parts/1`, first.subarray(bytes));
+      await call(1, "POST", `/${id}/finish`);
+      const { token, reading } = await call(2, "POST", `/${id}/preview`, {});
+      await call(2, "POST", `/${id}/confirm`, { token, name: "Stations" });
+      let table;
+      await until(
+        async () => {
+          const status = await call(0, "GET", `/${id}`);
+          if (status.error) throw new Error(status.error);
+          table = status.table;
+          return !!table;
+        },
+        120000,
+        "The upload did not publish.",
+      );
+      const answer = await on.ask(0, {
+        type: "native",
+        version: 1,
+        datasourceId: table.source,
+        text: 'SELECT count(*) FROM "Stations"',
+        tags: [],
+      });
+      return {
+        ok:
+          !answer.error &&
+          Number(answer.value) === reading.rows &&
+          reading.rows === Math.ceil(bytes / 11),
+        lines: [
+          `Parts on 0 and 1, confirmed on 2. Preview saw ${reading.rows} rows, server 0 answered ${answer.error ? describeError(answer.error) : answer.value}.`,
+        ],
+      };
+    } finally {
+      await on.close(keep);
+    }
+  },
   async limit(url, keep) {
     const lines = [];
     let ok = true;

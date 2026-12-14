@@ -14,6 +14,7 @@ import {
   type SyncedKind,
   sqliteDriver,
   syncedDriver,
+  uploadedFiles,
 } from "@novi/connectors";
 import { type NativeSyntax, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
 import {
@@ -236,7 +237,7 @@ export function sessionNeeds(engine: EngineDefinition): SessionNeeds {
  * adding one is its folder and a line here.
  */
 export function builtinSyncedKinds(): SyncedKind[] {
-  return [azureDevOpsBoards(), amazonDynamoDb()];
+  return [azureDevOpsBoards(), amazonDynamoDb(), uploadedFiles()];
 }
 
 /**

@@ -10,6 +10,7 @@ import { pruneRateLimits } from "../identity/rate-limit.ts";
 import { pruneSessions } from "../identity/sessions.ts";
 import { tidyStoredResults } from "../pipeline/store.ts";
 import type { Services } from "../services.ts";
+import { tidyUploads } from "../uploads/files.ts";
 import { pruneJobs } from "./queue.ts";
 import { pruneKeptRecords } from "./retention.ts";
 
@@ -103,6 +104,7 @@ export function registerJobs(services: Services): void {
   services.jobs.schedule("queue-syncs", 60_000, () => queueDueSyncs(services));
   services.jobs.schedule("queue-question-reads", 5 * 60_000, () => queueDueReads(services));
   // Each server, on the folder it has: copies no run reads any more, and those of sources gone.
+  services.jobs.schedule("tidy-uploads", 60_000, () => tidyUploads(services));
   services.jobs.schedule("tidy-copies", 5 * 60_000, () => tidyCopies(services));
   services.jobs.schedule("queue-prune", 60 * 60_000, async () => {
     await services.jobs.enqueue(services.db, { kind: "prune", dedupeKey: "prune", maxAttempts: 1 });
