@@ -162,6 +162,11 @@ async function walk(viewport) {
   await shot(page, "review");
   await button(page, "Make public link").click();
   await button(page, "Copy").waitFor();
+  assert.equal(
+    await page.locator(".ui-dialog:visible").count(),
+    1,
+    "Only the address dialog is visible",
+  );
   await shot(page, "address");
   await button(page, "Copy").click();
   await button(page, "Copied").waitFor();
