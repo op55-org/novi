@@ -1,71 +1,41 @@
 import type { GroupKey } from "herceg";
+import type { GridModel } from "herceg/grid/model";
+import type { RemoteGridModel } from "herceg/grid/remote";
 import { useLayoutEffect, useRef } from "react";
 
-/**
- * Keeping a table's open groups open. Herceg keeps a model's groups open
- * as rows arrive and through a refresh of the same model; these keep them
- * open where the page makes the model anew for the same table (a new
- * answer, an answer run again) or gives it groups anew (a totals row
- * turned on), where the group is still there.
- */
-
-/** What keeping open groups reads and writes of a grid's model, local or remote. */
-export interface GroupedModel {
-  isExpanded(key: GroupKey): boolean;
-  setExpanded(key: GroupKey, expanded: boolean): void;
-}
-
-/** The groups opened on each model followed, by their keys as JSON (`followOpenGroups`). */
-const opened = new WeakMap<GroupedModel, Map<string, GroupKey>>();
+type GroupedModel = GridModel | RemoteGridModel;
 
 /**
- * Follows the groups opened and closed on a model, by key, however far
- * down the grid they are. Herceg's models answer whether a group is open
- * (`isExpanded`) but list none, and a table that reads on has too many
- * rows to look through; every group is opened and closed through the
- * model's `setExpanded`, the grid's toggles and keys included, which this
- * hears. Following a model twice follows it once.
- */
-export function followOpenGroups(model: GroupedModel): Map<string, GroupKey> {
-  const known = opened.get(model);
-  if (known !== undefined) return known;
-  const keys = new Map<string, GroupKey>();
-  opened.set(model, keys);
-  const setExpanded = model.setExpanded.bind(model);
-  model.setExpanded = (key, expanded) => {
-    setExpanded(key, expanded);
-    // As the model took it: it may refuse to open more groups than it holds.
-    const id = JSON.stringify(key);
-    if (model.isExpanded(key)) keys.set(id, key);
-    else keys.delete(id);
-  };
-  return keys;
-}
-
-/**
- * The key paths of the groups a grid has open, wherever they are, each
- * group before the groups in it. A key whose group the model no longer has
- * open (its grouping changed, its rows read again) is left out.
+ * Each open group before the groups in it, even when a parent was closed
+ * and opened again after its children. Neither model needs to read rows.
  */
 export function openGroups(model: GroupedModel): GroupKey[] {
-  const keys = followOpenGroups(model);
-  for (const [id, key] of keys) if (!model.isExpanded(key)) keys.delete(id);
-  return [...keys.values()].sort((a, b) => a.length - b.length);
+  return model.expandedKeys().sort((a, b) => a.length - b.length);
 }
 
-/** Opens these groups on a grid, those it has (Herceg forgets a key no group has). */
+/**
+ * Forget keys missing from a local answer. A remote model takes keys
+ * before their groups are loaded and opens them as they arrive.
+ */
 export function reopen(model: GroupedModel, keys: readonly GroupKey[]): void {
-  for (const key of keys) model.setExpanded(key, true);
+  for (const key of keys) {
+    if ("groups" in model && (model.groups === null || model.groups.indexOf(key) < 0)) continue;
+    model.setExpanded(key, true);
+  }
 }
 
-/** Keeps the groups open on each model the page makes that were open on the one before. */
+/** The columns a path names, in order. */
+const grouping = (model: GroupedModel) =>
+  JSON.stringify(("groups" in model ? model.groups?.by : model.query.group?.by) ?? []);
+
+/** Keeps the groups open across models of the same table and grouping. */
 export function useOpenGroups(model: GroupedModel): void {
-  const kept = useRef<GroupKey[]>([]);
+  const kept = useRef<{ by: string; keys: GroupKey[] } | null>(null);
   useLayoutEffect(() => {
-    followOpenGroups(model);
-    reopen(model, kept.current);
+    if (kept.current !== null && kept.current.by === grouping(model))
+      reopen(model, kept.current.keys);
     return () => {
-      kept.current = openGroups(model);
+      kept.current = { by: grouping(model), keys: openGroups(model) };
     };
   }, [model]);
 }

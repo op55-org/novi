@@ -294,7 +294,9 @@ export class WindowsFixture {
     const found = new Map<Value, FixtureRow[]>();
     for (const row of this.#listed(view, parent, target)) {
       const value = row[column] ?? null;
-      found.set(value, [...(found.get(value) ?? []), row]);
+      const group = found.get(value);
+      if (group === undefined) found.set(value, [row]);
+      else group.push(row);
     }
     const listed = [...found].map(([value, rows]) => ({
       value,

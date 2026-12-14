@@ -49,10 +49,8 @@ describe("the words of Novi's grids", () => {
     const words = gridMessages({ estimate: () => 1.2e9 });
     expect(words.estimate({ count: 102_400, of: "rows" })).toBe("About 1.2 billion rows");
     expect(words.estimate({ count: 40, of: "groups" })).toBe("About 40 groups");
-    // None known: what the grid holds.
-    expect(gridMessages({ estimate: () => null }).estimate({ count: 300, of: "rows" })).toBe(
-      "About 300 rows",
-    );
+    // A jump's reach alone says nothing about how many rows the table holds.
+    expect(gridMessages({ estimate: () => null }).estimate({ count: 300, of: "rows" })).toBe("");
   });
 
   it("counts as a person reads a count", () => {
