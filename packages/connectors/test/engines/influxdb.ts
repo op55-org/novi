@@ -214,6 +214,7 @@ async function start(): Promise<Engine | Lacking> {
       ["SELECT arrow_cast(-9223372036854775807, 'Timestamp(ns)') AS edge", -9223372036855],
       ["SELECT arrow_cast(9223372036854775807, 'Timestamp(ns)') AS edge", 9223372036854],
       ["SELECT CAST('00:00:00' AS TIME) AS edge", "00:00:00"],
+      ["SELECT CAST('23:59:59.999999999' AS TIME) AS edge", "23:59:59.999999999"],
     ],
     createdAt: "instant",
     typesDemo: TYPES_DEMO,

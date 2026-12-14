@@ -214,6 +214,8 @@ export async function conformanceOn(
       ["SELECT TIMESTAMP '10000-01-01 00:00:00'", Date.parse("+010000-01-01")],
       ["SELECT TIME '00:00:00'", "00:00:00"],
       ["SELECT TIME '24:00:00'", "24:00:00"],
+      ["SELECT TIMETZ '00:00:00+14:59'", "00:00:00+14:59"],
+      ["SELECT TIMETZ '24:00:00+00'", "24:00:00+00"],
       ["SELECT DATE '275760-09-13'", 8.64e15],
       ["SELECT TIMESTAMPTZ '275760-09-13 00:00:00+00'", 8.64e15],
       ...["DATE", "TIMESTAMP", "TIMESTAMPTZ"].flatMap((type) =>
