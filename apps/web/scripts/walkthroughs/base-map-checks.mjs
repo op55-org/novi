@@ -5,7 +5,9 @@ import { chromium } from "playwright-core";
 
 const theme = process.env.NOVI_WALKTHROUGH_THEME;
 const site = new URL(process.argv[process.argv.indexOf("--base") + 1]);
-const local = `http://${site.hostname}:3186`;
+/** Where the tile stand-in listens: it prints the port it took. */
+const standIn = new URL(process.env.NOVI_WALKTHROUGH_STAND_IN);
+const local = `http://${site.hostname}:${standIn.port}`;
 const credit = "© OpenStreetMap contributors";
 const tiles = `${local}/probe/{z}/{x}/{y}.png`;
 const map = {
@@ -92,7 +94,7 @@ export async function checkMaps({
       await page.addInitScript(recordFrame);
       const requests = [];
       page.on("request", (r) => {
-        if (new URL(r.url()).port === "3186") requests.push(r.url());
+        if (new URL(r.url()).port === standIn.port) requests.push(r.url());
       });
       page.on("pageerror", (error) => problems.push(error.message));
       page.on("console", (message) => {
@@ -127,10 +129,8 @@ export async function checkMaps({
     // host a cookie too, so the stand-in catches credentials there.
     await page
       .context()
-      .addCookies([
-        { name: "map_probe", value: "present", url: "http://127.0.0.1:3186", httpOnly: true },
-      ]);
-    const split = "http://{s}.0.0.1:3186/probe/{z}/{x}/{y}.png";
+      .addCookies([{ name: "map_probe", value: "present", url: standIn.origin, httpOnly: true }]);
+    const split = `http://{s}.0.0.1:${standIn.port}/probe/{z}/{x}/{y}.png`;
     await save({ ...map, tiles: split, darkTiles: split, subdomains: ["127"] });
     await question(single);
     await drawn(page);
@@ -350,8 +350,13 @@ async function checkQueue(page, requests, dash) {
       if (mode === "covered") await page.keyboard.press("Escape");
       else await page.evaluate(() => window.scrollTo(0, 0));
       await drawn(page, ".dash-card .viz-chart");
-      await page.waitForLoadState("networkidle");
+      // The next batch is asked for some frames after the chart is uncovered: wait for
+      // the count, not for a quiet network, which a busy machine reaches first.
+      for (let tries = 0; requests.length <= 6 && tries < 100; tries++) {
+        await page.waitForTimeout(100);
+      }
       assert(requests.length > 6, "The visible chart did not resume");
+      await page.waitForLoadState("networkidle");
       assert(await canvas.evaluate((el) => el.isConnected), "The chart was replaced");
       assert.equal(new Set(requests).size, requests.length, "A tile was requested twice");
       console.log(

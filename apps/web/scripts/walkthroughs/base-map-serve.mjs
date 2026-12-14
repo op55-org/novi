@@ -4,7 +4,12 @@ import { createServer } from "node:http";
 import { crc32, deflateSync } from "node:zlib";
 
 const base = process.argv[process.argv.indexOf("--base") + 1];
-const origin = "http://127.0.0.1:3186";
+/**
+ * The stand-in takes the first of these that is free, so runs at the same
+ * time on one machine do not meet. The walkthrough runner opens them all
+ * to its server (`NOVI_BASE_MAP_LOOPBACK_HTTP`).
+ */
+const PORTS = [3186, 3187, 3188, 3189];
 
 /** A 256 px PNG with a grid of streets, in the requested colors. */
 function tile(land, street) {
@@ -69,7 +74,23 @@ const server = createServer((req, res) => {
   }
   res.writeHead(404).end();
 });
-server.listen(3186, "127.0.0.1", () => {
-  console.log(`export NOVI_WALKTHROUGH_STAND_IN=${origin}`);
-  console.log("ready");
-});
+
+/** Listens on the first of `ports` that nothing else holds, and says where. */
+function listen(ports) {
+  const [port, ...rest] = ports;
+  if (port === undefined) throw new Error(`No port from ${PORTS[0]} to ${PORTS.at(-1)} is free.`);
+  const busy = (error) => {
+    server.off("listening", ready);
+    if (error.code !== "EADDRINUSE") throw error;
+    listen(rest);
+  };
+  const ready = () => {
+    server.off("error", busy);
+    console.log(`export NOVI_WALKTHROUGH_STAND_IN=http://127.0.0.1:${port}`);
+    console.log("ready");
+  };
+  server.once("error", busy);
+  server.once("listening", ready);
+  server.listen(port, "127.0.0.1");
+}
+listen(PORTS);

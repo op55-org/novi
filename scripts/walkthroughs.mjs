@@ -386,7 +386,10 @@ async function startServer(dataDir, log) {
       ...process.env,
       NOVI_DATA_DIR: dataDir,
       NOVI_PORT: String(port),
-      NOVI_BASE_MAP_LOOPBACK_HTTP: "127.0.0.1:3186,localhost:3186",
+      // The street map walkthrough's tile stand-in takes the first free port from 3186 to 3189.
+      NOVI_BASE_MAP_LOOPBACK_HTTP: [3186, 3187, 3188, 3189]
+        .flatMap((tiles) => [`127.0.0.1:${tiles}`, `localhost:${tiles}`])
+        .join(","),
       NOVI_SITE_URL: base,
       // The sign-in walkthrough's test provider listens on a loopback address over plain http.
       NOVI_SIGN_IN_LOOPBACK_HTTP: "true",
