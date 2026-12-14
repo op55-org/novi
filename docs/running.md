@@ -1348,7 +1348,8 @@ and messages.
    every filter. A filter or its default is never an access rule. Check
    text, links and SQL carefully. SQL may read any table at its source.
 2. Label each audience separately. Optionally choose an end day. The
-   link stops at the **start** of that day in UTC. Copy the address when
+   link stops at the **start** of that day in UTC. Enter a complete future
+   day or clear the field for no end. Copy the address when
    shown. If it is lost, revoke it and make another.
 3. Edits stay private until **Publish changes**. Share marks a link as
    changed when publishing now would produce a different copy, including

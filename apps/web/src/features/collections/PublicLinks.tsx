@@ -1,5 +1,6 @@
 import "./public-links.css";
 import {
+  formatDay,
   type HistoryTarget,
   isNoviError,
   PUBLIC_LIFETIMES,
@@ -8,17 +9,19 @@ import {
   publicLinkRoutes as routes,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
+  DateField,
   Dialog,
   DialogError,
   DialogFooter,
   Field,
   Loading,
+  readDay,
   Select,
   SkeletonText,
   TextArea,
@@ -174,7 +177,9 @@ function Review({
   const [address, setAddress] = useState("");
   const [copied, setCopied] = useState<"yes" | "failed">();
   const [label, setLabel] = useState("");
-  const [ends, setEnds] = useState("");
+  const end = useRef<HTMLInputElement>(null);
+  const [endDay, setEndDay] = useState<string | null>(null);
+  const [endError, setEndError] = useState<string>();
   const [lifetime, setLifetime] = useState<PublicLink["lifetime"]>(60);
   const link = action.kind === "make" ? undefined : action.link;
   const target = action.kind === "make" ? action.target : action.link.target;
@@ -211,6 +216,16 @@ function Review({
   const reading = result.data;
   const send = () => {
     if (!reading) return;
+    const ends = action.kind === "make" && end.current ? readDay(end.current) : null;
+    if (ends === undefined || (ends && ends <= formatDay(Date.now(), "UTC"))) {
+      setEndError(
+        ends === undefined
+          ? t("Finish entering the date or clear it.")
+          : t("Choose a future day for the link to end."),
+      );
+      end.current?.focus();
+      return;
+    }
     const { link: reviewed, preview } = reading;
     const confirm = async (signal: AbortSignal) => {
       if (stop && reviewed) {
@@ -226,7 +241,7 @@ function Review({
       if (action.kind === "make") {
         const made = await call(
           routes.make,
-          { body: { target, revision, seal, label, ends: ends || null, lifetime } },
+          { body: { target, revision, seal, label, ends, lifetime } },
           { signal },
         );
         return new URL(`/public#${made.token}`, window.location.href).href;
@@ -362,12 +377,15 @@ function Review({
                 />
               </Field>
               <div className="sharing__options">
-                <Field label={t("Ends at midnight UTC")} optional>
-                  <TextField
-                    type="date"
+                <Field label={t("Ends at midnight UTC")} optional error={endError}>
+                  <DateField
+                    ref={end}
                     disabled={submit.busy}
-                    value={ends}
-                    onChange={(e) => setEnds(e.currentTarget.value)}
+                    day={endDay}
+                    onDayChange={(day) => {
+                      setEndDay(day);
+                      setEndError(undefined);
+                    }}
                   />
                 </Field>
                 <Field label={t("Refresh data after")}>

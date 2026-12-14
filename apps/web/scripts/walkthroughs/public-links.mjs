@@ -159,9 +159,32 @@ async function walk(viewport) {
   await button(page, "Make a link").click();
   await page.getByText(/Shop activity · 5 cards/).waitFor();
   await page.getByLabel("Label", { exact: true }).fill("Board pack");
+  const end = page.locator("input[type=date]");
+  const confirmMake = button(page, "Make public link");
+  const makes = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/v1/public-links") && request.method() === "POST")
+      makes.push(request.postDataJSON().ends);
+  });
+  await end.focus();
+  await page.keyboard.type("12");
+  assert.equal(await end.evaluate((input) => input.validity.badInput), true);
+  await confirmMake.click();
+  await page.getByText(/Finish entering/).waitFor();
+  assert.ok(await end.evaluate((input) => document.activeElement === input));
+  assert.deepEqual(makes, []);
+  await shot(page, "unfinished");
+  await end.fill(new Date().toISOString().slice(0, 10));
+  await confirmMake.click();
+  await page.getByText(/Choose a future day/).waitFor();
+  assert.deepEqual(makes, []);
+  await end.fill("2099-09-23");
+  if (viewport.width === 390) await end.clear();
+  const expectedEnd = viewport.width === 390 ? null : "2099-09-23";
   await shot(page, "review");
   await button(page, "Make public link").click();
   await button(page, "Copy").waitFor();
+  assert.deepEqual(makes, [expectedEnd]);
   assert.equal(
     await page.locator(".ui-dialog:visible").count(),
     1,

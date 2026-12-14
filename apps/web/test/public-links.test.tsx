@@ -97,7 +97,14 @@ async function share(allowed = true, existing?: PublicLink, admin = false) {
     )
       return refuse(409, "conflict", "Review the changed question.");
     if (method === "POST" && path === manage.make.path && typeof body.label === "string") {
-      links.push({ ...example, label: body.label, changed: false });
+      if (typeof body.ends === "string" && body.ends <= new Date().toISOString().slice(0, 10))
+        return refuse(400, "invalid-request", "Choose a future day for the link to end.");
+      links.push({
+        ...example,
+        label: body.label,
+        ends: typeof body.ends === "string" ? body.ends : null,
+        changed: false,
+      });
       return ok({ id: example.id, token });
     }
     if (
@@ -162,6 +169,32 @@ describe("public links in Share", () => {
     await screen.findByText("Board pack");
     expect(screen.queryByDisplayValue(/novi_pub_test/)).toBeNull();
     expect(wire.callsTo("POST", /public-links$/)).toHaveLength(1);
+  });
+  it("checks the actual end control before sending and focuses an unfinished or elapsed day", async () => {
+    const { wire } = await share();
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText("Reads Shop · Orders");
+    fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Guests" } });
+    const end = screen.getByLabelText(/Ends at midnight/);
+    // A partial entry has no serialized value or change event.
+    const validity = { badInput: true };
+    Object.defineProperty(end, "validity", { value: validity });
+    click("Make public link");
+    expect(document.activeElement).toBe(end);
+    expect(end.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText(/Finish entering/)).toBeTruthy();
+    validity.badInput = false;
+    for (const value of ["1990-01-01", new Date().toISOString().slice(0, 10)]) {
+      fireEvent.change(end, { target: { value } });
+      click("Make public link");
+      expect(screen.getByText(/Choose a future day/)).toBeTruthy();
+      expect(document.activeElement).toBe(end);
+    }
+    expect(wire.callsTo("POST", /public-links$/)).toHaveLength(0);
+    fireEvent.change(end, { target: { value: "2099-06-30" } });
+    click("Make public link");
+    await screen.findByDisplayValue(/public#novi_pub_test$/);
+    expect(wire.callsTo("POST", /public-links$/).map((c) => c.body?.ends)).toEqual(["2099-06-30"]);
   });
   it("keeps each query folded until the publisher asks to see it", async () => {
     await share(true, { ...example });

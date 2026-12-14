@@ -10,7 +10,7 @@ import {
 } from "@novi/query";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { t } from "../../../i18n/index.ts";
-import { Button, Select, TextField } from "../../../ui/index.ts";
+import { Button, DateField, Select, TextField } from "../../../ui/index.ts";
 import {
   DateRange,
   fieldValuesSource,
@@ -275,13 +275,11 @@ function Comparison({
     );
   } else if (input?.editor === "date") {
     editor = (
-      <input
-        type="date"
-        className="ui-input"
-        data-size="compact"
+      <DateField
+        size="compact"
         aria-label={t("Date")}
-        value={input.value}
-        onChange={(event) => setInput({ ...input, value: event.target.value })}
+        day={input.value || null}
+        onDayChange={(value) => setInput({ ...input, value: value ?? "" })}
       />
     );
   } else if (input?.editor === "date-range") {
@@ -302,7 +300,11 @@ function Comparison({
     ...operators.map((each) => ({ value: each.fn, label: each.label })),
   ];
   return (
-    <form className="perm-condition" onSubmit={submit} noValidate>
+    <form
+      className="perm-condition"
+      onSubmit={submit}
+      noValidate={input?.editor !== "date" && input?.editor !== "date-range"}
+    >
       <Select
         aria-label={t("Condition")}
         size="compact"
