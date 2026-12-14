@@ -99,8 +99,12 @@ beforeAll(async () => {
       name: `Question ${HOSTILE}`,
       description: `Described. ${HOSTILE}`,
       collectionId: collection.id,
-      query: world.native(`SELECT '${HOSTILE}' AS said`),
+      query: world.native(`SELECT '${COMPARED}' AS said`),
     },
+  });
+  await admin.ok(questionRoutes.update, {
+    params: { id: question.id },
+    body: { revision: question.revision, query: world.native(`SELECT '${HOSTILE}' AS said`) },
   });
   const filtered = await admin.ok(questionRoutes.create, {
     body: {
@@ -228,6 +232,13 @@ describe("results that hold metadata only", () => {
     const list = await callChecked("read_history", { kind: "dashboard", id: ids.dashboard });
     expect(list.value).toMatchObject({ data: { entries: [{ revision: 2 }, { revision: 1 }] } });
     expect(JSON.stringify(list.value)).not.toContain(COMPARED);
+    const sql = await callChecked("read_history", { kind: "question", id: ids.question });
+    expect(sql.value).toMatchObject({
+      data: {
+        entries: [{ changes: ["Changed the query"], comparison: null }, { changes: ["Created"] }],
+      },
+    });
+    expect(JSON.stringify(sql.value)).not.toContain(COMPARED);
   });
 
   it("leave out descriptions, profiles and value lists", async () => {
@@ -365,6 +376,20 @@ describe("results that hold rows", () => {
   });
 
   it("includes stored values in a version only with rows", async () => {
+    const sql = await callChecked("read_history", { kind: "question", id: ids.question, limit: 1 });
+    expect(sql.value).toMatchObject({
+      data: {
+        entries: [
+          {
+            comparison: {
+              before: expect.stringContaining(COMPARED),
+              after: expect.stringContaining(HOSTILE),
+            },
+          },
+        ],
+      },
+      nextCursor: expect.any(String),
+    });
     const old = await callChecked("read_version", {
       kind: "dashboard",
       id: ids.dashboard,

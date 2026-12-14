@@ -18,6 +18,7 @@ import type {
 } from "@novi/core";
 import { idSchema, NoviError, querySchema, questionRoutes, viewSortSchema } from "@novi/core";
 import {
+  compareVersions,
   extraStatement,
   hasErrors,
   hasValue,
@@ -25,6 +26,7 @@ import {
   outputColumns,
   requiredMetadata,
   resolve,
+  resolvedSentence,
   templateTags,
 } from "@novi/query";
 import type { WindowsFixture } from "@novi/viz/fixtures";
@@ -267,19 +269,33 @@ export class FakeQuestionApi {
       restoredFrom: null,
     });
     const readable = (q: Question) =>
-      !this.refusal(runOf(q.query)) || JSON.stringify(q.query) === JSON.stringify(current.query);
+      this.refusal(runOf(null, { questionId: id }), q)?.status !== 403;
+    const sentence = (q: Pick<Question, "query">) =>
+      q.query.type === "native"
+        ? null
+        : resolvedSentence(
+            resolve(q.query, questionMetadata(this.datasource, this.tables, {}).provider),
+          );
+    const snapshot = (q: Question) => ({ ...q, version: 1 as const });
     if (version === undefined) {
       const page = partOf(versions, call.query, `history-${this.person?.user.id}-${id}`, {
         sizes: [10],
       });
       if (!page) return refuse(400, "invalid-request", "The cursor is not valid.");
       return ok({
-        entries: page.items.map((q) => ({
-          ...stamp(q),
-          available: readable(q),
-          changes: readable(q) ? [`Saved “${q.name}”`] : [],
-          query: null,
-        })),
+        entries: page.items.map((q) => {
+          const before = versions.find((v) => v.revision === q.revision - 1);
+          const available = readable(q);
+          const summary =
+            available && before && readable(before)
+              ? compareVersions(snapshot(before), snapshot(q), {
+                  question: () => undefined,
+                  collection: (key) => this.collections.find((c) => c.id === key)?.name,
+                  sentence,
+                })
+              : { changes: [], query: null };
+          return { ...stamp(q), available, ...summary };
+        }),
         nextCursor: page.nextCursor,
       });
     }
@@ -293,7 +309,7 @@ export class FakeQuestionApi {
         kind: "question",
         canRestore,
         question: { name, description, query, visualization, resultColumns },
-        sentence: "Orders",
+        sentence: sentence(past),
       });
     if (!canRestore) return this.mayNotChange(current);
     if (call.body?.revision !== current.revision)
@@ -483,8 +499,9 @@ export class FakeQuestionApi {
    * saved, `query` for one the page composed), or a query that does not
    * resolve, a function the engine lacks among its reasons.
    */
-  private refusal(run: QuestionRunCall): Answer | null {
-    const saved = run.questionId === null ? undefined : this.questions.get(run.questionId);
+  private refusal(run: QuestionRunCall, version?: Question): Answer | null {
+    const saved =
+      version ?? (run.questionId === null ? undefined : this.questions.get(run.questionId));
     if (run.questionId !== null && !saved) {
       return refuse(
         404,

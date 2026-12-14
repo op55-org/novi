@@ -45,19 +45,61 @@ describe("a past version over the question", () => {
     const dialog = await first();
     expect(within(dialog).queryByRole("button", { name: "Restore this version" })).toBeNull();
     await waitFor(() =>
-      expect(
-        api.runs.some(
-          (run) =>
-            run.query !== null &&
-            run.questionId === null &&
-            run.query.stages.length === ordersQuery().stages.length,
-        ),
-      ).toBe(true),
+      expect(api.runs).toContainEqual(
+        expect.objectContaining({ questionId: null, query: ordersQuery() }),
+      ),
     );
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(api.callsTo("POST", restore)).toHaveLength(0);
     expect(api.questions.get(id)?.name).toBe("Second");
+  });
+  it("preserves SQL blanks, marks the differing span and shows a draft refusal on losing SQL access", async () => {
+    const api = new FakeQuestionApi();
+    const sql = {
+      type: "native" as const,
+      version: 1 as const,
+      datasourceId: ordersQuery().datasourceId,
+      language: "sql",
+      text: "  select 17  ",
+      tags: [],
+    };
+    api.questions.set(id, savedQuestion(id, "Count", sql));
+    api.saveAsSomeoneElse(id, { query: { ...sql, text: "  select 24  " } });
+    api.datasource = {
+      ...api.datasource,
+      access: { ...api.datasource.access, canWriteNative: false },
+    };
+    openQuestion(api, `/question/${id}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "History" }));
+    await user.click(await screen.findByText("Compare queries"));
+    const list = screen.getByRole("dialog", { name: "History" });
+    expect([...list.querySelectorAll("mark")].map((mark) => mark.textContent)).toEqual([
+      "17",
+      "24",
+    ]);
+    await user.click(within(list).getByRole("button", { name: /Created/ }));
+    const old = await screen.findByRole("dialog", { name: "Count" });
+    expect(old.querySelector("pre")?.textContent).toBe(sql.text);
+    expect(await within(old).findByText(/but not write SQL/)).toBeDefined();
+    await user.click(within(old).getByRole("button", { name: "Restore this version" }));
+    await waitFor(() => expect(api.callsTo("POST", restore)).toHaveLength(1));
+    expect(api.questions.get(id)?.revision).toBe(2);
+    expect(screen.getByRole("dialog", { name: "Count" })).toBeDefined();
+  });
+  it("says when the oldest revision left is later than creation", async () => {
+    const api = new FakeQuestionApi();
+    const current = { ...savedQuestion(id, "Last", ordersQuery()), revision: 103 };
+    api.questions.set(id, current);
+    api.saveAsSomeoneElse(id, { name: "Today" });
+    openQuestion(api, `/question/${id}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "History" }));
+    expect(await screen.findByText("Earlier history is not kept")).toBeDefined();
+    expect(screen.queryByText("Created")).toBeNull();
   });
   it("drops an abandoned read before opening another version", async () => {
     const { list, click, api, user } = setup();
@@ -69,7 +111,7 @@ describe("a past version over the question", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(held.count()).toBe(0));
     await list();
-    await click(/Saved “Second”/);
+    await click(/Renamed “First” to “Second”/);
     held.end();
     expect(await screen.findByRole("dialog", { name: "Second" })).toBeDefined();
   });
@@ -93,7 +135,7 @@ describe("a past version over the question", () => {
     });
     await click("Restore this version");
     expect(await screen.findByText(/Someone saved changes/)).toBeDefined();
-    expect(await screen.findByText("Saved “Third”")).toBeDefined();
+    expect(await screen.findByText("Renamed “Second” to “Third”")).toBeDefined();
     expect(api.callsTo("POST", restore)[0]?.body).toEqual({ version: 1, revision: 2 });
     expect(api.questions.get(id)?.revision).toBe(3);
   });
