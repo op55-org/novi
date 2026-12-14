@@ -274,3 +274,21 @@ it("matches a dashboard filter on a SQL field tag without treating value tags as
   expect(used("region")).toBe(true);
   expect(used("n")).toBe(false);
 });
+
+it("follows a filter on a custom column back through the preceding stage", () => {
+  const query = ordersQuery(
+    { fields: [col("status"), col("id")] },
+    { custom: [{ name: "category", expr: col("status") }] },
+  );
+  const uses = (field: string) =>
+    targetUsesTableColumns(
+      query,
+      { type: "column", stage: 1, column: { type: "custom", name: "category" } },
+      DATASOURCE,
+      "orders",
+      new Set([field]),
+      metadataFrom(everything),
+    );
+  expect(uses("status")).toBe(true);
+  expect(uses("id")).toBe(false);
+});

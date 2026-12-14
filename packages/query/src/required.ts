@@ -313,30 +313,32 @@ export function targetUsesTableColumns(
   const stage = query.stages[target.stage];
   if (!stage) return false;
   const columns = stageColumns(query, target.stage, source, table, changed, metadata);
-  if (columns.names(target.column)) return true;
-  if (target.column.type === "custom") {
-    const seen = new Set<string>();
-    const uses = (node: Expr): boolean => {
-      if (node.type !== "custom" || seen.has(node.name)) return columns.names(node);
-      seen.add(node.name);
-      const custom = stage.custom?.find((c) => c.name === node.name);
-      let found = false;
-      if (custom)
-        walkExpr(custom.expr, (part) => {
-          if (uses(part)) found = true;
-        });
-      return found;
-    };
-    return uses(target.column);
-  }
-  if (!metadata) return false;
-  const field = filterTargets(query, metadata).find(
-    (t) => t.stage === target.stage && sameExpr(t.column, target.column),
-  )?.field;
-  return (
-    !!field &&
-    (field.datasourceId ?? query.datasourceId) === source &&
-    field.table === table &&
-    changed.has(field.column)
-  );
+  const seen = new Set<string>();
+  let offered: ReturnType<typeof filterTargets> | undefined;
+  const uses = (node: Expr): boolean => {
+    if (node.type === "column") {
+      if (columns.names(node)) return true;
+      if (!metadata) return false;
+      offered ??= filterTargets(query, metadata);
+      const field = offered.find(
+        (t) => t.stage === target.stage && sameExpr(t.column, node),
+      )?.field;
+      return (
+        !!field &&
+        (field.datasourceId ?? query.datasourceId) === source &&
+        field.table === table &&
+        changed.has(field.column)
+      );
+    }
+    if (node.type !== "custom" || seen.has(node.name)) return false;
+    seen.add(node.name);
+    const custom = stage.custom?.find((c) => c.name === node.name);
+    let found = false;
+    if (custom)
+      walkExpr(custom.expr, (part) => {
+        if (uses(part)) found = true;
+      });
+    return found;
+  };
+  return uses(target.column);
 }
