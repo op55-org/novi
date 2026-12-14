@@ -59,7 +59,9 @@ import type { SyncedSourceContext } from "./synced/driver.ts";
  *   (`RunControl.leased`), counts
  *   every row it takes in, read ahead or not, and gives it back as it
  *   hands it over (`RunRoom.take`); beyond what it counts it holds
- *   `READ_SLACK` at most, and one row its engine's library hands over
+ *   `READ_SLACK` at most of its own, what its client library buffers
+ *   beneath it, the head of a message that is not a row
+ *   (`MESSAGE_BYTES`), and one row its engine's library hands over
  *   whole before it can be measured, until it is measured. A row it can
  *   see before taking it in waits at the engine while the driver asks for
  *   its room (`RunRoom.ask`); a row in hand that the room cannot take is

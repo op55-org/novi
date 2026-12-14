@@ -8,9 +8,10 @@
  *   it in from the engine (`take`), rows it reads ahead of its reader
  *   included, and gives it back when it hands it over; the reader counts
  *   what it keeps. Beyond what is counted, a driver holds `READ_SLACK` at
- *   most (a socket's read, a header it has not decided on), and one row its
- *   engine's library hands over whole before it can be measured, until it
- *   is measured.
+ *   most of its own (a read it has not decided on, a header), what its
+ *   client library buffers beneath it, the head of a message that is not a
+ *   row (`MESSAGE_BYTES`), and one row its engine's library hands over
+ *   whole before it can be measured, until it is measured.
  * - **A row that does not fit waits at the engine, or is dropped.** Where a
  *   driver sees a row's size before it takes the row in, and can leave the
  *   row at the engine meanwhile (by not reading its connection on), it asks

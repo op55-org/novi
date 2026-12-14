@@ -14,10 +14,12 @@ import type { DriverValue } from "./types.ts";
 export const BATCH_BYTES = 4 * 1024 * 1024;
 
 /**
- * What a driver may hold beyond what its run's room counts (`RunRoom`): a
- * read off the wire it has not decided on yet, a frame's header. Past it, a
- * driver holds only one row its engine's library hands over whole before it
- * can be measured, until it is measured. A row larger than what the run may
+ * What a driver may hold of its own beyond what its run's room counts
+ * (`RunRoom`): a read off the wire it has not decided on yet, a frame's
+ * header. Past it, a driver holds only the head of a message that is not a
+ * row (`MESSAGE_BYTES`) and one row its engine's library hands over whole
+ * before it can be measured, until it is measured; what its client library
+ * buffers beneath it is that library's. A row larger than what the run may
  * still read (`RunOptions.maxBytes`) plus this is not taken in. The
  * conformance suite checks both against a room that records what it was
  * asked.

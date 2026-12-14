@@ -1285,9 +1285,11 @@ written in, registered with the server as one entry
   together with its connection, or neither, sends its engine nothing
   before, counts every row it takes in, read ahead or
   not, and gives it back as it hands it over (`RunHandle.readAhead` says
-  what it holds); beyond that it holds 64 KB at most (`READ_SLACK`), and
-  one row its engine's library hands over whole before it can be
-  measured, until it is measured. A run that may still read less than a
+  what it holds); beyond that it holds 64 kB at most of its own
+  (`READ_SLACK`), what its client library buffers beneath it, the first
+  16 kB of a message that is not a row (`MESSAGE_BYTES`), and one row its
+  engine's library hands over whole before it can be measured, until it
+  is measured. A run that may still read less than a
   row has the row handed over as missing values with its size, and the
   rows end cut. The conformance suite holds every driver to it with a
   room that records what it is asked, told, and given: rows of one size
@@ -2067,9 +2069,12 @@ each person's runs are.
   takes in from its engine is counted in its run's room as it takes it,
   rows it reads ahead of its reader included, and what the reader keeps
   is counted as it keeps it. Beyond what is counted, a driver holds
-  64 kB at most (`READ_SLACK`: a socket's read, a header it has not
-  decided on), and one row its engine's library hands over whole before
-  it can be measured, until it is measured. Each engine's line is in
+  64 kB at most of its own (`READ_SLACK`: a read it has not decided on,
+  a header), what its client library buffers beneath it (a socket's
+  read; an HTTP response's stream), the first 16 kB of a message that is
+  not a row, however long its engine made it (`MESSAGE_BYTES`), and one
+  row its engine's library hands over whole before it can be measured,
+  until it is measured. Each engine's line is in
   [Statements at once and memory](running.md#statements-at-once-and-memory).
 - **A first grant with the run's connection, or neither, then more as
   rows arrive.** A run takes its first grant (room for the first batch
@@ -2166,7 +2171,13 @@ each person's runs are.
   the others are admitted, oldest first; choices stop as soon as the rest
   fit. When everything one person holds waits to grow past their share,
   their youngest is chosen. A run chosen runs again with its whole limit
-  (above); one chosen with its whole limit already held is refused.
+  (above); one chosen with its whole limit already held is refused. No
+  run is chosen while anything can still move: a run sent back reserves
+  a whole result's room, which a server full of small results has no
+  cause to give. So where many large results are asked for at once, the
+  oldest finish a few at a time on what the youngest gave back (the
+  measured case is in
+  [Statements at once and memory](running.md#statements-at-once-and-memory)).
 
 Every byte held is its person's, as places are (the system's own work is
 one more person): what they keep, and their running questions' results

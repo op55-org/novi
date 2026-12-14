@@ -899,7 +899,10 @@ In short:
   ahead of the reader included, and give it back as you hand it over (a
   negative count; `BatchStream` does it for a batch); report what you
   hold with `RunHandle.readAhead`.
-  Beyond what you count, hold `READ_SLACK` at most, and one row your
+  Beyond what you count, hold `READ_SLACK` at most of your own (what
+  your client library buffers beneath you is its own: say it in the
+  [running guide's table](running.md#statements-at-once-and-memory)), the
+  first `MESSAGE_BYTES` of a message that is not a row, and one row your
   client library hands over whole before you can measure it, until you
   measure it. Where you can see a row's size before taking it in, and
   leave it at the engine by not reading on (a protocol's header, an HTTP

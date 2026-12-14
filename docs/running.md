@@ -157,23 +157,27 @@ grown to, not what it might grow to.
 
 | A server holds at most | Set by |
 | --- | --- |
-| Results as sent (each value's JSON text), counted as they grow: running statements' rows, those their drivers read ahead included, results being written until their client has taken them, and open downloads' answers until their file is read; in memory, about twice that at most | `NOVI_QUERY_HELD_RESULTS_MB`: four times `NOVI_QUERY_MAX_RESULT_MB` (256 MB) by default. One person holds at most half. |
+| Results as sent (each value's JSON text), counted as they grow: running statements' rows, those their drivers read ahead included, results being written until their client has taken them, and a download of a question over several data sources until its file is read. In memory a value takes up to about twice its text, and a large one is held again while it is read and while it is written: up to three times the count in all (measured below) | `NOVI_QUERY_HELD_RESULTS_MB`: four times `NOVI_QUERY_MAX_RESULT_MB` (256 MB) by default. One person holds at most half. |
 | Beyond that, for each statement running: what its driver holds uncounted (below) | The engine |
 | For each answer or file being written: what waits for its client to read, 256 kB and a piece of 64 kB, and the response's piece the socket has not taken yet | Fixed |
+| For each download of one data source's rows: the batch read for it and not yet written, 4 MB, or one row larger than that, 64 MB at most; not counted with the results above | Fixed; a data source's `statementLimit` bounds how many are open |
 | Cached results in its own memory | `NOVI_QUERY_CACHE_MB` (128 MB) |
 
-Give Node's heap at least twice `NOVI_QUERY_HELD_RESULTS_MB`, plus
-`NOVI_QUERY_CACHE_MB`, plus 256 MB of the server's own: 1 GB with the
+Give Node's heap at least three times `NOVI_QUERY_HELD_RESULTS_MB`, plus
+`NOVI_QUERY_CACHE_MB`, plus 128 MB of the server's own: 1 GB with the
 defaults (`NODE_OPTIONS=--max-old-space-size=1024`). The combining step
 and DuckDB sources use memory of their own, outside the heap (below).
 
 Measured with the defaults, on sixty statements at once over five
 engines (values of 1 to 60 MB, rows of 1 MB): a server with a 1 GB heap
-answered or refused each and lived; its heap after collection stayed
-under 500 MB, and Node's memory outside the heap (buffers being read and
-written) under 450 MB. The process at its peak used up to 1.8 GB more
-than when idle, garbage not yet collected included: give the machine or
-container the heap and about 1 GB more.
+answered or refused each and lived. Its heap reached 777 MB (717 MB
+after a collection) where single values were 60 MB, about three times
+the 256 MB held; 615 MB with rows of many two-character values, which
+take more in memory than as text; and stayed under 450 MB with values
+of 1 to 32 MB. Node's memory outside the heap (buffers being read and
+written) stayed under 650 MB. The process at its peak used up to 1.1 GB
+more than when idle, garbage not yet collected included: give the
+machine or container the heap and about 1 GB more.
 
 - A statement takes room for one batch of its rows and a small result
   (4.25 MB) once it holds its connection, and keeps a batch of room ahead
@@ -188,6 +192,14 @@ container the heap and about 1 GB more.
 - A result that finds no room within 15 seconds is refused whole ("The
   server is busy holding other large results…"), never cut. Its
   statement is stopped at its source.
+- Where many large results are asked for at once, all of their
+  statements start, the server's memory is soon held by results that
+  cannot grow, and the youngest are sent back, one at a time, while the
+  oldest finish on what they gave back. So such a load is answered a few
+  results at a time, and a statement sent back runs twice at its source.
+  Measured: sixty results at the 64 MB limit, asked for at once, had
+  their last answer after 18 to 31 seconds, and 48 to 60 of them were
+  answered, the rest refused as above.
 - Raise `NOVI_QUERY_HELD_RESULTS_MB` where many people read large results
   at once, and give the server the memory for it.
 
@@ -199,6 +211,9 @@ What each engine's driver holds uncounted, for each statement running:
 | MySQL, MariaDB | Waits at the server, the same way, by its packet's header | A socket's read, 64 kB; a row whose size once parsed passes its packet's (text with many characters to escape) is given room at once or dropped |
 | SQLite, DuckDB, synced sources, the combining step | Stays in the engine's own process while its room is asked for | The message a batch arrives in, while it is read: a batch (4 MB), or one row larger than that, held about twice more beside its rows for that moment (a row of 32 MB took 100 MB of the server's resident memory as it arrived, measured on macOS). What the engine itself holds is in [its own process](#engine-hosts) |
 | ClickHouse, InfluxDB 3 | Waits at the server: the response is read on only with room for another piece | A socket's read and the stream's buffer, about 128 kB |
+
+Of a message that is not a row (an error, a notice), every engine's
+driver keeps the first 16 kB, however long the engine made it.
 
 ## What data sources may reach
 
