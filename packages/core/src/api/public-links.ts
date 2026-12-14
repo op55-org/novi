@@ -21,7 +21,11 @@ const origin = z
   .refine((text) => {
     try {
       const url = new URL(text);
-      return /^https?:$/.test(url.protocol) && url.origin === text && !text.includes("*");
+      return (
+        /^https?:$/.test(url.protocol) &&
+        url.origin === text &&
+        /^[a-zA-Z0-9.:[\]-]+$/.test(url.hostname)
+      );
     } catch {
       return false;
     }
@@ -43,6 +47,8 @@ export const publicationSchema = z.strictObject({
   target: historyTargetSchema,
   revision,
   dashboard: dashboardSnapshotSchema.options[1].nullable(),
+  /** For a question shown on its own, derived from its language at publication. */
+  questionParameters: z.array(parameterSchema),
   questions: z.array(z.strictObject({ id: idSchema, revision, snapshot: questionSnapshotSchema })),
   tables: z.array(z.strictObject({ id: idSchema, datasourceId: idSchema, name: z.string() })),
   nativeSources: z.array(z.strictObject({ id: idSchema, name: z.string() })),

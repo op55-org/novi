@@ -1,4 +1,4 @@
-export { humanName, tagLabel, tagParameter } from "@novi/core";
+export { humanName, neededTags, tagLabel, tagParameter } from "@novi/core";
 
 import type {
   NativeQuery,
@@ -77,17 +77,6 @@ export function typeLabel(type: ParameterType): string {
     case "boolean":
       return t("Yes or no");
   }
-}
-
-/** The value tags written outside every optional clause: they cannot run without a value. */
-export function neededTags(
-  tags: readonly TemplateTag[],
-  uses: readonly { name: string; optional: boolean }[],
-): Set<string> {
-  const values = new Set(tags.filter((tag) => tag.kind === "value").map((tag) => tag.name));
-  return new Set(
-    uses.filter((use) => !use.optional && values.has(use.name)).map((use) => use.name),
-  );
 }
 
 /**

@@ -559,3 +559,14 @@ export function tagParameter(tag: TemplateTag, needed = false): Parameter {
     ...(tag.default === undefined ? {} : { default: tag.default }),
   };
 }
+
+/** The value tags written outside every optional clause: they cannot run without a value. */
+export function neededTags(
+  tags: readonly TemplateTag[],
+  uses: readonly { name: string; optional: boolean }[],
+): Set<string> {
+  const values = new Set(tags.filter((tag) => tag.kind === "value").map((tag) => tag.name));
+  return new Set(
+    uses.filter((use) => !use.optional && values.has(use.name)).map((use) => use.name),
+  );
+}

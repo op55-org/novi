@@ -19,6 +19,7 @@ describe("public link contracts", () => {
     for (const site of [
       "*",
       "https://*.example",
+      "https://example.org;upgrade-insecure-requests",
       "data:text/html,hi",
       "https://a/path",
       "https://x@y",
@@ -38,6 +39,7 @@ describe("public link contracts", () => {
       version: 1,
       target,
       revision: 1,
+      questionParameters: [],
       questions: [],
       tables: [],
       nativeSources: [],
