@@ -14,3 +14,7 @@
   shot=01-preview
   click=role=button[name="Cancel"]
   expect=css=.upload-drop
+  goto=/admin/permissions
+  click=role=button[name="Who can upload files"]
+  expect=role=link[name="Set who can see the rows"]
+  eval=(() => { for (const el of document.querySelectorAll(".perm-upload-trigger, .perm-uploads .ui-choice, .perm-uploads a")) { const {width,height} = el.getBoundingClientRect(); if (Math.min(width,height) < 44) throw new Error("Small permission target " + el.outerHTML.slice(0,120)); } })()
