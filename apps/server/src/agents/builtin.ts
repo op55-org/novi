@@ -8,7 +8,9 @@ import { listDataSources } from "./tools/list-data-sources.ts";
 import { listTables } from "./tools/list-tables.ts";
 import { publishDraft } from "./tools/publish-draft.ts";
 import { readDashboard } from "./tools/read-dashboard.ts";
+import { readHistory } from "./tools/read-history.ts";
 import { readQuestion } from "./tools/read-question.ts";
+import { readVersion } from "./tools/read-version.ts";
 import { runQuery } from "./tools/run-query.ts";
 
 /**
@@ -21,6 +23,8 @@ export function builtinTools(): AnyTool[] {
     findContent,
     readQuestion,
     readDashboard,
+    readHistory,
+    readVersion,
     listDataSources,
     listTables,
     describeTable,

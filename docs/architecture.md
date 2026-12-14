@@ -4949,7 +4949,7 @@ in [running.md](running.md#agents); adding a tool, in
 | Typed documents | Queries, visualization settings, parameters, and dashboard layouts are JSON documents with schemas in `core`. Every edit function of the query library is total, and `resolve` returns problems with paths and messages, so a model can correct itself. `sentence()` shows a person what an agent built in the product's words. | Exists |
 | Typed routes | Every route is a contract in `core`; each tool's input and output are zod schemas in `core` (`agent-tools.ts`), from which their JSON Schemas are derived. | Exists; an OpenAPI description of the routes is planned |
 | Who an agent is | An invocation travels with the person's subject (below). | Exists |
-| Tools | A registry in the services (`apps/server/src/agents`), eleven tools. | Exists |
+| Tools | A registry in the services (`apps/server/src/agents`), thirteen tools. | Exists |
 | Proposing and committing | Drafts, and a publish tool that needs its own scope. | Exists |
 | What leaves Novi | One choice per installation for outside clients: metadata only, or rows as well. | Exists; a choice per model provider is planned |
 | Budgets | Per token and per person, per day. | Exists for calls, statements, rows, bytes returned, bytes read; model usage is planned |
@@ -5030,6 +5030,7 @@ checker decides as for the person, then narrows:
 | `find_content` | `content:read` | metadata | Questions, dashboards, collections by words, a part at a time. With metadata only it searches names alone. |
 | `read_question` | `content:read` | metadata | One question: its query document, columns, sentence, revision. Stored SQL, the values a built query compares with, and the sentence only where results may hold rows. |
 | `read_dashboard` | `content:read` | metadata | Filters, tabs, cards, and its own questions. A text card's text, and a link card's address and text, only where results may hold rows. |
+| `read_history`, `read_version` | `content:read` | metadata | A question or dashboard's changes, a part at a time, or one revision. Change labels contain names. The two query texts or sentences, filter defaults and free text are content. Neither tool runs data or publishes changes. |
 | `list_data_sources` | `content:read` | metadata | What the agent may read; whether questions can be built on each source; the languages queries may be written in by hand there, by the engine's own names; and whether it may send such queries. |
 | `list_tables` | `content:read` | metadata | Tables of a source, a part at a time. |
 | `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages. Profiles and value lists only where results may hold rows. |
