@@ -2089,3 +2089,22 @@ What every tool must hold to:
 ### What to document
 
 - `docs/architecture.md`: a row in [Tools](architecture.md#tools).
+
+## Checking a web fake against the server
+
+Use `runRequests` in `apps/web/test/requests.ts` on both sides. Each
+step gives an actor, method and path, with a JSON body or the text of
+a binary part when needed. A capture such as `{ $draft: "id" }` binds
+the response's id for later paths and bodies. Only the placeholders,
+status, error code, null replies and selected state are recorded. Keep
+credentials and private data out of the steps.
+
+1. Give a test server and the fake the same starting state. Write the
+   requests once in a script like `scripts/upload-fixtures.mjs`. Its send
+   function chooses a session for each actor.
+2. Register the returned recording in `scripts/engine-fixtures.mjs` and
+   run `pnpm fixtures`. Commit the JSON alongside the web tests.
+3. Parse the recording with `recordedRequests`. Run it with the fake's
+   fetch function and compare all replies, as in `uploads.test.ts`.
+   `pnpm fixtures:check` repeats the server side and fails if the
+   recording is stale.

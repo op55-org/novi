@@ -10,6 +10,8 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ADMIN_ID, FakeNovi, me, newId, openApp } from "./admin/harness.tsx";
+import { recordedRequests, runRequests } from "./requests.ts";
+import requests from "./upload-requests.json" with { type: "json" };
 import { type Call, ok, refuse, Wire } from "./wire.ts";
 
 afterEach(async () => {
@@ -39,6 +41,7 @@ const invalid = () => refuse(400, "invalid-request", "Check the file.");
 class Files {
   shell = new FakeNovi();
   allowed = true;
+  peer = false;
   table = { id: newId(), name: "Places", revision: 1, impact };
   status: UploadStatus = {
     id: newId(),
@@ -62,7 +65,8 @@ class Files {
   wire = new Wire((call) => this.answer(call));
   fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
-    if (!path.includes("/api/v1/upload")) return this.shell.fetch(input, init);
+    if (!path.includes("/api/v1/upload") && !path.includes("/api/v1/permissions/uploads"))
+      return this.shell.fetch(input, init);
     if (path.includes("/parts/")) {
       const index = Number(path.split("/").at(-1));
       const expected = Math.min(UPLOAD_PART_BYTES, this.status.size - index * UPLOAD_PART_BYTES);
@@ -76,6 +80,13 @@ class Files {
   answer({ path, method, body }: Call) {
     if (path === root && method === "GET")
       return ok({ allowed: this.allowed, fileBytes, totalBytes: fileBytes, columns: 2000 });
+    if (path === "/api/v1/permissions/uploads")
+      return refuse(403, "forbidden", "Only administrators may change permissions.");
+    if (
+      path.startsWith(tablePath) &&
+      (!this.allowed || this.peer || this.removed || path !== tablePath + this.table.id)
+    )
+      return method === "GET" ? ok(null) : refuse(404, "not-found", "No table.");
     if (!this.allowed) return refuse(403, "forbidden", "Ask your administrator.");
     if (path === tablePath.slice(0, -1))
       return ok({
@@ -129,24 +140,33 @@ class Files {
       return ok({ ...row });
     }
     const base = root + "/" + row.id;
-    if (!path.startsWith(base) || !this.exists) return refuse(404, "not-found", "Expired.");
+    if (!path.startsWith(base) || !this.exists || this.peer)
+      return method === "DELETE" ? ok({ ok: true }) : refuse(404, "not-found", "Expired.");
     if (method === "DELETE") {
       if (row.stage !== "reading" && row.stage !== "done") this.exists = false;
       return ok({ ok: true });
     }
     if (method === "GET") return ok({ ...row });
-    if (method === "PUT" && row.stage === "sending") {
+    if (method === "PUT") {
       const index = Number(path.split("/").at(-1));
       if (!row.parts.includes(index)) {
+        if (row.stage !== "sending") return conflict();
         row.parts = [...row.parts, index];
         row.received += Math.min(UPLOAD_PART_BYTES, row.size - index * UPLOAD_PART_BYTES);
       }
       return ok({ received: row.received });
     }
-    if (path.endsWith("/finish") && row.received === row.size && row.stage === "sending") {
-      row.stage = "ready";
+    if (path.endsWith("/finish")) {
+      if (row.stage === "sending") {
+        if (row.received !== row.size) return invalid();
+        row.stage = "ready";
+      }
       return ok({ ...row });
     }
+    if (path.endsWith("/confirm") && (row.stage === "reading" || row.stage === "done"))
+      return body?.token === this.token && (row.target || row.name === body.name)
+        ? ok({ ...row })
+        : conflict();
     if (row.stage !== "ready" || (row.target && row.target.revision !== this.table.revision))
       return conflict();
     if (path.endsWith("/preview")) {
@@ -183,6 +203,12 @@ class Files {
       });
     }
     if (path.endsWith("/confirm") && body?.token === this.token && !this.blocked) {
+      if (
+        !row.target &&
+        !this.removed &&
+        this.table.name.toLowerCase() === String(body.name).toLowerCase()
+      )
+        return refuse(409, "conflict", "Choose another table name.", { field: "name" });
       row.stage = "reading";
       row.name = String(body.name);
       row.rows = 1;
@@ -494,4 +520,20 @@ it("does not resume or release the draft in another tab", async () => {
   expect(api.wire.callsTo("GET", /uploads\//)).toHaveLength(0);
   expect(api.wire.callsTo("DELETE", /uploads\//)).toHaveLength(0);
   expect(api.exists).toBe(true);
+});
+
+it("matches the server's recorded requests including a taken name, retries, stale edits, peers and revocation", async () => {
+  const api = new Files();
+  api.shell.isAdmin = false;
+  const expected = recordedRequests.parse(requests);
+  const actual = await runRequests(
+    expected,
+    (actor, path, init) => {
+      api.allowed = actor !== "revoked";
+      api.peer = actor === "peer";
+      return api.fetch(path, init);
+    },
+    { $table: api.table.id },
+  );
+  expect(actual).toEqual(expected);
 });
