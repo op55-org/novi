@@ -48,6 +48,8 @@ export {
   tlsMessage,
   unavailable,
 } from "./errors.ts";
+export { type Hosting, hostedDriver } from "./host/driver.ts";
+export { serveDriver } from "./host/serve.ts";
 export { type CheckedAgentOptions, checkedAgent } from "./http-agent.ts";
 export { Lines, TOO_LONG } from "./lines.ts";
 export { MESSAGE_BYTES, MessageHead, readMessage } from "./message.ts";

@@ -29,9 +29,6 @@ export const READ_SLACK = 64 * 1024;
  * (`binaryText`). This is the one measure of the byte limits: of a result as
  * encoded, each value counted in full. Held in memory, text takes two bytes
  * per UTF-16 unit, which is never more than twice this.
- *
- * Self-contained, so the SQLite worker thread runs the same code from its
- * source text: it refers to nothing outside its own body.
  */
 export function valueBytes(value: DriverValue): number {
   if (value === null) return 5;

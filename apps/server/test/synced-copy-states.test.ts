@@ -38,6 +38,8 @@ import { dataSources, jobs, syncedCopies } from "../src/db/schema.ts";
 import { syncedEngine } from "../src/engines.ts";
 import { WouldRepeat } from "../src/jobs/queue.ts";
 import { createHttpServer } from "../src/start.ts";
+import { killOn } from "./support/engine-host.ts";
+import { NOTHING, nothingHeld } from "./support/held.ts";
 import { runError, runResult } from "./support/sample-world.ts";
 import { createTestServer, ORIGIN, type TestClient, type TestServer } from "./support/server.ts";
 
@@ -263,6 +265,26 @@ const pass = (id: string, budgetMs?: number) =>
     ...(budgetMs === undefined ? {} : { budgetMs }),
   }).catch((error: unknown) => error);
 
+it("releases the run and reopens the same published copy when the reader dies", async () => {
+  const id = await addLedger();
+  await runJobs();
+  const file = (await copyRow(id)).file;
+  const person = (await admin.me()).user.id;
+  const error = await killOn("duckdb/engine.ts", 1, () =>
+    runError(admin, runRoutes.adHoc, {
+      body: { query: native(id, "SELECT amount FROM entries"), fresh: true },
+    }),
+  );
+  expect(error).toMatchObject({
+    code: "query-failed",
+    message: expect.stringMatching(/engine was restarted.*Run the question again/),
+  });
+  expect(await nothingHeld(server, [person])).toEqual(NOTHING);
+  expect(server.services.pipeline.gate.running(`source:${id}`)).toBe(0);
+  expect(await total(id)).toBe(30);
+  expect((await copyRow(id)).file).toBe(file);
+});
+
 describe("starting a copy over", () => {
   type State = "missing" | "damaged" | "newer" | "another working copy" | "a sync under way";
   const states: State[] = [
@@ -301,7 +323,7 @@ describe("starting a copy over", () => {
             base: null,
             tempDirectory: folder,
           });
-          copy.close();
+          await copy.close();
           await server.services.db
             .update(syncedCopies)
             .set({

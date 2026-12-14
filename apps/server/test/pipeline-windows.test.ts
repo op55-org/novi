@@ -1448,8 +1448,7 @@ describe("one person scrolling", () => {
     await waitFor(() => pipeline.executions.size === 1);
     await reader.cancel();
     await waitFor(() => pipeline.executions.size === 0, 2_000);
-    // The engine was told to stop the statement. SQLite ends the step it is in (here one sort
-    // of every row) before its thread ends, and the place at the source is held until it does.
+    // The source keeps its place until the process doing the sort has exited.
     expect(pipeline.stops.sent).toBe(sent + 1);
     await waitFor(() => pipeline.gate.running(source) === 0);
     const [recorded] = await world.server.services.db

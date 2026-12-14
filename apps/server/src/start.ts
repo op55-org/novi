@@ -307,13 +307,7 @@ async function closeListener(server: ServerType, waitMs: number): Promise<void> 
   }
 }
 
-/**
- * Ends the process as the signal that stopped it would have. Exiting
- * normally waits for every thread to finish its step, and a driver's
- * thread inside a long native step (SQLite has no way to be interrupted
- * from outside) would keep the process alive; the signal ends it with
- * every thread.
- */
+/** Preserve the stopping signal for the supervisor, even with native work in flight. */
 function end(signal: NodeJS.Signals): never {
   process.removeAllListeners(signal);
   process.kill(process.pid, signal);

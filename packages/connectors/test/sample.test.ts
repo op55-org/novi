@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { channel } from "node:diagnostics_channel";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -144,6 +145,28 @@ describe("createSampleDatabase", { timeout: 30_000 }, () => {
       expect(result.rowCount).toBe(6);
     } finally {
       await connection.close();
+    }
+  });
+
+  it("keeps the published sample and removes the temporary file if the writer dies", async () => {
+    const existing = join(base, "published.db");
+    writeFileSync(existing, "published");
+    const requests = channel("novi.engine.request");
+    const kill = (event: unknown) => {
+      const call = event as { entry: string; pid: number; method: string };
+      if (call.entry.endsWith("/sample/sample.ts") && call.method === "write")
+        process.kill(call.pid, "SIGKILL");
+    };
+    requests.subscribe(kill);
+    try {
+      await expect(createSampleDatabase(existing, { seed: 91, now: NOW })).rejects.toMatchObject({
+        code: "query-failed",
+        message: expect.stringContaining("engine was restarted"),
+      });
+      expect(readFileSync(existing, "utf8")).toBe("published");
+      expect(readdirSync(base).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    } finally {
+      requests.unsubscribe(kill);
     }
   });
 });

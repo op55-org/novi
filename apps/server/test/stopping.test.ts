@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -19,7 +19,7 @@ import { STOP_MS } from "../src/start.ts";
 /**
  * Stopping a real server (`node src/main.ts`, embedded mode, a data
  * directory of its own) while a statement runs that its engine cannot stop
- * mid-step (SQLite counting to three billion in a thread of its own) and a
+ * mid-step (SQLite counting to three billion in a host of its own) and a
  * download is being written.
  */
 
@@ -176,6 +176,16 @@ describe("a server that stops with a run and a download in flight", () => {
     // The statement is under way in SQLite.
     await new Promise((resolve) => setTimeout(resolve, 1_500));
 
+    const hosts =
+      process.platform === "win32"
+        ? []
+        : execFileSync("ps", ["-axo", "ppid=,pid=,command="], { encoding: "utf8" })
+            .split("\n")
+            .filter((line) => line.includes("/host/child.ts"))
+            .map((line) => line.trim().split(/\s+/))
+            .filter(([parent]) => Number(parent) === server.pid)
+            .map(([, pid]) => Number(pid));
+    if (process.platform !== "win32") expect(hosts.length).toBeGreaterThanOrEqual(2);
     const signalled = performance.now();
     server.kill("SIGTERM");
     // Not ready at once, and still serving.
@@ -205,7 +215,7 @@ describe("a server that stops with a run and a download in flight", () => {
       "A streamed answer ended before it was complete.",
     );
     expect(printed).toEqual([]);
-    // The SQLite thread could not stop mid-step: the process ended by its signal, with it.
+    for (const pid of hosts) await expect.poll(() => exists(pid)).toBe(false);
     expect(ending.signal ?? ending.code).not.toBeNull();
     expect(exists(server.pid as number)).toBe(false);
     // What the server recorded, and that it left no row behind.
