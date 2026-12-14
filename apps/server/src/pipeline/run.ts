@@ -370,6 +370,8 @@ export interface RunContext {
    * stopped, has what is left of its own time.
    */
   turnBy: number;
+  /** The question's timer may fire before its driver's, including while several inputs wait. */
+  engineWaits?: Map<string, string>;
   question: QuestionRow | null;
   datasource: RunDatasource | null;
   driver: Driver | null;
@@ -782,7 +784,7 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
           stops.track(stopped, services.logger, { runId: context.runId, datasourceId: source.id }),
         );
       handle = await reach(async () => {
-        const leased = await services.connections.lease(source.id);
+        const leased = await leaseForRun(context, source.id);
         pool = leased;
         checkTime(context);
         const { described } = statement;
@@ -1715,6 +1717,28 @@ function cacheable(context: RunContext): number {
   return ttl;
 }
 
+// The execution starter owns every statement on the lease, including a column
+// check and a retry. A refresh still runs for its person even though it takes no place of theirs.
+function leaseForRun(context: RunContext, datasourceId: string) {
+  const { subject, services } = context.env;
+  return services.connections.lease(
+    datasourceId,
+    subject.type === "user"
+      ? {
+          runId: context.runId,
+          person: subject.userId,
+          waiting(message) {
+            const question = context.input?.parent ?? context;
+            if (message) {
+              question.engineWaits ??= new Map();
+              question.engineWaits.set(context.runId, message);
+            } else question.engineWaits?.delete(context.runId);
+          },
+        }
+      : undefined,
+  );
+}
+
 /** What a run asks of the run gate: its person (none for the system's work), its source, and its class. */
 function admission(context: RunContext) {
   const source = need(context.datasource, "load");
@@ -1775,6 +1799,12 @@ export async function execute(context: RunContext): Promise<void> {
   const { executions } = env.services.pipeline;
   const waiter = {
     signal: env.signal,
+    timeout: () => {
+      const wait = context.input
+        ? context.input.parent.engineWaits?.get(context.runId)
+        : context.engineWaits?.values().next().value;
+      return wait ? new NoviError("query-timeout", wait) : timedOut();
+    },
     deadline: context.deadline,
     person: personOf(env, context.spec.kind),
     onState: env.progress,
@@ -2263,7 +2293,7 @@ async function executeStatement(
         },
         async (room): Promise<Attempt<Read>> => {
           const handle = await reach(async () => {
-            pool ??= await services.connections.lease(source.id);
+            pool ??= await leaseForRun(context, source.id);
             checkWork(context, signal);
             // A refusal of the run's own: another run sharing the statement goes on, and checks for itself.
             if (!copyStands(context, pool.asOf)) throw new OwnRefusal(expired());
