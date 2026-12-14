@@ -25,8 +25,8 @@ import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
  * header sorts through the question where the page edits it, and through
  * the table where it only shows it. What went wrong is said once, by the
  * grid's notice under its rows, and announced once: a reading that ended,
- * with Refresh; a part that failed and why, with Retry; a window too far,
- * and how to get there. A window nobody waits for is stopped, and one that
+ * with Refresh; a part that failed and why, with Retry; a window the data
+ * source cannot reach. A window nobody waits for is stopped, and one that
  * answers late for a reading the table left is not shown.
  */
 
@@ -637,19 +637,24 @@ describe("a table the row limit cut", () => {
     expect(described()).toContain("About 3 thousand rows");
   });
 
-  it("says once why a window too far is not read, offering no Retry", async () => {
+  it("says once why the data source cannot reach a window, offering no Retry", async () => {
     const { api, windows } = shop();
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    await waitFor(() => expect(windows.asked.length).toBeGreaterThanOrEqual(2));
     const far =
-      "These rows are more than 100,000 rows past the last ones read. Scroll to them from the rows above, sort the other way, or filter the table.";
+      "The data source cannot reach these rows from the last ones read. Scroll to them from the rows above, sort the other way, or filter the table.";
     windows.fail(new NoviError("invalid-request", far, { details: { reading: "too-far" } }));
     const said = announcements();
-    openQuestion(api, `/question/${ID}`);
+    const answer = await answerRegion();
+    const grid = within(answer).getByRole("grid");
+    grid.focus();
+    fireEvent.keyDown(grid, { key: "End", ctrlKey: true });
     const notice = await noticeShown();
     expect(notice.words).toBe(far);
     expect(notice.button).toBeNull();
     expect(new Set(await unreadRows())).toEqual(new Set(["Unread"]));
-    const answer = await answerRegion();
-    expect(shown(answer, /past the last ones read/)).toHaveLength(1);
+    expect(shown(answer, /cannot reach these rows/)).toHaveLength(1);
     expect(said.filter((text) => text.includes(far))).toEqual([far]);
   });
 

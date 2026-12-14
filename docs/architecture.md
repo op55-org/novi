@@ -2997,13 +2997,12 @@ view; the database does the work.
 - Group the rows by up to four columns ("Group rows by" in the table's
   settings), and the database groups every row: each group's row says its
   value, how many rows it holds, and their totals (Groups, below).
-- Read in one line under the table what it shows: how many rows once the
-  last was read ("300,000 rows"), else the table's stored estimate where
-  the reading is that table whole for that person ("About 300 thousand
-  rows"; Counting, below), else no number; when the table was opened on a
-  database ("Opened 5:41 PM"), or when a synced source's copy was taken ("Data
-  as of 5:41 PM"); and Refresh. Where a list cannot be read on past a
-  row, the line says why, and the rows read stay.
+- Read in one line under the table how many rows it shows ("300,000
+  rows" or "About 300 thousand rows" where the number is an estimate,
+  Counting below), when the table was opened on a database ("Opened
+  5:41 PM") or when a synced source's copy was taken ("Data as of
+  5:41 PM"), and Refresh. Where a list cannot be read on past a row,
+  the line says why, and the rows read stay.
 - Refresh as opening the page does: the page reads what the table shows
   again (the question, or the dashboard and its card, as they are now)
   and runs it past the cache. An answer with the same columns keeps its
@@ -3287,16 +3286,17 @@ row is read. That place held 82 values, 1,479 bytes as JSON.
 
 **Counting**
 
-- No `COUNT(*)` runs unasked. The line's number is the exact number once
-  the last window was read, else the table's stored row estimate, else
-  none. An estimate tells a table's size, so a reading holds one only
+- No `COUNT(*)` runs unasked. For an ungrouped table the line and
+  the grid's description give the table's stored estimate until the
+  last window gives the exact number. The reach of a jump alone says
+  nothing about the table's size. A reading carries a stored estimate only
   where its answer is one table whole (`wholeTable` in the query library:
   no filter of the question's, a dashboard's, or a drill's, no join,
   summary, limit, or later step) and the person sees every row of that
   table (`seesAllRows` in the access module, which decides it for the
   table's metadata too: may see it, and no row policy narrows it). It is
   taken when the reading begins and sealed in its token. Every other
-  reading has none, and the line says no number until the end is read.
+  reading has none, so an ungrouped table says no number until the end.
 
   | Reading | Told an estimate |
   | --- | --- |
@@ -3304,11 +3304,16 @@ row is read. That place held 82 values, 1,479 bytes as JSON.
   | The same, under a row policy | No |
   | A filtered question, a card under a dashboard's filter, a drill, a join, a summary, a later step | No |
   | A question with a limit | No (its table does not read on) |
-- A window reads one row more than it holds, to know whether more follow.
-  The last window says its list's length. Until then a window of a
-  reading that holds an estimate carries it, and only of the ungrouped
-  list: a window of groups counts each group's rows and children in its
-  own statement, and a list of groups has no estimate.
+- A window reads one row more than it holds, to know whether more
+  follow. The last window gives the exact length. A window of groups
+  counts each group's rows and children in its own statement.
+- When grouped, the line counts the grid's rows, including group headers
+  and the lists open under them. While a list is estimated, the line
+  says "About" with the model's `estimatedRowCount`, and `aria-rowcount`
+  is -1. The grid's description gives the same estimate unless the
+  top list of groups is itself estimated, when it gives the estimate of
+  groups. Once every length is known the line gives `exactRowCount`.
+  The accessible count includes the column headings and totals row too.
 - Totals are a statement of their own, a window of the same reading, run
   while totals are on and stopped when they are turned off or the person
   leaves. Their count of rows is never given to the grid as a list's
