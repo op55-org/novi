@@ -66,11 +66,8 @@ import { FALSE_LABEL, TRUE_LABEL } from "./table.ts";
  * digits, so one the answer carries as digits is its digits as text, and
  * keys its groups exactly. Text is sorted and grouped as the database
  * orders and compares it, which the source's schema declares
- * (`tableSchema`). The reading's estimate of the answer's rows, where the
- * server gives one, is the list's length until its end is read, but no
- * more than a jump reaches past the furthest place read (`maxSkip`), so
- * every row of the list can be read; a window the server refuses as too
- * far (a group's rows past the bound, a jump the engine cannot reach) is
+ * (`tableSchema`). Each list grows as it is read, up to one jump past
+ * its furthest place (`maxSkip`). A window its engine cannot reach is
  * refused on its own (`window-refused`), in the reading's words, and
  * asked again as the person reads on to it.
  */
@@ -329,21 +326,20 @@ interface Reading {
   lists: Map<string, List>;
   /** The engine's estimate of the answer's rows, as its latest window gave it. */
   estimate: number | null;
-  /** The most rows a window may skip past a place, as its latest window gave it; null before one. */
-  maxSkip: number | null;
+  /** The most rows a window may skip past a place. Skip nothing until the first window says. */
+  maxSkip: number;
 }
 
 /**
- * How long a list of rows may stand to be, given the reading's estimate:
- * no more than its furthest place and the most a window skips past it,
- * which every row before can be read from (each is read from the nearest
- * place before it).
+ * How far the bar reaches in any one list of rows or groups. A jump
+ * starts from the nearest place before it, so the last place and one
+ * jump bound the estimate. Herceg also bounds it by the group's count.
  */
-function reachable(list: List, estimate: number, maxSkip: number | null): number {
-  if (maxSkip === null) return estimate;
+function reachable(list: List, reading: Reading): number {
   let furthest = 0;
   for (const at of list.places.keys()) if (at > furthest) furthest = at;
-  return Math.min(estimate, furthest + maxSkip);
+  const reach = furthest + reading.maxSkip;
+  return Math.min(reading.estimate ?? reach, reach);
 }
 
 /**
@@ -390,11 +386,9 @@ export class ReadingRefused extends GridSourceError {
 }
 
 /**
- * The server's refusal of a window as Herceg's: an expired reading is an
- * expired snapshot; a window too far past what was read, or that its
- * engine could not reach, is refused on its own, in the reading's words,
- * and served once the rows before it are read; anything else as its code
- * says (`REFUSALS`).
+ * An expired reading ends the snapshot. A window its engine cannot reach
+ * is refused on its own, in the reading's words. The code decides every
+ * other refusal (`REFUSALS`).
  */
 function sourceError(error: unknown): unknown {
   if (!isNoviError(error)) return error;
@@ -462,7 +456,7 @@ export function tableSource(options: TableSourceOptions): TableSource {
       fresh: freshen,
       lists: new Map(),
       estimate: null,
-      maxSkip: null,
+      maxSkip: 0,
     };
     latest = reading;
     freshen = false;
@@ -583,24 +577,31 @@ export function tableSource(options: TableSourceOptions): TableSource {
         let from = 0;
         for (const at of list.places.keys()) if (at <= request.offset && at > from) from = at;
         let after = from === 0 ? null : (list.places.get(from) ?? null);
-        let skip = request.offset - from;
         const results: ResultSet[] = [];
         const groups: { rows: number[]; children: number[] } = { rows: [], children: [] };
         let got = 0;
         let total = list.total;
         // Past an end already read, there is nothing to ask.
         while (got < request.limit && !(total !== null && request.offset >= total)) {
-          const answer = await ask(
-            reading,
-            view,
-            { part, parent, after, skip, limit: request.limit - got },
-            signal,
-          );
+          // Refresh holds the view but the new reading has no places there yet. Read
+          // toward it in bounded jumps, keeping only the places until we arrive.
+          const distance = request.offset + got - from;
+          const approaching = distance > reading.maxSkip;
+          const limit = approaching ? Math.min(request.limit, distance) : request.limit - got;
+          let skip = approaching ? Math.min(reading.maxSkip, distance - limit) : distance;
+          let answer = await ask(reading, view, { part, parent, after, skip, limit }, signal);
+          if (approaching && skip > 0 && answer.more && !answer.stop && answer.next === null) {
+            // A window that ties with rows skipped gives no place. Read from the place itself.
+            skip = 0;
+            answer = await ask(reading, view, { part, parent, after, skip, limit }, signal);
+          }
           const count = answer.result.rowCount;
-          results.push(answer.result);
-          groups.rows.push(...(answer.groups?.rows ?? []));
-          groups.children.push(...(answer.groups?.children ?? []));
-          got += count;
+          if (!approaching) {
+            results.push(answer.result);
+            groups.rows.push(...(answer.groups?.rows ?? []));
+            groups.children.push(...(answer.groups?.children ?? []));
+            got += count;
+          }
           const end = from + skip + count;
           if (!answer.more || answer.stop !== undefined) {
             // The list ends here, or cannot be read past here, which the page says. A window that
@@ -612,35 +613,26 @@ export function tableSource(options: TableSourceOptions): TableSource {
                 : end;
             break;
           }
-          if (answer.next === null) {
-            // The window's rows all tie with those skipped: the next goes on from the same place.
-            skip += count;
-          } else {
+          if (answer.next !== null) {
             list.places.set(end, answer.next);
             from = end;
             after = answer.next;
-            skip = 0;
+          } else if (approaching) {
+            throw refuse("invalid-response", "The server gave no place to read on from.");
           }
           if (count === 0) {
             throw refuse("invalid-response", "The server answered a window with no rows and more.");
           }
         }
         if (total !== null && list.total === null) list.total = total;
-        // About how long the answer is, until its end is read: the reading's estimate, which tells
-        // only of the rows of an answer that is a table whole, not of groups; and never past what
-        // a jump reaches, so the list grows as the person reads on and no row of it is refused.
-        const estimate =
-          total === null && part === "rows" && by.length === 0 && reading.estimate !== null
-            ? { estimate: reachable(list, reading.estimate, reading.maxSkip) }
-            : {};
         const base = {
           revision: request.revision,
           snapshot,
           parent: request.parent,
           offset: request.offset,
           length: got,
-          total: total ?? null,
-          ...estimate,
+          total,
+          ...(total === null ? { estimate: reachable(list, reading) } : {}),
         };
         if (part === "rows") {
           const read = rowColumns(request.fields, results, byName, schema, got);
