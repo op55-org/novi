@@ -272,10 +272,9 @@ describe("public links in Share", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Publish changes" }));
     await dialog.findByText("This link has been stopped.");
     expect(dialog.queryByRole("button", { name: "Retry" })).toBeNull();
-    expect(dialog.getByRole("button", { name: "Publish changes" }).hasAttribute("disabled")).toBe(
-      true,
-    );
-    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(dialog.queryByRole("button", { name: "Publish changes" })).toBeNull();
+    expect(dialog.queryByText(/before confirming/)).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByText("Website")).toBeNull());
   });
 

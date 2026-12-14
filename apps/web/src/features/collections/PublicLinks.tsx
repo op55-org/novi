@@ -214,6 +214,8 @@ function Review({
     retry: false,
   });
   const reading = result.data;
+  const unavailable =
+    reading === null || (isNoviError(result.error) && result.error.code === "not-found");
   const send = () => {
     if (!reading) return;
     const ends = action.kind === "make" && end.current ? readDay(end.current) : null;
@@ -313,6 +315,17 @@ function Review({
             </Button>
           </DialogFooter>
         </div>
+      ) : unavailable ? (
+        <div className="app-dialog-form sharing__review">
+          {reading === null ? (
+            <p>{t("This link has been stopped.")}</p>
+          ) : (
+            <DialogError error={result.error} />
+          )}
+          <DialogFooter>
+            <Button onClick={close}>{t("Done")}</Button>
+          </DialogFooter>
+        </div>
       ) : (
         <div className="app-dialog-form sharing__review">
           {round > 0 ? (
@@ -325,14 +338,10 @@ function Review({
           {result.isError ? (
             <div>
               <DialogError error={result.error} />
-              {isNoviError(result.error) && result.error.code === "not-found" ? null : (
-                <Button onClick={() => void result.refetch()} loading={result.isFetching}>
-                  {t("Retry")}
-                </Button>
-              )}
+              <Button onClick={() => void result.refetch()} loading={result.isFetching}>
+                {t("Retry")}
+              </Button>
             </div>
-          ) : reading === null ? (
-            <p>{t("This link has been stopped.")}</p>
           ) : reading ? (
             <>
               {reading.link ? (
