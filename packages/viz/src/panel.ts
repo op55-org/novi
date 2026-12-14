@@ -214,9 +214,9 @@ export interface PerColumnControl {
   controls: readonly PanelControl[];
 }
 
-/** One control of a settings panel. Secrets have no place in a chart. */
+/** One control of a settings panel. A chart has no connection settings. */
 export type PanelControl =
-  | PanelFormControl<Exclude<FormControl, { kind: "secret" }>>
+  | PanelFormControl<Exclude<FormControl, { kind: "secret" | "listed" }>>
   | ColumnControl
   | ColorControl
   | FormatControl

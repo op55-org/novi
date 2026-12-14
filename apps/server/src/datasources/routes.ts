@@ -3,6 +3,7 @@ import { accessFor } from "../access/checker.ts";
 import { questionSources } from "../content/sources.ts";
 import type { Router } from "../http/router.ts";
 import type { Services } from "../services.ts";
+import { countFormRequest, listFormChoices } from "./choices.ts";
 import {
   createDatasource,
   deleteDatasource,
@@ -49,8 +50,18 @@ export function registerDatasourceRoutes(router: Router, services: Services): vo
     await deleteDatasource(services, actor, params.id);
     return { ok: true as const };
   });
-  router.route(datasourceRoutes.test, async ({ body }) => testSettings(services, body));
-  router.route(datasourceRoutes.testSaved, async ({ params }) => testSaved(services, params.id));
+  router.route(datasourceRoutes.choices, async ({ subject, body, c }) => {
+    await countFormRequest(services, subject, "choices");
+    return listFormChoices(services, body, c.req.raw.signal);
+  });
+  router.route(datasourceRoutes.test, async ({ subject, body }) => {
+    await countFormRequest(services, subject, "test");
+    return testSettings(services, body);
+  });
+  router.route(datasourceRoutes.testSaved, async ({ subject, params }) => {
+    await countFormRequest(services, subject, "test");
+    return testSaved(services, params.id);
+  });
   router.route(datasourceRoutes.sync, async ({ actor, params }) =>
     requestSync(services, actor, params.id),
   );

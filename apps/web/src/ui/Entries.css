@@ -27,3 +27,11 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+
+.ui-entry-detail .ui-field__label {
+  overflow-wrap: anywhere;
+}
+
+.ui-entries > textarea.ui-input {
+  min-height: var(--control-height);
+}

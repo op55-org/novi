@@ -507,3 +507,19 @@ describe("Azure DevOps Boards", { timeout: 120_000 }, () => {
     expect(boards.scope({ ...PAT, organization: "other" })).not.toEqual(boards.scope(PAT));
   });
 });
+
+it("lists projects before any is chosen and searches at Analytics, quoting apostrophes", async () => {
+  const list = kind().listChoices;
+  if (!list) throw new Error("No projects list");
+  const ask = (search: string) =>
+    list({ ...PAT, projects: "chosen" }, service(), {
+      list: "projects",
+      search,
+      limit: 1,
+      signal: AbortSignal.timeout(10_000),
+      heldSecret: () => {},
+    });
+  expect(await ask("")).toEqual({ choices: ["Fabrikam Fiber"], more: 1 });
+  expect(await ask("ject 1")).toEqual({ choices: ["Project 1"], more: 0 });
+  expect(await ask("O'Hare")).toEqual({ choices: [], more: 0 });
+});

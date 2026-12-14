@@ -105,11 +105,25 @@ describe("the schemas a source syncs", () => {
     openApp(`/admin/datasources/${source.id}`, api);
 
     await screen.findByRole("heading", { name: "Warehouse", level: 1 });
-    expect(screen.queryByRole("textbox", { name: "Schemas" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Schemas" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Advanced options" }));
-    const schemas = screen.getByRole("textbox", { name: "Schemas" });
-    expect((schemas as HTMLInputElement).placeholder).toBe("All schemas");
-    await user.type(schemas, "sales{Enter}finance");
+    const schemas = screen.getByRole("combobox", { name: "Schemas" });
+    expect(schemas.textContent).toBe("All schemas");
+    await user.click(screen.getByRole("button", { name: "Replace Password" }));
+    await user.click(schemas);
+    await screen.findByText("Type a name");
+    expect(api.callsTo("POST", /forms\/choices/)).toHaveLength(0);
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByText("Keep the saved value"));
+    api.choices = ["sales", "ops"];
+    await user.click(schemas);
+    await user.click(await screen.findByRole("option", { name: "sales" }));
+    expect(api.callsTo("POST", /forms\/choices/)[0]?.body).toMatchObject({
+      owner: { saved: { id: source.id, revision: source.settingsVersion } },
+      settings: source.settings,
+    });
+    await user.click(schemas);
+    await user.keyboard("finance{Enter}");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.sources.get(source.id)?.schemas).toEqual(["sales", "finance"]));
     expect(api.callsTo("PATCH", /datasources\//).at(-1)?.body).toEqual({
@@ -157,7 +171,8 @@ describe("the schemas a source syncs", () => {
     expect(api.sources.get(source.id)?.schemas).toEqual([" finance ", "sales,west"]);
 
     // One more is added: the others go back as they were.
-    await user.type(screen.getByRole("textbox", { name: "Schemas" }), " ops ");
+    await user.click(screen.getByRole("combobox", { name: "Schemas" }));
+    await user.keyboard(" ops {Enter}");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() =>
       expect(api.sources.get(source.id)?.schemas).toEqual([" finance ", "sales,west", " ops "]),
@@ -172,5 +187,42 @@ describe("the schemas a source syncs", () => {
     openApp(`/admin/datasources/${source.id}`, api);
     await user.click(await screen.findByRole("button", { name: "Advanced options" }));
     expect(screen.queryByRole("textbox", { name: "Schemas" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Schemas" })).toBeNull();
   });
+
+  it.each(["postgres", "duckdb"])(
+    "reads exact names on separate lines for %s and ignores repeats",
+    async (id) => {
+      const user = userEvent.setup();
+      const api = new FakeNovi();
+      const source = savedSource(engine(id), {
+        settings:
+          id === "postgres"
+            ? { host: "db.internal", database: "shop", user: "reader", tls: "require" }
+            : { path: "/data/shop.duckdb" },
+        schemas: ["Hotel"],
+      });
+      api.choices = ["Hotel", "HotelAudits"];
+      api.seed(source);
+      openApp(`/admin/datasources/${source.id}`, api);
+      await user.click(await screen.findByRole("button", { name: "Advanced options" }));
+      if (id === "postgres") {
+        const picker = screen.getByRole("combobox", { name: "Schemas" });
+        await user.click(picker);
+        await user.keyboard("Hotel");
+        await screen.findByRole("option", { name: "HotelAudits" });
+        await user.keyboard("{Enter}");
+        expect(screen.queryByRole("button", { name: "Remove HotelAudits" })).toBeNull();
+        await user.click(picker);
+      } else {
+        await user.click(screen.getByRole("textbox", { name: "Schemas" }));
+      }
+      await user.paste(" sales,west \nHotel\r\n:ops\n:ops");
+      await user.keyboard("{Enter}");
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() =>
+        expect(api.sources.get(source.id)?.schemas).toEqual(["Hotel", " sales,west ", ":ops"]),
+      );
+    },
+  );
 });

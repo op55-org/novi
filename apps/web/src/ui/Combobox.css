@@ -20,7 +20,7 @@
   height: 16px;
 }
 
-.ui-combobox__search input {
+.ui-combobox__search :is(input, textarea) {
   flex: 1;
   min-width: 0;
   height: 100%;
@@ -31,11 +31,11 @@
   outline: none;
 }
 
-.ui-combobox__search input:focus-visible {
+.ui-combobox__search :is(input, textarea):focus-visible {
   box-shadow: none;
 }
 
-.ui-combobox__search input::placeholder {
+.ui-combobox__search :is(input, textarea)::placeholder {
   color: var(--ink-3);
 }
 
@@ -72,6 +72,11 @@
   cursor: not-allowed;
 }
 
+.ui-combobox__content[data-entry] .ui-item__label {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .ui-listbox [role="option"][aria-selected="true"] .ui-item__label {
   font-weight: 650;
 }
@@ -99,4 +104,10 @@
 .ui-combobox__value > span {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.ui-combobox__search textarea {
+  resize: none;
+  padding-block: 9px;
+  white-space: pre;
 }
