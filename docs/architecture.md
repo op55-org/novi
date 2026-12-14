@@ -3835,23 +3835,31 @@ says how.
   areas are drawn in the axis's order whatever the rows' order. Bars along
   times need times grouped by a unit: Herceg makes bars as wide as the two
   closest times allow, so a combo along single times draws its measures
-  as lines unless one is set to bars. A combo's bars on both axes stand
+  as lines unless one is set to bars. A combo's bars on different axes stand
   side by side, along names, times, and numbers alike. Bars and areas start at zero,
   which a logarithmic axis does not have: an axis with either on it stays
   linear, and the settings say so.
-- **Measures of sizes far apart stand on two axes.** A combo's and a
-  line's measures (unsplit: pairs share one axis) go on the left, but
-  where no one chose an axis for any of them and they fall into two
-  groups whose largest values differ ten times or more (exactly one step
-  that large between neighbours ranked by size), the smaller group goes
-  on the right (`withAxes`); a logarithmic axis takes them on one. A
-  chosen axis is always kept. An axis holding one measure is named by
-  it, on either side; one holding several is named by none, and the
-  legend names them. Two value axes each run through zero, for bars and
-  lines alike, so equal heights are equal shares of their axes; the left
-  keeps a range a person set (`yMin`, `yMax`) or a logarithmic scale.
-  Both measures can still share the left axis. `test/axes.test.ts` holds
-  the rule at its edges, and the suite each axis' name and its zero.
+- **Measures of sizes far apart can have separate axes.** A combo or line
+  chart ranks unsplit measures by their largest absolute value. A jump of
+  tenfold or more between neighbours starts a group. With two groups the
+  smaller goes right. With three, the smallest group of one takes an axis
+  of its own, the larger remaining group goes left and the smaller goes
+  right. If none stands alone, there are more groups, a peak is zero or
+  missing, or the left scale is logarithmic, all share the left.
+  Choosing an axis for any measure keeps each choice and puts the rest on
+  the left (`withAxes`). Measures split by a grouping share one axis.
+- **A measure's own axis** (`seriesSettings[measure].axis` set to `own`)
+  stands outside the shared right axis. Each stands alone, in measure
+  order. `valueAxes` groups the marks and their labels. With named axes
+  the goal follows the first measure. With only shared axes the goal is
+  on the left. Each linear scale runs through zero on a chart with
+  several axes. Only the left can be logarithmic or have set ends
+  (`yMin`, `yMax`), and only its values count towards rows cut off.
+  An axis holding one measure takes its title and format. With named axes
+  it takes its color too. Small cards leave off titles. Each axis too
+  wide to fit is named in the notices. The measure stays in the plot,
+  tooltips, keyboard readings and exports. `test/axes.test.ts` checks
+  the choices and reads the scales and marks from the drawing.
 - **A pair of a number and a value** is a series of its own: its key is
   `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a name
   and a color of its own. Herceg's scale and names take it by its parts
@@ -4091,6 +4099,14 @@ cell's empty place, a radar's spoke at its center): every measure's field
 expects its missing values (`fieldRules`, Herceg's `expectMissing`), so
 Herceg counts none of them, and its description, an export, and a
 picture say of rows left out only what the notices say.
+
+Only the finished layout knows which axes fit. The web app reads
+`getOmissions()` after each render and a picture reads the report from
+its own SVG. `omissionNotices` adds omitted axes, layers and any other
+omissions by mark to the usual notices below the drawing. Counts belong
+to one mark and unit at a time. Herceg names the omitted axes in the
+chart's accessible description too.
+
 `packages/viz/test/accounting.ts` reads what each mark hands Herceg by
 Herceg's own rules, `prepared.ts` that it holds the result's values
 exactly, and `read.ts` and `placed.ts` the SVG Herceg draws of it against
@@ -4103,7 +4119,7 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | --- | --- |
 | Tables | Table (Herceg grid), pivot table (one grouping down by one across, with totals when every measure adds up) |
 | Numbers | Number, trend, gauge, progress |
-| Time and comparison | Line, area, bar, row, combo (bars and lines, two axes), waterfall |
+| Time and comparison | Line, area, bar, row, combo (bars, lines and areas), waterfall |
 | Part of a whole | Pie and donut, funnel, treemap, sunburst |
 | Distribution and relation | Scatter and bubble, histogram, box plot, heatmap |
 | Flow and other | Sankey, radar, candlestick, map of points |
@@ -4145,7 +4161,7 @@ settings, by the registry alone (`drawPicture`, `Visualization`'s
 | Theme | The mode on screen, in literal colors on Novi's card surface. |
 | Title | The settings' title, else the question's or card's name; the settings' description under it. Novi's text over the drawing, as a card's or a question page's title is the page's own on screen, not Herceg's title in the chart. Wrapped to the width, three lines at most, measured as Herceg measures: in a page, the page's fonts (`measurer(document)`), and Herceg's estimate without one; the chart in it lays out its words with the same measure. |
 | Drawing | Drawn again at the room left, with no title of its own: a chart's Herceg static SVG (its legend among it), a tile written by Novi, or a self-drawn visualization's `toSVG`. Each item of a chart carries its tooltip as a title (Herceg's `tooltip: "title"`), which a viewer shows under the pointer; a chart Herceg titles none of (more than 5,000 items, or more candles than the plot is wide) is drawn without them. |
-| Notices | Every notice the drawing says of itself (`Drawn.notices`), under it in its words, wrapped, in the quieter ink, which holds 4.5:1 on the surface in both modes. Herceg's own caption of what it left out (`omissionCaption`) is not drawn: Novi's notices say more. |
+| Notices | The drawing's notices (`Drawn.notices`) and omissions at the picture's size, wrapped under it in quieter ink with 4.5:1 contrast in both modes. Novi draws one list including what Herceg reports. |
 | File | `<name>.svg` or `<name>.png`, the question's name without what file systems refuse. |
 
 The document says how it looks in presentation attributes alone: no
@@ -5002,14 +5018,14 @@ checker decides as for the person, then narrows:
 | Tool | Scope | Results hold | Does |
 | --- | --- | --- | --- |
 | `find_content` | `content:read` | metadata | Questions, dashboards, collections by words, a part at a time. With metadata only it searches names alone. |
-| `read_question` | `content:read` | metadata | One question: its query document, columns, sentence, revision. Stored SQL, the values a built query compares with, and the sentence only where results may hold rows. |
-| `read_dashboard` | `content:read` | metadata | Filters, tabs, cards, and its own questions. A text card's text, and a link card's address and text, only where results may hold rows. |
+| `read_question` | `content:read` | metadata | One question with its query document, columns, chart type and revision. Only where results may hold rows does it give stored SQL, the values a built query compares with, the sentence and the full `drawing` with its settings. |
+| `read_dashboard` | `content:read` | metadata | Filters, tabs, cards, and its own questions. Only where results may hold rows does it give card text, link addresses and drawings of its own questions and card overrides. |
 | `list_data_sources` | `content:read` | metadata | What the agent may read; whether questions can be built on each source; the languages queries may be written in by hand there, by the engine's own names; and whether it may send such queries. |
 | `list_tables` | `content:read` | metadata | Tables of a source, a part at a time. |
 | `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages. Profiles and value lists only where results may hold rows. |
 | `check_query` | `content:read` | metadata | Resolves and compiles a query document for its engine as running it would, and says what the query library or the compiler refuses, where, in their words. Runs nothing. |
 | `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out, and, from a [synced source](#synced-sources), when its copy was taken (`asOf`). |
-| `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. |
+| `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. To keep a drawing, pass it as `visualization`. A measure’s `axis` takes `left`, `right` or `own`. |
 | `publish_draft` | `content:publish` | metadata | Saves one of the token's own drafts, into the person's own collection or the collections the token is limited to. |
 
 A query written by hand names its `language` as the source's languages
@@ -5128,7 +5144,7 @@ nullable).
 | Name | A question's, dashboard's, collection's, table's, field's, tab's, filter's name; a card's title; a heading | Kept |
 | Structure | Ids, kinds, types, keys, positions, the engine and what it takes | Kept |
 | Query | A structured query document; what is said of a query the agent sent (its sentence, its problems) | Kept, with the value of every literal null (what its filters compare with, its constants); a query written by hand (SQL) is left out |
-| Content | Descriptions; a text card's text; a link card's address and text; a field's profile and values; a saved question's sentence, which says the values it compares with | Left out (null) |
+| Content | Descriptions, text cards, link addresses and text, field profiles and values, a saved question's sentence, and drawing settings that can hold a grouping's values | Left out (null) |
 | Rows | Rows of data | Never in such a result: the tools that answer with rows are not offered |
 | Novi's own | Notes, links into the app, cursors | Kept |
 

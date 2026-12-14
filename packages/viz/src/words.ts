@@ -23,6 +23,11 @@ export type Translate = (source: string, values?: MessageValues) => string;
  * sources themselves. Every other message is its own English text.
  */
 export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string }>> = {
+  "{count} rows": { one: "{count} row", other: "{count} rows" },
+  "{count} values": { one: "{count} value", other: "{count} values" },
+  "{count} slices": { one: "{count} slice", other: "{count} slices" },
+  "{count} spokes": { one: "{count} spoke", other: "{count} spokes" },
+  "{count} flows": { one: "{count} flow", other: "{count} flows" },
   "{count} rows have no {column} and are not shown.": {
     one: "{count} row has no {column} and is not shown.",
     other: "{count} rows have no {column} and are not shown.",

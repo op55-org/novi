@@ -1275,7 +1275,7 @@ export function shortenedFaults(
   titles: readonly string[] | undefined,
   size: { width: number; height: number },
 ): string[] {
-  const compact = [options.x, options.y, options.yRight].some((axis) => {
+  const compact = [options.x, options.y, options.yRight, ...(options.yAxes ?? [])].some((axis) => {
     const format =
       axis !== null && typeof axis === "object" && "format" in axis ? axis.format : undefined;
     return (
@@ -1337,15 +1337,15 @@ export function axisTitleFaults(
 ): string[] {
   const plot = read.plots[0];
   if (plot === undefined) return [];
-  const sides = new Map<"left" | "right", Set<string>>();
+  const sides = new Map<string, Set<string>>();
   for (const { spec } of marks) {
     if (!["bar", "line", "area"].includes(String(spec.type)) || spec.orient === "y") continue;
-    const side = spec.axis === "right" ? "right" : "left";
+    const side = typeof spec.axis === "string" ? spec.axis : "left";
     const fields = sides.get(side) ?? new Set<string>();
     for (const field of valueFields(spec)) fields.add(field);
     sides.set(side, fields);
   }
-  if (!sides.has("right")) return [];
+  if (sides.size === 1 && sides.has("left")) return [];
   const faults: string[] = [];
   for (const [side, fields] of sides) {
     if (side === "left" && (typeof stored.yTitle === "string" || stored.showYAxis === false)) {
@@ -1357,7 +1357,9 @@ export function axisTitleFaults(
           writing.turned && (side === "left" ? writing.x < plot.x0 : writing.x > plot.x1),
       )
       .map((writing) => writing.text);
-    const names = [...fields].map((field) => naming.measure(field, false));
+    const names = [...fields].map((field) =>
+      naming.measure(field, side !== "left" && side !== "right"),
+    );
     const [only] = names;
     if (names.length === 1 && only !== undefined && !titles.includes(only)) {
       faults.push(`its ${side} axis holds ${only} alone and is not named by it`);

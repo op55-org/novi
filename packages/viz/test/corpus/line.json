@@ -127,11 +127,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -265,11 +285,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -406,11 +446,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -543,11 +603,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -681,11 +761,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -819,11 +919,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -957,11 +1077,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -1095,11 +1235,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -1233,11 +1393,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -1399,11 +1579,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -1537,11 +1737,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -1675,11 +1895,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -1813,11 +2053,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -1951,11 +2211,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -2089,11 +2369,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -2227,11 +2527,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -2365,11 +2685,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -2503,11 +2843,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -2641,11 +3001,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -2779,11 +3159,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },
@@ -2918,11 +3318,31 @@
             }
           },
           "series": [
-            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
-            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
-            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
-            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
-            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+            {
+              "color": "#c4489b",
+              "controls": ["title", "color"],
+              "key": "Kitchen",
+              "label": "Kitchen"
+            },
+            {
+              "color": "#3266d6",
+              "controls": ["title", "color"],
+              "key": "Outdoor",
+              "label": "Outdoor"
+            },
+            {
+              "color": "#ec6a2c",
+              "controls": ["title", "color"],
+              "key": "Books",
+              "label": "Books"
+            },
+            { "color": "#1f8fc8", "controls": ["title", "color"], "key": "Toys", "label": "Toys" },
+            {
+              "color": "#e0464f",
+              "controls": ["title", "color"],
+              "key": "Garden",
+              "label": "Garden"
+            }
           ],
           "truncated": false
         },

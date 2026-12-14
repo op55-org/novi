@@ -559,6 +559,15 @@ export const EXACT: readonly (Sample & { type: string; settings?: StoredSettings
     result: once("bins-around-origin", fixtures.binsAroundOrigin),
   },
   {
+    key: "three-axes",
+    title: "Revenue, orders and average order value on separate axes",
+    type: "combo",
+    settings: {
+      seriesSettings: { count: { axis: "right" }, avg_total: { axis: "own", display: "area" } },
+    },
+    result: once("revenue-by-month", () => fixtures.revenueByMonth()),
+  },
+  {
     key: "average-pie",
     title: "A pie of an average, two slices at most",
     type: "pie",

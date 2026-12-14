@@ -754,7 +754,8 @@ export function cutFaults(
   }
   const along = marks.filter(
     ({ spec }) =>
-      ["bar", "line", "area", "point"].includes(String(spec.type)) && spec.axis !== "right",
+      ["bar", "line", "area", "point"].includes(String(spec.type)) &&
+      (spec.axis === undefined || spec.axis === "left"),
   );
   const horizontal = along.some(({ spec }) => spec.orient === "y");
   const axis = horizontal ? drawing.options.x : drawing.options.y;
