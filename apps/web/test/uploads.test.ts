@@ -431,6 +431,27 @@ it("removes only the revision and uses the sender confirmed", async () => {
   expect(api.wire.callsTo("DELETE", /uploaded-tables/)).toHaveLength(2);
 });
 
+it("names a few of many affected items, counts the rest, and names them all when asked", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  const names = Array.from({ length: 40 }, (_, i) => `Question ${i + 1}`);
+  api.table = { ...api.table, impact: { ...impact, names, filters: ["Sales · Total · Region"] } };
+  openApp("/upload?table=" + api.table.id, api);
+  await user.click(await button("Remove table"));
+  const notice = await screen.findByText(/may stop working/);
+  expect(notice.textContent).toBe(
+    "Questions and dashboards that may stop working: Question 1, Question 2, Question 3, Question 4, Question 5, Question 6, and 34 more. Dashboard filters that will stop applying: Sales · Total · Region.",
+  );
+  await user.click(await button("Show all"));
+  expect(notice.textContent).toContain("Question 39, and Question 40.");
+  expect(notice.textContent).not.toContain("more.");
+  await user.click(await button("Show less"));
+  expect(notice.textContent).toContain("Question 6, and 34 more.");
+  // The removal still carries every use the server named, not only those on the screen.
+  await user.click(await button("Remove table"));
+  await waitFor(() => expect(api.status.stage).toBe("reading"));
+});
+
 it("starts over from New on the upload page and discards the outstanding draft", async () => {
   const api = new Files(),
     user = userEvent.setup();

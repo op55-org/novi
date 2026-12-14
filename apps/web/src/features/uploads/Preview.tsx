@@ -57,30 +57,43 @@ export function revisedImpact(error: unknown) {
   return impactSchema.safeParse(error.details?.impact).data;
 }
 
-/** Names and counts are already limited to what the sender may see. */
+/** How many names one list of affected things shows before the rest are counted. */
+const NAMES_SHOWN = 6;
+
+/**
+ * Names and counts are already limited to what the sender may see. A table
+ * hundreds of questions use names a few of each kind and counts the rest,
+ * so the decision stays on the screen; "Show all" names every one.
+ */
 export function Impact({ impact }: { impact: UploadImpact }) {
+  const [all, setAll] = useState(false);
   const list = new Intl.ListFormat(locale());
+  const lists = [impact.columns, impact.names, impact.filters, impact.policies, impact.metadata];
+  const long = lists.some((names) => names.length > NAMES_SHOWN);
+  const some = (names: string[]) =>
+    list.format(
+      all || names.length <= NAMES_SHOWN
+        ? names
+        : [
+            ...names.slice(0, NAMES_SHOWN),
+            t("{count} more", { count: names.length - NAMES_SHOWN }),
+          ],
+    );
   const messages = [
     impact.columns.length
-      ? t("Columns added, changed or removed: {columns}.", {
-          columns: list.format(impact.columns),
-        })
+      ? t("Columns added, changed or removed: {columns}.", { columns: some(impact.columns) })
       : null,
     impact.names.length
-      ? t("Questions and dashboards that may stop working: {uses}.", {
-          uses: list.format(impact.names),
-        })
+      ? t("Questions and dashboards that may stop working: {uses}.", { uses: some(impact.names) })
       : null,
     impact.filters.length
-      ? t("Dashboard filters that will stop applying: {uses}.", {
-          uses: list.format(impact.filters),
-        })
+      ? t("Dashboard filters that will stop applying: {uses}.", { uses: some(impact.filters) })
       : null,
     impact.policies.length
-      ? t("Check row policies for {groups}.", { groups: list.format(impact.policies) })
+      ? t("Check row policies for {groups}.", { groups: some(impact.policies) })
       : null,
     impact.metadata.length
-      ? t("Check data model settings for {fields}.", { fields: list.format(impact.metadata) })
+      ? t("Check data model settings for {fields}.", { fields: some(impact.metadata) })
       : null,
     impact.others === 1
       ? t("One other use is hidden.")
@@ -88,7 +101,17 @@ export function Impact({ impact }: { impact: UploadImpact }) {
         ? t("{count} other uses are hidden.", { count: impact.others })
         : null,
   ].filter(Boolean);
-  return messages.length ? <Notice>{messages.join(" ")}</Notice> : null;
+  return messages.length ? (
+    <Notice
+      action={
+        long ? (
+          <Button onClick={() => setAll(!all)}>{all ? t("Show less") : t("Show all")}</Button>
+        ) : undefined
+      }
+    >
+      {messages.join(" ")}
+    </Notice>
+  ) : null;
 }
 
 function ColumnName({

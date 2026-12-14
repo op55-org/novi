@@ -2090,7 +2090,10 @@ rows keeps the schema.
   access intact. Field settings and keys are named when they lose the
   fields they refer to, and a key when the column at either end stays
   and holds another kind of value. A sender sees names only for uses
-  they may read and a count for the rest.
+  they may read and a count for the rest. The screen names six of each
+  kind and counts the others until "Show all" is chosen, so a table that
+  hundreds of questions use still shows its decision without scrolling;
+  what is confirmed is every use the server named.
 - Publication changes no saved query or dashboard wiring. Their revision
   histories record edits to those documents and have no entry for a file
   replacement.
