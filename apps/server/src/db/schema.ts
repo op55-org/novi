@@ -38,6 +38,7 @@ import {
   integer,
   pgTable,
   primaryKey,
+  serial,
   text,
   timestamp,
   unique,
@@ -1139,6 +1140,7 @@ export const auditEvents = pgTable(
 export const publicLinks = pgTable(
   "public_links",
   {
+    number: serial("number").unique(),
     id: uuid("id").primaryKey(),
     digest: text("digest").notNull().unique(),
     label: text("label").notNull(),

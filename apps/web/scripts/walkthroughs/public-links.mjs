@@ -300,6 +300,10 @@ async function walk(viewport) {
     1,
     "Only the address dialog is visible",
   );
+  const reference = (await page.locator(".ui-dialog:visible").textContent()).match(
+    /L[A-Z0-9]{7}/,
+  )?.[0];
+  assert.ok(reference);
   await shot(page, "address");
   await button(page, "Copy").click();
   await button(page, "Copied").waitFor();
@@ -308,6 +312,7 @@ async function walk(viewport) {
   await button(page, "Done").click();
   await page.getByText("Board pack", { exact: true }).waitFor();
   assert.ok(!(await page.locator("body").textContent()).includes("novi_pub_"));
+  await page.locator(".sharing__identity").filter({ hasText: reference }).waitFor();
   await shot(page, "list");
   const guest = await browser.newContext(options);
   const view = await open(guest, true);
@@ -455,10 +460,12 @@ async function walk(viewport) {
     .filter({ hasText: /Weekly orders · Board pack/ })
     .first();
   await button(entry, "Make it mine").waitFor();
+  assert.ok((await entry.textContent()).includes(reference));
   await shot(page, "admin");
   await button(entry, "Make it mine").click();
   const takeover = page.getByRole("dialog", { name: "Make it mine" });
   await takeover.getByText(/Published by Kim Lane/).waitFor();
+  assert.ok((await takeover.textContent()).includes(reference));
   await replace();
   await conflict(takeover, "Make it mine");
   await entry.getByText(`Published by ${maker} on`).waitFor();

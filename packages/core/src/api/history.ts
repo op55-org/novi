@@ -31,6 +31,7 @@ const comparison = z.strictObject({
 export const historyEntrySchema = z.strictObject({
   ...stamp,
   available: z.boolean(),
+  links: z.array(z.string()).optional(),
   changes: z.array(z.string()),
   query: comparison.nullable(),
 });

@@ -22,9 +22,12 @@ export function registerSharing(router: Router, services: Services) {
   );
   router.route(links.preview, ({ subject, body }) => preview(services, subject, body, body.linkId));
   router.route(links.make, async ({ actor, body }) => {
-    const { id, token } = await publish(services, actor, { action: "make", input: body });
+    const { id, token, reference } = await publish(services, actor, {
+      action: "make",
+      input: body,
+    });
     if (!token) throw new Error("Missing public address");
-    return { id, token };
+    return { id, token, reference };
   });
   for (const action of ["publish", "take-over"] as const) {
     router.route(

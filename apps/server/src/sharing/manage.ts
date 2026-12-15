@@ -1,5 +1,6 @@
 import {
   type HistoryTarget,
+  linkReference,
   NoviError,
   newId,
   type PublicLink,
@@ -109,6 +110,7 @@ async function readLinks(services: Services, subject: UserSubject, target?: Hist
     .select({
       ...linkFacts,
       maker: users.name,
+      number: publicLinks.number,
       label: publicLinks.label,
       revision: publicLinks.revision,
       lifetime: publicLinks.lifetime,
@@ -128,6 +130,7 @@ async function readLinks(services: Services, subject: UserSubject, target?: Hist
         id: row.id,
         revision: row.revision,
         label: row.label,
+        reference: linkReference(row.number),
         ends: row.ends,
         lifetime: row.lifetime,
         target: { id: row.targetId, kind: row.kind },
@@ -164,6 +167,7 @@ export function preview(
             lifetime: publicLinks.lifetime,
             ends: publicLinks.ends,
             maker: users.name,
+            number: publicLinks.number,
             publishedAt: publicLinks.publishedAt,
           })
           .from(publicLinks)
@@ -187,6 +191,7 @@ export function preview(
             id: previous.id,
             revision: previous.revision,
             label: previous.label,
+            reference: linkReference(previous.number),
             lifetime: publicLinkSchema.shape.lifetime.parse(previous.lifetime),
             ends: previous.ends,
             maker: previous.maker,
@@ -247,6 +252,7 @@ export async function publish(services: Services, actor: Manager, change: Change
       const id = change.action === "make" ? newId() : change.id;
       let token: string | undefined;
       let label: string;
+      let reference: string;
       let tookOver = false;
       if (change.action === "make") {
         const { ends, lifetime } = change.input;
@@ -258,19 +264,28 @@ export async function publish(services: Services, actor: Manager, change: Change
         if (ends && (!day || ends <= day.today))
           throw new NoviError("invalid-request", "Choose a future day for the link to end.");
         token = newPrefixedToken("novi_pub_");
-        await tx.insert(publicLinks).values({
-          ...common,
-          id,
-          label,
-          ends,
-          lifetime,
-          kind: target.kind,
-          targetId: target.id,
-          digest: hashToken(token),
-        });
+        const [created] = await tx
+          .insert(publicLinks)
+          .values({
+            ...common,
+            id,
+            label,
+            ends,
+            lifetime,
+            kind: target.kind,
+            targetId: target.id,
+            digest: hashToken(token),
+          })
+          .returning({ number: publicLinks.number });
+        if (!created) throw conflict();
+        reference = linkReference(created.number);
       } else {
         const [row] = await tx
-          .select({ label: publicLinks.label, maker: publicLinks.makerId })
+          .select({
+            number: publicLinks.number,
+            label: publicLinks.label,
+            maker: publicLinks.makerId,
+          })
           .from(publicLinks)
           .where(
             and(
@@ -284,6 +299,7 @@ export async function publish(services: Services, actor: Manager, change: Change
           .for("update");
         if (!row) throw conflict();
         label = row.label;
+        reference = linkReference(row.number);
         tookOver = row.maker !== actor.subject.userId;
         await tx
           .update(publicLinks)
@@ -299,9 +315,9 @@ export async function publish(services: Services, actor: Manager, change: Change
               : "public-link.publish",
         entityType: target.kind,
         entityId: target.id,
-        details: { label, linkId: id, publicationId: common.publicationId },
+        details: { label, reference, linkId: id, publicationId: common.publicationId },
       });
-      return { id, token };
+      return { id, token, reference };
     },
     { isolationLevel: "repeatable read" },
   );
@@ -323,6 +339,7 @@ export function stop(services: Services, actor: Manager, id: string, revision: n
       )
       .returning({
         label: publicLinks.label,
+        number: publicLinks.number,
         kind: publicLinks.kind,
         target: publicLinks.targetId,
       });
@@ -331,7 +348,7 @@ export function stop(services: Services, actor: Manager, id: string, revision: n
       action: "public-link.stop",
       entityType: row.kind,
       entityId: row.target,
-      details: { label: row.label, linkId: id },
+      details: { label: row.label, reference: linkReference(row.number), linkId: id },
     });
     return { ok: true as const };
   });

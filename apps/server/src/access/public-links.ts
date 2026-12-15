@@ -2,6 +2,7 @@ import {
   CLOSED_LINK,
   type HistoryTarget,
   isNoviError,
+  linkReference,
   NoviError,
   type PublicLink,
   type PublicSettings,
@@ -64,6 +65,31 @@ export async function requireLinks(
       "Only an administrator can manage public links while sharing is on.",
     );
   return policy;
+}
+
+/** Show the addresses still published from each revision only to link managers. */
+export async function publishedVersions(db: Executor, subject: Subject, target: HistoryTarget) {
+  const versions = new Map<number, string[]>();
+  if (!mayManageLinks(subject, "list", true) || !(await publicSettings(db)).enabled)
+    return versions;
+  const rows = await db
+    .select({ number: publicLinks.number, revision: sql<string>`${publicLinks.copy}->>'revision'` })
+    .from(publicLinks)
+    .where(
+      and(
+        eq(publicLinks.kind, target.kind),
+        eq(publicLinks.targetId, target.id),
+        isNull(publicLinks.stoppedAt),
+      ),
+    )
+    .orderBy(publicLinks.number);
+  for (const row of rows) {
+    const revision = Number(row.revision);
+    const links = versions.get(revision) ?? [];
+    links.push(linkReference(row.number));
+    versions.set(revision, links);
+  }
+  return versions;
 }
 
 /** A target's current placement, independent of the published layout and queries. */

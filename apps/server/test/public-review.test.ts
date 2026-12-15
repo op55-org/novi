@@ -237,12 +237,13 @@ describe("what the publication comparison covers", () => {
 
   it("shows the order of tabs and the destination of a link card as separate decisions", () => {
     const after = structuredClone(before);
+    expect(reviewQueries(undefined, before).changes.join(" ")).toContain("https://example.org/");
     after.dashboard?.tabs.reverse();
     const link = after.dashboard?.cards.find((c) => c.kind === "link");
     if (!link) throw new Error("Missing link");
     link.url = "https://example.org/returns";
     expect(reviewQueries(before, read(after)).changes).toEqual([
-      "Changed the link on 1 card",
+      "Changed the link from https://example.org/ to https://example.org/returns",
       "Reordered the tabs",
     ]);
   });

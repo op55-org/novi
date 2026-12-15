@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { idSchema } from "../ids.ts";
+import { heldAsName } from "../names.ts";
 import { parameterSchema, parameterValuesSchema } from "../query.ts";
 import { runEventSchema } from "../result.ts";
 import { defineRoute } from "../route.ts";
-import { entityNameSchema, idParamsSchema, instantSchema } from "./common.ts";
+import { idParamsSchema, instantSchema } from "./common.ts";
 import { cardInputSchema, dashboardSnapshotSchema, tabSchema } from "./dashboards.ts";
 import { historyEntrySchema, historyTargetSchema } from "./history.ts";
 import { questionSnapshotSchema, visualizationSchema } from "./questions.ts";
@@ -92,13 +93,25 @@ export const publicPageSchema = z.strictObject({
 /** Everything needed to draw the page before its answers arrive. */
 export type PublicPage = z.infer<typeof publicPageSchema>;
 
+/** A fixed-width mark for the unique positive integer assigned to an address. */
+export function linkReference(number: number) {
+  return `L${number.toString(36).toUpperCase().padStart(7, "0")}`;
+}
+const reference = z.string().regex(/^L[0-9A-Z]{7}$/);
 const linkOptions = z.strictObject({
-  label: entityNameSchema,
+  label: heldAsName(
+    z
+      .string()
+      .max(255)
+      .refine((label) => !!label.trim(), "A label is needed."),
+    "A label",
+  ),
   ends: z.iso.date().nullable(),
   lifetime,
 });
 /** A listing can never recover the address. */
 export const publicLinkSchema = linkOptions.extend({
+  reference,
   id: idSchema,
   revision,
   target: historyTargetSchema,
@@ -128,6 +141,7 @@ const preview = confirmation.extend({
       id: true,
       revision: true,
       label: true,
+      reference: true,
       maker: true,
       publishedAt: true,
       ends: true,
@@ -194,7 +208,7 @@ export const publicLinkRoutes = {
     path,
     access: "admin",
     body: confirmation.extend(linkOptions.shape),
-    response: z.strictObject({ id: idSchema, token: z.string() }),
+    response: z.strictObject({ id: idSchema, reference, token: z.string() }),
   }),
   publish: defineRoute({
     summary: "Replace the published copy at this address with the reviewed version.",

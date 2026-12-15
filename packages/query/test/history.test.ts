@@ -151,7 +151,7 @@ describe("the words of a revision", () => {
     [
       { ...dashboard, cards: [{ ...card, kind: "link", url: "https://example.org/" }] },
       { ...dashboard, cards: [{ ...card, kind: "link", url: "https://example.org/orders" }] },
-      ["Changed the link on 1 card"],
+      ["Changed the link from https://example.org/ to https://example.org/orders"],
     ],
     [
       { ...dashboard, cards: [{ ...card, kind: "heading", text: "January" }] },

@@ -13,6 +13,7 @@ import {
 import {
   compareVersions,
   type HistoryNames,
+  linkDestinations,
   queryWords,
   sameExpr,
   templateTags,
@@ -95,7 +96,7 @@ export function reviewQueries(before: Publication | undefined, after: Publicatio
           },
           names,
         ).changes
-      : [];
+      : linkDestinations(after.dashboard?.cards ?? []);
   if (before && !sameExpr(before.omitted, after.omitted))
     changes.push("Changed which cards are left out");
   if (

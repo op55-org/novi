@@ -310,11 +310,15 @@ are versioned and parsed at the database boundary.
 - **Address.** Store only the SHA-256 hash of the bearer token, which
   includes 256 random bits. As for sessions, rotating the installation
   key leaves addresses usable. The review seal is keyed separately.
+  A unique serial number gives each link a fixed reference, including
+  stopped links. Managers see it on creation, in lists, confirmations,
+  Activity and beside the target revision in History. It grants no access.
 - **Review.** At repeatable read, decide each question as a query the
   publisher composed, including unchanged SQL, and check every wire.
   Show the tables and the sources of native queries (SQL can read any
   table there). Name omitted cards. Compare a replacement with the prior
-  copy in history's words. Keep the builder sentences and SQL variable
+  copy in history's words. Show link destinations as text, including both
+  addresses when a destination changes. Keep the builder sentences and SQL variable
   descriptions drawn from the authorized queries for future comparisons.
   A variable shows its name, kind, field and alias when bound, type,
   operator, whether it takes multiple values, whether a value is required

@@ -1542,9 +1542,10 @@ and messages.
    **Make it mine** publishes the current version as you at the same
    address. Review what your access lets visitors see before confirming.
    Check the item, label, publisher, publication time, end date and
-   reuse period before taking over or stopping an address. Repeated
-   labels on the same item carry a short link reference in both the
-   list and confirmation. It cannot open the page. If someone else
+   reuse period before taking over or stopping an address. Match the
+   reference beside the label with the one shown when the address was
+   made. It stays the same through replacements and also appears in
+   Activity and History. It cannot open the page. If someone else
    changes the link, Novi refreshes the details and waits for you to
    confirm again.
 

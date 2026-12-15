@@ -1,6 +1,7 @@
 import {
   AUTO_VISUALIZATION,
   CLOSED_LINK,
+  linkReference,
   publicLinkRoutes as manage,
   newId,
   type PublicLink,
@@ -38,6 +39,7 @@ const preview = {
   link: null,
 };
 const example: PublicLink = {
+  reference: linkReference(1),
   name,
   id: newId(),
   target,
@@ -53,8 +55,17 @@ const example: PublicLink = {
   state: "works",
 };
 
-function identity({ id, revision, maker, publishedAt, label, ends, lifetime }: PublicLink) {
-  return { id, revision, maker, publishedAt, label, ends, lifetime };
+function identity({
+  reference,
+  id,
+  revision,
+  maker,
+  publishedAt,
+  label,
+  ends,
+  lifetime,
+}: PublicLink) {
+  return { reference, id, revision, maker, publishedAt, label, ends, lifetime };
 }
 
 async function share(allowed = true, existing?: PublicLink | PublicLink[], admin = false) {
@@ -100,13 +111,19 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     if (method === "POST" && path === manage.make.path && typeof body.label === "string") {
       if (typeof body.ends === "string" && body.ends <= new Date().toISOString().slice(0, 10))
         return refuse(400, "invalid-request", "Choose a future day for the link to end.");
-      links.push({
+      const id = newId();
+      const reference = linkReference(links.length + 1);
+      links.unshift({
         ...example,
+        id,
+        reference,
+        publishedAt: new Date().toISOString(),
+        lifetime: manage.make.body?.parse(body).lifetime ?? 60,
         label: body.label,
         ends: typeof body.ends === "string" ? body.ends : null,
         changed: false,
       });
-      return ok({ id: example.id, token });
+      return ok({ id, reference, token });
     }
     if (
       link &&
@@ -166,6 +183,7 @@ describe("public links in Share", () => {
     expect((address as HTMLTextAreaElement).value).toBe(
       `${window.location.origin}/public#${token}`,
     );
+    expect(address.closest('[role="dialog"]')?.textContent).toContain("L0000001");
     click("Done");
     await screen.findByText("Board pack");
     expect(screen.queryByDisplayValue(/novi_pub_test/)).toBeNull();
@@ -264,8 +282,18 @@ describe("public links in Share", () => {
     "identifies even identical addresses in %s and the confirmation",
     async (where) => {
       const first = { ...example, id: "00000000-0000-7000-8000-000011abc123" };
-      const second = { ...example, id: "00000000-0000-7000-8000-000022abc123" };
-      const hourly = { ...example, id: newId(), lifetime: 3600 as const, ends: "2099-10-01" };
+      const second = {
+        ...example,
+        reference: linkReference(2),
+        id: "00000000-0000-7000-8000-000022abc123",
+      };
+      const hourly = {
+        ...example,
+        reference: linkReference(3),
+        id: newId(),
+        lifetime: 3600 as const,
+        ends: "2099-10-01",
+      };
       await share(true, [first, second, hourly], where === "Admin");
       const buttons = await screen.findAllByRole("button", { name: "Stop sharing" });
       const identities = new Set<string>();
@@ -290,6 +318,58 @@ describe("public links in Share", () => {
     },
   );
 
+  it("allocates two more addresses in order and lets each one be stopped separately", async () => {
+    const { wire } = await share(true, { ...example }, true);
+    const make = async (label: string) =>
+      (
+        await wire.fetch(manage.make.path, {
+          method: "POST",
+          body: JSON.stringify({
+            target,
+            revision: 1,
+            seal: preview.seal,
+            label,
+            lifetime: 60,
+            ends: null,
+          }),
+        })
+      ).json();
+    const a = await make("Second");
+    const b = await make("Third");
+    expect(new Set([example.id, a.id, b.id]).size).toBe(3);
+    const list = async () =>
+      manage.list.response.parse(await (await wire.fetch(manage.list.path)).json()).links;
+    expect((await list()).map((l) => l.id)).toEqual([b.id, a.id, example.id]);
+    await wire.fetch(manage.stop.path.replace(":id", a.id), {
+      method: "POST",
+      body: JSON.stringify({ linkRevision: 1 }),
+    });
+    expect((await list()).map((l) => l.state)).toEqual(["works", "stopped", "works"]);
+  });
+  it.each(["Admin", "Share"])(
+    "gives same titles and labels with different blanks their own marks in %s",
+    async (where) => {
+      const links = ["North team", "North  team", "North team"].map((label, i) => ({
+        ...example,
+        label,
+        id: newId(),
+        reference: linkReference(i + 1),
+        target: i === 2 && where === "Admin" ? { ...target, id: newId() } : target,
+      }));
+      await share(true, links, where === "Admin");
+      const buttons = await screen.findAllByRole("button", { name: "Stop sharing" });
+      for (const [i, b] of buttons.entries()) {
+        const row = b.closest("li");
+        expect(row?.textContent).toContain(links[i]?.reference);
+        expect(row?.textContent).toContain(links[i]?.label);
+        fireEvent.click(b);
+        const dialog = await screen.findByRole("dialog", { name: "Stop sharing" });
+        await within(dialog).findByText(/Published by/);
+        expect(dialog.textContent).toContain(links[i]?.reference);
+        fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      }
+    },
+  );
   it("keeps a stopped address in Admin without its management actions", async () => {
     await share(true, { ...example }, true);
     fireEvent.click(await screen.findByRole("button", { name: "Stop sharing" }));
