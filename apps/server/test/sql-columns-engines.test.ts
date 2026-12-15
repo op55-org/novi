@@ -7,6 +7,7 @@ import {
   questionRoutes,
   ROOT_COLLECTION_ID,
   type RunEvent,
+  resultRows,
   runRoutes,
   type Stage,
   type StructuredQuery,
@@ -243,14 +244,14 @@ it("withholds a confirmed SQL output when ClickHouse gives its name to an added 
   const guest = await published(sql);
   const original = await guest();
   if (typeof original === "string") throw Error(original);
-  expect(
-    original.data[original.columns.findIndex((c) => c.name === "orders")]?.map(Number),
-  ).toEqual([150, 150]);
+  expect(resultRows(original).map((row) => Number(row.orders))).toEqual([150, 150]);
   await replace({ ...single, orders: returns });
   expect.soft(await guest()).toBe("This question cannot be shown.");
   const current = await refresh();
-  const values = (name: string) =>
-    current.data[current.columns.findIndex((c) => c.reportedName === name)]?.map(Number);
+  const values = (name: string) => {
+    const key = current.columns.find((c) => c.reportedName === name)?.name;
+    return key && resultRows(current).map((row) => Number(row[key]));
+  };
   expect(values("orders")).toEqual(returns);
   expect(values("b.orders")).toEqual([150, 150]);
   expect(await guest()).toBe("This question cannot be shown.");

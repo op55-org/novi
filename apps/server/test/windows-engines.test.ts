@@ -760,8 +760,8 @@ for (const [engine, available] of [
             });
             expect(raw.columns.filter((c) => c.reportedName === "internal_note")).toHaveLength(1);
             expect(raw.columns.some((c) => c.reportedName?.endsWith(".internal_note"))).toBe(true);
-            const index = raw.columns.findIndex((c) => c.reportedName === "internal_note");
-            expect(Number(raw.data[index]?.[0])).toBe(8);
+            const key = raw.columns.find((c) => c.reportedName === "internal_note")?.name;
+            expect(key && Number(resultRows(raw)[0]?.[key])).toBe(8);
             expect(result, label).toBe("This question cannot be shown.");
             continue;
           }
