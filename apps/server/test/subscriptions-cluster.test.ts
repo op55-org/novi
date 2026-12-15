@@ -54,9 +54,13 @@ async function prepare(c: Cluster, port: number, people: string[]) {
   return { id, spec };
 }
 
-it.each(CLUSTER_DATABASES)(
-  "queues once and resumes after a lost handoff on %s",
-  async (database) => {
+it.each(
+  CLUSTER_DATABASES.flatMap((database) =>
+    ["stopped", "suspended"].map((state) => ({ database, state })),
+  ),
+)(
+  "queues once and resumes after a server is $state during a handoff on $database",
+  async ({ database, state }) => {
     const c = await startCluster({ servers: 2, database, statementLimit: 4, delayMs: 1 });
     const handed = gate();
     const release = gate();
@@ -106,14 +110,19 @@ it.each(CLUSTER_DATABASES)(
       await due();
       await dueSubscriptions(b);
       expect((await c.db.select().from(subscriptions))[0]?.result).toContain("Skipped");
-      await c.kill(0);
-      release.resolve();
-      await sending;
+      if (state === "stopped") {
+        await c.kill(0);
+        release.resolve();
+        await sending;
+      }
       await c.db
         .update(jobs)
         .set({ leaseExpiresAt: new Date(0) })
         .where(eq(jobs.kind, "subscription"));
       await b.jobs.runDue();
+      release.resolve();
+      await sending;
+      expect((await c.db.select().from(subscriptions))[0]?.result).toBe("Sent");
       const receipts = await c.db.select().from(deliveries);
       expect(receipts).toHaveLength(4);
       expect(receipts.every((r) => r.finishedAt !== null)).toBe(true);
