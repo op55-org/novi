@@ -66,6 +66,7 @@ export class SourceHosts {
         this.#apart.set(person, { key, until: now + APART_MS });
       }
       this.#schedule(now);
+      this.hosts.changed();
     }
     return people.size;
   }
@@ -74,9 +75,11 @@ export class SourceHosts {
   #schedule(now: number): void {
     clearTimeout(this.#timer);
     let next = Infinity;
-    for (const [person, { until }] of this.#apart) {
-      if (until <= now) this.#apart.delete(person);
-      else next = Math.min(next, until);
+    for (const [person, { key, until }] of this.#apart) {
+      // If a long cursor outlives the ten minutes, a later exit must reuse
+      // its key. At most the group's two members can keep expired keys.
+      if (until > now) next = Math.min(next, until);
+      else if (!this.hosts.owns(key)) this.#apart.delete(person);
     }
     if (next < Infinity) {
       this.#timer = setTimeout(() => {

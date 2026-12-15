@@ -1,6 +1,6 @@
 import { channel } from "node:diagnostics_channel";
 import type { Query } from "@novi/core";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import { accessFor } from "../../src/access/checker.ts";
 import { loadUserSubject } from "../../src/identity/subject.ts";
 import { runQuery } from "../../src/pipeline/run.ts";
@@ -33,24 +33,45 @@ export async function expectEngineWait(server: TestServer, client: TestClient, q
   const { services } = server;
   const subject = await loadUserSubject(services.db, (await client.me()).user.id, null);
   if (!subject) throw new Error("No person.");
-  await expect(
-    runQuery(
-      {
-        services,
-        subject,
-        scope: scopeFor(services, accessFor(services, subject)),
-        signal: new AbortController().signal,
-        now: server.clock.now().getTime(),
-      },
-      {
-        kind: "ad-hoc",
-        origin: "composed",
-        source: { type: "query", query },
-        timeoutMs: 1000,
+  // Let the wait start, even on a busy server or after another input's
+  // preparation. Only then spend the run's time.
+  const lease = services.connections.lease.bind(services.connections);
+  const observed = vi.spyOn(services.connections, "lease").mockImplementation((id, run) =>
+    lease(
+      id,
+      run && {
+        ...run,
+        waiting(message) {
+          run.waiting(message);
+          if (message) queueMicrotask(() => vi.advanceTimersByTime(1000));
+        },
       },
     ),
-  ).rejects.toMatchObject({
-    code: "query-timeout",
-    message: expect.stringContaining("waiting for this data source"),
-  });
+  );
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    await expect(
+      runQuery(
+        {
+          services,
+          subject,
+          scope: scopeFor(services, accessFor(services, subject)),
+          signal: new AbortController().signal,
+          now: server.clock.now().getTime(),
+        },
+        {
+          kind: "ad-hoc",
+          origin: "composed",
+          source: { type: "query", query },
+          timeoutMs: 1000,
+        },
+      ),
+    ).rejects.toMatchObject({
+      code: "query-timeout",
+      message: expect.stringContaining("waiting for this data source"),
+    });
+  } finally {
+    vi.useRealTimers();
+    observed.mockRestore();
+  }
 }
