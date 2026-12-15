@@ -794,6 +794,8 @@ export interface NativeColumns {
   key(name: string): string;
   /** Names the engine might invent while making a subquery's names unique. */
   synthetic?: (name: string) => boolean;
+  /** An engine may qualify the later of two equally named outputs on its own. */
+  unqualifiedName?: (name: string) => string | undefined;
   /** A subquery with any repeated names needs a column list, even if they are unused. */
   uniqueRequired?: boolean;
   /** Whether a column list can safely rename these outputs by position. */

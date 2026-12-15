@@ -13,6 +13,7 @@ import { parameterFilter, sameExpr } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
 import type { openPublicLink } from "../access/public-links.ts";
 import type { QuestionRow } from "../content/items.ts";
+import { publishedColumns } from "../pipeline/native-names.ts";
 import { type RunEnvironment, runHeld } from "../pipeline/run.ts";
 import { QueryScope, type StoredQuestion } from "../pipeline/scope.ts";
 import { eventStream } from "../pipeline/stream.ts";
@@ -59,7 +60,8 @@ class PublishedScope extends QueryScope {
     // placement and revision even when the saved question moved or was edited.
     if (row.query.type === "native") {
       const live = await super.stored(id);
-      if (live && sameExpr(row.query, live.row.query)) row.resultColumns = live.row.resultColumns;
+      if (live && sameExpr(row.query, live.row.query))
+        row.resultColumns = publishedColumns(row.resultColumns, live.row.resultColumns);
     }
     return { row, trashed: false };
   }

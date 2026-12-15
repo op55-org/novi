@@ -346,7 +346,10 @@ are versioned and parsed at the database boundary.
   tags still match, a visit takes the columns remembered by its latest
   signed-in run, including for a source question in the trash. If the
   question has changed or been deleted, the published SQL keeps its
-  own columns. A visit never updates a question. A missing table can
+  own columns. A builder name common to the published and current
+  columns must still identify the same reported output. A repeated or
+  blank name also needs the same list in the same order, at the same
+  place. A visit never updates a question. A missing table can
   prevent one card from running while the others still answer.
 
 ## Queries
@@ -985,7 +988,19 @@ A native question's columns are known only from running it: a run of the
 saved question with no values for its tags stores them, for the revision of
 the query it ran, when they differ from those stored. Each keeps the exact
 name the driver reported (`reportedName`), even a blank or a duplicate,
-beside its unique name in Novi. A change of type in the database is known
+beside its unique name in Novi. A single reported name keeps its own
+spelling. Blank and repeated outputs get internal names derived from
+their place and a digest of the ordered names. Their display labels
+stay readable. A real name shaped like an internal name
+(`__novi_` and 64 hexadecimal digits) gets a separate key. A saved
+pair such as `id` and `id_2` for two outputs called `id` keeps working
+by place while the ordered names hold. Once they change, Novi reserves
+the displaced keys by digest on the first remembered column. Even if
+a real `id_2` appears later it cannot inherit a reference to the second
+`id`. Affected references show as missing in the builder. Run the SQL
+question, give the outputs distinct aliases and select them again.
+
+A change of type in the database is known
 only when the SQL question itself runs again. Run it again without tag
 values to refresh the types. Changing the SQL clears its columns. A
 question built on one whose columns are unknown asks the person to run

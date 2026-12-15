@@ -129,6 +129,7 @@ type AggregateContext = "forbidden" | "allowed" | "inside";
 
 interface ExprScope {
   stage: number;
+  questionId?: string;
   input: Map<string, ScopeColumn>;
   /** Set when the input could not be read: references to it are not reported again. */
   inputMissing: boolean;
@@ -368,6 +369,7 @@ class Resolver {
     };
     const via = first ? new ViaResolver(this, inputColumns) : undefined;
     const scope = this.scope(index, inputColumns, input.type === "missing", via);
+    if (input.type === "question") scope.questionId = input.questionId;
 
     // Joins: each `on` reads the input and the joins up to and including itself.
     const joins: ResolvedJoin[] = [];
@@ -800,6 +802,15 @@ class Resolver {
     path: readonly PathSegment[],
     scope: ExprScope,
   ): ScopeColumn | undefined {
+    const missing = (message: string, questionId?: string) => {
+      this.diagnostics.push({
+        path: formatPath(path),
+        code: "unknown-column",
+        message,
+        severity: ERROR,
+        ...(questionId ? { missingColumn: { questionId, name: expr.name } } : {}),
+      });
+    };
     if (expr.join !== undefined && expr.via !== undefined) {
       this.report(
         path,
@@ -816,7 +827,10 @@ class Resolver {
       }
       const column = join.columns.find((candidate) => candidate.name === expr.name);
       if (!column && join.source.type !== "missing") {
-        this.report(path, "unknown-column", `${expr.name} is not a column of ${join.alias}.`);
+        missing(
+          `${expr.name} is not a column of ${join.alias}.`,
+          join.source.type === "question" ? join.source.questionId : undefined,
+        );
       }
       return column;
     }
@@ -833,7 +847,7 @@ class Resolver {
     }
     const column = scope.input.get(expr.name);
     if (!column && !scope.inputMissing) {
-      this.report(path, "unknown-column", `There is no column named ${expr.name} here.`);
+      missing(`There is no column named ${expr.name} here.`, scope.questionId);
     }
     return column;
   }

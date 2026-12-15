@@ -79,6 +79,24 @@ export function describeNative(read: NativeRead, dialect: Dialect) {
   return { kind: "sql" as const, text, params, kinds, ...(describeOnly ? { describeOnly } : {}) };
 }
 
+/** A new qualified sibling can mean that a name has moved to another side of a join. */
+export function newlyQualified(
+  before: readonly string[],
+  after: readonly string[],
+  dialect: Dialect,
+): Set<string> {
+  const names = new Set<string>();
+  const unqualify = dialect.nativeColumns.unqualifiedName;
+  if (unqualify) {
+    const known = new Set(before);
+    for (const name of after) {
+      const base = unqualify(name);
+      if (base && known.has(base) && !known.has(name)) names.add(base);
+    }
+  }
+  return names;
+}
+
 /** A missing or ambiguous used name, or a difference that makes positions unsafe. */
 export function changedColumn(
   read: NativeRead,

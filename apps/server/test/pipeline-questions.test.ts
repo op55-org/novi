@@ -99,15 +99,13 @@ describe("a question built on SQL", () => {
       world.native('SELECT 1 AS x, 2 AS x, 3 AS x_2, 4 AS "   ", 5 AS ""'),
     );
     await run(id);
-    expect(
-      (await get(id)).resultColumns.map(({ name, reportedName }) => [name, reportedName]),
-    ).toEqual([
-      ["x", "x"],
-      ["x_2", "x"],
-      ["x_2_2", "x_2"],
-      ["column_4", "   "],
-      ["column_5", ""],
-    ]);
+    const columns = (await get(id)).resultColumns;
+    expect(columns.map((c) => c.reportedName)).toEqual(["x", "x", "x_2", "   ", ""]);
+    const names = columns.map((c) => c.name);
+    expect(names[2]).toBe("x_2");
+    expect(names).not.toContain("x");
+    expect(new Set(names).size).toBe(5);
+    expect((await run(id)).columns.map((c) => c.name)).toEqual(names);
   });
 
   it("takes no columns from a client", async () => {
@@ -218,15 +216,16 @@ describe("a view changed under saved SQL", () => {
       ),
     );
     await run(sql);
+    const second = (await get(sql)).resultColumns[2]?.name ?? "";
     const built = await save("Second orders", {
       ...world.table("orders"),
       source: on(sql),
-      stages: [{ fields: [col("orders_2")] }],
+      stages: [{ fields: [col(second)] }],
     });
     const lease = await world.server.services.connections.lease(world.ids.source);
     const statements = vi.spyOn(lease.connection, "run");
     try {
-      expect(resultRows(await run(built))).toEqual([{ orders_2: 100 }, { orders_2: 200 }]);
+      expect(resultRows(await run(built))).toEqual([{ [second]: 100 }, { [second]: 200 }]);
       expect(statements).toHaveBeenCalledTimes(2);
       expect(statements.mock.calls[0]?.[0]).toMatchObject({
         text: expect.stringMatching(/LIMIT 2.*LIMIT 0$/s),
@@ -252,6 +251,7 @@ describe("a view changed under saved SQL", () => {
       world.native('SELECT orders AS "", returns AS column_1 FROM activity'),
     );
     await run(id);
+    const blank = (await get(id)).resultColumns[0]?.name ?? "";
     const joined = await save("Joined by orders", {
       ...world.table("orders"),
       source: on(id),
@@ -262,11 +262,11 @@ describe("a view changed under saved SQL", () => {
               alias: "other",
               source: on(id),
               strategy: "inner",
-              on: call("=", [col("column_1"), col("column_1", { join: "other" })]),
+              on: call("=", [col(blank), col(blank, { join: "other" })]),
             },
           ],
-          fields: [col("column_1"), col("column_1_2", { join: "other" })],
-          orderBy: [{ by: col("column_1"), direction: "asc" }],
+          fields: [col(blank), col("column_1", { join: "other" })],
+          orderBy: [{ by: col(blank), direction: "asc" }],
         },
       ],
     });
@@ -274,8 +274,8 @@ describe("a view changed under saved SQL", () => {
     const statements = vi.spyOn(lease.connection, "run");
     try {
       expect(resultRows(await run(joined))).toEqual([
-        { column_1: 100, other__column_1_2: 8 },
-        { column_1: 200, other__column_1_2: 12 },
+        { [blank]: 100, other__column_1: 8 },
+        { [blank]: 200, other__column_1: 12 },
       ]);
       expect(statements).toHaveBeenCalledTimes(2);
       expect(statements.mock.calls[0]?.[0].text).toMatch(/LIMIT 0$/);
@@ -285,6 +285,59 @@ describe("a view changed under saved SQL", () => {
     }
   });
 
+  it("does not let a blank name take a removed column's name after reruns", async () => {
+    replace("SELECT 1 AS rid, 300 AS column_2");
+    const id = await save(
+      "Missing label",
+      world.native('SELECT a.*, b.* FROM activity a CROSS JOIN (SELECT 10 AS "") b'),
+    );
+    await run(id);
+    const report = await save("Codes", {
+      ...world.table("orders"),
+      source: on(id),
+      stages: [{ fields: [col("column_2")] }],
+    });
+    expect((await run(report)).data).toEqual([[300]]);
+    replace("SELECT 1 AS rid");
+    for (let i = 0; i < 2; i++) {
+      await runResult(world.clients.analyst, runRoutes.question, ask(id));
+      expect((await get(id)).resultColumns.map((c) => c.name)).not.toContain("column_2");
+      expect(await runError(world.clients.viewer, runRoutes.question, ask(report))).toMatchObject({
+        code: "invalid-query",
+        details: { questionId: id },
+        message: expect.stringMatching(/Missing label.*column_2.*Run .*again/),
+      });
+    }
+  });
+  it("keeps an existing pair of checked duplicate places and retires both on a change", async () => {
+    replace("SELECT 10 AS id, 300 AS amount");
+    const id = await save("Two ids", world.native("SELECT *, 20 AS id FROM activity"));
+    const first = await run(id);
+    const resultColumns = first.columns.map(({ encoding: _, ...column }, i) => ({
+      ...column,
+      name: ["id", "amount", "id_2"][i] ?? "",
+    }));
+    await world.server.services.db
+      .update(questions)
+      .set({ resultColumns })
+      .where(eq(questions.id, id));
+    const report = await save("Both", {
+      ...world.table("orders"),
+      source: on(id),
+      stages: [{ fields: [col("id"), col("id_2")] }],
+    });
+    await runResult(world.clients.analyst, runRoutes.question, ask(id));
+    expect((await run(report)).data).toEqual([[10], [20]]);
+    replace("SELECT 300 AS amount");
+    await runResult(world.clients.analyst, runRoutes.question, ask(id));
+    replace("SELECT 300 AS amount, 55 AS id_2");
+    await runResult(world.clients.analyst, runRoutes.question, ask(id));
+    expect((await get(id)).resultColumns.map((c) => c.name)).not.toContain("id_2");
+    expect(await runError(world.clients.viewer, runRoutes.question, ask(report))).toMatchObject({
+      code: "invalid-query",
+      details: { questionId: id },
+    });
+  });
   it("checks a stored question without reported names until the SQL runs again", async () => {
     replace(original);
     const sql = await save("Legacy activity", world.native("SELECT * FROM activity"));

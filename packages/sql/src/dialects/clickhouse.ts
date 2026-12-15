@@ -637,7 +637,12 @@ export const clickhouse: Dialect = {
   defaultTemporalStorage: "instant",
   session: { settings: SETTINGS },
   // With d0.x present the analyzer takes d0.`x` to mean that output.
-  nativeColumns: { ...namedColumns, reference: "unqualified" },
+  nativeColumns: {
+    ...namedColumns,
+    reference: "unqualified",
+    // SELECT a.*, b.* can report orders and b.orders instead of two orders.
+    unqualifiedName: (name) => (name.includes(".") ? name.slice(name.indexOf(".") + 1) : undefined),
+  },
   // `DateTime` and `DateTime64` hold instants, with their zone or the server's.
   nativeTimes: [
     { pattern: /^(?:(?:Nullable|LowCardinality)\()*DateTime(?:64)?\b/, time: "instant" },

@@ -124,6 +124,7 @@ import {
 } from "./hooks.ts";
 import { type MemoryPerson, MemoryRefusal } from "./memory.ts";
 import { type QuestionColumns, readKey } from "./metadata.ts";
+import { nativeNames } from "./native-names.ts";
 import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
 import type { HookPoint } from "./pipeline.ts";
 import { holdsNumber, tablePolicy } from "./policies.ts";
@@ -384,6 +385,8 @@ export interface RunContext {
   /** Whether the rows were kept from an earlier execution (the cache), not read now. */
   fromCache: boolean;
   result: ResultSet | null;
+  /** Names that must not be reassigned on the next run of this SQL revision. */
+  retiredNames?: string[];
   /** For a download: the rows written. */
   downloaded: number | null;
   /**
@@ -1100,6 +1103,12 @@ function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
   if (!errors) return null;
   const filter = errors.questionId === null ? filterOf(bound, errors.diagnostics) : null;
   if (filter) return staleWire(filter);
+  const missing = errors.diagnostics.find((d) => d.missingColumn)?.missingColumn;
+  if (missing) {
+    const node = graph.questions.get(missing.questionId);
+    if (node?.row.query.type === "native")
+      return columnRefusal(node.row, { displayName: missing.name });
+  }
   if (errors.questionId !== null) {
     return new NoviError(
       "invalid-query",
@@ -2360,6 +2369,24 @@ function copyStands(context: RunContext, asOf: Date | null): boolean {
   return reading.asOf === (asOf?.getTime() ?? null);
 }
 
+function columnRefusal(
+  row: Pick<QuestionRow, "name" | "id"> | undefined,
+  changed: Pick<QueryColumn, "displayName"> | "shape" | "during",
+): NoviError {
+  const question = row ? `“${row.name}”` : "the SQL question this is built on";
+  const problem =
+    changed === "shape"
+      ? `The columns of ${question} no longer match the ones this question uses.`
+      : changed === "during"
+        ? `The columns of ${question} changed while this ran.`
+        : `This question is built on ${question}, which no longer returns a single column named “${changed.displayName}”.`;
+  return new NoviError(
+    "invalid-query",
+    `${problem} Run ${question} again, or ask the person who maintains it to check its columns.`,
+    row ? { details: { questionId: row.id } } : undefined,
+  );
+}
+
 /** A binding failure can be diagnosed by the columns the SQL returns, independently of the engine's wording. */
 const mayBeColumns = (error: unknown): boolean =>
   isNoviError(error) && (error.code === "query-failed" || error.code === "invalid-query");
@@ -2547,7 +2574,7 @@ async function normalize(context: RunContext): Promise<void> {
       withEncoding(column, collected.columns[index] as CollectedColumn),
     );
   } else {
-    columns = nativeColumns(collected);
+    columns = nativeColumns(collected, context);
   }
   context.result = {
     version: RESULT_VERSION,
@@ -2645,14 +2672,18 @@ function nativeName(name: string, index: number): string {
   return name.trim() === "" ? `column_${index + 1}` : name;
 }
 
-/** A native query's columns, as the driver reported them, with names made unique. */
-function nativeColumns(collected: Collected): ResultColumn[] {
-  const used = new Set<string>();
+/** Names used in a result are the same ones a saved question will remember. */
+function nativeColumns(collected: Collected, context: RunContext): ResultColumn[] {
+  const { keys, retired } = nativeNames(
+    collected.columns.map((c) => c.name),
+    context.question?.resultColumns ?? [],
+    context.dialect,
+  );
+  if (retired.length) context.retiredNames = retired;
   return collected.columns.map((column, index) => {
+    const name = keys[index];
+    if (name === undefined) throw Error("Missing native column name");
     const base = nativeName(column.name, index);
-    let name = base;
-    for (let n = 2; used.has(name); n++) name = `${base}_${n}`;
-    used.add(name);
     const description: QueryColumn = {
       name,
       reportedName: column.name,
@@ -2948,7 +2979,7 @@ function recordedView(context: RunContext): RecordedView {
 /**
  * A saved question keeps the columns of a good run of its saved query, when
  * they differ from those stored: a native question's columns as the driver
- * reported them (questions built on it read them by position), a structured
+ * reported them with stable builder names, a structured
  * one's as `describe()` gives them now (a sync may have changed them). Only a
  * run of the question itself counts, with no values for a native question's
  * tags, and only for the revision it ran: a query changed meanwhile keeps
@@ -2963,11 +2994,19 @@ async function rememberColumns(context: RunContext): Promise<void> {
   const columns = result.columns.map(
     ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
   );
+  if (columns[0] && context.retiredNames) columns[0].retiredNames = context.retiredNames;
   if (JSON.stringify(columns) === JSON.stringify(question.resultColumns)) return;
   await context.env.services.db
     .update(questions)
     .set({ resultColumns: columns })
-    .where(and(eq(questions.id, question.id), eq(questions.revision, question.revision)));
+    // Two runs of the same revision may have learned different names.
+    .where(
+      and(
+        eq(questions.id, question.id),
+        eq(questions.revision, question.revision),
+        eq(questions.resultColumns, question.resultColumns),
+      ),
+    );
 }
 
 /** Detail keys anyone may receive; the rest (the database's own words) only people who may write SQL. */

@@ -44,6 +44,20 @@ describe("paths", () => {
 });
 
 describe("resolve", () => {
+  it("identifies the saved source of a lost column in the first stage and in a join", () => {
+    const source = { type: "question" as const, questionId: QUESTION };
+    const query = ordersQuery({
+      joins: [{ alias: "j", source, strategy: "inner", on: lit(true) }],
+      fields: [col("gone"), col("other", { join: "j" })],
+    });
+    const { diagnostics } = resolve({ ...query, source }, metadata);
+    expect(
+      diagnostics.filter((d) => d.code === "unknown-column").map((d) => d.missingColumn),
+    ).toEqual([
+      { questionId: QUESTION, name: "gone" },
+      { questionId: QUESTION, name: "other" },
+    ]);
+  });
   it("binds columns of the source, joins, foreign keys, and custom columns", () => {
     const query = ordersQuery({
       joins: [
