@@ -18,6 +18,7 @@ import { type ZoneClock, zoneClock, zoneClockSource } from "./zone-clock.ts";
  *
  * | Function | Gives |
  * | --- | --- |
+ * | `novi_checked(value, expected, source, index)` | An undeclared SQL output unchanged. A change of kind fails the query before any implicit conversion. |
  * | `novi_to_zone(epochMs, zone)` | The wall-clock time in `zone` at an instant, as `YYYY-MM-DD HH:MM:SS.sss` (`formatLocal`). |
  * | `novi_from_zone(text, zone)` | The instant at which `zone`'s clock reads `text` (`parseTime`); text with an offset is that instant. |
  * | `novi_move_local(epochMs, amount, unit, zone)` | The instant `epochMs` moved by `amount` whole `'day'`s or `'month'`s on `zone`'s clock, the reading it lands on read as `novi_from_zone` reads it: what `novi_from_zone(strftime(…, novi_to_zone(epochMs, zone), '+amount days'), zone)` gives (months with `'floor'`), in one call. |
@@ -30,7 +31,7 @@ import { type ZoneClock, zoneClock, zoneClockSource } from "./zone-clock.ts";
  * | `novi_add(a, b)`, `novi_sub(a, b)`, `novi_mul(a, b)`, `novi_neg(a)` | Arithmetic that is exact for whole numbers and fails past 64 bits, where SQLite's own turns the result into a double. Other numbers as SQLite computes them. |
  * | `novi_var_samp(value)`, `novi_stddev_samp(value)` | Aggregates: the sample variance and standard deviation, computed stably. |
  *
- * Arguments of the wrong kind give null, as SQLite's own functions do.
+ * Except for `novi_checked`, arguments of the wrong kind give null.
  */
 
 /** An aggregate as `DatabaseSync.aggregate` takes it. */
@@ -40,7 +41,10 @@ export interface SqliteAggregate {
   result: (state: never) => unknown;
 }
 
+/** SQLite's session functions and the type check shared with the driver. */
 export interface SqliteFunctions {
+  /** The kind of one non-null value of an expression without a declared type. */
+  valueType: (value: unknown) => "integer" | "float" | "string" | "binary" | "unknown";
   /** Scalar functions, registered with `database.function(name, options, fn)`. */
   scalar: Record<string, (...args: never[]) => unknown>;
   /** Aggregates, registered with `database.aggregate(name, { ...options, ...aggregate })`. */
@@ -191,8 +195,29 @@ export function sqliteFunctions(clock: ZoneClock): SqliteFunctions {
   const variance = moments();
   const deviation = moments();
 
+  const valueType: SqliteFunctions["valueType"] = (value) => {
+    if (typeof value === "bigint") return "integer";
+    if (typeof value === "number") return Number.isInteger(value) ? "integer" : "float";
+    if (typeof value === "string") return "string";
+    if (typeof value === "object" && value !== null && "byteLength" in value) return "binary";
+    return "unknown";
+  };
+
   return {
+    valueType,
     scalar: {
+      // An expression has no declared type. Check its actual value before
+      // SQLite can turn text into a number or a fractional value into a key.
+      novi_checked(value: unknown, expected: unknown, source: unknown, index: unknown): unknown {
+        if (value === null) return null;
+        const kind = valueType(value);
+        if (kind === expected || (expected === "float" && kind === "integer")) return value;
+        throw Object.assign(new Error("The kind of a SQL column changed."), {
+          nativeType: kind,
+          nativeSource: Number(source),
+          nativeColumn: Number(index),
+        });
+      },
       novi_to_zone(epochMs: unknown, zone: unknown): string | null {
         if (typeof epochMs !== "number" && typeof epochMs !== "bigint") return null;
         if (typeof zone !== "string") return null;

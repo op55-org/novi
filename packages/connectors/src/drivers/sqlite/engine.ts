@@ -38,6 +38,18 @@ export default serveDriver(() => ({
 
 function translate(error: unknown): unknown {
   if (error instanceof NoviError) return error;
+  const nativeType = errorField(error, "nativeType");
+  const nativeSource = errorField(error, "nativeSource");
+  const nativeColumn = errorField(error, "nativeColumn");
+  if (
+    typeof nativeType === "string" &&
+    typeof nativeSource === "number" &&
+    typeof nativeColumn === "number"
+  ) {
+    return new NoviError("invalid-query", "The kind of a SQL column changed.", {
+      details: { nativeType, nativeSource, nativeColumn },
+    });
+  }
   const code = errorField(error, "errcode");
   if (error instanceof Error && typeof code === "number") {
     // https://www.sqlite.org/rescode.html, primary codes.
@@ -271,7 +283,15 @@ function open(path: string, context: ConnectContext): Connection {
           }
           return rows;
         };
-        const first = read();
+        // A scalar can throw before the stream owns the cursor. SQLite
+        // keeps the read snapshot until the iterator has been reset.
+        let first: DriverValue[][];
+        try {
+          first = read();
+        } catch (error) {
+          cursor.return?.();
+          throw error;
+        }
         // SQLite can reprepare on the first step after a schema change.
         const columns = resultColumns(statement.columns(), first);
         const batches = new BatchStream(
