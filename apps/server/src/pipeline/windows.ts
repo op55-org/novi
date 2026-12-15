@@ -11,7 +11,7 @@ import { and, eq } from "drizzle-orm";
 import { dashboardCards } from "../db/schema.ts";
 import { requireQuestionAt, visibleDashboard } from "./operations.ts";
 import { changedSince, readerOf, readingTarget } from "./readings.ts";
-import { inTurn, type RunEnvironment, type RunSpec, runHeld } from "./run.ts";
+import { inTurn, type RunEnvironment, type RunSpec, runHeld, startingRun } from "./run.ts";
 import { errorEvent, type RunStream } from "./stream.ts";
 
 /**
@@ -99,7 +99,7 @@ export async function questionWindow(
 ): Promise<void> {
   const runId = await begin(env, stream);
   try {
-    // What is read of the application database before the run is read in a turn of the person's.
+    env = startingRun(env);
     await inTurn(env, () =>
       requireQuestionAt(env, questionId, revision, changedSince("This question")),
     );
@@ -133,7 +133,7 @@ export async function cardWindow(
   const runId = await begin(env, stream);
   let spec: Omit<RunSpec, "runId" | "window" | "values" | "fresh">;
   try {
-    // What is read of the application database before the run is read in a turn of the person's.
+    env = startingRun(env);
     spec = await inTurn(env, () => cardSpec(env, dashboardId, cardId, revisions, request));
   } catch (error) {
     await stream.emit(errorEvent(error));

@@ -274,6 +274,8 @@ export interface RunEnvironment {
   signal: AbortSignal;
   /** The request's one "now", in epoch milliseconds, for relative dates. */
   now: number;
+  /** When a turn taken before the run's own preparation began stops waiting, on performance.now(). */
+  turnBy?: number;
   /** Told what the run is doing: waiting for a place at its data source, or running. */
   progress?: ((state: RunState) => void) | undefined;
   /**
@@ -457,6 +459,15 @@ const PHASES: readonly {
   { name: "normalize", run: normalize, after: "afterNormalize" },
 ];
 
+/** A single run may start preparing before its query and context are known. */
+export function startingRun(env: RunEnvironment): RunEnvironment {
+  return { ...env, turnBy: turnDeadline(env) };
+}
+
+function turnDeadline(env: RunEnvironment): number {
+  return env.turnBy ?? performance.now() + env.services.pipeline.limits.queueWaitMs;
+}
+
 function newContext(env: RunEnvironment, spec: RunSpec): RunContext {
   const limit = env.services.pipeline.limits.timeoutMs;
   return {
@@ -466,7 +477,7 @@ function newContext(env: RunEnvironment, spec: RunSpec): RunContext {
     startedAt: env.services.clock.now(),
     began: performance.now(),
     deadline: Date.now() + Math.min(limit, spec.timeoutMs ?? limit),
-    turnBy: performance.now() + env.services.pipeline.limits.queueWaitMs,
+    turnBy: turnDeadline(env),
     question: null,
     datasource: null,
     driver: null,
@@ -574,7 +585,7 @@ async function prepared(context: RunContext, until: PhaseName): Promise<void> {
  * (`performance.now()`) if sooner than `queueWaitMs` from now.
  */
 export function takeTurn(env: RunEnvironment, kind: RunKind, waitUntil?: number): Promise<Turn> {
-  return env.services.pipeline.turns.take(personOf(env, kind), env.signal, waitUntil);
+  return env.services.pipeline.turns.take(personOf(env, kind), env.signal, waitUntil ?? env.turnBy);
 }
 
 /**

@@ -22,6 +22,7 @@ import {
   type RunEnvironment,
   type RunSpec,
   runHeld,
+  startingRun,
   takeTurn,
 } from "./run.ts";
 import { errorEvent, type RunStream } from "./stream.ts";
@@ -297,10 +298,11 @@ async function runDraftCards(
       return;
     }
     // The card is judged in the turn its run then prepares in, so judging is part of its preparing.
+    const run = startingRun(env);
     let turn: Turn;
     let wires: CardWiring[];
     try {
-      turn = await takeTurn(env, "card");
+      turn = await takeTurn(run, "card");
     } catch (error) {
       await stream.emit(errorEvent(error, cardId));
       return;
@@ -316,7 +318,7 @@ async function runDraftCards(
     const common = { dashboardId, wiring, values, fresh: choices.fresh };
     try {
       await runOne(
-        { ...env, turn },
+        { ...run, turn },
         stream,
         card.query
           ? {
