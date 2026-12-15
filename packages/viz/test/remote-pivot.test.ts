@@ -135,6 +135,31 @@ describe("the same pivot of the whole answer in the page and in windows", () => 
       },
     );
   }
+  it("reads times and yes-or-no keys with the same labels and drill values", async () => {
+    const pair = await models(
+      [
+        { down: -62167219200000, across: false, rate: 0 },
+        { down: -62167219200000, across: false, rate: null },
+        { down: 0, across: true, rate: 5 },
+        { down: null, across: null, rate: 7 },
+      ],
+      [rate],
+      [
+        { ...down, baseType: "datetime" },
+        { ...across, baseType: "boolean" },
+      ],
+    );
+    try {
+      expect(pair.remote).toEqual(pair.local);
+      for (const row of [0, 1, 2]) {
+        const [here, there] = pair.clicks(row, row + 1);
+        expect(there).toEqual(here);
+      }
+    } finally {
+      pair.close();
+    }
+  });
+
   it("shows one value once, leaves several blank and never totals a mixed pivot", async () => {
     const pair = await models([...rows, { ...rows[0], rate: 7 }], [amount, rate]);
     try {
@@ -200,9 +225,18 @@ describe("what a remote pivot can show", () => {
         { down: big, across: "A", amount: big },
       ],
       [{ ...amount, baseType: "integer", encoding: "string" }],
-      [{ ...down, baseType: "integer", encoding: "string" }, across],
+      [
+        {
+          ...down,
+          baseType: "integer",
+          encoding: "string",
+          display: { format: { number: ".0f", prefix: "ID " } },
+        },
+        across,
+      ],
     );
     try {
+      expect(pair.local.rows.map((r) => r[0])).toEqual(["ID 12345", "ID 9007199254740993"]);
       expect(pair.remote.rows.map((r) => r[0])).toEqual(["12345", big]);
       expect(pair.remote.rows.map((r) => r.slice(1))).toEqual(
         pair.local.rows.map((r) => r.slice(1)),
