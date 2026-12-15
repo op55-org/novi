@@ -11,6 +11,7 @@ import {
 } from "@novi/core";
 import { and, count as countRows, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { dashboardTrash } from "../content/placement.ts";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
 import { dashboards, publicLinks, questions, settings } from "../db/schema.ts";
@@ -18,6 +19,7 @@ import { addressKey, takeAttempt } from "../identity/rate-limit.ts";
 import {
   isAdministrator,
   loadUserSubject,
+  loadUserSubjects,
   type Subject,
   systemSubject,
   type UserSubject,
@@ -94,8 +96,16 @@ export async function publishedVersions(db: Executor, subject: Subject, target: 
 
 /** A target's current placement, independent of the published layout and queries. */
 export async function linkTarget(db: Executor, maker: UserSubject | null, target: HistoryTarget) {
-  const [question] = await db
+  const read = await placements(db, [target.id]);
+  return read(maker, target);
+}
+
+// Load each target and owning dashboard once. Keep each publisher's
+// access checker private, including when their collection paths coincide.
+async function placements(db: Executor, ids: string[]) {
+  const saved = await db
     .select({
+      id: questions.id,
       name: questions.name,
       revision: questions.revision,
       collectionId: questions.collectionId,
@@ -103,9 +113,10 @@ export async function linkTarget(db: Executor, maker: UserSubject | null, target
       archivedAt: questions.archivedAt,
     })
     .from(questions)
-    .where(eq(questions.id, target.id));
-  const [dashboard] = await db
+    .where(inIds(questions.id, ids));
+  const boards = await db
     .select({
+      id: dashboards.id,
       name: dashboards.name,
       revision: dashboards.revision,
       collectionId: dashboards.collectionId,
@@ -113,29 +124,54 @@ export async function linkTarget(db: Executor, maker: UserSubject | null, target
     })
     .from(dashboards)
     .where(
-      eq(
-        dashboards.id,
-        target.kind === "dashboard" ? target.id : (question?.dashboardId ?? target.id),
-      ),
+      inIds(dashboards.id, [
+        ...ids,
+        ...saved.flatMap((q) => (q.dashboardId ? [q.dashboardId] : [])),
+      ]),
     );
-  const item = target.kind === "dashboard" ? dashboard : question;
-  const collectionId = item?.collectionId ?? dashboard?.collectionId;
-  // Always walk one collection path, even on a miss. No fallback subject can pass below.
-  const checker = accessFor({ db }, maker ?? systemSubject("link lookup"));
-  await checker.collectionPath(collectionId ?? ROOT_COLLECTION_ID);
-  if (
-    !maker ||
-    !item ||
-    !collectionId ||
-    !mayManageLinks(maker, "make", true) ||
-    (await checker.collectionLevel(collectionId)) === "none"
-  )
-    return null;
-  const trash = await dashboardTrash(checker, {
-    collectionId,
-    archivedAt: item.archivedAt ?? dashboard?.archivedAt ?? null,
-  });
-  return { name: item.name, revision: item.revision, trash: isTrashed(trash) };
+  const byId = new Map(saved.map((q) => [q.id, q]));
+  const byBoard = new Map(boards.map((d) => [d.id, d]));
+  const checkers = new Map<string, ReturnType<typeof accessFor>>();
+  return async (maker: UserSubject | null, target: HistoryTarget) => {
+    const question = byId.get(target.id);
+    const dashboard = byBoard.get(
+      target.kind === "dashboard" ? target.id : (question?.dashboardId ?? target.id),
+    );
+    const item = target.kind === "dashboard" ? dashboard : question;
+    const collectionId = item?.collectionId ?? dashboard?.collectionId;
+    // Always walk one collection path, even on a miss. No fallback subject can pass below.
+    const key = maker?.userId ?? "";
+    const checker = checkers.get(key) ?? accessFor({ db }, maker ?? systemSubject("link lookup"));
+    checkers.set(key, checker);
+    await checker.collectionPath(collectionId ?? ROOT_COLLECTION_ID);
+    if (
+      !maker ||
+      !item ||
+      !collectionId ||
+      !mayManageLinks(maker, "make", true) ||
+      (await checker.collectionLevel(collectionId)) === "none"
+    )
+      return null;
+    const trash = await dashboardTrash(checker, {
+      collectionId,
+      archivedAt: item.archivedAt ?? dashboard?.archivedAt ?? null,
+    });
+    return { name: item.name, revision: item.revision, trash: isTrashed(trash) };
+  };
+}
+
+/** Decide all the addresses in a list against the same people and placements. */
+export async function linkStates(db: Executor, rows: Facts[]) {
+  const states = new Map<string, Awaited<ReturnType<typeof linkState>>>();
+  if (!rows.length) return states;
+  const makers = await loadUserSubjects(db, [...new Set(rows.map((r) => r.makerId))]);
+  const read = await placements(db, [...new Set(rows.map((r) => r.targetId))]);
+  for (const row of rows) {
+    const maker = makers.get(row.makerId) ?? null;
+    const current = await read(maker, { kind: row.kind, id: row.targetId });
+    states.set(row.id, decide(row, maker, current));
+  }
+  return states;
 }
 
 /** A publisher needs the current thing, out of the trash. */
@@ -192,6 +228,14 @@ export async function linkState(db: Executor, row: Facts | undefined) {
     kind: row?.kind ?? "dashboard",
     id: row?.targetId ?? ROOT_COLLECTION_ID,
   });
+  return decide(row, maker, current);
+}
+
+function decide(
+  row: Facts | undefined,
+  maker: UserSubject | null,
+  current: Awaited<ReturnType<typeof linkTarget>>,
+) {
   let state: PublicLink["state"] = "works";
   if (!row) state = "unavailable";
   else if (row.stoppedAt) state = "stopped";

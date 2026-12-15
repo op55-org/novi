@@ -1,5 +1,6 @@
 import { ADMIN_GROUP_ID, EVERYONE_GROUP_ID, type UserAttributes } from "@novi/core";
 import { and, eq } from "drizzle-orm";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { collections, memberships, users } from "../db/schema.ts";
 import type { Invocation } from "./invocation.ts";
@@ -73,7 +74,16 @@ export async function loadUserSubject(
   userId: string,
   sessionId: string | null,
 ): Promise<UserSubject | null> {
-  const [user] = await db
+  return (await loadUserSubjects(db, [userId], sessionId)).get(userId) ?? null;
+}
+
+/** Active people and all their memberships at the current reading. */
+export async function loadUserSubjects(
+  db: Executor,
+  ids: string[],
+  sessionId: string | null = null,
+) {
+  const people = await db
     .select({
       id: users.id,
       email: users.email,
@@ -84,23 +94,33 @@ export async function loadUserSubject(
     })
     .from(users)
     .innerJoin(collections, eq(collections.ownerId, users.id))
-    .where(and(eq(users.id, userId), eq(users.active, true)));
+    .where(and(inIds(users.id, ids), eq(users.active, true)));
   const rows = await db
-    .select({ groupId: memberships.groupId })
+    .select({ userId: memberships.userId, groupId: memberships.groupId })
     .from(memberships)
-    .where(eq(memberships.userId, userId));
-  if (!user) return null;
-  const groupIds = new Set([EVERYONE_GROUP_ID, ...rows.map((row) => row.groupId)]);
-  return {
-    type: "user",
-    userId: user.id,
-    email: user.email,
-    name: user.name,
-    groupIds,
-    isAdmin: groupIds.has(ADMIN_GROUP_ID),
-    attributes: user.attributes,
-    personalCollectionId: user.personalCollectionId,
-    sessionId,
-    invocation: null,
-  };
+    .where(inIds(memberships.userId, ids));
+  const groups = new Map<string, Set<string>>();
+  for (const { userId, groupId } of rows) {
+    const set = groups.get(userId) ?? new Set<string>();
+    set.add(groupId);
+    groups.set(userId, set);
+  }
+  const subjects = new Map<string, UserSubject>();
+  for (const user of people) {
+    const groupIds = groups.get(user.id) ?? new Set<string>();
+    groupIds.add(EVERYONE_GROUP_ID);
+    subjects.set(user.id, {
+      type: "user",
+      userId: user.id,
+      email: user.email,
+      name: user.name,
+      groupIds,
+      isAdmin: groupIds.has(ADMIN_GROUP_ID),
+      attributes: user.attributes,
+      personalCollectionId: user.personalCollectionId,
+      sessionId,
+      invocation: null,
+    });
+  }
+  return subjects;
 }

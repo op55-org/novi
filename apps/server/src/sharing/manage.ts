@@ -14,7 +14,7 @@ import {
 import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import {
   linkFacts,
-  linkState,
+  linkStates,
   PUBLIC_SETTINGS_KEY,
   publishable,
   requireLinks,
@@ -164,8 +164,11 @@ async function readLinks(services: Services, subject: UserSubject, target?: Hist
     .where(where)
     .orderBy(desc(publicLinks.publishedAt));
   const links: PublicLink[] = [];
+  const states = await linkStates(db, rows);
   for (const row of rows) {
-    const { state, current } = await linkState(db, row);
+    const decision = states.get(row.id);
+    if (!decision) throw conflict();
+    const { state, current } = decision;
     links.push(
       publicLinkSchema.parse({
         id: row.id,
