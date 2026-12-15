@@ -1,5 +1,6 @@
 import { uploadedColumn } from "@novi/connectors";
 import {
+  type FileChoices,
   type FileReading,
   isNoviError,
   type NativeQuery,
@@ -9,20 +10,29 @@ import {
   type Query,
   type RelationInfo,
 } from "@novi/core";
-import { filterTargets, parameterFits, withFilterTargets } from "@novi/query";
+import { filterTargets, lex, outputColumns, parameterFits, withFilterTargets } from "@novi/query";
 import { eq } from "drizzle-orm";
 import { describeField } from "../datasources/field.ts";
 import { humanize, inferSemanticType } from "../datasources/naming.ts";
 import type { Executor } from "../db/database.ts";
 import { fields } from "../db/schema.ts";
+import { type EngineDefinition, queryLanguage } from "../engines.ts";
 import { systemSubject } from "../identity/subject.ts";
 import { sourceOptions } from "../pipeline/combine.ts";
+import { checkConfirmedNames } from "../pipeline/confirmed.ts";
 import { targetKey } from "../pipeline/parameters.ts";
+import { checkOnly } from "../pipeline/run.ts";
 import { QueryScope } from "../pipeline/scope.ts";
 import { graphColumns, graphErrors, resolveSources } from "../pipeline/sources.ts";
 import type { Services } from "../services.ts";
 import { PublishedScope } from "../sharing/scope.ts";
+import { publishedNames, publishedRun } from "../sharing/visit.ts";
 import { accessFor } from "./checker.ts";
+
+/** A correction can put a different field under an existing approved name. */
+export function namedColumns(choices: FileChoices, reading: FileReading) {
+  return reading.columns.flatMap((c, i) => (!c.omit && choices.columns?.[i]?.name ? [c.name] : []));
+}
 
 /** How sync will describe the new copy. A field returning by name
  * recovers its administrator's edits even when it is inactive today. */
@@ -66,59 +76,105 @@ export async function uploadRelation(
   };
 }
 
-/** SQL can construct identifiers dynamically. These are positive hints
- * only. An absence of hints never establishes independence. */
-export function mentionsTable(query: NativeQuery, table: string) {
-  if (query.tags.some((tag) => tag.kind === "field-filter" && tag.field?.table === table))
-    return true;
-  const text = query.text;
-  const written = text.toLowerCase();
+/** Match whole identifiers under the source’s quoting rules. A miss can
+ * still read the table through a variable or a computed name. */
+export function namesTable(engine: EngineDefinition | undefined, table: string) {
   const name = table.toLowerCase();
-  return written.includes(name) || written.includes(name.replaceAll('"', '""'));
+  return (query: NativeQuery) => {
+    if (query.tags.some((tag) => tag.kind === "field-filter" && tag.field?.table === table))
+      return true;
+    const language = engine && queryLanguage(engine, query.language);
+    if (!language) return false;
+    const { text } = query;
+    let start = 0,
+      found = false;
+    function plain(end: number) {
+      const words = text.slice(start, end).replaceAll(/\{\{[^}]*\}\}/gu, " ");
+      return (
+        words
+          .toLowerCase()
+          .match(/[\p{L}\p{N}_$]+/gu)
+          ?.includes(name) ?? false
+      );
+    }
+    lex(text, language.syntax, (kind, from, to) => {
+      found ||= plain(from);
+      if (kind === "identifier") {
+        const quote = text.charAt(from);
+        found ||=
+          text
+            .slice(from + 1, to - 1)
+            .replaceAll(quote + quote, quote)
+            .toLowerCase() === name;
+      }
+      start = to;
+    });
+    return found || plain(text.length);
+  };
 }
 
-/** Resolve the whole graph twice without changing the metadata of any run.
- * A wire can reach a table the question alone never reads, so resolve it
- * as a filter too. A click on the card uses this same wiring. A SQL
- * question that spells the table's name stands as broken by any change to
- * the table's columns: what its text needs of them is not known. */
+type Wire = { type: ParameterType; target: ParameterTarget };
+type Use = { direct: boolean; possible: boolean; sql: boolean; valid: boolean; columns: string[] };
+
+/** Compare two private readings of the same graph. A target can be the
+ * only path from a card to this table. No data source statement runs. */
 export async function uploadUses(
   services: Services,
   db: Executor,
   source: string,
   table: string,
-  next: RelationInfo | null,
-  copy?: Publication,
+  next: RelationInfo | null | undefined,
+  names: ReturnType<typeof namesTable>,
+  copy?: Extract<Publication, { version: 2 }>,
 ) {
-  const checker = accessFor({ db }, systemSubject("uploaded table dependencies"));
+  const subject = systemSubject("uploaded table dependencies");
+  const checker = accessFor({ db }, subject);
   const scopeForReading = () =>
     copy ? new PublishedScope(db, checker, copy) : new QueryScope(db, checker);
   const before = scopeForReading();
-  const after = scopeForReading();
+  const after = next === undefined ? before : scopeForReading();
   const ref = { schema: null, table };
   await before.metadata(source).load([ref]);
-  await after.metadata(source).preview(ref, next);
+  if (next !== undefined) await after.metadata(source).preview(ref, next);
   const current = before.metadata(source).get(ref)?.relation;
   const options = ({ engine }: { engine: string }) =>
     sourceOptions(services, services.engines.get(engine)?.dialect);
+  const signal = new AbortController().signal;
+  const now = services.clock.now().getTime();
 
-  async function resolves(
-    scope: QueryScope,
-    query: Query,
-    wire?: { type: ParameterType; target: ParameterTarget },
-  ) {
-    const changed = scope === after;
+  async function inspect(scope: QueryScope, query: Query, wire?: Wire, id?: string): Promise<Use> {
+    const use: Use = { direct: false, possible: false, sql: false, valid: false, columns: [] };
     const target = wire?.target;
     const bound =
       target && query.type === "structured" ? withFilterTargets(query, [target]) : query;
+    const native = (q: NativeQuery) => {
+      if (q.datasourceId !== source) return;
+      if (names(q)) {
+        use.direct = true;
+        use.sql = true;
+      } else use.possible = true;
+    };
+    if (query.type === "native") native(query);
     try {
-      const graph = await resolveSources(scope, bound, { rootScope: "all", resolve: options });
-      if (graphErrors(graph)) return false;
-      // The declared fields of SQL variables are its resolvable references.
-      // Never run a person's SQL to discover other dependencies.
+      // SQL outputs can only be measured by executing the statement.
+      // Builders can also fail after resolution, e.g. an empty projection.
+      if (copy && id && query.type === "native") checkConfirmedNames(copy.outputs[id] ?? []);
+      const graph =
+        copy && id && !wire && query.type === "structured"
+          ? await checkOnly(
+              { services: { ...services, db }, subject, scope, signal, now },
+              publishedRun(copy, id),
+            )
+          : await resolveSources(scope, bound, { rootScope: "all", resolve: options });
+      for (const node of [graph.root, ...graph.questions.values()]) {
+        if (node.reads.tables.some((r) => r.datasourceId === source && r.table === table))
+          use.direct = true;
+        const q = "query" in node ? node.query : node.row.query;
+        if (q.type === "native") native(q);
+      }
+      if (graphErrors(graph)) return use;
       for (const q of [query, ...Array.from(graph.questions.values(), (node) => node.row.query)]) {
         if (q.type !== "native") continue;
-        if (changed && !wire && q.datasourceId === source && mentionsTable(q, table)) return false;
         for (const tag of q.tags) {
           if (tag.kind !== "field-filter" || !tag.field) continue;
           const field = tag.field;
@@ -126,37 +182,61 @@ export async function uploadUses(
             .metadata(q.datasourceId)
             .get(field)
             ?.relation.columns.find((c) => c.name === field.column);
-          if (!column || !parameterFits(tag.type, column.baseType)) return false;
+          if (!column || !parameterFits(tag.type, column.baseType)) return use;
         }
       }
-      if (!wire) return true;
-      if (wire.target.type === "tag") {
+      if (!wire) {
+        if (copy && id && graph.root.resolved)
+          use.columns = publishedNames(outputColumns(graph.root.resolved), copy.outputs[id] ?? []);
+        use.valid = true;
+      } else if (wire.target.type === "tag") {
         const name = wire.target.name;
-        return (
-          query.type === "native" && query.tags.some((t) => t.name === name && t.type === wire.type)
+        use.valid =
+          query.type === "native" &&
+          query.tags.some((t) => t.name === name && t.type === wire.type);
+      } else if (query.type === "structured") {
+        const provider = graph.metadata.provider(graphColumns(graph), "all", undefined, (id) =>
+          graph.sources.get(id),
         );
+        use.valid = filterTargets(query, provider, wire.type, {
+          functions: services.pipeline.functions,
+          keyTypes: graph.root.resolved?.keyTypes,
+        }).some((c) => targetKey({ type: "column", ...c }) === targetKey(wire.target));
       }
-      if (query.type !== "structured") return false;
-      const provider = graph.metadata.provider(graphColumns(graph), "all", undefined, (id) =>
-        graph.sources.get(id),
-      );
-      return filterTargets(query, provider, wire.type, {
-        functions: services.pipeline.functions,
-        keyTypes: graph.root.resolved?.keyTypes,
-      }).some((c) => targetKey({ type: "column", ...c }) === targetKey(wire.target));
     } catch (error) {
       if (
-        isNoviError(error) &&
-        ["invalid-query", "forbidden", "conflict", "not-found"].includes(error.code)
+        !isNoviError(error) ||
+        ![
+          "invalid-query",
+          "invalid-request",
+          "forbidden",
+          "conflict",
+          "not-found",
+          "unsupported",
+        ].includes(error.code)
       )
-        return false;
-      throw error;
+        throw error;
     }
+    return use;
   }
-  return {
-    current,
-    async breaks(query: Query, wire?: { type: ParameterType; target: ParameterTarget }) {
-      return (await resolves(before, query, wire)) && !(await resolves(after, query, wire));
-    },
-  };
+
+  // A dashboard can show one query many times. Reuse the decision only
+  // inside this private graph. Every caller still records its own revision.
+  async function compare(query: Query, wire?: Wire, id?: string) {
+    const prior = await inspect(before, query, wire, id);
+    const future = before === after ? prior : await inspect(after, query, wire, id);
+    const broken = prior.valid && !future.valid;
+    return { prior, future, broken };
+  }
+  const decisions = new Map<string, ReturnType<typeof compare>>();
+  function read(query: Query, wire?: Wire, id?: string) {
+    const key = JSON.stringify([query, wire, id && copy?.outputs[id]]);
+    let result = decisions.get(key);
+    if (!result) {
+      result = compare(query, wire, id);
+      decisions.set(key, result);
+    }
+    return result;
+  }
+  return { current, read };
 }

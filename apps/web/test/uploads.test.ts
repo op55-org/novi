@@ -696,6 +696,9 @@ it.each([true, false])(
           broken: none,
           filters: none,
           uncertain: none,
+          columns: { shown: ["qty"], private: ["note"], gone: ["city"] },
+          atRisk: { count: 1, references: manager ? ["L0000001"] : [] },
+          fewer: none,
         },
         possibleSql: manager ? { names, others: 0 } : { names: [], others: 8 },
       },
@@ -707,7 +710,11 @@ it.each([true, false])(
     const notice = await screen.findByText(/8 SQL questions may read this table/);
     expect(notice.textContent?.includes("L0000001")).toBe(manager);
     expect(notice.textContent?.includes("An administrator can tell you which")).toBe(!manager);
-    expect(notice.textContent).not.toContain("SQL 8");
+    expect(notice.textContent).toMatch(/Links will show.*qty/);
+    expect(notice.textContent).toMatch(/note stays private/);
+    expect(notice.textContent).toMatch(/Links will lose.*city/);
+    expect(notice.textContent).toMatch(/SQL may stop working/);
+    expect(notice.textContent).not.toContain("SQL 1");
     if (manager) {
       await user.click(await button("Show all"));
       expect(notice.textContent).toContain("SQL 8");

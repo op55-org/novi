@@ -1036,6 +1036,35 @@ it("counts possible SQL uses including constructed names and tag defaults, and b
         .data,
     ).toEqual([[2]]);
   }
+  const direct = await admin.ok(questionRoutes.create, {
+    body: {
+      name: "Reads parcels",
+      collectionId: ROOT_COLLECTION_ID,
+      query: {
+        type: "native",
+        version: 1,
+        language: "sql",
+        datasourceId: table.source,
+        text: 'SELECT * FROM main."PARCELS"',
+        tags: [],
+      },
+    },
+  });
+  await admin.ok(questionRoutes.create, {
+    body: {
+      name: "Another table",
+      collectionId: ROOT_COLLECTION_ID,
+      query: {
+        type: "native",
+        version: 1,
+        language: "sql",
+        datasourceId: table.source,
+        tags: [],
+        text: "select 'Parcels' as label from OldParcels -- Parcels",
+      },
+    },
+  });
+  names.push("Another table");
   const review = await inspect();
   expect(review.impact.possibleSql?.names).toEqual(expect.arrayContaining(names));
   expect(
@@ -1045,9 +1074,18 @@ it("counts possible SQL uses including constructed names and tag defaults, and b
   const append = {
     id: await ready("region,qty\nNorth,3", { id: row.id, revision: 1, mode: "append" }),
   };
-  expect(
-    (await admin.ok(routes.preview, { params: append, body: { header: true } })).impact.possibleSql,
-  ).toBeUndefined();
+  const addition = await admin.ok(routes.preview, { params: append, body: { header: true } });
+  expect.soft(addition.impact.readers?.names).toContain("Reads parcels");
+  expect.soft(addition.impact.possibleSql?.names).toEqual(expect.arrayContaining(names));
+  await admin.ok(questionRoutes.update, {
+    params: { id: direct.id },
+    body: { revision: direct.revision, name: "Renamed reader" },
+  });
+  await admin.fails(
+    routes.confirm,
+    { params: append, body: { token: addition.token, name: "Parcels" } },
+    "conflict",
+  );
   await admin.ok(routes.discard, { params: append });
   await admin.ok(routes.discard, { params });
 }, 60000);
@@ -1080,6 +1118,24 @@ it("requires a real table name for SQL review and restricts a visitor's differen
     "invalid-query",
   );
   const link = await makeLink(admin, target, reviewValues);
+  const row = (await admin.ok(routes.mine, { query: {} })).tables.find((t) => t.name === "Regions");
+  if (!row) throw Error("Missing upload");
+  const params = {
+    id: await ready("region,qty,private_note\nWest,1,memo", {
+      id: row.id,
+      revision: 1,
+      mode: "replace",
+    }),
+  };
+  const lease = vi.spyOn(server.services.connections, "lease");
+  try {
+    const preview = await admin.ok(routes.preview, { params, body: { header: true } });
+    expect(preview.impact.links?.uncertain.references).toContain(link.reference);
+    expect(lease).not.toHaveBeenCalled();
+  } finally {
+    lease.mockRestore();
+    await admin.ok(routes.discard, { params });
+  }
   const visitor = server.client();
   const { publicationId } = await visitor.ok(visitorRoutes.page, {}, link.options);
   expect(

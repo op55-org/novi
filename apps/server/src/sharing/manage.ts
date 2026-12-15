@@ -34,7 +34,7 @@ import {
 import { transaction } from "../db/transactions.ts";
 import { newPrefixedToken } from "../identity/access-tokens.ts";
 import type { UserSubject } from "../identity/subject.ts";
-import { confirmedColumns } from "../pipeline/confirmed.ts";
+import { checkConfirmedNames } from "../pipeline/confirmed.ts";
 import { digestOf } from "../pipeline/readings.ts";
 import { hashToken } from "../platform/tokens.ts";
 import { audit } from "../services/audit.ts";
@@ -297,11 +297,7 @@ export async function publish(
         if (copy.version === 2)
           for (const { id, snapshot } of copy.questions) {
             if (snapshot.query.type !== "native") continue;
-            const names = copy.outputs[id] ?? [];
-            confirmedColumns(
-              names.map((name) => ({ name })),
-              names,
-            );
+            checkConfirmedNames(copy.outputs[id] ?? []);
           }
         // A concurrent writer that committed after our snapshot makes PostgreSQL retry the reading.
         if (target.kind === "dashboard")

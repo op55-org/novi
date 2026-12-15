@@ -21,3 +21,12 @@ export function confirmedColumns<T extends { name: string }>(
   if (!seen.size) throw new NoviError("invalid-query", "The SQL returned no confirmed columns.");
   return result;
 }
+
+/** Apply the engine's projection check to the names available at review
+ * or when inspecting a stored SQL copy without starting a statement. */
+export function checkConfirmedNames(names: readonly string[]) {
+  confirmedColumns(
+    names.map((name) => ({ name })),
+    names,
+  );
+}

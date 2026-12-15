@@ -2211,18 +2211,38 @@ rows keeps the schema.
 - Each dashboard card's filters are checked separately, with their targets
   in the query and the type rules of the filter bar. The same wiring
   drives cross-filtering by click. For SQL, Novi checks declared field
-  filters. A field filter declaring the table or text spelling its name,
-  in any letter case, identifies SQL that may break. A comment can match
-  and a computed name can escape detection. Every other SQL question on
-  the source is counted separately as a possible use on replacement and
-  removal. Novi neither parses nor runs SQL to discover these uses.
+  filters. Replacements, appends and removal list questions and cards
+  that read this table, including SQL that names it in a field filter or
+  as a complete identifier. The source's lexer recognizes quoted names,
+  ignores strings and comments and allows a schema before the name.
+  Uploaded files use case-insensitive identifiers. This is a name check,
+  not SQL dependency analysis. A column or alias can have the same name.
+  Other SQL on the source might construct the name or use a variable.
+  Count these possible uses separately and show their names on demand.
+  Bind both lists and their revisions even when only rows change.
 - The audience includes active public addresses as well as administrators
   and groups. For replacements, appends and removal, read each published
   graph in its own scope, independent of edits to saved questions. Count
-  affected addresses and filter failures, including addresses whose SQL
-  might read the table. A new field alone cannot widen their projection.
-  Only link managers see references. File changes and link writes take
-  opposing locks on upload settings through commit.
+  direct and possible readers separately. Batch the publishers, memberships
+  and item placements. Check each publisher's access independently.
+  Reuse identical readings only within one graph and schema comparison.
+  Keep every address, publication id and revision in the confirmation.
+- For a schema change use the visitor's saved query, projection and
+  compiler with the proposed metadata. Report questions that cannot
+  answer, including an empty projection, questions that lose outputs,
+  and filters that stop applying. Show link managers the references and
+  lost outputs per address. Everyone sees counts and the file's own
+  column names. Report names that links will show again, names that
+  stay private until publication, and names that disappear. Renaming
+  another field onto an approved name can show its values immediately.
+  The person replacing the rows confirms that choice.
+- Check stored SQL names with the same rule that rejects a repeated
+  approved name on a visit. A preview runs no source statement. It
+  cannot predict expansion of a star, an alias or a computed table.
+  Flag possible exposure and loss separately. Warn that SQL can fail
+  when an added name matches a confirmed output or an input changes.
+  File changes and link writes take opposing locks on upload settings
+  through commit.
 - Row policies are resolved on both schemas. The sender's own effective
   policies are also checked with their attributes for the preview, receipt
   and list of tables. Losing access to ask questions leaves management
