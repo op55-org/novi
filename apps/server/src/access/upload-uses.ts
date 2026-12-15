@@ -135,6 +135,7 @@ export async function uploadUses(
       );
       return filterTargets(query, provider, wire.type, {
         functions: services.pipeline.functions,
+        keyTypes: graph.root.resolved?.keyTypes,
       }).some((c) => targetKey({ type: "column", ...c }) === targetKey(wire.target));
     } catch (error) {
       if (

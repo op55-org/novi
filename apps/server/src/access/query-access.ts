@@ -47,7 +47,7 @@ const NONE: QueryAccess = { level: "none", native: false, readsNative: false };
 
 /** The subject's access to what a saved query reads. */
 export async function queryAccess(
-  services: { db: Executor },
+  services: { db: Executor; engines?: Services["engines"] },
   checker: AccessChecker,
   query: Query,
 ): Promise<QueryAccess> {
@@ -59,7 +59,7 @@ export async function queryAccess(
     // question reads, and a run of it says what is wrong.
     const graph = await resolveSources(scopeFor(services, checker), query, {
       rootScope: "all",
-      resolve: () => ({}),
+      resolve: ({ engine }) => ({ keyTypes: services.engines?.get(engine)?.dialect?.keyTypes }),
       trash: "read",
     });
     const access = await inspectAccess(checker, graph);
@@ -172,6 +172,7 @@ export async function authorizeWire(
   );
   const offered = filterTargets(query, provider, undefined, {
     functions: services.pipeline.functions,
+    keyTypes: graph.root.resolved?.keyTypes,
   }).find((candidate) => targetKey({ type: "column", ...candidate }) === targetKey(target));
   if (!offered) throw refuse(`${named} is wired to a column the card's question does not have.`);
   if (!parameterFits(parameter.type, offered.baseType)) {

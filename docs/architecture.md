@@ -1739,11 +1739,16 @@ After a source is added, and on a schedule, Novi:
      none.
 
 Admins can edit display names, descriptions, semantic types, visibility,
-displays, how a column stores times, and foreign keys the database does not
-declare. A key is saved only to a column the source has whose values `=`
-could compare with the field's (`compatible` in `packages/query`, the rule
-the resolver follows a key by); the data model offers only such keys. A
-sync never overwrites an edit: every change to a source's tables
+displays, how a column stores times, and foreign keys. A working key the
+database declares is read-only. An unusable one can be cleared or redirected.
+A key can be saved only to an active column in the source that passes
+`keyMatch` with the referencing field. When asked for `checkKeys`, the table
+list checks both ends of each link in that part. A broken link to a table
+outside the reader's access contributes only to a count. An administrator
+can see stored references even to tables that are gone. A target named by
+a failed lookup still counts among the reads checked for access.
+
+A sync never overwrites an edit: every change to a source's tables
 and fields (a sync's page, an edit, putting a property back) holds the
 source's row first and reads what it changes after, so a page and an edit
 wait for each other and an edit committed at any moment is kept. The lock
@@ -2149,8 +2154,8 @@ rows keeps the schema.
   of the query pipeline. A use that resolves now and fails on the proposed
   schema is named. This includes collisions with added columns, joined
   fields, earlier calculations, questions built on other questions, and
-  a field looked up through a key whose two ends no longer hold the same
-  kind of value. An already broken use is left out and does not block
+  a field looked up through a key that fails `keyMatch` on the proposed
+  types. Both ends are checked together, including a link within the table. An already broken use is left out and does not block
   publication.
 - Each dashboard card's filters are checked separately, with their targets
   in the query and the type rules of the filter bar. The same wiring

@@ -456,28 +456,28 @@ describe("putting edits back", () => {
       [
         customer.id,
         { schema: "public", table: "customers", column: "email" },
-        "Customer ID cannot refer to Customers · Email: the two hold different kinds of value. Choose a column that holds the same kind.",
+        "Customer ID cannot refer to Customers · Email. Their stored values cannot be matched exactly. Choose another column.",
       ],
       [
         status.id,
         { schema: "hr", table: "salaries", column: "amount" },
-        "Status cannot refer to Salaries · Amount: the two hold different kinds of value. Choose a column that holds the same kind.",
+        "Status cannot refer to Salaries · Amount. Their stored values cannot be matched exactly. Choose another column.",
       ],
       // A column, a table, and a schema the source does not have.
       [
         customer.id,
         { schema: "public", table: "customers", column: "gone" },
-        "Choose a column this data source has.",
+        "Customer ID cannot refer to customers → gone. Choose a column this data source has.",
       ],
       [
         customer.id,
         { schema: "public", table: "gone", column: "id" },
-        "Choose a column this data source has.",
+        "Customer ID cannot refer to gone → id. Choose a column this data source has.",
       ],
       [
         customer.id,
         { schema: null, table: "customers", column: "id" },
-        "Choose a column this data source has.",
+        "Customer ID cannot refer to customers → id. Choose a column this data source has.",
       ],
     ];
     for (const [id, foreignKey, said] of refused) {
@@ -884,6 +884,38 @@ describe("what people see", () => {
       { params: { id: salaries.id }, body: { displayName: "Pay" } },
       "forbidden",
     );
+    const customer = byName(limited, "orders").fields.find((f) => f.name === "customer_id");
+    if (!customer) throw Error();
+    await admin.ok(metadataRoutes.updateField, {
+      params: { id: customer.id },
+      body: { foreignKey: { schema: "hr", table: "salaries", column: "id" } },
+    });
+    server.fake.tables = [
+      ORDERS,
+      CUSTOMERS,
+      {
+        ...SALARIES,
+        columns: [{ name: "id", baseType: "float", databaseType: "double precision" }],
+      },
+    ];
+    await admin.ok(datasourceRoutes.sync, { params: { id: sourceId } });
+    await server.services.jobs.runDue();
+    const issues = async (who: TestClient) =>
+      (
+        await who.ok(metadataRoutes.tableList, {
+          params: { id: sourceId },
+          query: { checkKeys: "true" },
+        })
+      ).tables.find((t) => t.name === "orders")?.keyIssues;
+    expect(await issues(admin)).toEqual({ fields: [customer.id], hidden: 0 });
+    expect(await issues(member)).toEqual({ fields: [], hidden: 1 });
+    const shown = byName(await tablesOf(member), "orders").fields.find((f) => f.id === customer.id);
+    expect(shown?.foreignKey).toBeNull();
+    await admin.ok(metadataRoutes.updateField, {
+      params: { id: customer.id },
+      body: { reset: ["foreignKey"] },
+    });
+    expect(await issues(member)).toBeUndefined();
   });
 });
 

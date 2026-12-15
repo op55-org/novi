@@ -116,7 +116,10 @@ async function sentence(services: Services, checker: AccessChecker, question: Qu
     const graph = await resolveSources(scopeFor(services, checker), question.query, {
       rootScope: "all",
       trash: "read",
-      resolve: () => ({ functions: services.pipeline.functions }),
+      resolve: ({ engine }) => ({
+        functions: services.pipeline.functions,
+        keyTypes: services.engines.get(engine)?.dialect?.keyTypes,
+      }),
     });
     return querySentence(services, graph, question.query, graph.root.resolved);
   } catch (error) {

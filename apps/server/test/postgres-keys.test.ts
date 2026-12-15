@@ -1,0 +1,141 @@
+import { col, datasourceRoutes, metadataRoutes, runRoutes, type StructuredQuery } from "@novi/core";
+import pg from "pg";
+import { expect, it } from "vitest";
+import { builtinEngines } from "../src/engines.ts";
+import { freshDatabase, hasPostgres } from "./support/postgres.ts";
+import { runError, runResult } from "./support/sample-world.ts";
+import { createTestServer } from "./support/server.ts";
+import { tablesWithFields } from "./support/tables.ts";
+
+it.skipIf(!hasPostgres)(
+  "tries all 144 PostgreSQL key pairs and runs every saved lookup",
+  async () => {
+    const database = await freshDatabase();
+    const server = await createTestServer({ engines: builtinEngines() });
+    try {
+      const db = new pg.Client({ connectionString: database.url });
+      await db.connect();
+      try {
+        await db.query(`CREATE TABLE accounts (
+        txt text, num bigint, dbl double precision, deci numeric(20,2), flag boolean,
+        day date, dt timestamp, clock time, doc json, data bytea, duration interval, guid uuid, answer integer);
+        INSERT INTO accounts VALUES ('f9e87800-683f-4b28-9733-87d5685255aa',9007199254740993,9007199254740992,9007199254740993,
+        true,'2020-01-01','2020-01-01 00:00:00','12:01','{}','ABC','1 day','f9e87800-683f-4b28-9733-87d5685255aa',42);
+        CREATE TABLE payments AS SELECT * FROM accounts`);
+      } finally {
+        await db.end();
+      }
+      const admin = await server.setupAdmin();
+      const url = new URL(database.url);
+      const { id } = await admin.ok(datasourceRoutes.create, {
+        body: {
+          name: "Accounts",
+          engine: "postgres",
+          settings: {
+            host: url.hostname,
+            port: Number(url.port),
+            database: url.pathname.slice(1),
+            user: decodeURIComponent(url.username),
+            password: decodeURIComponent(url.password),
+            tls: "disable",
+          },
+          timeZone: null,
+          access: "none",
+          profiling: false,
+        },
+      });
+      await server.services.jobs.runDue();
+      const tables = await tablesWithFields(admin, id);
+      const attempts: string[] = [];
+      const failures: string[] = [];
+      for (const left of tables.find((t) => t.name === "payments")?.fields.slice(0, -1) ?? []) {
+        for (const right of tables.find((t) => t.name === "accounts")?.fields.slice(0, -1) ?? []) {
+          const pair = `${left.name} → ${right.name}`;
+          attempts.push(pair);
+          const response = await admin.call(metadataRoutes.updateField, {
+            params: { id: left.id },
+            body: { foreignKey: { schema: "public", table: "accounts", column: right.name } },
+          });
+          const allowed =
+            left.name === right.name
+              ? !["doc", "duration"].includes(left.name)
+              : ["num → deci", "deci → num"].includes(pair);
+          expect.soft(response.status, pair).toBe(allowed ? 200 : 400);
+          if (response.status !== 200) continue;
+          const query: StructuredQuery = {
+            type: "structured",
+            version: 1,
+            datasourceId: id,
+            source: { type: "table", schema: "public", table: "payments" },
+            stages: [{ fields: [col("answer", { via: [left.name] })] }],
+          };
+          try {
+            const result = await runResult(admin, runRoutes.adHoc, {
+              body: { query, fresh: true },
+            });
+            expect.soft(result.data, pair).toEqual([[42]]);
+          } catch {
+            failures.push(pair);
+          }
+        }
+      }
+      expect(attempts).toHaveLength(144);
+      expect(failures).toEqual([]);
+      const num = tables.find((t) => t.name === "payments")?.fields.find((f) => f.name === "num");
+      if (!num) throw Error();
+      const point = (column: string) =>
+        admin.ok(metadataRoutes.updateField, {
+          params: { id: num.id },
+          body: { foreignKey: { schema: "public", table: "accounts", column } },
+        });
+      await point("num");
+      const query: StructuredQuery = {
+        type: "structured",
+        version: 1,
+        datasourceId: id,
+        source: { type: "table", schema: "public", table: "payments" },
+        stages: [{ fields: [col("answer", { via: ["num"] })] }],
+      };
+      const issues = async () =>
+        (
+          await admin.ok(metadataRoutes.tableList, { params: { id }, query: { checkKeys: "true" } })
+        ).tables.find((t) => t.name === "payments")?.keyIssues?.fields ?? [];
+      const change = async (statement: string) => {
+        const connection = new pg.Client({ connectionString: database.url });
+        await connection.connect();
+        try {
+          await connection.query(statement);
+        } finally {
+          await connection.end();
+        }
+        await admin.ok(datasourceRoutes.sync, { params: { id } });
+        await server.services.jobs.runDue();
+      };
+      for (const [statement, reason] of [
+        ["ALTER TABLE accounts ALTER COLUMN num TYPE double precision", /exactly/],
+        ["ALTER TABLE accounts DROP COLUMN num", /column is missing/],
+        ["ALTER TABLE accounts RENAME TO former_accounts", /table is missing/],
+      ] as const) {
+        await change(statement);
+        expect(await issues()).toContain(num.id);
+        const error = await runError(admin, runRoutes.adHoc, { body: { query, fresh: true } });
+        expect(error.message).toMatch(/Num.*Accounts.*Num.*data model/i);
+        expect(error.message).toMatch(reason);
+        const held = (await tablesWithFields(admin, id))
+          .find((t) => t.name === "payments")
+          ?.fields.find((f) => f.id === num.id);
+        expect(held?.foreignKey?.column).toBe("num");
+      }
+      await change("ALTER TABLE former_accounts RENAME TO accounts");
+      await point("deci");
+      expect(await issues()).not.toContain(num.id);
+      expect(
+        (await runResult(admin, runRoutes.adHoc, { body: { query, fresh: true } })).data,
+      ).toEqual([[42]]);
+    } finally {
+      await server.stop();
+      await database.drop();
+    }
+  },
+  90000,
+);

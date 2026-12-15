@@ -311,7 +311,19 @@ export class SourceMetadata {
         return undefined;
       }
       if (entry === null) return undefined;
-      if (scope === "all") return entry.relation;
+      if (scope === "all") {
+        if (this.#checker.isAdmin) return entry.relation;
+        // A vanished target has no access decision. Do not name it in a saved question's errors.
+        return {
+          ...entry.relation,
+          columns: entry.relation.columns.map((column) => {
+            const key = column.foreignKey;
+            return key && this.#loaded.get(tableKey(key)) === null
+              ? { ...column, foreignKey: null }
+              : column;
+          }),
+        };
+      }
       if (entry.access.level === "none") return undefined;
       return this.#seen(entry.relation, missed);
     };
@@ -330,7 +342,7 @@ export class SourceMetadata {
       if (key === null) return column;
       const target = this.#loaded.get(tableKey({ schema: key.schema, table: key.table }));
       if (target === undefined) missed({ schema: key.schema, table: key.table });
-      if (target && target.access.level !== "none") return column;
+      if (this.#checker.isAdmin || (target && target.access.level !== "none")) return column;
       changed = true;
       return { ...column, foreignKey: null };
     });

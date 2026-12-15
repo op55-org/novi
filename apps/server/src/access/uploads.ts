@@ -6,8 +6,9 @@ import {
   resolveTableAccess,
   type UploadImpact,
 } from "@novi/core";
-import { compatible, resolveTableExpression } from "@novi/query";
+import { keyMatch, resolveTableExpression } from "@novi/query";
 import { and, eq, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { keyColumn, sourceKeyTypes, storedKeys } from "../datasources/keys.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import {
@@ -248,15 +249,21 @@ export async function uploadImpact(
   if (!owned) throw new NoviError("conflict", "This table is unavailable. Open it again.");
   const remaining = new Set(proposed?.columns.map((c) => c.name));
   const changed = new Set(current.columns.filter((c) => !remaining.has(c.name)).map((c) => c.name));
-  // A column that stays under its name and holds another kind of value: a key to or from it joins nothing.
-  const retyped = new Set(
-    current.columns
-      .filter((c) => {
-        const next = proposed?.columns.find((n) => n.name === c.name);
-        return next && !compatible(c.baseType, next.baseType);
-      })
-      .map((c) => c.name),
-  );
+  // Judge the actual pair on both schemas, including a self-reference
+  // where both ends can change together.
+  const types = await sourceKeyTypes(services, db, source);
+  const next = new Map(proposed?.columns.map((c) => [c.name, c]));
+  const broken = new Set<string>();
+  for (const { field, owner, column } of await storedKeys(db, source, { table })) {
+    const key = field.foreignKey;
+    if (!key || !column) continue;
+    const left = keyColumn(field),
+      right = keyColumn(column);
+    if (!keyMatch(left, right, types)) continue;
+    const a = owner === table ? next.get(field.name) : left;
+    const b = key.table === table ? next.get(key.column) : right;
+    if (!a || !b || !keyMatch(a, b, types)) broken.add(field.id);
+  }
   const saved = await db
     .select({ field: fields, table: tables.displayName })
     .from(fields)
@@ -275,8 +282,7 @@ export async function uploadImpact(
     const key = f.foreignKey;
     if (
       (f.tableId === owned.id && changed.has(f.name) && (f.edited.length || key || f.display)) ||
-      (f.tableId === owned.id && retyped.has(f.name) && key) ||
-      (key?.table === table && (changed.has(key.column) || retyped.has(key.column)))
+      broken.has(f.id)
     ) {
       add(result.metadata, `${name} · ${f.displayName}`, checker.isAdmin, [
         "field",
@@ -373,7 +379,7 @@ export async function uploadImpact(
       if (!affected && !showing.some((c) => c.card.wiring.length)) continue;
       const visible =
         (await checker.questionContentLevel(q)) !== "none" &&
-        canSeeData(await queryAccess({ db }, checker, q.query));
+        canSeeData(await queryAccess({ db, engines: services.engines }, checker, q.query));
       if (affected && q.collectionId)
         add(result.names, q.name, visible, ["question", q.id, q.revision]);
       for (const { card, name, collection, parameters, revision } of showing) {

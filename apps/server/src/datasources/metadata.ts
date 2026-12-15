@@ -16,7 +16,7 @@ import {
   tableEditSchema,
   temporalStorageSchema,
 } from "@novi/core";
-import { compatible } from "@novi/query";
+import { keyMatch } from "@novi/query";
 import { and, asc, eq, getTableColumns, ilike, isNull, or, sql } from "drizzle-orm";
 import { type AccessChecker, dataAllows, seesAllRows, unseenSource } from "../access/checker.ts";
 import { tableAllows } from "../access/statements.ts";
@@ -29,6 +29,7 @@ import { dataSources, fields, tables } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
+import { keyColumn, keyIssues, sourceKeyTypes } from "./keys.ts";
 import { humanize, inferSemanticType } from "./naming.ts";
 
 /**
@@ -179,12 +180,13 @@ async function seenAccess(
  * picker's part is never emptied after it is read.
  */
 export async function tableList(
-  services: Pick<Services, "db" | "secrets">,
+  services: Pick<Services, "db" | "secrets" | "engines">,
   checker: AccessChecker,
   datasourceId: string,
   input: {
     q?: string | undefined;
     buildable?: "true" | undefined;
+    checkKeys?: "true" | undefined;
     schema?: string | undefined;
     name?: string | undefined;
     ignoreCase?: "true" | undefined;
@@ -248,6 +250,7 @@ export async function tableList(
         "tables",
         datasourceId,
         buildable,
+        input.checkKeys,
         input.schema,
         input.name,
         input.ignoreCase,
@@ -269,6 +272,15 @@ export async function tableList(
       );
     },
   });
+  if (input.checkKeys && part.items.length) {
+    const issues = await keyIssues(
+      services,
+      checker,
+      datasourceId,
+      part.items.map((t) => t.id),
+    );
+    for (const table of part.items) table.keyIssues = issues.get(table.id);
+  }
   return { tables: part.items, nextCursor: part.nextCursor };
 }
 
@@ -371,7 +383,8 @@ export async function tablesWithFields(
               ),
             ),
           );
-  const seen = new Set<string>();
+  // Administrators can mend a saved reference even after its table disappears.
+  const seen = new Set<string>(checker.isAdmin ? targets : []);
   for (const row of named) {
     const key = JSON.stringify([row.schema, row.name]);
     if (targets.has(key) && (await seenAccess(checker, row))) seen.add(key);
@@ -634,9 +647,15 @@ async function requireKeyTarget(
   datasourceId: string,
   field: typeof fields.$inferSelect,
   key: FieldRef,
+  services: Services,
 ) {
   const [target] = await tx
-    .select({ table: tables.displayName, column: fields.displayName, baseType: fields.baseType })
+    .select({
+      table: tables.displayName,
+      column: fields.displayName,
+      baseType: fields.baseType,
+      databaseType: fields.databaseType,
+    })
     .from(fields)
     .innerJoin(tables, eq(tables.id, fields.tableId))
     .where(
@@ -650,16 +669,16 @@ async function requireKeyTarget(
       ),
     );
   if (!target) {
-    throw new NoviError("invalid-request", "Choose a column this data source has.");
-  }
-  const own = baseTypeSchema.safeParse(field.baseType);
-  const referred = baseTypeSchema.safeParse(target.baseType);
-  if (
-    !compatible(own.success ? own.data : "unknown", referred.success ? referred.data : "unknown")
-  ) {
     throw new NoviError(
       "invalid-request",
-      `${field.displayName} cannot refer to ${target.table} · ${target.column}: the two hold different kinds of value. Choose a column that holds the same kind.`,
+      `${field.displayName} cannot refer to ${key.table} → ${key.column}. Choose a column this data source has.`,
+    );
+  }
+  const types = await sourceKeyTypes(services, tx, datasourceId);
+  if (!keyMatch(keyColumn(field), keyColumn(target), types)) {
+    throw new NoviError(
+      "invalid-request",
+      `${field.displayName} cannot refer to ${target.table} · ${target.column}. Their stored values cannot be matched exactly. Choose another column.`,
     );
   }
 }
@@ -694,8 +713,8 @@ export async function updateField(
       throw new NoviError("not-found", "There is no such field.");
     }
     const [current] = await tx.select().from(fields).where(eq(fields.id, id));
-    if (!current) throw new NoviError("not-found", "There is no such field.");
-    if (foreignKey) await requireKeyTarget(tx, owner.datasourceId, current, foreignKey);
+    if (!current?.active) throw new NoviError("not-found", "There is no such field.");
+    if (foreignKey) await requireKeyTarget(tx, owner.datasourceId, current, foreignKey, services);
     const edited = nextEdits(current.edited, changed, reset);
     const [updated] = await tx
       .update(fields)

@@ -388,6 +388,10 @@ export function readsOf(resolved: ResolvedQuery, datasourceId: string): Reads {
     }
   };
   add(resolved.source);
+  // A failed link still names its table in a diagnostic. Never expose it
+  // to a reader who could not follow that link if it worked.
+  for (const target of resolved.refusedTargets ?? [])
+    reads.tables.push({ datasourceId, schema: target.schema, table: target.name });
   for (const stage of resolved.stages) {
     for (const join of stage.joins) add(join.source);
     // Keys are followed from the query's own source, to a table of that source.
