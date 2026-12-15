@@ -47,8 +47,10 @@ function Settings({ saved }: { saved: ChannelSettings }) {
     base: saved,
     value: initialFormValue(saved.form, saved.value),
   };
-  const reset = base.resetOn.some((k) => value[k] !== initialFormValue(base.form, base.value)[k]);
-  const secrets = Object.fromEntries(base.secrets.map((key) => [key, { set: !reset }]));
+  const original = initialFormValue(base.form, base.value);
+  const reset = base.resetOn.some((k) => value[k] !== original[k]);
+  const needsSecret = reset && base.secrets.some((k) => value[k] === undefined || value[k] === "");
+  const secrets = Object.fromEntries(base.secrets.map((key) => [key, { set: true }]));
   const errors = validateForm(base.form, value, secrets);
   function discard() {
     setDraft(null);
@@ -68,7 +70,7 @@ function Settings({ saved }: { saved: ChannelSettings }) {
           e.preventDefault();
           setShowErrors(true);
           setTested(false);
-          if (Object.keys(errors).length) return;
+          if (needsSecret || Object.keys(errors).length) return;
           const body = {
             id: base.id,
             revision: base.revision,
@@ -101,13 +103,13 @@ function Settings({ saved }: { saved: ChannelSettings }) {
             setTested(false);
           }}
         />
-        {reset && base.secrets.length ? (
-          <p>{t("Enter the password again for this connection.")}</p>
+        {needsSecret ? (
+          <p>{t("Replace or remove the saved credentials for this connection.")}</p>
         ) : null}
         {submit.error ? <DialogError error={submit.error} /> : null}
         {tested ? <p role="status">{t("Test sent to your address. Settings saved.")}</p> : null}
         <div className="reports__actions">
-          <Button variant="primary" type="submit" loading={submit.busy}>
+          <Button variant="primary" type="submit" disabled={needsSecret} loading={submit.busy}>
             {t("Send a test")}
           </Button>
           {draft ? (

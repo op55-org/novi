@@ -255,7 +255,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     }
     await next();
   });
-  for (const path of ["/mcp", "/auth/*"]) {
+  for (const path of ["/mcp", "/auth/*", "/unsubscribe"]) {
     app.use(path, async (c, next) => {
       const needs = services.schema.needs();
       if (needs !== null) return c.text(olderServerMessage(needs), 503);

@@ -40,8 +40,13 @@ export function registerReports(services: Services) {
     "subscription",
     async (payload, run) => {
       const { db, clock } = services;
-      const { subscriptionId: id, revision, at } = payload;
-      if (typeof id !== "string" || typeof at !== "number" || typeof revision !== "number")
+      const { subscriptionId: id, revision, at, requestedBy } = payload;
+      if (
+        typeof id !== "string" ||
+        typeof at !== "number" ||
+        typeof revision !== "number" ||
+        typeof requestedBy !== "string"
+      )
         throw new Error("Invalid subscription job.");
       const [row] = await db
         .select()
@@ -135,7 +140,7 @@ export function registerReports(services: Services) {
                 ),
               )
               .for("share");
-            if (!active || (await pauseReason(tx, active))) return false;
+            if (!active || (await pauseReason(tx, active))) return "cancel";
             const [same] = await tx
               .select({ id: users.id })
               .from(users)
@@ -147,7 +152,7 @@ export function registerReports(services: Services) {
                   eq(users.emailVerified, true),
                 ),
               );
-            if (!same || !(await recipients(tx, active.spec, id, person.id)).length) return false;
+            if (!same || !(await recipients(tx, active.spec, id, person.id)).length) return "skip";
             const receipt = { tokenHash: hashToken(token), startedAt: clock.now() };
             if (prior)
               await tx.update(deliveries).set(receipt).where(eq(deliveries.id, deliveryId));
@@ -159,9 +164,10 @@ export function registerReports(services: Services) {
                 subscriptionId: id,
                 userId: person.id,
               });
-            return true;
+            return "send";
           });
-          if (!begin || signal.aborted) continue;
+          if (begin === "cancel" || signal.aborted) break;
+          if (begin === "skip") continue;
           try {
             await channel.send(value, subject, message, signal);
           } catch (e) {
@@ -212,7 +218,7 @@ export function registerReports(services: Services) {
               delivered === total && total
                 ? "Sent"
                 : `${delivered} of ${total} sent. ${denied ? `${denied} could not open the item. ` : ""}${delivered + denied < total || !total ? problem : ""}`.trim();
-            await outcome(services, tx, latest, summary, counts);
+            await outcome(services, tx, latest, summary, counts, requestedBy);
           });
       }
     },

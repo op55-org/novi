@@ -873,12 +873,14 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   const placed = question !== null && question.collectionId !== null && !forDashboard;
   const subscribe = useSubscriptionEntry("question", question?.id);
   const moreEntries: MenuEntry[] = [];
-  if (placed && !question.archived) {
+  if (question && !forDashboard && !question.archived) {
     moreEntries.push({
       label: subscribe.label,
       disabled: dirty,
       onSelect: () => setDialog("subscribe"),
     });
+  }
+  if (placed && !question.archived) {
     moreEntries.push({
       label: t("Add to dashboard"),
       icon: <LayoutDashboard aria-hidden />,

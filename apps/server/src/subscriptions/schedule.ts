@@ -9,11 +9,17 @@ import type { Services } from "../services.ts";
 import { pauseReason, type Subscription } from "./items.ts";
 
 /** Advance the cursor and enqueue under the same subscription row lock. */
-export async function queueSending(services: Services, db: Executor, row: Subscription, now: Date) {
+export async function queueSending(
+  services: Services,
+  db: Executor,
+  row: Subscription,
+  now: Date,
+  requestedBy = row.ownerId,
+) {
   const id = await services.jobs.enqueue(db, {
     kind: "subscription",
     dedupeKey: `subscription:${row.id}`,
-    payload: { subscriptionId: row.id, revision: row.revision, at: now.getTime() },
+    payload: { subscriptionId: row.id, revision: row.revision, at: now.getTime(), requestedBy },
   });
   if (!id)
     throw new NoviError("conflict", "This subscription is already sending. Wait for it to finish.");
@@ -27,10 +33,11 @@ export async function outcome(
   row: Subscription,
   result: string,
   counts?: { total: number; delivered: number; denied: number },
+  requestedBy = row.ownerId,
 ) {
   const failures = counts ? (counts.delivered ? 0 : row.failures + 1) : row.failures;
   const pause = failures >= REPORT_LIMITS.failures && !row.paused;
-  const actor = { subject: { type: "user" as const, userId: row.ownerId }, request: null };
+  const actor = { subject: { type: "user" as const, userId: requestedBy }, request: null };
   const entry = { entityType: row.spec.item.kind, entityId: row.spec.item.id };
   await db
     .update(subscriptions)

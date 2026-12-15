@@ -104,8 +104,9 @@ async function byLink(
 export function mountOneClick(app: Hono<AppEnv>, services: Services) {
   app.post("/unsubscribe", bodyLimit({ maxSize: 4096 }), async (c) => {
     const token = c.req.query("token");
-    if (token?.length !== 43 || (await c.req.formData()).get("List-Unsubscribe") !== "One-Click")
-      throw missing();
+    if (token?.length !== 43) throw missing();
+    const fields = await c.req.formData().catch(() => null);
+    if (fields?.get("List-Unsubscribe") !== "One-Click") throw missing();
     await byLink(services, token, null, false);
     return c.body(null, 204);
   });
@@ -291,7 +292,7 @@ export function registerSubscriptions(router: Router, services: Services) {
           const reason = await pauseReason(tx, row);
           if (reason || row.jobId)
             throw new NoviError("conflict", reason ?? "This subscription is already sending.");
-          await queueSending(services, tx, row, services.clock.now());
+          await queueSending(services, tx, row, services.clock.now(), subject.userId);
         } else {
           if (action === "stop") await tx.delete(subscriptions).where(eq(subscriptions.id, id));
           else {

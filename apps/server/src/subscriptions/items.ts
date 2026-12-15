@@ -175,11 +175,27 @@ export async function pauseReason(db: Executor, row: Subscription) {
     .from(users)
     .where(eq(users.id, row.ownerId));
   if (!owner?.active) return "Paused because the owner is inactive.";
-  const table = row.spec.item.kind === "dashboard" ? dashboards : questions;
-  const [place] = await db
-    .select({ archivedAt: table.archivedAt, collectionId: table.collectionId })
-    .from(table)
-    .where(eq(table.id, row.spec.item.id));
+  const item = row.spec.item;
+  let place: { archivedAt: Date | null; collectionId: string | null } | undefined;
+  if (item.kind === "question") {
+    const [question] = await db
+      .select({
+        archivedAt: questions.archivedAt,
+        collectionId: questions.collectionId,
+        dashboardId: questions.dashboardId,
+      })
+      .from(questions)
+      .where(eq(questions.id, item.id));
+    if (question?.archivedAt) return "Paused because the item is in the trash.";
+    place = question?.dashboardId
+      ? (await ownerDashboards(db, [question])).get(question.dashboardId)
+      : question;
+  } else {
+    [place] = await db
+      .select({ archivedAt: dashboards.archivedAt, collectionId: dashboards.collectionId })
+      .from(dashboards)
+      .where(eq(dashboards.id, item.id));
+  }
   if (!place) return "Paused because the item was removed.";
   if (place.archivedAt) return "Paused because the item is in the trash.";
   if (place.collectionId) {
