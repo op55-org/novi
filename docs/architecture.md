@@ -1920,6 +1920,13 @@ asks its questions there.
   DuckDB driver over the copy, its dialect DuckDB's. Questions on it go
   through the [pipeline](#running-a-query) unchanged: access rules, row
   policies, limits, the cache, downloads. Its tables have no schema.
+- **Relations.** The store checks every pair of columns it will compare
+  against DuckDB's key groups before changing any declared table, and
+  again before finishing, since an open column can widen during a pull.
+  Lookups and owner checks use the stored values, with binary text and
+  finite numbers and times. An incompatible pair stops publication.
+  When the service omits a related table entirely there is no comparison.
+  Its labels are missing and its owners cannot cause deletions.
 - **The copy.** A sync writes a working copy (`work-<claim>.duckdb`),
   never a file a question reads: only files named `work-` are ever opened
   for writing. It begins as a copy of the published file, which a pull

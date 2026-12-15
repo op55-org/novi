@@ -325,6 +325,40 @@ describe("a sync after the first", () => {
     ]);
   });
 
+  it.each([false, true])(
+    "refuses an inexact relation before refresh and keeps the published copy (owner %s)",
+    async (owner) => {
+      feed.declare(TEAMS);
+      feed.declare({
+        ...PEOPLE,
+        relations: [{ column: "team_id", table: "teams", references: "id", owner }],
+      });
+      feed.put("teams", { id: "9007199254740992", name: "Neighbour" }, { id: 1, name: "One" });
+      feed.put("people", { id: 1, team_id: 1 }, { id: 2, team_id: "9007199254740993" });
+      await pass();
+      const read = () => query("SELECT id, team_name FROM people ORDER BY id");
+      const expected = owner
+        ? [[1n, "One"]]
+        : [
+            [1n, "One"],
+            [2n, null],
+          ];
+      expect(await read()).toEqual(expected);
+      feed.declare({
+        ...TEAMS,
+        columns: [
+          { name: "id", type: "number" },
+          { name: "name", type: "text" },
+        ],
+      });
+      feed.pulls.clear();
+      await expect(pass()).rejects.toThrow(/people.*team_id.*BIGINT.*teams.*id.*DOUBLE/);
+      expect(feed.pulls.size).toBe(0);
+      expect(generation).toBe(1);
+      expect(await read()).toEqual(expected);
+    },
+  );
+
   it("removes rows whose keys a sweep no longer lists, and rows whose owner is gone", async () => {
     feed.declare({ ...TEAMS, name: "items" }, "sweep");
     feed.declare({
