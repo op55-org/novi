@@ -4758,8 +4758,11 @@ settings, by the registry alone (`drawPicture`, `Visualization`'s
 The document says how it looks in presentation attributes alone: no
 style elements or attributes, no scripts, nothing that loads from
 elsewhere. Text is escaped and the assembled document drops characters
-XML forbids. The writer checks tags and attributes for active content
-and external resources, leaving words in labels alone. The PNG is the SVG drawn
+XML forbids. The writer accepts only the unprefixed elements used by
+the static renderer. Only the SVG default namespace and the xlink
+prefix may be declared, each with its exact address. Attribute checks
+exclude active content and external resources while leaving the words
+in labels alone. The rasterizer applies the same check. The PNG is the SVG drawn
 as an image from a `blob:` address on a canvas, which the content
 security policy's `img-src` allows for this alone
 ([Content security policy](#content-security-policy)); it is drawn in the fonts of the
@@ -5584,8 +5587,11 @@ the answer, title, locale and settings. The run id, elapsed time and
 cache hit flag have no effect on a drawing. Notices travel as text.
 
 A channel receives the authorized report in reading order, including
-tables, pictures and the link back to the item. It chooses the destination,
-formats the content and supplies a way to stop receiving. Email uses
+tables, pictures and the link back to the item. The report reader
+cleans control characters from message text. A link card's address
+and displayed host come from one parsed URL. The channel isolates the
+label's writing direction from the destination, formats the content
+and supplies a way to stop receiving. Email uses
 one relay connection per sending and reconnects on a disconnect.
 
 ### Scheduling and several servers
