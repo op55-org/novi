@@ -714,3 +714,38 @@ test("an edited schedule that comes due before the first handoff ends also skips
   expect(events.filter((e) => String(e.details.result).includes("Skipped"))).toHaveLength(1);
   expect(relay.messages).toHaveLength(2);
 });
+
+test("a departed, deleted or unknown stop link gives one response", async ({
+  admin,
+  server,
+  save,
+  send,
+  db,
+  reader,
+  owner,
+  spec,
+  services,
+}) => {
+  const id = await save({ people: [reader] });
+  await send(id);
+  const [receipt] = await db.select().from(deliveries);
+  if (!receipt) throw new Error();
+  const token = Buffer.from(services.secrets.digest("unsubscribe", receipt.id), "hex").toString(
+    "base64url",
+  );
+  const response = async (key: string) => {
+    const { status, body, headers } = await server
+      .client()
+      .call(routes.unsubscribe, { body: { token: key, undo: false } });
+    headers.delete("x-request-id");
+    return { status, body, headers: Object.fromEntries(headers) };
+  };
+  const unknown = await response("x".repeat(43));
+  expect(unknown.status).toBe(404);
+  await admin.ok(routes.save, {
+    body: { edit: { id, revision: 1 }, spec: { ...spec, people: [owner] } },
+  });
+  expect.soft(await response(token)).toEqual(unknown);
+  await admin.ok(routes.change, { params: { id }, body: { revision: 2, action: "stop" } });
+  expect(await response(token)).toEqual(unknown);
+});

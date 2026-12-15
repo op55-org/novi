@@ -90,10 +90,35 @@ export async function deliveryAccess(
   undo: boolean,
 ) {
   const hash = hashToken(token);
+  // One lookup and one refusal for every unusable link, including a receipt
+  // kept for audit after its schedule or recipient has gone.
   const [row] = await db
-    .select()
+    .select({ userId: deliveries.userId, subscription: subscriptions })
     .from(deliveries)
-    .where(or(eq(deliveries.tokenHash, hash), eq(deliveries.retryTokenHash, hash)));
+    .innerJoin(subscriptions, eq(subscriptions.id, deliveries.subscriptionId))
+    .innerJoin(users, eq(users.id, deliveries.userId))
+    .where(
+      and(
+        or(eq(deliveries.tokenHash, hash), eq(deliveries.retryTokenHash, hash)),
+        eq(users.active, true),
+        or(
+          sql`${subscriptions.spec}->'people' ? ${users.id}::text`,
+          sql`${subscriptions.spec}->'groups' ? ${EVERYONE_GROUP_ID}`,
+          exists(
+            db
+              .select({ id: memberships.groupId })
+              .from(memberships)
+              .where(
+                and(
+                  eq(memberships.userId, users.id),
+                  sql`${subscriptions.spec}->'groups' ? ${memberships.groupId}::text`,
+                ),
+              ),
+          ),
+        ),
+      ),
+    )
+    .for("update", { of: subscriptions });
   const canUndo = !!subject && subject.userId === row?.userId && maySubscribe(subject, "list");
   if (!row || (undo && !canUndo))
     throw new NoviError(
