@@ -1534,9 +1534,15 @@ see [Locked out](#locked-out).
    user name. Novi encrypts saved passwords. All servers need the same
    installation key.
 
+Novi allows 30 seconds for lookup and connection and 30 seconds of
+silence on the socket. Each message has two minutes plus one second per
+32 KiB of encoded content, within the sending's overall limit.
+
 A relay can require the From address to belong to the signed-in account.
 Check its sending limits and configure authentication and signing for
-your domain there. For one-click unsubscribe, have the relay include
+your domain there. Novi omits the one-click headers when the site URL
+uses HTTP. With HTTPS, allow inbound POST requests to `/unsubscribe`
+and have the relay include
 both list headers in its DKIM signature. Keep query strings and request
 bodies out of proxy logs. The one-click POST contains a bearer secret
 and links to reports can include sensitive filter values.

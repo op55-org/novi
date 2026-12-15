@@ -21,6 +21,7 @@ import {
   users,
 } from "../src/db/schema.ts";
 import { isAdministrator, loadUserSubject, type UserSubject } from "../src/identity/subject.ts";
+import { hashToken } from "../src/platform/tokens.ts";
 import { reportMessage } from "../src/subscriptions/message.ts";
 import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
 import { buildSampleWorld } from "./support/sample-world.ts";
@@ -107,15 +108,20 @@ it("reads dashboard cards per recipient, deduplicates, records denials, stops an
     expect(await nobody.ok(routes.list, {})).toEqual([]);
     expect(relay.messages).toHaveLength(4);
     expect(relay.messages[1]).toMatch(/Content-Type: image\/png/i);
-    const mail = relay.messages.find((m) => m.includes("List-Unsubscribe:"));
-    const token = mail?.replace(/\r\n\s/g, "").match(/token=([\w-]+)/)?.[1];
-    if (!token) throw new Error("Missing unsubscribe header");
     const receipts = await services.db.select().from(deliveries);
+    const delivery = receipts[0];
+    if (!delivery) throw new Error();
+    const token = Buffer.from(services.secrets.digest("unsubscribe", delivery.id), "hex").toString(
+      "base64url",
+    );
+    expect(Buffer.from(token, "base64url")).toHaveLength(32);
+    expect(delivery.tokenHash).toBe(hashToken(token));
+    expect(relay.messages.some((m) => m.replaceAll("=\r\n", "").includes(token))).toBe(true);
     expect(receipts.every((r) => r.finishedAt !== null)).toBe(true);
     expect(JSON.stringify(receipts)).not.toContain(token);
-    expect(mail).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
+    expect(relay.messages.join("")).not.toContain("List-Unsubscribe");
     const stopped = await server.client().ok(routes.unsubscribe, { body: { token, undo: false } });
-    expect(stopped.canUndo).toBe(false);
+    expect(stopped).toEqual({ name: "dashboard", canUndo: false });
     const [stop] = await services.db.select().from(subscriptionStops);
     const client = [admin, regional, viewer][people.indexOf(stop?.userId ?? "")];
     if (!client) throw new Error();
@@ -129,6 +135,7 @@ it("reads dashboard cards per recipient, deduplicates, records denials, stops an
       body: new URLSearchParams({ "List-Unsubscribe": "One-Click" }),
     });
     expect(response.status).toBe(204);
+    expect(JSON.stringify(server.logs.lines)).not.toContain(token);
     expect(await services.db.select().from(subscriptionStops)).toHaveLength(1);
     const reader = await loadUserSubject(services.db, (await admin.me()).user.id, null);
     if (!reader) throw new Error();

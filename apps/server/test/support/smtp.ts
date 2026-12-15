@@ -5,6 +5,11 @@ import { createSecureContext, TLSSocket } from "node:tls";
 export async function smtpServer(
   options: {
     tls?: "tls" | "starttls";
+    upgrade?: "hidden" | "refuse" | "pretend" | "inject";
+    delayMs?: number;
+    flood?: boolean;
+    holdData?: boolean;
+    holdAnswer?: boolean;
     cert?: string;
     key?: string;
     fail?: "auth" | "sender" | "stall" | "disconnect";
@@ -13,6 +18,8 @@ export async function smtpServer(
 ) {
   const messages: string[] = [];
   let connections = 0;
+  const commands: string[] = [];
+  let flooded = 0;
   const sockets = new Set<Socket>();
   const server = createServer((socket) => {
     sockets.add(socket);
@@ -20,6 +27,17 @@ export async function smtpServer(
     socket.on("close", () => sockets.delete(socket));
     socket.on("error", () => {});
     if (options.fail === "stall") return;
+    if (options.flood) {
+      const chunk = Buffer.alloc(65536, 65);
+      const feed = () => {
+        if (socket.destroyed || flooded >= 8 * 1024 * 1024) return;
+        flooded += chunk.length;
+        if (socket.write(chunk)) setImmediate(feed);
+        else socket.once("drain", feed);
+      };
+      feed();
+      return;
+    }
     const upgrade = (greet: boolean) => {
       const secure = new TLSSocket(socket, {
         isServer: true,
@@ -31,7 +49,13 @@ export async function smtpServer(
     function listen(stream: Socket, greet: boolean) {
       let buf = "",
         data: string | null = null;
-      if (greet) stream.write("220 localhost ready\r\n");
+      const reply = (line: string) =>
+        options.delayMs
+          ? setTimeout(() => {
+              if (!stream.destroyed) stream.write(line);
+            }, options.delayMs)
+          : stream.write(line);
+      if (greet) reply("220 localhost ready\r\n");
       function read(bytes: Buffer) {
         buf += bytes.toString();
         for (let end = buf.indexOf("\r\n"); end >= 0; end = buf.indexOf("\r\n")) {
@@ -49,27 +73,41 @@ export async function smtpServer(
             messages.push(data);
             const accepted = options.received?.(data);
             data = null;
-            void Promise.resolve(accepted).then(() => stream.write("250 accepted\r\n"));
+            if (!options.holdAnswer)
+              void Promise.resolve(accepted).then(() => reply("250 accepted\r\n"));
             continue;
           }
+          if (stream === socket) commands.push(line.startsWith("AUTH") ? "AUTH" : line);
           if (line.startsWith("EHLO"))
-            stream.write(
-              `250-localhost\r\n${options.tls === "starttls" && stream === socket ? "250-STARTTLS\r\n" : ""}250 AUTH PLAIN\r\n`,
+            reply(
+              `250-localhost\r\n${options.upgrade !== "hidden" && options.tls === "starttls" && stream === socket ? "250-STARTTLS\r\n" : ""}250 AUTH PLAIN\r\n`,
             );
           else if (line === "STARTTLS" && options.tls === "starttls") {
+            if (options.upgrade === "refuse" || options.upgrade === "hidden") {
+              reply("454 unavailable\r\n");
+              continue;
+            }
+            if (options.upgrade === "pretend") {
+              reply("220 go ahead\r\n");
+              continue;
+            }
             stream.off("data", read);
-            stream.write("220 go ahead\r\n");
+            reply(
+              options.upgrade === "inject"
+                ? "220 go ahead\r\n250 AUTH PLAIN\r\n"
+                : "220 go ahead\r\n",
+            );
             upgrade(false);
             return;
           } else if (line.startsWith("AUTH"))
-            stream.write(options.fail === "auth" ? "535 do-not-repeat\r\n" : "235 ok\r\n");
+            reply(options.fail === "auth" ? "535 do-not-repeat\r\n" : "235 ok\r\n");
           else if (line.startsWith("MAIL FROM") && options.fail === "sender")
-            stream.write("550 do-not-repeat\r\n");
+            reply("550 do-not-repeat\r\n");
           else if (line === "DATA") {
             data = "";
-            stream.write("354 ready\r\n");
+            if (!options.holdData) reply("354 ready\r\n");
           } else if (line === "QUIT") stream.end("221 bye\r\n");
-          else stream.write("250 ok\r\n");
+          else reply("250 ok\r\n");
         }
       }
       stream.on("data", read);
@@ -86,6 +124,13 @@ export async function smtpServer(
   return {
     port: address.port,
     messages,
+    commands,
+    get open() {
+      return sockets.size;
+    },
+    get flooded() {
+      return flooded;
+    },
     get connections() {
       return connections;
     },

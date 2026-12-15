@@ -69,7 +69,7 @@ it.each(
     let reports = 0;
     const relay = await smtpServer({
       received: async (mail) => {
-        if (mail.includes("List-Unsubscribe:") && ++reports === 2) {
+        if (!mail.includes("Subject: Test from Novi") && ++reports === 2) {
           handed.resolve();
           await release.promise;
         }

@@ -241,3 +241,183 @@ it.each([
     ),
   ).rejects.toThrow(/blocked/);
 });
+
+it.each(["hidden", "refuse", "pretend", "inject"] as const)(
+  "never sends credentials or mail in clear text on %s STARTTLS",
+  async (upgrade) => {
+    const relay = await smtpServer({
+      tls: "starttls",
+      upgrade,
+      key: readFileSync(key, "utf8"),
+      cert: readFileSync(cert, "utf8"),
+    });
+    try {
+      const channel = email({ allowedHosts: [], timeoutMs: 450 });
+      await expect(
+        channel.send(
+          { ...settings, security: "starttls", port: relay.port },
+          to,
+          message,
+          new AbortController().signal,
+        ),
+      ).rejects.toThrow();
+      expect(relay.commands.join("\n")).not.toMatch(/^(AUTH|MAIL FROM|RCPT TO|DATA)/m);
+      expect(relay.messages).toHaveLength(0);
+    } finally {
+      relay.close();
+    }
+  },
+);
+
+for (const [name, san, dates] of [
+  ["other", "DNS:other.example.org", []],
+  ["name only", "DNS:localhost", []],
+  ["expired", "IP:127.0.0.1", ["-not_before", "20200101000000Z", "-not_after", "20200102000000Z"]],
+  ["future", "IP:127.0.0.1", ["-not_before", "20400101000000Z", "-not_after", "20400102000000Z"]],
+] as const) {
+  it.each(["tls", "starttls"] as const)(
+    `refuses a trusted ${name} certificate over %s`,
+    async (tls) => {
+      const file = join(folder, name);
+      execFileSync(
+        "openssl",
+        [
+          "req",
+          "-x509",
+          "-key",
+          key,
+          "-subj",
+          "/CN=localhost",
+          "-addext",
+          `subjectAltName=${san}`,
+          "-out",
+          file,
+          ...dates,
+        ],
+        { stdio: "ignore" },
+      );
+      const ca = readFileSync(file, "utf8");
+      const relay = await smtpServer({ tls, cert: ca, key: readFileSync(key, "utf8") });
+      try {
+        await expect(
+          email({ allowedHosts: [], ca }).send(
+            { ...settings, security: tls, port: relay.port },
+            to,
+            message,
+            new AbortController().signal,
+          ),
+        ).rejects.toThrow(/TLS|certificate/);
+        expect(relay.messages).toHaveLength(0);
+      } finally {
+        relay.close();
+      }
+    },
+  );
+}
+
+it("bounds an unfinished greeting and closes the socket", async () => {
+  const relay = await smtpServer({ flood: true });
+  try {
+    await expect(
+      email({ allowedHosts: [] }).send(
+        { ...settings, port: relay.port },
+        to,
+        message,
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow();
+    await expect.poll(() => relay.open).toBe(0);
+    expect(relay.flooded).toBeLessThan(8 * 1024 * 1024);
+  } finally {
+    relay.close();
+  }
+});
+
+it("allows progress past one silence interval", async () => {
+  const relay = await smtpServer({ delayMs: 120 });
+  try {
+    await email({ allowedHosts: [], timeoutMs: 450 }).send(
+      { ...settings, port: relay.port },
+      to,
+      message,
+      new AbortController().signal,
+    );
+    expect(relay.messages).toHaveLength(1);
+  } finally {
+    relay.close();
+  }
+});
+
+it("closes a conversation stopped during DATA", async () => {
+  const relay = await smtpServer({ holdData: true });
+  const controller = new AbortController();
+  try {
+    const sent = email({ allowedHosts: [] }).send(
+      { ...settings, port: relay.port },
+      to,
+      message,
+      controller.signal,
+    );
+    await expect.poll(() => relay.commands.includes("DATA")).toBe(true);
+    controller.abort();
+    await expect(sent).rejects.toThrow();
+    await expect.poll(() => relay.open).toBe(0);
+  } finally {
+    relay.close();
+  }
+});
+
+it("keeps dots, line endings, fake headers and addresses inside one message", async () => {
+  const relay = await smtpServer();
+  try {
+    const text =
+      ["\r\n", "\n", "\r", "\r\r\n", "\n\r"]
+        .map((e) => `foo${e}.${e}MAIL FROM:<other@example.org>${e}..abc`)
+        .join("\r\n") +
+      "\u0000\u2028" +
+      "x".repeat(5000);
+    const channel = email({ allowedHosts: [] });
+    const input = { ...settings, port: relay.port, name: '"Copy" <other@example.org>, Other' };
+    expect(() => channel.check({ ...input, name: "name\r\nBcc: other@example.org" })).toThrow();
+    await channel.send(
+      input,
+      to,
+      {
+        ...message,
+        subject: "one\r\nBcc: test\nX-Injected: yes",
+        text,
+        html: text,
+        files: [{ filename: "rows.csv", contentType: "text/csv", content: Buffer.from(text) }],
+        unsubscribe: "http://localhost/unsubscribe?token=test",
+      },
+      new AbortController().signal,
+    );
+    expect(relay.messages).toHaveLength(1);
+    expect(relay.commands.filter((c) => c.startsWith("MAIL FROM"))).toEqual([
+      "MAIL FROM:<novi@example.org>",
+    ]);
+    const wire = relay.messages[0] ?? "";
+    expect(wire).not.toMatch(/\r(?!\n)|(?<!\r)\n|^(?:Bcc:|X-Injected:|List-Unsubscribe:)/im);
+    expect(wire.match(/^From: .+$/gim)).toHaveLength(1);
+    expect(wire).toContain(`Message-ID: <${message.id}@example.org>`);
+  } finally {
+    relay.close();
+  }
+});
+
+it("includes both one-click headers over HTTPS", async () => {
+  const relay = await smtpServer();
+  try {
+    const url = "https://novi.example.org/unsubscribe?token=a";
+    await email({ allowedHosts: [] }).send(
+      { ...settings, port: relay.port },
+      to,
+      { ...message, unsubscribe: url },
+      new AbortController().signal,
+    );
+    expect(relay.messages[0]).toContain(`List-Unsubscribe: <${url}>`);
+    expect(relay.messages[0]).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
+  } finally {
+    relay.close();
+  }
+});

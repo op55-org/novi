@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import { Readable } from "node:stream";
 import {
   createConnectContext,
   type HostLookup,
@@ -7,9 +8,10 @@ import {
   outboundSocket,
 } from "@novi/connectors";
 import { type FormValue, NoviError } from "@novi/core";
-import { createTransport } from "nodemailer";
+import MailComposer from "nodemailer/lib/mail-composer";
+import SMTPConnection from "nodemailer/lib/smtp-connection";
 import { z } from "zod";
-import type { Channel } from "./registry.ts";
+import type { Channel, Message } from "./registry.ts";
 
 const line = z
   .string()
@@ -82,13 +84,15 @@ function failure(error: unknown, timeout: boolean) {
 }
 
 /** SMTP through one checked connection, including any upgrade to TLS. */
-export function email(options: {
+interface RelayOptions {
   allowedHosts: readonly string[];
   lookup?: HostLookup;
   timeoutMs?: number;
   ca?: string;
-}): Channel {
-  const { resolveHost } = createConnectContext(options);
+}
+
+/** Email delivery over a checked SMTP connection. */
+export function email(options: RelayOptions): Channel {
   return {
     id: "smtp",
     name: "Email",
@@ -130,71 +134,169 @@ export function email(options: {
     },
     check,
     async send(value, to, message, signal) {
-      const s = check(value);
-      if (!z.email().safeParse(to.email).success)
-        throw new NoviError("invalid-request", "Check the recipient’s email address.");
-      const ms = options.timeoutMs ?? 30000;
-      const deadline = AbortSignal.any([signal, AbortSignal.timeout(ms)]);
+      const relay = openRelay(check(value), options, signal);
       try {
-        const socket = await outboundSocket(
-          s.host,
-          s.port,
-          {
-            resolveHost,
-            caller: {
-              reaching: "mail relays",
-              privateByDefault: true,
-              decompress: false,
-              honorsWaits: false,
-            },
+        await relay.send(to.email, message);
+      } finally {
+        relay.close();
+      }
+    },
+  };
+}
+
+type Settings = z.infer<typeof settings>;
+
+async function compose(s: Settings, address: string, message: Message) {
+  const domain = s.from.slice(s.from.lastIndexOf("@") + 1);
+  return new MailComposer({
+    from: { address: s.from, name: s.name ?? "" },
+    to: { address, name: "" },
+    replyTo: s.reply || undefined,
+    subject: message.subject.replace(/[\r\n]+/g, " "),
+    messageId: `<${message.id}@${domain}>`,
+    text: message.text,
+    html: message.html,
+    attachments: message.files,
+    disableFileAccess: true,
+    disableUrlAccess: true,
+    newline: "windows",
+    ...(message.unsubscribe?.startsWith("https://")
+      ? {
+          headers: {
+            "List-Unsubscribe": `<${message.unsubscribe}>`,
+            "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
           },
-          deadline,
-        );
-        try {
-          deadline.throwIfAborted();
-          const transport = createTransport({
-            host: s.host,
-            port: s.port,
-            connection: socket,
-            secure: s.security === "tls",
-            requireTLS: s.security === "starttls",
-            ignoreTLS: s.security === "plain",
-            tls: {
-              rejectUnauthorized: true,
-              ...(options.ca ? { ca: options.ca } : {}),
-              ...(isIP(s.host) ? {} : { servername: s.host }),
-            },
-            ...(s.user ? { auth: { user: s.user, pass: s.password } } : {}),
-            connectionTimeout: ms,
-            greetingTimeout: ms,
-            socketTimeout: ms,
-            disableFileAccess: true,
-            disableUrlAccess: true,
-          });
-          await transport.sendMail({
-            from: { address: s.from, name: s.name ?? "" },
-            to: { address: to.email, name: "" },
-            replyTo: s.reply || undefined,
-            subject: message.subject.replace(/[\r\n]+/g, " "),
-            messageId: `<${message.id}@novi.invalid>`,
-            text: message.text,
-            html: message.html,
-            attachments: message.files,
-            ...(message.unsubscribe
-              ? {
-                  headers: {
-                    "List-Unsubscribe": `<${message.unsubscribe}>`,
-                    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-                  },
-                }
-              : {}),
-          });
-        } finally {
-          socket.destroy();
         }
+      : {}),
+  })
+    .compile()
+    .build();
+}
+
+/** One authenticated connection, reopened only after a disconnect. Send sequentially. */
+export function openRelay(s: Settings, options: RelayOptions, signal: AbortSignal) {
+  const { resolveHost } = createConnectContext(options);
+  const silence = options.timeoutMs ?? 30_000;
+  let connection: SMTPConnection | undefined;
+  function close() {
+    const current = connection;
+    connection = undefined;
+    current?.close();
+  }
+
+  // The socket keeps its creation signal. Disarm the lookup timer once
+  // connected so it cannot close a later message on this connection.
+  async function connect(deadline: AbortSignal, limit: number) {
+    const lookup = new AbortController();
+    const timer = setTimeout(() => lookup.abort(), silence);
+    const socket = await outboundSocket(
+      s.host,
+      s.port,
+      {
+        resolveHost,
+        caller: {
+          reaching: "mail relays",
+          privateByDefault: true,
+          decompress: false,
+          honorsWaits: false,
+        },
+      },
+      AbortSignal.any([signal, lookup.signal]),
+    ).finally(() => clearTimeout(timer));
+    if (deadline.aborted) {
+      socket.destroy();
+      deadline.throwIfAborted();
+    }
+    const client = new SMTPConnection({
+      host: s.host,
+      port: s.port,
+      connection: socket,
+      secure: s.security === "tls",
+      requireTLS: s.security === "starttls",
+      ignoreTLS: s.security === "plain",
+      tls: {
+        rejectUnauthorized: true,
+        ...(options.ca ? { ca: options.ca } : {}),
+        ...(isIP(s.host) ? {} : { servername: s.host }),
+      },
+      connectionTimeout: limit,
+      greetingTimeout: limit,
+      socketTimeout: silence,
+      socketCloseTimeout: 0,
+    });
+    connection = client;
+    client.on("error", () => {
+      if (connection === client) connection = undefined;
+    });
+    client.on("end", () => {
+      if (connection === client) connection = undefined;
+    });
+    await exchange(client, deadline, (done) => client.connect(done));
+    if (s.user)
+      await exchange(client, deadline, (done) =>
+        client.login({ user: s.user, pass: s.password }, done),
+      );
+    return client;
+  }
+  return {
+    close,
+    async send(address: string, message: Message) {
+      if (!z.email().safeParse(address).success)
+        throw new NoviError("invalid-request", "Check the recipient’s email address.");
+      signal.throwIfAborted();
+      const bytes = await compose(s, address, message);
+      const limit = 120_000 + Math.ceil(bytes.length / 32768) * 1000;
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(limit)]);
+      let submitted = false;
+      try {
+        const client = connection ?? (await connect(deadline, limit));
+        const data = Readable.from([bytes]);
+        // Nodemailer only reads the stream after permission to send DATA.
+        data.once("end", () => {
+          submitted = true;
+        });
+        await exchange(client, deadline, (done) =>
+          client.send({ from: s.from, to: [address] }, data, done),
+        );
       } catch (error) {
+        close();
+        if (
+          submitted &&
+          !(error instanceof Error && "responseCode" in error && Number(error.responseCode) >= 400)
+        )
+          throw new NoviError(
+            "unavailable",
+            "The relay closed without confirming delivery. A message may have arrived.",
+            { details: { kind: "unknown" } },
+          );
         throw failure(error, deadline.aborted);
       }
     },
   };
+}
+
+function exchange(
+  client: SMTPConnection,
+  signal: AbortSignal,
+  start: (done: (error?: Error | null) => void) => void,
+) {
+  return new Promise<void>((resolve, reject) => {
+    const abort = () => {
+      done(signal.reason);
+      client.close();
+    };
+    const end = () => done(new Error("Connection closed"));
+    function done(error?: Error | null) {
+      client.off("error", done);
+      client.off("end", end);
+      signal.removeEventListener("abort", abort);
+      if (error) reject(error);
+      else resolve();
+    }
+    if (signal.aborted) return abort();
+    signal.addEventListener("abort", abort, { once: true });
+    client.once("error", done);
+    client.once("end", end);
+    start(done);
+  });
 }
