@@ -3,16 +3,14 @@ import {
   isNoviError,
   type NativeQuery,
   NoviError,
-  neededTags,
+  type Parameter,
   type ParameterValues,
   type Publication,
+  type PublicPreview,
   type QueryColumn,
 } from "@novi/core";
-import { sameExpr, templateTags } from "@novi/query";
-import { eq } from "drizzle-orm";
+import { hasValue, sameExpr } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
-import { dataSources } from "../db/schema.ts";
-import { queryLanguage } from "../engines.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { runQuery } from "../pipeline/run.ts";
 import { scopeFor } from "../pipeline/scope.ts";
@@ -22,28 +20,51 @@ import type { Services } from "../services.ts";
 export type NativeOutputs = Map<string, { query: NativeQuery; columns: QueryColumn[] }>;
 
 class Observe extends Error {
-  queries = new Map<string, NativeQuery>();
+  queries = new Map<string, { query: NativeQuery; name: string }>();
 }
 
 /** Only questions included in the authorized candidate can ask for a reading. */
 export function requestOutputs(
   questions: Map<string, Publication["questions"][number]>,
+  inputs: Map<string, Parameter[]>,
+  values: PublicPreview["reviewValues"],
   observed?: NativeOutputs,
 ) {
   const needed = new Observe();
+  const reviewInputs = [];
   for (const [
     id,
     {
-      snapshot: { query },
+      snapshot: { query, name },
     },
   ] of questions) {
+    const parameters = inputs.get(id) ?? [];
+    if (parameters.length) reviewInputs.push({ id, name, parameters });
     if (query.type === "native" && !sameExpr(observed?.get(id)?.query, query))
-      needed.queries.set(id, query);
+      needed.queries.set(id, { query, name });
+  }
+  if (
+    reviewInputs.some(({ id, parameters }) =>
+      parameters.some((p) => !hasValue(values?.[id]?.[p.id])),
+    )
+  )
+    throw new NoviError("invalid-request", "Choose values to review the SQL.", {
+      details: { reviewInputs },
+    });
+  for (const [id, supplied] of Object.entries(values ?? {})) {
+    const parameters = inputs.get(id);
+    if (!parameters || Object.keys(supplied).some((key) => !parameters.some((p) => p.id === key)))
+      throw new NoviError("conflict", "The variables changed. Review the page again.");
   }
   if (!needed.queries.size) return;
   if (observed) throw new NoviError("conflict", "The SQL changed. Review the page again.");
   throw needed;
 }
+
+type Observation =
+  | { kind: "observed"; columns: QueryColumn[] }
+  | { kind: "interrupted"; error: unknown }
+  | { kind: "failed"; reason: string };
 
 // Never run a data source statement inside a transaction on the application
 // database. A single-row run still uses the ordinary time, memory and turn
@@ -53,36 +74,10 @@ async function observe(
   subject: UserSubject,
   query: NativeQuery,
   signal: AbortSignal,
-): Promise<QueryColumn[]> {
+  values: ParameterValues,
+): Promise<Observation> {
   const checker = accessFor(services, subject);
   const scope = scopeFor(services, checker);
-  const values: ParameterValues = {};
-  if (query.tags.length) {
-    const [source] = await services.db
-      .select({ engine: dataSources.engine })
-      .from(dataSources)
-      .where(eq(dataSources.id, query.datasourceId));
-    const engine = source && services.engines.get(source.engine);
-    const language = engine && queryLanguage(engine, query.language);
-    if (!language) throw new NoviError("unsupported", "This question's language isn't available.");
-    const needed = neededTags(query.tags, templateTags(query.text, language.syntax).uses);
-    for (const tag of query.tags) {
-      if (tag.default != null || (!tag.required && !needed.has(tag.name))) continue;
-      // Supply only required values. Any other selection must still yield
-      // the exact approved names to reach a visitor.
-      const day = "2000-01-01";
-      values[tag.name] =
-        tag.type === "date-range"
-          ? { type: "absolute", from: day, to: day }
-          : tag.type === "date"
-            ? day
-            : tag.type === "boolean"
-              ? false
-              : tag.type === "number"
-                ? "1"
-                : "example";
-    }
-  }
   try {
     const result = await runQuery(
       {
@@ -101,15 +96,25 @@ async function observe(
         fresh: true,
       },
     );
-    return result.columns.map(({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column);
+    const columns = result.columns.map(
+      ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
+    );
+    if (!columns.length) return { kind: "failed", reason: "The SQL returned no columns." };
+    return { kind: "observed", columns };
   } catch (error) {
-    if (error instanceof EngineFailure) throw error;
+    if (signal.aborted || error instanceof EngineFailure) return { kind: "interrupted", error };
     if (
       isNoviError(error) &&
       ["invalid-query", "query-failed", "invalid-request"].includes(error.code)
     )
-      return [];
-    throw error;
+      return {
+        kind: "failed",
+        reason:
+          error.code === "invalid-request"
+            ? "Check the variable values or give them defaults."
+            : "Check the SQL and its variable values.",
+      };
+    return { kind: "interrupted", error };
   }
 }
 
@@ -119,6 +124,7 @@ export async function withOutputs<T>(
   services: Services,
   subject: UserSubject,
   signal: AbortSignal,
+  values: PublicPreview["reviewValues"],
   read: (observed?: NativeOutputs) => Promise<T>,
 ): Promise<T> {
   try {
@@ -126,8 +132,18 @@ export async function withOutputs<T>(
   } catch (error) {
     if (!(error instanceof Observe)) throw error;
     const observed: NativeOutputs = new Map();
-    for (const [id, query] of error.queries)
-      observed.set(id, { query, columns: await observe(services, subject, query, signal) });
+    for (const [id, { query, name }] of error.queries) {
+      signal.throwIfAborted();
+      const result = await observe(services, subject, query, signal, values?.[id] ?? {});
+      if (result.kind === "interrupted") throw result.error;
+      if (result.kind === "failed")
+        throw new NoviError(
+          "invalid-query",
+          `Novi could not review “${name}”. ${result.reason} Run the question before publishing.`,
+        );
+      observed.set(id, { query, columns: result.columns });
+    }
+    signal.throwIfAborted();
     return read(observed);
   }
 }

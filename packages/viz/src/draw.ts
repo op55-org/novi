@@ -62,6 +62,8 @@ export interface Drawn {
    * its exports, in the same words.
    */
   notices: Notice[];
+  /** Words for the same drawing while it reads past the row limit. */
+  readingNotices?: Notice[];
   stats: ResultStats;
   drawing: Drawing;
 }
@@ -147,6 +149,20 @@ export function drawWith(
     drawing = { ...drawing, issues: [...(drawing.issues ?? []), ...losses.issues] };
   const changed = resolved.issues.filter((issue) => issue.reason !== "dropped");
   const notices = noticesOf(drawing, changed, result, say);
+  const reading = "reading" in drawing ? drawing.reading : undefined;
+  const readingNotices =
+    reading && drawing.truncated
+      ? noticesOf(
+          {
+            truncated: false,
+            issues: drawing.issues?.filter((issue) => issue.reason !== "shared"),
+            ...(reading.notice ? { layerNotice: reading.notice } : {}),
+          },
+          changed,
+          result,
+          say,
+        )
+      : undefined;
   let drawn = drawing;
   if (drawing.kind === "grid" || drawing.kind === "pivot") {
     const sourceFields = fieldRules(result.columns, columnSettingsOf(resolved.settings), {
@@ -158,7 +174,16 @@ export function drawWith(
       ...exactRules(result, sourceFields, context.locale),
       ...drawing.fields.slice(rules.length),
     ];
-    drawn = drawing.kind === "grid" ? { ...drawing, fields, sourceFields } : { ...drawing, fields };
+    drawn =
+      drawing.kind === "grid"
+        ? { ...drawing, fields, sourceFields }
+        : {
+            ...drawing,
+            fields,
+            ...(reading
+              ? { sourceFields: [...sourceFields, ...drawing.fields.slice(rules.length)] }
+              : {}),
+          };
   }
   return {
     type,
@@ -166,6 +191,7 @@ export function drawWith(
     issues: resolved.issues,
     changed,
     notices,
+    ...(readingNotices ? { readingNotices } : {}),
     stats,
     drawing: described(drawn, notices),
   };

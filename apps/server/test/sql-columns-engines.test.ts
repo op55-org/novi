@@ -17,7 +17,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { questions } from "../src/db/schema.ts";
 import { type Activity, activityWorld } from "./support/activity.ts";
-import { answer, makeLink } from "./support/public-links.ts";
+import { answer, makeLink, refuseRepeatedLink } from "./support/public-links.ts";
 import { runEvents, runResult } from "./support/sample-world.ts";
 
 let world: Awaited<ReturnType<typeof activityWorld>>;
@@ -215,7 +215,9 @@ async function reports(datasourceId: string, change: Change) {
   const start = first.find((e) => e.type === "window");
   if (!start?.next) throw Error(JSON.stringify(failure(first) ?? "Expected a second window"));
   const next = () => win(start.next, start.reading.token);
-  const visitor = await published(builder);
+  const repeated = original.columns.filter((c) => c.reportedName === "orders").length > 1;
+  if (repeated) await refuseRepeatedLink(world.admin, builder);
+  const visitor = repeated ? null : await published(builder);
   return {
     id,
     builder,
@@ -394,7 +396,13 @@ for (const engine of [
               engine === "clickhouse" && name === "dotted" ? refuse : verdicts[name]
             )[index];
             spy.mockClear();
-            const got = await report.read[path]();
+            const read = report.read[path];
+            if (!read) {
+              expect(path).toBe("visitor");
+              expect(verdict).toBe("refuse");
+              continue;
+            }
+            const got = await read();
             const values = change.field ? [150, 150] : orders;
             if (!Array.isArray(got)) {
               if (verdict === "refuse")
@@ -469,17 +477,18 @@ for (const engine of [
               expect(await guest()).toMatchObject({ data: [change.after.orders] });
             } else if (name === "decimal") {
               expect(result(await run(report.builder))?.data).toEqual([[301]]);
-              expect(await report.visitor()).toMatchObject({ data: [[301]] });
+              expect(await report.visitor?.()).toMatchObject({ data: [[301]] });
             } else if (name === "suffix") {
               expect(result(await run(report.builder))?.data).toEqual([[300]]);
-              expect(await report.visitor()).toMatchObject({ data: [[300]] });
+              expect(await report.visitor?.()).toMatchObject({ data: [[300]] });
             } else {
               expect(failure(await run(report.builder))).toMatchObject({
                 code: "invalid-query",
                 message: expect.stringMatching(/Activity.*Run .*again/),
                 details: { questionId: report.id },
               });
-              expect(await report.visitor()).toBe("This question cannot be shown.");
+              if (report.visitor)
+                expect(await report.visitor()).toBe("This question cannot be shown.");
             }
           }
         } finally {

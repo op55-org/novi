@@ -48,29 +48,6 @@ export function publishedColumns(
   return live.filter((c) => keys.has(c.name) && allowed.has(c.reportedName ?? c.name));
 }
 
-/** A direct SQL result has its own current types. Keep only exact, unambiguous
- * matches to the names reviewed, while the complete list is still available.
- */
-export function confirmedColumns<T extends { name: string }>(
-  confirmed: readonly string[],
-  columns: T[],
-  dialect: Dialect | null,
-): T[] {
-  const approved = counts(confirmed);
-  const names = columns.map((c) => c.name);
-  const qualified = dialect && changedQualifications(confirmed, names, dialect);
-  const seen = new Set<string>();
-  const kept = columns.filter(({ name }) => {
-    if (!approved.has(name)) return false;
-    if (approved.get(name) !== 1 || seen.has(name) || qualified?.has(name))
-      throw new NoviError("invalid-query", "The SQL did not return a single matching column.");
-    seen.add(name);
-    return true;
-  });
-  if (!kept.length) throw new NoviError("invalid-query", "The SQL returned no confirmed columns.");
-  return kept;
-}
-
 /**
  * Keep a real name for its sole output. A place gets an identity tied to
  * the ordered names, in a namespace escaped for real names. Keep an old

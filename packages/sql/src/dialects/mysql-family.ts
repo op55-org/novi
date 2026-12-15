@@ -687,6 +687,8 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
         sql`DATE_ADD(${local}, INTERVAL ${amount} ${raw(unit === "day" ? "DAY" : "MONTH")})`,
       addMinutes: (instant, minutes) => sql`DATE_ADD(${instant}, INTERVAL ${minutes} MINUTE)`,
       // Microseconds as an exact decimal: a division would keep four places (`div_precision_increment`).
+      epochMilliseconds: (value) =>
+        sql`FLOOR(TIMESTAMPDIFF(MICROSECOND, ${EPOCH}, ${value}) / 1000)`,
       epochSeconds: (value) => sql`(TIMESTAMPDIFF(MICROSECOND, ${EPOCH}, ${value}) * 0.000001)`,
       now: () => raw("UTC_TIMESTAMP(6)"),
       output: (value, time) =>

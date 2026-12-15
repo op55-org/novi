@@ -106,16 +106,13 @@ export interface VisualizationProps {
    */
   headerSort?: HeaderSort | undefined;
   /**
-   * How a table the row limit cut reads on: windows of the answer shown,
-   * which the page asks for. With it, a table whose answer the server says
-   * reads on (`ResultSet.readsOn`) is read in the database as the person
-   * scrolls, and one whose rows came in no particular order reads on once
-   * a header sorts it; one that cannot says why in its line. Without it
-   * (a page that cannot ask), a table cut short stays the rows it holds.
+   * Windows of the answer shown, where the page can ask for them. A
+   * drawing that reads on declares which cuts allow its own order. A
+   * drawing with no order can start a reading when a header sorts it.
    */
   reads?: TableReads | undefined;
   /**
-   * Hears whether a table that reads on is drawn, when that changes: its
+   * Hears when a drawing begins or ends a reading. Its
    * own line then says how many rows and since when, and the page's line
    * about the answer that was cut gives way to it.
    */
@@ -293,43 +290,44 @@ export const Visualization = memo(function Visualization({
     baseMapFailure,
   ]);
 
-  // A table the row limit cut, on a page that can ask for its windows: it reads on where the
-  // server says it can, or, where its rows came in no particular order, once a header sorts it.
+  // A drawing can order its own groups even if the answer had no order.
   // The sort chosen so is the table's view, which the page keeps (`TableReads.view`), or else
   // this drawing does.
   const [ownView] = useState(keptView);
   const kept = reads?.view ?? ownView;
   const keptVersion = useSyncExternalStore(kept.subscribe, kept.version);
   const pageOrder = orderKey(headerSort?.sorted ?? []);
-  const cutTable =
+  const cutDrawing =
     reads !== undefined &&
     state.kind === "draw" &&
     outcome?.status === "drawn" &&
-    outcome.drawn.drawing.kind === "grid" &&
+    "reading" in outcome.drawn.drawing &&
+    outcome.drawn.drawing.reading &&
     outcome.drawn.drawing.truncated
-      ? state.result
+      ? outcome.drawn.drawing.reading
       : null;
-  const readsOn = cutTable?.readsOn;
+  const cutResult = cutDrawing && state.kind === "draw" ? state.result : null;
+  const readsOn = cutDrawing?.allowed;
   // As the view was last kept or chosen, over the page's order, of columns the answer has.
   const sortedFirst = useMemo(() => {
-    const view = cutTable === null ? null : kept.current();
-    if (cutTable === null || view === null || view.over !== pageOrder) return undefined;
+    const view = cutDrawing === null ? null : kept.current();
+    if (cutDrawing === null || view === null || view.over !== pageOrder) return undefined;
     if (view.sort.length === 0) return undefined;
-    const names = new Set(cutTable.columns.map((column) => column.name));
+    const names = new Set(cutResult?.columns.map((column) => column.name));
     return view.sort.every((each) => names.has(each.column)) ? view.sort : undefined;
-  }, [cutTable, kept, keptVersion, pageOrder]);
+  }, [cutDrawing, cutResult, kept, keptVersion, pageOrder]);
   const reading = useMemo((): TableReading | undefined => {
-    if (cutTable === null || reads === undefined) return undefined;
+    if (cutDrawing === null || reads === undefined) return undefined;
     if (readsOn === true) return { reads };
     if (sortedFirst !== undefined && readsOn?.code === NO_ORDER)
       return { reads, sort: sortedFirst };
     return undefined;
-  }, [cutTable, reads, readsOn, sortedFirst]);
+  }, [cutDrawing, reads, readsOn, sortedFirst]);
   // Rows in no particular order, under headers that are the table's own: a header sorts them
   // in the database, which is when the table reads on.
   const drawnHeaderSort = useMemo((): HeaderSort | undefined => {
     if (
-      cutTable === null ||
+      cutDrawing === null ||
       reads === undefined ||
       reading !== undefined ||
       readsOn === undefined ||
@@ -343,7 +341,7 @@ export const Visualization = memo(function Visualization({
       sorted: headerSort?.sorted ?? [],
       onSort: (sort) => kept.choose(pageOrder, sort),
     };
-  }, [cutTable, reads, reading, readsOn, headerSort, kept, pageOrder]);
+  }, [cutDrawing, reads, reading, readsOn, headerSort, kept, pageOrder]);
   const isReading = reading !== undefined;
   const latestOnReading = useRef(onReading);
   latestOnReading.current = onReading;
@@ -548,7 +546,10 @@ export const Visualization = memo(function Visualization({
         );
       } else if (module.status === "ready") {
         const { DrawingView } = module.value;
-        notices = readingNotices(outcome.drawn.notices, reading !== undefined, readsOn);
+        notices =
+          reading && outcome.drawn.readingNotices
+            ? outcome.drawn.readingNotices
+            : readingNotices(outcome.drawn.notices, readsOn);
         if (
           drawnKind === "chart" &&
           omissions?.result === result &&
@@ -560,6 +561,7 @@ export const Visualization = memo(function Visualization({
           <DrawingView
             describedBy={notices.length > 0 ? noticeId : undefined}
             drawn={outcome.drawn}
+            notices={notices}
             result={state.result}
             label={label}
             size={size ?? { width: 0, height: 0 }}
@@ -599,16 +601,12 @@ const EMPTY: StoredSettings = {};
 const NO_ORDER = "no-order";
 
 /**
- * A drawing's notices where its table may read on: a table that reads on
- * says how many rows in its own line, not that it shows the first ones;
- * one that cannot read on says why after saying it is cut short.
+ * A drawing that cannot read on says why after saying it is cut short.
  */
 function readingNotices(
   notices: readonly Notice[],
-  reading: boolean,
   readsOn: ResultSet["readsOn"],
 ): readonly Notice[] {
-  if (reading) return notices.filter((notice) => notice.kind !== "truncated");
   if (readsOn === undefined || readsOn === true) return notices;
   return notices.map((notice) =>
     notice.kind === "truncated" ? { ...notice, text: `${notice.text} ${readsOn.message}` } : notice,

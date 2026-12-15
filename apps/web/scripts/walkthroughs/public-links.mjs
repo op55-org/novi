@@ -13,6 +13,7 @@ const out = option("--out");
 mkdirSync(out, { recursive: true });
 const browser = await chromium.launch({ channel: "chrome" });
 const errors = [];
+const askingForValues = new WeakSet();
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const safe = (message) => message.replace(/novi_pub_[^\s"']+/g, "[address]");
 async function open(context, visitor = false) {
@@ -21,6 +22,12 @@ async function open(context, visitor = false) {
   page.on("pageerror", (error) => errors.push(safe(error.message)));
   page.on("console", (entry) => {
     if (!["warning", "error"].includes(entry.type())) return;
+    if (
+      entry.location().url.endsWith("/public-links/preview") &&
+      entry.text().includes("400") &&
+      askingForValues.delete(page)
+    )
+      return;
     if (entry.location().url.endsWith("/public/page") && entry.text().includes("404")) return;
     if (
       entry.text().includes("409") &&
@@ -202,6 +209,18 @@ async function walk(viewport) {
   const board = await send("dashboards", { name, collectionId });
   const sales = randomUUID(),
     notes = randomUUID();
+  const total = await send("questions", {
+    name: "All orders",
+    collectionId,
+    query: {
+      type: "native",
+      version: 1,
+      datasourceId,
+      language: "sql",
+      text: "select count(*) as order_count from orders",
+      tags: [],
+    },
+  });
   const layout = {
     revision: board.revision,
     name,
@@ -212,6 +231,17 @@ async function walk(viewport) {
     ],
     cards: [
       ...cards.map((c) => ({ ...c, tabId: sales })),
+      {
+        id: randomUUID(),
+        questionId: total.id,
+        kind: "question",
+        tabId: notes,
+        x: 0,
+        y: 4,
+        w: 12,
+        h: 4,
+        wiring: [],
+      },
       {
         id: randomUUID(),
         kind: "text",
@@ -258,7 +288,7 @@ async function walk(viewport) {
   };
   await share();
   await button(page, "Make a link").click();
-  await page.getByText(/Shop activity · 7 cards/).waitFor();
+  await page.getByText(/Shop activity · 8 cards/).waitFor();
   await page.getByLabel("Label", { exact: true }).fill("Board pack");
   const end = page.locator("input[type=date]");
   const confirmMake = button(page, "Make public link");
@@ -287,10 +317,11 @@ async function walk(viewport) {
   await measure(page, "refresh choices");
   await page.keyboard.press("Escape");
   const queries = page.locator(".sharing__summary details");
-  assert.equal(await queries.count(), 5);
+  assert.equal(await queries.count(), 1);
   assert.equal(await page.locator(".sharing__summary details[open]").count(), 0);
   await queries.first().locator("summary").click();
-  assert.match(await queries.first().locator("div").first().textContent(), /orders/i);
+  assert.equal(await queries.locator("strong").count(), 6);
+  assert.match(await queries.innerText(), /orders/i);
   await shot(page, "review");
   await button(page, "Make public link").click();
   await button(page, "Copy").waitFor();
@@ -439,7 +470,12 @@ async function walk(viewport) {
   await view.getByRole("tab", { name: "Notes" }).click();
   await view.getByRole("link", { name: "More" }).waitFor();
   await measure(view, "links");
-  const updated = view.waitForResponse((r) => r.url().endsWith("/public/run") && r.ok());
+  const updated = view.waitForResponse(
+    (r) =>
+      r.url().endsWith("/public/run") &&
+      r.ok() &&
+      cards.some((card) => card.id === r.request().postDataJSON().cardId),
+  );
   await view.getByRole("tab", { name: "Sales" }).click();
   await read(latest);
   assert.equal((await updated).request().postDataJSON().parameters.status, "Completed");
@@ -466,6 +502,14 @@ async function walk(viewport) {
   const takeover = page.getByRole("dialog", { name: "Make it mine" });
   await takeover.getByText(/Published by Kim Lane/).waitFor();
   assert.ok((await takeover.textContent()).includes(reference));
+  const contents = takeover.locator("details").filter({ hasText: "What this link shows" });
+  await contents.locator("summary").click();
+  assert.match(await contents.innerText(), /Go · https:\/\/example.com/);
+  assert.match(await contents.innerText(), /Orders by month/);
+  assert.match(await contents.innerText(), /select count\(\*\) as order_count from orders/);
+  await contents.getByText("order_count", { exact: true }).waitFor();
+  await shot(page, "takeover");
+  await contents.locator("summary").click();
   await replace();
   await conflict(takeover, "Make it mine");
   await entry.getByText(`Published by ${maker} on`).waitFor();
@@ -493,14 +537,12 @@ async function walk(viewport) {
     await view.goto(`/public#${made.token}`);
     await heading(title);
     await view.waitForLoadState("networkidle");
-    if (shotName === "unavailable")
-      await view.getByText("This question cannot be shown.").waitFor();
     await shot(view, shotName);
     await send(`public-links/${made.id}/stop`, { linkRevision: 1 });
   }
   await showQuestion(cards[3].questionId, "Orders by month", "question");
-  // The query is allowed, but the table it expects does not exist.
-  const missing = await send("questions", {
+  // A required value belongs to the review, never to the public address.
+  const required = await send("questions", {
     name: "Returned items",
     collectionId,
     query: {
@@ -508,14 +550,27 @@ async function walk(viewport) {
       version: 1,
       datasourceId,
       language: "sql",
-      tags: [],
-      text: "select * from missing_returns",
+      tags: [{ name: "place", displayName: "Region", kind: "value", type: "text" }],
+      text: "select {{place}} as region",
     },
   });
-  await showQuestion(missing.id, "Returned items", "unavailable");
+  await page.goto(`/question/${required.id}`);
+  if (phone) await button(page.getByRole("dialog", { name: "Region" }), "Close").click();
+  await button(page, "Share").first().click();
+  askingForValues.add(page);
+  await button(page, "Make a link").click();
+  const sqlReview = page.getByRole("dialog", { name: "Make public link" });
+  await sqlReview.getByLabel("Region", { exact: true }).fill("East");
+  await button(sqlReview, "Review SQL").click();
+  await sqlReview.getByText(/Region · East/).waitFor();
+  await sqlReview.getByText("What this link shows").click();
+  assert.match(await sqlReview.innerText(), /select \{\{place\}\} as region/);
+  await measure(page, "review-sql");
+  await shot(page, "review-sql");
+  await button(sqlReview, "Cancel").click();
   // The same address sees fresh rows and only the fields reviewed for it.
   const tableName = `Dispatches${viewport.width}`;
-  const upload = async (text, action) => {
+  const upload = async (text, action, expected) => {
     await page
       .getByLabel("Delimited text file")
       .setInputFiles({ name: tableName + ".csv", mimeType: "text/csv", buffer: Buffer.from(text) });
@@ -526,6 +581,8 @@ async function walk(viewport) {
       assert.match(words, /anyone with the public link/);
       assert.doesNotMatch(words, /Only administrators/);
       assert.ok(words.includes(uploadLink.reference));
+      assert.match(words, expected);
+      assert.match(words, /Questions and cards that read this table/);
       await shot(page, "upload-review");
     }
     await button(page, action).click();
@@ -556,9 +613,15 @@ async function walk(viewport) {
     ends: null,
     lifetime: 60,
   });
-  await page.goto(`/upload?table=${table.id}`);
-  await button(page, "Replace rows").click();
-  await upload("region,units,internal_note\nEast,23,private_value", "Replace rows");
+  const replaceRows = async (text, expected) => {
+    await page.goto(`/upload?table=${table.id}`);
+    await button(page, "Replace rows").click();
+    await upload(text, "Replace rows", expected);
+  };
+  await replaceRows(
+    "region,units,internal_note\nEast,23,private_value",
+    /internal_note stays private/,
+  );
   const exposed = async (approved) => {
     const response = view.waitForResponse((r) => r.url().endsWith("/public/run"));
     if (approved) await view.reload();
@@ -579,6 +642,20 @@ async function walk(viewport) {
   await button(review, "Publish changes").click();
   await review.waitFor({ state: "hidden" });
   await exposed(true);
+  await replaceRows(
+    "region,internal_note\nEast,private_value",
+    /Links will lose.*units.*show fewer/,
+  );
+  await replaceRows(
+    "region,units,internal_note\nEast,95,private_value",
+    /Links will show values.*units/,
+  );
+  await view.reload();
+  await view.getByText("95", { exact: true }).first().waitFor();
+  await replaceRows("other\nWest", /questions cannot be shown/);
+  await view.reload();
+  await view.getByText("This question cannot be shown.").first().waitFor();
+  await shot(view, "unavailable");
   await send(`public-links/${uploadLink.id}/stop`, { linkRevision: 2 });
   assert.deepEqual(small, []);
   await guest.close();

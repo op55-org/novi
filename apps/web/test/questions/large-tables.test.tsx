@@ -1001,3 +1001,238 @@ describe("a table the row limit cut", () => {
     await waitFor(() => expect(waiting?.aborted).toBe(true));
   });
 });
+
+describe("a pivot the row limit cut", () => {
+  useBoxes(1200, 800);
+  function tickets(
+    readsOn: ResultSet["readsOn"] = true,
+    measure: ResultColumn["baseType"] = "integer",
+    truncated = true,
+  ) {
+    const { api } = shop();
+    const columns = [
+      ...COLUMNS,
+      { ...column("amount", "Amount", "aggregation", measure), additive: measure === "integer" },
+    ];
+    const rows = ALL.map((row) => ({ ...row, amount: measure === "integer" ? row.id : "value" }));
+    const windows = new WindowsFixture({ columns, rows });
+    api.windows = windows;
+    api.questions.set(ID, {
+      ...savedQuestion(ID, "Tickets", ordersQuery()),
+      visualization: {
+        type: "pivot",
+        settings: { rows: "id", pivot: "status", measures: ["amount"], totals: true },
+      },
+    });
+    api.answer = () => ({
+      ...resultOf(
+        columns,
+        rows.slice(0, truncated ? LIMIT : 20).map((row) => [row.id, row.status ?? "", row.amount]),
+      ),
+      truncated,
+      readsOn,
+    });
+    return { api, windows };
+  }
+  it.each(["no-order", "unsortable"])(
+    "orders its own groups, even for %s, and keeps a cell sort on Refresh",
+    async (code) => {
+      const { api, windows } = tickets({ code, message: "Rows cannot be read in this order." });
+      openQuestion(api, `/question/${ID}`);
+      expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
+      const answer = await answerRegion();
+      expect(answer.textContent).not.toContain("Rows cannot be read");
+      expect(answer.textContent).toContain("3,000 rows");
+      expect(windows.asked.slice(0, 3).map((a) => a.window.part)).toEqual([
+        "across",
+        "totals",
+        "pivot",
+      ]);
+      press(header("Paid"));
+      await waitFor(async () => expect((await idsShown()).slice(0, 3)).toEqual(["1", "4", "7"]));
+      const before = windows.asked.length;
+      fireEvent.click(within(answer).getByRole("button", { name: "Refresh" }));
+      await waitFor(() =>
+        expect(
+          windows.asked
+            .slice(before)
+            .some(
+              (ask) =>
+                ask.fresh &&
+                ask.window.part === "pivot" &&
+                ask.view.pivot?.sort[0]?.by.kind === "cell",
+            ),
+        ).toBe(true),
+      );
+      expect((await idsShown()).slice(0, 3)).toEqual(["1", "4", "7"]);
+    },
+  );
+  it("keeps whole answers and text cells in the page and explains the cut", async () => {
+    const { api } = tickets(true, "string");
+    openQuestion(api, `/question/${ID}`);
+    await screen.findByText(/A pivot with text or yes and no/, { selector: ".viz__notice" });
+    expect(api.windowCalls).toHaveLength(0);
+  });
+  it("keeps a complete pivot in the page", async () => {
+    const { api } = tickets(true, "integer", false);
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    expect(api.windowCalls).toHaveLength(0);
+  });
+  it.each(["limited", "several-sources", "language"])(
+    "gives the table's reason for %s",
+    async (code) => {
+      const { api } = tickets({ code, message: "This question cannot read on." });
+      openQuestion(api, `/question/${ID}`);
+      await screen.findByText(/This question cannot read on/, { selector: ".viz__notice" });
+      expect(api.windowCalls).toHaveLength(0);
+    },
+  );
+  it("shows the window's wait, then its work, and clears an abandoned wait", async () => {
+    const { api, windows } = tickets();
+    api.heartbeats = [{ type: "heartbeat", state: "waiting" }];
+    const first = windows.hold();
+    openQuestion(api, `/question/${ID}`);
+    await lineSays(/Waiting for other questions to finish/);
+    const next = windows.hold();
+    api.heartbeats = [{ type: "heartbeat", state: "running" }];
+    first();
+    await lineSays(/Running in the database/);
+    next();
+    await idsShown();
+    const answer = await answerRegion();
+    await waitFor(() =>
+      expect(windows.asked.filter((a) => a.window.part === "pivot").length).toBeGreaterThan(1),
+    );
+    expect(answer.querySelector(".viz__footer")?.textContent).not.toMatch(/Waiting for|Running in/);
+    const held = windows.hold();
+    api.heartbeats = [{ type: "heartbeat", state: "waiting" }];
+    press(header("Paid"));
+    await lineSays(/Waiting for other questions to finish/);
+    api.heartbeats = [];
+    press(header("Shipped"));
+    await waitFor(async () => expect((await idsShown()).slice(0, 3)).toEqual(["2", "5", "8"]));
+    expect(answer.querySelector(".viz__footer")?.textContent).not.toMatch(/Waiting for/);
+    held();
+  });
+
+  it("gives the engine restart message and retries the pivot against the same question", async () => {
+    const { api, windows } = tickets();
+    const restart =
+      "This data source’s engine was restarted. Run the question again. If it keeps happening, narrow the question or ask an administrator to check the engine’s memory limit.";
+    windows.fail(new NoviError("query-failed", restart));
+    openQuestion(api, `/question/${ID}`);
+    const notice = await noticeShown();
+    expect(notice.words).toBe(`Some rows could not be read. ${restart}`);
+    expect(notice.button?.textContent).toBe("Retry");
+    if (notice.button) fireEvent.click(notice.button);
+    expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
+  });
+
+  it("offers Retry for a network failure, and Refresh for a reading that expired", async () => {
+    const { api, windows } = tickets();
+    windows.fail(new NoviError("unavailable", "The connection broke."));
+    openQuestion(api, `/question/${ID}`);
+    const failure = await noticeShown();
+    expect(failure.button?.textContent).toBe("Retry");
+    if (failure.button) fireEvent.click(failure.button);
+    await idsShown();
+    windows.expireAll();
+    const grid = within(await answerRegion()).getByRole("grid");
+    grid.focus();
+    fireEvent.keyDown(grid, { key: "End", ctrlKey: true });
+    const expired = await noticeShown();
+    expect(expired.words).toContain("These rows are out of date.");
+    expect(expired.button?.textContent).toBe("Refresh");
+  });
+  it.each(["stale revision", "lost access", "unreachable window"])(
+    "handles %s between pivot pages as it does between table pages",
+    async (change) => {
+      const { api, windows } = tickets();
+      openQuestion(api, `/question/${ID}`);
+      await idsShown();
+      await waitFor(() =>
+        expect(windows.asked.filter((a) => a.window.part === "pivot").length).toBeGreaterThan(1),
+      );
+      const revision = api.questions.get(ID)?.revision ?? 0;
+      const far =
+        "The data source cannot reach these rows from the last ones read. Scroll to them from the rows above, sort the other way, or filter the table.";
+      if (change === "stale revision") api.saveAsSomeoneElse(ID, { name: "Tickets, renamed" });
+      else if (change === "lost access")
+        api.tables = [{ ...orders, access: { level: "none", rowsLimited: false } }];
+      else windows.fail(new NoviError("invalid-request", far, { details: { reading: "too-far" } }));
+      const scroller = (await answerRegion()).querySelector<HTMLElement>(".hg-scroller");
+      if (!scroller) throw new Error("No scroller.");
+      scroller.scrollTop = 1500 * 40;
+      fireEvent.scroll(scroller);
+      const notice = await noticeShown();
+      if (change === "unreachable window") {
+        expect(notice.words).toBe(far);
+        expect(notice.button).toBeNull();
+        return;
+      }
+      expect(notice.words).toBe("These rows are out of date.");
+      expect(notice.button?.textContent).toBe("Refresh");
+      if (change === "lost access") {
+        await lineSays(/^You do not have access to the data this reads\. Ask an administrator/);
+      } else {
+        if (notice.button) fireEvent.click(notice.button);
+        await waitFor(() =>
+          expect(
+            api.windowCalls.some(
+              ({ body }) => body?.revision === revision + 1 && body?.reading === null,
+            ),
+          ).toBe(true),
+        );
+        await idsShown();
+      }
+    },
+  );
+  it("closes an open drill and takes no new clicks when the pivot goes out of date", async () => {
+    const { api, windows } = tickets();
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    const grid = within(await answerRegion()).getByRole("grid");
+    const explore = () => {
+      grid.focus();
+      fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
+      fireEvent.keyDown(grid, { key: "ArrowDown" });
+      fireEvent.keyDown(grid, { key: "Enter" });
+    };
+    const menu = { name: "Explore this value" };
+    explore();
+    expect(await screen.findByRole("menu", menu)).toBeDefined();
+    windows.expireAll();
+    const scroller = (await answerRegion()).querySelector<HTMLElement>(".hg-scroller");
+    if (!scroller) throw new Error("No scroller.");
+    scroller.scrollTop = 1500 * 40;
+    fireEvent.scroll(scroller);
+    expect((await noticeShown()).words).toBe("These rows are out of date.");
+    await waitFor(() => expect(screen.queryByRole("menu", menu)).toBeNull());
+    scroller.scrollTop = 0;
+    fireEvent.scroll(scroller);
+    await idsShown();
+    explore();
+    expect(screen.queryByRole("menu", menu)).toBeNull();
+  });
+
+  it("disowns a late sort while a second sort answers", async () => {
+    const { api, windows } = tickets();
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    await waitFor(() =>
+      expect(windows.asked.filter((a) => a.window.part === "pivot").length).toBeGreaterThan(1),
+    );
+    const first = windows.hold();
+    const count = api.windowCalls.length;
+    press(header("Paid"));
+    await waitFor(() => expect(api.windowCalls.length).toBeGreaterThan(count));
+    const signal = api.fetch.mock.calls
+      .filter(([url]) => String(url).endsWith("/window"))
+      .at(-1)?.[1]?.signal;
+    press(header("Shipped"));
+    await waitFor(() => expect(signal?.aborted).toBe(true));
+    first();
+    await waitFor(async () => expect((await idsShown()).slice(0, 3)).toEqual(["2", "5", "8"]));
+  });
+});

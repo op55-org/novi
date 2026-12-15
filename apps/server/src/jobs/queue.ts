@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import { type Json, NoviError, newId } from "@novi/core";
 import { and, asc, eq, inArray, lt, lte, or, sql } from "drizzle-orm";
+import { inTexts } from "../db/arrays.ts";
 import type { Database, Executor } from "../db/database.ts";
 import { jobs } from "../db/schema.ts";
 import type { Clock } from "../platform/clock.ts";
@@ -82,6 +83,8 @@ export interface EnqueueOptions {
 }
 
 export interface RegisterOptions {
+  /** When present, reserve this many workers for the kind, beside the default worker. */
+  concurrency?: number;
   /** How long one run may take before its signal aborts; 15 minutes when absent. */
   timeoutMs?: number;
 }
@@ -162,6 +165,9 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
   const handlers = new Map<string, { handler: JobHandler; timeoutMs: number }>();
   const schedules: { name: string; everyMs: number; task: () => Promise<void>; nextAt: number }[] =
     [];
+  const separate = new Map<string, number>();
+  const active = new Set<Promise<number>>();
+  const busy = new Map<string | null, number>();
   let timer: NodeJS.Timeout | null = null;
   let running: Promise<unknown> = Promise.resolve();
   let stopped = false;
@@ -223,13 +229,23 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
     }
   }
 
-  async function claim() {
+  async function claim(kind?: string | null) {
     const now = clock.now();
     await reclaimExpired(now);
     const next = db
       .select({ id: jobs.id })
       .from(jobs)
-      .where(and(eq(jobs.status, "queued"), lte(jobs.runAt, now)))
+      .where(
+        and(
+          eq(jobs.status, "queued"),
+          lte(jobs.runAt, now),
+          kind === undefined
+            ? undefined
+            : kind === null
+              ? sql`not (${inTexts(jobs.kind, [...separate.keys()])})`
+              : eq(jobs.kind, kind),
+        ),
+      )
       .orderBy(asc(jobs.runAt), asc(jobs.id))
       .limit(1)
       .for("update", { skipLocked: true });
@@ -292,8 +308,8 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
     }
   }
 
-  async function runNext(): Promise<boolean> {
-    const job = await claim();
+  async function runNext(kind?: string | null): Promise<boolean> {
+    const job = await claim(kind);
     if (!job) return false;
     const token = job.claimToken;
     if (token === null) throw new Error("A claimed job has no claim token.");
@@ -401,7 +417,13 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
     return true;
   }
 
-  async function runDue(): Promise<number> {
+  async function drain(kind: string | null) {
+    let count = 0;
+    while (!stopped && (await runNext(kind))) count++;
+    return count;
+  }
+
+  async function runDue(wait = true): Promise<number> {
     if (deps.ready) {
       const schema = await deps.ready();
       if (!schema.ok) {
@@ -422,9 +444,22 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
         logger.warn("A schedule failed.", { schedule: schedule.name, error });
       }
     }
-    let count = 0;
-    while (!stopped && (await runNext())) count++;
-    return count;
+    // Poll on schedule even when every worker of one kind is occupied.
+    const launched: Promise<number>[] = [];
+    for (const [kind, limit] of [[null, 1] as const, ...separate]) {
+      for (let slot = busy.get(kind) ?? 0; slot < limit; slot++) {
+        busy.set(kind, slot + 1);
+        const task = drain(kind).finally(() => {
+          busy.set(kind, (busy.get(kind) ?? 1) - 1);
+          active.delete(task);
+        });
+        active.add(task);
+        launched.push(task);
+        if (!wait)
+          void task.catch((error: unknown) => logger.error("The job runner failed.", { error }));
+      }
+    }
+    return wait ? (await Promise.all(launched)).reduce((a, b) => a + b, 0) : 0;
   }
 
   return {
@@ -444,6 +479,11 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
     },
     register(kind, handler, options = {}) {
       if (handlers.has(kind)) throw new Error(`Jobs of kind "${kind}" already have a handler.`);
+      if (options.concurrency !== undefined) {
+        if (!Number.isSafeInteger(options.concurrency) || options.concurrency < 1)
+          throw new Error("Choose a positive whole number of workers.");
+        separate.set(kind, options.concurrency);
+      }
       handlers.set(kind, { handler, timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS });
     },
     schedule(name, everyMs, task) {
@@ -455,7 +495,7 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
       stopped = false;
       if (stopping.signal.aborted) stopping = new AbortController();
       const tick = () => {
-        running = runDue()
+        running = runDue(false)
           .catch((error: unknown) => logger.error("The job runner failed.", { error }))
           .finally(() => {
             if (!stopped) timer = setTimeout(tick, pollMs);
@@ -468,6 +508,7 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
       if (timer) clearTimeout(timer);
       stopping.abort(new RunEnded("stopping", "The server stopped while it ran."));
       await running;
+      await Promise.allSettled(active);
     },
   };
 }

@@ -7,6 +7,7 @@ that prove it works.
 - [Adding a chart type](#adding-a-chart-type)
 - [Adding a data source engine](#adding-a-data-source-engine)
 - [Adding a sign-in provider](#adding-a-sign-in-provider)
+- [Adding a channel](#adding-a-channel)
 - [Adding a tool for agents](#adding-a-tool-for-agents)
 
 ## Adding a chart type
@@ -302,6 +303,14 @@ the input:
 | `pivot` | A crosstab of two groupings | Herceg's pivot grid |
 | `tile` | A number, a trend, or a progress bar | Novi |
 | `element` | Anything else: the visualization draws itself | Its renderer (below) |
+
+A grid or pivot drawing may supply `reading` for an answer the row
+limit cut. Set `allowed` from `result.readsOn` and the requirements of
+the drawing, and `notice` to what differs while reading. The page
+decides whether it has a window route and a current answer. Keep the
+bounded drawing usable without a route. The source, refusals and
+translation of a grid query to a view live in `packages/viz`. See
+[Large tables](architecture.md#large-tables).
 
 ### What a click stands for
 
@@ -2053,6 +2062,48 @@ one that reads each request (a trusted proxy header) a
 - `docs/running.md`: under [Single sign-on](running.md#single-sign-on),
   each setting of its form, what to register at the provider, and where
   common providers put groups.
+
+## Adding a channel
+
+Write a module under `apps/server/src/channels/` implementing `Channel`
+from `registry.ts`. Add one entry to `builtinChannels`. A build or test can
+also pass a registry to `createApp`. Use a stable id and a name people
+will recognize. Shared forms, settings, subscriptions and workers read
+the registry.
+
+- Declare a core `FormSpec`. Use secret controls for credentials. Include
+  every field capable of changing the destination or account in
+  `resetOn`. The settings service encrypts secrets, supplies unchanged
+  ones and refuses to move them to a different destination.
+- In `check`, parse the whole form, apply defaults and refuse invalid
+  combinations with an actionable `NoviError`. Return only the declared
+  fields. The successful test saves exactly that configuration.
+- In `destination`, choose a reachable destination from the identity
+  facts access supplies. Return null if the evidence is insufficient.
+  Use the same rule in `test` for the administrator testing the form.
+- In `open`, create one sending. Its `send` receives a destination and
+  the authorized report. Format its parts, escape untrusted text, size
+  the finished message and offer a way to stop using the supplied
+  token. Use the delivery id for retries. Its `close` releases resources.
+  Use the outbound module for every connection, including upgrades.
+  Honor the signal, bound silence and total time, and verify the
+  original host on a secured socket.
+- Report text arrives through `messageText` in `subscriptions/text.ts`.
+  Use it for text the channel adds too. It removes C0 controls except
+  tabs and intentional line feeds, DEL and C1. It turns carriage returns,
+  U+2028 and U+2029 into spaces or, for multiline text, line feeds.
+  Keep subjects, labels and picture alternatives on one line. Escape
+  text for the destination format after this step. Write the parsed
+  address and isolate the label's writing direction from its destination.
+- Return after acceptance. Translate failures to safe messages and a
+  fixed failure kind. Keep addresses, secrets, protocol replies and
+  bodies out of logs. Test against a local stand-in with refusal, time
+  limit, cancellation, credential changes and a repeated delivery.
+
+The [report reader](architecture.md#subscriptions) supplies the view a
+person may receive. A destination with no installation user needs a
+separate decision about what was published to it. Never substitute the
+subscription owner as the reader.
 
 ## Adding a tool for agents
 

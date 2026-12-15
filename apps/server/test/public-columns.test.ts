@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { syncDatasource } from "../src/datasources/sync.ts";
 import { publicLinks, questions } from "../src/db/schema.ts";
 import { documentOf } from "./support/dashboards.ts";
-import { answer, makeLink, sharing } from "./support/public-links.ts";
+import { answer, makeLink, refuseRepeatedLink, sharing } from "./support/public-links.ts";
 import { buildSampleWorld, runError, runResult, type SampleWorld } from "./support/sample-world.ts";
 
 describe("a published dashboard built on saved SQL", () => {
@@ -277,9 +277,11 @@ describe("a published dashboard built on saved SQL", () => {
             ];
       expect(await read()).toMatchObject({ data: expected });
       expect(await read()).toMatchObject({ fromCache: true, data: expected });
-      expect((await admin.ok(publicLinkRoutes.list, { query: target })).links[0]?.changed).toBe(
-        true,
-      );
+      // Share offers an explicit review. Only that review can discover a changed view.
+      expect((await admin.ok(publicLinkRoutes.list, { query: target })).links[0]).toMatchObject({
+        changed: false,
+        hasSql: true,
+      });
       const review = await admin.ok(publicLinkRoutes.preview, {
         body: { ...target, linkId: link.id },
       });
@@ -311,12 +313,7 @@ describe("a published dashboard built on saved SQL", () => {
       stages: [{ fields: [col(key)] }],
     });
     expect((await signed(id)).data).toEqual([[20]]);
-    const link = await makeLink(admin, { kind: "question", id });
-    const visitor = world.server.client();
-    const page = await visitor.ok(visitorRoutes.page, {}, link.options);
-    expect(await answer(visitor, link, page.publicationId, page.publicationId)).toBe(
-      "This question cannot be shown.",
-    );
+    await refuseRepeatedLink(admin, id);
   });
 
   it("refuses a confirmed name repeated by the engine", async () => {
@@ -336,6 +333,19 @@ describe("a published dashboard built on saved SQL", () => {
       body: { kind: "question", id, linkId: link.id },
     });
     expect(duplicate.changes.join(" ")).toMatch(/repeats.*units/);
+    await admin.fails(
+      publicLinkRoutes.publish,
+      {
+        params: { id: link.id },
+        body: {
+          target: duplicate.target,
+          revision: duplicate.revision,
+          linkRevision: 1,
+          seal: duplicate.seal,
+        },
+      },
+      "invalid-query",
+    );
     const visitor = world.server.client();
     const page = await visitor.ok(visitorRoutes.page, {}, link.options);
     expect(await answer(visitor, link, page.publicationId, page.publicationId)).toBe(
@@ -506,6 +516,12 @@ describe("a published dashboard built on saved SQL", () => {
         copy: sql`jsonb_set(${publicLinks.copy}-'inputs'-'outputs'-'remembered','{version}','1')`,
       })
       .where(eq(publicLinks.id, link.id));
+    await world.server.start();
+    const warnings = world.server.logs.lines.filter((line) =>
+      String(line.msg).includes("public links"),
+    );
+    expect(warnings).toEqual([expect.objectContaining({ level: "warn", count: 1 })]);
+    expect(JSON.stringify(warnings)).not.toContain("Legacy");
     const visitor = world.server.client();
     await visitor.fails(visitorRoutes.page, {}, "not-found", link.options);
     for (const query of [target, {}]) {

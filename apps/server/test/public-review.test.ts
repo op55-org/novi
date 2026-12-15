@@ -239,6 +239,21 @@ describe("what the publication comparison covers", () => {
       expect(keys(question)).toEqual(["description", "id", "name", "query", "visualization"]);
   });
 
+  it("includes every destination, question and output in an unchanged takeover", () => {
+    const review = reviewQueries(before, before);
+    expect(review.changes).toEqual([]);
+    expect(review.contents.cards.map((card) => card.title)).toEqual([
+      "Sales",
+      "Orders · https://example.org/",
+      "Summary",
+    ]);
+    expect(review.contents.questions).toHaveLength(2);
+    expect(review.contents.questions.find((q) => q.native)).toMatchObject({
+      text: expect.stringContaining(sql.text),
+      outputs: ["region", "n"],
+    });
+  });
+
   it("shows the order of tabs and the destination of a link card as separate decisions", () => {
     const after = structuredClone(before);
     expect(reviewQueries(undefined, before).changes.join(" ")).toContain("https://example.org/");

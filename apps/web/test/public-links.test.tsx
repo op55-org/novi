@@ -13,7 +13,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../src/api/index.ts";
 import { PublicView } from "../src/features/public/PublicView.tsx";
-import { FakeNovi, openApp } from "./admin/harness.tsx";
+import { FakeNovi, me, openApp } from "./admin/harness.tsx";
 import { column, resultOf } from "./dashboards/harness.tsx";
 import { ordersQuery } from "./questions/fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./questions/harness.tsx";
@@ -31,6 +31,10 @@ const preview = {
   target,
   revision: 1,
   cards: 1,
+  contents: {
+    cards: [],
+    questions: [{ id: target.id, name, text: "select 2", native: true, outputs: ["2"] }],
+  },
   tables: ["Shop · Orders"],
   omitted: [],
   changes: [],
@@ -74,7 +78,15 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
   api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[3]]);
   const links = Array.isArray(existing) ? existing : existing ? [existing] : [];
   let sequence = Math.max(0, ...links.map((l) => Number.parseInt(l.reference.slice(1), 36)));
-  const state = { revision: 1, seal: preview.seal, allowed };
+  const state = { revision: 1, seal: preview.seal, allowed, required: false };
+  const reviewInputs = [
+    {
+      id: target.id,
+      name,
+      parameters: [{ name: "Region", id: "region", type: "text", slug: "region", required: true }],
+    },
+  ];
+  const reviewed = new Map<string, string>();
   const wire = new Wire(({ method, path, body, query }) => {
     if (admin && path === manage.settings.path)
       return ok({ version: 1, revision: 1, enabled: true, origins: [] });
@@ -92,10 +104,16 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     const seal = link ? `${link.id}.${link.revision}.${state.seal}`.slice(0, 64) : state.seal;
     if (path === manage.preview.path && body?.id === target.id && body.kind === target.kind) {
       if (body.linkId && !link) return refuse(404, "not-found", "This link has been stopped.");
+      const values = manage.preview.body?.parse(body).reviewValues;
+      if (state.required && !values?.[target.id]?.region)
+        return refuse(400, "invalid-request", "Choose values to review the SQL.", { reviewInputs });
+      const bound = values ? newId().replaceAll("-", "").repeat(2) : seal;
+      if (values) reviewed.set(bound, JSON.stringify(values));
       return ok({
         ...preview,
+        reviewValues: values,
         revision: state.revision,
-        seal,
+        seal: bound,
         link: link ? identity(link) : null,
         queries: preview.queries.map((q) => ({ ...q, before: link ? "select 1" : null })),
       });
@@ -107,7 +125,12 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       link.revision++;
       return ok({ ok: true });
     }
-    if (body?.seal !== seal || JSON.stringify(body.target) !== JSON.stringify(target))
+    const valid = state.required
+      ? typeof body?.seal === "string" &&
+        body.reviewValues &&
+        reviewed.get(body.seal) === JSON.stringify(body.reviewValues)
+      : body?.seal === seal && !body.reviewValues;
+    if (!valid || !body || JSON.stringify(body.target) !== JSON.stringify(target))
       return refuse(409, "conflict", "Review the changed question.");
     if (method === "POST" && path === manage.make.path && typeof body.label === "string") {
       if (typeof body.ends === "string" && body.ends <= new Date().toISOString().slice(0, 10))
@@ -116,6 +139,8 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       const reference = linkReference(++sequence);
       links.unshift({
         ...example,
+        maker: me().user.name,
+        makerId: me().user.id,
         id,
         reference,
         publishedAt: new Date().toISOString(),
@@ -128,13 +153,18 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     }
     if (
       link &&
-      path === (admin ? manage.takeOver : manage.publish).path.replace(":id", link.id) &&
+      [manage.takeOver, manage.publish].some(
+        (route) => path === route.path.replace(":id", link.id),
+      ) &&
       body.linkRevision === link.revision
     ) {
       link.revision++;
       link.publishedAt = new Date().toISOString();
       links.splice(links.indexOf(link), 1);
       links.unshift(link);
+      link.maker = me().user.name;
+      link.makerId = me().user.id;
+      link.needsReview = false;
       link.changed = false;
       return ok({ ok: true });
     }
@@ -146,6 +176,9 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
       String(url).includes("/public-links") ? wire.fetch(url, init) : other.fetch(url, init),
     );
+    // Direct API assertions can finish before Admin's initial requests.
+    // Keep the fake installed until the list has been requested.
+    await waitFor(() => expect(wire.callsTo("GET", /public-links$/)).toHaveLength(1));
     return { wire, state };
   }
   openQuestion(api, `/question/${target.id}`);
@@ -158,6 +191,71 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
 }
 describe("public links in Share", () => {
   useBoxes(1200, 800);
+  it("stops an observation and binds the values of the completed review to creation", async () => {
+    const { wire, state } = await share();
+    state.required = true;
+    const start = async (place: string) => {
+      fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+      fireEvent.change(await screen.findByLabelText("Region"), { target: { value: place } });
+      click("Review SQL");
+    };
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    fireEvent.change(await screen.findByLabelText("Region"), { target: { value: "Old" } });
+    const held = wire.hold("POST", /preview$/);
+    click("Review SQL");
+    await waitFor(() => expect(held.count()).toBe(1));
+    click("Stop");
+    held.end();
+    await start(" East ");
+    await screen.findByText(/Region · .*East/);
+    expect(screen.queryByText(/Region · Old/)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Stores" } });
+    click("Make public link");
+    await screen.findByDisplayValue(/public#novi_pub_test$/);
+    const sent = wire.callsTo("POST", /public-links$/)[0]?.body;
+    expect(sent?.reviewValues).toEqual({ [target.id]: { region: " East " } });
+    const changed = await wire.fetch(manage.make.path, {
+      method: "POST",
+      body: JSON.stringify({ ...sent, reviewValues: { [target.id]: { region: "Other" } } }),
+    });
+    expect(changed.status).toBe(409);
+  });
+  it("credits a creation to the acting administrator", async () => {
+    const { wire } = await share(true, { ...example }, true);
+    const made = await wire.fetch(manage.make.path, {
+      method: "POST",
+      body: JSON.stringify({
+        target,
+        revision: 1,
+        seal: preview.seal,
+        label: "Another",
+        lifetime: 60,
+        ends: null,
+      }),
+    });
+    const { id } = manage.make.response.parse(await made.json());
+    const list = manage.list.response.parse(await (await wire.fetch(manage.list.path)).json());
+    expect(list.links.find((row) => row.id === id)).toMatchObject({
+      maker: me().user.name,
+      makerId: me().user.id,
+    });
+  });
+  it("opens the exact closed address from Admin for review", async () => {
+    const { wire } = await share(
+      true,
+      [
+        { ...example, needsReview: true, makerId: me().user.id },
+        { ...example, id: newId(), reference: linkReference(2) },
+      ],
+      true,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Review and publish again" }));
+    await screen.findByText("Reads Shop · Orders");
+    expect(wire.callsTo("POST", /preview$/)[0]?.body).toMatchObject({
+      ...target,
+      linkId: example.id,
+    });
+  });
   it("does not list or offer links without permission", async () => {
     const { wire } = await share(false);
     expect(wire.calls.map((c) => c.path)).toEqual([manage.allowed.path]);
@@ -222,7 +320,7 @@ describe("public links in Share", () => {
   it("keeps each query folded until the publisher asks to see it", async () => {
     await share(true, { ...example });
     fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
-    const first = await screen.findByText(/Show query.*Monthly orders/);
+    const first = await screen.findByText("What this link shows");
     expect(first.closest("details")?.open).toBe(false);
     fireEvent.click(first);
     expect(first.closest("details")?.textContent).toContain("select 2");

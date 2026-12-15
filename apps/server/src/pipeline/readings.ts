@@ -77,6 +77,8 @@ export interface Reading {
    * expires it, so no table shows rows read under two policies.
    */
   policies: string;
+  /** The pivot and the exact ordered keys the page has read, including a partial list. */
+  pivot?: string;
 }
 
 /** What a window run reads, beside what the run reads. */
@@ -297,6 +299,7 @@ export function openReading(
     estimate: maybe("estimate"),
     columns,
     policies,
+    ...(typeof record.pivot === "string" ? { pivot: record.pivot } : {}),
   };
 }
 
@@ -356,6 +359,7 @@ export function readingOf(token: string, reading: Reading, maxSkipRows: number):
  */
 export function listOf(view: TableView, window: ViewWindow, order: ReadingOrder): string {
   if (window.part === "totals") return "totals";
+  if ("keys" in window) return `${window.part}:${digestOf(view.pivot)}`;
   if (window.part === "groups") return `groups:${digestOf(window.parent, view.groups ?? null)}`;
   const groupings = (view.groups?.by ?? []).slice(0, window.parent.length);
   return `rows:${digestOf(window.parent, order.keys, groupings)}`;
@@ -538,6 +542,56 @@ export function wholeTableEstimate(
   return whole.relation.rowEstimate ?? null;
 }
 
+/**
+ * The page carries the keys across. A digest in the reading binds them
+ * to the pivot, in order. A continuation may append only what the next
+ * window after the last key returns, even when the run's limit is small.
+ */
+export function checkPivotReading(reading: Reading, run: WindowRun): void {
+  const {
+    view: { pivot },
+    window,
+  } = run;
+  if (!pivot && !("keys" in window) && reading.pivot === undefined) return;
+  const wrong = () =>
+    new NoviError(
+      "invalid-request",
+      "This window does not belong to this pivot. Refresh the table.",
+    );
+  if (!pivot || !("keys" in window) || !window.keys || window.keys.length > pivot.maxKeys)
+    throw wrong();
+  if (window.part === "across") {
+    if (window.skip !== 0 || window.keys.length + window.limit !== pivot.maxKeys) throw wrong();
+    if (run.token === null && window.after === null && window.keys.length === 0) return;
+  }
+  const after = window.part === "across" ? window.after : null;
+  if (
+    run.token === null ||
+    reading.pivot !== digestOf(pivot, window.keys, after, window.part === "across")
+  )
+    throw wrong();
+}
+
+/** Bind the next part to these keys and, until the list is complete, its place. */
+export function keepPivotKeys(
+  reading: Reading,
+  run: WindowRun,
+  result: ResultSet,
+  end: Omit<ViewWindowEnd, "reading">,
+): void {
+  const {
+    view: { pivot },
+    window,
+  } = run;
+  if (!pivot || window.part !== "across") return;
+  const keys = [
+    ...window.keys,
+    ...Array.from({ length: result.rowCount }, (_, row) => valueAt(result.data[0] ?? [], row)),
+  ];
+  const more = end.more && keys.length < pivot.maxKeys;
+  reading.pivot = digestOf(pivot, keys, more ? end.next : null, more);
+}
+
 /** What `windowAnswer` needs of a window's run. */
 export interface WindowAnswerInput {
   run: WindowRun;
@@ -580,6 +634,18 @@ export function windowAnswer(
 ): { result: ResultSet; end: Omit<ViewWindowEnd, "reading"> } {
   const { run, built } = input;
   const window = run.window;
+  // Decimal projections are text only on the wire. Places need the
+  // original column name and type so the next comparison is numeric.
+  const names = built.decimals;
+  if (names?.size) {
+    read = {
+      ...read,
+      columns: read.columns.map((column) => {
+        const name = names.get(column.name);
+        return name === undefined ? column : { ...column, name, baseType: "decimal" as const };
+      }),
+    };
+  }
   if (window.part === "totals") return { result: read, end: { more: false, next: null } };
   const more = read.truncated;
   let next: string | null = null;
@@ -587,7 +653,7 @@ export function windowAnswer(
   if (more && read.rowCount > 0) {
     const indexOf = (name: string) => read.columns.findIndex((column) => column.name === name);
     const keyAt = built.keys.map((key) => indexOf(key.column));
-    const at = built.placeColumns.map(indexOf);
+    const at = built.placeColumns.map((name) => indexOf(names?.get(name) ?? name));
     const lossy = keyAt.some((index) => read.columns[index]?.lossy === true);
     if (lossy || keyAt.some((index) => index < 0) || at.some((index) => index < 0)) {
       stop =
@@ -598,10 +664,14 @@ export function windowAnswer(
         at.map((index) => valueAt(read.data[index] ?? [], row)),
       );
       const place = placeAfter(rows, types, input.place, window.skip, built.exact);
+      // Each pivot key is unique. A jump ending in a single row has
+      // passed exactly one equal row, even if the run kept only one.
+      const unique = "keys" in window && rows.length > 0;
+      const nextPlace = place ?? (unique ? placeAfter(rows, types, null, 0, built.exact) : null);
       if (placeStands(rows, types, input.place, built.exact)) stop = UNTOLD;
-      else if (place !== null && place.equal > input.maxSkipRows) stop = INDISTINCT;
-      else if (place !== null) {
-        next = sealPlace(input.secrets, input.readingId, input.list, place);
+      else if (nextPlace !== null && nextPlace.equal > input.maxSkipRows) stop = INDISTINCT;
+      else if (nextPlace !== null) {
+        next = sealPlace(input.secrets, input.readingId, input.list, nextPlace);
         if (next === null)
           stop =
             "This table cannot read on past these rows: the values it is sorted by are too long to mark where it stopped. Sort by another column, or filter the table.";
@@ -610,7 +680,7 @@ export function windowAnswer(
   }
   const end = { more, next, ...(stop === undefined ? {} : { stop }) };
   const result = withoutHidden(read, built.hidden);
-  if (window.part === "rows") return { result, end };
+  if (window.part === "rows" || "keys" in window) return { result, end };
 
   // A level of groups: its counts go to the answer, and its value under the grouping's name.
   const index = (name: string) => result.columns.findIndex((column) => column.name === name);

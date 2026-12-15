@@ -80,6 +80,7 @@ import { fieldValuesSource, useReportZone, type ValuesSource } from "../filters/
 import { History } from "../history/History.tsx";
 import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
 import { downloadRun, downloadSortOf, tableReads } from "../runs/index.ts";
+import { Subscribe, useSubscriptionEntry } from "../subscriptions/Subscribe.tsx";
 import {
   type KeptView,
   keptView,
@@ -158,6 +159,7 @@ import {
   DashboardRunner,
   type PlannedCard,
 } from "./runs.ts";
+import { savedValuesSource } from "./saved-values.ts";
 import { cardShape, phoneHeight } from "./shape.ts";
 import {
   clearStashedEdit,
@@ -1467,22 +1469,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       if (!parameter.values) return null;
       const savedParameter = parametersById.get(parameter.id);
       if (savedParameter && !editing) {
-        const others = Object.fromEntries(
-          Object.entries(runValues).filter(([id]) => id !== parameter.id),
-        );
-        return {
-          key: ["dashboard-values", dashboard.id, parameter.id, others],
-          whole: true,
-          list: (text, limit, signal) =>
-            call(
-              runRoutes.parameterValues,
-              {
-                params: { id: dashboard.id, parameterId: parameter.id },
-                body: { ...(text ? { search: text } : {}), limit, parameters: others },
-              },
-              { signal },
-            ),
-        };
+        return savedValuesSource(dashboard.id, parameter, runValues);
       }
       // While editing, a filter not saved yet lists the values of the first field it is wired to.
       for (const card of questionCards) {
@@ -1502,6 +1489,8 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   );
 
   // -- Sharing --
+  const subscribe = useSubscriptionEntry("dashboard", dashboard.id);
+  const [subscribing, setSubscribing] = useState(false);
   const [sharing, setSharing] = useState(false);
   /** The questions on it, as saved, that people who can open what `readers` can open could not. */
   const leftBehind = useCallback(
@@ -1675,6 +1664,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       />
       <Menu
         align="end"
+        onOpenChange={subscribe.onOpenChange}
         trigger={
           <IconButton
             label={
@@ -1687,6 +1677,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
           />
         }
         entries={[
+          { label: subscribe.label, onSelect: () => setSubscribing(true) },
           showHistory,
           { kind: "separator" },
           { kind: "label", label: t("Refresh automatically") },
@@ -2067,6 +2058,15 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
           }}
         />
       </FloatingContainer>
+      {subscribing ? (
+        <Subscribe
+          item={{ kind: "dashboard", id: dashboard.id }}
+          tabId={tabId}
+          parameters={draft.parameters}
+          values={values}
+          close={() => setSubscribing(false)}
+        />
+      ) : null}
       <ShareDialog
         open={sharing}
         onOpenChange={setSharing}

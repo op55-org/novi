@@ -17,16 +17,11 @@ export function registerSharing(router: Router, services: Services) {
   }));
   router.route(links.settings, ({ subject }) => requireLinks(services.db, subject, "switch"));
   router.route(links.configure, ({ actor, body }) => configure(services, actor, body));
-  router.route(links.list, ({ c, subject, query }) =>
-    listLinks(
-      services,
-      subject,
-      c.req.raw.signal,
-      query.kind ? { kind: query.kind, id: query.id } : undefined,
-    ),
+  router.route(links.list, ({ subject, query }) =>
+    listLinks(services, subject, query.kind ? { kind: query.kind, id: query.id } : undefined),
   );
   router.route(links.preview, ({ c, subject, body }) =>
-    preview(services, subject, body, c.req.raw.signal, body.linkId),
+    preview(services, subject, body, c.req.raw.signal, body.linkId, body.reviewValues),
   );
   router.route(links.make, async ({ c, actor, body }) => {
     const { id, token, reference } = await publish(services, actor, c.req.raw.signal, {

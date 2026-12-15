@@ -1,4 +1,5 @@
 import "./Link.css";
+import { linkDestination } from "@novi/core";
 import { createLink, type LinkComponent } from "@tanstack/react-router";
 import { ExternalLink as ExternalIcon } from "lucide-react";
 import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode, Ref } from "react";
@@ -22,16 +23,9 @@ export const Link: LinkComponent<typeof Anchor> = (props) => (
   <RouterAnchor preload="intent" {...props} />
 );
 
-/** The protocols a link from content may use. */
-const SAFE_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
-
-/** Whether a URL is one Novi will link to: http, https, or mailto. */
+/** Whether a URL is one Novi will link to. */
 export function isSafeUrl(url: string): boolean {
-  try {
-    return SAFE_PROTOCOLS.has(new URL(url).protocol);
-  } catch {
-    return false;
-  }
+  return linkDestination(url) !== null;
 }
 
 export interface ExternalLinkProps extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href"> {

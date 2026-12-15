@@ -9,10 +9,21 @@ import type {
   StructuredQuery,
   TableView,
   ViewAggregate,
+  ViewAggregateFunction,
   ViewGroupValue,
+  ViewPivot,
   ViewWindow,
 } from "@novi/core";
-import { call, col, identifierSchema, lit, QUERY_VERSION, viewGroups, viewSorts } from "@novi/core";
+import {
+  call,
+  col,
+  identifierSchema,
+  lit,
+  pivotColumns as namesOfPivot,
+  QUERY_VERSION,
+  viewGroups,
+  viewSorts,
+} from "@novi/core";
 import { z } from "zod";
 import { rowsOf } from "./describe.ts";
 import { valueConstant } from "./drills.ts";
@@ -65,7 +76,7 @@ const NUMBERS: ReadonlySet<BaseType> = new Set(["integer", "float", "decimal"]);
 
 /** Whether an aggregate's function applies to a column of the answer. */
 export function viewAggregates(
-  fn: "count" | "sum" | "avg" | "min" | "max",
+  fn: ViewAggregateFunction,
   column: Pick<QueryColumn, "baseType" | "name" | "kind" | "additive">,
 ): boolean {
   if (!identifierSchema.safeParse(column.name).success) return false;
@@ -79,6 +90,7 @@ export function viewAggregates(
       );
     case "avg":
       return NUMBERS.has(column.baseType);
+    case "only":
     case "min":
     case "max":
       return (
@@ -114,7 +126,10 @@ export function viewProblem(view: TableView, columns: readonly QueryColumn[]): V
       if (aggregate.of.kind === "rows") continue;
       const column = byName.get(aggregate.of.column);
       if (!column) return missing(aggregate.of.column);
-      if (!viewAggregates(aggregate.of.function, column))
+      if (
+        (aggregate.of.function === "only" && !view.pivot) ||
+        !viewAggregates(aggregate.of.function, column)
+      )
         return refuse(
           "invalid",
           `“${column.displayName}” cannot be totalled that way (${aggregate.of.function}).`,
@@ -122,6 +137,35 @@ export function viewProblem(view: TableView, columns: readonly QueryColumn[]): V
     }
     return null;
   };
+  if (view.pivot) {
+    const { by, across, aggregates: cells, sort, totals } = view.pivot;
+    if (
+      view.groups ||
+      view.totals ||
+      view.sort.length ||
+      by.length !== 1 ||
+      by[0]?.column === across.column
+    )
+      return refuse("invalid", "Choose one column down and a different one across.");
+    for (const grouping of [...by, across]) {
+      const column = byName.get(grouping.column);
+      if (!column) return missing(grouping.column);
+      if (!viewSorts(column))
+        return refuse("invalid", `“${column.displayName}” cannot group this pivot.`);
+    }
+    const problem = aggregates(cells);
+    if (problem) return problem;
+    const named = new Set(cells.map((each) => each.name));
+    for (const { by: key } of sort) {
+      if (key.kind === "grouping" && key.column !== by[0]?.column) return missing(key.column);
+      if (key.kind !== "grouping" && !named.has(key.name)) return missing(key.name);
+    }
+    if (
+      (totals.row || totals.columns) &&
+      cells.some(({ of }) => of.kind === "column" && of.function === "only")
+    )
+      return refuse("invalid", "Leave totals off when values do not add up.");
+  }
   if (view.groups) {
     const levels = new Set<string>();
     for (const grouping of view.groups.by) {
@@ -191,6 +235,8 @@ export interface ViewEngine {
   freeOrder: (table: RelationInfo) => readonly string[];
   /** How it compares text by its bytes. */
   textBytes: TextBytesSupport;
+  /** Whether grouped text has an exact order even without a stored byte order. */
+  groupedText?: boolean;
   /**
    * Whether it gives a time back exactly (`TimeDialect.exactTime` of
    * `@novi/sql`), so a place holds every key of its order rather than
@@ -304,6 +350,9 @@ export function readingOrder(
       "This question keeps only some of its rows, which can be different rows each time it runs, so the table cannot read on. Sort the question, or remove its limit.",
     );
   }
+  // A pivot reads groups in their own total order, even when the
+  // question's ungrouped rows would have no order at all.
+  if (view.pivot) return { keys: [], unique: true };
   let keys: ReadingKey[] = view.sort.map((sort) => ({
     column: sort.column,
     direction: sort.direction,
@@ -443,11 +492,24 @@ export const PLACE_BYTES_TEXT = "novi-place-bytes-text";
 /** Text compared by its bytes with text a place holds. */
 export const PLACE_BYTES_COMPARE = "novi-place-bytes-compare";
 
+/** The millisecond a pivot groups a time by, including times finer than shown. */
+export const VIEW_MILLISECOND = "novi-view-millisecond";
+
 /**
  * The functions only a window's query calls, which no question names:
  * resolved through `windowResolveOptions`, written by `@novi/sql`.
  */
 export const PLACE_FUNCTIONS: readonly FunctionDef[] = [
+  {
+    name: VIEW_MILLISECOND,
+    kind: "scalar",
+    category: "time",
+    displayName: "Millisecond",
+    description: "The instant as a result holds it, in epoch milliseconds.",
+    params: [{ name: "time", type: "temporal" }],
+    returns: "integer",
+    missing: "any",
+  },
   {
     name: PLACE_TEXT,
     kind: "scalar",
@@ -764,6 +826,8 @@ export interface WindowQuery {
   exact: boolean;
   /** The columns of the statement that are the place's alone, which the page is never sent. */
   hidden: string[];
+  /** Exact decimal projections, by the name carrying their text to their original name. */
+  decimals?: ReadonlyMap<string, string>;
   /** Rows the statement skips (`OFFSET`): the place's equal rows and the window's skip. */
   offset: number;
 }
@@ -784,7 +848,7 @@ export interface WindowSubject {
    * it reads back as the same time, so places hold times exactly and go on
    * past them, and how it compares text by its bytes.
    */
-  engine: Pick<ViewEngine, "textBytes" | "exactTimes" | "exactDecimals">;
+  engine: Pick<ViewEngine, "textBytes" | "exactTimes" | "exactDecimals" | "groupedText">;
 }
 
 /** The prefix of the columns a window's statement holds a key's place value in, beside its own. */
@@ -886,6 +950,8 @@ function aggregateExpr(aggregate: ViewAggregate): Expr {
  */
 export function windowQuery(subject: WindowSubject): WindowQuery | ViewRefusal | null {
   const { view, window, columns } = subject;
+  if (view.pivot) return pivotQuery(subject, view.pivot);
+  if ("keys" in window) return null;
   if (window.part === "totals") {
     const aggregations: NamedExpr[] = [
       { name: GROUP_ROWS, expr: call("count", []) },
@@ -1063,4 +1129,170 @@ export function windowQuery(subject: WindowSubject): WindowQuery | ViewRefusal |
   const places = placeColumnsOf(subject, ordered, keys, (key) => times.has(key.column), outputs);
   stages.push(ordered);
   return { query: sourceOf(subject, stages), keys, offset, ...places };
+}
+
+/**
+ * A pivot's keys across, its totals (including the two lengths), and a
+ * page of rows. Each page is one grouping down, with conditional inputs
+ * to the aggregates. Counts distinguish a missing value from no records.
+ * An unconditioned aggregate totals even the keys beyond the bound.
+ */
+function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | ViewRefusal | null {
+  const { window, columns, engine, place } = subject;
+  if (!("keys" in window) || window.keys === undefined || window.keys.length > pivot.maxKeys)
+    return null;
+  const down = columns.find((c) => c.name === pivot.by[0]?.column);
+  const across = columns.find((c) => c.name === pivot.across.column);
+  if (!down || !across) return null;
+  const names = namesOfPivot;
+  const bytes = (column: QueryColumn) => column.baseType === "string" && engine.textBytes !== "own";
+  if (engine.textBytes === null && !engine.groupedText && (bytes(down) || bytes(across)))
+    return refuse(
+      "unsortable",
+      "This database cannot tell these text values apart. Choose other groupings.",
+    );
+  const pivotValue = (column: QueryColumn) =>
+    WRITTEN_PLACES.has(column.baseType)
+      ? call(VIEW_MILLISECOND, [col(column.name)])
+      : col(column.name);
+  const exact = (column: QueryColumn) =>
+    bytes(column) ? call(PLACE_BYTES, [pivotValue(column)]) : pivotValue(column);
+  const matches = (key: ViewGroupValue): Expr | undefined => {
+    const value = pivotValue(across);
+    if (key === null) return call("is-null", [value]);
+    if (bytes(across))
+      return typeof key === "string"
+        ? call(PLACE_BYTES_COMPARE, [value, lit(key)], { operator: "=" })
+        : undefined;
+    const type = WRITTEN_PLACES.has(across.baseType) ? "integer" : across.baseType;
+    const constant = placeConstant(key, type, engine.exactDecimals !== false);
+    return constant && call("=", [value, constant]);
+  };
+  const countKeys = (column: QueryColumn) =>
+    call("+", [
+      call("count-distinct", [exact(column)]),
+      call("case", [
+        call("<", [call("count", [pivotValue(column)]), call("count", [])]),
+        lit(1),
+        lit(0),
+      ]),
+    ]);
+  const aggregations: NamedExpr[] = [];
+  const decimals = new Set<string>();
+  const hidden: string[] = [];
+  const measure = (name: string, aggregate: ViewAggregate, condition?: Expr) => {
+    const of = aggregate.of;
+    if (of.kind === "rows") {
+      aggregations.push({
+        name,
+        expr: condition ? call("count-if", [condition]) : call("count", []),
+      });
+      return;
+    }
+    const column = columns.find((each) => each.name === of.column);
+    if (!column) return;
+    const value = pivotValue(column);
+    const input = condition ? call("case", [condition, value]) : value;
+    // MIN and MAX skip missing values and compare in the stored numeric
+    // type. Equal endpoints are the only value, even for exact decimals.
+    const min = call("min", [input]);
+    const expr =
+      of.function === "only"
+        ? call("case", [call("=", [min, call("max", [input])]), min])
+        : call(of.function, [input]);
+    if (
+      column.baseType === "decimal" &&
+      engine.exactDecimals !== false &&
+      of.function !== "count" &&
+      of.function !== "avg"
+    )
+      decimals.add(name);
+    aggregations.push({ name, expr });
+  };
+  const summary = window.part === "totals";
+  const readingKeys = window.part === "across";
+  if (summary)
+    aggregations.push(
+      { name: names.rows, expr: countKeys(down) },
+      { name: names.across, expr: countKeys(across) },
+    );
+  if (!readingKeys && (!summary || pivot.totals.row)) {
+    for (const [index, key] of window.keys.entries()) {
+      const condition = matches(key);
+      if (!condition) return null;
+      if (!summary)
+        aggregations.push({ name: names.count(index), expr: call("count-if", [condition]) });
+      for (const [i, each] of pivot.aggregates.entries())
+        measure(names.cell(index, i), each, condition);
+    }
+    if (pivot.totals.columns)
+      for (const [i, each] of pivot.aggregates.entries()) measure(names.total(i), each);
+  }
+  const keys: ReadingKey[] = [];
+  const grouping = readingKeys ? across : down;
+  const grouped: Stage = { aggregations };
+  if (!summary) {
+    grouped.breakouts = [{ name: names.key, expr: pivotValue(grouping) }];
+    if (bytes(grouping)) grouped.breakouts.push({ name: "__bytes", expr: exact(grouping) });
+    if (grouping.baseType === "decimal" && engine.exactDecimals !== false) decimals.add(names.key);
+    if (!readingKeys) {
+      for (const { by, direction } of pivot.sort) {
+        if (by.kind === "grouping") {
+          keys.push({ column: names.key, direction, ...(bytes(grouping) ? { bytes: true } : {}) });
+          break;
+        }
+        const at = pivot.aggregates.findIndex((each) => each.name === by.name);
+        const aggregate = pivot.aggregates[at];
+        if (!aggregate) return null;
+        const index = by.kind === "cell" ? window.keys.indexOf(by.across) : -1;
+        let name = by.kind === "total" ? names.total(at) : names.cell(index, at);
+        // A sort may name a key past the columns shown, or a hidden total.
+        if (!aggregations.some((each) => each.name === name)) {
+          name = `__sort${keys.length}`;
+          const condition = by.kind === "cell" ? matches(by.across) : undefined;
+          if (by.kind === "cell" && !condition) return null;
+          measure(name, aggregate, condition);
+          hidden.push(name);
+        }
+        keys.push({ column: name, direction });
+      }
+    }
+    if (!keys.some((key) => key.column === names.key))
+      keys.push({
+        column: names.key,
+        direction: readingKeys ? pivot.acrossOrder : "asc",
+        ...(bytes(grouping) ? { bytes: true } : {}),
+      });
+  }
+  const outputs = [...(summary ? [] : [names.key]), ...aggregations.map((each) => each.name)];
+  const ordered: Stage = { fields: outputs.map((name) => col(name)) };
+  if (keys.length) ordered.orderBy = keys.map(orderOf);
+  if (place) {
+    const condition = placeCondition(keys, place, engine);
+    if (!condition) return null;
+    ordered.filters = [condition];
+  }
+  // Send exact digits after grouping and sorting. A place compares them as
+  // numbers in the stage above the grouping, before this projection.
+  const projected = new Map<string, string>();
+  if (decimals.size) {
+    ordered.custom = [...decimals].map((name, i) => {
+      const output = `__digits${i}`;
+      projected.set(name, output);
+      return { name: output, expr: call("to-text", [col(name)]) };
+    });
+    ordered.fields = outputs.map((name) => {
+      const output = projected.get(name);
+      return output ? { type: "custom", name: output } : col(name);
+    });
+  }
+  return {
+    query: sourceOf(subject, [grouped, ordered]),
+    keys,
+    hidden,
+    placeColumns: keys.map((key) => projected.get(key.column) ?? key.column),
+    decimals: new Map([...projected].map(([name, output]) => [output, name])),
+    exact: false,
+    offset: summary ? 0 : (place?.equal ?? 0) + window.skip,
+  };
 }

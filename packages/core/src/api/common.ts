@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { idSchema } from "../ids.ts";
+import { linkDestination } from "../link-destination.ts";
 import { heldAsName } from "../names.ts";
 
 /**
@@ -156,13 +157,6 @@ export const safeUrlSchema = z
   .string()
   .trim()
   .max(2000)
-  .refine(
-    (text) => {
-      try {
-        return ["http:", "https:", "mailto:"].includes(new URL(text).protocol);
-      } catch {
-        return false;
-      }
-    },
-    { message: "Links must start with http://, https://, or mailto:." },
-  );
+  .refine((text) => linkDestination(text) !== null, {
+    message: "Links must start with http://, https://, or mailto:.",
+  });

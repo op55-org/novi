@@ -467,7 +467,13 @@ export async function updateUser(
         .update(users)
         .set({
           // An address an administrator sets is theirs to vouch for.
-          ...(changes.email !== undefined ? { email: changes.email, emailVerified: true } : {}),
+          ...(changes.email !== undefined
+            ? {
+                email: changes.email,
+                emailVerified: true,
+                deliveryConfirmed: changes.email === current.email && current.deliveryConfirmed,
+              }
+            : {}),
           ...(changes.name !== undefined
             ? { name: changes.name, sortKey: nameSortKey(changes.name) }
             : {}),

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   AUDIENCE_NAMES,
   type CollectionAudience,
@@ -12,6 +13,7 @@ import {
   groupsThatCanSee,
   NoviError,
   nameSortKey,
+  type ParameterValues,
   resolveContentLevel,
   resolveSourceAccess,
   resolveTableAccess,
@@ -220,6 +222,46 @@ export class AccessChecker {
     return this.subject.type === "user" ? this.subject.link : undefined;
   }
 
+  /** The single item this recipient is reading. */
+  get report() {
+    return this.subject.type === "user" ? this.subject.report : undefined;
+  }
+
+  /** A report may open only its named item. The query scope follows dependencies separately. */
+  requireReportItem(kind: "dashboard" | "question", id: string) {
+    const target = this.report?.item;
+    if (target && (target.kind !== kind || target.id !== id)) throw unseen(kind);
+  }
+
+  /** A scheduled run may only start from a saved question the recipient saw on the item. */
+  requireReportRun(
+    kind: string,
+    origin: string,
+    questionId?: string,
+    dashboardId?: string,
+    revision?: number,
+    values: ParameterValues = {},
+  ) {
+    const report = this.report;
+    if (!report) return;
+    if (
+      !isDeepStrictEqual(report.parameters, values) ||
+      (kind === "subscription-csv" && !report.csv) ||
+      (kind !== "subscription" && kind !== "subscription-csv") ||
+      origin !== "saved" ||
+      !questionId ||
+      (report.item.kind === "question"
+        ? dashboardId !== undefined || questionId !== report.item.id
+        : dashboardId !== report.item.id) ||
+      !report.questions.has(questionId) ||
+      (revision !== undefined && report.questions.get(questionId) !== revision)
+    )
+      throw new NoviError(
+        "forbidden",
+        "This question is not in the report or changed while it was being read.",
+      );
+  }
+
   /** The agent acting for the person, when one is. */
   get invocation(): Invocation | null {
     return this.subject.type === "user" ? this.subject.invocation : null;
@@ -253,6 +295,7 @@ export class AccessChecker {
   #narrowContent(level: ContentLevel, path: readonly CollectionNode[]): ContentLevel {
     const invocation = this.invocation;
     if (this.link) return "none";
+    if (this.report) return level === "edit" ? "view" : level;
     if (!invocation) return level;
     if (!invocation.scopes.has("content:read")) return "none";
     const limit = invocation.collectionIds;
@@ -409,7 +452,7 @@ export class AccessChecker {
   }
 
   async #decideContentReach(need: "view" | "edit"): Promise<ContentReach> {
-    if (this.link) return { kind: "none" };
+    if (this.link || this.report) return { kind: "none" };
     const invocation = this.invocation;
     if (invocation) {
       if (!invocation.scopes.has("content:read")) return { kind: "none" };
@@ -491,7 +534,7 @@ export class AccessChecker {
   }
 
   async #decideDataReach(need: "view" | "query"): Promise<DataReach> {
-    if (this.link) return { kind: "every", within: [] };
+    if (this.link || this.report) return { kind: "every", within: [] };
     const within = this.invocation?.dataSourceIds ? [...this.invocation.dataSourceIds] : null;
     if (this.#personIsAdmin) return { kind: "every", within };
     const groupIds = [...this.#groupIds];
@@ -711,7 +754,9 @@ export class AccessChecker {
           datasourceId,
           table,
         );
-    return this.link && access.level === "query" ? { ...access, level: "view" } : access;
+    return (this.link || this.report) && access.level === "query"
+      ? { ...access, level: "view" }
+      : access;
   }
 
   /**
@@ -771,6 +816,7 @@ export class AccessChecker {
           this.link.nativeSources.has(datasourceId) && access.level !== "none" ? "view" : "none",
         native: false,
       };
+    if (this.report) return { level: access.level === "none" ? "none" : "view", native: false };
     if (invocation && !invocation.scopes.has("data:sql")) return { ...access, native: false };
     return access;
   }

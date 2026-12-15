@@ -542,6 +542,7 @@ export const clickhouse: Dialect = {
         : sql`toInt64(${word(PARTS, part)}(${local}))`,
     addLocal: (local, amount, unit) => sql`${word(ADD, unit)}(${local}, toInt64(${amount}))`,
     addMinutes: (instant, minutes) => sql`addMinutes(${instant}, toInt64(${minutes}))`,
+    epochMilliseconds: (value) => sql`toUnixTimestamp64Milli(toDateTime64(${value}, 3, 'UTC'))`,
     epochSeconds: (value) => sql`(toUnixTimestamp64Milli(toDateTime64(${value}, 3)) / 1000)`,
     now: () => raw("now64(3)"),
     // Instants as their UTC reading, wall-clock times as their reading:

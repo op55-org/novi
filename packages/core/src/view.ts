@@ -81,7 +81,7 @@ export const viewGroupingSchema = z.discriminatedUnion("kind", [
 export type ViewGrouping = z.infer<typeof viewGroupingSchema>;
 
 /** Functions a view's aggregate may apply to a column of the result. */
-export const VIEW_AGGREGATE_FUNCTIONS = ["count", "sum", "avg", "min", "max"] as const;
+export const VIEW_AGGREGATE_FUNCTIONS = ["count", "sum", "avg", "min", "max", "only"] as const;
 export const viewAggregateFunctionSchema = z.enum(VIEW_AGGREGATE_FUNCTIONS);
 export type ViewAggregateFunction = z.infer<typeof viewAggregateFunctionSchema>;
 
@@ -89,7 +89,8 @@ export type ViewAggregateFunction = z.infer<typeof viewAggregateFunctionSchema>;
  * What an aggregate computes, over the rows of a group or of the whole
  * answer: how many rows (`rows`), or a function of a column of the result
  * (`count` its values that are not missing; `sum` and `avg` of numbers;
- * `min` and `max` of numbers and times). The query library says which
+ * `min` and `max` of numbers and times; in a pivot, `only` the sole
+ * distinct non-missing number or time, missing otherwise). The query library says which
  * columns each function takes: on a summarized question, a sum only of a
  * column whose values add up (`ResultColumn.additive`).
  *
@@ -138,21 +139,6 @@ export const viewGroupsSchema = z.strictObject({
 export type ViewGroups = z.infer<typeof viewGroupsSchema>;
 
 /**
- * How a person looks at a question's answer. `sort` orders the rows (and a
- * group's rows), each key a column of the result; the server makes the
- * order total with the result's key, and a result without one is not read
- * on. `groups` groups them in the database. `totals` are aggregates over
- * every row of the answer, read by a statement of their own when asked for.
- */
-export const tableViewSchema = z.strictObject({
-  version: z.literal(TABLE_VIEW_VERSION),
-  sort: z.array(viewSortSchema).max(8),
-  groups: viewGroupsSchema.optional(),
-  totals: z.array(viewAggregateSchema).max(32).optional(),
-});
-export type TableView = z.infer<typeof tableViewSchema>;
-
-/**
  * A value of a grouping, as the result writes the column's values: numbers
  * and times (epoch milliseconds) as numbers, whole numbers past 2^53 and
  * exact decimals as their digits, text, booleans, and null for missing.
@@ -165,13 +151,67 @@ export const viewGroupValueSchema = z.union([
 ]);
 export type ViewGroupValue = z.infer<typeof viewGroupValueSchema>;
 
+/** How many values a pivot keeps across, each with up to six measures. */
+export const VIEW_PIVOT_KEYS = 64;
+
+const pivotKeys = z.array(viewGroupValueSchema).max(VIEW_PIVOT_KEYS);
+
+/** A pivot orders by a key down, a cell under a value across, or a total over every value across. */
+export const viewPivotSortSchema = z.strictObject({
+  by: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("grouping"), column: viewColumnSchema }),
+    z.strictObject({ kind: z.literal("cell"), name: nameSchema, across: viewGroupValueSchema }),
+    z.strictObject({ kind: z.literal("total"), name: nameSchema }),
+  ]),
+  direction: sortDirectionSchema,
+});
+export type ViewPivotSort = z.infer<typeof viewPivotSortSchema>;
+
+/** The keys, measures, totals and order of a pivot. One grouping down for now. */
+export const viewPivotSchema = z.strictObject({
+  by: z.array(viewGroupingSchema).length(1),
+  across: viewGroupingSchema,
+  aggregates: z.array(viewAggregateSchema).min(1).max(6),
+  totals: z.strictObject({ row: z.boolean(), columns: z.boolean() }),
+  acrossOrder: sortDirectionSchema,
+  maxKeys: z.number().int().min(1).max(VIEW_PIVOT_KEYS),
+  sort: z.array(viewPivotSortSchema).max(8),
+});
+export type ViewPivot = z.infer<typeof viewPivotSchema>;
+
+/**
+ * How a person looks at a question's answer. `sort` orders the rows (and a
+ * group's rows), each key a column of the result; the server makes the
+ * order total with the result's key, and a result without one is not read
+ * on. `groups` groups them in the database. `totals` are aggregates over
+ * every row of the answer, read by a statement of their own when asked for.
+ * A pivot orders its groups and asks for its own totals instead.
+ */
+export const tableViewSchema = z.strictObject({
+  version: z.literal(TABLE_VIEW_VERSION),
+  sort: z.array(viewSortSchema).max(8),
+  groups: viewGroupsSchema.optional(),
+  pivot: viewPivotSchema.optional(),
+  totals: z.array(viewAggregateSchema).max(32).optional(),
+});
+export type TableView = z.infer<typeof tableViewSchema>;
+
+const page = {
+  after: viewPlaceSchema.nullable(),
+  skip: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  limit: z.number().int().min(1).max(VIEW_WINDOW_MAX_ROWS),
+};
+
 /**
  * Which part of a view a run reads.
  *
  * - `rows`: rows of the answer, or of the open group `parent` names (its
  *   groupings' values, outermost first).
  * - `groups`: the groups of the level below `parent` (`[]` for the first).
- * - `totals`: the view's totals over every row of the answer.
+ * - `across`: the pivot keys kept so far (`keys`), continued in their order.
+ * - `pivot`: rows of the pivot, under those same keys.
+ * - `totals`: the view's totals over every row, for a pivot its counts too.
+ *   The keys across for these totals and rows are bound to the reading.
  *
  * A list is read from the top, or from `after` (a place an earlier window
  * of the same reading and list gave), skipping `skip` rows or groups from
@@ -181,12 +221,11 @@ export type ViewGroupValue = z.infer<typeof viewGroupValueSchema>;
 export const viewWindowSchema = z.discriminatedUnion("part", [
   z.strictObject({
     part: z.enum(["rows", "groups"]),
-    parent: z.array(viewGroupValueSchema).max(4),
-    after: viewPlaceSchema.nullable(),
-    skip: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-    limit: z.number().int().min(1).max(VIEW_WINDOW_MAX_ROWS),
+    parent: z.array(viewGroupValueSchema).max(VIEW_GROUP_LEVELS),
+    ...page,
   }),
-  z.strictObject({ part: z.literal("totals") }),
+  z.strictObject({ part: z.enum(["across", "pivot"]), keys: pivotKeys, ...page }),
+  z.strictObject({ part: z.literal("totals"), keys: pivotKeys.optional() }),
 ]);
 export type ViewWindow = z.infer<typeof viewWindowSchema>;
 
@@ -200,3 +239,13 @@ export type ViewWindow = z.infer<typeof viewWindowSchema>;
  */
 export const viewWindowAnswerSchema = viewWindowEndSchema.extend({ result: resultSetSchema });
 export type ViewWindowAnswer = z.infer<typeof viewWindowAnswerSchema>;
+
+/** Stable names in a pivot window. Values across are parameters, never identifiers. */
+export const pivotColumns = {
+  key: "__key",
+  rows: "__rows",
+  across: "__across",
+  count: (key: number) => `__n${key}`,
+  cell: (key: number, measure: number) => `__c${key}_${measure}`,
+  total: (measure: number) => `__t${measure}`,
+};

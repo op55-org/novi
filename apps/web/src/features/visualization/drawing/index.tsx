@@ -22,6 +22,7 @@ import { DrawBoundary } from "./DrawFailure.tsx";
 import { ElementView } from "./ElementView.tsx";
 import { GridView, PivotView } from "./GridView.tsx";
 import { RemoteGridView } from "./RemoteGridView.tsx";
+import { RemotePivotView } from "./RemotePivotView.tsx";
 import { TileView } from "./TileView.tsx";
 
 export { drawsAsPicture } from "@novi/viz";
@@ -78,6 +79,7 @@ export function draw(
 
 export interface DrawingViewProps {
   drawn: Drawn;
+  notices?: readonly Notice[];
   result: ResultSet;
   onBaseMapFailure: (reason: "load" | "layout") => void;
   /** The box's size, which the drawing was made for. */
@@ -89,7 +91,7 @@ export interface DrawingViewProps {
   onRender: ((omissions?: Notice[]) => void) | undefined;
   /** How a table's headers sort; tables only. */
   headerSort?: HeaderSort | undefined;
-  /** For a table the row limit cut that reads on: its windows. Tables only. */
+  /** Windows for a drawing that reads on from the database. */
   reading?: TableReading | undefined;
   /**
    * The id of the notice beside the drawing, which describes a tile and a
@@ -102,6 +104,7 @@ export interface DrawingViewProps {
 /** A drawing on screen: a chart, a grid, a pivot, a tile, or an element the visualization draws. */
 export function DrawingView({
   drawn,
+  notices = drawn.notices,
   onBaseMapFailure,
   result,
   size,
@@ -117,7 +120,7 @@ export function DrawingView({
   const common = { result, label, onClick, takesClick, onRender };
   const described = { describedBy };
   // A grid's description is Herceg's to write, from words: the notices', where the page shows any.
-  const said = describedBy === undefined ? "" : noticeTexts(drawn.notices).join(" ");
+  const said = describedBy === undefined ? "" : noticeTexts(notices).join(" ");
   const description = said === "" ? undefined : said;
   return (
     <DrawBoundary guarding={drawing}>
@@ -139,6 +142,14 @@ export function DrawingView({
         />
       ) : drawing.kind === "grid" ? (
         <GridView drawing={drawing} headerSort={headerSort} description={description} {...common} />
+      ) : drawing.kind === "pivot" && reading !== undefined ? (
+        <RemotePivotView
+          key={reading.reads.key}
+          drawing={drawing}
+          reads={reading.reads}
+          description={description}
+          {...common}
+        />
       ) : drawing.kind === "pivot" ? (
         <PivotView drawing={drawing} description={description} {...common} />
       ) : drawing.kind === "tile" ? (

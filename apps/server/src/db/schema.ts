@@ -3,6 +3,7 @@ import {
   attributeMappingSchema,
   cardOverridesSchema,
   cardWiringSchema,
+  channelDocument,
   EVERYONE_GROUP_ID,
   exprSchema,
   fieldDisplaySchema,
@@ -20,6 +21,7 @@ import {
   ROOT_COLLECTION_ID,
   resultColumnsSchema,
   SYNC_STATUSES,
+  subscriptionSpec,
   syncProgressSchema,
   syncSchemasSchema,
   userAttributesSchema,
@@ -99,6 +101,8 @@ export const users = pgTable(
      * verified ones. An administrator setting the address verifies it.
      */
     emailVerified: boolean("email_verified").notNull().default(true),
+    /** Evidence for sending to this address, cleared on replacement. */
+    deliveryConfirmed: boolean("delivery_confirmed").notNull().default(false),
     name: text("name").notNull(),
     sortKey: sortKey(),
     /** Absent for people who have not set one yet or sign in only through a provider. */
@@ -1627,5 +1631,89 @@ export const uploads = pgTable(
   (t) => [
     index("uploads_stage_idx").on(t.stage, t.expiresAt),
     index("uploads_table_idx").on(t.tableId),
+  ],
+);
+
+/** Only tested channel configurations are kept. */
+export const channelConfigs = pgTable("channel_configs", {
+  id: text("id").primaryKey(),
+  revision: integer("revision").notNull(),
+  settings: document(channelDocument, "delivery settings")("settings").notNull(),
+});
+
+/** The item reference survives removal so the owner can see why sending stopped. */
+export const subscriptions = pgTable(
+  "subscriptions",
+  {
+    id: uuid("id").primaryKey(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id),
+    revision: integer("revision").notNull().default(1),
+    spec: document(subscriptionSpec, "subscription")("spec").notNull(),
+    zone: text("zone").notNull(),
+    nextAt: at("next_at").notNull(),
+    paused: boolean("paused").notNull().default(false),
+    failures: integer("failures").notNull().default(0),
+    lastAt: at("last_at"),
+    result: text("result"),
+    ownerResult: text("owner_result"),
+    jobId: uuid("job_id"),
+  },
+  (t) => [
+    index("subscriptions_due").on(t.nextAt),
+    index("subscriptions_owner").on(t.ownerId),
+    index("subscriptions_people").using("gin", sql`(${t.spec}->'people')`),
+    index("subscriptions_groups").using("gin", sql`(${t.spec}->'groups')`),
+  ],
+);
+
+/** A recipient can opt out even when a group keeps including them. */
+export const subscriptionStops = pgTable(
+  "subscription_stops",
+  {
+    subscriptionId: uuid("subscription_id")
+      .notNull()
+      .references(() => subscriptions.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.subscriptionId, t.userId] })],
+);
+
+/** Until Activity records the outcome, this survives even deletion of the schedule. */
+export const sendings = pgTable("sendings", {
+  jobId: uuid("job_id").primaryKey(),
+  subscriptionId: uuid("subscription_id").notNull(),
+  revision: integer("revision").notNull(),
+  requestedBy: uuid("requested_by").notNull(),
+  itemId: uuid("item_id").notNull(),
+  itemKind: text("item_kind").notNull(),
+  dueAt: at("due_at").notNull(),
+  startedAt: at("started_at"),
+  recipients: integer("recipients").notNull().default(0),
+});
+
+/** A job has one durable delivery per person, shared by all its attempts. */
+export const deliveries = pgTable(
+  "deliveries",
+  {
+    id: uuid("id").primaryKey(),
+    jobId: uuid("job_id").notNull(),
+    subscriptionId: uuid("subscription_id").notNull(),
+    outcome: text("outcome").$type<"sent" | "failed" | "unknown">(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    /** Written before the single retry. A replacement key may produce a different link. */
+    retryTokenHash: text("retry_token_hash").unique(),
+    startedAt: at("started_at").notNull(),
+    finishedAt: at("finished_at"),
+  },
+  (t) => [
+    unique("deliveries_once").on(t.jobId, t.userId),
+    index("deliveries_subscription").on(t.subscriptionId, t.userId, t.startedAt.desc()),
   ],
 );

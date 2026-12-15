@@ -144,7 +144,7 @@ async function review(
     },
   );
   const { reading, problems } = sample;
-  const accountOf = await account(services, services.db, user, row, reading);
+  const accountOf = await account(services, services.db, user, row, reading, choices);
   const bad = reading.columns.find((c, i) => !c.omit && !c.emptyInvalid && problems[i]?.count);
   const problem = !kept(reading).length
     ? "Keep at least one column."

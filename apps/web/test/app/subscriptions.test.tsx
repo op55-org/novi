@@ -1,0 +1,200 @@
+import {
+  REPORT_LIMITS,
+  ROOT_COLLECTION_ID,
+  subscriptionRoutes as routes,
+  type SubscriptionSpec,
+} from "@novi/core";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, it } from "vitest";
+import { apiKey } from "../../src/api/index.ts";
+import { refuse } from "../wire.ts";
+import { FakeBrowserNovi } from "./fake.ts";
+import { openTab } from "./harness.tsx";
+
+function example() {
+  const api = new FakeBrowserNovi(),
+    admin = api.addPerson("Ada", { isAdmin: true }),
+    reader = api.addPerson("Nia");
+  const item = {
+    kind: "dashboard" as const,
+    id: api.addThing("dashboard", "Sales", ROOT_COLLECTION_ID),
+  };
+  api.grantEveryone(ROOT_COLLECTION_ID, "view");
+  api.reports.ready = true;
+  api.signedIn = admin.id;
+  const spec: SubscriptionSpec = {
+    version: 1,
+    item,
+    channel: "test",
+    people: [admin.id, reader.id],
+    groups: [],
+    csv: false,
+    schedule: { frequency: "daily", hour: 8, minute: 0 },
+    tabId: null,
+    parameters: {},
+  };
+  const id = api.reports.add(admin.id, spec);
+  const row = api.reports.rows.get(id);
+  if (!row) throw new Error();
+  return { api, id, admin, reader, item, spec, row, user: userEvent.setup() };
+}
+const button = (name: string) => screen.findByRole("button", { name });
+it("a footer waits for confirmation and requires a click to stop", async () => {
+  const { api, id, reader, row, user } = example();
+  api.signedIn = null;
+  const token = "a".repeat(43);
+  api.reports.tokens.set(token, { id, userId: reader.id });
+  const before = window.location.href;
+  try {
+    window.location.hash = token;
+    openTab(api, "/unsubscribe");
+    const confirm = await button("Stop receiving");
+    expect(api.callsTo("POST", /unsubscribe$/)).toHaveLength(0);
+    await user.click(confirm);
+    expect(await screen.findByText(/stopped receiving this dashboard/)).toBeTruthy();
+    expect(row.stops.has(reader.id)).toBe(true);
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  } finally {
+    window.history.replaceState(null, "", before);
+  }
+});
+it("loads one part, retries a failed action and rejoins from Account", async () => {
+  const { api, reader, row, user, spec, admin } = example();
+  api.signedIn = reader.id;
+  row.stops.add(reader.id);
+  api.reports.sizes = [1];
+  api.reports.add(admin.id, spec);
+  openTab(api, "/account");
+  await button("Receive again");
+  expect(screen.queryAllByRole("article")).toHaveLength(1);
+  await user.click(await button("Next"));
+  await button("Stop receiving");
+  await user.click(await button("Previous"));
+  api.wire.interrupt("POST", /change$/, () => refuse(503, "unavailable", "Try that again."));
+  await user.click(await button("Receive again"));
+  await screen.findByText("Try that again.");
+  const held = api.wire.hold("POST", /change$/);
+  const receive = await button("Receive again");
+  await user.dblClick(receive);
+  await waitFor(() => expect(held.count()).toBe(1));
+  held.end();
+  await button("Stop receiving");
+  expect(row.stops.has(reader.id)).toBe(false);
+});
+it("keeps an edit's revision through refetch and removes a deactivated choice", async () => {
+  const { api, row, user, reader } = example();
+  api.people.delete(reader.id);
+  const tab = openTab(api, "/account");
+  await user.click(await button("Edit"));
+  await user.click(await screen.findByText("Unavailable person"));
+  const dialog = within(await screen.findByRole("dialog", { name: "Edit subscription" }));
+  row.revision++;
+  await tab.app.queryClient().invalidateQueries({ queryKey: apiKey(routes.list) });
+  await user.click(await dialog.findByRole("button", { name: "Save" }));
+  expect(await dialog.findByText(/subscription changed/)).toBeTruthy();
+  expect(api.callsTo("POST", /subscriptions$/).at(-1)?.body).toMatchObject({
+    edit: { revision: 1 },
+    spec: { people: [api.signedIn] },
+  });
+});
+it("only shows the current name search and next delivery, even after a late answer", async () => {
+  const { api, user } = example();
+  api.addPerson("Elena");
+  api.addPerson("Erin");
+  const tab = openTab(api, "/account");
+  const search = api.wire.hold("POST", /choices$/);
+  await user.click(await button("Edit"));
+  const box = await screen.findByRole("searchbox");
+  expect(search.count()).toBe(0);
+  await user.type(box, "E");
+  await waitFor(() => expect(search.count()).toBe(2));
+  await user.type(box, "l");
+  await waitFor(() => expect(api.callsTo("POST", /choices$/)).toHaveLength(4));
+  // The previous search was abandoned, leaving only the two new requests.
+  expect(search.count()).toBe(2);
+  search.release(1);
+  search.release();
+  await screen.findByText("Elena");
+  search.end();
+  expect(screen.queryByText("Erin")).toBeNull();
+  await screen.findByText(/Next delivery.*UTC/);
+  api.reports.zone = "Asia/Tokyo";
+  await tab.app.queryClient().invalidateQueries({ queryKey: apiKey(routes.preview) });
+  await screen.findByText(/Next delivery.*Asia\/Tokyo/);
+  await user.keyboard("{Escape}");
+  expect(api.callsTo("POST", /subscriptions$/)).toHaveLength(0);
+});
+it("offers saved dashboard choices using the other draft values when editing", async () => {
+  const { api, user, item, row } = example();
+  api.reports.parameters.set(
+    item.id,
+    ["Area", "Zone"].map((name) => ({
+      name,
+      slug: name.toLowerCase(),
+      id: name,
+      type: "text",
+      values: { source: "targets" },
+    })),
+  );
+  row.spec.parameters = { Area: "South", Zone: "North" };
+  openTab(api, "/account");
+  await user.click(await button("Edit"));
+  await user.click(await screen.findByRole("button", { name: /Area/ }));
+  await waitFor(() =>
+    expect(api.callsTo("POST", /parameters\/Area\/values$/)[0]?.body).toMatchObject({
+      parameters: { Zone: "North" },
+    }),
+  );
+});
+it("says when delivery needs setup in the item menu", async () => {
+  const { api, user, item } = example();
+  api.reports.ready = false;
+  openTab(api, `/dashboard/${item.id}`);
+  await user.click((await screen.findAllByRole("button", { name: "More" }))[0] as HTMLElement);
+  expect(await screen.findByRole("menuitem", { name: /Subscribe.*set up/ })).toBeTruthy();
+});
+
+it("refuses naming another as a viewer, managing their subscription and going over the limit", async () => {
+  const { api, reader, spec, id } = example();
+  api.signedIn = reader.id;
+  const post = async (path: string, body: unknown) =>
+    api.fetch(path, { method: "POST", body: JSON.stringify(body) });
+  expect((await post(routes.save.path, { edit: null, spec })).status).toBe(403);
+  expect(
+    (await post(`${routes.list.path}/${id}/change`, { revision: 1, action: "stop" })).status,
+  ).toBe(404);
+  const self = { ...spec, people: [reader.id] };
+  for (let index = 0; index < REPORT_LIMITS.subscriptions; index++)
+    api.reports.add(reader.id, self);
+  expect((await post(routes.save.path, { edit: null, spec: self })).status).toBe(400);
+});
+
+it("edits the same dashboard filters in a new dialog without applying them to the dashboard", async () => {
+  const { api, item, user } = example();
+  api.reports.parameters.set(
+    item.id,
+    ["Area", "Zone"].map((name) => ({
+      name,
+      id: name,
+      slug: name.toLowerCase(),
+      type: "text",
+      values: { source: "targets" },
+    })),
+  );
+  openTab(api, `/dashboard/${item.id}?zone=South`);
+  const [more] = await screen.findAllByRole("button", { name: "More" });
+  if (!more) throw new Error();
+  await user.click(more);
+  await user.click(await screen.findByRole("menuitem", { name: "Subscribe" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Subscribe" }));
+  await user.click(await dialog.findByRole("button", { name: "Reset filters" }));
+  await user.click(await dialog.findByRole("button", { name: /Area/ }));
+  await waitFor(() =>
+    expect(api.callsTo("POST", /parameters\/Area\/values$/).at(-1)?.body).toMatchObject({
+      parameters: { Zone: null },
+    }),
+  );
+  await user.keyboard("{Escape}{Escape}");
+  expect(api.callsTo("POST", /subscriptions$/)).toHaveLength(0);
+});

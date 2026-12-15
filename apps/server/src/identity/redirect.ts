@@ -27,6 +27,7 @@ import {
   setBindingCookie,
   setSessionCookie,
 } from "./cookies.ts";
+import { confirmDeliveryAddress } from "./delivery.ts";
 import { type RedirectProvider, SignInError } from "./providers.ts";
 import {
   type Attempt,
@@ -417,6 +418,7 @@ async function signInThrough(
         const plan = await planSignIn(tx, rules, identity, { lock: true });
         if (!plan.admitted) return refused(plan.failure, plan.byAddress);
         const userId = await applyPlan(services, tx, rules, identity, plan, request);
+        await confirmDeliveryAddress(tx, userId, plan.verifiedEmail ?? identity.email);
         const started = await createSession(
           services,
           tx,

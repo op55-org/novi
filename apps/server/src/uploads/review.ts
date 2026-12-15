@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
-import type { FileReading, UploadImpact } from "@novi/core";
+import type { FileChoices, FileReading, UploadImpact } from "@novi/core";
 import { and, eq } from "drizzle-orm";
-import { uploadRelation } from "../access/upload-uses.ts";
+import { namedColumns, uploadRelation } from "../access/upload-uses.ts";
 import { managedTable, queryableUploads, uploadAudience, uploadImpact } from "../access/uploads.ts";
 import type { Executor } from "../db/database.ts";
 import { dataSources, uploads } from "../db/schema.ts";
@@ -26,6 +26,7 @@ export async function account(
   user: UserSubject,
   row: Upload,
   reading: FileReading,
+  choices: FileChoices = row.plan.choices,
 ) {
   const [source] = await db
     .select({ zone: dataSources.timeZone })
@@ -86,6 +87,7 @@ export async function account(
       changedColumns,
       proposed,
       row.mode,
+      row.mode === "replace" ? namedColumns(choices, reading) : [],
     ),
   };
 }
