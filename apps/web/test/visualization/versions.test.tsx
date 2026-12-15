@@ -165,3 +165,48 @@ describe("settings of a newer version", () => {
     expect(storedNow()).toEqual({ settings: newer, version: 3 });
   });
 });
+
+describe("technical chart errors", () => {
+  useBoxes();
+  it.each(["load", "draw"])(
+    "keeps %s diagnostics behind details for signed-in readers and off public pages",
+    async (when) => {
+      const raw = when === "load" ? "https://example.org/assets/pie.js" : "drawing exception";
+      const broken = {
+        ...bar,
+        id: "broken",
+        load: async () => {
+          if (when === "load") throw Error(raw);
+          return {
+            ...(await bar.load()),
+            build: () => {
+              throw Error(raw);
+            },
+          };
+        },
+      };
+      const registry = createVisualizationRegistry([...builtins, broken]);
+      function show(visitor: boolean) {
+        return render(
+          <VisualizationRegistryProvider registry={registry}>
+            <Visualization
+              visitor={visitor}
+              run={{ status: "done", result: fixtures.ordersByStatus() }}
+              type={broken.id}
+              settings={{}}
+            />
+          </VisualizationRegistryProvider>,
+        );
+      }
+      const signed = show(false);
+      const alert = await screen.findByRole("alert");
+      expect(alert.querySelector("details")?.textContent).toContain(raw);
+      expect(alert.textContent?.split("Show details")[0]).not.toContain(raw);
+      signed.unmount();
+      show(true);
+      const publicError = await screen.findByRole("alert");
+      expect(publicError.textContent).not.toContain(raw);
+      expect(publicError.querySelector("details")).toBeNull();
+    },
+  );
+});
