@@ -1088,6 +1088,47 @@ describe("a pivot the row limit cut", () => {
       expect(api.windowCalls).toHaveLength(0);
     },
   );
+  it("shows the window's wait, then its work, and clears an abandoned wait", async () => {
+    const { api, windows } = tickets();
+    api.heartbeats = [{ type: "heartbeat", state: "waiting" }];
+    const first = windows.hold();
+    openQuestion(api, `/question/${ID}`);
+    await lineSays(/Waiting for other questions to finish/);
+    const next = windows.hold();
+    api.heartbeats = [{ type: "heartbeat", state: "running" }];
+    first();
+    await lineSays(/Running in the database/);
+    next();
+    await idsShown();
+    const answer = await answerRegion();
+    await waitFor(() =>
+      expect(windows.asked.filter((a) => a.window.part === "pivot").length).toBeGreaterThan(1),
+    );
+    expect(answer.querySelector(".viz__footer")?.textContent).not.toMatch(/Waiting for|Running in/);
+    const held = windows.hold();
+    api.heartbeats = [{ type: "heartbeat", state: "waiting" }];
+    press(header("Paid"));
+    await lineSays(/Waiting for other questions to finish/);
+    api.heartbeats = [];
+    press(header("Shipped"));
+    await waitFor(async () => expect((await idsShown()).slice(0, 3)).toEqual(["2", "5", "8"]));
+    expect(answer.querySelector(".viz__footer")?.textContent).not.toMatch(/Waiting for/);
+    held();
+  });
+
+  it("gives the engine restart message and retries the pivot against the same question", async () => {
+    const { api, windows } = tickets();
+    const restart =
+      "This data source’s engine was restarted. Run the question again. If it keeps happening, narrow the question or ask an administrator to check the engine’s memory limit.";
+    windows.fail(new NoviError("query-failed", restart));
+    openQuestion(api, `/question/${ID}`);
+    const notice = await noticeShown();
+    expect(notice.words).toBe(`Some rows could not be read. ${restart}`);
+    expect(notice.button?.textContent).toBe("Retry");
+    if (notice.button) fireEvent.click(notice.button);
+    expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
+  });
+
   it("offers Retry for a network failure, and Refresh for a reading that expired", async () => {
     const { api, windows } = tickets();
     windows.fail(new NoviError("unavailable", "The connection broke."));
@@ -1147,6 +1188,34 @@ describe("a pivot the row limit cut", () => {
       }
     },
   );
+  it("closes an open drill and takes no new clicks when the pivot goes out of date", async () => {
+    const { api, windows } = tickets();
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    const grid = within(await answerRegion()).getByRole("grid");
+    const explore = () => {
+      grid.focus();
+      fireEvent.keyDown(grid, { key: "Home", ctrlKey: true });
+      fireEvent.keyDown(grid, { key: "ArrowDown" });
+      fireEvent.keyDown(grid, { key: "Enter" });
+    };
+    const menu = { name: "Explore this value" };
+    explore();
+    expect(await screen.findByRole("menu", menu)).toBeDefined();
+    windows.expireAll();
+    const scroller = (await answerRegion()).querySelector<HTMLElement>(".hg-scroller");
+    if (!scroller) throw new Error("No scroller.");
+    scroller.scrollTop = 1500 * 40;
+    fireEvent.scroll(scroller);
+    expect((await noticeShown()).words).toBe("These rows are out of date.");
+    await waitFor(() => expect(screen.queryByRole("menu", menu)).toBeNull());
+    scroller.scrollTop = 0;
+    fireEvent.scroll(scroller);
+    await idsShown();
+    explore();
+    expect(screen.queryByRole("menu", menu)).toBeNull();
+  });
+
   it("disowns a late sort while a second sort answers", async () => {
     const { api, windows } = tickets();
     openQuestion(api, `/question/${ID}`);

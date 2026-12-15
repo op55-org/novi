@@ -10,6 +10,7 @@ import {
   type TableSource,
   tableSchema,
   tableSource,
+  type WindowReader,
 } from "@novi/viz";
 import type { GroupKey, SortKey } from "herceg";
 import type { GridEvents, GridSortRequest } from "herceg/grid";
@@ -32,6 +33,7 @@ import {
 } from "react";
 import { t } from "../../../i18n/index.ts";
 import { LinkButton } from "../../../ui/index.ts";
+import { phaseWords, type RunPhase } from "../../runs/index.ts";
 import type {
   ColumnSort,
   HeaderSort,
@@ -126,8 +128,7 @@ export function RemoteGridView({
   const sortedKey = orderKey(headerSort?.sorted ?? []);
   const pageSort = useMemo(() => (JSON.parse(sortedKey) as ColumnSort[]).map(toKey), [sortedKey]);
   // The page gives one `reads` per table (this view is keyed by it); the latest asks.
-  const latestReads = useRef(reads);
-  latestReads.current = reads;
+  const { latest: latestReads, read, phase } = useWindowReader(reads);
   // The source's schema holds a grouping column carried as digits as its digits' text (its
   // groups' keys carry no digits): a source is made anew when that changes, and only then.
   const grouped = drawing.groupBy ?? [];
@@ -146,7 +147,7 @@ export function RemoteGridView({
       columns: result.columns,
       textEquality: result.textEquality,
       sealedColumns: result.sealedColumns,
-      read: (ask, signal) => latestReads.current.read(ask, signal),
+      read,
       sorted: pageSort,
       grouped: groupedRef.current,
       onReading: (state) => setHeard({ source: made, state }),
@@ -154,7 +155,7 @@ export function RemoteGridView({
       fresh: !result.fromCache,
     });
     return made;
-  }, [shape, pageSort, schema]);
+  }, [shape, pageSort, schema, read, latestReads]);
   const reading = heard?.source === source ? heard.state : null;
   // How a person left the table, where the page keeps it: a grid starts as it was left, and draws
   // it while it shows, so a grid that ends leaves it to the others and to the page.
@@ -284,9 +285,42 @@ export function RemoteGridView({
           />
         </div>
       </div>
-      <ReadingFooter line={line} timeZone={result.timeZone} onRefresh={refresh} />
+      <ReadingFooter line={line} phase={phase} timeZone={result.timeZone} onRefresh={refresh} />
     </div>
   );
+}
+
+/**
+ * A window has its own progress and lifetime. Several windows can run
+ * together, so one completing must not clear another's wait. An abandoned
+ * window stops contributing as soon as its signal is aborted.
+ */
+export function useWindowReader(reads: TableReads) {
+  const latest = useRef(reads);
+  latest.current = reads;
+  const [phase, setPhase] = useState<RunPhase | null>(null);
+  const read = useMemo<WindowReader>(() => {
+    const active = new Map<symbol, RunPhase>();
+    return async (ask, signal) => {
+      const id = Symbol();
+      const progress = (next: RunPhase | null) => {
+        if (next && !signal.aborted) active.set(id, next);
+        else if (!active.delete(id)) return;
+        setPhase(
+          [...active.values()].includes("queued") ? "queued" : active.size ? "running" : null,
+        );
+      };
+      const clear = () => progress(null);
+      signal.addEventListener("abort", clear, { once: true });
+      try {
+        return await latest.current.read(ask, signal, progress);
+      } finally {
+        signal.removeEventListener("abort", clear);
+        clear();
+      }
+    };
+  }, []);
+  return { latest, read, phase };
 }
 
 /**
@@ -295,10 +329,12 @@ export function RemoteGridView({
  */
 export function ReadingFooter({
   line,
+  phase,
   timeZone,
   onRefresh,
 }: {
   line: LineState;
+  phase: RunPhase | null;
   timeZone: string;
   onRefresh: () => void;
 }) {
@@ -309,7 +345,9 @@ export function ReadingFooter({
   const said =
     line.error instanceof ReadingRefused
       ? [line.error.message]
-      : [line.stop, rows, when].filter((part): part is string => part !== null);
+      : [line.stop, phase && !expired ? phaseWords(phase) : null, rows, when].filter(
+          (part): part is string => part !== null,
+        );
   return (
     <div className="viz__footer" role="note">
       <span className="viz__notice" title={line.stop ?? undefined}>

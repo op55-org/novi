@@ -4162,6 +4162,10 @@ field in the strict view, and a view without it keeps its meaning.
 Each part is a structured query over the question (`windowQuery`). The
 question itself can be in SQL. It runs with the same access, policies,
 turns, limits, cache, cancellation and logging as a window of rows.
+For both tables and pivots, the footer shows a wait or a running
+statement when the server reports one. A wait stays visible until
+every window waiting either gets its turn or ends. A restarted engine
+gives the server's message and Retry, as for other failed queries.
 
 - `across` groups by the across key and takes the first keys in order.
   Missing is a key of its own on either axis and sorts last.

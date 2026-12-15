@@ -23,6 +23,7 @@ import {
   useClicksEnd,
   useLine,
   useReadingModel,
+  useWindowReader,
 } from "./RemoteGridView.tsx";
 import { gridMessages } from "./readingWords.ts";
 
@@ -49,8 +50,7 @@ export function RemotePivotView({
   onRender,
 }: Props) {
   const [heard, setHeard] = useState<{ source: TableSource; state: ReadingState } | null>(null);
-  const latest = useRef(reads);
-  latest.current = reads;
+  const { latest, read, phase } = useWindowReader(reads);
   const kept = reads.view;
   const shape = JSON.stringify([
     drawing.rows,
@@ -78,7 +78,7 @@ export function RemotePivotView({
       sealedColumns: result.sealedColumns,
       only: pivotAggregates(drawing, result),
       pivotKeys: [drawing.rows, drawing.pivot],
-      read: (ask, signal) => latest.current.read(ask, signal),
+      read,
       restart: () => latest.current.refresh(),
       fresh: !result.fromCache,
       onReading: (state) => setHeard({ source, state }),
@@ -91,7 +91,7 @@ export function RemotePivotView({
       }),
     );
     return { model, source };
-  }, [settings, kept]);
+  }, [settings, kept, latest, read]);
   useReadingModel(model, source, result);
   useLayoutEffect(() => {
     if (!kept) return;
@@ -163,6 +163,7 @@ export function RemotePivotView({
       </div>
       <ReadingFooter
         line={line}
+        phase={phase}
         timeZone={result.timeZone}
         onRefresh={() => latest.current.refresh()}
       />
