@@ -467,7 +467,9 @@ export class RunGate {
   saved(id: string, limit: number, revision: number): void {
     const prior = this.#saved.get(id);
     if (prior && prior.revision >= revision) return;
-    if (prior?.limit !== limit) this.#places.revised?.(id, revision);
+    // A division can have seen an intervening raise, even if the
+    // latest limit is the same as the one the gate last saw.
+    this.#places.revised?.(id, revision);
     this.#saved.set(id, { limit, revision });
     const source = this.#sources.get(id);
     if (!source || source.limit === limit) return;

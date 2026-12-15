@@ -3,7 +3,7 @@ import { datasourceRoutes } from "@novi/core";
 import { eq, like, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
-import { servers, settings, sourceShares } from "../src/db/schema.ts";
+import { dataSources, servers, settings, sourceShares } from "../src/db/schema.ts";
 import { DEFAULT_CLUSTER_TIMING, fencedAfterMs } from "../src/jobs/servers.ts";
 import { SHARES_LOCK_TIMEOUT_MS } from "../src/pipeline/shares.ts";
 import {
@@ -117,6 +117,48 @@ describe("a returned place across two servers", () => {
       } finally {
         left();
         right();
+      }
+    },
+  );
+
+  it.each(CLUSTER_DATABASES)(
+    "checks a division made between a raise and a return to the original limit (%s)",
+    { timeout: 60_000 },
+    async (database) => {
+      cluster = await startCluster({ database, servers: 1, statementLimit: 1 });
+      const on = cluster;
+      const gate = on.servers[0]?.novi.services.pipeline.gate;
+      if (!gate) throw new Error("Missing gate.");
+      const id = on.datasourceId;
+      const { revision } = await on.client(0, "admin").ok(datasourceRoutes.get, { params: { id } });
+      const set = (statementLimit: number, revision: number) =>
+        on.db.update(dataSources).set({ statementLimit, revision }).where(eq(dataSources.id, id));
+      const controller = new AbortController();
+      const ask = (userId: string) =>
+        gate.enter(
+          { source: { id, limit: 1, revision }, userId, workClass: "question" },
+          { signal: controller.signal },
+        );
+      gate.saved(id, 1, revision);
+      // Both changes are seen in one read by the gate while a division
+      // under the source lock reads the higher limit between them.
+      const resume = gate.pause(id);
+      await set(3, revision + 1);
+      const first = ask("first");
+      const second = ask("second");
+      try {
+        await waitFor(async () => (await shares(on)).some((row) => row.held === 2));
+        await set(1, revision + 2);
+        gate.saved(id, 1, revision + 2);
+        resume();
+        const one = await first;
+        expect(gate.running(`source:${id}`)).toBe(1);
+        expect(gate.waiting(`source:${id}`)).toBe(1);
+        one();
+        (await second)();
+      } finally {
+        controller.abort();
+        await Promise.allSettled([first, second].map((work) => work.then((release) => release())));
       }
     },
   );
