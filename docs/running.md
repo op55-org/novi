@@ -166,7 +166,7 @@ own allowances.
 ## Statements at once and memory
 
 How many statements a server runs at once is bounded by each data
-source's `statementLimit` (all servers together) and each person's runs
+source's `statementLimit` and each person's runs
 (4 at once on each server), not by memory: a result holds what it has
 grown to, not what it might grow to.
 
@@ -318,7 +318,7 @@ to the application's own process and memory.
 
 | Work | Processes | Resident memory threshold per process |
 | --- | --- | --- |
-| SQLite file | Up to “Queries at once” per source, 2 by default, at most 16 | 1 GiB |
+| SQLite file | Up to “Queries at once” per open pool, 2 by default, at most 16 | 1 GiB |
 | DuckDB file or data files | One per open source pool | 1 GiB plus the source's memory setting, 2,048 MiB by default |
 | Reading a synced copy | One per open copy pool | 2 GiB |
 | Running apart on either of the two above | Up to two extra per data source, including pools finishing work | The same as the ordinary host, 3 GiB each at DuckDB's default or 2 GiB each for a synced copy |
@@ -326,9 +326,17 @@ to the application's own process and memory.
 | Combining a question | One per simultaneous step, 2 by default | 1 GiB plus `NOVI_COMBINE_MEMORY_MB`, 256 MiB by default |
 | Creating sample data or checking the combining engine's version | One per operation, only while it runs | 1 GiB |
 
-Count a connection test or a pool still finishing work after a settings
-change separately. Hosts open on demand. Unused pool members exit after
-30 seconds. Each has a 512 MiB V8 old-space limit. DuckDB's own memory
+For one open DuckDB pool at the defaults, the ordinary process and
+two running apart have resident thresholds of **9 GiB** together.
+For a synced copy the three add up to **6 GiB**. While another pool
+finishes its work, add its ordinary process (3 GiB or 2 GiB at those
+settings). Count a connection test separately too, at the settings
+being tested. The two extra processes are shared across all pools of
+that source on this server. Count them only once. Leave headroom
+above these figures for spikes.
+
+Hosts open on demand. Unused pool members exit after 30 seconds.
+Each has a 512 MiB V8 old-space limit. DuckDB's own memory
 limit covers its managed data. The resident threshold makes room for
 both and for native allocations, buffers, and threads. A host keeps
 only the part of a batch the server has yet to take, including for a
@@ -345,9 +353,10 @@ to start another host. If it keeps failing, check available memory and
 reduce concurrency or narrow the question. A failed download must be
 started again.
 
-A DuckDB source or synced copy normally shares one process. In ten
-minutes one account can end **at most one shared process per source
-per server**. All statements already in that process can fail together.
+A DuckDB source or synced copy normally shares one process. Between
+server restarts, one account can end **at most one shared process per
+source per server** in ten minutes. All statements already in that
+process can fail together.
 Setting their owners apart never stops a statement in another process.
 A SQLite statement has a process of its own.
 
@@ -383,23 +392,34 @@ A SQLite statement has a process of its own.
 - Each server remembers its own exits in memory. Across three servers
   the same account could end three shared hosts, one on each server.
   Restarting a server clears its record.
-- The source's statement limit and “Queries at once” still apply.
-  When both extra hosts are busy a run waits for one within its
-  query or download time. The wait uses one of the account’s own
-  places. It holds no place at the source, pool connection or room
-  for results, so other accounts can use the spare capacity. An
-  idle host can be replaced at once. A run keeps its turn among
-  runs of the same kind when it can use the place again, even
-  after waiting for room for its result.
-  Allow for up to **9 GiB** in resident thresholds for one DuckDB
-  pool at the defaults, or **6 GiB** for one synced copy, plus
-  headroom for spikes. Each process has its own memory and disk
-  allowances.
+- “Queries at once” applies to each pool, across its ordinary
+  process and any running apart. A settings change or a new copy
+  opens another pool. While the old one finishes, different people
+  can use both pools' connections. The source's statement limit
+  covers both together.
+- Waiting for a pool turn or for a host of your own can use the
+  whole time left for the question or download (5 or 30 minutes by
+  default). A reader waiting for a shared engine keeps a personal
+  place but gives back the source place, pool turn and room for
+  results. An idle host can be replaced at once.
+- The 15 seconds for preparation, personal and source places, room
+  and a pending stop are one allowance. Waiting for a first grant
+  of room or a stop pauses the query or download clock. Waiting to
+  grow a result spends time on both clocks.
 - A host apart stays with its account for as long as a statement of
   theirs runs in it. Two accounts with a long statement each can keep
   both in use. Anyone else set apart on that source and server then
   waits until one is idle or their own ten minutes end. This wait
   leaves other accounts free to use any spare shared capacity.
+
+A returning reader keeps their original place in the order of arrival. There is no
+number of releases after which a reader must go next. If a suitable
+host, a pool turn, room and a source place never come free together,
+other readers can pass them until their time runs out. If this keeps
+happening, check which runs occupy the pool, narrow long questions
+or stagger reports. Where the source and server have capacity, raise
+“Queries at once” for a full pool, the statement limit for a full
+source or `NOVI_QUERY_HELD_RESULTS_MB` for a shortage of result memory.
 
 When a data source's host ends without the server ending it, or the
 server ends one that stopped answering, the log says so at `warn`: the

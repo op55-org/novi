@@ -1600,16 +1600,22 @@ the signal and clock, and counts the stop until it is confirmed.
 
 **Running apart.** When a shared engine ends unexpectedly, every
 person with a statement in that process runs apart on that source
-for ten minutes from the exit. This includes a person alone, and
-another exit in their own host starts their ten minutes again. No
-attempt is made to identify which statement caused the exit.
+on that server for ten minutes from the exit. This includes a person
+alone. An unexpected exit in a host apart starts the ten minutes
+again. Each server keeps its record in memory until it restarts.
+No attempt is made to identify which statement caused the exit.
 
 - The server keeps the person with the execution starter's pool
-  lease, through any outstanding stop. The run id covers a column
+  lease, through any outstanding stop. A reader returning early,
+  even on an oversize value or a row or byte limit, registers the
+  same stop as an interrupt before the reader can release the run.
+  The registration, lease, personal and source places and pin to the
+  host last through its reply or exit. The run id covers a column
   check, the statement and a retry. Downloads, value lists, windows,
-  background refreshes and inputs of combined questions use the same
-  rule. Agents and sessions count as their person. A public link's
-  visitors count as that link, separately from its publisher and
+  reports, SQL observations for a public link, background refreshes
+  and inputs of combined questions use the same rule. Agents and
+  sessions count as their person. A public link's visitors count
+  as that link, separately from its publisher and
   other links. Every account and link running in the process at exit
   is set apart. Two links asking the same thing with the same cache
   lifetime can share one execution. A run joining it shares the
@@ -1630,12 +1636,13 @@ attempt is made to identify which statement caused the exit.
   starter's own time and personal place, and uses neither extra host.
   The driver rechecks the key before sending work.
 - Setting someone apart never stops work in another process. At most
-  once in ten minutes per source and server, a starter can cost other
-  people statements in one shared process. Only work already there
-  can fail with it, including the answers of runs joined to that work.
+  once in ten minutes per source and server between restarts, a
+  starter can cost others their statements in one shared process.
+  Only work already there can fail with it, including the answers
+  of runs joined to that work.
   Signed-in readers see “This data source’s engine was restarted. Run
   the question again.” with advice if it persists. Visitors see only
-  “This question cannot be shown.” A server restart clears the record.
+  “This question cannot be shown.”
 - A process with an unanswered stop accepts no more statements.
   This includes a cursor closed early, a cancellation and a time limit.
   Admission checks again after taking room, immediately before dispatch.
@@ -1645,10 +1652,14 @@ attempt is made to identify which statement caused the exit.
   for this engine use the run's own time.
 - A `HostGroup` belongs to one source on this server across changes
   of settings and published copies. It admits a run to the ordinary
-  host or to a host for its key alone, within the pool's `atOnce`.
-  At most two extra hosts exist, with at most one for a key. A run
-  on another pool waits for that key's member to be idle. An idle
-  member can change pools or keys once its process has exited.
+  host or to a host for its key alone. Each generation of settings
+  or of a copy has its own pool and its own `atOnce`, shared by the
+  hosts of that pool. While one generation drains, different people
+  can use both pools' turns. The source's statement limit spans all
+  generations. The group has at most two extra hosts in all, with
+  at most one for a key. A run on another pool waits for that
+  key's member to be idle. An idle member can change pools or keys
+  once its process has exited.
 - A run waiting for a host keeps its place in
   the host queue and counts against its person's limit. It gives back
   its source place, pool turn and any offer of room, so ordinary work
@@ -1660,7 +1671,10 @@ attempt is made to identify which statement caused the exit.
   host group, including when it returns after waiting for room. The
   oldest run that can take the free place goes first. Returning to
   the source queue and waiting for room spend the same remaining
-  time for a turn.
+  time for a turn. There is no bound in releases on how long a
+  reader can be passed over if the place, pool turn, host and room
+  never line up. Its time limits still apply. See
+  [running Novi](running.md#engine-hosts) for what to adjust.
 
 #### Files and access
 
@@ -2730,7 +2744,7 @@ server; it is authorized as any run.
 | Time of a run, from when it starts: loading, resolving, compiling, executing, and reading rows (its waits for a turn do not count; they have their own limit) | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
 | Runs at once | 4 per person on each server, so 4 × N with N servers; a data source's statement limit, all servers together (below) |
 | Runs preparing at once | 4 per person on each server: what a run does before it takes a place (below) |
-| Waiting for a turn | Up to 15 seconds for all of a run's own waits together (a place, its result's first grant, its server current), then `rate-limited` with the reason; a result's waits to grow, while its statement runs, spend the same allowance ([Results held](#running-a-query)). Time it waits on another run's execution of its statement does not count, so a run that takes over a statement whose runner stopped has its own time to wait; nor does the time its driver takes to bring a connection, which is the run's own. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 places in each server's queue. The source refuses new arrivals at 50. Runs already admitted may rejoin even a full queue. |
+| Waiting for a turn | Up to 15 seconds for all of a run's own waits together (preparation, a place, its result's first grant, a pending stop, its server current), then `rate-limited` with the reason; a result's waits to grow, while its statement runs, spend the same allowance ([Results held](#running-a-query)). Time it waits on another run's execution of its statement does not count, so a run that takes over a statement whose runner stopped has its own time to wait; nor does the time its driver takes to bring a connection, which is the run's own. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 places in each server's queue. The source refuses new arrivals at 50. Runs already admitted may rejoin even a full queue. |
 
 **How far past 50.** Each server admits at most the source's limit
 plus 100 runs there, two lines of 50 beyond the statements that can
@@ -3021,7 +3035,8 @@ that waits longer is given up and tried again a poll interval later.
   milliseconds. The server id breaks ties. A run waiting for a pool
   turn, a host or a first grant of room gives up its place. Once it
   can use one again it asks with its original arrival time. A grant
-  already made before the return was visible stands.
+  already made before the return was visible stands, subject to
+  checking the saved limit before dispatch.
 - **Giving back.** A server keeps the places its statements use.
   When another server wants more or a local run waits, a statement
   ending starts a round before that place is reused. A place left
