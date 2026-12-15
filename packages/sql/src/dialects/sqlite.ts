@@ -290,6 +290,7 @@ export const sqlite: Dialect = {
         ? undefined
         : sql`NOVI_MOVE_LOCAL(${instant}, ${amount}, ${raw(`'${unit}'`)}, ${param(zone, "zone")})`,
     addMinutes: (instant, minutes) => sql`(${instant} + ${minutes} * 60000)`,
+    epochMilliseconds: (value) => sql`CAST(FLOOR(${value}) AS INTEGER)`,
     epochSeconds: (value, kind) =>
       kind === "instant" ? sql`(${value} / 1000.0)` : sql`UNIXEPOCH(${value}, 'subsec')`,
     now: () => milliseconds(raw("UNIXEPOCH('now', 'subsec')")),

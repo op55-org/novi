@@ -15,6 +15,7 @@ import {
   runRoutes,
   type Visualization as StoredVisualization,
   type StructuredQuery,
+  tagParameter,
 } from "@novi/core";
 import {
   type EditResult,
@@ -88,6 +89,7 @@ import { keepStashedEditForSignIn, returnQuestion, stashedEditKey } from "../das
 import { useReportZone } from "../filters/index.ts";
 import { History } from "../history/History.tsx";
 import { type DownloadSort, downloadRun } from "../runs/index.ts";
+import { Subscribe, useSubscriptionEntry } from "../subscriptions/Subscribe.tsx";
 import { preloadDrawing } from "../visualization/index.ts";
 import { takeChangedQuestion } from "./changes.ts";
 import { changedRows, draftParts, partWords, type QuestionPart } from "./conflict.ts";
@@ -190,7 +192,10 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
-  const search = useSearch({ strict: false }) as { q?: string | undefined };
+  const search = useSearch({ strict: false }) as {
+    q?: string | undefined;
+    "~values"?: ParameterValues;
+  };
   const keep = useKeptWork();
   const [state, dispatch] = useReducer(editorReducer, initial, initialEditor);
   const present = state.present;
@@ -435,7 +440,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     present.revision === question.revision &&
     sameExpr(query, saved.query);
   // The values of a SQL question's tags: absent takes a tag's default, `null` clears it.
-  const [values, setValues] = useState<ParameterValues>({});
+  const [values, setValues] = useState<ParameterValues>(() => search["~values"] ?? {});
   const request = useMemo<RunRequest | null>(() => {
     if (strayLanguage) return null;
     if (question !== null && saved !== undefined && asSaved) {
@@ -534,6 +539,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     | "sql"
     | "move"
     | "trash"
+    | "subscribe"
     | "share"
     | "add-to-dashboard"
     | null
@@ -865,7 +871,15 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   // A saved question in a collection can be shared and put on a dashboard; one of a dashboard's
   // own is shared with its dashboard.
   const placed = question !== null && question.collectionId !== null && !forDashboard;
+  const subscribe = useSubscriptionEntry("question", question?.id);
   const moreEntries: MenuEntry[] = [];
+  if (question && !forDashboard && !question.archived) {
+    moreEntries.push({
+      label: subscribe.label,
+      disabled: dirty,
+      onSelect: () => setDialog("subscribe"),
+    });
+  }
   if (placed && !question.archived) {
     moreEntries.push({
       label: t("Add to dashboard"),
@@ -955,6 +969,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         <Menu
           align="end"
           trigger={<IconButton label={t("More")} icon={<Ellipsis />} variant="quiet" />}
+          onOpenChange={subscribe.onOpenChange}
           entries={moreEntries}
         />
       ) : null}
@@ -1173,6 +1188,18 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         ) : null}
       </div>
 
+      {dialog === "subscribe" && question ? (
+        <Subscribe
+          item={{ kind: "question", id: question.id }}
+          values={values}
+          parameters={
+            question.query.type === "native"
+              ? question.query.tags.map((tag) => tagParameter(tag))
+              : []
+          }
+          close={() => setDialog(null)}
+        />
+      ) : null}
       {dialog === "history" && question ? (
         <History
           target={{ kind: "question", id: question.id }}

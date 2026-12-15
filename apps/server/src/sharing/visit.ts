@@ -12,7 +12,7 @@ import {
 import { parameterFilter } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
 import type { openPublicLink } from "../access/public-links.ts";
-import { type RunEnvironment, runHeld } from "../pipeline/run.ts";
+import { type RunEnvironment, type RunSpec, runHeld } from "../pipeline/run.ts";
 import { eventStream } from "../pipeline/stream.ts";
 import { parameterValues } from "../pipeline/values.ts";
 import { readInstanceSettings } from "../services/settings.ts";
@@ -106,6 +106,28 @@ function environment(services: Services, visit: Visit, signal: AbortSignal): Run
   };
 }
 
+/** The same saved query and projection for a visitor and a file impact check. */
+export function publishedRun(copy: Visit["copy"], questionId: string): RunSpec {
+  return {
+    confirmed: copy.outputs[questionId] ?? [],
+    kind: copy.dashboard ? "card" : "question",
+    origin: "saved",
+    source: { type: "question", questionId },
+    ...(copy.dashboard ? { dashboardId: copy.target.id } : {}),
+  };
+}
+
+/** Fail closed if expansion or the engine changes a visible name. */
+export function publishedNames(
+  columns: readonly { name: string; reportedName?: string | undefined }[],
+  approved: readonly string[],
+) {
+  const allowed = new Set(approved);
+  const names = columns.map((c) => c.reportedName ?? c.name);
+  if (names.some((name) => !allowed.has(name))) throw invalid();
+  return names;
+}
+
 /** Stream only the answer's rows and drawing columns. No table windows or database diagnostics. */
 export function publicRun(
   services: Services,
@@ -138,11 +160,8 @@ export function publicRun(
           { ...environment(services, visit, signal), progress: (state) => writer.state("", state) },
           {
             runId,
-            confirmed: visit.copy.outputs[card.questionId] ?? [],
-            kind: visit.copy.dashboard ? "card" : "question",
-            origin: "saved",
-            source: { type: "question", questionId: card.questionId },
-            ...(visit.copy.dashboard ? { dashboardId: visit.copy.target.id, wiring } : {}),
+            ...publishedRun(visit.copy, card.questionId),
+            ...(visit.copy.dashboard ? { wiring } : {}),
             values: input.parameters,
           },
         );
@@ -153,9 +172,7 @@ export function publicRun(
             textEquality: _equality,
             ...answer
           } = held.result;
-          // Even a changed expansion or an unfamiliar driver must fail closed.
-          const approved = new Set(visit.copy.outputs[card.questionId]);
-          if (answer.columns.some((c) => !approved.has(c.reportedName ?? c.name))) throw invalid();
+          publishedNames(answer.columns, visit.copy.outputs[card.questionId] ?? []);
           await writer.result({
             ...answer,
             columns: answer.columns.map(

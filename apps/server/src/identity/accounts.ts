@@ -33,6 +33,7 @@ import type { RequestInfo, Services } from "../services.ts";
 import { answerTakenSession } from "./access-tokens.ts";
 import { ADMIN_LOCK, administratorsWhoCanSignIn } from "./administrators.ts";
 import { assertUncommonPassword } from "./common-passwords/index.ts";
+import { confirmDeliveryAddress } from "./delivery.ts";
 import { consumeLink, findPersonLink, isLiveLink, issueLink, revokePersonLinks } from "./links.ts";
 import { passwordProvider } from "./providers.ts";
 import {
@@ -206,6 +207,7 @@ export async function completeSetup(
       groupIds: [ADMIN_GROUP_ID],
       grantedBy: null,
     });
+    await confirmDeliveryAddress(tx, userId, input.email);
     await grantStartingContent(tx, services.clock.now());
     if (input.siteName !== undefined) {
       await writeInstanceSettings(
@@ -334,6 +336,7 @@ export async function signInWithPassword(
       ? null
       : await transaction(services.db, async (tx) => {
           if (!(await result.confirm(tx))) return null;
+          await confirmDeliveryAddress(tx, result.userId, account);
           const started = await createSession(services, tx, result.userId, provider.id, request);
           await audit(services, tx, userActor(result.userId, request), {
             action: "session.sign-in",
@@ -382,7 +385,7 @@ export async function completePersonLink(
     const userId = used.userId;
     if (userId === null) throw new NoviError("not-found", "This link has no person.");
     const [person] = await tx
-      .select({ active: users.active })
+      .select({ active: users.active, email: users.email })
       .from(users)
       .where(eq(users.id, userId))
       .for("update");
@@ -396,6 +399,7 @@ export async function completePersonLink(
     await tx.update(users).set({ passwordHash, updatedAt: now }).where(eq(users.id, userId));
     await revokePersonLinks(tx, userId);
     await endUserSessions(tx, userId);
+    if (used.kind === "invitation") await confirmDeliveryAddress(tx, userId, person.email);
     const tokens = await answerTakenSession(tx, userId, input.revokeTokens, now);
     const started = await createSession(services, tx, userId, passwordProvider.id, request);
     await audit(services, tx, userActor(userId, request), {

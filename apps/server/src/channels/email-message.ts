@@ -1,0 +1,135 @@
+import { linkDestination, newId, REPORT_LIMITS } from "@novi/core";
+import { escapeText } from "@novi/viz";
+import type { Report } from "../subscriptions/message.ts";
+import { messageContent } from "../subscriptions/text.ts";
+
+/** A complete MIME message before encoding. */
+export interface Message {
+  id: string;
+  subject: string;
+  text: string;
+  html: string;
+  files: { filename: string; content: Buffer; contentType: string; cid?: string }[];
+  unsubscribe?: string;
+}
+const paragraph = (s: string) => `<p>${escapeText(s)}</p>`;
+const link = (url: string, text: string) =>
+  `<a style="color:#0b5c66;unicode-bidi:isolate" href="${escapeText(url)}">${escapeText(text)}</a>`;
+const omitted = "This part did not fit in the message. Open it in Novi.";
+
+/** Budget encoded bytes for both alternatives and attachments, leaving room for MIME boundaries, headers and omission notices. */
+export function emailMessage(
+  {
+    id,
+    report: source,
+    token,
+    origin,
+  }: { id: string; report: Report; token: string; origin: string },
+  from: string,
+): Message {
+  const report = messageContent(source);
+  const { title, name, owner } = report;
+  const domain = from.slice(from.lastIndexOf("@") + 1);
+  const files: Message["files"] = [];
+  const text: string[] = [title],
+    html: string[] = [];
+  const stop = `${origin}/unsubscribe#${token}`;
+  const reason = `${owner} subscribed you to ${name}.`;
+  const open = report.open.length > 65536 ? (report.open.split("?")[0] ?? origin) : report.open;
+  let room = REPORT_LIMITS.messageBytes - 65536 - 8 * Buffer.byteLength(open);
+  const say = (line: string) => {
+    text.push(line);
+    html.push(paragraph(line));
+  };
+  if (open !== report.open) say("The filter values did not fit in the link. Set them in Novi.");
+  for (const part of report.parts) {
+    let plain: string, rich: string, file: Message["files"][number] | undefined;
+    switch (part.kind) {
+      case "omitted":
+        say(omitted);
+        continue;
+      case "heading":
+      case "text":
+        plain = part.text;
+        rich =
+          part.kind === "heading"
+            ? `<h2 style="font-size:18px;margin:24px 0 8px">${escapeText(plain)}</h2>`
+            : paragraph(plain);
+        break;
+      case "link": {
+        const target = linkDestination(part.url);
+        // A new paragraph ends any directional override in a plain-text label.
+        plain = target ? `${part.label}\n${target.href}` : part.label;
+        rich = target
+          ? `<p style="direction:ltr">${link(target.href, part.label)} (${escapeText(target.host)})</p>`
+          : paragraph(part.label);
+        break;
+      }
+      case "table": {
+        plain = [...part.lines.map((l) => l.join(" | ")), ...part.notes].join("\n");
+        if (Buffer.byteLength(plain) > room) {
+          say(omitted);
+          continue;
+        }
+        const cells = part.lines
+          .map((line, i) => {
+            const tag = i ? "td" : "th";
+            return `<tr>${line
+              .map((t, j) => {
+                const align =
+                  part.align[j] === "end"
+                    ? "right"
+                    : part.align[j] === "center"
+                      ? "center"
+                      : "left";
+                return `<${tag} style="padding:6px;text-align:${align};font-variant-numeric:tabular-nums;border-bottom:1px solid #d8dfde;overflow-wrap:anywhere">${escapeText(t)}</${tag}>`;
+              })
+              .join("")}</tr>`;
+          })
+          .join("");
+        rich = `<table style="border-collapse:collapse;width:100%;font-size:14px">${cells}</table>${part.notes.map(paragraph).join("")}`;
+        break;
+      }
+      case "picture": {
+        const cid = `${newId()}@${domain}`;
+        plain = [part.title, part.summary, part.description].filter(Boolean).join("\n");
+        rich = `<img src="cid:${cid}" alt="${escapeText(part.title)}" width="560" style="display:block;width:100%;height:auto">${paragraph(part.description)}`;
+        file = {
+          filename: "chart.png",
+          cid,
+          contentType: "image/png",
+          content: Buffer.from(
+            part.content.buffer,
+            part.content.byteOffset,
+            part.content.byteLength,
+          ),
+        };
+        break;
+      }
+      case "csv":
+        plain = "";
+        rich = "";
+        file = { filename: "answer.csv", contentType: "text/csv", content: part.content };
+    }
+    // Allow quoted-printable's worst case for text and folded base64 for files.
+    const size =
+      3.2 * (Buffer.byteLength(plain) + Buffer.byteLength(rich)) +
+      1.38 * (file?.content.length ?? 0);
+    if (size > room) {
+      say(omitted);
+      continue;
+    }
+    room -= size;
+    if (plain) text.push(plain);
+    html.push(rich);
+    if (file) files.push(file);
+  }
+  return {
+    id,
+    subject: title,
+    files,
+    unsubscribe: `${origin}/unsubscribe?token=${token}`,
+    text: [...text, `Open in Novi ${open}`, `${reason} Stop receiving ${stop}`].join("\n\n"),
+    html: `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;color:#10262b;background:white;font:16px/1.45 Arial,sans-serif"><main style="max-width:560px;margin:auto;padding:20px;overflow-wrap:anywhere"><h1 style="font-size:22px">${escapeText(title)}</h1>${html.join("")}<p>${link(open, "Open in Novi")}</p><p style="color:#51666b;font-size:13px">${escapeText(reason)} ${link(stop, "Stop receiving")}</p></main></body></html>`,
+  };
+}

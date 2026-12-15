@@ -24,6 +24,7 @@ export * from "./joins.ts";
 export * from "./keys.ts";
 export * from "./listing.ts";
 export * from "./names.ts";
+export * from "./parameter-words.ts";
 export * from "./parameters.ts";
 export * from "./plan.ts";
 export * from "./ranges.ts";

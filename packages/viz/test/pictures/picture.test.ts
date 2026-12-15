@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
 import {
   builtinVisualizations,
+  checkPicture,
   createVisualizationRegistry,
   drawPicture,
   drawsAsPicture,
@@ -125,10 +126,95 @@ describe("a picture of what a chart draws besides one series a measure", () => {
   });
 });
 
+describe("static picture markup", () => {
+  const svg = "http://www.w3.org/2000/svg";
+  const html = "http://www.w3.org/1999/xhtml";
+  const xlink = "http://www.w3.org/1999/xlink";
+  it.each([
+    ...["iframe", "img", "meta", "object", "embed", "video", "form"].flatMap((tag) => [
+      `<h:${tag} xmlns:h="${html}" src="https://example.org"/>`,
+      `<${tag} xmlns="${html}" src="https://example.org"/>`,
+    ]),
+    "<unknown/>",
+    `<s:rect xmlns:s="${svg}"/>`,
+    `<rect xmlns="${html}"/>`,
+    `<g xmlns:xlink="${html}"/>`,
+    `<g xmlns:other="${xlink}"/>`,
+    `<g xmlns="${xlink}"/>`,
+    `<g xmlns:xlink="${svg}"/>`,
+    '<g xmlns="http://www.w3.org/2000/svg/"/>',
+    '<rect xmlns = "http://www.w3.org/1999/xht&#109;l"/>',
+  ])("refuses elements and namespaces outside a static drawing: %s", (element) => {
+    expect(() => checkPicture(`<svg xmlns="${svg}">${element}</svg>`)).toThrow(/cannot hold/);
+  });
+  it("leaves discussion of markup in a label alone", () => {
+    checkPicture(
+      `<svg xmlns="${svg}" xmlns:xlink="${xlink}"><text y="20">&lt;script&gt; url(x) href=y @import</text><g aria-label="see url(reports) @import onload=x"><rect width="4" height="4"/></g></svg>`,
+    );
+  });
+  it("uses only static elements across the registry and map layers", () => {
+    const elements = new Set<string>();
+    const grids = new Set<string>();
+    for (const { definition, implementation, example } of examples) {
+      const variants: StoredSettings[] = [example.settings ?? {}];
+      if (definition.id === "map") {
+        for (const size of [null, "count"])
+          for (const color of [null, "city"])
+            for (const showBaseMap of [true, false])
+              variants.push({ size, color, showBaseMap, name: "city", legend: "top" });
+      }
+      for (const settings of variants) {
+        const { drawing } = drawWith(implementation, definition.id, example.result, settings, {
+          timeZone: example.result.timeZone,
+          locale: "en",
+          width: PICTURE_SIZE.width,
+          height: PICTURE_SIZE.height,
+          mode: "static",
+          theme: "light",
+        });
+        if (!drawsAsPicture(drawing)) {
+          grids.add(drawing.kind);
+          continue;
+        }
+        const { svg } = picture(implementation, definition.id, example.result, settings);
+        for (const [, name] of svg.matchAll(/<([^/\s>]+)/g)) if (name) elements.add(name);
+      }
+    }
+    expect(grids).toEqual(new Set(["grid", "pivot"]));
+    expect(elements).toContain("svg");
+    for (const name of elements) expect(() => checkPicture(`<${name}/>`), name).not.toThrow();
+  });
+});
+
 describe("the words of a picture", () => {
   const bar = examples.find((entry) => entry.definition.id === "bar");
   if (bar === undefined) throw new Error("No bar chart.");
   const { implementation, example } = bar;
+
+  it.each([
+    "Sales online = 5",
+    "curl(7) calls",
+    "see url(reports)",
+    "@import duty",
+    "control \u0000\u0008 characters",
+    '<image href="/tmp/file"/>',
+  ])("keeps ordinary words and escaped markup as text: %s", (name) => {
+    const result = fixtures.makeResult(
+      [
+        { name: "category", baseType: "string" },
+        { name: "total", baseType: "integer", kind: "aggregation" },
+      ],
+      [
+        [name, 4],
+        ["plain", 3],
+      ],
+    );
+    const written = picture(implementation, "bar", result, {}, "light", name);
+    expect(written.svg).toContain(escapeText(name));
+    expect(written.svg).not.toContain("\u0000");
+    expect(written.svg).not.toContain("\u0008");
+    expect(wellFormed(written.svg)).toEqual([]);
+  });
 
   it("writes text from a person or a database as text, never as markup", () => {
     const name = `Sales </text><script>alert(1)</script> & "more" \u0007'`;
@@ -256,6 +342,13 @@ describe("a visualization that draws itself", () => {
 
   it("is refused where what it writes would run or load something", async () => {
     for (const bad of [
+      '<image href="/tmp/image.png"/>',
+      '<image xlink:href="file:///tmp/image.svg"/>',
+      '<use href="/tmp/image.svg#id"/>',
+      '<pattern href="https://example.org/x"/>',
+      '<!DOCTYPE svg [<!ENTITY file SYSTEM "/tmp/x">]>',
+      '<style>@import "remote"</style>',
+      '<rect title=">" onload="run()"/>',
       '<script>alert("x")</script>',
       '<rect onclick="alert(1)" width="1" height="1"/>',
       '<image href="https://example.com/a.png" width="1" height="1"/>',

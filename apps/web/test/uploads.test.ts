@@ -95,6 +95,9 @@ class Files {
       return this.wire.fetch(input, { ...init, signal: null });
     return this.wire.fetch(input, init);
   });
+  pendingChange() {
+    return [...this.drafts.values()].some((draft) => draft.stage === "reading");
+  }
   answer({ path, method, body }: Call) {
     if (path === root && method === "GET")
       return ok({ allowed: this.allowed, fileBytes, totalBytes: fileBytes, columns: 2000 });
@@ -125,6 +128,12 @@ class Files {
           !sameExpr(remove.impact, this.table.impact)
         )
           return conflict();
+        if (this.pendingChange())
+          return refuse(
+            429,
+            "rate-limited",
+            "Other files are being uploaded. Wait for one to finish and try again.",
+          );
         this.status.stage = "reading";
         this.status.size = 0;
         this.exists = true;
@@ -251,6 +260,12 @@ class Files {
         this.table.name.toLowerCase() === String(body.name).toLowerCase()
       )
         return refuse(409, "conflict", "Choose another table name.", { field: "name" });
+      if (this.pendingChange())
+        return refuse(
+          429,
+          "rate-limited",
+          "Other files are being uploaded. Wait for one to finish and try again.",
+        );
       row.stage = "reading";
       row.name = String(body.name);
       row.rows = 1;
@@ -681,6 +696,9 @@ it.each([true, false])(
           broken: none,
           filters: none,
           uncertain: none,
+          columns: { shown: ["qty"], private: ["note"], gone: ["city"] },
+          atRisk: { count: 1, references: manager ? ["L0000001"] : [] },
+          fewer: none,
         },
         possibleSql: manager ? { names, others: 0 } : { names: [], others: 8 },
       },
@@ -692,10 +710,34 @@ it.each([true, false])(
     const notice = await screen.findByText(/8 SQL questions may read this table/);
     expect(notice.textContent?.includes("L0000001")).toBe(manager);
     expect(notice.textContent?.includes("An administrator can tell you which")).toBe(!manager);
-    expect(notice.textContent).not.toContain("SQL 8");
+    expect(notice.textContent).toMatch(/Links will show.*qty/);
+    expect(notice.textContent).toMatch(/note stays private/);
+    expect(notice.textContent).toMatch(/Links will lose.*city/);
+    expect(notice.textContent).toMatch(/SQL may stop working/);
+    expect(notice.textContent).not.toContain("SQL 1");
     if (manager) {
       await user.click(await button("Show all"));
       expect(notice.textContent).toContain("SQL 8");
     }
   },
 );
+
+it("accepts one pending change and its retry, then refuses a second confirmation", async () => {
+  const api = new Files();
+  const post = (url: string, body: unknown) =>
+    api.fetch(url, { method: "POST", body: JSON.stringify(body) });
+  async function draft(name: string) {
+    const file = new Blob(["City\nBath"]);
+    const started = await post(root, { fileName: "Test.csv", size: file.size });
+    const path = root + "/" + (await started.json()).id;
+    await api.fetch(path + "/parts/0", { method: "PUT", body: file });
+    await post(path + "/finish", {});
+    const { token } = await (await post(path + "/preview", { header: true })).json();
+    return () => post(path + "/confirm", { name, token });
+  }
+  const first = await draft("First");
+  const second = await draft("Second");
+  expect((await first()).status).toBe(200);
+  expect((await first()).status).toBe(200);
+  expect((await second()).status).toBe(429);
+});

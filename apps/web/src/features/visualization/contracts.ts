@@ -1,5 +1,6 @@
-import type { ClickedValue, ResultSet } from "@novi/core";
-import type { WindowReader } from "@novi/viz";
+import type { ClickedValue, ResultSet, ViewWindowAnswer } from "@novi/core";
+import type { WindowAsk } from "@novi/viz";
+import type { RunPhase } from "../runs/index.ts";
 import type { KeptView } from "./keptView.ts";
 
 /**
@@ -123,7 +124,11 @@ export interface HeaderSort {
  */
 export interface TableReads {
   key: string;
-  read: WindowReader;
+  read: (
+    ask: WindowAsk,
+    signal: AbortSignal,
+    onPhase?: (phase: RunPhase | null) => void,
+  ) => Promise<ViewWindowAnswer>;
   /**
    * Refresh: the page reads what the table shows again as opening it does
    * (the question or dashboard as it is now, run past the cache), and gives

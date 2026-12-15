@@ -216,13 +216,18 @@ export interface ConnectContext {
    * and returns that address to connect to. Throws a `NoviError` otherwise.
    * With `privateAllowed: false` (requests to a service), an address on a
    * private network or this machine is refused unless the operator's rules
-   * name it, by host or by address.
+   * name it, by host or by address. Request alternatives for the other
+   * approved addresses from the same lookup.
    */
   resolveHost(
     host: string,
     port: number,
-    options?: { privateAllowed?: boolean },
-  ): Promise<{ address: string; family: 4 | 6 }>;
+    options?: { privateAllowed?: boolean; alternatives?: boolean },
+  ): Promise<{
+    address: string;
+    family: 4 | 6;
+    alternatives?: { address: string; family: 4 | 6 }[];
+  }>;
   /**
    * Checks that a file may be opened: it resolves symlinks and requires the
    * real path to be under an allowed directory. Returns the real path;

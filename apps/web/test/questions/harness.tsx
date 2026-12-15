@@ -373,7 +373,7 @@ export class FakeQuestionApi {
       // As the server: a window is refused what running its question is refused, at another
       // revision than the question's (out of date), and, for SQL, without the columns a run of
       // the same statement under the same values sealed, or else those its saved question keeps.
-      return windowStream(async () => {
+      const answer = async () => {
         const refused = this.refusal(run);
         if (refused) {
           const { code, message } = (
@@ -403,7 +403,8 @@ export class FakeQuestionApi {
           throw new NoviError("unsupported", "This data source's engine cannot read a table on.");
         }
         return readOf(this.windows, windowAsk(body), signal);
-      }, signal);
+      };
+      return windowStream(answer, signal, this.heartbeats);
     }
     if (savedRun || adHoc) {
       const run = runOf(adHoc ? (body?.query as Query | undefined) : null, {

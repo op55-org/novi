@@ -506,6 +506,8 @@ export interface TimeDialect {
   addMinutes(instant: Sql, minutes: Sql): Sql;
   /** Seconds since 1970: of an instant, or of a wall-clock time read as if on UTC. */
   epochSeconds(value: Sql, kind: "instant" | "local"): Sql;
+  /** Whole epoch milliseconds of an instant, rounded down even before 1970. */
+  epochMilliseconds(instant: Sql): Sql;
   /** The current instant. */
   now(): Sql;
   /** How a time value is handed to the driver in the final select list. */
@@ -760,6 +762,8 @@ export interface Dialect extends RenderTarget {
    * table does not read on.
    */
   textBytes: TextBytes | "own" | null;
+  /** Where a grouped text can be told apart even without a key order on stored bytes. */
+  groupedText?: TextBytes;
   /**
    * Set where the engine holds a column of a decimal type as a double, or
    * a whole number of 64 bits (SQLite): a decimal read from it is the

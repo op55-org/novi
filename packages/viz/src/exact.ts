@@ -104,6 +104,16 @@ export function digitsOf(value: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * A number as a click stands for it: the double where it is the number
+ * itself, else the digits the window gave (a decimal no double holds, or a
+ * whole number past 2^53).
+ */
+export function clickedNumber(value: number, digits: string | null | undefined): number | string {
+  if (typeof digits !== "string") return value;
+  return Math.abs(value) > Number.MAX_SAFE_INTEGER || digitsOf(value) !== digits ? digits : value;
+}
+
 const made = new WeakMap<object, ExactColumn>();
 
 /** The doubles and digits of a column carried as digits (`carriedAsDigits`), made once per column's data. */

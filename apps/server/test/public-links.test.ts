@@ -234,7 +234,7 @@ describe("a published copy", () => {
         },
       },
     });
-    const link = await makeLink(admin, { kind: "question", id });
+    const link = await makeLink(admin, { kind: "question", id }, { [id]: { minimum: "1" } });
     const guest = server.client();
     const page = await guest.ok(visit.page, {}, link.options);
     expect(link.preview.queries[0]?.after).toMatch(/minimum.*value.*number.*required/i);

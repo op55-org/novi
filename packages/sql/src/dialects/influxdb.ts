@@ -1018,6 +1018,7 @@ export const influxdb: Dialect = {
     addLocal: (local, amount, unit) =>
       sql`(${local} + ${interval(amount, unit === "day" ? "days" : "months")})`,
     addMinutes: (instant, minutes) => sql`(${instant} + ${interval(minutes, "minutes")})`,
+    epochMilliseconds: (value) => sql`arrow_cast(${value}, 'Int64')`,
     epochSeconds: (value) => sql`date_part('epoch', ${value})`,
     now: () => milliseconds(raw("now()")),
     // An instant goes as the timestamp it is, which the driver reads on

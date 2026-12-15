@@ -1,5 +1,5 @@
 import "./filters.css";
-import { formatDay, isDateOnly, parseTime, settingsRoutes } from "@novi/core";
+import { settingsRoutes } from "@novi/core";
 import { type RelativeOptions, UNIT_WORDS } from "@novi/query";
 import { useQuery } from "@tanstack/react-query";
 import { apiQuery } from "../../api/index.ts";
@@ -12,76 +12,19 @@ import { Checkbox, DateField, NumberField, Select } from "../../ui/index.ts";
  * dashboard's date filters show the same controls with the same words.
  */
 
-/** A period relative to now, offered as one button. */
-export interface QuickPeriod {
-  id: string;
-  label: string;
-  period: RelativeOptions;
-}
+import {
+  type DayRange,
+  pickPeriods as periods,
+  quickPeriods as quick,
+  rangeDays,
+} from "@novi/query";
 
-const period = (
-  direction: RelativeOptions["direction"],
-  amount: number,
-  unit: RelativeOptions["unit"],
-): RelativeOptions => ({ direction, amount, unit, includeCurrent: false });
+export { type DayRange, type QuickPeriod, rangeDays, samePeriod } from "@novi/query";
 
-/** Every quick period, by id; each page offers the ones that suit it, in its order. */
-export function quickPeriods(): Record<string, QuickPeriod> {
-  const list: QuickPeriod[] = [
-    { id: "today", label: t("Today"), period: period("current", 1, "day") },
-    { id: "yesterday", label: t("Yesterday"), period: period("last", 1, "day") },
-    { id: "previous-7-days", label: t("Previous 7 days"), period: period("last", 7, "day") },
-    { id: "previous-30-days", label: t("Previous 30 days"), period: period("last", 30, "day") },
-    { id: "this-month", label: t("This month"), period: period("current", 1, "month") },
-    { id: "previous-month", label: t("Previous month"), period: period("last", 1, "month") },
-    { id: "this-quarter", label: t("This quarter"), period: period("current", 1, "quarter") },
-    { id: "this-year", label: t("This year"), period: period("current", 1, "year") },
-  ];
-  return Object.fromEntries(list.map((entry) => [entry.id, entry]));
-}
-
-/** The quick periods in an order, by id. */
-export function pickPeriods(ids: readonly string[]): QuickPeriod[] {
-  const all = quickPeriods();
-  return ids.flatMap((id) => (all[id] ? [all[id]] : []));
-}
-
-/** Whether two periods are the same period. */
-export function samePeriod(a: RelativeOptions, b: RelativeOptions): boolean {
-  return (
-    a.direction === b.direction &&
-    a.amount === b.amount &&
-    a.unit === b.unit &&
-    a.includeCurrent === b.includeCurrent
-  );
-}
-
-/** Two days, either of which may be left open. */
-export interface DayRange {
-  from: string | null;
-  to: string | null;
-}
-
-/**
- * A range's ends as the calendar shows them, in the report's zone: the
- * day it starts on, and the last day it includes. An end is a day
- * (`YYYY-MM-DD`) or an instant. An instant that ends the range is where
- * it stops, so one at midnight shows the day before; with `inclusiveEnd`
- * ("is between"), it is the last instant included. An end that names no
- * time shows as open.
- */
-export function rangeDays(range: DayRange, timeZone: string, inclusiveEnd = false): DayRange {
-  const day = (text: string | null, end: boolean): string | null => {
-    if (text === null) return null;
-    const trimmed = text.trim();
-    if (isDateOnly(trimmed)) return trimmed;
-    const instant = parseTime(trimmed, timeZone);
-    if (instant === null) return null;
-    // The last instant a range that stops at `instant` includes is the millisecond before.
-    return formatDay(end && !inclusiveEnd ? instant - 1 : instant, timeZone);
-  };
-  return { from: day(range.from, false), to: day(range.to, true) };
-}
+/** Preset periods labeled in the active language. */
+export const quickPeriods = () => quick(t);
+/** Presets in the requested order. */
+export const pickPeriods = (ids: readonly string[]) => periods(ids, t);
 
 /**
  * The zone a report's days are in, for the calendar and the words of its

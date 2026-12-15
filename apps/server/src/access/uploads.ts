@@ -15,6 +15,7 @@ import {
   dashboardCards,
   dashboards,
   dataGrants,
+  dataSources,
   groups,
   questions,
   tables,
@@ -28,7 +29,7 @@ import type { Services } from "../services.ts";
 import { accessFor, toDataGrant } from "./checker.ts";
 import { canSeeData, queryAccess } from "./query-access.ts";
 import { uploadLinks } from "./upload-links.ts";
-import { mentionsTable, uploadUses } from "./upload-uses.ts";
+import { namesTable, uploadUses } from "./upload-uses.ts";
 
 /**
  * An agent gets no upload authority, even when acting for an administrator,
@@ -220,6 +221,7 @@ export async function uploadImpact(
   columns: string[],
   proposed: RelationInfo | null | undefined,
   mode: "create" | "replace" | "append" | "remove" = "remove",
+  renamed: string[] = [],
 ): Promise<UploadImpact> {
   const result: UploadImpact = {
     names: [],
@@ -239,118 +241,106 @@ export async function uploadImpact(
     if (visible) list.push(label);
     else result.others++;
   };
-  const [owned] = await db
-    .select()
+  const [entry] = await db
+    .select({ owned: tables, engine: dataSources.engine })
     .from(tables)
+    .innerJoin(dataSources, eq(dataSources.id, tables.datasourceId))
     .where(and(eq(tables.datasourceId, source), eq(tables.name, table)));
-  if (!owned) throw new NoviError("conflict", "This table is unavailable. Open it again.");
+  if (!entry) throw new NoviError("conflict", "This table is unavailable. Open it again.");
+  const { owned, engine } = entry;
+  const names = namesTable(services.engines.get(engine), table);
   const finish = () => {
     result.signature = services.secrets.digest("upload-impact", JSON.stringify([owned.id, uses]));
     return result;
   };
-  const comparison =
-    proposed === undefined ? undefined : await uploadUses(services, db, source, table, proposed);
-  const current = comparison?.current;
-  // Only the physical table can tell a removal from a pure addition.
-  // A publication using SQL alone need not declare any of its fields.
-  const additionsOnly =
-    proposed && current && columns.every((name) => !current.columns.some((c) => c.name === name));
+  const comparison = await uploadUses(services, db, source, table, proposed, names);
+  const current = comparison.current;
+  if (!current) throw new NoviError("conflict", "This table is unavailable. Open it again.");
   const links = await uploadLinks(
     services,
     db,
     subject,
     owned,
-    additionsOnly ? undefined : proposed,
+    current,
+    proposed,
+    columns,
+    renamed,
+    names,
   );
   if (links) {
     result.links = links.summary;
     uses.push(...links.identities);
   }
-  if (mode === "append") return finish();
-  // Include every SQL revision on the source, even for same-schema
-  // replacements. A tag or a computed identifier can pick a table at run time.
-  const includeSql = async (q: typeof questions.$inferSelect) => {
-    if (q.query.type !== "native" || q.datasourceId !== source) return;
-    uses.push(["sql", q.id, q.revision]);
-    if (mentionsTable(q.query, table)) return;
-    result.possibleSql ??= { names: [], others: 0 };
-    const possible = result.possibleSql;
-    if (
-      (await checker.questionContentLevel(q)) !== "none" &&
-      canSeeData(await queryAccess({ db, engines: services.engines }, checker, q.query))
-    )
-      possible.names.push(q.name);
-    else possible.others++;
-  };
-  if (proposed === undefined) {
-    const statements = await db
-      .select()
-      .from(questions)
-      .where(
-        and(
-          isNull(questions.archivedAt),
-          eq(questions.datasourceId, source),
-          eq(questions.queryType, "native"),
-        ),
-      )
-      .orderBy(questions.id);
-    for (const q of statements) await includeSql(q);
-    return finish();
-  }
-  if (!comparison || !current)
-    throw new NoviError("conflict", "This table is unavailable. Open it again.");
-  const next = new Map(proposed?.columns.map((c) => [c.name, c]));
-  const changed = new Set(current.columns.filter((c) => !next.has(c.name)).map((c) => c.name));
-  const types = await sourceKeyTypes(services, db, source);
-  for (const { field: f, column, displayName: name } of await storedKeys(db, source, { table })) {
-    const key = f.foreignKey;
-    const own = f.tableId === owned.id;
-    // Judge the actual pair on both schemas, including a self-reference
-    // where both ends can change together.
-    let broken = false;
-    if (key && column) {
-      const left = keyColumn(f);
-      const right = keyColumn(column);
-      const a = own ? next.get(f.name) : left;
-      const b = key.table === table ? next.get(key.column) : right;
-      broken = !!keyMatch(left, right, types) && (!a || !b || !keyMatch(a, b, types));
+  if (proposed !== undefined) {
+    const next = new Map(proposed?.columns.map((c) => [c.name, c]));
+    const changed = new Set(current.columns.filter((c) => !next.has(c.name)).map((c) => c.name));
+    const types = await sourceKeyTypes(services, db, source);
+    for (const { field: f, column, displayName: name } of await storedKeys(db, source, { table })) {
+      const key = f.foreignKey;
+      const own = f.tableId === owned.id;
+      // Judge the actual pair on both schemas, including a self-reference
+      // where both ends can change together.
+      let broken = false;
+      if (key && column) {
+        const left = keyColumn(f);
+        const right = keyColumn(column);
+        const a = own ? next.get(f.name) : left;
+        const b = key.table === table ? next.get(key.column) : right;
+        broken = !!keyMatch(left, right, types) && (!a || !b || !keyMatch(a, b, types));
+      }
+      if ((own && changed.has(f.name) && (f.edited.length || key || f.display)) || broken) {
+        add(result.metadata, `${name} · ${f.displayName}`, checker.isAdmin, [
+          "field",
+          f.id,
+          f.edited,
+          f.name,
+          f.displayName,
+          f.description,
+          f.semanticType,
+          f.temporalStorage,
+          f.foreignKey,
+          f.display,
+          f.visibility,
+        ]);
+      }
     }
-    if ((own && changed.has(f.name) && (f.edited.length || key || f.display)) || broken) {
-      add(result.metadata, `${name} · ${f.displayName}`, checker.isAdmin, [
-        "field",
-        f.id,
-        f.edited,
-        f.name,
-        f.displayName,
-        f.description,
-        f.semanticType,
-        f.temporalStorage,
-        f.foreignKey,
-        f.display,
-        f.visibility,
+    if ([...owned.sortKey, ...owned.partitionKey].some((name) => changed.has(name)))
+      add(result.metadata, owned.displayName, checker.isAdmin, [
+        "keys",
+        owned.id,
+        owned.sortKey,
+        owned.partitionKey,
       ]);
-    }
+    const policies = await db
+      .select({ name: groups.name, id: groups.id, policy: dataGrants.rowPolicy })
+      .from(dataGrants)
+      .innerJoin(groups, eq(groups.id, dataGrants.groupId))
+      .where(eq(dataGrants.tableId, owned.id))
+      .orderBy(groups.id);
+    for (const { id, name, policy } of policies)
+      if (
+        policy &&
+        applies(services, policy, current) &&
+        (!proposed || !applies(services, policy, proposed))
+      )
+        add(result.policies, name, checker.isAdmin, ["policy", id, policy]);
   }
-  if ([...owned.sortKey, ...owned.partitionKey].some((name) => changed.has(name)))
-    add(result.metadata, owned.displayName, checker.isAdmin, [
-      "keys",
-      owned.id,
-      owned.sortKey,
-      owned.partitionKey,
-    ]);
-  const policies = await db
-    .select({ name: groups.name, id: groups.id, policy: dataGrants.rowPolicy })
-    .from(dataGrants)
-    .innerJoin(groups, eq(groups.id, dataGrants.groupId))
-    .where(eq(dataGrants.tableId, owned.id))
-    .orderBy(groups.id);
-  for (const { id, name, policy } of policies)
-    if (
-      policy &&
-      applies(services, policy, current) &&
-      (!proposed || !applies(services, policy, proposed))
-    )
-      add(result.policies, name, checker.isAdmin, ["policy", id, policy]);
+
+  const reader = (
+    direct: boolean,
+    possible: boolean,
+    label: string,
+    visible: boolean,
+    identity: unknown[],
+  ) => {
+    if (!direct && !possible) return;
+    const kind = direct ? "readers" : "possibleSql";
+    result[kind] ??= { names: [], others: 0 };
+    const list = result[kind];
+    uses.push([direct ? "reads" : "possible", ...identity]);
+    if (visible) list.names.push(label);
+    else list.others++;
+  };
 
   // Candidate cards include those reaching the table through a filter alone.
   let level = await db
@@ -402,17 +392,27 @@ export async function uploadImpact(
     }
     const ids: string[] = [];
     for (const q of level) {
-      await includeSql(q);
+      if (q.query.type === "native" && q.datasourceId === source)
+        uses.push(["sql", q.id, q.revision]);
       const showing = byQuestion.get(q.id) ?? [];
       // Even a still-valid listing can now return a column that collides
       // with one added two questions further down the graph.
       seen.add(q.id);
       ids.push(q.id);
-      const affected = await comparison.breaks(q.query);
-      if (!affected && !showing.some((c) => c.card.wiring.length)) continue;
+      const { prior, broken } = await comparison.read(q.query);
+      const affected = broken || (proposed !== undefined && prior.sql && prior.valid);
+      if (
+        !prior.direct &&
+        !prior.possible &&
+        !affected &&
+        !showing.some((c) => c.card.wiring.length)
+      )
+        continue;
       const visible =
         (await checker.questionContentLevel(q)) !== "none" &&
         canSeeData(await queryAccess({ db, engines: services.engines }, checker, q.query));
+      if (q.collectionId)
+        reader(prior.direct, prior.possible, q.name, visible, ["question", q.id, q.revision]);
       if (affected && q.collectionId)
         add(result.names, q.name, visible, ["question", q.id, q.revision]);
       for (const { card, name, collection, parameters, revision } of showing) {
@@ -420,10 +420,15 @@ export async function uploadImpact(
         const title = `${name} · ${card.overrides.title ?? q.name}`;
         const identity = [card.id, revision, q.id, q.revision];
         if (affected) add(result.names, title, allowed, ["card", ...identity]);
+        let direct = prior.direct,
+          possible = prior.possible;
         for (const { parameterId, target } of card.wiring) {
           const parameter = parameters.find((p) => p.id === parameterId);
-          if (!parameter || !(await comparison.breaks(q.query, { type: parameter.type, target })))
-            continue;
+          if (!parameter) continue;
+          const wire = await comparison.read(q.query, { type: parameter.type, target });
+          direct ||= wire.prior.direct;
+          possible ||= wire.prior.possible;
+          if (!wire.broken) continue;
           add(result.filters, `${title} · ${parameter.name}`, allowed, [
             "wire",
             ...identity,
@@ -431,6 +436,7 @@ export async function uploadImpact(
             target,
           ]);
         }
+        reader(direct, possible, title, allowed, ["card", ...identity]);
       }
     }
     if (!ids.length) break;

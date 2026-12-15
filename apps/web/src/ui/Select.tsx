@@ -3,11 +3,17 @@ import "./input.css";
 import "./Select.css";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { Select as Primitive } from "radix-ui";
-import type { ReactNode } from "react";
+import type { PointerEvent, ReactNode } from "react";
 import { cx } from "./cx.ts";
 import { useFieldControl } from "./Field.tsx";
 import { useFloatingContainer } from "./floating.tsx";
 import { styleNonce } from "./styleNonce.ts";
+
+// Mounting the opposite arrow brings the focused option back into view.
+// Touch starts without the pointer move that normally hands focus to the list.
+function focusList(event: PointerEvent<HTMLDivElement>) {
+  event.currentTarget.closest<HTMLElement>('[role="listbox"]')?.focus({ preventScroll: true });
+}
 
 export interface SelectOption {
   value: string;
@@ -90,7 +96,7 @@ export function Select({
           sideOffset={4}
           collisionPadding={8}
         >
-          <Primitive.ScrollUpButton className="ui-select__scroll">
+          <Primitive.ScrollUpButton onPointerDown={focusList} className="ui-select__scroll">
             <ChevronUp size={16} aria-hidden />
           </Primitive.ScrollUpButton>
           <Primitive.Viewport className="ui-select__viewport" nonce={styleNonce()}>
@@ -115,7 +121,7 @@ export function Select({
               </Primitive.Item>
             ))}
           </Primitive.Viewport>
-          <Primitive.ScrollDownButton className="ui-select__scroll">
+          <Primitive.ScrollDownButton onPointerDown={focusList} className="ui-select__scroll">
             <ChevronDown size={16} aria-hidden />
           </Primitive.ScrollDownButton>
         </Primitive.Content>

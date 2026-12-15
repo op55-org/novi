@@ -11,6 +11,7 @@ import {
   metadataRoutes,
   newId,
   type ParameterValues,
+  pivotColumns,
   type Query,
   type QueryColumn,
   questionRoutes,
@@ -679,6 +680,26 @@ describe("a result the row limit cut", () => {
   });
 });
 
+const PIVOT: TableView = {
+  version: 1,
+  sort: [],
+  pivot: {
+    by: [{ kind: "value", column: "customer_id" }],
+    across: { kind: "value", column: "status" },
+    aggregates: [
+      { name: "n", of: { kind: "rows" } },
+      { name: "amount", of: { kind: "column", function: "sum", column: "total" } },
+    ],
+    sort: [],
+    acrossOrder: "asc",
+    maxKeys: 8,
+    totals: { row: true, columns: true },
+  },
+};
+const ACROSS: ViewWindow = { part: "across", keys: [], limit: 8, skip: 0, after: null };
+const labelsOf = (answer: Answer) =>
+  resultRows(answer.result).map((row) => row[pivotColumns.key] ?? null);
+
 describe("access, as a table", () => {
   /**
    * Who reads the small question's table on each route: everyone, their own
@@ -705,6 +726,45 @@ describe("access, as a table", () => {
     ).map((row) => row.id);
 
   for (const route of ROUTES) {
+    it.each(ACCESS)(`pivot on ${route} as %s`, async (who, expected) => {
+      const table = await target(route);
+      const client = world.clients[who];
+      const first = windowOutcome(await table.window(client, PIVOT, ACROSS, null));
+      const allowed = expected[route];
+      if (allowed !== "all" && allowed !== "theirs") {
+        expect("error" in first ? first.error.code : "answered").toBe(allowed);
+        return;
+      }
+      if ("error" in first) throw new Error(JSON.stringify(first.error));
+      const keys = labelsOf(first);
+      const token = first.end.reading.token;
+      const totals = answerOf(await table.window(client, PIVOT, { part: "totals", keys }, token));
+      const rows = answerOf(
+        await table.window(
+          client,
+          PIVOT,
+          { part: "pivot", keys, limit: 1000, skip: 0, after: null },
+          token,
+        ),
+      );
+      const expectedCount = allowed === "all" ? 1746 : theirs().length;
+      expect(resultRows(totals.result)[0]?.[pivotColumns.total(0)]).toBe(expectedCount);
+      expect(
+        resultRows(rows.result).reduce((n, row) => n + Number(row[pivotColumns.total(0)]), 0),
+      ).toBe(expectedCount);
+      const whole = outcome(await table.whole(client));
+      if ("error" in whole) throw new Error(JSON.stringify(whole.error));
+      const orders = resultRows(whole.result);
+      expect(keys).toEqual([...new Set(orders.map((row) => row.status))].sort());
+      for (const row of resultRows(rows.result)) {
+        const own = orders.filter((order) => order.customer_id === row[pivotColumns.key]);
+        expect(own.length).toBeGreaterThan(0);
+        for (const [i, key] of keys.entries()) {
+          const matching = own.filter((order) => order.status === key);
+          expect(row[pivotColumns.cell(i, 0)]).toBe(matching.length);
+        }
+      }
+    });
     it.each(ACCESS)(`${route}: %s`, async (who, expected) => {
       const table = await target(route);
       const client = world.clients[who];
@@ -726,6 +786,113 @@ describe("access, as a table", () => {
     });
   }
 
+  it("takes six measures under 64 keys and still totals the keys left out", async () => {
+    if (!PIVOT.pivot) throw new Error("No pivot");
+    const view: TableView = {
+      ...PIVOT,
+      pivot: {
+        ...PIVOT.pivot,
+        by: [{ kind: "value", column: "status" }],
+        across: { kind: "value", column: "customer_id" },
+        aggregates: Array.from({ length: 6 }, (_, i) => ({
+          name: `m${i}`,
+          of: { kind: "column", column: "total", function: "sum" },
+        })),
+        maxKeys: 64,
+      },
+    };
+    const client = world.clients.viewer;
+    const table = await target("question");
+    const first = answerOf(
+      await table.window(
+        client,
+        view,
+        { part: "across", keys: [], limit: 64, skip: 0, after: null },
+        null,
+      ),
+    );
+    const keys = labelsOf(first);
+    expect(keys).toHaveLength(64);
+    expect(first.end.more).toBe(true);
+    const token = first.end.reading.token;
+    const rows = answerOf(
+      await table.window(
+        client,
+        view,
+        { part: "pivot", keys, limit: 20, skip: 0, after: null },
+        token,
+      ),
+    );
+    expect(rows.result.columns.length).toBe(1 + 64 * 7 + 6);
+    const totals = answerOf(await table.window(client, view, { part: "totals", keys }, token));
+    const all = resultRows(totals.result)[0];
+    const expected = sample(
+      "SELECT SUM(total) AS amount FROM orders WHERE customer_id <= ?",
+      CUSTOMERS,
+    )[0]?.amount;
+    expect(Number(all?.[pivotColumns.across])).toBeGreaterThan(64);
+    for (let i = 0; i < 6; i++)
+      expect(Number(all?.[pivotColumns.total(i)])).toBeCloseTo(Number(expected));
+  });
+
+  it("continues a list of keys across past the row limit only from the sealed place", async () => {
+    const client = world.clients.viewer;
+    const table = await target("question");
+    await withMaxRows(1, async () => {
+      const first = answerOf(await table.window(client, PIVOT, ACROSS, null));
+      const keys = labelsOf(first);
+      let { next, more, reading } = first.end;
+      expect(keys).toHaveLength(1);
+      expect(more).toBe(true);
+      const page = { part: "across" as const, keys, limit: 7, after: null, skip: 0 };
+      expect(refusalOf(await table.window(client, PIVOT, page, reading.token)).code).toBe(
+        "invalid-request",
+      );
+      while (more && keys.length < 8) {
+        expect(next).toBeTruthy();
+        const answer = answerOf(
+          await table.window(
+            client,
+            PIVOT,
+            { ...page, keys: [...keys], limit: 8 - keys.length, after: next },
+            reading.token,
+          ),
+        );
+        keys.push(...labelsOf(answer));
+        ({ next, more, reading } = answer.end);
+      }
+      expect(keys.length).toBeGreaterThan(1);
+      const totals = answerOf(
+        await table.window(client, PIVOT, { part: "totals", keys }, reading.token),
+      );
+      expect(resultRows(totals.result)[0]?.[pivotColumns.across]).toBe(keys.length);
+    });
+  });
+
+  it("keeps a pivot's keys sealed to its person, reading and view, within the bound", async () => {
+    const table = await target("question");
+    const { viewer, admin } = world.clients;
+    const first = answerOf(await table.window(viewer, PIVOT, ACROSS, null));
+    const keys = labelsOf(first);
+    const token = first.end.reading.token;
+    const window: ViewWindow = { part: "pivot", keys, after: null, skip: 0, limit: 2 };
+    expect(refusalOf(await table.window(admin, PIVOT, window, token)).code).toBe("conflict");
+    expect(
+      refusalOf(await table.window(viewer, PIVOT, { ...window, keys: keys.slice(1) }, token)).code,
+    ).toBe("invalid-request");
+    await expect(table.window(viewer, PIVOT, { ...window, limit: 10001 }, token)).rejects.toThrow(
+      "answered 400",
+    );
+    if (!PIVOT.pivot) throw new Error("No pivot");
+    await expect(
+      table.window(viewer, { ...PIVOT, pivot: { ...PIVOT.pivot, maxKeys: 65 } }, ACROSS, null),
+    ).rejects.toThrow("answered 400");
+    world.server.clock.advance(86_401_000);
+    expect(refusalOf(await table.window(viewer, PIVOT, window, token))).toMatchObject({
+      code: "conflict",
+      details: { reading: "expired" },
+    });
+  });
   it.each(ROUTES)(
     "%s: a person who lost access between two windows is refused the next",
     async (route) => {
@@ -733,10 +900,20 @@ describe("access, as a table", () => {
       const regional = world.clients.regional;
       const first = answerOf(await table.window(regional, BY_CUSTOMER, rowsAfter(null, 10), null));
       expect(first.end.more).toBe(true);
+      const headings = answerOf(await table.window(regional, PIVOT, ACROSS, null));
       const me = await regional.me();
       await changePerson(world.clients.admin, me.user.id, { groupIds: [] });
       try {
         const whole = outcome(await table.whole(regional));
+        const lost = refusalOf(
+          await table.window(
+            regional,
+            PIVOT,
+            { part: "totals", keys: labelsOf(headings) },
+            headings.end.reading.token,
+          ),
+        );
+        expect(["forbidden", "not-found"]).toContain(lost.code);
         const next = refusalOf(
           await table.window(
             regional,
@@ -849,6 +1026,13 @@ describe("access, as a table", () => {
       if (!("result" in whole)) throw new Error(JSON.stringify(whole));
       const names = whole.result.columns.map((column) => column.name);
       expect(names).not.toContain("total");
+      expect(
+        refusalOf(
+          await runEvents(world.clients.builder, runRoutes.queryWindow, {
+            body: { query, view: PIVOT, window: ACROSS, reading: null },
+          }),
+        ),
+      ).toMatchObject({ code: "invalid-request" });
       const window = answerOf(await ask(BY_CUSTOMER));
       expect(window.result.columns.map((column) => column.name)).toEqual(names);
       for (const view of [

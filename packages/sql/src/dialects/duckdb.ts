@@ -453,6 +453,7 @@ export const duckdb: Dialect = {
     addLocal: (local, amount, unit) =>
       sql`(${local} + ${raw(unit === "day" ? "TO_DAYS" : "TO_MONTHS")}(CAST(${amount} AS INTEGER)))`,
     addMinutes: (instant, minutes) => sql`(${instant} + TO_MINUTES(CAST(${minutes} AS INTEGER)))`,
+    epochMilliseconds: (value) => sql`EPOCH_MS(DATE_TRUNC('milliseconds', ${value}))`,
     epochSeconds: (value) => sql`EPOCH(${value})`,
     now: () => raw("GET_CURRENT_TIMESTAMP()"),
     output: (value) => value,

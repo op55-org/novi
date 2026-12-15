@@ -199,6 +199,7 @@ export const implementation: VisualizationImplementation<TableSettings> = {
     }
     return {
       kind: "grid",
+      ...(result.truncated ? { reading: { allowed: result.readsOn } } : {}),
       columns,
       fields,
       timeZone: result.timeZone,

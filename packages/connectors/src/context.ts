@@ -125,8 +125,8 @@ export function createConnectContext(options: ConnectContextOptions = {}): Conne
   async function resolveHost(
     host: string,
     port: number,
-    options: { privateAllowed?: boolean } = {},
-  ): Promise<{ address: string; family: 4 | 6 }> {
+    options: { privateAllowed?: boolean; alternatives?: boolean } = {},
+  ): ReturnType<ConnectContext["resolveHost"]> {
     if (!Number.isInteger(port) || port < 1 || port > 65_535) {
       throw new NoviError(
         "datasource-unavailable",
@@ -165,6 +165,7 @@ export function createConnectContext(options: ConnectContextOptions = {}): Conne
       }
     }
     const allowedByName = rules.length === 0 || (literal === null && nameAllowed(name, rules));
+    const approved: { address: string; family: 4 | 6 }[] = [];
     let firstRefusal: string | null = null;
     for (const candidate of candidates) {
       const plain = unwrapAddress(candidate.bytes);
@@ -187,8 +188,11 @@ export function createConnectContext(options: ConnectContextOptions = {}): Conne
         firstRefusal ??= `"${host}" is on a private network or this machine, which Novi reaches for a service only where this server's operator allows it. They can add it to NOVI_ALLOWED_HOSTS.`;
         continue;
       }
-      return { address: formatAddress(plain), family: plain.length === 4 ? 4 : 6 };
+      approved.push({ address: formatAddress(plain), family: plain.length === 4 ? 4 : 6 });
+      if (!options.alternatives) break;
     }
+    const [first, ...alternatives] = approved;
+    if (first) return alternatives.length ? { ...first, alternatives } : first;
     throw new NoviError("forbidden", firstRefusal ?? `Novi does not connect to "${host}".`);
   }
 

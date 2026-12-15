@@ -1,4 +1,5 @@
 import type { GroupKey, SortKey } from "herceg";
+import type { GridPivotSort } from "herceg/grid/remote";
 import type { ColumnSort } from "./contracts.ts";
 
 /**
@@ -25,6 +26,8 @@ export interface LeftView {
   groups: { grouping: string; sort: readonly SortKey[] } | null;
   /** The groups open, by their keys, of that grouping. */
   open: readonly GroupKey[];
+  /** A pivot sorts over these two axes and measures. Downloads still follow the question. */
+  pivot?: { shape: string; sort: readonly GridPivotSort[] };
 }
 
 /** A grid drawing a kept view: how it looks now, and how it takes a view another left. */

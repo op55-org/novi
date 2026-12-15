@@ -1,0 +1,280 @@
+import { createPivotGridModel } from "herceg/grid/pivot";
+import { createRemotePivotModel } from "herceg/grid/remote";
+import { describe, expect, it, vi } from "vitest";
+import { clickedValues } from "../src/click.ts";
+import { type ColumnSpec, makeResult } from "../src/fixtures.ts";
+import { pivotCellClick, pivotModelOptions } from "../src/grid.ts";
+import { remotePivotModelOptions, tableSource } from "../src/remote.ts";
+import { pivotAggregates, remotePivotClick } from "../src/remote-pivot.ts";
+import { toHercegTable } from "../src/table.ts";
+import { type FixtureRow, WindowsFixture } from "../src/windows-fixture.ts";
+import { draw } from "./helpers.ts";
+
+const down = { name: "down", baseType: "string" } as const;
+const across = { name: "across", baseType: "string" } as const;
+const amount: ColumnSpec = {
+  name: "amount",
+  baseType: "float",
+  kind: "aggregation",
+  additive: true,
+};
+const rate: ColumnSpec = { ...amount, name: "rate", additive: false };
+const stamp: ColumnSpec = { ...rate, name: "stamp", baseType: "datetime" };
+const rows: FixtureRow[] = [
+  { down: "A", across: "East", amount: 3.25, rate: 6, stamp: 0 },
+  { down: "A", across: "East", amount: 5.25, rate: 6, stamp: 0 },
+  { down: "A", across: "West", amount: null, rate: null, stamp: null },
+  { down: "B", across: null, amount: 2, rate: 7, stamp: -62167219200000 },
+  { down: null, across: "East", amount: 4, rate: 9, stamp: 60000 },
+];
+
+async function models(
+  data: FixtureRow[],
+  measures: ColumnSpec[],
+  keys: ColumnSpec[] = [down, across],
+) {
+  const result = makeResult(
+    [...keys, ...measures],
+    data.map((row) => [...keys, ...measures].map((c) => row[c.name] ?? null)),
+  );
+  const { drawing } = await draw("pivot", result, {
+    rows: "down",
+    pivot: "across",
+    measures: measures.map((c) => c.name),
+    totals: true,
+  });
+  if (drawing.kind !== "pivot") throw new Error("Expected a pivot");
+  const localOptions = pivotModelOptions(drawing, toHercegTable(result));
+  const local = createPivotGridModel(localOptions);
+  const server = new WindowsFixture({ columns: result.columns, rows: data });
+  const source = tableSource({
+    columns: result.columns,
+    read: server.read,
+    only: pivotAggregates(drawing, result),
+    pivotKeys: ["down", "across"],
+  });
+  const remote = createRemotePivotModel({
+    ...remotePivotModelOptions(drawing, source),
+    settleDelay: 0,
+  });
+  remote.setViewport(1000, 500);
+  await vi.waitFor(
+    () => {
+      if (remote.status.error) throw remote.status.error;
+      expect(remote.row(0).kind).toBe("row");
+    },
+    { interval: 5 },
+  );
+  const read = (model: typeof local | typeof remote) => ({
+    titles: model.columnLayout.map((c) => c.title),
+    headings: model.columnLayout.map((c) => c.headings.map((h) => h.title)),
+    rows: Array.from({ length: model.rowCount }, (_, row) =>
+      model.columnLayout.map((_, i) => model.textAt(row, i)),
+    ),
+    totals:
+      model.totalsRow === null
+        ? null
+        : model.columnLayout.map((_, i) => model.totalsRow?.textAt(i)),
+  });
+  return {
+    local: read(local),
+    remote: read(remote),
+    server,
+    model: remote,
+    drawing,
+    source,
+    clicks(rowIndex: number, i: number) {
+      const click = pivotCellClick(localOptions.data, local, {
+        rowIndex,
+        column: local.columnLayout[i]?.id ?? "",
+      });
+      const other = remotePivotClick(remote, source, drawing, {
+        rowIndex,
+        column: remote.columnLayout[i]?.id ?? "",
+      });
+      const context = { result, drawing };
+      return [
+        click ? clickedValues(click, context) : [],
+        other ? clickedValues(other, context) : [],
+      ];
+    },
+    close() {
+      localOptions.data.dispose();
+      remote.dispose();
+    },
+  };
+}
+
+describe("the same pivot of the whole answer in the page and in windows", () => {
+  for (const measures of [
+    [amount],
+    [rate],
+    [amount, rate, stamp],
+    [{ ...amount, baseType: "integer" as const }],
+  ]) {
+    it(
+      "matches headings, cells, missing keys, clicks and totals for " +
+        measures.map((c) => `${c.name} ${c.baseType}`).join(", "),
+      async () => {
+        const pair = await models(rows, measures);
+        try {
+          expect(pair.remote).toEqual(pair.local);
+          for (let r = 0; r < pair.local.rows.length; r++)
+            for (let i = 0; i < pair.local.titles.length; i++) {
+              const [here, there] = pair.clicks(r, i);
+              expect(there, `row ${r} column ${i}`).toEqual(here);
+            }
+          expect(pair.server.asked.map((a) => a.window.part)).toEqual([
+            "across",
+            "totals",
+            "pivot",
+          ]);
+        } finally {
+          pair.close();
+        }
+      },
+    );
+  }
+  it("reads times and yes-or-no keys with the same labels and drill values", async () => {
+    const pair = await models(
+      [
+        { down: -62167219200000, across: false, rate: 0 },
+        { down: -62167219200000, across: false, rate: null },
+        { down: 0, across: true, rate: 5 },
+        { down: null, across: null, rate: 7 },
+      ],
+      [rate],
+      [
+        { ...down, baseType: "datetime" },
+        { ...across, baseType: "boolean" },
+      ],
+    );
+    try {
+      expect(pair.remote).toEqual(pair.local);
+      for (const row of [0, 1, 2]) {
+        const [here, there] = pair.clicks(row, row + 1);
+        expect(there).toEqual(here);
+      }
+    } finally {
+      pair.close();
+    }
+  });
+
+  it("shows one value once, leaves several blank and never totals a mixed pivot", async () => {
+    const pair = await models([...rows, { ...rows[0], rate: 7 }], [amount, rate]);
+    try {
+      expect(pair.remote.totals).toBeNull();
+      expect(pair.local.rows[0]?.[2]).toBe("Several values");
+      expect(pair.remote.rows[0]?.[2]).toBe("");
+      const first = pair.local.rows[0];
+      if (first) first[2] = "";
+      expect(pair.remote).toEqual(pair.local);
+    } finally {
+      pair.close();
+    }
+  });
+});
+
+// Each permitted difference has its own example. The remaining text and
+// counts, including totals over keys left out, must agree without exceptions.
+describe("what a remote pivot can show", () => {
+  it("orders both axes by key instead of first appearance", async () => {
+    const pair = await models(
+      [
+        { down: "Z", across: "Z", amount: 1 },
+        { down: "A", across: "A", amount: 2 },
+      ],
+      [amount],
+    );
+    try {
+      expect(pair.local.titles).toEqual(["Down", "Z", "A", "Total"]);
+      expect(pair.remote.titles).toEqual(["Down", "A", "Z", "Total"]);
+      expect(pair.local.rows.map((r) => r[0])).toEqual(["Z", "A"]);
+      expect(pair.remote.rows.map((r) => r[0])).toEqual(["A", "Z"]);
+      expect(pair.remote.totals?.at(-1)).toBe(pair.local.totals?.at(-1));
+    } finally {
+      pair.close();
+    }
+  });
+  it("shows the first 64 keys and totals all 65, even on a row with none of the first 64", async () => {
+    const pair = await models(
+      Array.from({ length: 65 }, (_, i) => ({
+        down: i === 64 ? "B" : "A",
+        across: String(i).padStart(2, "0"),
+        amount: i + 1,
+      })),
+      [amount],
+    );
+    try {
+      expect(pair.local.titles).toHaveLength(67);
+      expect(pair.model.notice).toMatch(/64 of 65/);
+      expect(pair.model.notice).toMatch(/Totals include/);
+      const omit = (cols: readonly unknown[]) => cols.filter((_, i) => i !== 65);
+      expect(pair.remote.titles).toEqual(omit(pair.local.titles));
+      expect(pair.remote.rows).toEqual(pair.local.rows.map(omit));
+      expect(pair.remote.totals).toEqual(omit(pair.local.totals ?? []));
+    } finally {
+      pair.close();
+    }
+  });
+  it("uses unformatted digits to distinguish exact numeric keys and clicks each as itself", async () => {
+    const big = "9007199254740993";
+    const pair = await models(
+      [
+        { down: "12345", across: "A", amount: big },
+        { down: big, across: "A", amount: big },
+      ],
+      [{ ...amount, baseType: "integer", encoding: "string" }],
+      [
+        {
+          ...down,
+          baseType: "integer",
+          encoding: "string",
+          display: { format: { number: ".0f", prefix: "ID " } },
+        },
+        across,
+      ],
+    );
+    try {
+      expect(pair.local.rows.map((r) => r[0])).toEqual(["ID 12345", "ID 9007199254740993"]);
+      expect(pair.remote.rows.map((r) => r[0])).toEqual(["12345", big]);
+      expect(pair.remote.rows.map((r) => r.slice(1))).toEqual(
+        pair.local.rows.map((r) => r.slice(1)),
+      );
+      expect(pair.remote.totals).toEqual(pair.local.totals);
+      expect(pair.clicks(1, 1)[1]?.map((v) => ("value" in v ? v.value : null))).toEqual([
+        big,
+        "A",
+        big,
+      ]);
+    } finally {
+      pair.close();
+    }
+  });
+  it.each(["string", "boolean"] as const)(
+    "keeps %s measures in the bounded pivot",
+    async (baseType) => {
+      const result = makeResult(
+        [down, across, { ...rate, baseType }],
+        [["A", "B", baseType === "boolean" ? true : "red"]],
+        { truncated: true },
+      );
+      result.readsOn = true;
+      const { drawing } = await draw("pivot", result, {
+        rows: "down",
+        pivot: "across",
+        measures: ["rate"],
+      });
+      if (drawing.kind !== "pivot") throw new Error("Expected a pivot");
+      expect(drawing.reading?.allowed).toMatchObject({ code: "invalid" });
+      const opts = pivotModelOptions(drawing, toHercegTable(result));
+      try {
+        expect(createPivotGridModel(opts).textAt(0, 1)).toBe(
+          baseType === "boolean" ? "Yes" : "red",
+        );
+      } finally {
+        opts.data.dispose();
+      }
+    },
+  );
+});
