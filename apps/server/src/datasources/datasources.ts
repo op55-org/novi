@@ -53,6 +53,7 @@ export function describeEngine(engine: EngineDefinition): Engine {
     form: driver.form,
     ...(driver.schemaChoices ? { schemaChoices: driver.schemaChoices } : {}),
     capabilities: driver.capabilities,
+    keyTypes: engine.dialect?.keyTypes,
     languages: describeLanguages(engine),
     ...(synced
       ? { synced: { ...synced.limits, ...(synced.managedFiles ? { managedFiles: true } : {}) } }
@@ -186,6 +187,7 @@ async function summarize(
     },
     sync: syncState(row, checker.isAdmin),
     capabilities: driver?.capabilities ?? null,
+    keyTypes: engine?.dialect?.keyTypes ?? [],
     ...(engine?.dialect
       ? {
           functions: [...services.pipeline.supported(engine.dialect)].sort(),

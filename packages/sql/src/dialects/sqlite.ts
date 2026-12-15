@@ -327,6 +327,15 @@ export const sqlite: Dialect = {
   output: (value) => plainOutput(sqlite, value),
   limit: limitClause,
   offset: offsetClause,
+  keyTypes: [
+    { baseType: "float", pattern: "REAL|DOUBLE|DOUBLE PRECISION|FLOAT", group: "double" },
+    { baseType: "integer", pattern: ".*INT.*", group: "whole" },
+    { baseType: "string", pattern: ".*(?:CHAR|TEXT|CLOB).*", group: "text", text: true },
+    { baseType: "boolean", pattern: "BOOLEAN|BOOL|INTEGER", group: "flag" },
+    { baseType: "date", pattern: "DATE|TEXT", group: "day" },
+    { baseType: "datetime", pattern: "DATETIME|TIMESTAMP", group: "datetime" },
+  ],
+  keyText: (field, key) => sql`${field} COLLATE BINARY = ${key}`,
   textOrderTotal: true,
   // `BINARY` compares the bytes of the text, whatever the column's collation (`NOCASE`, `RTRIM`).
   textBytes: { order: (text) => sql`CAST(${text} AS TEXT) COLLATE BINARY` },

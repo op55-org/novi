@@ -733,6 +733,31 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     limit: limitClause,
     offset: offsetClause,
     // Its collations set case, accents, and trailing blanks aside.
+    keyTypes: [
+      {
+        baseType: "integer",
+        pattern: "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))?(?: unsigned)?",
+        group: "number",
+      },
+      { baseType: "decimal", pattern: "decimal\\(\\d+,\\s*\\d+\\)(?: unsigned)?", group: "number" },
+      {
+        baseType: "string",
+        pattern:
+          "(?:varchar\\(\\d+\\)|(?:tiny|medium|long)?text)(?: character set \\w+ collate \\w+)?",
+        group: "text",
+        text: true,
+      },
+      { baseType: "boolean", pattern: "tinyint\\(1\\)|bit\\(1\\)", group: "same", identical: true },
+      { baseType: "date", pattern: "date", group: "day" },
+      {
+        baseType: "datetime",
+        pattern: "(?:timestamp|datetime)(?:\\(\\d\\))?",
+        group: "same",
+        identical: true,
+      },
+      { baseType: "time", pattern: "time(?:\\(\\d\\))?", group: "time" },
+      { baseType: "binary", pattern: "varbinary\\(\\d+\\)", group: "bytes" },
+    ],
     textOrderTotal: false,
     // A binary string compares by its bytes, trailing blanks too (no collation pads it), once the
     // text is in one character set whatever the column's.

@@ -1,6 +1,7 @@
 import type {
   BaseType,
   Join,
+  KeyTypes,
   NativeSyntax,
   NoviError,
   RelationInfo,
@@ -138,6 +139,8 @@ export interface ListSubject {
 
 /** An expression written for a dialect, with what the compiler knows of its value. */
 export interface Compiled {
+  /** An unconverted column carried through a subquery solely for a join. */
+  keyValue?: Sql | undefined;
   sql: Sql;
   type: BaseType;
   /** For dates and times: what the SQL value is. */
@@ -512,6 +515,12 @@ export interface TimeDialect {
 
 /** A SQL engine's dialect. */
 export interface Dialect extends RenderTarget {
+  /** Exhaustive groups of stored types the engine can match exactly. */
+  keyTypes: KeyTypes;
+  /** An exact comparison that keeps an implicit conversion off the target key. */
+  keyEquality?: (left: Sql, right: Sql, field: BaseType, key: BaseType) => Sql | undefined;
+  /** Exact equality where the order by bytes is unnecessary or unavailable. */
+  keyText?: (field: Sql, key: Sql) => Sql;
   /** Its id, as drivers name it (`postgres`, `sqlite`). */
   id: string;
   displayName: string;

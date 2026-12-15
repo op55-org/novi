@@ -1,4 +1,4 @@
-import type { TableEdit, TableMetadata } from "@novi/core";
+import type { KeyTypes, TableEdit, TableMetadata } from "@novi/core";
 import { databaseName } from "@novi/query";
 import { ArrowLeft } from "lucide-react";
 import { useId } from "react";
@@ -11,6 +11,8 @@ import { useModelSaves, usePendingSave } from "./saves.tsx";
 import { hidingNote, rowEstimateText } from "./words.ts";
 
 export interface TableDetailProps {
+  keyTypes: KeyTypes | undefined;
+  issues: TableMetadata["keyIssues"];
   datasourceId: string;
   /** The table as last read; what is not saved yet comes from the source's saves. */
   table: TableMetadata;
@@ -34,7 +36,7 @@ function kindLabel(kind: TableMetadata["kind"]): string {
  * One table: its name and description edited in place, whether people see
  * it, and its fields in the database's order.
  */
-export function TableDetail({ datasourceId, table }: TableDetailProps) {
+export function TableDetail({ datasourceId, table, keyTypes, issues }: TableDetailProps) {
   const saves = useModelSaves();
   const thing = `table:${table.id}`;
   const name = usePendingSave(thing, "displayName");
@@ -177,6 +179,8 @@ export function TableDetail({ datasourceId, table }: TableDetailProps) {
           <ul className="dm-fields__list">
             {fields.map((field) => (
               <FieldItem
+                keyTypes={keyTypes}
+                unusable={issues?.fields.includes(field.id)}
                 key={field.id}
                 field={field}
                 tableId={table.id}

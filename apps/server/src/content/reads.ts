@@ -86,6 +86,7 @@ async function generationOf(db: Executor, datasourceId: string): Promise<number 
  */
 async function workOut(
   scope: RecordingScope,
+  engines: Services["engines"] | undefined,
   generation: number | null,
   query: Query,
   questionId: string | undefined,
@@ -101,7 +102,7 @@ async function workOut(
     const graph = await resolveSources(scope, query, {
       rootQuestionId: questionId,
       rootScope: "all",
-      resolve: () => ({}),
+      resolve: ({ engine }) => ({ keyTypes: engines?.get(engine)?.dialect?.keyTypes }),
       trash: "read",
     });
     for (const ref of graph.root.reads.tables) {
@@ -133,11 +134,12 @@ export async function questionReads(
   db: Executor,
   query: Query,
   questionId: string | undefined,
+  engines?: Services["engines"],
 ): Promise<QuestionReads> {
   const named = namedReads(query);
   if (named.readsBasis === null) return named;
   const generation = await generationOf(db, query.datasourceId);
-  return workOut(recordingScope(db), generation, query, questionId);
+  return workOut(recordingScope(db), engines, generation, query, questionId);
 }
 
 /** Queues the job that works out again the tables read of a data source's questions that are due. */
@@ -231,7 +233,7 @@ export async function queueDueReads(services: Pick<Services, "db" | "jobs">): Pr
  * tables read it wrote.
  */
 export async function refreshQuestionReads(
-  services: Pick<Services, "db" | "logger">,
+  services: Pick<Services, "db" | "logger"> & Partial<Pick<Services, "engines">>,
   datasourceId: string,
   signal?: AbortSignal,
 ): Promise<number> {
@@ -269,7 +271,7 @@ export async function refreshQuestionReads(
         for (const row of rows) {
           const query = querySchema.safeParse(row.query);
           if (!query.success) continue;
-          const reads = await workOut(scope, generation, query.data, row.id);
+          const reads = await workOut(scope, services.engines, generation, query.data, row.id);
           const updated = await tx
             .update(questions)
             .set({ readTables: reads.readTables, readsBasis: reads.readsBasis })

@@ -1,17 +1,18 @@
-import { parseTime } from "@novi/core";
+import { type ColumnInfo, parseTime } from "@novi/core";
 import {
   type Diagnostic,
   type DiagnosticCode,
   expandCall,
   expansionBuilder,
   type FunctionRegistry,
+  keyMatch,
   type ResolvedCall,
   type ResolvedExpr,
   type ScopeColumn,
 } from "@novi/query";
 import type { CallContext, Compiled, Dialect, TimeOps, TimeSettings } from "../dialect.ts";
 import { writerFor } from "../functions.ts";
-import { numberParam, param, raw } from "../sql.ts";
+import { numberParam, param, raw, type Sql, sql } from "../sql.ts";
 import { affirmation } from "./functions.ts";
 import { placeWriter } from "./place.ts";
 import { AS_INSTANT } from "./share.ts";
@@ -23,6 +24,11 @@ import { asInstant, timeOps } from "./time.ts";
  * read through a `ColumnReader` the statement provides, so the same
  * expression compiles against a table, a join, or a subquery.
  */
+
+/** The expression a table column came from, before reading it for display. */
+export function storedColumn(value: Compiled): Sql {
+  return value.storedText?.column ?? value.storedRead?.column ?? value.stored?.column ?? value.sql;
+}
 
 /** Shared by everything compiled into one statement. */
 export class Statement {
@@ -38,6 +44,41 @@ export class Statement {
     this.settings = settings;
     this.functions = functions;
     this.time = timeOps(dialect, settings);
+  }
+
+  /** Recheck the pair against the dialect actually writing this statement. */
+  match(field: ColumnInfo, key: ColumnInfo, left: Sql, right: Sql, path: string): Sql {
+    const form = keyMatch(field, key, this.dialect.keyTypes);
+    const read = this.dialect.storedRead;
+    const a = read?.(left, {
+      baseType: field.baseType,
+      databaseType: field.databaseType ?? undefined,
+    });
+    const b = read?.(right, {
+      baseType: key.baseType,
+      databaseType: key.databaseType ?? undefined,
+    });
+    // One presence check rules out both missing sentinels when the stored values are equal.
+    if (form === "equal") {
+      const exact = this.dialect.keyEquality?.(left, right, field.baseType, key.baseType);
+      if (exact) return exact;
+      const present = a?.present ?? b?.present;
+      return present ? sql`((${left} = ${right}) AND ${present})` : sql`${left} = ${right}`;
+    }
+    if (form === "text" && a?.key !== undefined && a.key === b?.key)
+      return sql`(${left} = ${right})`;
+    if (form === "text") {
+      if (this.dialect.keyText) return this.dialect.keyText(left, right);
+      const bytes = this.dialect.textBytes;
+      if (bytes === "own") return sql`${left} = ${right}`;
+      if (bytes) return sql`${bytes.order(left)} = ${bytes.order(right)}`;
+    }
+    this.report(
+      path,
+      "type-mismatch",
+      `${field.displayName} and ${key.displayName} cannot be matched exactly. Convert one side in a custom column before joining.`,
+    );
+    return raw("NULL");
   }
 
   /** A fresh alias for a table or subquery: `t0`, `t1`… (or with another prefix). */
@@ -239,6 +280,15 @@ export class ExprCompiler {
   }
 
   private call(call: ResolvedCall, use: Use): Compiled {
+    const [a, b] = call.args;
+    if (call.keyPair && a?.kind === "column" && b?.kind === "column") {
+      const [field, key] = call.keyPair;
+      const x = this.reader.column(a.column);
+      const y = this.reader.column(b.column);
+      const left = x.keyValue ?? storedColumn(x);
+      const right = y.keyValue ?? storedColumn(y);
+      return { type: "boolean", sql: this.statement.match(field, key, left, right, call.path) };
+    }
     const { dialect } = this.statement;
     const formula = dialect.expansions?.[call.fn.name]?.(
       call,

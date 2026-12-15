@@ -4,12 +4,13 @@ import {
   type FieldEdit,
   type FieldRef,
   type FieldVisibility,
+  type KeyTypes,
   metadataRoutes,
   type TableMetadata,
   type TemporalStorage,
   typeFamily,
 } from "@novi/core";
-import { compatible, databaseName } from "@novi/query";
+import { databaseName, keyMatch } from "@novi/query";
 import { ChevronDown } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { useListParts, useTables } from "../../../api/index.ts";
@@ -47,6 +48,8 @@ import {
  */
 
 export interface FieldItemProps {
+  keyTypes: KeyTypes | undefined;
+  unusable: boolean | undefined;
   field: Field;
   /** The table it is in. */
   tableId: string;
@@ -75,7 +78,7 @@ const busyWith = (pending: PendingSave | undefined) =>
 /** The properties shown only when the row is open. */
 const CLOSED: readonly FieldEdit[] = ["description", "foreignKey", "display", "temporalStorage"];
 
-export function FieldItem({ field, tableId, datasourceId }: FieldItemProps) {
+export function FieldItem({ field, tableId, datasourceId, keyTypes, unusable }: FieldItemProps) {
   const saves = useModelSaves();
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -120,6 +123,7 @@ export function FieldItem({ field, tableId, datasourceId }: FieldItemProps) {
           <p className="dm-field__db" id={`${id}-db`}>
             <code>{field.name}</code>
             <span className="dm-field__type">{field.databaseType}</span>
+            {unusable ? <Badge>{t("Check link")}</Badge> : null}
             {field.primaryKey ? <Badge>{t("Primary key")}</Badge> : null}
           </p>
           <EditedMark
@@ -207,6 +211,7 @@ export function FieldItem({ field, tableId, datasourceId }: FieldItemProps) {
             putBack={putBack("description", labels.description)}
           />
           <ForeignKey
+            keyTypes={keyTypes}
             datasourceId={datasourceId}
             field={field}
             save={save}
@@ -335,12 +340,14 @@ const KEY_TABLES_PART = 50;
  * the server saves no other, and a question could not follow one.
  */
 function ForeignKey({
+  keyTypes,
   datasourceId,
   field,
   save,
   putBack,
 }: {
   datasourceId: string;
+  keyTypes: KeyTypes | undefined;
   field: Field;
   save: SaveField;
   putBack: () => void;
@@ -389,29 +396,21 @@ function ForeignKey({
   );
   const target = entry?.data ?? undefined;
   const everyKey = target ? keyFields(target) : [];
-  // The key saved stays shown whatever it holds: it is what is saved.
-  const keys = everyKey.filter(
-    (key) =>
-      compatible(field.baseType, key.baseType) ||
-      (!chosen && shown?.table === target?.name && shown?.column === key.name),
-  );
+  const keys = everyKey.filter((key) => !!keyMatch(field, key, keyTypes));
   const targetField =
-    shown && !chosen
-      ? target?.fields.find((candidate) => candidate.name === shown.column)
-      : undefined;
-  const targetText = shown
-    ? `${(chosen ? undefined : target)?.displayName ?? shown.table} → ${targetField?.displayName ?? shown.column}`
-    : null;
+    shown && !chosen ? target?.fields.find((f) => f.name === shown.column) : undefined;
   const declared =
-    field.foreignKey?.declaredBy === "database" && field.edited?.includes("foreignKey") !== true;
-
-  if (declared && targetText) {
-    return (
-      <Property label={label} edited={false} what={what} onPutBack={putBack}>
-        <p className="dm-text">{t("{target}, declared by the database", { target: targetText })}</p>
-      </Property>
-    );
-  }
+    field.foreignKey?.declaredBy === "database" && !field.edited?.includes("foreignKey");
+  const reason =
+    !shown || chosen || !entry?.isSuccess
+      ? null
+      : !target
+        ? t("The table is missing.")
+        : !targetField
+          ? t("The column is missing.")
+          : !keyMatch(field, targetField, keyTypes)
+            ? t("Their stored values cannot be matched exactly.")
+            : null;
 
   const tableOptions = [
     ...(search.trim() || found.isPending || found.firstError
@@ -441,7 +440,15 @@ function ForeignKey({
     setChosen(null);
     commit({ schema: target.schema, table: target.name, column: only.name });
   }, [only]);
-  const keyValue = shown && !chosen ? refValue(shown) : null;
+  if (declared && !pending && shown && targetField && !reason) {
+    const targetText = `${target?.displayName ?? shown.table} → ${targetField.displayName}`;
+    return (
+      <Property label={label} edited={false} what={what} onPutBack={putBack}>
+        <p className="dm-text">{t("{target}, declared by the database", { target: targetText })}</p>
+      </Property>
+    );
+  }
+  const keyValue = shown && !chosen && !reason ? refValue(shown) : null;
   const tableName = target?.displayName ?? place?.name ?? "";
 
   return (
@@ -450,7 +457,26 @@ function ForeignKey({
       edited={field.edited?.includes("foreignKey") === true}
       what={what}
       onPutBack={putBack}
+      busy={busyWith(pending)}
     >
+      {reason && shown ? (
+        <p className="dm-text" role="alert">
+          {t("{field} points to {target}. {reason}", {
+            field: field.displayName,
+            target: `${databaseName({ schema: shown.schema, name: shown.table })} → ${shown.column}`,
+            reason,
+          })}{" "}
+          {declared ? t("The database declares this link. ") : null}
+          <Button
+            size="compact"
+            variant="quiet"
+            disabled={busyWith(pending)}
+            onClick={() => commit(null)}
+          >
+            {t("Clear link")}
+          </Button>
+        </p>
+      ) : null}
       <div className="dm-key">
         <Combobox
           size="compact"
@@ -483,6 +509,8 @@ function ForeignKey({
               {t("Retry")}
             </Button>
           </p>
+        ) : reason && !keys.length ? null : targetField && !reason && !keys.length ? (
+          <p className="dm-text">{targetField.displayName}</p>
         ) : target === undefined ? (
           <p className="dm-text dm-muted">{t("{table} is not here.", { table: tableName })}</p>
         ) : everyKey.length === 0 ? (
@@ -493,7 +521,7 @@ function ForeignKey({
           </p>
         ) : keys.length === 0 ? (
           <p className="dm-text dm-muted">
-            {t("{field} cannot point to {table}: its key holds another kind of value.", {
+            {t("{field} cannot point to {table}. No key matches its stored values exactly.", {
               field: field.displayName,
               table: tableName,
             })}
@@ -506,6 +534,7 @@ function ForeignKey({
               field: field.displayName,
             })}
             value={keyValue}
+            currentLabel={reason ? undefined : targetField?.displayName}
             placeholder={t("Choose its key")}
             options={keyOptions}
             searchLabel={t("Search keys")}

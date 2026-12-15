@@ -380,7 +380,7 @@ it("preserves calendar outliers as text in answers and downloads and reads valid
     body: { query, format: "csv" },
   });
   expect((await download.text()).trim().split("\r\n").at(-1)).toBe(
-    edge + ",2024-02-29,2026-12-31 23:59:59.999,2027-01-01 14:58:00+00",
+    `${edge},2024-02-29,2026-12-31 23:59:59.999,2027-01-01 14:58:00+00`,
   );
 }, 60000);
 
@@ -1049,3 +1049,26 @@ it("counts possible SQL uses including constructed names and tag defaults, and b
   await admin.ok(routes.discard, { params: append });
   await admin.ok(routes.discard, { params });
 }, 60000);
+
+it("warns when replacing either end of a whole number key by a decimal", async () => {
+  const ids: string[] = [];
+  for (const name of ["Payments", "Accounts"]) {
+    await save(await ready("code\n9007199254740993\n2"), name);
+    const table = (await admin.ok(routes.mine, { query: {} })).tables.find((t) => t.name === name);
+    if (!table) throw Error();
+    ids.push(table.id);
+  }
+  const [id] = ids;
+  if (!id) throw Error();
+  const [code] = (await admin.ok(metadataRoutes.table, { params: { id } })).fields;
+  if (!code) throw Error();
+  await admin.ok(metadataRoutes.updateField, {
+    params: { id: code.id },
+    body: { foreignKey: { schema: null, table: "Accounts", column: "code" } },
+  });
+  for (const id of ids) {
+    const params = { id: await ready("code\n1.05\n2.02", { id, revision: 1, mode: "replace" }) };
+    const preview = await admin.ok(routes.preview, { params, body: { header: true } });
+    expect(preview.impact.metadata).toEqual(["Payments · code"]);
+  }
+}, 30000);

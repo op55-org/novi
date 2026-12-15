@@ -372,6 +372,46 @@ export const postgres: Dialect = {
   output: (value) => plainOutput(postgres, value),
   limit: limitClause,
   offset: offsetClause,
+  keyTypes: [
+    { baseType: "float", pattern: "double precision|float8", group: "double" },
+    { baseType: "integer", pattern: "smallint|integer|bigint|int[248]", group: "number" },
+    {
+      baseType: "decimal",
+      pattern: "(?:numeric|decimal)(?:\\(\\d+,\\s*-?\\d+\\))?",
+      group: "number",
+    },
+    {
+      baseType: "string",
+      pattern: "text|(?:character varying|varchar)(?:\\(\\d+\\))?",
+      group: "text",
+      text: true,
+    },
+    { baseType: "string", pattern: "uuid", group: "uuid" },
+    { baseType: "binary", pattern: "bytea", group: "bytes" },
+    { baseType: "time", pattern: "time(?:\\(\\d\\))?(?: without time zone)?", group: "time" },
+    {
+      baseType: "datetime",
+      pattern: "timestamp(?:\\(\\d\\))?(?: without time zone)?",
+      group: "local",
+    },
+    {
+      baseType: "datetime",
+      pattern: "timestamptz|timestamp(?:\\(\\d\\))? with time zone",
+      group: "instant",
+    },
+    { baseType: "date", pattern: "date", group: "day" },
+    { baseType: "boolean", pattern: "bool|boolean", group: "flag" },
+  ],
+  // PostgreSQL promotes the integer to numeric even when it is the indexed
+  // side. Cast only values the integer can hold, on the referencing side.
+  keyEquality: (left, right, field, key) =>
+    field === "decimal" && key === "integer"
+      ? sql`CASE WHEN ${left} BETWEEN -9223372036854775808 AND 9223372036854775807 AND TRUNC(${left}) = ${left} THEN CAST(${left} AS BIGINT) END = ${right}`
+      : undefined,
+  // The first predicate serves an index under the database default. The
+  // second requires the very same bytes, even on a case-folding column.
+  keyText: (field, key) =>
+    sql`(${field} COLLATE "default" = ${key} AND ${field} COLLATE "C" = ${key})`,
   textOrderTotal: true,
   // "C" compares bytes, past `citext`'s folding and a nondeterministic collation's equality, once
   // the value is text: which drops a `char(n)`'s trailing blanks, so a place holds the text.

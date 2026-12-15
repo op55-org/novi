@@ -1,5 +1,6 @@
 import type {
   ColumnExpr,
+  ColumnInfo,
   CustomExpr,
   Expr,
   FieldOrigin,
@@ -29,6 +30,7 @@ import { foreignKeyOf } from "./columns.ts";
 import { type Diagnostic, parsePath } from "./diagnostics.ts";
 import { exprText, humanize } from "./display.ts";
 import { sameExpr } from "./equal.ts";
+import { keyField, keyMatch } from "./keys.ts";
 import { customNames, joinAlias, outputNames, suggestName, uniqueName } from "./names.ts";
 import { requiredMetadata } from "./required.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
@@ -470,8 +472,11 @@ export function joinCondition(
   const joined = joinedColumns(source, metadata, query.datasourceId);
   const input = resolved.inputColumns.filter((column) => column.visibility !== "hidden");
   const pairs = new Map<string, { left: Expr; right: string }>();
-  const add = (left: ScopeColumn, right: JoinedColumn) =>
-    pairs.set(JSON.stringify([left.ref, right.name]), { left: left.ref, right: right.name });
+  const add = (left: ScopeColumn, right: JoinedColumn) => {
+    const field = keyField(left, metadata);
+    if (field && right.info && keyMatch(field, right.info, context.keyTypes ?? metadata.keyTypes))
+      pairs.set(JSON.stringify([left.ref, right.name]), { left: left.ref, right: right.name });
+  };
 
   // A column of the input that refers to a column of the joined table.
   for (const column of input) {
@@ -498,6 +503,7 @@ export function joinCondition(
 }
 
 interface JoinedColumn {
+  info: ColumnInfo | undefined;
   name: string;
   /** The field it is, when known. */
   field: FieldOrigin | undefined;
@@ -525,6 +531,7 @@ function joinedColumns(
       .map((info) => ({
         name: info.name,
         field: { schema: relation?.schema ?? null, table: relation?.name ?? "", column: info.name },
+        info,
         key: info.foreignKey ?? undefined,
       }));
   }
@@ -540,6 +547,7 @@ function joinedColumns(
     return {
       name: column.name,
       field,
+      info: column.unit || column.binning ? undefined : info,
       key: field && !field.via ? (info?.foreignKey ?? undefined) : undefined,
     };
   });

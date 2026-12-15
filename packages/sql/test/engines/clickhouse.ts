@@ -162,6 +162,12 @@ export const CLICKHOUSE: EngineDescriptor = {
   languages: [clickhouse],
   schema: OWN_SCHEMA,
   instances: [{ name: "clickhouse", open }],
+  keys: {
+    doubles: true,
+    numbers: "signed",
+    separate: ["UInt256", "Int256"],
+    text: (a, b) => `${a} = ${b}`,
+  },
   types: {
     integer: "Int32",
     bigint: "Int64",

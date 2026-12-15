@@ -85,6 +85,40 @@
       "billsByRead": false,
       "resumesListing": true
     },
+    "keyTypes": [
+      { "baseType": "float", "pattern": "double precision|float8", "group": "double" },
+      { "baseType": "integer", "pattern": "smallint|integer|bigint|int[248]", "group": "number" },
+      {
+        "baseType": "decimal",
+        "pattern": "(?:numeric|decimal)(?:\\(\\d+,\\s*-?\\d+\\))?",
+        "group": "number"
+      },
+      {
+        "baseType": "string",
+        "pattern": "text|(?:character varying|varchar)(?:\\(\\d+\\))?",
+        "group": "text",
+        "text": true
+      },
+      { "baseType": "string", "pattern": "uuid", "group": "uuid" },
+      { "baseType": "binary", "pattern": "bytea", "group": "bytes" },
+      {
+        "baseType": "time",
+        "pattern": "time(?:\\(\\d\\))?(?: without time zone)?",
+        "group": "time"
+      },
+      {
+        "baseType": "datetime",
+        "pattern": "timestamp(?:\\(\\d\\))?(?: without time zone)?",
+        "group": "local"
+      },
+      {
+        "baseType": "datetime",
+        "pattern": "timestamptz|timestamp(?:\\(\\d\\))? with time zone",
+        "group": "instant"
+      },
+      { "baseType": "date", "pattern": "date", "group": "day" },
+      { "baseType": "boolean", "pattern": "bool|boolean", "group": "flag" }
+    ],
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
@@ -172,6 +206,39 @@
       "billsByRead": false,
       "resumesListing": true
     },
+    "keyTypes": [
+      {
+        "baseType": "integer",
+        "pattern": "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))?(?: unsigned)?",
+        "group": "number"
+      },
+      {
+        "baseType": "decimal",
+        "pattern": "decimal\\(\\d+,\\s*\\d+\\)(?: unsigned)?",
+        "group": "number"
+      },
+      {
+        "baseType": "string",
+        "pattern": "(?:varchar\\(\\d+\\)|(?:tiny|medium|long)?text)(?: character set \\w+ collate \\w+)?",
+        "group": "text",
+        "text": true
+      },
+      {
+        "baseType": "boolean",
+        "pattern": "tinyint\\(1\\)|bit\\(1\\)",
+        "group": "same",
+        "identical": true
+      },
+      { "baseType": "date", "pattern": "date", "group": "day" },
+      {
+        "baseType": "datetime",
+        "pattern": "(?:timestamp|datetime)(?:\\(\\d\\))?",
+        "group": "same",
+        "identical": true
+      },
+      { "baseType": "time", "pattern": "time(?:\\(\\d\\))?", "group": "time" },
+      { "baseType": "binary", "pattern": "varbinary\\(\\d+\\)", "group": "bytes" }
+    ],
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
@@ -259,6 +326,39 @@
       "billsByRead": false,
       "resumesListing": true
     },
+    "keyTypes": [
+      {
+        "baseType": "integer",
+        "pattern": "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))?(?: unsigned)?",
+        "group": "number"
+      },
+      {
+        "baseType": "decimal",
+        "pattern": "decimal\\(\\d+,\\s*\\d+\\)(?: unsigned)?",
+        "group": "number"
+      },
+      {
+        "baseType": "string",
+        "pattern": "(?:varchar\\(\\d+\\)|(?:tiny|medium|long)?text)(?: character set \\w+ collate \\w+)?",
+        "group": "text",
+        "text": true
+      },
+      {
+        "baseType": "boolean",
+        "pattern": "tinyint\\(1\\)|bit\\(1\\)",
+        "group": "same",
+        "identical": true
+      },
+      { "baseType": "date", "pattern": "date", "group": "day" },
+      {
+        "baseType": "datetime",
+        "pattern": "(?:timestamp|datetime)(?:\\(\\d\\))?",
+        "group": "same",
+        "identical": true
+      },
+      { "baseType": "time", "pattern": "time(?:\\(\\d\\))?", "group": "time" },
+      { "baseType": "binary", "pattern": "varbinary\\(\\d+\\)", "group": "bytes" }
+    ],
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
@@ -302,6 +402,14 @@
       "billsByRead": false,
       "resumesListing": true
     },
+    "keyTypes": [
+      { "baseType": "float", "pattern": "REAL|DOUBLE|DOUBLE PRECISION|FLOAT", "group": "double" },
+      { "baseType": "integer", "pattern": ".*INT.*", "group": "whole" },
+      { "baseType": "string", "pattern": ".*(?:CHAR|TEXT|CLOB).*", "group": "text", "text": true },
+      { "baseType": "boolean", "pattern": "BOOLEAN|BOOL|INTEGER", "group": "flag" },
+      { "baseType": "date", "pattern": "DATE|TEXT", "group": "day" },
+      { "baseType": "datetime", "pattern": "DATETIME|TIMESTAMP", "group": "datetime" }
+    ],
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
@@ -381,6 +489,33 @@
       "billsByRead": false,
       "resumesListing": true
     },
+    "keyTypes": [
+      { "baseType": "float", "pattern": "DOUBLE", "group": "double" },
+      {
+        "baseType": "integer",
+        "pattern": "U?(?:TINYINT|SMALLINT|INTEGER|BIGINT)|HUGEINT",
+        "group": "whole"
+      },
+      { "baseType": "integer", "pattern": "UHUGEINT", "group": "unsigned128" },
+      {
+        "baseType": "decimal",
+        "pattern": "DECIMAL\\(\\d+,\\s*\\d+\\)",
+        "group": "same",
+        "identical": true
+      },
+      { "baseType": "string", "pattern": "VARCHAR", "group": "text", "text": true },
+      { "baseType": "string", "pattern": "UUID", "group": "uuid" },
+      { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
+      { "baseType": "time", "pattern": "TIME", "group": "time" },
+      {
+        "baseType": "datetime",
+        "pattern": "TIMESTAMP(?:_NS|_MS|_S)?|TIMESTAMPTZ|TIMESTAMP WITH TIME ZONE",
+        "group": "same",
+        "identical": true
+      },
+      { "baseType": "date", "pattern": "DATE", "group": "day" },
+      { "baseType": "boolean", "pattern": "BOOLEAN", "group": "flag" }
+    ],
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
@@ -476,6 +611,62 @@
       "billsByRead": false,
       "resumesListing": true
     },
+    "keyTypes": [
+      {
+        "baseType": "float",
+        "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}Float64\\){0,2}",
+        "group": "double"
+      },
+      {
+        "baseType": "integer",
+        "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(Int(?:8|16|32|64|128))\\){0,2}",
+        "group": "signed"
+      },
+      {
+        "baseType": "integer",
+        "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(UInt(?:8|16|32|64|128))\\){0,2}",
+        "group": "unsigned"
+      },
+      {
+        "baseType": "integer",
+        "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(U?Int256)\\){0,2}",
+        "group": "same",
+        "identical": true
+      },
+      {
+        "baseType": "decimal",
+        "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(Decimal\\(\\d+,\\s*\\d+\\))\\){0,2}",
+        "group": "same",
+        "identical": true
+      },
+      {
+        "baseType": "string",
+        "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(String)\\){0,2}",
+        "group": "text",
+        "text": true
+      },
+      {
+        "baseType": "string",
+        "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(UUID)\\){0,2}",
+        "group": "uuid"
+      },
+      {
+        "baseType": "date",
+        "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(Date(?:32)?)\\){0,2}",
+        "group": "day"
+      },
+      {
+        "baseType": "boolean",
+        "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(Bool)\\){0,2}",
+        "group": "flag"
+      },
+      {
+        "baseType": "datetime",
+        "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(DateTime(?:64)?(?:\\([^()]*\\))?)\\){0,2}",
+        "group": "same",
+        "identical": true
+      }
+    ],
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
@@ -569,6 +760,30 @@
       "billsByRead": false,
       "resumesListing": true
     },
+    "keyTypes": [
+      { "baseType": "float", "pattern": "double precision|float8", "group": "double" },
+      { "baseType": "integer", "pattern": "smallint|integer|bigint|int[248]", "group": "whole" },
+      {
+        "baseType": "decimal",
+        "pattern": "(?:numeric|decimal)(?:\\(\\d+,\\s*\\d+\\))?",
+        "group": "same",
+        "identical": true
+      },
+      {
+        "baseType": "string",
+        "pattern": "(?:character varying|varchar)(?:\\(\\d+\\))?",
+        "group": "text",
+        "text": true
+      },
+      { "baseType": "boolean", "pattern": "boolean|bool", "group": "flag" },
+      { "baseType": "date", "pattern": "date", "group": "day" },
+      {
+        "baseType": "datetime",
+        "pattern": "timestamp|timestamp without time zone|timestamptz|timestamp with time zone",
+        "group": "same",
+        "identical": true
+      }
+    ],
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
@@ -655,6 +870,23 @@
       "billsByRead": false,
       "resumesListing": true
     },
+    "keyTypes": [
+      { "baseType": "integer", "pattern": "U?Int64", "group": "same", "identical": true },
+      {
+        "baseType": "string",
+        "pattern": "Utf8|Dictionary\\(Int32, Utf8\\)",
+        "group": "text",
+        "text": true
+      },
+      { "baseType": "boolean", "pattern": "Boolean", "group": "flag" },
+      { "baseType": "date", "pattern": "Utf8", "group": "day" },
+      {
+        "baseType": "datetime",
+        "pattern": "Timestamp\\(ns(?:, [^)]*)?\\)",
+        "group": "same",
+        "identical": true
+      }
+    ],
     "languages": [
       { "id": "sql", "displayName": "SQL" },
       { "id": "influxql", "displayName": "InfluxQL" }
@@ -791,6 +1023,33 @@
       "billsByRead": false,
       "resumesListing": true
     },
+    "keyTypes": [
+      { "baseType": "float", "pattern": "DOUBLE", "group": "double" },
+      {
+        "baseType": "integer",
+        "pattern": "U?(?:TINYINT|SMALLINT|INTEGER|BIGINT)|HUGEINT",
+        "group": "whole"
+      },
+      { "baseType": "integer", "pattern": "UHUGEINT", "group": "unsigned128" },
+      {
+        "baseType": "decimal",
+        "pattern": "DECIMAL\\(\\d+,\\s*\\d+\\)",
+        "group": "same",
+        "identical": true
+      },
+      { "baseType": "string", "pattern": "VARCHAR", "group": "text", "text": true },
+      { "baseType": "string", "pattern": "UUID", "group": "uuid" },
+      { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
+      { "baseType": "time", "pattern": "TIME", "group": "time" },
+      {
+        "baseType": "datetime",
+        "pattern": "TIMESTAMP(?:_NS|_MS|_S)?|TIMESTAMPTZ|TIMESTAMP WITH TIME ZONE",
+        "group": "same",
+        "identical": true
+      },
+      { "baseType": "date", "pattern": "DATE", "group": "day" },
+      { "baseType": "boolean", "pattern": "BOOLEAN", "group": "flag" }
+    ],
     "languages": [{ "id": "sql", "displayName": "SQL" }],
     "synced": { "defaultIntervalMinutes": 60, "minIntervalMinutes": 15 }
   },
@@ -915,6 +1174,33 @@
       "billsByRead": false,
       "resumesListing": true
     },
+    "keyTypes": [
+      { "baseType": "float", "pattern": "DOUBLE", "group": "double" },
+      {
+        "baseType": "integer",
+        "pattern": "U?(?:TINYINT|SMALLINT|INTEGER|BIGINT)|HUGEINT",
+        "group": "whole"
+      },
+      { "baseType": "integer", "pattern": "UHUGEINT", "group": "unsigned128" },
+      {
+        "baseType": "decimal",
+        "pattern": "DECIMAL\\(\\d+,\\s*\\d+\\)",
+        "group": "same",
+        "identical": true
+      },
+      { "baseType": "string", "pattern": "VARCHAR", "group": "text", "text": true },
+      { "baseType": "string", "pattern": "UUID", "group": "uuid" },
+      { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
+      { "baseType": "time", "pattern": "TIME", "group": "time" },
+      {
+        "baseType": "datetime",
+        "pattern": "TIMESTAMP(?:_NS|_MS|_S)?|TIMESTAMPTZ|TIMESTAMP WITH TIME ZONE",
+        "group": "same",
+        "identical": true
+      },
+      { "baseType": "date", "pattern": "DATE", "group": "day" },
+      { "baseType": "boolean", "pattern": "BOOLEAN", "group": "flag" }
+    ],
     "languages": [{ "id": "sql", "displayName": "SQL" }],
     "synced": { "defaultIntervalMinutes": 60, "minIntervalMinutes": 15 }
   },
@@ -934,6 +1220,33 @@
       "billsByRead": false,
       "resumesListing": true
     },
+    "keyTypes": [
+      { "baseType": "float", "pattern": "DOUBLE", "group": "double" },
+      {
+        "baseType": "integer",
+        "pattern": "U?(?:TINYINT|SMALLINT|INTEGER|BIGINT)|HUGEINT",
+        "group": "whole"
+      },
+      { "baseType": "integer", "pattern": "UHUGEINT", "group": "unsigned128" },
+      {
+        "baseType": "decimal",
+        "pattern": "DECIMAL\\(\\d+,\\s*\\d+\\)",
+        "group": "same",
+        "identical": true
+      },
+      { "baseType": "string", "pattern": "VARCHAR", "group": "text", "text": true },
+      { "baseType": "string", "pattern": "UUID", "group": "uuid" },
+      { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
+      { "baseType": "time", "pattern": "TIME", "group": "time" },
+      {
+        "baseType": "datetime",
+        "pattern": "TIMESTAMP(?:_NS|_MS|_S)?|TIMESTAMPTZ|TIMESTAMP WITH TIME ZONE",
+        "group": "same",
+        "identical": true
+      },
+      { "baseType": "date", "pattern": "DATE", "group": "day" },
+      { "baseType": "boolean", "pattern": "BOOLEAN", "group": "flag" }
+    ],
     "languages": [{ "id": "sql", "displayName": "SQL" }],
     "synced": { "defaultIntervalMinutes": 1440, "minIntervalMinutes": 1, "managedFiles": true }
   }

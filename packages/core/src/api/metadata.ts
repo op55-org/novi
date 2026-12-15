@@ -34,6 +34,10 @@ export const tableMetadataSchema = tableWithFieldsSchema.extend({
   /** Opaque identity of this person's effective access and the fields shown in answers. */
   accessKey: z.string().min(1),
   canManageUpload: z.boolean().optional(),
+  /** Unusable references on request, with only a count for inaccessible targets. */
+  keyIssues: z
+    .strictObject({ fields: z.array(idSchema), hidden: z.number().int().nonnegative() })
+    .optional(),
   access: z.strictObject({
     level: dataLevelSchema,
     /** Whether row policies limit the rows they see. */
@@ -138,6 +142,7 @@ export const metadataRoutes = {
        * see is listed, hidden ones marked by `visible`.
        */
       buildable: z.literal("true").optional(),
+      checkKeys: z.literal("true").optional(),
       ...partQueryShape,
     }),
     response: z.strictObject({ tables: z.array(tableSummarySchema), ...partShape }),

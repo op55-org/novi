@@ -157,7 +157,9 @@ forEachEngine(
       it("compares the columns as stored, which an index's order serves", async () => {
         for (const engine of engines) {
           const { text, params } = compile(
-            resolve(joinQuery(engine), metadataFrom(joinedRelations(engine))),
+            resolve(joinQuery(engine), metadataFrom(joinedRelations(engine)), {
+              keyTypes: engine.dialect.keyTypes,
+            }),
             engine.dialect,
             { reportTimeZone: "UTC", weekStart: 1 },
           ).request;
