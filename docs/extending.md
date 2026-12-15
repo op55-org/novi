@@ -7,6 +7,7 @@ that prove it works.
 - [Adding a chart type](#adding-a-chart-type)
 - [Adding a data source engine](#adding-a-data-source-engine)
 - [Adding a sign-in provider](#adding-a-sign-in-provider)
+- [Adding a channel](#adding-a-channel)
 - [Adding a tool for agents](#adding-a-tool-for-agents)
 
 ## Adding a chart type
@@ -1993,6 +1994,37 @@ one that reads each request (a trusted proxy header) a
 - `docs/running.md`: under [Single sign-on](running.md#single-sign-on),
   each setting of its form, what to register at the provider, and where
   common providers put groups.
+
+## Adding a channel
+
+Write a module under `apps/server/src/channels/` implementing `Channel`
+from `registry.ts`. Add one entry to `builtinChannels`. A build or test can
+also pass a registry to `createApp`. Use a stable id and a name people
+will recognize. Shared forms, settings, subscriptions and workers read
+the registry.
+
+- Declare a core `FormSpec`. Use secret controls for credentials. Include
+  every field capable of changing the destination or account in
+  `resetOn`. The settings service encrypts secrets, supplies unchanged
+  ones and refuses to move them to a different destination.
+- In `check`, parse the whole form, apply defaults and refuse invalid
+  combinations with an actionable `NoviError`. Return only the declared
+  fields. The successful test saves exactly that configuration.
+- In `send`, accept one destination and one message. Use its id for
+  retries. Resolve only the destination authorized for this delivery.
+  Read attachments from the supplied bytes. Use the outbound module for
+  every connection, including upgrades. Pass the cancellation signal
+  and a deadline covering resolution through handoff. Verify the original
+  host on a secured socket.
+- Return after acceptance. Translate failures to safe messages and a
+  fixed failure kind. Keep addresses, secrets, protocol replies and
+  bodies out of logs. Test against a local stand-in with refusal, time
+  limit, cancellation, credential changes and a repeated delivery.
+
+The [report reader](architecture.md#subscriptions) supplies the view a
+person may receive. A destination with no installation user needs a
+separate decision about what was published to it. Never substitute the
+subscription owner as the reader.
 
 ## Adding a tool for agents
 

@@ -19,6 +19,7 @@ drawn by [Herceg](https://github.com/op55-org/herceg).
 - [Dashboards](#dashboards)
 - [Sign-in](#sign-in)
 - [Access](#access)
+- [Subscriptions](#subscriptions)
 - [Agents](#agents)
 - [Security](#security)
 - [Web app](#web-app)
@@ -5472,6 +5473,80 @@ answered to that).
   embedded database than one matching none, and the time of any search
   grows with how many questions there are.
 
+## Subscriptions
+
+A subscription names a live item, a tab and parameter values, a channel,
+a local schedule, and user and group ids. The owner keeps the right to
+manage it. Subscribing yourself requires view and choosing anyone else
+requires edit on the collection. Administrators can manage every
+subscription. A recipient can opt out of just their copy, even through a
+group. The access decisions live in `access/subscriptions.ts`. Agent
+invocations, public links and report subjects have no management rights.
+
+### Reading a report
+
+Each sending expands the audience again, removing duplicates, inactive
+users, unverified addresses and opt-outs. The worker loads a fresh user
+subject for each recipient. The report narrowing keeps their effective
+grants and row policies, caps them at view, removes administrator
+privileges and forbids composing queries and writing SQL. Only the named
+item may be opened. A run must begin with a saved question on that item
+and match its revision. Dependencies are resolved by the query scope as
+for an interactive read. A report adds nothing to recent items.
+
+A question the recipient cannot see contributes no title. If all the
+questions fail, the recipient gets no message. A manager sees totals.
+A recipient sees their own receipt. Delivery records contain ids, times
+and a token digest. The activity log records changes and counts. Neither
+stores a message body or result rows.
+
+`subscription` and `subscription-csv` runs take the recipient's turns and
+use the download class of work at the source. Execution and result keys
+include the sending id as well as the statement, bound values and effective
+policies. After authorization two recipients with equal inputs can reuse
+a result during that sending. A changed policy value needs its own run.
+A CSV uses the download's limits and formula escaping. Only complete
+files can be reused after the download statement is authorized and
+compiled, up to one attachment budget in the job's memory.
+
+The server uses the visualization registry's static light drawing and
+notices. It rasterizes SVG with the packaged Atkinson Hyperlegible Next
+fonts and system fonts disabled. Grids and pivots use the same Herceg
+models as the app. The channel receives an individual message containing
+plain text, HTML, and bytes for inline pictures and any attachment.
+
+### Scheduling and several servers
+
+`nextOccurrence` in core uses the report zone and the same clock rules
+as the rest of Novi. Each server checks due times every 30 seconds.
+Changing the zone computes a fresh next time. A short transaction locks
+a due row with `SKIP LOCKED`, advances its cursor and enqueues a job
+deduplicated by subscription. A sending already in progress skips the
+next occurrence. The [running guide](running.md#email-and-subscriptions)
+describes missed times and limits.
+
+The worker checks the job attempt and unexpired lease on the database
+clock under a shared lock before recording a handoff and again before
+recording its completion. It checks the subscription revision and current
+audience before sending. No database lock spans the relay exchange.
+The delivery is unique by job and user. A successor skips a finished
+delivery and retries an unfinished one with its original id. The relay
+may have accepted the first attempt. The delivery id also derives a
+separate unsubscribe secret with the installation key. Only its digest
+is stored. A bearer can stop that copy and nothing else. Only a session
+of the same person can undo the stop.
+
+### Channels
+
+The server receives a channel registry. Each channel declares its form,
+which changes invalidate stored secrets, its validator and how to hand
+off one message. A successful test commits a versioned document under
+the revision the administrator edited. Secret fields are sealed with the
+channel and field as context. Workers read tested settings at sending
+time. The outbound module checks the host and opens the socket to the
+checked address, keeping the original name for the certificate check.
+See [Adding a channel](extending.md#adding-a-channel).
+
 ## Agents
 
 Novi can be used by software agents as well as by people: outside agents
@@ -6428,6 +6503,7 @@ proxy in front, new versions, backups, and AWS.
 | A function in the expression language | One `SqlFunction`: its definition (arguments, result type, `missing` rule) and each dialect's SQL, or an expansion into other functions | `registerFunction`, or `createFunctions([...])` for a registry of the built-in functions and yours; the built-in set is registered the same way. A dialect without SQL for it does not offer it. Window functions are not supported. |
 | A chart type | A visualization's definition and implementation ([Adding a chart type](extending.md#adding-a-chart-type)) | The visualization registry |
 | A sign-in method | A provider of one of the three shapes; a redirect kind brings its settings form and four operations ([Adding a sign-in provider](extending.md#adding-a-sign-in-provider)); a per-request shape's routes are planned | The provider registry: one entry in `builtinSignInProviders()` |
+| A delivery channel | A form, validator and sender ([Adding a channel](extending.md#adding-a-channel)) | One entry in `builtinChannels()` |
 | Work around a query run | A hook | The pipeline's named hooks |
 | An API area | A server module: routes over services | The server's module list |
 | A tool for agents | A name, schemas, a scope, what its results hold, and a handler ([Adding a tool for agents](extending.md#adding-a-tool-for-agents)) | The tool registry: one entry in `builtinTools()`, or `createApp({ tools })` for a build's own |
