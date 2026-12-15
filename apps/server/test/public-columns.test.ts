@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { EngineInterrupted } from "@novi/connectors";
 import {
   call,
   col,
@@ -10,7 +11,7 @@ import {
   visitorRoutes,
 } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { syncDatasource } from "../src/datasources/sync.ts";
 import { publicLinks, questions } from "../src/db/schema.ts";
 import { documentOf } from "./support/dashboards.ts";
@@ -179,6 +180,29 @@ describe("a published dashboard built on saved SQL", () => {
       data: expected.data,
     });
     expect(await changed()).toBe(_ === "removing a column");
+  });
+
+  it("asks to retry an interrupted review without reporting lost SQL outputs", async () => {
+    const { admin } = world.clients;
+    const { id } = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "Activity",
+        collectionId: world.ids.shared,
+        query: world.native("SELECT 3 AS units"),
+      },
+    });
+    const lease = vi.spyOn(world.server.services.connections, "lease");
+    try {
+      lease.mockRejectedValueOnce(new EngineInterrupted());
+      const error = await admin.fails(
+        publicLinkRoutes.preview,
+        { body: { kind: "question", id } },
+        "query-failed",
+      );
+      expect(error.message).toBe("This query was stopped. Run the question again.");
+    } finally {
+      lease.mockRestore();
+    }
   });
 
   it("publishes new SQL source columns without needing a separate signed-in run", async () => {
