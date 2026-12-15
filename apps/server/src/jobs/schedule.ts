@@ -10,6 +10,7 @@ import { pruneRateLimits } from "../identity/rate-limit.ts";
 import { pruneSessions } from "../identity/sessions.ts";
 import { tidyStoredResults } from "../pipeline/store.ts";
 import type { Services } from "../services.ts";
+import { registerReports } from "../subscriptions/worker.ts";
 import { tidyUploads } from "../uploads/files.ts";
 import { pruneJobs } from "./queue.ts";
 import { pruneKeptRecords } from "./retention.ts";
@@ -23,11 +24,13 @@ import { pruneKeptRecords } from "./retention.ts";
  * | --- | --- | --- |
  * | `sync` | Introspects one data source; a synced source's copy is read from its service and published first (`datasources/synced.ts`) | After it is added or its connection changes; then every `syncIntervalMinutes` |
  * | `profile` | Samples each field of one data source for its fingerprint (`pipeline/profile.ts`) | After each sync that succeeds |
+ * | `subscription` | Reads an item as each recipient and records each handoff | At the next scheduled time, checked every 30 seconds, or on Send now |
  * | `prune` | Deletes expired sessions, links, counters, sign-in attempts, old jobs, recent items, stored results past their time or the bound, claims of statements ended an hour ago, history older than a year, and runs' records and audit events older than the settings keep (`retention.ts`) | Hourly |
  * | `history` | Keeps one question's or dashboard's last 100 snapshots (`content/history.ts`) | After a save past its 100th revision |
  * | `question-reads` | Works out again what one data source's questions read through keys, where it may have changed (`content/reads.ts`) | When its metadata changes, or a question those are built on does; and within five minutes of any change none was queued for |
  */
 export function registerJobs(services: Services): void {
+  registerReports(services);
   services.jobs.register(
     "sync",
     async (payload, run) => {

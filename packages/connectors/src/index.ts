@@ -52,6 +52,7 @@ export {
   type OutboundSend,
   type OutboundTarget,
   outboundCause,
+  outboundSocket,
   parseLoopbackPlaces,
   prepareOutbound,
   SERVICE_CALLER,

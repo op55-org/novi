@@ -251,7 +251,7 @@ async function namesOf(
  * can open the collection (what the answers they already have say), or
  * every group for an administrator.
  */
-async function knownByName(
+export async function knownByName(
   checker: AccessChecker,
   collectionId: string,
 ): Promise<ReadonlySet<string> | "all"> {

@@ -1,4 +1,4 @@
-import { type SignInFailure, signInFailureSchema } from "@novi/core";
+import { parameterValuesSchema, type SignInFailure, signInFailureSchema } from "@novi/core";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   createRootRouteWithContext,
@@ -174,7 +174,10 @@ const newQuestionRoute = createRoute({
 const questionRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "question/$id",
-  validateSearch: (search: { q?: string } & SearchSchemaInput) => ({ q: draftSearch(search.q) }),
+  validateSearch: (search: { q?: string; "~values"?: unknown } & SearchSchemaInput) => ({
+    q: draftSearch(search.q),
+    "~values": parameterValuesSchema.safeParse(search["~values"]).data,
+  }),
   component: lazyRouteComponent(
     () => import("../features/questions/index.tsx"),
     "SavedQuestionPage",
@@ -202,8 +205,12 @@ const dashboardSearchValues = (search: Record<string, unknown>): Record<string, 
 const dashboardRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "dashboard/$id",
-  validateSearch: (search: Record<string, unknown> & SearchSchemaInput) =>
-    dashboardSearchValues(search),
+  validateSearch: (search: Record<string, unknown> & SearchSchemaInput) => ({
+    ...dashboardSearchValues(search),
+    ...(search["~values"]
+      ? { "~values": parameterValuesSchema.safeParse(search["~values"]).data }
+      : {}),
+  }),
   component: lazyRouteComponent(() => import("../features/dashboards/index.tsx"), "DashboardPage"),
 });
 
@@ -378,6 +385,23 @@ const adminSettingsRoute = createRoute({
   component: lazyRouteComponent(settings, "SettingsPage"),
 });
 
+const unsubscribeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "unsubscribe",
+  component: lazyRouteComponent(
+    () => import("../features/subscriptions/Unsubscribe.tsx"),
+    "Unsubscribe",
+  ),
+});
+const deliveryRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: "subscriptions",
+  component: lazyRouteComponent(
+    () => import("../features/subscriptions/Admin.tsx"),
+    "DeliveryPage",
+  ),
+});
+
 const adminPublicLinksRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "public-links",
@@ -446,6 +470,7 @@ const devRoutes = import.meta.env.DEV
   : [];
 
 const routeTree = rootRoute.addChildren([
+  unsubscribeRoute,
   setupRoute,
   authRoute.addChildren([signInRoute, invitationRoute, resetRoute]),
   appRoute.addChildren([
@@ -478,6 +503,7 @@ const routeTree = rootRoute.addChildren([
       adminSignInProviderRoute,
       adminSettingsRoute,
       adminAgentsRoute,
+      deliveryRoute,
       adminPublicLinksRoute,
       adminActivityRoute,
     ]),

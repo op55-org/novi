@@ -1,0 +1,716 @@
+import {
+  authRoutes,
+  groupRoutes,
+  newId,
+  REPORT_LIMITS,
+  subscriptionRoutes as routes,
+  type SubscriptionSpec,
+  userRoutes,
+} from "@novi/core";
+import { eq } from "drizzle-orm";
+import { expect, it } from "vitest";
+import { accessFor } from "../src/access/checker.ts";
+import { reportSubject } from "../src/access/subscriptions.ts";
+import { emailMessage } from "../src/channels/email-message.ts";
+import {
+  auditEvents,
+  dashboardCards,
+  dashboardTabs,
+  deliveries,
+  jobs as jobRows,
+  questions,
+  rateLimits,
+} from "../src/db/schema.ts";
+import { loadUserSubject } from "../src/identity/subject.ts";
+import { createSecretBox } from "../src/platform/secret-box.ts";
+import { reportMessage } from "../src/subscriptions/message.ts";
+import { type PictureRequest, Pictures } from "../src/subscriptions/pictures.ts";
+import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
+import { buildSampleWorld } from "./support/sample-world.ts";
+import { changePerson } from "./support/server.ts";
+import { smtpServer } from "./support/smtp.ts";
+
+async function setup() {
+  const world = await buildSampleWorld();
+  const {
+    server,
+    clients: { admin, analyst, viewer },
+    ids,
+  } = world;
+  const { services, clock } = server;
+  const { db, jobs } = services;
+  const options: Parameters<typeof smtpServer>[0] = {};
+  const relay = await smtpServer(options);
+  const [channel] = await admin.ok(routes.channels, {});
+  if (!channel) throw new Error();
+  const settings = {
+    id: channel.id,
+    revision: 0,
+    value: { host: "127.0.0.1", port: relay.port, from: "reports@example.org", security: "plain" },
+  };
+  await admin.ok(routes.test, { body: settings });
+  const owner = (await admin.me()).user.id;
+  const reader = (await viewer.me()).user.id;
+  const spec: SubscriptionSpec = {
+    version: 1,
+    item: { kind: "question", id: ids.questions.byStatus },
+    people: [owner, reader],
+    groups: [],
+    parameters: {},
+    schedule: { frequency: "hourly", minute: 5 },
+    tabId: null,
+    csv: false,
+    channel: channel.id,
+  };
+  const save = async (change: Partial<SubscriptionSpec> = {}, who = admin) =>
+    (await who.ok(routes.save, { body: { edit: null, spec: { ...spec, ...change } } })).id;
+  const send = async (id: string) => {
+    await admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 1 } });
+    await jobs.runDue();
+  };
+  return {
+    ...world,
+    admin,
+    analyst,
+    viewer,
+    services,
+    clock,
+    db,
+    jobs,
+    options,
+    relay,
+    settings,
+    owner,
+    reader,
+    spec,
+    save,
+    send,
+    async close() {
+      relay.close();
+      await world.stop();
+    },
+  };
+}
+function test(name: string, run: (w: Awaited<ReturnType<typeof setup>>) => Promise<void>) {
+  it(name, async () => {
+    const w = await setup();
+    try {
+      await run(w);
+    } finally {
+      await w.close();
+    }
+  }, 60000);
+}
+
+test("an invitation and a replacement address wait for sign-in", async ({
+  admin,
+  server,
+  save,
+  send,
+  relay,
+  settings,
+  owner,
+}) => {
+  const { groups } = await admin.ok(groupRoutes.list, {});
+  const group = groups.find((g) => g.name === "Viewers");
+  if (!group) throw new Error();
+  const { user, invitation } = await admin.ok(userRoutes.create, {
+    body: { name: "Invited", email: "invited@example.org", groupIds: [group.id] },
+  });
+  const id = await save({ people: [user.id] });
+  await send(id);
+  expect(relay.messages).toHaveLength(1);
+  await server.client().ok(authRoutes.completeLink, {
+    body: { token: invitation?.url.split("#token=")[1] ?? "", password: "a good password" },
+  });
+  await send(id);
+  expect(relay.messages).toHaveLength(2);
+  const email = "new@example.org";
+  await changePerson(admin, user.id, { email });
+  await send(id);
+  expect(relay.messages).toHaveLength(2);
+  await server.client().ok(authRoutes.signIn, { body: { email, password: "a good password" } });
+  await send(id);
+  expect(relay.messages).toHaveLength(3);
+  await changePerson(admin, owner, { email: "replacement@example.org" });
+  expect((await admin.call(routes.test, { body: { ...settings, revision: 1 } })).status).toBe(403);
+  expect(relay.messages).toHaveLength(3);
+});
+
+test("the report reader checks its values and the file request", async ({
+  db,
+  owner,
+  spec,
+  services,
+}) => {
+  const user = await loadUserSubject(db, owner, null);
+  if (!user) throw new Error();
+  const subject = reportSubject(user, newId(), spec.item, [[spec.item.id, 1]], spec);
+  const checker = accessFor(services, subject);
+  expect(() =>
+    checker.requireReportRun("subscription", "saved", spec.item.id, undefined, 1, {
+      another: "value",
+    }),
+  ).toThrow();
+  expect(() =>
+    checker.requireReportRun("subscription-csv", "saved", spec.item.id, undefined, 1, {}),
+  ).toThrow();
+});
+
+test("completion settles the next due minute before any sweep", async ({
+  options,
+  clock,
+  save,
+  send,
+  services,
+  db,
+  jobs,
+  relay,
+}) => {
+  const id = await save();
+  options.received = () => {
+    clock.advance(6 * 60000);
+  };
+  await send(id);
+  await dueSubscriptions(services);
+  await jobs.runDue();
+  expect(relay.messages).toHaveLength(3);
+  const events = await db
+    .select()
+    .from(auditEvents)
+    .where(eq(auditEvents.action, "subscription.send"));
+  expect(events.some((e) => String(e.details.result).includes("Skipped"))).toBe(true);
+});
+
+test("waiting in the queue takes no time from delivery", async ({
+  admin,
+  clock,
+  save,
+  jobs,
+  relay,
+}) => {
+  const id = await save();
+  await admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 1 } });
+  clock.advance(REPORT_LIMITS.durationMs + 1);
+  await jobs.runNext();
+  expect(relay.messages).toHaveLength(3);
+});
+
+for (const change of ["edit", "stop", "pause"] as const)
+  test(`keeps the first acceptance after ${change} during a handoff`, async ({
+    admin,
+    spec,
+    save,
+    send,
+    options,
+    db,
+    owner,
+    relay,
+  }) => {
+    const id = await save();
+    options.received = async () => {
+      if (change === "edit")
+        await admin.ok(routes.save, { body: { edit: { id, revision: 1 }, spec } });
+      else await admin.ok(routes.change, { params: { id }, body: { revision: 1, action: change } });
+    };
+    await send(id);
+    expect(relay.messages).toHaveLength(2);
+    const events = await db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "subscription.send"));
+    expect(events).toMatchObject([
+      {
+        actorId: owner,
+        entityId: spec.item.id,
+        details: {
+          subscriptionId: id,
+          delivered: 1,
+          recipients: 2,
+          ending: change === "stop" ? "stopped" : "changed",
+        },
+      },
+    ]);
+    expect(await db.select().from(deliveries)).toMatchObject([{ finishedAt: expect.any(Date) }]);
+  });
+
+test("each person reads a live edition over one connection", async ({
+  save,
+  send,
+  spec,
+  options,
+  db,
+  relay,
+}) => {
+  const id = await save();
+  options.received = async () => {
+    await db
+      .update(questions)
+      .set({ name: "Second edition" })
+      .where(eq(questions.id, spec.item.id));
+  };
+  await send(id);
+  expect(relay.messages[1]).not.toContain("Second edition");
+  expect(relay.messages[2]).toContain("Second edition");
+  expect(relay.connections).toBe(2);
+});
+
+test("a stopped recipient can join from Account and empty sendings never pause", async ({
+  admin,
+  reader,
+  save,
+  send,
+  viewer,
+  relay,
+}) => {
+  const id = await save({ people: [reader] });
+  const act = (action: "leave" | "join") =>
+    viewer.ok(routes.change, { params: { id }, body: { revision: 1, action } });
+  await act("leave");
+  for (let i = 0; i < 5; i++) await send(id);
+  expect((await admin.ok(routes.all, { query: {} })).subscriptions).toMatchObject([
+    { paused: null, result: expect.stringMatching(/nobody|no recipients left/i) },
+  ]);
+  expect((await viewer.ok(routes.list, { query: {} })).subscriptions).toMatchObject([
+    { receiving: false, stopped: true },
+  ]);
+  await act("join");
+  await send(id);
+  expect(relay.messages).toHaveLength(2);
+});
+
+test("a full minute makes the sending wait and use the next window", async ({
+  db,
+  save,
+  send,
+  relay,
+}) => {
+  const id = await save();
+  await db
+    .update(rateLimits)
+    .set({ count: REPORT_LIMITS.perMinute, windowStart: new Date(Date.now() - 59000) });
+  await send(id);
+  expect(relay.messages).toHaveLength(3);
+});
+
+test("retries an unconfirmed acceptance once with the same id and records uncertainty", async ({
+  options,
+  save,
+  send,
+  relay,
+  admin,
+  reader,
+}) => {
+  const id = await save({ people: [reader] });
+  options.dropAnswer = true;
+  await send(id);
+  expect(relay.messages).toHaveLength(3);
+  const sent = relay.messages.slice(1).map((m) => m.match(/^Message-ID: (.+)$/im)?.[1]);
+  expect(new Set(sent).size).toBe(1);
+  expect((await admin.ok(routes.all, { query: {} })).subscriptions[0]?.result).toMatch(
+    /may have arrived/i,
+  );
+});
+
+test("a non-admin owner gets totals only while Admin gets the reasons", async ({
+  admin,
+  analyst,
+  save,
+  send,
+}) => {
+  const { groups } = await admin.ok(groupRoutes.list, {});
+  const team = groups.find((g) => g.name === "Analysts");
+  if (!team) throw new Error();
+  const id = await save({ people: [], groups: [team.id] }, analyst);
+  await analyst.ok(routes.change, { params: { id }, body: { action: "leave", revision: 1 } });
+  await send(id);
+  const [mine] = (await analyst.ok(routes.list, { query: {} })).subscriptions;
+  expect(mine?.result).toBe("0 of 1 sent.");
+  expect((await admin.ok(routes.all, { query: {} })).subscriptions[0]?.result).toMatch(
+    /stopped receiving/i,
+  );
+});
+test("a registered channel chooses its destination, test and format and closes once", async ({
+  spec,
+  services,
+  admin,
+  save,
+  send,
+  relay,
+}) => {
+  const seen: string[] = [];
+  const targets: string[] = [];
+  const names: string[] = [];
+  services.channels = new Map([
+    [
+      "example",
+      {
+        id: "example",
+        name: "Example",
+        form: { sections: [{ controls: [{ key: "name", kind: "text", label: "Name" }] }] },
+        resetOn: [],
+        check: (v) => v,
+        destination: (person) => person.userId,
+        async test(_value, admin) {
+          seen.push(`tested ${admin.userId}`);
+        },
+        open() {
+          seen.push("opened");
+          return {
+            async send(target, { report }) {
+              expect(report).not.toHaveProperty("html");
+              names.push(report.name, report.title);
+              targets.push(target);
+              seen.push(`sent ${target}`);
+            },
+            close() {
+              seen.push("closed");
+            },
+          };
+        },
+      },
+    ],
+  ]);
+  await admin.ok(routes.test, { body: { id: "example", revision: 0, value: { name: "one" } } });
+  await services.db
+    .update(questions)
+    .set({ name: "Ord\u0008ers\u007f\u0085\u2028today" })
+    .where(eq(questions.id, spec.item.id));
+  await send(await save({ channel: "example" }));
+  expect(names).toEqual(Array(4).fill("Orders today"));
+  expect(targets).toContain((await admin.me()).user.id);
+  expect(seen).toEqual([
+    expect.stringMatching(/^tested /),
+    "opened",
+    expect.stringMatching(/^sent /),
+    expect.stringMatching(/^sent /),
+    "closed",
+  ]);
+  expect(relay.messages).toHaveLength(1);
+});
+
+test("dashboard text, label destinations and date ranges survive delivery", async ({
+  services,
+  spec,
+  db,
+  owner,
+  ids,
+}) => {
+  const person = await loadUserSubject(db, owner, null);
+  if (!person) throw new Error();
+  const tabId = newId(),
+    dashboardId = ids.dashboard;
+  const hostile = [
+    '"><img src=x onerror=1>',
+    '</text><image href="/etc/hosts"/><text>',
+    "'onmouseover='x",
+    "</td><script>1</script>",
+    "]]><svg onload=1>",
+    "&lt;already&gt; &amp;",
+    "javascript:alert(1)",
+    '<a href="https://evil.example">click</a>',
+    '=HYPERLINK("x")',
+    "override \u202eevil\u202c",
+  ].join(" ");
+  await db
+    .update(questions)
+    .set({ archivedAt: new Date(), archivedBy: owner })
+    .where(eq(questions.id, ids.questions.finance));
+  await db
+    .insert(dashboardTabs)
+    .values({ id: tabId, dashboardId, position: 0, name: hostile.slice(0, 60) });
+  await db
+    .update(dashboardCards)
+    .set({ tabId, overrides: { title: hostile } })
+    .where(eq(dashboardCards.dashboardId, dashboardId));
+  for (const [index, kind] of (["text", "heading", "link"] as const).entries())
+    await db.insert(dashboardCards).values({
+      id: newId(),
+      dashboardId,
+      kind,
+      tabId,
+      x: 0,
+      y: 90 + index,
+      w: 8,
+      h: 1,
+      overrides: {},
+      wiring: [],
+      content:
+        kind === "link"
+          ? { title: hostile, url: "https://destination.example.org/path" }
+          : { text: hostile },
+    });
+  const { signal } = new AbortController();
+  const pictures = new Pictures(signal);
+  const report = await reportMessage(
+    services,
+    person,
+    {
+      ...spec,
+      item: { kind: "dashboard", id: dashboardId },
+      tabId,
+      parameters: {
+        status: hostile.slice(0, 25),
+        created: { type: "absolute", from: "2024-01-01", to: "2025-01-01" },
+      },
+    },
+    hostile,
+    newId(),
+    Date.now(),
+    signal,
+    pictures,
+  ).finally(() => pictures.close());
+  const unavailable = report?.parts.find(
+    (p) => p.kind === "text" && p.text === "This question is in the trash.",
+  );
+  if (!report || unavailable?.kind !== "text") throw new Error("Missing unavailable card");
+  // The catalog supplies fixed words. Exercise the channel with hostile text in this slot too.
+  unavailable.text = hostile;
+  const message = emailMessage(
+    { report, id: newId(), token: "secret", origin: services.config.site.origin },
+    "reports@example.org",
+  );
+  expect(message.html).not.toMatch(/<script|<img src=x|<image|<svg|href="https:\/\/evil/);
+  expect(message.html.match(/&lt;script&gt;/g)?.length).toBeGreaterThanOrEqual(5);
+  expect(message.html).toContain("</a> (destination.example.org)");
+  expect(message.subject).toContain("Jan 1, 2024");
+});
+
+test("editors see only known people and groups and cannot distinguish unknown ids", async ({
+  admin,
+  analyst,
+  spec,
+  reader,
+  viewer,
+}) => {
+  const secret = await admin.ok(groupRoutes.create, { body: { name: "Hidden staff" } });
+  const options = await analyst.ok(routes.options, { body: spec.item });
+  expect(options).not.toHaveProperty("people");
+  expect(options).not.toHaveProperty("groups");
+  for (const [type, id, q] of [
+    ["people", reader, (await viewer.me()).user.name],
+    ["groups", secret.id, "Hidden"],
+  ] as const) {
+    const body = { item: spec.item, type, q };
+    expect((await analyst.ok(routes.choices, { body })).items.map((p) => p.id)).not.toContain(id);
+    expect((await admin.ok(routes.choices, { body })).items.map((p) => p.id)).toContain(id);
+    await viewer.fails(routes.choices, { body }, "forbidden");
+    const refuse = (value: string) =>
+      analyst.fails(
+        routes.save,
+        { body: { edit: null, spec: { ...spec, people: [], [type]: [value] } } },
+        "invalid-request",
+      );
+    expect((await refuse(id)).message).toBe((await refuse(newId())).message);
+  }
+  const me = (await analyst.me()).user;
+  expect(
+    (
+      await analyst.ok(routes.choices, {
+        body: { item: spec.item, type: "people", q: me.name.slice(0, 1) },
+      })
+    ).items,
+  ).toContainEqual({ id: me.id, name: me.name });
+});
+test("lists page through authorized summaries and fetch a definition only on edit", async ({
+  admin,
+  viewer,
+  save,
+  spec,
+  owner,
+  reader,
+  server,
+}) => {
+  const ids = [await save(), await save(), await save({ people: [owner] })].sort();
+  for (const route of [routes.all, routes.list]) {
+    const page = await admin.ok(route, { query: { limit: 1 } });
+    expect(page.subscriptions).toHaveLength(1);
+    expect(page.subscriptions[0]).not.toHaveProperty("spec");
+    expect(page.nextCursor).toBeTruthy();
+    const rest = await admin.ok(route, { query: { cursor: page.nextCursor ?? "" } });
+    expect([...page.subscriptions, ...rest.subscriptions].map((r) => r.id)).toEqual(ids);
+    expect(rest.nextCursor).toBeNull();
+  }
+  const { subscriptions: theirs } = await viewer.ok(routes.list, { query: {} });
+  expect(theirs).toHaveLength(2);
+  const id = theirs[0]?.id ?? "";
+  await viewer.fails(routes.definition, { params: { id } }, "not-found");
+  expect((await admin.ok(routes.definition, { params: { id } })).spec).toEqual(spec);
+  await changePerson(admin, reader, { active: false });
+  const edit = await admin.ok(routes.definition, { params: { id } });
+  expect(edit.spec.people).toContain(reader);
+  expect(edit.people.map((p) => p.id)).not.toContain(reader);
+  const next = await admin.ok(routes.preview, { body: spec.schedule });
+  expect(new Date(next.nextAt).getTime()).toBeGreaterThan(server.clock.now().getTime());
+});
+test("both signed-out stop endpoints share the address limit", async ({ server }) => {
+  const token = "x".repeat(43);
+  for (let i = 0; i < 60; i++)
+    await server.client().fails(routes.unsubscribe, { body: { token, undo: false } }, "not-found");
+  const response = await server.app.request(
+    `/unsubscribe?token=${token}`,
+    {
+      method: "POST",
+      body: new URLSearchParams({ "List-Unsubscribe": "One-Click" }),
+    },
+    { incoming: { socket: { remoteAddress: "203.0.113.5" } } },
+  );
+  expect(response.status).toBe(429);
+  await server.client().fails(routes.unsubscribe, { body: { token, undo: false } }, "rate-limited");
+});
+
+test("a second interrupted handoff stays unknown and both stop links work across key rotation", async ({
+  db,
+  admin,
+  save,
+  send,
+  owner,
+  options,
+  services,
+  relay,
+  jobs,
+}) => {
+  const id = await save({ people: [owner] });
+  options.received = async () => {
+    await db
+      .update(jobRows)
+      .set({ leaseExpiresAt: new Date(0) })
+      .where(eq(jobRows.kind, "subscription"));
+  };
+  await send(id);
+  const [receipt] = await db.select().from(deliveries);
+  if (!receipt) throw new Error();
+  const stop = () =>
+    Buffer.from(services.secrets.digest("unsubscribe", receipt.id), "hex").toString("base64url");
+  const first = stop();
+  services.secrets = createSecretBox([Buffer.alloc(32, 0x23)]);
+  const retry = stop();
+  for (let i = 0; i < 2; i++) {
+    await db
+      .update(jobRows)
+      .set({ runAt: new Date(0) })
+      .where(eq(jobRows.id, receipt.jobId));
+    await jobs.runNext();
+  }
+  expect(relay.messages).toHaveLength(3);
+  expect((await db.select().from(deliveries))[0]).toMatchObject({
+    outcome: "unknown",
+    finishedAt: expect.any(Date),
+  });
+  for (const token of [first, retry]) {
+    expect(relay.messages.some((m) => m.replaceAll("=\r\n", "").includes(token))).toBe(true);
+    expect(await admin.ok(routes.unsubscribe, { body: { token, undo: false } })).toEqual({
+      name: "question",
+      canUndo: true,
+    });
+  }
+});
+test("a failed drawing speaks for itself beside a successful answer", async ({
+  db,
+  owner,
+  services,
+  spec,
+  ids,
+}) => {
+  const person = await loadUserSubject(db, owner, null);
+  if (!person) throw new Error();
+  const { signal } = new AbortController();
+  class MissingDrawing extends Pictures {
+    first = true;
+    override answer(input: PictureRequest) {
+      if (this.first) {
+        this.first = false;
+        return Promise.reject(new Error("private path"));
+      }
+      return super.answer(input);
+    }
+  }
+  const pictures = new MissingDrawing(signal);
+  const report = await reportMessage(
+    services,
+    person,
+    { ...spec, item: { kind: "dashboard", id: ids.dashboard } },
+    "Owner",
+    newId(),
+    Date.now(),
+    signal,
+    pictures,
+  ).finally(() => pictures.close());
+  expect(report?.parts).toContainEqual({
+    kind: "text",
+    text: expect.stringMatching(/picture could not be drawn/i),
+  });
+  expect(JSON.stringify(report?.parts.filter((p) => p.kind === "text"))).not.toContain(
+    "private path",
+  );
+});
+
+test("prefix searches page only peers, group names follow the collection even on a personal item", async ({
+  admin,
+  analyst,
+  spec,
+  ids,
+  db,
+}) => {
+  const { groups } = await admin.ok(groupRoutes.list, {});
+  const team = groups.find((g) => g.name === "Analysts");
+  const builders = groups.find((g) => g.name === "Builders");
+  if (!team || !builders) throw new Error();
+  for (const name of ["Peer one", "Peer two", "Other Peer"]) {
+    await admin.ok(userRoutes.create, {
+      body: {
+        email: `${name.replaceAll(" ", "").toLowerCase()}@example.org`,
+        name,
+        groupIds: [team.id],
+      },
+    });
+  }
+  const find = (q: string, type: "people" | "groups", cursor?: string) =>
+    analyst.ok(routes.choices, { body: { item: spec.item, type, q, cursor, limit: 1 } });
+  const first = await find("pE", "people");
+  expect(first.items.map((p) => p.name)).toEqual(["Peer one"]);
+  const second = await find("pE", "people", first.nextCursor ?? "");
+  expect(second.items.map((p) => p.name)).toEqual(["Peer two"]);
+  expect(second.nextCursor).toBeNull();
+  expect((await find("%", "people")).items).toEqual([]);
+  expect((await find("Builder", "groups")).items).toContainEqual({
+    id: builders.id,
+    name: builders.name,
+  });
+  const me = await analyst.me();
+  await db
+    .update(questions)
+    .set({ collectionId: me.user.personalCollectionId })
+    .where(eq(questions.id, ids.questions.byStatus));
+  expect((await find("Builder", "groups")).items).toEqual([]);
+  expect((await find("Analyst", "groups")).items).toContainEqual({ id: team.id, name: team.name });
+});
+
+test("an edited schedule that comes due before the first handoff ends also skips once", async ({
+  admin,
+  clock,
+  options,
+  db,
+  save,
+  spec,
+  send,
+  jobs,
+  relay,
+  services,
+}) => {
+  const id = await save();
+  options.received = async () => {
+    options.received = undefined;
+    await admin.ok(routes.save, { body: { edit: { id, revision: 1 }, spec } });
+    clock.advance(6 * 60_000);
+  };
+  await send(id);
+  await dueSubscriptions(services);
+  await jobs.runDue();
+  const events = await db
+    .select()
+    .from(auditEvents)
+    .where(eq(auditEvents.action, "subscription.send"));
+  expect(events.filter((e) => String(e.details.result).includes("Skipped"))).toHaveLength(1);
+  expect(relay.messages).toHaveLength(2);
+});

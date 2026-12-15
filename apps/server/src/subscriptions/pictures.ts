@@ -1,0 +1,80 @@
+import { createHash } from "node:crypto";
+import { serialize } from "node:v8";
+import { Worker } from "node:worker_threads";
+import { REPORT_LIMITS, type ResultSet, type Visualization } from "@novi/core";
+
+/** An authorized answer and all presentation inputs. No markup crosses into the worker. */
+export interface PictureRequest {
+  title: string;
+  result: ResultSet;
+  choice: Visualization;
+  locale: string;
+}
+
+/** Static content for the channel, with notices kept out of the pixels. */
+export type Answer =
+  | { kind: "omitted" }
+  | { kind: "picture"; title: string; content: Uint8Array; description: string; summary: string }
+  | { kind: "table"; lines: string[][]; align: ("start" | "center" | "end")[]; notes: string[] };
+
+/** One lazy worker and bounded cache for a single sequential sending. */
+export class Pictures {
+  #worker: Worker | undefined;
+  #cache = new Map<string, Answer>();
+  #bytes = 0;
+  #signal: AbortSignal;
+  constructor(signal: AbortSignal) {
+    this.#signal = signal;
+  }
+  /** Called after authorization and the run, even for a cache hit. */
+  async answer(input: PictureRequest): Promise<Answer> {
+    this.#signal.throwIfAborted();
+    const { runId: _, fromCache: _cached, durationMs: _elapsed, ...result } = input.result;
+    const key = createHash("sha256")
+      .update(serialize({ ...input, result }))
+      .digest("hex");
+    const known = this.#cache.get(key);
+    if (known) return known;
+    this.#worker ??= new Worker(new URL("./drawing-thread.ts", import.meta.url), {
+      execArgv: [],
+      resourceLimits: { maxOldGenerationSizeMb: 192 },
+    });
+    const worker = this.#worker;
+    const part = await new Promise<Answer>((resolve, reject) => {
+      const stop = () => {
+        cleanup();
+        this.#worker = undefined;
+        void worker.terminate();
+        reject(new Error("Drawing failed."));
+      };
+      const message = (value: Answer | null) => {
+        cleanup();
+        if (value) resolve(value);
+        else reject(new Error("Drawing failed."));
+      };
+      const cleanup = () => {
+        worker.off("message", message);
+        worker.off("error", stop);
+        worker.off("exit", stop);
+        this.#signal.removeEventListener("abort", stop);
+      };
+      worker.once("message", message);
+      worker.once("error", stop);
+      worker.once("exit", stop);
+      this.#signal.addEventListener("abort", stop, { once: true });
+      worker.postMessage(input);
+    });
+    const bytes = serialize(part).length;
+    if (this.#bytes + bytes <= REPORT_LIMITS.messageBytes) {
+      this.#cache.set(key, part);
+      this.#bytes += bytes;
+    }
+    return part;
+  }
+  /** Release the worker before the next job takes its place. */
+  async close() {
+    this.#cache.clear();
+    await this.#worker?.terminate();
+    this.#worker = undefined;
+  }
+}

@@ -187,7 +187,9 @@ These hold on every screen; each was a real defect found in review.
   runs (another takes it over) and while it combines, a server with a
   1 GB heap answering sixteen wide results at once, a statement sent
   back for room run at most twice, and what its run learned read by the
-  server that takes it over from one killed. Run it after a change to how servers
+  server that takes it over from one killed. It also checks subscription
+  handoffs through process stops, a crossed due time, unanswered relay
+  acceptance and the shared minute limit. Run it after a change to how servers
   share a source's limit, statements, results, a synced source's copy,
   a question over several data sources, or what a result holds in memory.
 - The web app is checked as it is served, not only in the dev server, which

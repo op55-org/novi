@@ -139,6 +139,7 @@ export async function requireQuestionAt(
 
 /** A dashboard the subject may see, or the refusal. */
 export async function visibleDashboard(env: RunEnvironment, id: string) {
+  env.scope.checker.requireReportItem("dashboard", id);
   const [dashboard] = await env.services.db.select().from(dashboards).where(eq(dashboards.id, id));
   if (!dashboard) throw unseen("dashboard");
   const level = await env.scope.checker.collectionLevel(dashboard.collectionId);
@@ -227,7 +228,7 @@ const noSuchCard = () =>
   new NoviError("not-found", "There is no such question card on this dashboard.");
 
 /** A card's wires with the filters they carry; a wire to a filter the dashboard does not have carries none. */
-function wiringOf(
+export function wiringOf(
   wires: readonly CardWiring[],
   parameters: ReadonlyMap<string, Parameter>,
 ): ParameterWiring[] {

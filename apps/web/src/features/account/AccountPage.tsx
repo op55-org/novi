@@ -1,3 +1,4 @@
+import { Subscriptions } from "../subscriptions/List.tsx";
 import "./account.css";
 import { isNoviError, type Me, meRoutes, tokenRoutes } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
@@ -83,6 +84,7 @@ export function AccountPage() {
         <section className="account__group" aria-label={t("Sessions")}>
           <Sessions />
         </section>
+        <Subscriptions />
         <Tokens />
         <Drafts />
       </div>

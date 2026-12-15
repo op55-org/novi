@@ -11,6 +11,7 @@ modes and lists every setting.
 - [What data sources may reach](#what-data-sources-may-reach)
 - [Connecting data sources](#connecting-data-sources)
 - [Single sign-on](#single-sign-on)
+- [Email and subscriptions](#email-and-subscriptions)
 - [Behind a proxy](#behind-a-proxy)
 - [New versions](#new-versions)
 - [Backups](#backups)
@@ -240,6 +241,7 @@ that address only:
 
 | Who | By default | Private networks | This machine | Plain `http` |
 | --- | --- | --- | --- | --- |
+| An email relay | Any host | Yes | Yes | SMTP can be unprotected only on this machine |
 | A database data source | Any host | Yes | Yes | (not HTTP) |
 | A synced source's service (Azure DevOps, DynamoDB) | Public addresses | Only hosts and networks named in `NOVI_ALLOWED_HOSTS` | Only the places named in `NOVI_SYNC_LOOPBACK_HTTP`, or in `NOVI_ALLOWED_HOSTS` | Only to the places named in `NOVI_SYNC_LOOPBACK_HTTP` |
 | A sign-in provider | Any host | Yes (a provider is often internal) | Yes | Only to this machine, with `NOVI_SIGN_IN_LOOPBACK_HTTP=true` |
@@ -1531,6 +1533,135 @@ session, so they know it works; before it turns on, it names the people
 who could not sign in. Sessions already open go on until they end. If the
 provider breaks while it is required, the recovery command still works:
 see [Locked out](#locked-out).
+
+## Email and subscriptions
+
+### Set up the relay
+
+1. Set `NOVI_SITE_URL` to the HTTPS address people use. Check that the
+   relay allows outbound connections from every Novi server. Novi tries
+   the approved addresses from a single lookup in order. If you set
+   `NOVI_ALLOWED_HOSTS`, include its host. A relay on the same machine
+   must be named by a loopback address or `localhost`. In a container
+   this means the container's own network namespace.
+2. In **Admin → Subscriptions**, enter the host and port. Choose **TLS
+   from the start** (often port 465) or **Require STARTTLS** (often
+   587). Novi verifies the certificate and host. **Unprotected** is
+   available only on this machine. It sends even credentials in clear
+   text.
+3. Enter the user name and password together if required, the From
+   address, and optionally a name and Reply to address. Use **Send a
+   test**. A successful handoff to the relay for your own verified
+   address saves the settings. Check your inbox too. A failed test
+   leaves the last tested settings in use.
+4. Enter the password again after changing the host, port, security or
+   user name. Novi encrypts saved passwords. All servers need the same
+   installation key.
+
+Novi allows 30 seconds for lookup and connection and 30 seconds of
+silence on the socket. Each message has two minutes plus one second per
+32 KiB of encoded content, within the sending's overall limit.
+
+A relay can require the From address to belong to the signed-in account.
+Check its sending limits and configure authentication and signing for
+your domain there. Novi omits the one-click headers when the site URL
+uses HTTP. With HTTPS, allow inbound POST requests to `/unsubscribe`
+and have the relay include both list headers in its DKIM signature.
+Keep query strings and request
+bodies out of proxy logs. The one-click POST contains a bearer secret
+and links to reports can include sensitive filter values.
+
+### Choose what leaves Novi
+
+Choose **Subscribe** in the **More** menu of a saved question or a
+dashboard. Check the tab and filters before saving. Anyone who can open
+the item may subscribe themselves. Editors may choose other people and
+groups by the start of a name. Editors can name people who share a
+group with them other than Everyone. They can name their own groups
+and groups named in the collection's audience. Administrators may
+choose any active person or group. Membership is read at sending time,
+once per active person even if groups overlap. Remove unavailable
+recipients when editing.
+
+An address entered by an administrator reserves it for account sign-in
+and recovery. Reports and test messages also require use of that address
+at setup, invitation acceptance or password sign-in, or a matching
+address from sign-in through a provider that Novi trusts. A provider's
+unverified address alone is insufficient. A replacement address waits
+for fresh evidence. People upgrading with an existing account should
+sign in again. This establishes account use. It does not prove who
+controls the mailbox.
+
+Each person gets their own view of the live item as it is read for
+them. Edits between recipients can appear in later copies. The relay
+and mailbox receive the recipient's address, item name and filter values, the
+owner's name, card text, inline chart pictures, table excerpts, links
+and any requested CSV. The CSV can contain all the rows they may
+download. A file over a limit is omitted with a note. No remote image
+or tracking request is needed to open the message. A forwarded copy
+includes the data and the link to stop receiving. Losing access later
+cannot recall a copy. Opening the item in Novi requires sign-in.
+
+Use **Account → Subscriptions** for results, changes and **Send now**.
+Administrators can manage everyone's schedules under **Admin →
+Subscriptions**. **Stop** ends the subscription for everyone.
+**Stop receiving** affects just that person's copy, including through a
+group. The link opens a confirmation page and works signed out for
+as long as the subscription and recipient remain. Changing the
+installation key leaves links working because Novi looks them up by
+hash. Both stop endpoints share a limit of 60 requests per minute per
+network address. Only the signed-in recipient can undo the stop,
+from the confirmation page or **Receive again** in Account.
+
+### Times, outages and limits
+
+Schedules follow the installation's report time zone. Hourly runs every
+time the clock shows the chosen minute, twice in a repeated hour and
+never in a gap. For daily, weekly and monthly schedules a skipped clock
+time moves to the first real minute after the gap. A repeated time runs
+once. A day beyond the end of the month falls on its last day.
+
+| Limit | What to do |
+| --- | --- |
+| 25 subscriptions per owner | Stop an unused schedule first. |
+| 100 distinct recipients per subscription | Choose fewer people or smaller groups. |
+| 20 cards per dashboard tab sent | Split the dashboard into tabs. |
+| 120 outgoing attempts per minute across all servers, including tests | Stagger times to suit this and the relay's own limit. |
+| 15 minutes per sending from its first start | Reduce the number of recipients or questions. |
+| 10 displayed rows per table or pivot | Follow the link to see more. |
+| 10 MiB per encoded message | Parts that would exceed the budget are replaced with a note. Check the relay’s own message limit. |
+| 5 MiB per question CSV before transfer encoding | Narrow the filters. The installation's download limits also apply. |
+
+If no server runs at a due time, Novi catches up once when the most
+recent time is less than six hours old. An older time is recorded as
+missed. If a sending is still running, the next is recorded as skipped.
+The worker records overlaps before releasing the schedule, even if no
+server polled while the sending ran. Waiting for a worker uses the
+six-hour grace period. Two sendings can run on each server beside other
+background work. A sending rotates the starting recipient and waits
+for room in the next minute, within its 15 minutes.
+
+An inactive owner or an item in the trash or gone pauses delivery until
+the cause ends. Five consecutive sendings that reach nobody pause the
+subscription until someone fixes the problem and chooses **Resume**.
+
+When everyone has stopped receiving or has no confirmed destination,
+there is nobody to send to. This does not count as a failure. Owners
+see totals. Admin separates items people could not open, people who
+stopped, unconfirmed destinations, refusals, unconfirmed handoffs
+and deliveries that ran out of time. Activity records counts for the
+original item and requester even if the subscription changed or ended.
+
+**Sent** means the relay accepted the message. If its final reply never
+arrives, Novi retries once with the same Message-ID. An unconfirmed
+message may have arrived. Sending again manually may produce duplicates.
+Novi reuses one connection for the sending while the relay keeps it open.
+
+A server that takes over a job skips completed deliveries. If the first
+server stopped after the relay accepted a message but before it recorded
+that fact, the successor uses the same Message-ID for the retry. If the
+retry is interrupted too, the result stays unconfirmed. Novi allows one
+possible duplicate to reduce the chance of missing a report.
 
 ## Public links
 

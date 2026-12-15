@@ -30,6 +30,7 @@ import {
   type ParamKind,
   type Query,
   type QueryColumn,
+  REPORT_LIMITS,
   RESULT_VERSION,
   type ResultColumn,
   type ResultSet,
@@ -202,6 +203,8 @@ export type RunKind =
   | "ad-hoc"
   | "field-values"
   | "parameter-values"
+  | "subscription"
+  | "subscription-csv"
   | "profile"
   | "download"
   /** A cached result about to expire, computed again while people are served the old one. */
@@ -682,6 +685,8 @@ export interface DownloadColumn {
 
 /** A download under way: its statement is running, and its rows are read as they are written. */
 export interface OpenDownload {
+  /** Key after authorization and compilation, only for a sending's attachments. */
+  attachmentKey?: string;
   columns: DownloadColumn[];
   /** The most rows the file may hold. */
   maxRows: number;
@@ -717,12 +722,25 @@ export interface OpenDownload {
  * Starts a download: every phase up to `compile`, as `spec` says (its
  * authorization, row policies, and hooks to `afterCompile` included), then
  * a place at the data source and the statement, with the download's own
- * row limit (`prepare`), time limit, and byte budget. Nothing is cached or
- * collected: the caller reads the rows as it writes them, and must call
- * `finish`. A refusal before the statement starts is thrown, and recorded.
+ * row limit (`prepare`), time limit, and byte budget. The caller reads
+ * the rows as it writes them and must call `finish`. A report can reuse
+ * a complete attachment within this sending, after the same checks.
  */
-export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<OpenDownload> {
-  const context = newContext(env, { ...spec, kind: "download" });
+export function openDownload(env: RunEnvironment, spec: RunSpec): Promise<OpenDownload>;
+export function openDownload(
+  env: RunEnvironment,
+  spec: RunSpec,
+  files: ReadonlyMap<string, Buffer>,
+): Promise<OpenDownload | Buffer>;
+export async function openDownload(
+  env: RunEnvironment,
+  spec: RunSpec,
+  files?: ReadonlyMap<string, Buffer>,
+): Promise<OpenDownload | Buffer> {
+  const context = newContext(env, {
+    ...spec,
+    kind: env.scope.checker.report ? "subscription-csv" : "download",
+  });
   const { services } = env;
   const { limits, gate, stops } = services.pipeline;
   context.deadline = Date.now() + limits.downloadTimeoutMs;
@@ -753,6 +771,19 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
   };
   try {
     await prepared(context, "compile");
+    const attachmentKey =
+      files && env.scope.checker.report
+        ? JSON.stringify([
+            context.question?.revision,
+            context.combined ? combinedKey(context) : statementKey(context),
+          ])
+        : undefined;
+    const previous = attachmentKey && files?.get(attachmentKey);
+    if (previous) {
+      context.cacheHit = true;
+      await record(context);
+      return previous;
+    }
     const source = need(context.datasource, "load");
     let statement = need(context.statement, "compile");
     let handle: RunHandle;
@@ -815,6 +846,7 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
     let finished = false;
     return {
       columns,
+      ...(attachmentKey ? { attachmentKey } : {}),
       maxRows: statement.maxRows,
       asOf: (pool as PoolLease | null)?.asOf ?? null,
       timeZone: need(context.zones, "load").report,
@@ -886,6 +918,15 @@ export function checkWork(context: RunContext, signal: AbortSignal): void {
 async function load(context: RunContext): Promise<void> {
   const { services, scope } = context.env;
   const { spec } = context;
+  const rootId = spec.source.type === "question" ? spec.source.questionId : undefined;
+  scope.checker.requireReportRun(
+    spec.kind,
+    spec.origin,
+    rootId,
+    spec.dashboardId,
+    undefined,
+    spec.values,
+  );
   let query: Query;
   if (spec.source.type === "question") {
     const row = await scope.question(spec.source.questionId);
@@ -896,6 +937,14 @@ async function load(context: RunContext): Promise<void> {
       }
       throw unseen("question");
     }
+    scope.checker.requireReportRun(
+      spec.kind,
+      spec.origin,
+      rootId,
+      spec.dashboardId,
+      row.revision,
+      spec.values,
+    );
     context.question = row;
     query = row.query;
   } else {
@@ -1171,9 +1220,17 @@ async function prepare(context: RunContext): Promise<void> {
 
   const limits = env.services.pipeline.limits;
   // A download wants every row, up to its own limit; a result shown in the app, fewer.
-  let maxRows = spec.kind === "download" ? limits.downloadMaxRows : limits.maxRows;
+  let maxRows =
+    spec.kind === "download" || spec.kind === "subscription-csv"
+      ? limits.downloadMaxRows
+      : limits.maxRows;
   // A listing groups its last step.
-  if (bound.query.type === "structured" && spec.kind !== "download" && !spec.listing) {
+  if (
+    bound.query.type === "structured" &&
+    spec.kind !== "download" &&
+    spec.kind !== "subscription-csv" &&
+    !spec.listing
+  ) {
     const last = graph.root.resolved?.stages.at(-1);
     if (last && !last.grouped && last.limit === undefined) maxRows = limits.defaultRows;
   }
@@ -1632,6 +1689,10 @@ export function statementKey(context: RunContext, combined?: Json): string {
       : {}),
     ...(context.input !== null ? { purpose: "combining" as const } : {}),
     ...(combined !== undefined ? { combined } : {}),
+    // One sending may reuse its own answers without keeping a private result alive.
+    ...(context.env.scope.checker.report
+      ? { sending: context.env.scope.checker.report.sending }
+      : {}),
     // A public lifetime must never lengthen the life of a private answer.
     ...(context.env.scope.checker.link
       ? { publicLifetime: context.env.scope.checker.link.lifetime }
@@ -1664,7 +1725,8 @@ export async function lookUpCache(context: RunContext): Promise<void> {
     return;
   }
   if (entry === null) return;
-  if (!context.env.scope.checker.link) refreshAhead(context, entry);
+  if (!context.env.scope.checker.link && !context.env.scope.checker.report)
+    refreshAhead(context, entry);
   if (!entry.inMemory) {
     // Read in `execute`, once for every run of this server that wants it.
     context.stored = entry;
@@ -1678,10 +1740,14 @@ export async function lookUpCache(context: RunContext): Promise<void> {
   }
 }
 
+function invocationLifetime(context: RunContext) {
+  const { checker } = context.env.scope;
+  return checker.report ? REPORT_LIMITS.durationMs / 1000 : checker.link?.lifetime;
+}
+
 /** Whether this run's data source keeps results, for how many seconds; 0 when it does not. */
 function cacheable(context: RunContext): number {
-  const ttl =
-    context.env.scope.checker.link?.lifetime ?? context.datasource?.cacheTtlSeconds ?? null;
+  const ttl = invocationLifetime(context) ?? context.datasource?.cacheTtlSeconds ?? null;
   if (ttl === null || ttl <= 0 || context.env.services.pipeline.limits.cacheBytes <= 0) return 0;
   return ttl;
 }
@@ -1740,7 +1806,8 @@ function runnerOf(subject: UserSubject): string {
 
 /** The class of work a run is: downloads and maintenance are kept from the places questions need. */
 function workClassOf(kind: RunKind): WorkClass {
-  if (kind === "download") return "download";
+  if (kind === "download" || kind === "subscription" || kind === "subscription-csv")
+    return "download";
   if (kind === "profile") return "maintenance";
   return "question";
 }
@@ -2074,7 +2141,7 @@ async function keep(
     metadataGeneration: source.metadataGeneration,
   };
   const ttl = cacheable(context);
-  const publicLifetime = context.env.scope.checker.link?.lifetime;
+  const publicLifetime = invocationLifetime(context);
   const spread = publicLifetime ? 1 : expirySpread();
   try {
     if (ttl > 0) {
@@ -2798,7 +2865,8 @@ async function record(context: RunContext): Promise<void> {
     ) {
       await updateRead(context, context.read);
     }
-    if (!context.env.scope.checker.link) await rememberColumns(context);
+    if (!context.env.scope.checker.link && !context.env.scope.checker.report)
+      await rememberColumns(context);
   } catch (error) {
     services.logger.warn("Recording a query run failed.", { runId: context.runId, error });
   }

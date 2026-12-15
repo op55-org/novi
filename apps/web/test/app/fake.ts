@@ -22,6 +22,7 @@ import {
   tokenRoutes,
 } from "@novi/core";
 import { type Answer, type Call, messageOf, ok, partOf, refuse, Wire } from "../wire.ts";
+import { FakeReports } from "./report-fake.ts";
 
 /**
  * Novi's sign-in, account, and content in memory, as one browser sees it:
@@ -125,6 +126,7 @@ export class FakeBrowserNovi {
   /** Content grants: a collection's id, then each person's level there. */
   grants = new Map<string, Map<string, Level>>();
   /** Whose the browser's session cookie is; null when no one is signed in. */
+  reports = new FakeReports();
   signedIn: string | null = null;
   /** What each person opened, newest first. */
   recents = new Map<string, string[]>();
@@ -538,7 +540,7 @@ export class FakeBrowserNovi {
       name: row.name,
       description: null,
       collectionId: row.collectionId,
-      parameters: [],
+      parameters: this.reports.parameters.get(row.id) ?? [],
       tabs: [],
       cards: [],
       questions: [],
@@ -611,6 +613,12 @@ export class FakeBrowserNovi {
   }
 
   private answer({ method, path, query, body = {} }: Call): Answer {
+    if (
+      path.startsWith("/api/v1/subscriptions") ||
+      path === "/api/v1/unsubscribe" ||
+      /^\/api\/v1\/dashboards\/[^/]+\/parameters\/.+\/values$/.test(path)
+    )
+      return this.reports.answer(this, { method, path, query, body });
     const route = `${method} ${path}`;
     if (route === "GET /api/v1/auth/status") {
       return ok({
@@ -882,6 +890,13 @@ export class FakeBrowserNovi {
     const collection = /^\/api\/v1\/collections\/([^/]+)(?:\/([a-z]+))?$/.exec(path);
     if (collection?.[1])
       return this.onCollection(who, method, collection[1], collection[2], body, query);
+    const read = /^\/api\/v1\/(questions|dashboards)\/([^/]+)$/.exec(path);
+    if (read?.[2] && method === "GET") {
+      const row = this.things.get(read[2]);
+      if (!row || read[1] !== `${row.type}s` || this.level(who, row.collectionId) === "none")
+        return refuse(404, "not-found", "There is no such item.");
+      return ok(row.type === "dashboard" ? this.dashboard(who, row) : this.question(who, row));
+    }
     const thing = /^\/api\/v1\/(questions|dashboards)\/([^/]+)\/([a-z]+)$/.exec(path);
     if (thing?.[2]) return this.onThing(who, thing[2], thing[3], body);
     return refuse(404, "not-found", `The fake has no ${route}.`);

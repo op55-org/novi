@@ -6,6 +6,7 @@ import {
   KeyRound,
   Link2,
   LogIn,
+  Mail,
   Settings,
   ShieldCheck,
   Table2,
@@ -61,6 +62,12 @@ export function adminAreas(me: ReturnType<typeof useMe>) {
       label: t("Settings"),
       icon: <Settings aria-hidden />,
       shown: me.isAdmin || me.can.manageSettings,
+    },
+    {
+      to: "/admin/subscriptions",
+      label: t("Subscriptions"),
+      icon: <Mail aria-hidden />,
+      shown: me.isAdmin,
     },
     {
       to: "/admin/public-links",

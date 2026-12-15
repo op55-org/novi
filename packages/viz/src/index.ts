@@ -175,6 +175,7 @@ export {
   storedColumns,
 } from "./panel.ts";
 export {
+  checkPicture,
   drawPicture,
   drawsAsPicture,
   escapeText,

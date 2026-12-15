@@ -1,0 +1,59 @@
+.reports,
+.reports__form,
+.reports__row,
+.reports__people {
+  display: grid;
+  gap: var(--space-3, 12px);
+  min-width: 0;
+}
+.reports {
+  margin-block: 24px;
+  gap: 20px;
+}
+.reports h2,
+.reports h3,
+.reports p {
+  margin: 0;
+}
+.reports h2 {
+  font-size: 16px;
+}
+.reports__form {
+  max-width: 520px;
+  gap: 16px;
+}
+.reports__row {
+  padding-block: 12px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.reports__actions,
+.reports__when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.reports__when > * {
+  flex: 1 1 110px;
+  min-width: 0;
+}
+.reports__people {
+  max-height: 184px;
+  overflow: auto;
+  padding: 4px;
+}
+.reports__detail {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.reports__stop {
+  margin: 15vh auto;
+  max-width: 420px;
+  padding: 24px;
+}
+fieldset.reports__form {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
