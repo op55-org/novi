@@ -13,6 +13,7 @@ export type PeopleArea =
   | "sign-in"
   | "settings"
   | "agents"
+  | "subscriptions"
   | "public-links"
   | "activity";
 

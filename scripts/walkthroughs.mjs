@@ -283,6 +283,11 @@ const WALKTHROUGHS = [
     viewportOnly: true,
   },
   { name: "public-links", script: "public-links.mjs" },
+  {
+    name: "subscriptions",
+    script: "subscriptions.mjs",
+    serve: { cwd: SERVER, script: "test/support/smtp-serve.ts" },
+  },
 ];
 
 function parseArgs(argv) {

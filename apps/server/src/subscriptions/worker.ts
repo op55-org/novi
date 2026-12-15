@@ -1,7 +1,7 @@
-import type {Message} from "../channels/registry.ts";
 import { NoviError, newId, REPORT_LIMITS } from "@novi/core";
 import { builtinVisualizations, createVisualizationRegistry } from "@novi/viz";
 import { and, eq, gt, sql } from "drizzle-orm";
+import type { Message } from "../channels/registry.ts";
 import { configured, messagePlace } from "../channels/settings.ts";
 import type { Executor } from "../db/database.ts";
 import { deliveries, jobs, subscriptions, users } from "../db/schema.ts";
@@ -89,7 +89,7 @@ export function registerReports(services: Services) {
             services.secrets.digest("unsubscribe", deliveryId),
             "hex",
           ).toString("base64url");
-          let message: Message|null;
+          let message: Message | null;
           try {
             message = await reportMessage(
               services,
@@ -151,15 +151,13 @@ export function registerReports(services: Services) {
             if (prior)
               await tx.update(deliveries).set(receipt).where(eq(deliveries.id, deliveryId));
             else
-              await tx
-                .insert(deliveries)
-                .values({
-                  ...receipt,
-                  id: deliveryId,
-                  jobId: run.id,
-                  subscriptionId: id,
-                  userId: person.id,
-                });
+              await tx.insert(deliveries).values({
+                ...receipt,
+                id: deliveryId,
+                jobId: run.id,
+                subscriptionId: id,
+                userId: person.id,
+              });
             return true;
           });
           if (!begin || signal.aborted) continue;

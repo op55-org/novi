@@ -80,6 +80,7 @@ import { fieldValuesSource, useReportZone, type ValuesSource } from "../filters/
 import { History } from "../history/History.tsx";
 import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
 import { downloadRun, downloadSortOf, tableReads } from "../runs/index.ts";
+import { Subscribe } from "../subscriptions/Subscribe.tsx";
 import {
   type KeptView,
   keptView,
@@ -1502,6 +1503,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   );
 
   // -- Sharing --
+  const [subscribing, setSubscribing] = useState(false);
   const [sharing, setSharing] = useState(false);
   /** The questions on it, as saved, that people who can open what `readers` can open could not. */
   const leftBehind = useCallback(
@@ -1687,6 +1689,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
           />
         }
         entries={[
+          { label: t("Subscribe"), onSelect: () => setSubscribing(true) },
           showHistory,
           { kind: "separator" },
           { kind: "label", label: t("Refresh automatically") },
@@ -2067,6 +2070,16 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
           }}
         />
       </FloatingContainer>
+      {subscribing ? (
+        <Subscribe
+          item={{ kind: "dashboard", id: dashboard.id }}
+          tabId={tabId}
+          parameters={draft.parameters}
+          values={values}
+          sourceFor={sourceFor}
+          close={() => setSubscribing(false)}
+        />
+      ) : null}
       <ShareDialog
         open={sharing}
         onOpenChange={setSharing}
