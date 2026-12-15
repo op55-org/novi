@@ -83,6 +83,41 @@ describe("the run gate", () => {
     },
   );
 
+  it("bounds the source population before returns, including refreshes and system work", async () => {
+    const gate = gateOf({ queueLength: 50 });
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    const enter = (id: string | null) => gate.enter(run(id, 1, "question"), options);
+    const away = [];
+    // One statement and twice the ordinary queue. All may be waiting for a host.
+    for (let index = 0; index < 101; index++) {
+      const place = await enter(index % 2 ? null : String(index));
+      place.giveBack();
+      away.push(place);
+    }
+    try {
+      await expect(enter("extra").then((place) => place())).rejects.toMatchObject({
+        code: "rate-limited",
+        message: expect.stringContaining("data source is busy"),
+      });
+      const other = await gate.enter(
+        { ...run("extra"), source: { id: "other", limit: 1 } },
+        options,
+      );
+      other();
+      const returning = away.map((place) => Promise.resolve(place.take(options.signal)));
+      const ended = Promise.allSettled(returning);
+      expect(gate.waiting("source:shop")).toBe(100);
+      controller.abort();
+      expect((await ended).filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    } finally {
+      controller.abort();
+      for (const place of away) place();
+    }
+    expect(gate.waiting("source:shop") + gate.running("source:shop")).toBe(0);
+    (await gate.enter(run("another", 1), { signal: signal() }))();
+  });
+
   it("keeps the original order when a full source queue meets a returning reader", async () => {
     const gate = gateOf({ queueLength: 1 });
     const enter = (id: string) => gate.enter(run(id, 1), { signal: signal() });
