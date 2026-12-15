@@ -8,7 +8,7 @@ export async function smtpServer(
     cert?: string;
     key?: string;
     fail?: "auth" | "sender" | "stall" | "disconnect";
-    received?: (mail: string) => void;
+    received?: (mail: string) => void | Promise<void>;
   } = {},
 ) {
   const messages: string[] = [];
@@ -45,9 +45,9 @@ export async function smtpServer(
               continue;
             }
             messages.push(data);
-            options.received?.(data);
+            const accepted = options.received?.(data);
             data = null;
-            stream.write("250 accepted\r\n");
+            void Promise.resolve(accepted).then(() => stream.write("250 accepted\r\n"));
             continue;
           }
           if (line.startsWith("EHLO"))
