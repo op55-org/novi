@@ -120,7 +120,7 @@ const WAIT_MESSAGE =
  */
 export class HostGroup {
   readonly #apart = new Map<number, { pool: SharedPool; slot: Slot }>();
-  readonly #waiting = new Set<() => void>();
+  readonly #waiting = new Map<() => void, number>();
   // Pin from reservation (before opening) through the last cursor or outstanding stop.
   readonly #active = new Map<symbol, { slot: Slot; users: number }>();
 
@@ -252,7 +252,7 @@ export class HostGroup {
         if (this.#waiting.size) queueMicrotask(() => this.#reconsider());
         resolve(slot);
       };
-      this.#waiting.add(admit);
+      this.#waiting.set(admit, place?.order ?? Infinity);
       const off = control.onStop((reason) => {
         if (blocked && reason === "timeout") control.timeoutMessage = WAIT_MESSAGE;
         leave();
@@ -270,7 +270,9 @@ export class HostGroup {
   }
 
   #reconsider(): void {
-    for (const admit of this.#waiting) admit();
+    for (const [admit] of [...this.#waiting].sort((a, b) => a[1] - b[1])) {
+      if (this.#waiting.has(admit)) admit();
+    }
   }
 
   /** Reconsider waiting turns when a place or the keys on leases change. */

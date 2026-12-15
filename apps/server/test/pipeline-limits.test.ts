@@ -83,6 +83,26 @@ describe("the run gate", () => {
     },
   );
 
+  it("keeps the original order when a full source queue meets a returning reader", async () => {
+    const gate = gateOf({ queueLength: 1 });
+    const enter = (id: string) => gate.enter(run(id, 1), { signal: signal() });
+    const first = await enter("first");
+    first.giveBack();
+    const borrowed = await enter("borrowed");
+    const later = enter("later");
+    const returned = Promise.resolve(first.take(signal()));
+    borrowed();
+    try {
+      expect(await Promise.race([returned.then(() => "first"), later.then(() => "later")])).toBe(
+        "first",
+      );
+    } finally {
+      first();
+      (await later)();
+    }
+    expect(gate.running("source:shop") + gate.waiting("source:shop")).toBe(0);
+  });
+
   it("lets someone else in while one person's runs wait for that person's place", async () => {
     const gate = gateOf();
     const first = await gate.enter(run("ana"), { signal: signal() });

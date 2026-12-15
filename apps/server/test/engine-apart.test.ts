@@ -774,3 +774,75 @@ it("reports waiting for room and again at the source until the engine starts", a
   }
   expect(states.at(-1)).toBe("running");
 });
+function held(client: TestClient, marker: string) {
+  const hold = holds.hold({ at: "rows", text: new RegExp(marker) });
+  return { ...hold, result: ask(client, marker) };
+}
+
+describe("taking a source place again", { timeout: 60_000 }, () => {
+  it.each(["ordinary", "apart", "pool"] as const)(
+    "admits the oldest eligible reader on the first release with later %s arrivals",
+    async (kind) => {
+      const pool = kind === "pool";
+      await limit(pool ? 5 : 3);
+      if (!pool)
+        await beside([b, c], async () => {
+          expect(await ask(a, "restart_marker")).toBe("restarted");
+        });
+      else expect(await ask(a, "restart_marker")).toBe("restarted");
+      const later =
+        kind === "ordinary"
+          ? d
+          : pool
+            ? a
+            : await server.addUser(a, { name: "Elsa", email: "elsa@example.com" });
+      if (kind === "apart") expect(await ask(later, "restart_marker")).toBe("restarted");
+      const { gate } = server.services.pipeline;
+      const key = `source:${source}`;
+      const all: ReturnType<typeof held>[] = [];
+      const hold = (client: TestClient, id: string) => {
+        const item = held(client, id);
+        all.push(item);
+        return item;
+      };
+      const first = hold(pool ? a : b, "first_reader");
+      hold(c, "second_reader");
+      if (pool) {
+        hold(b, "third_reader");
+        hold(b, "fourth_reader");
+      }
+      try {
+        await Promise.all(all.map((h) => h.reached));
+        const who = pool ? d : a;
+        const id = (await who.me()).user.id;
+        const old = hold(who, "oldest");
+        await inRounds(
+          () => gate.running(`user:${id}`) === 1 && gate.running(key) === (pool ? 4 : 2),
+          Boolean,
+          "No returned place",
+        );
+        if (pool) await limit(4);
+        else await hold(d, "spare_place").reached;
+        const next = hold(later, "newcomer");
+        await inRounds(
+          () => gate.waiting(key),
+          (n) => n === 1,
+          "No later arrival",
+        );
+        first.release();
+        await first.result;
+        expect(
+          await Promise.race([
+            old.reached.then(() => "oldest"),
+            next.reached.then(() => "newcomer"),
+          ]),
+        ).toBe("oldest");
+        expect(gate.waiting(key)).toBe(1);
+      } finally {
+        for (const h of all) h.release();
+        await Promise.all(all.map((h) => h.result));
+      }
+      expect(gate.running(key) + gate.waiting(key)).toBe(0);
+    },
+  );
+});

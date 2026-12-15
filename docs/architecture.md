@@ -1612,10 +1612,12 @@ attempt is made to identify which statement caused the exit.
   can use all three. The group checks the key and the pool again when
   the source queue admits the run. A wait for a first grant gives
   back the source place, pool turn and host. A failed binding releases
-  its unused grant before any diagnostic column check. Each queue
-  remembers the run's order while it waits there. Returning to the
-  source queue and waiting for room spend the same remaining time
-  for a turn.
+  its unused grant before any diagnostic column check. A run keeps
+  its original arrival order in its class at the source and in the
+  host group, including when it returns after waiting for room. The
+  oldest run that can take the free place goes first. Returning to
+  the source queue and waiting for room spend the same remaining
+  time for a turn.
 
 #### Files and access
 
@@ -2641,7 +2643,7 @@ server; it is authorized as any run.
 | Time of a run, from when it starts: loading, resolving, compiling, executing, and reading rows (its waits for a turn do not count; they have their own limit) | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
 | Runs at once | 4 per person on each server, so 4 × N with N servers; a data source's statement limit, all servers together (below) |
 | Runs preparing at once | 4 per person on each server: what a run does before it takes a place (below) |
-| Waiting for a turn | Up to 15 seconds for all of a run's own waits together (a place, its result's first grant, its server current), then `rate-limited` with the reason; a result's waits to grow, while its statement runs, spend the same allowance ([Results held](#running-a-query)). Time it waits on another run's execution of its statement does not count, so a run that takes over a statement whose runner stopped has its own time to wait; nor does the time its driver takes to bring a connection, which is the run's own. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 of a source's 50 places in each server's queue. |
+| Waiting for a turn | Up to 15 seconds for all of a run's own waits together (a place, its result's first grant, its server current), then `rate-limited` with the reason; a result's waits to grow, while its statement runs, spend the same allowance ([Results held](#running-a-query)). Time it waits on another run's execution of its statement does not count, so a run that takes over a statement whose runner stopped has its own time to wait; nor does the time its driver takes to bring a connection, which is the run's own. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 places in each server's queue. The source refuses new arrivals at 50. Runs already admitted may rejoin even a full queue, temporarily taking it over 50. |
 
 **Time stops while a run waits for a turn.** No run's time limit runs
 while it waits for a turn: its person's turn to prepare, its person's

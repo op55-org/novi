@@ -371,7 +371,9 @@ A SQLite statement has a process of its own.
   query or download time. The wait uses one of the account’s own
   places. It holds no place at the source, pool connection or room
   for results, so other accounts can use the spare capacity. An
-  idle host can be replaced at once.
+  idle host can be replaced at once. A run keeps its turn among
+  runs of the same kind when it can use the place again, even
+  after waiting for room for its result.
   Allow for up to **9 GiB** in resident thresholds for one DuckDB
   pool at the defaults, or **6 GiB** for one synced copy, plus
   headroom for spikes. Each process has its own memory and disk
