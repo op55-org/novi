@@ -18,7 +18,7 @@ import { ServerRoom, WaitBudget } from "../src/pipeline/room.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { countingState, createCountingDriver } from "./support/counting-driver.ts";
 import { addOwnedQuestion } from "./support/dashboards.ts";
-import { expectEngineWait } from "./support/engine-host.ts";
+import { expectEngineWait, killOn } from "./support/engine-host.ts";
 import { inRounds } from "./support/held.ts";
 import { createHolds } from "./support/holds.ts";
 import { answer, makeLink, sharing } from "./support/public-links.ts";
@@ -510,9 +510,10 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
         return typeof result === "string" ? result : Number(valueAt(result.data[0] ?? [], 0));
       };
     }
-    const first = await publish("First", ["restart_marker", "first_after"]);
+    const first = await publish("First", ["first_before", "first_after"]);
     const second = await publish("Second", ["second_after"]);
-    expect(await first(0)).toBeTypeOf("string");
+    // Review runs the SQL as the publisher. Only the visitor's run ends the host.
+    expect(await killOn("support/ending-engine.ts", 1, () => first(0))).toBeTypeOf("string");
     const shared = await ask(a, "publisher");
     expect(shared).toBeTypeOf("number");
     const apart = await first(1);
