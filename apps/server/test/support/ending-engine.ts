@@ -1,6 +1,7 @@
 import { type DriverValue, type RunEnd, serveDriver } from "@novi/connectors";
+import { NoviError } from "@novi/core";
 
-/** A real child process. The first pull either ends it or identifies where the statement ran. */
+/** A real child process. Markers can fail a binding, end a host or stall a pull. */
 export default serveDriver(() => ({
   async connect() {
     return {
@@ -11,8 +12,14 @@ export default serveDriver(() => ({
         yield [];
       },
       async run(request) {
+        if (String(request.text).includes("binding_marker")) {
+          throw new NoviError("invalid-query", "Check the column name.");
+        }
         async function* batches(): AsyncGenerator<DriverValue[][], RunEnd> {
           if (String(request.text).includes("restart_marker")) process.exit(1);
+          if (String(request.text).includes("unresponsive_marker")) {
+            await new Promise<void>(() => {});
+          }
           yield [[process.pid]];
           return { complete: true };
         }

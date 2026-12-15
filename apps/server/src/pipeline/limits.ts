@@ -1,5 +1,6 @@
-import { BATCH_BYTES } from "@novi/connectors";
+import { BATCH_BYTES, type StatementPlace } from "@novi/connectors";
 import { COMBINED_VALUES_DEFAULT, NoviError } from "@novi/core";
+import { WaitBudget } from "./room.ts";
 import {
   type ByClass,
   classCaps,
@@ -204,6 +205,14 @@ export interface EnterOptions {
    * another run's execution) waits only what is left of its own time.
    */
   waitUntil?: number | undefined;
+  /** Pause the execution's clock if a returned source place has to be waited for again. */
+  pause?: () => () => void;
+}
+
+/** Release both places at the end, or return just the source's during a host or room wait. */
+export interface GateLease extends StatementPlace {
+  (): void;
+  readonly turns: WaitBudget;
 }
 
 interface Waiter {
@@ -218,7 +227,8 @@ interface Waiter {
   holdsUser: boolean;
   /** `performance.now()` when it began to wait for the source's place. */
   since: number;
-  resolve(release: () => void): void;
+  options: EnterOptions;
+  resolve(release: GateLease): void;
   reject(error: unknown): void;
   timer: NodeJS.Timeout;
   signal: AbortSignal;
@@ -294,7 +304,7 @@ export class RunGate {
    * Waits for a place for a run, and returns the function that gives it
    * back. Aborting the signal while waiting gives up with `query-cancelled`.
    */
-  async enter(admission: Admission, options: EnterOptions): Promise<() => void> {
+  async enter(admission: Admission, options: EnterOptions): Promise<GateLease> {
     const { signal } = options;
     if (signal.aborted) throw cancelled();
     const { workClass } = admission;
@@ -325,7 +335,7 @@ export class RunGate {
     if (holdsUser || user === null) {
       if (this.#sourceFree(source, workClass)) {
         this.#take(source, workClass);
-        return this.#releaser(user, source.id, workClass);
+        return this.#releaser(user, source, workClass, options);
       }
       if (source.queue.length >= this.#limits.queueLength) {
         if (holdsUser && user !== null) this.#giveUser(user);
@@ -342,8 +352,9 @@ export class RunGate {
       throw this.#refusal(holdsUser || user === null ? "source" : "user");
     }
     options.onWait?.();
-    return new Promise<() => void>((resolve, reject) => {
+    return new Promise<GateLease>((resolve, reject) => {
       const waiter: Waiter = {
+        options,
         user,
         source: source.id,
         limit: admission.source.limit,
@@ -447,16 +458,60 @@ export class RunGate {
     this.#pumpUser(user);
   }
 
-  #releaser(user: string | null, sourceId: string, workClass: WorkClass): () => void {
+  #releaser(
+    user: string | null,
+    source: SourceState,
+    workClass: WorkClass,
+    options: EnterOptions,
+  ): GateLease {
+    const { id, limit, perServer } = source;
+    const turns = new WaitBudget(
+      Math.max(
+        0,
+        Math.min(this.#limits.queueWaitMs, (options.waitUntil ?? Infinity) - performance.now()),
+      ),
+    );
     let released = false;
-    return () => {
+    const give = () => {
+      const current = this.#sources.get(id);
+      if (current) current.running[workClass]--;
+      this.#pumpSource(id);
+    };
+    let held: (() => void) | undefined = give;
+    const giveBack = () => {
+      const back = held;
+      held = undefined;
+      back?.();
+    };
+    const release = () => {
       if (released) return;
       released = true;
-      const source = this.#sources.get(sourceId);
-      if (source) source.running[workClass]--;
-      this.#pumpSource(sourceId);
+      giveBack();
       if (user !== null) this.#giveUser(user);
     };
+    // Rejoin the same class queue, still counted against the person's limit.
+    const take = (signal: AbortSignal) => {
+      if (released || signal.aborted) return Promise.reject(cancelled());
+      if (held) return;
+      const current = this.#sources.get(id) ?? this.#source(id, limit, perServer);
+      if (this.#sourceFree(current, workClass)) {
+        this.#take(current, workClass);
+        held = give;
+        return;
+      }
+      const resume = options.pause?.();
+      return turns
+        .spend(async () => {
+          const back = await this.enter(
+            { userId: null, source: current, workClass },
+            { signal, waitUntil: performance.now() + turns.left },
+          );
+          if (released || signal.aborted) back();
+          else held = back;
+        })
+        .finally(resume);
+    };
+    return Object.assign(release, { giveBack, take, turns });
   }
 
   /** Moves a person's waiting runs, oldest first, to their source while the person has places. */
@@ -469,7 +524,7 @@ export class RunGate {
       const source = this.#source(waiter.source, waiter.limit, waiter.perServer);
       if (this.#sourceFree(source, waiter.workClass)) {
         this.#take(source, waiter.workClass);
-        this.#admit(waiter);
+        this.#admit(waiter, source);
       } else if (source.queue.length >= this.#limits.queueLength) {
         this.#settle(waiter);
         this.#giveUser(user);
@@ -496,7 +551,7 @@ export class RunGate {
       }
       source.queue.splice(index, 1);
       source.running[waiter.workClass]++;
-      this.#admit(waiter);
+      this.#admit(waiter, source);
       held = this.#held(source);
     }
     if (source.queue.length === 0 && totalOf(source.running) === 0) {
@@ -506,9 +561,9 @@ export class RunGate {
     }
   }
 
-  #admit(waiter: Waiter): void {
+  #admit(waiter: Waiter, source: SourceState): void {
     this.#settle(waiter);
-    waiter.resolve(this.#releaser(waiter.user, waiter.source, waiter.workClass));
+    waiter.resolve(this.#releaser(waiter.user, source, waiter.workClass, waiter.options));
   }
 
   #settle(waiter: Waiter): void {

@@ -456,7 +456,16 @@ export type RunRequest =
     }
   | { kind: string; [key: string]: unknown };
 
+/** A source place the run can return while waiting, keeping its person's place. */
+export interface StatementPlace {
+  giveBack(): void;
+  /** Takes it now, or waits in the source's queue. Only one ask at a time. */
+  take(signal: AbortSignal): void | Promise<void>;
+}
+
 export interface RunOptions {
+  /** Shared pools give this back when their turn, host or first room is missing. */
+  place?: StatementPlace | undefined;
   /**
    * Novi's id for the run. The driver gives it to the engine as the
    * statement's id, label, or comment where the engine has one, so an

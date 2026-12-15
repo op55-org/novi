@@ -1531,8 +1531,11 @@ the signal and clock, and counts the stop until it is confirmed.
   its entire database.
 - Exit fails all outstanding calls and releases the pool member.
   Cursors never continue in a replacement. Only another request starts
-  one. Repeated startup failures of one data source back off from
-  250 ms to five seconds, and delay no other data source's start.
+  one. Cancelling the last caller during startup retires that start at
+  once. The next caller waits for the process to exit before reusing
+  its folder. Closing a pool also ends waits for a first memory grant.
+  Repeated startup failures of one data source back off from 250 ms
+  to five seconds, and delay no other data source's start.
   A writer backs off by data source across sync passes, a sample
   database by destination file, a combining step by the question's
   execution key, and a version check on its own. Each reports an
@@ -1559,21 +1562,39 @@ attempt is made to identify which statement caused the exit.
   check, the statement and a retry. Downloads, value lists, windows,
   background refreshes and inputs of combined questions use the same
   rule. Agents and sessions count as their person. A public link's
-  visitors count as that link, never as its publisher. A run joining
-  an execution shares its failure but puts no statement in the host.
+  visitors count as that link, separately from its publisher and
+  other links. Every account and link running in the process at exit
+  is set apart. Two links asking the same thing with the same cache
+  lifetime can share one execution. A run joining it shares the
+  starter's failure but puts no statement in the host.
 - The driver reports the run ids still in the process, including
   cursors between pulls, before releasing its turns. The connection
   manager maps these to people and gives each an opaque key. The
   driver asks for the key at admission and checks it after opening,
   so a run queued before the exit also runs apart. Neither people nor
   keys go to a child.
+- The ten minutes can expire with a cursor still running apart.
+  If its host ends, or another pool's host ends, the group checks
+  open shared cursors as soon as the server assigns keys. It stops
+  each affected statement in a surviving shared host, including one
+  between pulls. The starter and anyone waiting on it see “This query
+  was stopped. Run the question again.”
 - A `HostGroup` belongs to one source on this server across changes
   of settings and published copies. It admits a run to the ordinary
   host or to a host for its key alone, within the pool's `atOnce`.
-  At most two extra hosts exist. An idle one can make way for another
-  key, with its exit awaited before starting the replacement. Waiting
-  uses the run's own time and holds no result room. A run waiting for
-  its first room gives back both its turn and its place in the host.
+  At most two extra hosts exist, with at most one for a key. A run
+  on another pool waits for that key's member to be idle. An idle
+  member can change pools or keys once its process has exited.
+- A wait for a host uses the run's own time. It keeps its place in
+  the host queue and counts against its person's limit. It gives back
+  its source place, pool turn and any offer of room, so ordinary work
+  can use all three. The group checks the key and the pool again when
+  the source queue admits the run. A wait for a first grant gives
+  back the source place, pool turn and host. A failed binding releases
+  its unused grant before any diagnostic column check. Each queue
+  remembers the run's order while it waits there. Returning to the
+  source queue and waiting for room spend the same remaining time
+  for a turn.
 
 #### Files and access
 
@@ -2413,9 +2434,10 @@ each person's runs are.
   run holding memory waits for what only a run waiting for memory can
   give. The line keeps the room it reached a run with from the runs
   behind it until that run takes it or leaves, never from a result that
-  grows. That wait is a wait for a turn, and only the time spent in it
-  counts as one: the time a driver takes to bring a connection (a source
-  whose connections are all busy) is the run's own time, so a run that
+  grows. A run waiting for a shared engine's turn, host or source
+  place leaves that line and returns in its original order. Waiting
+  for room counts as a wait for a turn. The time a driver takes to
+  bring a connection when all are busy is the run's own time. A run that
   waited long for a connection still has its turn's time to wait for
   room. At 4.25 MB a first grant, the
   default 256 MB holds 60 running statements before the next waits. As
