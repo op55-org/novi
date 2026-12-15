@@ -2268,8 +2268,6 @@ async function executeStatement(
           signal,
           budget: release.turns,
           deadline: () => context.deadline,
-          turnBy: context.turnBy,
-          turns: release.turns,
           pause: control.pause,
           learned: control.learned,
           onLearned: () => claim?.learn(),

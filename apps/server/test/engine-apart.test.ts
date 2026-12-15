@@ -260,7 +260,6 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
         signal,
         budget: new WaitBudget(60_000),
         deadline: () => Infinity,
-        turnBy: performance.now() + 60_000,
         pause: () => () => {},
       });
       const connection = await driver.connect(
@@ -329,7 +328,6 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
       signal,
       budget: new WaitBudget(60_000),
       deadline: () => Infinity,
-      turnBy: performance.now() + 60_000,
       pause: () => () => {},
     });
     const connection = await driver.connect(
@@ -386,7 +384,6 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
       signal,
       budget: new WaitBudget(60_000),
       deadline: () => Infinity,
-      turnBy: performance.now() + 60_000,
       pause: () => () => {},
     });
     try {

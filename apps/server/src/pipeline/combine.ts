@@ -691,8 +691,9 @@ async function readInputs(
   };
   // What the client is told: running while any input runs, waiting otherwise.
   const states = new Map<number, RunState>();
-  const tell = (at: number, state: RunState) => {
-    states.set(at, state);
+  const tell = (at: number, state: RunState | null) => {
+    if (state === null) states.delete(at);
+    else states.set(at, state);
     setState([...states.values()].includes("running") ? "running" : "waiting");
   };
 
@@ -746,7 +747,7 @@ async function readInputs(
       if (child.input !== null) {
         child.input.durationMs = Math.round(performance.now() - child.began);
       }
-      states.delete(at);
+      tell(at, null);
     }
   };
 
@@ -1002,6 +1003,9 @@ export async function executeCombined(
   const { limits, combining: places, memory } = services.pipeline;
   const zones = need(context.zones, "load");
   const began = performance.now();
+  // Each input is a run of its own. Keep the parent's remaining allowance
+  // through those runs, then spend it on the combining place and result.
+  const budget = new WaitBudget(Math.max(0, context.turnBy - performance.now()));
   let read: ReadInputs;
   try {
     read = await readInputs(
@@ -1027,16 +1031,13 @@ export async function executeCombined(
     // Every input has ended, and given back its place at its source and at the person's limit.
     // Each wait below is a wait for a turn: the run's time moves past it, and not past the
     // loading between them.
-    const turnBy = performance.now() + limits.queueWaitMs;
-    const pause = () => {
-      control.setState("waiting");
-      const resume = control.pause();
-      return () => {
-        resume();
-        control.setState("running");
-      };
-    };
-    placeBack = await waitingForTurn(pause, own(places.enter(person, control.signal, turnBy)));
+    placeBack = await waitingForTurn(
+      control.pause,
+      own(
+        budget.spend(() => places.enter(person, control.signal, performance.now() + budget.left)),
+      ),
+    );
+    control.setState("running");
     const step = await startCombining(context, read, times, control.signal, {
       maxRows: need(context.statement, "compile").maxRows + 1,
       maxBytes: limits.maxResultBytes,
@@ -1052,10 +1053,11 @@ export async function executeCombined(
           person,
           cap: resultRoomCap(limits),
           signal: control.signal,
-          budget: new WaitBudget(limits.queueWaitMs),
+          budget,
           deadline: () => context.deadline,
-          turnBy,
-          pause,
+          pause: control.pause,
+          onWait: () => control.setState("waiting"),
+          onRun: () => control.setState("running"),
           learned: control.learned,
         },
         async (room): Promise<Attempt<Collected>> => {
@@ -1135,6 +1137,7 @@ export async function openCombined(
 ): Promise<CombinedDownload> {
   const { limits, combining: places, memory } = context.env.services.pipeline;
   const progress = context.env.progress;
+  const budget = new WaitBudget(Math.max(0, context.turnBy - performance.now()));
   // A download is no execution's: its own clock stops while it waits for a turn.
   const turns = new TurnClock(
     () => {},
@@ -1155,7 +1158,6 @@ export async function openCombined(
     const times = timesOf(context, read.kept);
     checkWork(context, signal);
     const person = personOf(context.env, context.spec.kind);
-    const turnBy = performance.now() + limits.queueWaitMs;
     // The combining step has a run's time (`timeoutMs`) from when it has its place, less its
     // waits for a turn, within the download's own.
     let stepBy = Number.POSITIVE_INFINITY;
@@ -1167,7 +1169,10 @@ export async function openCombined(
         stepBy += Date.now() - from;
       };
     };
-    placeBack = await waitingForTurn(pause, places.enter(person, signal, turnBy));
+    placeBack = await waitingForTurn(
+      pause,
+      budget.spend(() => places.enter(person, signal, performance.now() + budget.left)),
+    );
     stepBy = Date.now() + limits.timeoutMs;
     const deadline = () => Math.min(context.deadline, stepBy);
     const step = await startCombining(context, read, times, signal, {
@@ -1183,9 +1188,8 @@ export async function openCombined(
         person,
         cap: resultRoomCap(limits),
         signal,
-        budget: new WaitBudget(limits.queueWaitMs),
+        budget,
         deadline,
-        turnBy,
         pause,
         // A download is no execution's: what its run learned is its own.
         learned: { reserved: false },

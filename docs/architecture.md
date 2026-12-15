@@ -2510,8 +2510,10 @@ each person's runs are.
   (`queueWaitMs`) for its turns and room together. A download spends
   the same allowance from preparation on. Returning a source place,
   growing a result or asking for its whole limit before running again
-  cannot renew the allowance. A wait
-  to grow ends sooner at the run's time limit, and the wait for its
+  cannot renew the allowance. Each input of a combined question is a
+  run at its source. The question keeps the time left after its own
+  preparation through those input runs, then spends it on the place
+  to combine and the answer's room. A wait to grow ends sooner at the run's time limit, and the wait for its
   whole limit is a wait for a turn. When the budget is
   spent the run is refused with `rate-limited` and `retryAfterSeconds`, in
   the words of what it last waited for: no room ("The server is busy

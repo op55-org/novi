@@ -111,14 +111,6 @@ export interface ServerRoomOptions {
    * as its first ask.
    */
   arrival?: number | undefined;
-  /**
-   * When its waits for its turn end, as `performance.now()`, were it to
-   * wait from when the room is made: what is left until then is what its
-   * waits for its first grant may take together.
-   */
-  turnBy: number;
-  /** Shared with a run that can return its source place and wait for one again. */
-  turns?: WaitBudget;
   /** Stops its waiters' time for a wait for a turn; the function returned starts it again. */
   pause: () => () => void;
   /**
@@ -147,13 +139,9 @@ export class ServerRoom implements RunRoom {
   #growing: Promise<void> | null = null;
   #refusal: RoomRefusal | null = null;
   #released = false;
-  /** What its waits for its first grant may still take, spent as it waits for its turn. */
-  readonly #turns: WaitBudget;
-
   constructor(options: ServerRoomOptions) {
     this.#options = options;
     this.#hold = null;
-    this.#turns = options.turns ?? new WaitBudget(Math.max(0, options.turnBy - performance.now()));
   }
 
   get held(): number {
@@ -202,14 +190,12 @@ export class ServerRoom implements RunRoom {
 
   async turn(): Promise<void> {
     if (this.#hold !== null || this.#released) return;
-    const { signal, pause, whole, budget } = this.#options;
-    const turns = this.#turns;
+    const { signal, pause, budget } = this.#options;
     const place = this.#placed();
     this.#options.onWait?.();
     const resume = pause();
     try {
-      if (whole) await budget.spend(() => place.turn(signal, performance.now() + budget.left));
-      else await turns.spend(() => place.turn(signal, performance.now() + turns.left));
+      await budget.spend(() => place.turn(signal, performance.now() + budget.left));
     } catch (error) {
       if (error instanceof MemoryRefusal) {
         this.#refusal = { again: false, started: false, error };
