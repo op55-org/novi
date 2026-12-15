@@ -466,6 +466,12 @@ async function walk(viewport) {
   const takeover = page.getByRole("dialog", { name: "Make it mine" });
   await takeover.getByText(/Published by Kim Lane/).waitFor();
   assert.ok((await takeover.textContent()).includes(reference));
+  const contents = takeover.locator("details").filter({ hasText: "What this link shows" });
+  await contents.locator("summary").click();
+  assert.match(await contents.innerText(), /Go · https:\/\/example.com/);
+  assert.match(await contents.innerText(), /Orders by month/);
+  await shot(page, "takeover");
+  await contents.locator("summary").click();
   await replace();
   await conflict(takeover, "Make it mine");
   await entry.getByText(`Published by ${maker} on`).waitFor();

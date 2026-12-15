@@ -144,6 +144,18 @@ const confirmation = z.strictObject({
 const preview = confirmation.extend({
   name: z.string(),
   cards: z.int().nonnegative(),
+  contents: z.strictObject({
+    cards: z.array(z.strictObject({ title: z.string(), questionId: idSchema.optional() })),
+    questions: z.array(
+      z.strictObject({
+        id: idSchema,
+        name: z.string(),
+        text: z.string(),
+        native: z.boolean(),
+        outputs: z.array(z.string()),
+      }),
+    ),
+  }),
   tables: z.array(z.string()),
   omitted: z.array(z.string()),
   changes: z.array(z.string()),

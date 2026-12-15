@@ -31,6 +31,10 @@ const preview = {
   target,
   revision: 1,
   cards: 1,
+  contents: {
+    cards: [],
+    questions: [{ id: target.id, name, text: "select 2", native: true, outputs: ["2"] }],
+  },
   tables: ["Shop · Orders"],
   omitted: [],
   changes: [],
@@ -265,7 +269,7 @@ describe("public links in Share", () => {
   it("keeps each query folded until the publisher asks to see it", async () => {
     await share(true, { ...example });
     fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
-    const first = await screen.findByText(/Show query.*Monthly orders/);
+    const first = await screen.findByText("What this link shows");
     expect(first.closest("details")?.open).toBe(false);
     fireEvent.click(first);
     expect(first.closest("details")?.textContent).toContain("select 2");

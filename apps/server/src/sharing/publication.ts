@@ -74,8 +74,6 @@ export function publicationChoices(document: Document) {
 
 /** Compare questions once each, including those reached only through another question. */
 export function reviewQueries(before: Publication | undefined, after: Publication) {
-  if (before?.version === after.version && before.contentHash === after.contentHash)
-    return { changes: [], queries: [] };
   const prior = new Map(before?.questions.map((q) => [q.id, q]));
   const current = new Map(after.questions.map((q) => [q.id, q]));
   const sentences = new Map(
@@ -88,6 +86,31 @@ export function reviewQueries(before: Publication | undefined, after: Publicatio
       card.overrides?.title ??
       (board === before?.dashboard ? prior : current).get(card.questionId)?.snapshot.name,
   };
+  const contents: PublicPreview["contents"] = {
+    cards:
+      after.dashboard?.cards.map((card) => {
+        if (card.kind === "question")
+          return {
+            title: card.overrides?.title ?? current.get(card.questionId)?.snapshot.name ?? "",
+            questionId: card.questionId,
+          };
+        return { title: card.kind === "link" ? `${card.title} · ${card.url}` : card.text };
+      }) ?? [],
+    questions: after.questions.map(({ id, snapshot }) => {
+      const text = queryWords(snapshot, names);
+      if (text === null)
+        throw new NoviError("unsupported", "This query cannot be shown for publication.");
+      return {
+        id,
+        name: snapshot.name,
+        text,
+        native: snapshot.query.type === "native",
+        outputs: after.version === 2 ? (after.outputs[id] ?? []) : [],
+      };
+    }),
+  };
+  if (before?.version === after.version && before.contentHash === after.contentHash)
+    return { changes: [], queries: [], contents };
   const changes =
     before?.dashboard && after.dashboard
       ? compareVersions(
@@ -160,7 +183,7 @@ export function reviewQueries(before: Publication | undefined, after: Publicatio
       }),
     });
   }
-  return { changes, queries };
+  return { changes, queries, contents };
 }
 
 /** A refused query or copy can be left out. Operational failures must surface. */

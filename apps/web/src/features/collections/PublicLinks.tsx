@@ -486,23 +486,43 @@ function Summary({ preview }: { preview: PublicPreview }) {
           ) : null}
         </strong>
       ) : null}
-      {preview.tables.length ? (
-        <p>{t("Reads {tables}", { tables: preview.tables.join(", ") })}</p>
-      ) : null}
       {preview.changes.length ? (
         <ul>
-          {preview.changes.map((word) => (
-            <li key={word}>{word}</li>
+          {preview.changes.map((word, i) => (
+            <li key={`${i}-${word}`}>{word}</li>
           ))}
         </ul>
       ) : null}
-      {preview.queries.length ? (
-        <div>
-          {preview.queries.map((query) => (
-            <QueryDifference key={query.id} name={query.name} query={query} />
+      {preview.queries
+        .filter((query) => query.before !== null)
+        .map((query) => (
+          <QueryDifference key={query.id} name={query.name} query={query} />
+        ))}
+      <details className="history-difference">
+        <summary>{t("What this link shows")}</summary>
+        {preview.tables.length ? (
+          <p>{t("Reads {tables}", { tables: preview.tables.join(", ") })}</p>
+        ) : null}
+        {preview.contents.cards
+          .filter((card) => !card.questionId)
+          .map(({ title }, i) => (
+            <div key={i} className="sharing__label">
+              {title}
+            </div>
           ))}
-        </div>
-      ) : null}
+        {preview.contents.questions.map((query) => {
+          const titles = preview.contents.cards
+            .filter((card) => card.questionId === query.id)
+            .map((card) => card.title);
+          return (
+            <div key={query.id}>
+              <strong>{titles.length ? titles.join(", ") : query.name}</strong>
+              <p className="sharing__label">{query.outputs.join(", ")}</p>
+              <div className={query.native ? "history-sql" : undefined}>{query.text}</div>
+            </div>
+          );
+        })}
+      </details>
       {preview.omitted.length ? (
         <p className="sharing__change">
           {t("Left out because they can’t be shared · {names}", {

@@ -1535,8 +1535,9 @@ after `#`, like a password. It can survive in browser history, screenshots
 and messages.
 
 1. In **Share → Public links**, review the tables and omitted cards.
-   Open a question to check its sentence or SQL, including questions used
-   as sources. For SQL, check each variable’s field, type, comparison,
+   Open **What this link shows** to check every destination, column and
+   question, including the SQL and questions used as sources. Check this
+   even when taking over a link without changes. For SQL, check each variable’s field, type, comparison,
    required value and default along with the text. On replacement,
    compare the old and proposed queries.
    Anyone with the address can see answers as the publisher and change

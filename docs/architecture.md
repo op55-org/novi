@@ -321,7 +321,10 @@ until an administrator reviews and publishes each one again.
   Show the tables and the sources of native queries (SQL can read any
   table there). Name omitted cards. Compare a replacement with the prior
   copy in history's words. Show link destinations as text, including both
-  addresses when a destination changes. Keep the builder sentences and SQL variable
+  addresses when a destination changes. Every review, including a
+  takeover without edits, has one disclosure for all included cards,
+  destinations, output names, queries and sources. The comparison
+  above it covers changes alone. Keep the builder sentences and SQL variable
   descriptions drawn from the authorized queries for future comparisons.
   List the approved output names, including each addition on replacement.
   For Share, review and confirmation, discover SQL names with one fresh
