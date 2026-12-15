@@ -1884,6 +1884,12 @@ takes to stop sending a server people (its health check interval times
 the failures it waits for), and the container's stop timeout to at least
 that plus 10 seconds (30 in the compose file and the AWS template).
 
+Four seconds after Novi stops taking work, if it has yet to finish,
+it logs “Novi is still stopping.” once. Look at `waitingFor` for the
+listener, job, pool or other work still open. A job is named by kind
+and id, a data source pool by source id and generation. The warning
+includes neither the job's contents nor a statement or its values.
+
 ## New versions
 
 **Check links after upgrading.** The stored links and questions stay as

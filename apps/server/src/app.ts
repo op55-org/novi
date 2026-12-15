@@ -37,6 +37,7 @@ import { type Clock, systemClock } from "./platform/clock.ts";
 import type { Logger } from "./platform/logger.ts";
 import { createPasswordHasher, type PasswordHasher } from "./platform/passwords.ts";
 import type { SecretBox } from "./platform/secret-box.ts";
+import { reportingStop, type StopStep } from "./platform/stopping.ts";
 import { readBaseMap } from "./services/settings.ts";
 import type { Services } from "./services.ts";
 import { mountOneClick } from "./subscriptions/routes.ts";
@@ -110,7 +111,7 @@ export interface NoviApp {
    * ended, its row), and closes data source pools; the database is the
    * caller's.
    */
-  close(): Promise<void>;
+  close(step?: StopStep): Promise<void>;
 }
 
 /** Largest request body accepted: dashboards with many cards fit well within it. */
@@ -314,6 +315,21 @@ export function createApp(deps: AppDependencies): NoviApp {
     return c.json(failure.toBody(), failure.status as ContentfulStatusCode);
   });
 
+  async function close(step: StopStep) {
+    services.schema.stop();
+    services.pipeline.cancel();
+    step("job runner");
+    await services.jobs.stop(step);
+    step("query pipeline");
+    await services.pipeline.stop(step);
+    step("server heartbeat and membership");
+    await membership?.stop();
+    step("data source connections");
+    await services.connections.closeAll(step);
+    step("MCP sessions");
+    await mcp.close();
+  }
+
   return {
     app,
     services,
@@ -329,14 +345,6 @@ export function createApp(deps: AppDependencies): NoviApp {
       stopping = true;
       services.pipeline.cancel();
     },
-    async close() {
-      services.schema.stop();
-      services.pipeline.cancel();
-      await services.jobs.stop();
-      await services.pipeline.stop();
-      await membership?.stop();
-      await services.connections.closeAll();
-      await mcp.close();
-    },
+    close: (step) => (step ? close(step) : reportingStop(services.logger, close)),
   };
 }

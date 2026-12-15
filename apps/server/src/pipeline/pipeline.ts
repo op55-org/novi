@@ -6,6 +6,7 @@ import type { Membership } from "../jobs/servers.ts";
 import type { Clock } from "../platform/clock.ts";
 import type { Logger } from "../platform/logger.ts";
 import type { SecretBox } from "../platform/secret-box.ts";
+import type { StopStep } from "../platform/stopping.ts";
 import { MemoryResultStore, type ResultStore } from "./cache.ts";
 import { Claims } from "./claims.ts";
 import { CombiningPlaces } from "./combining-places.ts";
@@ -103,7 +104,7 @@ export interface Pipeline {
    * others: its claims, then its places once its statements have ended (at
    * most `STOP_DRAIN_MS`).
    */
-  stop(): Promise<void>;
+  stop(step?: StopStep): Promise<void>;
 }
 
 /** What a server needs to share runs with the other servers on its database. */
@@ -199,11 +200,14 @@ export function createPipeline(
       return set;
     },
     cancel,
-    async stop() {
+    async stop(step) {
       cancel();
       // Its statements are cancelled; their places are given back once they have ended.
+      step?.("shared statement claims");
       await claims?.stop();
+      step?.("source places");
       await places.stop(STOP_DRAIN_MS);
+      step?.("result cache");
       await cache.stop();
     },
   };

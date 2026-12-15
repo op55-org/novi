@@ -34,6 +34,7 @@ import { SHARES_LOCK_SPACE } from "../../src/pipeline/shares.ts";
 import { type Logger, memoryLogger } from "../../src/platform/logger.ts";
 import { createPasswordHasher } from "../../src/platform/passwords.ts";
 import { createSecretBox } from "../../src/platform/secret-box.ts";
+import { reportingStop, type StopStep } from "../../src/platform/stopping.ts";
 import { type CountingState, countingState, createCountingDriver } from "./counting-driver.ts";
 import { permissiveContext } from "./fake-driver.ts";
 import { changePerson, makeGroup, ORIGIN, TEST_KEY, TestClient } from "./server.ts";
@@ -131,7 +132,7 @@ interface Reach {
   /** Ends every connection of the server at once: each statement it sends afterwards fails. */
   cut(): Promise<void>;
   /** Closes what the server opened, once it has stopped. */
-  close(): Promise<void>;
+  close(step?: StopStep): Promise<void>;
 }
 
 /** Where the cluster's servers keep their shared rows. */
@@ -145,7 +146,7 @@ interface ClusterDatabase {
   locks: AdvisoryLocks | null;
   migrate(): Promise<void>;
   open(index: number, logger: Logger): Promise<Reach>;
-  close(): Promise<void>;
+  close(step: StopStep): Promise<void>;
 }
 
 const EMPTY_RESULT = { rows: [], fields: [], affectedRows: 0 };
@@ -281,7 +282,10 @@ async function pgliteDatabase(
         close: async () => reach.cut(),
       };
     },
-    close: () => pglite.close(),
+    close(step) {
+      step("test PGlite database");
+      return pglite.close();
+    },
   };
 }
 
@@ -341,11 +345,12 @@ async function postgresDatabase(
       });
       const listening = signals === "none" ? noSignals : database.signals(logger);
       let closed = false;
-      const close = async () => {
+      const close = async (step?: StopStep) => {
         if (closed) return;
         closed = true;
+        step?.("PostgreSQL notification listener");
         await listening.close();
-        await database.close();
+        await database.close(step);
       };
       return {
         database,
@@ -359,9 +364,11 @@ async function postgresDatabase(
         close,
       };
     },
-    async close() {
-      await own.close();
+    async close(step) {
+      await own.close(step);
+      step("dropping the test database");
       await admin.query(`drop database if exists "${name}" with (force)`);
+      step("PostgreSQL test administrator");
       await admin.end();
     },
   };
@@ -598,6 +605,22 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
     },
   });
 
+  // A timeout in afterEach must show the pending component in the test
+  // output, even when the test cannot read its in-memory log again.
+  const stopServer = (server: ClusterServer, index: number) =>
+    reportingStop(
+      {
+        warn(message, fields) {
+          server.logs.warn(message, fields);
+          console.warn(message, { server: index, ...fields });
+        },
+      },
+      async (step) => {
+        await server.novi.close(step);
+        await reaches[index]?.close(step);
+      },
+    );
+
   // Counted from here: what setting up asked of the source is not the tests'.
   Object.assign(source, countingState(source.delayMs));
 
@@ -648,15 +671,16 @@ export async function startCluster(options: ClusterOptions): Promise<Cluster> {
       const server = servers[index] as ClusterServer;
       if (server.dead) return;
       server.dead = true;
-      await server.novi.close();
-      await reaches[index]?.close();
+      await stopServer(server, index);
     },
     async stop() {
       for (const [index, server] of servers.entries()) {
-        await server.novi.close();
-        await reaches[index]?.close();
+        await stopServer(server, index);
       }
-      await shared.close();
+      await reportingStop(
+        { warn: (message, fields) => console.warn(message, { server: "test", ...fields }) },
+        (step) => shared.close(step),
+      );
     },
   };
 }
