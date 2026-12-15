@@ -1,11 +1,36 @@
-import { type BaseType, call, col, lit, metadataFrom, type Stage } from "@novi/core";
-import { keyMatch, outputColumns, resolve, scope } from "@novi/query";
+import {
+  type BaseType,
+  call,
+  col,
+  lit,
+  metadataFrom,
+  type Stage,
+  TABLE_VIEW_VERSION,
+  type ViewWindow,
+} from "@novi/core";
+import {
+  isViewRefusal,
+  keyMatch,
+  outputColumns,
+  type ResolvedQuery,
+  resolve,
+  scope,
+  VIEW_SOURCE,
+  windowQuery,
+  windowResolveOptions,
+} from "@novi/query";
 import { it as dialectTest, expect } from "vitest";
-import { compile, type SqlParam, tryCompile } from "../src/index.ts";
+import {
+  compile,
+  type NestedQuestion,
+  type SqlParam,
+  tryCompile,
+  viewEngine,
+} from "../src/index.ts";
 import { LOUD_UUID } from "./engines/common.ts";
 import { type ColumnTypes, isLacking } from "./engines/descriptor.ts";
-import { type EngineDescriptor, forEachDialect, forEachEngine } from "./engines.ts";
-import { tableQuery } from "./fixtures.ts";
+import { type Engine, type EngineDescriptor, forEachDialect, forEachEngine } from "./engines.ts";
+import { DATASOURCE, tableQuery } from "./fixtures.ts";
 import { info } from "./text-columns.ts";
 
 /** Each type the engine's fixtures introduce needs an explicit decision. */
@@ -221,6 +246,101 @@ forEachDialect((d) => {
   );
 });
 
+// A pivot recompiles its source for each part. Even the list of keys
+// and the totals must preserve the lookup or refuse an unproven match.
+async function checkPivot(
+  engine: Engine,
+  resolved: ResolvedQuery,
+  nested: Record<string, NestedQuestion>,
+  labels: (number | null)[] | null,
+) {
+  const columns = outputColumns(resolved);
+  const [down, across] = columns;
+  if (!down || !across) throw Error("The lookup needs two outputs.");
+  const keys = [...new Set(labels ?? [1])];
+  const page = { after: null, skip: 0, limit: 10 };
+  const windows: ViewWindow[] = [
+    { part: "across", keys: [], ...page },
+    { part: "pivot", keys, ...page },
+    { part: "totals", keys },
+  ];
+  for (const window of windows) {
+    const built = windowQuery({
+      datasourceId: DATASOURCE,
+      columns,
+      view: {
+        version: TABLE_VIEW_VERSION,
+        sort: [],
+        pivot: {
+          by: [{ kind: "value", column: down.name }],
+          across: { kind: "value", column: across.name },
+          maxKeys: 5,
+          acrossOrder: "asc",
+          sort: [],
+          aggregates: [{ name: "amount", of: { kind: "rows" } }],
+          totals: { row: true, columns: true },
+        },
+      },
+      order: { keys: [], unique: true },
+      window,
+      place: null,
+      engine: viewEngine(engine.dialect),
+    });
+    if (!built || isViewRefusal(built)) throw Error("Missing pivot part.");
+    const part = resolve(
+      built.query,
+      metadataFrom([], { [VIEW_SOURCE]: { name: "Looked up", columns } }),
+      windowResolveOptions(),
+    );
+    expect(part.diagnostics).toEqual([]);
+    const options = {
+      reportTimeZone: "UTC",
+      weekStart: 1,
+      questions: { ...nested, [VIEW_SOURCE]: { type: "structured", resolved } },
+    } as const;
+    if (!labels) {
+      const refused = tryCompile(part, engine.dialect, options);
+      if (refused.ok) throw Error("An unproven join reached the pivot.");
+      expect(
+        refused.diagnostics.some((d) => d.message.includes("exactly")),
+        window.part,
+      ).toBe(true);
+      continue;
+    }
+    expect(() => compile(part, { ...engine.dialect, keyTypes: [] }, options), window.part).toThrow(
+      /exactly/,
+    );
+    const { request, columns: output } = compile(part, engine.dialect, options);
+    expect(request.text).toContain("LEFT JOIN");
+    const rows = await engine.raw(request.text, request.params, request.kinds);
+    const shown = rows.map((row) =>
+      row.flatMap((value, index) =>
+        built.hidden.includes(output[index]?.name ?? "")
+          ? []
+          : [value === null ? null : Number(value)],
+      ),
+    );
+    if (window.part === "across") expect(shown).toEqual(keys.map((value) => [value]));
+    if (window.part === "pivot")
+      expect(shown).toEqual(
+        labels.map((label, i) => [
+          i + 1,
+          ...keys.flatMap((key) => (key === label ? [1, 1] : [0, 0])),
+          1,
+        ]),
+      );
+    if (window.part === "totals")
+      expect(shown).toEqual([
+        [
+          labels.length,
+          keys.length,
+          ...keys.map((key) => labels.filter((label) => label === key).length),
+          labels.length,
+        ],
+      ]);
+  }
+}
+
 forEachEngine(({ engines, descriptor: d, it }) => {
   it("looks up exactly equal stored values through a key and an explicit join", async () => {
     const engine = engines[0];
@@ -312,6 +432,8 @@ forEachEngine(({ engines, descriptor: d, it }) => {
           if (!match) {
             expect(resolved.diagnostics[0]?.message, name).toMatch(/exactly/);
             expect(() => compile(resolved, engine.dialect, options), name).toThrow();
+            if (link === explicit && a.type === d.types.bigint && b.type === d.types.double)
+              await checkPivot(engine, resolved, {}, null);
             continue;
           }
           if (resolved.diagnostics.length) {
@@ -447,10 +569,11 @@ forEachEngine(({ engines, descriptor: d, it }) => {
             const rows = await engine
               .raw(request.text, request.params, request.kinds)
               .catch((error: unknown) => String(error));
-            const expected = Array.from({ length: 5 }, (_, at) => [
-              at + 1,
+            const labels = Array.from({ length: 5 }, (_, at) =>
               a.values[at] == null ? null : at + 1,
-            ]);
+            );
+            const expected = labels.map((label, i) => [i + 1, label]);
+            if (id === "twice") await checkPivot(engine, outer, questions, labels);
             expect
               .soft(
                 typeof rows === "string"
