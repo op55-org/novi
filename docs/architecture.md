@@ -3657,8 +3657,8 @@ The contract is `core`'s `view.ts` and `reading.ts`.
 
 | Part | Holds |
 | --- | --- |
-| View (`TableView`, `version` 1) | `sort`: columns of the result, each ascending or descending, missing values last. `groups`: levels (`by`), each a grouping with a kind (`value`, a column's values as shown; a time's `bucket` and a number's `bin` are to come, in the words of `time.ts` and `bins.ts`), aggregates by name, and the groups' order. `totals`: aggregates by name. An aggregate is how many rows, or `count`, `sum`, `avg`, `min`, or `max` of a column; an aggregation of the question's own by its name (an average, a distinct count, recomputed from the rows it was made of) is to come. |
-| Window (`ViewWindow`) | `rows` or `groups`, of the whole answer or of an open group (`parent`, its groupings' values), from the top or `after` a place the server gave, skipping `skip`, at most `limit` (10,000, and the run's own limits); or `totals`. |
+| View (`TableView`, `version` 1) | `sort`: columns of the result, each ascending or descending, missing values last. `groups`: levels (`by`), each a grouping with a kind (`value`, a column's values as shown; a time's `bucket` and a number's `bin` are to come, in the words of `time.ts` and `bins.ts`), aggregates by name, and the groups' order. `totals`: aggregates by name. A `pivot` has its own groupings, aggregates (including `only`), totals, sort and column bound. An aggregate is how many rows, or `count`, `sum`, `avg`, `min`, or `max` of a column; an aggregation of the question's own by its name (an average, a distinct count, recomputed from the rows it was made of) is to come. |
+| Window (`ViewWindow`) | `rows` or `groups`, of the whole answer or of an open group (`parent`, its groupings' values), from the top or `after` a place the server gave, skipping `skip`, at most `limit` (10,000, and the run's own limits); or `totals`. A pivot reads `across`, `totals` and `pivot`, carrying the ordered keys across. |
 | Reading (`ViewReading`) | The windows of one answer, read one after another: a token the server seals, when the reading began, when a synced source's copy was taken, the engine's estimate of the rows, and the most rows a window may skip past a place (`maxSkip`, the server's `NOVI_TABLE_MAX_SKIP_ROWS`). |
 | Answer | The window's rows as a result set (for groups, the grouping and the aggregates; for totals, one row), then where it leaves its list (`ViewWindowEnd`): whether more follow (`more`), the place the next window starts after (`next`), why the list cannot be read on past it (`stop`), and for groups each group's rows and how many rows or groups opening it lists. |
 
@@ -4112,6 +4112,16 @@ their digits. A sum adds the non-missing values. The named aggregate
 `only` compares the minimum and maximum of the non-missing values and
 gives their common value if they agree, otherwise nothing. No totals are
 asked when a measure does not add up.
+
+The source holds the keys across and the totals and counts once per
+reading. The server seals a digest of the pivot and ordered keys into
+the reading. If a limit cuts a page of keys before the bound, the digest
+also binds the next place. Every later window must present those same
+keys. The page retains counts of zero, one or several records per cell
+for clicks, bounded to 32 blocks. A live insert cannot add a heading or
+change a totals row already read. Rows read later can include that record
+in their own total. A changed result that no longer fits the reading
+asks for Refresh. Refresh starts over, including the headings and totals.
 
 **Herceg's conformance**
 

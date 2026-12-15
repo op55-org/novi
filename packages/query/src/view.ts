@@ -826,8 +826,8 @@ export interface WindowQuery {
   exact: boolean;
   /** The columns of the statement that are the place's alone, which the page is never sent. */
   hidden: string[];
-  /** Exact decimals projected as text, after ordering them as numbers. */
-  decimals?: string[];
+  /** Exact decimal projections, by the name carrying their text to their original name. */
+  decimals?: ReadonlyMap<string, string>;
   /** Rows the statement skips (`OFFSET`): the place's equal rows and the window's skip. */
   offset: number;
 }
@@ -1291,7 +1291,7 @@ function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | Vie
     keys,
     hidden,
     placeColumns: keys.map((key) => projected.get(key.column) ?? key.column),
-    decimals: [...decimals],
+    decimals: new Map([...projected].map(([name, output]) => [output, name])),
     exact: false,
     offset: summary ? 0 : (place?.equal ?? 0) + window.skip,
   };
