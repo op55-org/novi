@@ -21,10 +21,12 @@ export {
 export * from "./dialects/index.ts";
 export * from "./functions.ts";
 export {
+  type ChangedKind,
   changedColumn,
+  changedQualifications,
   describeNative,
   type NativeRead,
-  newlyQualified,
+  needsAliases,
 } from "./native/columns.ts";
 export * from "./native/language.ts";
 export * from "./native/render.ts";

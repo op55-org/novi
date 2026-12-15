@@ -349,7 +349,9 @@ are versioned and parsed at the database boundary.
   own columns. A builder name common to the published and current
   columns must still identify the same reported output. A repeated or
   blank name also needs the same list in the same order, at the same
-  place. A visit never updates a question. A missing table can
+  place. The same checks of current names and kinds apply to each
+  uncached run, with only “This question cannot be shown.” on failure.
+  A visit never updates a question. A missing table can
   prevent one card from running while the others still answer.
 
 ## Queries
@@ -1000,13 +1002,11 @@ a real `id_2` appears later it cannot inherit a reference to the second
 `id`. Affected references show as missing in the builder. Run the SQL
 question, give the outputs distinct aliases and select them again.
 
-A change of type in the database is known
-only when the SQL question itself runs again. Run it again without tag
-values to refresh the types. Changing the SQL clears its columns. A
-question built on one whose columns are unknown asks the person to run
-the SQL first. Clients never write columns. A structured question's
-stored columns are `describe()`'s, refreshed the same way when a sync
-changed its tables. Runs never read them.
+Changing the SQL clears its columns. A question built on one whose
+columns are unknown asks the person to run the SQL first. Clients never
+write columns. A structured question's stored columns are `describe()`'s,
+refreshed the same way when a sync changed its tables. Runs never read
+them.
 
 A question built on SQL selects just the outputs it reads, including
 those used by filters, joins, groups and sorts. The compiler quotes each
@@ -1014,31 +1014,66 @@ reported name and normally qualifies it (`d0."orders" AS c0`). SQLite
 can take an unknown quoted word alone as text. ClickHouse can take a
 qualified reference as a column whose name contains the dot, so it reads
 the quoted name alone and gives it its internal alias in the enclosing
-column list, outside the scope of the other references. The names survive reordering, additions and
-removal of unused outputs. Selecting by name costs no extra statement.
-If binding the statement fails, the server can ask what the SQL returns
-now. A missing or ambiguous name gets a message naming the question and
-telling the person to run it again or ask its maintainer. An unrelated
-failure keeps its own error.
+column list, outside the scope of the other references. If a `b.orders` appears
+or disappears alongside `orders` on ClickHouse, the engine may have
+qualified one side of a join to disambiguate two outputs. Novi refuses the old
+`orders` reference even if the dot was intentional.
 
-Where a name cannot identify one output, the compiler gives the common
-table expression a column list. Examples include blank or repeated names,
-names the engine itself can make up for repeats, and stored columns
-without `reportedName`. Before trusting positions, the server asks for
-the output names without reading result rows (`describeNative`). The
-count and names in order must match, and so must the base types where
-both runs declare them. SQLite can infer an expression's type only from
-its values. Two outputs with identical names and types cannot be told
-apart this way. Give each a distinct alias in the SQL to make it safe
-to move independently. Two names an engine reads as one where Novi
-reads two fail with the engine's own error and never answer with the
-other's values: MariaDB compares column names ignoring case by its
-own tables, so a SQL question that returns both `i` and `İ`, or two
-names alike but for a final sigma, is refused there as a duplicate
-column until one is given another alias. Each check, including those
-on failure, runs once per distinct SQL question in the statement, on
-its connection and within its deadline. The graph admits at most 32
-saved questions.
+**Before and after a statement.** A cache hit serves the answer as it
+stands, without asking the source. The cache and shared execution key
+include each SQL question's ordered names, types, used places and how
+they are addressed. On a miss, the server describes each distinct SQL
+question whose outputs it needs, once before running and once after
+closing the cursor. The graph admits at most 32 saved questions. Both
+descriptions use the same rendered SQL, tags and bound values as the
+statement, on the same connection lease, inside the same authorization,
+source limit and deadline. They ask for no result rows. Where a dialect
+replaces an outer limit with zero it drops only the bindings of the
+replaced clause. A count that reads no column needs no check unless
+even unused duplicates can prevent the engine from reading the rows.
+
+- A used name must appear exactly once, with its spelling and with no
+  other name the dialect reads as that one. Other outputs can move,
+  appear, disappear or change kind. Where duplicate outputs would make
+  the subquery fail (MariaDB and MySQL), or the engine could create a
+  name that shadows a requested one (SQLite and DuckDB), the compiler
+  gives the common table expression a column list in the order just
+  described. Only the positions found by name get the requested aliases.
+- A used blank or repeated name, or one stored without `reportedName`,
+  requires all the names in the same order, and an engine that can read
+  them by place. InfluxDB reports duplicates when describing SQL but
+  cannot read two values by the same key in one result row.
+- For every used output the base type and database type must match.
+  PostgreSQL's `int2`, `int4` and `int8` can stand for one another, as
+  can SQLite's declared integer spellings. Other differences in a
+  reported database type require a fresh run, even some widenings.
+  SQLite expressions without a declared type give no kind at zero
+  rows. A scalar checks each value the outer query uses before the
+  engine can coerce it. Missing values pass and a whole number can
+  be read as a floating-point number.
+- The two descriptions must match in full, including unused outputs.
+  None of the connection interfaces promises one database snapshot
+  across these requests. A change made and undone between checks can
+  escape them. When a name stays and its meaning changes, the answer
+  follows the name. Two outputs with identical names and types can
+  trade places undetected. Give each a distinct alias to make moving
+  them safe.
+
+The server withholds the answer, including inputs to a question over
+several sources and downloads, until the checks
+pass. A person who can see the question gets its name, what changed
+and how to refresh it or ask its maintainer. A visitor gets only the
+ordinary refusal. A check that passes leaves an unrelated database
+failure to the usual error handling.
+
+Only a run of the SQL question itself without tag values can teach
+Novi its columns. A sync reads metadata and a visit writes nothing.
+Running arbitrary saved SQL at sync time could be expensive and needs
+a person authorized to run it. Automatic refresh would need that
+person, a fresh run through the pipeline with the ordinary limits,
+an unchanged revision and remembered columns, and the same name
+reservation rules. Until then, run the saved SQL to refresh its types
+before retrying dependent dashboards.
 
 ### Parameters
 
@@ -2702,8 +2737,13 @@ A result a limit cut carries `truncated`, and where its rows come in no
 particular order, `someRows` ([Results](#results)).
 
 **Downloads** (`pipeline/download.ts`) are authorized and filtered exactly
-as running the same question, card, or query is, and written from the
-driver as they are read. In the web app a dashboard's card and the
+as running the same question, card, or query is. Most stream directly
+from the driver. When a final SQL column check is needed, batches wait
+encrypted in a private temporary file, unlinked before its first write.
+Each batch is bound to the download and its place in the file. Only
+after the check passes are the batches read back, one at a time. This
+needs temporary storage up to the size of the serialized rows plus
+encryption overhead and delays the first byte. In the web app a dashboard's card and the
 question page offer the same "Download up to 1,000,000 rows" menu (CSV,
 JSON lines), its number the server's download limit as the instance's
 settings say it (`GET /api/v1/settings`, `limits.downloadRows`), and a
@@ -3700,7 +3740,8 @@ missing.
   refused as expired. A window and a download in its order read every
   sealed column by the same rule as a question built on SQL. A column
   moved keeps its heading, and an added column is left out. A missing
-  name or a failed check of positions ends the reading as out of date.
+  or repeated name, a kind change or a failed check of positions ends
+  the reading as out of date.
   Refresh runs the SQL again.
 - A place is compiled as the order's keys compared with its values, key by
   key, each in its key's direction with missing values last (`k1 > v1 OR

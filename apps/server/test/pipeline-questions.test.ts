@@ -14,7 +14,13 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { queueSync } from "../src/datasources/sync.ts";
 import { questions } from "../src/db/schema.ts";
-import { buildSampleWorld, runError, runResult, type SampleWorld } from "./support/sample-world.ts";
+import {
+  buildSampleWorld,
+  rawRequest,
+  runError,
+  runResult,
+  type SampleWorld,
+} from "./support/sample-world.ts";
 
 /**
  * Saved questions as runs see them: the columns a question built on another
@@ -177,7 +183,7 @@ describe("a view changed under saved SQL", () => {
         expect(resultRows(result)).toEqual([{ total: 300 }]);
         expect(result.columns[0]?.displayName).toBe("Total orders");
       }
-      expect(statements).toHaveBeenCalledTimes(2);
+      expect(statements).toHaveBeenCalledTimes(6);
       expect((await get(sql)).resultColumns.map((column) => column.reportedName)).toEqual([
         "orders",
         "returns",
@@ -186,7 +192,7 @@ describe("a view changed under saved SQL", () => {
       expect(
         resultRows(await runResult(world.clients.viewer, runRoutes.question, ask(built))),
       ).toEqual([{ total: 300 }]);
-      expect(statements).toHaveBeenCalledTimes(3);
+      expect(statements).toHaveBeenCalledTimes(9);
 
       replace("SELECT 20 AS returns, 300 AS purchases");
       const missing = await runError(world.clients.viewer, runRoutes.question, ask(further));
@@ -195,8 +201,8 @@ describe("a view changed under saved SQL", () => {
         message: expect.stringMatching(/Sales activity.*no longer returns.*orders.*Run .*again/),
         details: { questionId: sql },
       });
-      expect(statements).toHaveBeenCalledTimes(5);
-      expect(statements.mock.calls[4]?.[0].text).toMatch(/LIMIT 0$/);
+      expect(statements).toHaveBeenCalledTimes(10);
+      expect(statements.mock.calls[9]?.[0].text).toMatch(/LIMIT 0$/);
     } finally {
       statements.mockRestore();
       lease.release();
@@ -226,7 +232,7 @@ describe("a view changed under saved SQL", () => {
     const statements = vi.spyOn(lease.connection, "run");
     try {
       expect(resultRows(await run(built))).toEqual([{ [second]: 100 }, { [second]: 200 }]);
-      expect(statements).toHaveBeenCalledTimes(2);
+      expect(statements).toHaveBeenCalledTimes(3);
       expect(statements.mock.calls[0]?.[0]).toMatchObject({
         text: expect.stringMatching(/LIMIT 2.*LIMIT 0$/s),
         params: [0],
@@ -236,8 +242,8 @@ describe("a view changed under saved SQL", () => {
         code: "invalid-query",
         message: expect.stringMatching(/Repeated orders.*no longer match.*Run .*again/),
       });
-      expect(statements).toHaveBeenCalledTimes(3);
-      expect(statements.mock.calls[2]?.[0].text).toMatch(/LIMIT 0$/);
+      expect(statements).toHaveBeenCalledTimes(4);
+      expect(statements.mock.calls[3]?.[0].text).toMatch(/LIMIT 0$/);
     } finally {
       statements.mockRestore();
       lease.release();
@@ -277,7 +283,7 @@ describe("a view changed under saved SQL", () => {
         { [blank]: 100, other__column_1: 8 },
         { [blank]: 200, other__column_1: 12 },
       ]);
-      expect(statements).toHaveBeenCalledTimes(2);
+      expect(statements).toHaveBeenCalledTimes(3);
       expect(statements.mock.calls[0]?.[0].text).toMatch(/LIMIT 0$/);
     } finally {
       statements.mockRestore();
@@ -412,10 +418,93 @@ describe("a view changed under saved SQL", () => {
     await run(sql);
     const built = await total(sql);
     replace("SELECT '300' AS orders");
-    expect(resultRows(await run(built))).toEqual([{ total: 300 }]);
+    expect(await runError(world.clients.viewer, runRoutes.question, ask(built))).toEqual({
+      code: "invalid-query",
+      details: { questionId: sql },
+      message: expect.stringMatching(
+        /Typed orders.*orders.*now text.*was a whole number.*Run .*again/,
+      ),
+    });
     expect((await get(sql)).resultColumns[0]?.baseType).toBe("integer");
     await runResult(world.clients.analyst, runRoutes.question, ask(sql));
     expect((await get(sql)).resultColumns[0]?.baseType).toBe("string");
+  });
+
+  it("refuses a late change of kind, including a value beyond the first batch", async () => {
+    replace(
+      "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2001) SELECT CASE WHEN i=2001 THEN '0008' ELSE i END AS orders FROM n",
+    );
+    const sql = await save("Mixed orders", world.native("SELECT * FROM activity"));
+    await run(sql);
+    const built = await total(sql);
+    expect(await runError(world.clients.viewer, runRoutes.question, ask(built))).toEqual({
+      code: "invalid-query",
+      details: { questionId: sql },
+      message: expect.stringMatching(/Mixed orders.*orders.*now text.*whole number/),
+    });
+  });
+  it("replays each checked batch once, in order, with the exact values", async () => {
+    const sql = await save(
+      "Series",
+      world.native(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<3000) SELECT i AS orders FROM n",
+      ),
+    );
+    await run(sql);
+    const id = await save("Rows", {
+      ...world.table("orders"),
+      source: on(sql),
+      stages: [{ fields: [col("orders")], orderBy: [{ by: col("orders"), direction: "asc" }] }],
+    });
+    const revision = (await get(id)).revision;
+    const response = await rawRequest(
+      world.server,
+      world.clients.viewer,
+      runRoutes.downloadQuestion,
+      { params: { id }, body: { revision, format: "jsonl" } },
+    );
+    expect(response.status).toBe(200);
+    expect(
+      (await response.text())
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+    ).toEqual(Array.from({ length: 3000 }, (_, i) => ({ orders: i + 1 })));
+  });
+
+  it("withholds a download until its SQL columns are checked again", async () => {
+    replace(original);
+    const sql = await save("File source", world.native("SELECT * FROM activity"));
+    await run(sql);
+    const id = await total(sql);
+    const revision = (await get(id)).revision;
+    const file = () =>
+      rawRequest(world.server, world.clients.viewer, runRoutes.downloadQuestion, {
+        params: { id },
+        body: { revision, format: "csv" },
+      });
+    expect(await (await file()).text()).toContain("300");
+    const lease = await world.server.services.connections.lease(world.ids.source);
+    let calls = 0;
+    const real = lease.connection.run.bind(lease.connection);
+    const spy = vi.spyOn(lease.connection, "run").mockImplementation(async (req, opts) => {
+      if (++calls === 2) replace(moved);
+      return real(req, opts);
+    });
+    try {
+      const response = await file();
+      expect(response.status).toBe(422);
+      expect(await response.json()).toMatchObject({
+        error: {
+          code: "invalid-query",
+          details: { questionId: sql },
+          message: expect.stringMatching(/File source.*changed while/),
+        },
+      });
+    } finally {
+      spy.mockRestore();
+      lease.release();
+    }
   });
 
   it("keeps the source error when a failing statement still has the requested names", async () => {

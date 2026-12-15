@@ -1,6 +1,9 @@
 import { NoviError, type QueryColumn } from "@novi/core";
-import { type Dialect, newlyQualified } from "@novi/sql";
+import { changedQualifications, type Dialect } from "@novi/sql";
 import { digestOf } from "./readings.ts";
+
+/** Distinct from labels shown to people, even for a SQL alias in this namespace. */
+export const generatedName = (name: string) => /^__novi_[a-f0-9]{64}$/.test(name);
 
 function counts(list: string[]) {
   const map = new Map<string, number>();
@@ -53,34 +56,46 @@ export function nativeNames(
   const retired = new Set(previous[0]?.retiredNames);
 
   const current = counts(names);
-  const reserved = /^__novi_[a-f0-9]{64}$/;
+  const siblings = new Map<string, string[]>();
+  const unqualify = dialect?.nativeColumns.unqualifiedName;
+  if (unqualify)
+    for (const name of names) {
+      const base = unqualify(name);
+      if (!base) continue;
+      const group = siblings.get(base) ?? [];
+      group.push(name);
+      siblings.set(base, group);
+    }
   if (!same) {
     const prior = counts(before);
     for (const column of previous) {
       const label = column.reportedName ?? column.displayName;
       if (
-        !reserved.test(column.name) &&
-        (column.name !== label || !label.trim() || prior.get(label) !== 1)
+        generatedName(column.name)
+          ? column.name === label
+          : column.name !== label || !label.trim() || prior.get(label) !== 1
       ) {
         retired.add(digestOf(column.name));
       }
     }
     if (dialect)
-      for (const name of newlyQualified(before, names, dialect)) retired.add(digestOf(name));
+      for (const name of changedQualifications(before, names, dialect)) retired.add(digestOf(name));
   }
   const shape = digestOf(names);
   const keys = names.map((real, index) => {
     const unique = real.trim() !== "" && current.get(real) === 1;
     let name = same ? previous[index]?.name : undefined;
     if (!name) {
-      if (unique && !reserved.test(real) && (!retired.size || !retired.has(digestOf(real))))
+      if (unique && !generatedName(real) && (!retired.size || !retired.has(digestOf(real))))
         name = real;
       else {
-        const identity = unique ? ["name", real] : ["place", shape, index];
+        const identity = unique
+          ? ["name", real, siblings.get(real)?.sort() ?? []]
+          : ["place", shape, index];
         let salt = 0;
         do {
           name = `__novi_${digestOf(identity, salt++)}`;
-        } while (current.has(name));
+        } while (current.has(name) || (retired.size && retired.has(digestOf(name))));
       }
     }
 

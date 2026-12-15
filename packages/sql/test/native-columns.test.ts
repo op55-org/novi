@@ -222,9 +222,12 @@ forEachEngine(({ engines, descriptor, it }) => {
       const { request, native } = built(dialect, "SELECT 20 AS other", original, {
         aggregations: [{ name: "count", expr: call("count", []) }],
       });
-      expect(native).toBeUndefined();
+      if (dialect.nativeColumns.uniqueRequired) expect(reading(native).used.size).toBe(0);
+      else expect(native).toBeUndefined();
       expect(request.text).not.toContain("orders");
-      expect((await engine.raw(request.text, []))[0]?.map(Number)).toEqual([1]);
+      expect(
+        (await engine.raw(request.text, request.params, request.kinds))[0]?.map(Number),
+      ).toEqual([1]);
     }
   });
   it("checks legacy positions before use, including a column inserted in the middle", async () => {
@@ -237,7 +240,9 @@ forEachEngine(({ engines, descriptor, it }) => {
         const changed = await check(engine, read);
         if (name === "unchanged") {
           expect(changed).toBeNull();
-          expect((await engine.raw(request.text, []))[0]?.map(Number)).toEqual([300]);
+          expect(
+            (await engine.raw(request.text, request.params, request.kinds))[0]?.map(Number),
+          ).toEqual([300]);
         } else expect(changed).not.toBeNull();
       }
     }
@@ -258,9 +263,9 @@ forEachEngine(({ engines, descriptor, it }) => {
       expect(read.positional).toBe(true);
       expect(request.text).toContain("(c0, c1, c2) AS");
       expect(await check(engine, read)).toBeNull();
-      expect((await engine.raw(request.text, []))[0]?.map(Number)).toEqual([
-        repeats === "same" ? 10 : 20,
-      ]);
+      expect(
+        (await engine.raw(request.text, request.params, request.kinds))[0]?.map(Number),
+      ).toEqual([repeats === "same" ? 10 : 20]);
       const limited = reading(built(dialect, `${text} LIMIT 1`, names, stage).native);
       expect(await check(engine, limited)).toBeNull();
       const moved = reading(
@@ -279,11 +284,17 @@ forEachEngine(({ engines, descriptor, it }) => {
       const read = reading(native);
       if (read.positional) expect(await check(engine, read)).toBeNull();
       else expect(request.text).toContain(reference(dialect, "X", 1));
-      expect((await engine.raw(request.text, []))[0]?.map(Number)).toEqual([20, 10]);
+      expect(
+        (await engine.raw(request.text, request.params, request.kinds))[0]?.map(Number),
+      ).toEqual([20, 10]);
       const legacy = built(dialect, text, names, { fields: [col("field1")] }, true);
       const guarded = reading(legacy.native);
       if ((await check(engine, guarded)) === null)
-        expect((await engine.raw(legacy.request.text, []))[0]?.map(Number)).toEqual([20]);
+        expect(
+          (
+            await engine.raw(legacy.request.text, legacy.request.params, legacy.request.kinds)
+          )[0]?.map(Number),
+        ).toEqual([20]);
     }
   });
   it("uses the names the engine gives expressions without aliases", async () => {
@@ -296,7 +307,9 @@ forEachEngine(({ engines, descriptor, it }) => {
       const read = reading(native);
       if (read.positional) expect(await check(engine, read)).toBeNull();
       else for (const name of names) expect(request.text).toContain(reference(dialect, name));
-      expect((await engine.raw(request.text, []))[0]?.map(Number)).toEqual([2, 1]);
+      expect(
+        (await engine.raw(request.text, request.params, request.kinds))[0]?.map(Number),
+      ).toEqual([2, 1]);
     }
   });
   for (const [index, name] of hostile.entries()) {
@@ -308,7 +321,9 @@ forEachEngine(({ engines, descriptor, it }) => {
         const read = reading(native);
         if (read.positional) expect(await check(engine, read)).toBeNull();
         else expect(request.text).toContain(reference(dialect, names[0] ?? "", 0));
-        expect((await engine.raw(request.text, []))[0]?.map(Number)).toEqual([300]);
+        expect(
+          (await engine.raw(request.text, request.params, request.kinds))[0]?.map(Number),
+        ).toEqual([300]);
       }
     });
   }

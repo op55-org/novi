@@ -188,6 +188,8 @@ interface FromItem {
   columns?: SubqueryColumn[] | undefined;
   /** Which of a SQL question's columns this statement actually references. */
   used?: Set<number>;
+  /** Which SQL question a run-time type check belongs to. */
+  nativeIndex?: number;
 }
 
 /** A sort key a stage's rows keep for the stage after it: a column of its select and a direction. */
@@ -531,6 +533,7 @@ export class QueryCompiler {
       functions: this.statement.functions,
       nested: true,
     });
+    const nativeIndex = this.native.length;
     this.native.push({ id, cte, text, columns, used });
     // What the driver said of each column travels with it, so the dialect
     // treats it as it treats a table's column of that type.
@@ -538,6 +541,7 @@ export class QueryCompiler {
       sql: sql`${raw(cte)} AS ${raw(alias)}`,
       alias,
       used,
+      nativeIndex,
       columns: columns.map((column, index) => ({
         alias: `c${index}`,
         type: column.baseType,
@@ -862,7 +866,15 @@ export class QueryCompiler {
       const found = item.columns?.[column.read.index];
       if (!found) return { sql: raw("NULL"), type: column.baseType };
       item.used?.add(column.read.index);
-      return this.subqueryColumn(sql`${raw(item.alias)}.${raw(found.alias)}`, found);
+      let value = sql`${raw(item.alias)}.${raw(found.alias)}`;
+      if (item.nativeIndex !== undefined && !found.databaseType && dialect.nativeColumns.checkValue)
+        value = dialect.nativeColumns.checkValue(
+          value,
+          found.type,
+          item.nativeIndex,
+          column.read.index,
+        );
+      return this.subqueryColumn(value, found);
     };
 
     const inputReader: ColumnReader = {

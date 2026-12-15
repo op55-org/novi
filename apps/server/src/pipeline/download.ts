@@ -24,9 +24,10 @@ import { bytePieces, QUEUE_BYTES } from "./stream.ts";
 /**
  * Downloads: every row of a saved question, a dashboard card, or a query
  * the client composed, as a file. Each is the same run as showing it (the
- * same authorization, row policies, and phases up to `compile`), but its
- * rows go from the driver to the response as they are read: nothing is
- * collected or cached.
+ * same authorization, row policies, and phases up to `compile`). No download
+ * uses the cache. Rows stream from the driver unless a combined answer or
+ * a final SQL column check must finish first. In the latter case batches
+ * wait in an encrypted temporary file (`checkedDownload`).
  *
  * - **Limits of its own.** At most `downloadMaxRows` rows and about
  *   `downloadMaxBytes` read; the file ends at the row or byte limit, and

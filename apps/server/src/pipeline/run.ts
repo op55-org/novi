@@ -9,6 +9,7 @@ import {
   isExhausted,
   type Kept,
   keep as keepValues,
+  type RunColumn,
   type RunEnd,
   type RunHandle,
   type RunOptions,
@@ -18,6 +19,7 @@ import {
 } from "@novi/connectors";
 import {
   type BaseType,
+  baseTypeSchema,
   type ColumnDecoding,
   type Expr,
   isNoviError,
@@ -63,6 +65,8 @@ import {
   windowResolveOptions,
 } from "@novi/query";
 import {
+  type ChangedKind,
+  type CompiledQuery,
   changedColumn,
   compile,
   type Dialect,
@@ -70,6 +74,7 @@ import {
   type NativeLanguage,
   type NativeRead,
   type NestedQuestion,
+  needsAliases,
   type RenderedSql,
   renderNative,
   type SqlParam,
@@ -95,6 +100,7 @@ import {
   refreshWindowMs,
   type StoredEntry,
 } from "./cache.ts";
+import { checkedDownload } from "./checked-download.ts";
 import { type Claim, ClaimLost } from "./claims.ts";
 import {
   type CombinedRun,
@@ -124,7 +130,7 @@ import {
 } from "./hooks.ts";
 import { type MemoryPerson, MemoryRefusal } from "./memory.ts";
 import { type QuestionColumns, readKey } from "./metadata.ts";
-import { nativeNames } from "./native-names.ts";
+import { generatedName, nativeNames } from "./native-names.ts";
 import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
 import type { HookPoint } from "./pipeline.ts";
 import { holdsNumber, tablePolicy } from "./policies.ts";
@@ -319,7 +325,8 @@ export interface CompiledStatement {
   someRows?: { of: number | null } | undefined;
   /** Whether its answer's table reads on, where a limit cuts it: `ResultSet.readsOn`. */
   readsOn?: ResultSet["readsOn"];
-  /** Which SQL questions this statement reads and what must be checked before trusting positions. */
+  aliases?: CompiledQuery["aliases"];
+  /** SQL questions whose current columns must be checked on a cache miss. */
   native?: NativeRead[];
 }
 
@@ -717,9 +724,8 @@ export interface OpenDownload {
  * Starts a download: every phase up to `compile`, as `spec` says (its
  * authorization, row policies, and hooks to `afterCompile` included), then
  * a place at the data source and the statement, with the download's own
- * row limit (`prepare`), time limit, and byte budget. Nothing is cached or
- * collected: the caller reads the rows as it writes them, and must call
- * `finish`. A refusal before the statement starts is thrown, and recorded.
+ * row limit (`prepare`), time limit, and byte budget. The caller must call
+ * `finish`, which also closes any temporary file held through a column check.
  */
 export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<OpenDownload> {
   const context = newContext(env, { ...spec, kind: "download" });
@@ -732,7 +738,7 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
   const lingering: Promise<unknown>[] = [];
   let release: (() => void) | null = null;
   let pool: PoolLease | null = null;
-  /** A combined answer's memory: held until its file has been read, or the download ends. */
+  /** A combined answer's memory or a checked file, held until its file has been read, or the download ends. */
   let answer: (() => void) | null = null;
   const letGo = () => {
     const held = answer;
@@ -774,7 +780,7 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
         lingering.push(
           stops.track(stopped, services.logger, { runId: context.runId, datasourceId: source.id }),
         );
-      handle = await reach(async () => {
+      const checked = await reach(async () => {
         const leased = await leaseForRun(context, source.id);
         pool = leased;
         checkTime(context);
@@ -788,6 +794,17 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
           lingering: linger,
         });
       });
+      if (checked.verify) {
+        const buffered = await checkedDownload(
+          checked,
+          checked.verify,
+          services.secrets,
+          statement.maxRows,
+          () => checkWork(context, signal),
+        );
+        answer = buffered.close;
+        handle = buffered.handle;
+      } else handle = checked;
     }
     const columns = handle.columns.map((column, index): DownloadColumn => {
       const described = statement.columns?.[index];
@@ -1107,7 +1124,10 @@ function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
   if (missing) {
     const node = graph.questions.get(missing.questionId);
     if (node?.row.query.type === "native")
-      return columnRefusal(node.row, { displayName: missing.name });
+      return columnRefusal(
+        node.row,
+        generatedName(missing.name) ? "shape" : { displayName: missing.name },
+      );
   }
   if (errors.questionId !== null) {
     return new NoviError(
@@ -1608,19 +1628,17 @@ export function statementKey(context: RunContext, combined?: Json): string {
     maxRows: statement.maxRows,
     maxBytes: services.pipeline.limits.maxResultBytes,
     decodings: statement.decoding,
-    // A positional statement has the same SQL under different remembered
-    // names. A shared failure may also name the question it was built on.
-    native: statement.native?.map(({ id, columns, positional }) => ({
+    // A filter or an aggregate can have identical SQL and decoding with
+    // different input kinds. Shared executions must agree on their checks.
+    native: statement.native?.map(({ id, columns, used, positional }) => ({
       id,
-      ...(positional
-        ? {
-            columns: columns.map(({ reportedName, displayName, baseType, databaseType }) => [
-              reportedName ?? displayName,
-              baseType,
-              databaseType ?? "",
-            ]),
-          }
-        : {}),
+      positional,
+      used: [...used],
+      columns: columns.map(({ reportedName, displayName, baseType, databaseType }) => [
+        reportedName ?? displayName,
+        baseType,
+        databaseType ?? "",
+      ]),
     })),
     ...(context.input !== null ? { purpose: "combining" as const } : {}),
     ...(combined !== undefined ? { combined } : {}),
@@ -2287,6 +2305,7 @@ async function executeStatement(
           await readied(handle, room);
           if (context.input !== null) {
             const kept = await keepInput(context, handle, signal, room);
+            await handle.verify?.();
             return { value: { kind: "kept", kept }, cut: kept.ended === "bytes" };
           }
           const collected = await collect(handle, {
@@ -2299,6 +2318,7 @@ async function executeStatement(
             deadline: context.deadline,
             room,
           });
+          await handle.verify?.();
           // Cut short of the row limit: it may have been cut where its room was refused.
           const cut = collected.truncated && collected.rowCount < statement.maxRows;
           return { value: { kind: "collected", collected }, cut };
@@ -2369,17 +2389,38 @@ function copyStands(context: RunContext, asOf: Date | null): boolean {
   return reading.asOf === (asOf?.getTime() ?? null);
 }
 
+const kindWords: Record<BaseType, string> = {
+  integer: "a whole number",
+  float: "a floating-point number",
+  decimal: "a decimal number",
+  string: "text",
+  boolean: "a yes or no value",
+  date: "a date",
+  datetime: "a date and time",
+  time: "a time",
+  binary: "binary data",
+  json: "JSON",
+  unknown: "an unknown type",
+};
+
 function columnRefusal(
   row: Pick<QuestionRow, "name" | "id"> | undefined,
-  changed: Pick<QueryColumn, "displayName"> | "shape" | "during",
+  changed: Pick<QueryColumn, "displayName"> | ChangedKind | "shape" | "during",
 ): NoviError {
   const question = row ? `“${row.name}”` : "the SQL question this is built on";
-  const problem =
-    changed === "shape"
-      ? `The columns of ${question} no longer match the ones this question uses.`
-      : changed === "during"
-        ? `The columns of ${question} changed while this ran.`
-        : `This question is built on ${question}, which no longer returns a single column named “${changed.displayName}”.`;
+  let problem: string;
+  if (changed === "shape")
+    problem = `The columns of ${question} no longer match the ones this question uses.`;
+  else if (changed === "during") problem = `The columns of ${question} changed while this ran.`;
+  else if ("column" in changed) {
+    const { column, now } = changed;
+    const why =
+      column.baseType === now
+        ? "has a different database type"
+        : `is now ${kindWords[now]} and was ${kindWords[column.baseType]}`;
+    problem = `In ${question}, “${column.displayName}” ${why}.`;
+  } else
+    problem = `This question is built on ${question}, which no longer returns a single column named “${changed.displayName}”.`;
   return new NoviError(
     "invalid-query",
     `${problem} Run ${question} again, or ask the person who maintains it to check its columns.`,
@@ -2387,29 +2428,29 @@ function columnRefusal(
   );
 }
 
-/** A binding failure can be diagnosed by the columns the SQL returns, independently of the engine's wording. */
-const mayBeColumns = (error: unknown): boolean =>
-  isNoviError(error) && (error.code === "query-failed" || error.code === "invalid-query");
+/** No answer can be shared, combined or sent until its cursor has closed and this check has passed. */
+interface CheckedHandle extends RunHandle {
+  verify?: () => Promise<void>;
+}
 
-/**
- * One source place, lease, and deadline for the checks and the statement.
- * A driver binds the statement before returning its columns. Only if that
- * fails do we describe named reads, once per distinct question in the graph.
- */
+/** One place at the source, connection and deadline for the statement and both descriptions. */
 async function runStatement(
   context: RunContext,
   connection: Connection,
   statement: CompiledStatement,
   options: Omit<RunOptions, "runId" | "timeoutMs">,
-): Promise<RunHandle> {
+): Promise<CheckedHandle> {
   const { signal } = options;
   const time = () => {
     checkWork(context, signal);
     return { runId: context.runId, signal, timeoutMs: Math.max(1, context.deadline - Date.now()) };
   };
-  const check = async (read: NativeRead) => {
-    const dialect = need(context.dialect, "load");
-    let changed: ReturnType<typeof changedColumn>;
+  if (!statement.native?.length)
+    return connection.run(statement.request, { ...options, ...time() });
+  const dialect = need(context.dialect, "load");
+  const before = new Map<NativeRead, RunColumn[]>();
+  const aliases = new Map<string, string[]>();
+  const describe = async (read: NativeRead) => {
     try {
       const handle = await connection.run(describeNative(read, dialect), {
         ...time(),
@@ -2417,44 +2458,75 @@ async function runStatement(
         maxBytes: context.env.services.pipeline.limits.maxResultBytes,
         lingering: options.lingering,
       });
-      // Read to completion to release the connection. A description has no rows.
       for await (const _ of handle.batches) {
         throw new NoviError(
           "internal",
           "The data source returned rows while describing a question.",
         );
       }
-      changed = changedColumn(read, handle.columns, dialect);
+      return handle.columns;
     } catch (error) {
-      if (!mayBeColumns(error)) throw error;
-      // The SQL itself failed. That proves no particular name went missing.
-      if (!read.positional && read.id !== VIEW_SOURCE) return;
-      changed = "shape";
+      if (!isNoviError(error) || (error.code !== "query-failed" && error.code !== "invalid-query"))
+        throw error;
+      if (read.id === VIEW_SOURCE) throw expired();
+      if (before.has(read))
+        throw columnRefusal(context.graph?.questions.get(read.id)?.row, "during");
+      if (read.positional) throw columnRefusal(context.graph?.questions.get(read.id)?.row, "shape");
+      throw error;
     }
-    if (changed === null) return;
-    if (read.id === VIEW_SOURCE) throw expired();
-    // The graph holds only questions the subject may see.
-    const row = context.graph?.questions.get(read.id)?.row;
-    const question = row ? `“${row.name}”` : "the SQL question this is built on";
-    const problem =
-      changed === "shape"
-        ? `The columns of ${question} no longer match the ones this question uses.`
-        : `This question is built on ${question}, which no longer returns a single column named “${changed.displayName}”.`;
-    throw new NoviError(
-      "invalid-query",
-      `${problem} Run ${question} again, or ask the person who maintains it to check its columns.`,
-      row ? { details: { questionId: row.id } } : undefined,
-    );
   };
-  for (const read of statement.native ?? []) if (read.positional) await check(read);
-  try {
-    return await connection.run(statement.request, { ...options, ...time() });
-  } catch (error) {
-    if (mayBeColumns(error)) {
-      for (const read of statement.native ?? []) if (!read.positional) await check(read);
+  for (const read of statement.native) {
+    const found = await describe(read);
+    const changed = changedColumn(read, found, dialect);
+    if (changed) {
+      if (read.id === VIEW_SOURCE) throw expired();
+      throw columnRefusal(context.graph?.questions.get(read.id)?.row, changed);
     }
+    before.set(read, found);
+    const names = found.map((c) => c.name);
+    if (needsAliases(read, names, dialect)) aliases.set(read.id, names);
+  }
+  const verify = async () => {
+    for (const [read, columns] of before) {
+      const after = await describe(read);
+      if (
+        columns.length !== after.length ||
+        columns.some(
+          (c, i) =>
+            c.name !== after[i]?.name ||
+            c.baseType !== after[i]?.baseType ||
+            c.databaseType !== after[i]?.databaseType,
+        )
+      ) {
+        if (read.id === VIEW_SOURCE) throw expired();
+        throw columnRefusal(context.graph?.questions.get(read.id)?.row, "during");
+      }
+    }
+  };
+  const request = aliases.size
+    ? need(statement.aliases ?? null, "compile")(aliases)
+    : statement.request;
+  try {
+    const handle = await connection.run(request, { ...options, ...time() });
+    return { ...handle, verify };
+  } catch (error) {
+    if (isNoviError(error) && (error.code === "query-failed" || error.code === "invalid-query"))
+      await verify();
     throw error;
   }
+}
+
+/** An expression with no declared type can reveal a change only as the engine reads a value. */
+function dynamicColumnError(context: RunContext, error: NoviError): NoviError {
+  const source = error.details?.nativeSource;
+  const index = error.details?.nativeColumn;
+  if (typeof source !== "number" || typeof index !== "number") return error;
+  const read = context.statement?.native?.find((r) => r.sources.includes(source));
+  const column = read?.columns[index];
+  const now = baseTypeSchema.safeParse(error.details?.nativeType);
+  if (!read || !column || !now.success) return error;
+  if (read.id === VIEW_SOURCE) return expired();
+  return columnRefusal(context.graph?.questions.get(read.id)?.row, { column, now: now.data });
 }
 
 /**
@@ -2503,8 +2575,8 @@ function inputKept(kept: Kept): Kept {
  * throws without describing it, starting or while its rows arrive, is the
  * data source's (`sourceError`).
  */
-async function reach(work: () => Promise<RunHandle>): Promise<RunHandle> {
-  let handle: RunHandle;
+async function reach(work: () => Promise<CheckedHandle>): Promise<CheckedHandle> {
+  let handle: CheckedHandle;
   try {
     handle = await work();
   } catch (error) {
@@ -3058,7 +3130,7 @@ export async function publicError(context: RunContext, error: unknown): Promise<
   // A window that skips rows, which the engine could not reach within what it gives one
   // statement: the reading's own refusal, whatever the engine.
   if ((context.window?.built.offset ?? 0) > 0 && isExhausted(error)) return outOfReach();
-  const failure = placeInText(context, error);
+  const failure = placeInText(context, dynamicColumnError(context, error));
   // Where a source is (its host, port, database, or file) is for administrators.
   if (failure.code === "datasource-unavailable" && !context.env.scope.checker.isAdmin) {
     return new NoviError(
