@@ -7,7 +7,7 @@ import { sharedExecutions } from "../src/db/schema.ts";
 import { systemSubject } from "../src/identity/subject.ts";
 import { runQuery } from "../src/pipeline/run.ts";
 import { scopeFor } from "../src/pipeline/scope.ts";
-import { type Cluster, startCluster } from "./support/cluster.ts";
+import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
 import { opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
 
 /**
@@ -23,6 +23,44 @@ afterEach(async () => {
   await cluster?.stop();
   cluster = null;
 });
+
+it.each(CLUSTER_DATABASES)(
+  "reports a queue on the other server independently of whether its clock is paused (%s)",
+  {
+    timeout: 60_000,
+  },
+  async (database) => {
+    cluster = await startCluster({ database, servers: 2, statementLimit: 2 });
+    const [here, there] = cluster.servers.map((server) => server.novi.services.pipeline.claims);
+    if (!here || !there) throw new Error("No claims.");
+    const deadline = Date.now() + 60_000;
+    const key = "a run giving back its turn";
+    const claim = await here.claim(key, cluster.datasourceId, deadline);
+    if (!claim) throw new Error("No claim.");
+    const states: string[] = [];
+    const pending = there.wait(key, {
+      deadline,
+      signal: new AbortController().signal,
+      onState: (state, paused) => states.push(`${state} ${paused}`),
+    });
+    try {
+      await waitFor(() => states.length === 1);
+      expect(states.at(-1)).toBe("waiting true");
+      await claim.running(deadline, "waiting");
+      await waitFor(() => states.length === 2);
+      expect(states.at(-1)).toBe("waiting false");
+      await claim.running(deadline);
+      await waitFor(() => states.length === 3);
+      expect(states.at(-1)).toBe("running false");
+      await claim.waiting();
+      await waitFor(() => states.length === 4);
+      expect(states.at(-1)).toBe("waiting true");
+    } finally {
+      await claim.abandon();
+      await pending;
+    }
+  },
+);
 
 describe("a run refused for a reason of its own", () => {
   it("is refused alone; the runs sharing its statement are answered", {

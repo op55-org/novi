@@ -272,15 +272,18 @@ export class ServerRoom implements RunRoom {
     const byDeadline = untilDeadline < budget.left;
     const limit = Math.max(0, Math.min(budget.left, untilDeadline));
     try {
-      this.#options.onWait?.();
-      await budget.spend(() => hold.grow(want, signal, performance.now() + limit));
+      await budget.spend(() => {
+        const growth = hold.grow(want, signal, performance.now() + limit);
+        // A growth can be granted in the call itself. Report a wait only if it queued.
+        if (hold.bytes < want) this.#options.onWait?.();
+        return growth;
+      });
+      this.#options.onRun?.();
     } catch (error) {
       if (!(error instanceof MemoryRefusal)) throw error;
       if (error.why === "waited" && byDeadline) throw stoppedError("timeout");
       this.#refusal = { again: error.why !== "waited", started: true, error };
       throw error;
-    } finally {
-      this.#options.onRun?.();
     }
   }
 

@@ -63,7 +63,7 @@ async function runOne(
   await stream.emit(
     key === undefined ? { type: "started", runId } : { type: "started", runId, key },
   );
-  stream.state(slot, "running");
+  stream.state(slot, "waiting");
   try {
     const held = await runHeld(
       { ...env, progress: (state) => stream.state(slot, state) },

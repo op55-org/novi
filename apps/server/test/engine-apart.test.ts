@@ -723,17 +723,12 @@ describe("a run’s wait budget", { timeout: 60_000 }, () => {
   );
 });
 
-it("reports waiting for room and again at the source until the engine starts", async () => {
-  await limit(1);
+async function observedQuery(signal: AbortSignal, states: string[]) {
   const { services } = server;
-  const { memory, gate, limits } = services.pipeline;
-  const signal = new AbortController().signal;
   const uid = (await a.me()).user.id;
   const subject = await loadUserSubject(services.db, uid, null);
   if (!subject) throw new Error("Missing person");
-  const all = await memory.reserve("earlier", limits.heldResultBytes, signal);
-  const states: string[] = [];
-  const pending = runQuery(
+  return runQuery(
     {
       services,
       subject,
@@ -748,6 +743,40 @@ it("reports waiting for room and again at the source until the engine starts", a
       source: { type: "query", query: query("wait_after_room") },
     },
   );
+}
+
+it("reports waiting again while a running statement needs more room", async () => {
+  const { memory, limits } = server.services.pipeline;
+  const signal = new AbortController().signal;
+  // A first grant smaller than the one row, with all other room already taken.
+  const earlier = await memory.reserve("earlier", limits.heldResultBytes - 1, signal);
+  const grant = vi
+    .spyOn(memory, "firstPlace")
+    .mockImplementation((person, _, arrival) => memory.place(person, 1, arrival));
+  const states: string[] = [];
+  const pending = observedQuery(signal, states);
+  try {
+    await inRounds(
+      () => memory.growing,
+      (n) => n === 1,
+      "No growth wait",
+    );
+    expect(states).toEqual(["waiting", "running", "waiting"]);
+  } finally {
+    earlier.release();
+    grant.mockRestore();
+    await pending;
+  }
+  expect(states).toEqual(["waiting", "running", "waiting", "running"]);
+});
+
+it("reports waiting for room and again at the source until the engine starts", async () => {
+  await limit(1);
+  const { memory, gate, limits } = server.services.pipeline;
+  const signal = new AbortController().signal;
+  const all = await memory.reserve("earlier", limits.heldResultBytes, signal);
+  const states: string[] = [];
+  const pending = observedQuery(signal, states);
   let second: (() => void) | undefined;
   try {
     await inRounds(
@@ -755,7 +784,7 @@ it("reports waiting for room and again at the source until the engine starts", a
       (n) => n === 1,
       "No first room wait",
     );
-    expect.soft(states.at(-1)).toBe("waiting");
+    expect.soft(states).toEqual(["waiting"]);
     second = await gate.enter(
       { source: { id: source, limit: 1 }, userId: "other", workClass: "question" },
       { signal },
@@ -766,14 +795,15 @@ it("reports waiting for room and again at the source until the engine starts", a
       (n) => n === 1,
       "No place wait",
     );
-    expect(states.at(-1)).toBe("waiting");
+    expect(states).toEqual(["waiting"]);
   } finally {
     all.release();
     second?.();
     await pending;
   }
-  expect(states.at(-1)).toBe("running");
+  expect(states).toEqual(["waiting", "running"]);
 });
+
 function held(client: TestClient, marker: string) {
   const hold = holds.hold({ at: "rows", text: new RegExp(marker) });
   return { ...hold, result: ask(client, marker) };

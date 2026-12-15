@@ -28,12 +28,10 @@ import type { SecretBox } from "../platform/secret-box.ts";
  *   it has runs waiting, and looks at the claim when signalled (`LISTEN`)
  *   and at a bounded interval: `pollMs`, or `fastPollMs` while signals do
  *   not reach it. Its runs leave on their own deadlines, whose time does
- *   not run while the claim's runner waits for its turn (status
- *   `waiting`), as a run's does not while its own execution waits: the
- *   runner says `waiting` whenever its own runs' time is stopped (for its
- *   place at the source, for its result's first room, for its whole
- *   limit), and signals each change. When
- *   the claim has lapsed or was given up, the waiter claims the key itself.
+ *   not run while the runner's clock is stopped (an infinite deadline).
+ *   A claim says `waiting` in every queue, even where time runs, and
+ *   signals each change. When the claim has lapsed or was given up, the
+ *   waiter claims the key itself.
  * - **The outcome.** The runner stores its result where every server reads
  *   it and marks the claim done with that entry, in one transaction that
  *   happens only while its token still holds the claim (`ClaimedWrite`): a
@@ -85,11 +83,11 @@ export class ClaimLost extends Error {}
 /** A claim this server holds. */
 export interface Claim {
   /**
-   * Says the statement's run has its turn and its time runs (waiters
-   * report it, and their own time runs), up at `deadline` (`Date.now()`
-   * milliseconds). Each change is written in the order it was said.
+   * Its time runs, up at `deadline` (`Date.now()` milliseconds). A driver
+   * waiting for a connection or for more room can still be on the clock.
+   * Each change is written in the order it was said.
    */
-  running(deadline: number): Promise<void>;
+  running(deadline: number, state?: RunState): Promise<void>;
   /**
    * Says its run waits for a turn again with its time stopped (for its
    * result's room): waiters' time stops too, and its lease is not held to
@@ -141,13 +139,14 @@ export interface RemoteWaiter {
    * for its turn.
    */
   deadline: number;
-  onState?: ((state: RunState) => void) | undefined;
+  onState?: ((state: RunState, paused: boolean) => void) | undefined;
 }
 
 interface Watched {
   resolve(outcome: Outcome): void;
-  onState?: ((state: RunState) => void) | undefined;
+  onState?: ((state: RunState, paused: boolean) => void) | undefined;
   state: RunState | null;
+  paused: boolean;
 }
 
 /** A claim this server holds: its token, and what its runs learned (`Claim.reserved`). */
@@ -255,7 +254,9 @@ export class Claims {
       claimToken: token,
       status: "waiting" as const,
       leaseExpiresAt: this.#leaseUntil(deadline),
-      deadlineAt: this.#deadlineAt(deadline),
+      // Until a turn is granted its time is stopped. A finite deadline
+      // distinguishes waiting on the clock from waiting with time stopped.
+      deadlineAt: sql`'infinity'::timestamptz`,
       entryId: null,
       error: null,
       finishedAt: null,
@@ -310,7 +311,7 @@ export class Claims {
     const open = and(mine, inArray(sharedExecutions.status, ["waiting", "running"]));
     // What the claim last said of its run, and the writes that say it, one after another: a
     // run that waits and goes on again within one write is never left saying the earlier.
-    let said: { status: "waiting" } | { status: "running"; deadline: number } = {
+    let said: { status: RunState; deadline?: number } = {
       status: "waiting",
     };
     let saying: Promise<void> = Promise.resolve();
@@ -330,13 +331,13 @@ export class Claims {
       return saying;
     };
     return {
-      running: (deadline) => {
-        if (said.status === "running" && said.deadline === deadline) return saying;
-        return say({ status: "running", deadline }, () =>
+      running: (deadline, state = "running") => {
+        if (said.status === state && said.deadline === deadline) return saying;
+        return say({ status: state, deadline }, () =>
           this.#db
             .update(sharedExecutions)
             .set({
-              status: "running",
+              status: state,
               // What is left of its time when this is written, not when it was said.
               deadlineAt: this.#deadlineAt(deadline),
               leaseExpiresAt: this.#leaseUntil(deadline),
@@ -345,13 +346,14 @@ export class Claims {
         );
       },
       waiting: () => {
-        if (said.status === "waiting") return saying;
+        if (said.deadline === undefined) return saying;
         const { leaseMs } = this.#membership.timing;
         return say({ status: "waiting" }, () =>
           this.#db
             .update(sharedExecutions)
             .set({
               status: "waiting",
+              deadlineAt: sql`'infinity'::timestamptz`,
               leaseExpiresAt: sql`now() + make_interval(secs => ${leaseMs / 1000})`,
             })
             .where(open),
@@ -490,18 +492,19 @@ export class Claims {
             finish();
             resolve(outcome);
           },
-          onState: (state) => {
-            if (state === "waiting" && stoppedAt === null) {
+          onState: (state, paused) => {
+            if (paused && stoppedAt === null) {
               stoppedAt = Date.now();
               clearTimeout(timer);
-            } else if (state === "running" && stoppedAt !== null) {
+            } else if (!paused && stoppedAt !== null) {
               deadline += Date.now() - stoppedAt;
               stoppedAt = null;
               limit();
             }
-            waiter.onState?.(state);
+            waiter.onState?.(state, paused);
           },
           state: null,
+          paused: false,
         };
         const onAbort = () => {
           finish();
@@ -541,12 +544,14 @@ export class Claims {
       error: string | null;
       token: string;
       live: boolean;
+      paused: boolean;
     }[];
     try {
       rows = await this.#db
         .select({
           key: sharedExecutions.key,
           status: sharedExecutions.status,
+          paused: sql<boolean>`not isfinite(${sharedExecutions.deadlineAt})`,
           entryId: sharedExecutions.entryId,
           error: sharedExecutions.error,
           token: sharedExecutions.claimToken,
@@ -575,9 +580,10 @@ export class Claims {
         watched.resolve({ type: "free" });
       } else {
         const state: RunState = row.status === "running" ? "running" : "waiting";
-        if (state !== watched.state) {
+        if (state !== watched.state || row.paused !== watched.paused) {
           watched.state = state;
-          watched.onState?.(state);
+          watched.paused = row.paused;
+          watched.onState?.(state, row.paused);
         }
       }
     }
@@ -624,8 +630,7 @@ export class Claims {
     await this.#db
       .update(sharedExecutions)
       .set({
-        leaseExpiresAt: sql`case when ${sharedExecutions.status} = 'waiting' then now() + ${lease}
-          else least(now() + ${lease}, ${sharedExecutions.deadlineAt} + ${lease}) end`,
+        leaseExpiresAt: sql`least(now() + ${lease}, ${sharedExecutions.deadlineAt} + ${lease})`,
       })
       .where(
         and(

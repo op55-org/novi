@@ -1894,9 +1894,9 @@ async function obtain(
       .wait(key, {
         signal: control.signal,
         deadline: context.deadline,
-        onState: (state) => {
+        onState: (state, paused) => {
           control.setState(state);
-          if (state === "waiting") stop.resume ??= control.pause();
+          if (paused) stop.resume ??= control.pause();
           else {
             stop.resume?.();
             stop.resume = null;
@@ -2015,7 +2015,7 @@ async function runClaimed(
   // go on with them: for its place at the source, its result's first room, its whole limit.
   control.watchClock({
     stopped: () => void claim.waiting(),
-    restarted: () => void claim.running(context.deadline),
+    timed: (state) => void claim.running(context.deadline, state),
   });
   // What was learned is the execution's on whichever server it runs: each takes the other's.
   if (claim.reserved) control.learned.reserved = true;
@@ -2253,7 +2253,7 @@ async function executeStatement(
   let pool: PoolLease | undefined;
   try {
     // The claim's deadline moves with the run's, past its waits for a turn.
-    await claim?.running(context.deadline);
+    await claim?.running(context.deadline, "waiting");
     const started = performance.now();
     const linger = (stopped: Parameters<NonNullable<RunOptions["lingering"]>>[0]) =>
       lingering.push(

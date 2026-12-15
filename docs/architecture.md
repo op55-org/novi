@@ -2651,18 +2651,20 @@ place or its source's, its result's first grant, a place to combine, or a
 turn of one of its inputs. A result waiting to grow is not waiting for a
 turn: its statement runs (Results held, above).
 
-- The time stops when the wait begins, for every run waiting on that
-  execution (`ExecutionControl.pause` in `pipeline/executions.ts`), and
-  for a run on another server waiting on it while its runner waits (the
-  claim's status is `waiting`). A runner's claim follows its execution's
-  clock (`ExecutionControl.watchClock`): it says `waiting` at each stop
-  (for a place, a first grant, its whole limit) and `running`, with the
-  run's moved deadline, when time runs again, each written in the order
-  it happened and signalled, so a run waiting elsewhere stops and starts
-  its time when it hears, or at its next look where signals do not reach
-  it. When the wait ends, each run's time limit
-  is armed again with what it had left. A run that joins an execution
-  during a wait starts with its time stopped.
+- Progress begins at `waiting`. The execution tells its readers
+  `running` when the driver has its connection and room, and
+  `waiting` again when it queues for a place, a host or room.
+  An offer of room alone leaves it waiting.
+- The time stops when a turn wait begins, for every run waiting
+  on that execution (`ExecutionControl.pause` in
+  `pipeline/executions.ts`). The runner publishes progress and clock
+  changes together on the claim. A stopped clock has no deadline
+  until it resumes (`deadline_at` is PostgreSQL's `infinity`).
+  The claim still requires heartbeats. Waiting for a pool turn,
+  a host apart or more room for rows has a finite deadline.
+  A server waiting on the claim follows both changes when signalled
+  or at its next poll. A run joining during a pause starts stopped.
+  Each run resumes with the time it had left.
 - A statement that starts after a wait has the time left from when it
   began to run.
 - A question over several data sources stops while any of its inputs, or
