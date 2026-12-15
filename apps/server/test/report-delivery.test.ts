@@ -11,8 +11,18 @@ import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
 import { accessFor } from "../src/access/checker.ts";
 import { reportSubject } from "../src/access/subscriptions.ts";
-import { auditEvents, deliveries, questions, rateLimits } from "../src/db/schema.ts";
+import { emailMessage } from "../src/channels/email-message.ts";
+import {
+  auditEvents,
+  dashboardCards,
+  dashboardTabs,
+  deliveries,
+  questions,
+  rateLimits,
+} from "../src/db/schema.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
+import { reportMessage } from "../src/subscriptions/message.ts";
+import { Pictures } from "../src/subscriptions/pictures.ts";
 import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
 import { buildSampleWorld } from "./support/sample-world.ts";
 import { changePerson } from "./support/server.ts";
@@ -311,4 +321,129 @@ test("a non-admin owner gets totals only while Admin gets the reasons", async ({
   const [mine] = await analyst.ok(routes.list, {});
   expect(mine?.result).toBe("0 of 1 sent.");
   expect((await admin.ok(routes.all, {}))[0]?.result).toMatch(/stopped receiving/i);
+});
+test("a registered channel chooses its destination, test and format and closes once", async ({
+  services,
+  admin,
+  save,
+  send,
+  relay,
+}) => {
+  const seen: string[] = [];
+  services.channels = new Map([
+    [
+      "example",
+      {
+        id: "example",
+        name: "Example",
+        form: { sections: [{ controls: [{ key: "name", kind: "text", label: "Name" }] }] },
+        resetOn: [],
+        check: (v) => v,
+        destination: (person) => person.userId,
+        async test(_value, admin) {
+          seen.push(`tested ${admin.userId}`);
+        },
+        open() {
+          seen.push("opened");
+          return {
+            async send(target, { report }) {
+              expect(report).not.toHaveProperty("html");
+              seen.push(`sent ${target}`);
+            },
+            close() {
+              seen.push("closed");
+            },
+          };
+        },
+      },
+    ],
+  ]);
+  await admin.ok(routes.test, { body: { id: "example", revision: 0, value: { name: "one" } } });
+  await send(await save({ channel: "example" }));
+  expect(seen).toEqual([
+    expect.stringMatching(/^tested /),
+    "opened",
+    expect.stringMatching(/^sent /),
+    expect.stringMatching(/^sent /),
+    "closed",
+  ]);
+  expect(relay.messages).toHaveLength(1);
+});
+
+test("dashboard text, label destinations and date ranges survive delivery", async ({
+  services,
+  spec,
+  db,
+  owner,
+  ids,
+}) => {
+  const person = await loadUserSubject(db, owner, null);
+  if (!person) throw new Error();
+  const tabId = newId(),
+    dashboardId = ids.dashboard;
+  const hostile = [
+    '"><img src=x onerror=1>',
+    '</text><image href="/etc/hosts"/><text>',
+    "'onmouseover='x",
+    "</td><script>1</script>",
+    "]]><svg onload=1>",
+    "&lt;already&gt; &amp;",
+    "javascript:alert(1)",
+    '<a href="https://evil.example">click</a>',
+    '=HYPERLINK("x")',
+    "override \u202eevil\u202c",
+  ].join(" ");
+  await db
+    .insert(dashboardTabs)
+    .values({ id: tabId, dashboardId, position: 0, name: hostile.slice(0, 60) });
+  await db
+    .update(dashboardCards)
+    .set({ tabId, overrides: { title: hostile } })
+    .where(eq(dashboardCards.dashboardId, dashboardId));
+  for (const [index, kind] of (["text", "heading", "link"] as const).entries())
+    await db.insert(dashboardCards).values({
+      id: newId(),
+      dashboardId,
+      kind,
+      tabId,
+      x: 0,
+      y: 90 + index,
+      w: 8,
+      h: 1,
+      overrides: {},
+      wiring: [],
+      content:
+        kind === "link"
+          ? { title: hostile, url: "https://destination.example.org/path" }
+          : { text: hostile },
+    });
+  const { signal } = new AbortController();
+  const pictures = new Pictures(signal);
+  const report = await reportMessage(
+    services,
+    person,
+    {
+      ...spec,
+      item: { kind: "dashboard", id: dashboardId },
+      tabId,
+      parameters: {
+        status: hostile.slice(0, 25),
+        created: { type: "absolute", from: "2024-01-01", to: "2025-01-01" },
+      },
+    },
+    hostile,
+    newId(),
+    Date.now(),
+    signal,
+    pictures,
+  ).finally(() => pictures.close());
+  const message =
+    report &&
+    emailMessage(
+      { report, id: newId(), token: "secret", origin: services.config.site.origin },
+      "reports@example.org",
+    );
+  expect(message?.html).not.toMatch(/<script|<img src=x|<image|<svg|<a href="https:\/\/evil/);
+  expect(message?.html).toContain("</a> (destination.example.org)");
+  expect(message?.subject).toContain("Jan 1, 2024");
 });

@@ -1,34 +1,14 @@
-import { fileURLToPath } from "node:url";
 import {
   NoviError,
-  newId,
   type Parameter,
   REPORT_LIMITS,
-  type ResultSet,
   type SubscriptionSpec,
   tagParameter,
   type Visualization,
 } from "@novi/core";
-import {
-  builtinVisualizations,
-  createVisualizationRegistry,
-  drawPicture,
-  drawsAsPicture,
-  drawVisualization,
-  escapeText,
-  gridModelOptions,
-  noticeTexts,
-  pivotModelOptions,
-  toHercegTable,
-  upgradeSettings,
-  type VisualizationRegistry,
-} from "@novi/viz";
-import { Resvg } from "@resvg/resvg-js";
-import { createGridModel } from "herceg/grid/model";
-import { createPivotGridModel } from "herceg/grid/pivot";
+import { valueWords } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
 import { reportSubject } from "../access/subscriptions.ts";
-import type { Message } from "../channels/registry.ts";
 import { getDashboard } from "../content/dashboards.ts";
 import { getQuestion } from "../content/questions.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -36,93 +16,23 @@ import { subscriptionCsv } from "../pipeline/download.ts";
 import { wiringOf } from "../pipeline/operations.ts";
 import { type RunEnvironment, type RunSpec, runHeld } from "../pipeline/run.ts";
 import { QueryScope } from "../pipeline/scope.ts";
+import { readInstanceSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
 import { tooManyCards } from "./items.ts";
+import type { Answer, Pictures } from "./pictures.ts";
 
-const fontFiles = ["latin", "latin-ext"].map((part) =>
-  fileURLToPath(
-    new URL(`../../fonts/atkinson-hyperlegible-next-${part}-wght-normal.ttf`, import.meta.url),
-  ),
-);
-const paragraph = (s: string) => `<p>${escapeText(s)}</p>`;
-const link = (url: string, text: string) =>
-  `<a style="color:#0b5c66" href="${escapeText(url)}">${escapeText(text)}</a>`;
-
-/** The same static picture and grid cells that the app writes, with local fonts only. */
-export async function answerPart(
-  registry: VisualizationRegistry,
-  title: string,
-  result: ResultSet,
-  choice: Visualization,
-) {
-  if (!result.rowCount) return { text: "No rows match.", html: paragraph("No rows match.") };
-  const context = {
-    theme: "light" as const,
-    locale: "en-US",
-    width: 640,
-    height: 360,
-    timeZone: result.timeZone,
-    mode: "static" as const,
-  };
-  const drawn = await drawVisualization(registry, result, choice, context);
-  const { drawing, type } = drawn;
-  if (drawsAsPicture(drawing)) {
-    const impl = await registry.load(type);
-    const picture = drawPicture(
-      impl,
-      type,
-      result,
-      upgradeSettings(impl, choice.settings, choice.version),
-      { ...context, title },
-      drawn.stats,
-    );
-    const font = "Atkinson Hyperlegible Next";
-    const content = new Resvg(picture.svg, {
-      font: { fontFiles, loadSystemFonts: false, defaultFontFamily: font, sansSerifFamily: font },
-      logLevel: "off",
-    })
-      .render()
-      .asPng();
-    const cid = `${newId()}@novi.invalid`;
-    const text = [
-      drawing.kind === "tile" ? "" : `${result.rowCount} rows. Open in Novi to see the chart.`,
-      picture.description,
-    ]
-      .filter(Boolean)
-      .join("\n");
-    return {
-      text,
-      html: `<img src="cid:${cid}" alt="${escapeText([title, text].join(" "))}" width="560" style="display:block;width:100%;height:auto">`,
-      file: { cid, filename: "chart.png", contentType: "image/png", content },
-    };
-  }
-  if (drawing.kind !== "grid" && drawing.kind !== "pivot")
-    throw new NoviError("unsupported", "Open in Novi to see this visualization.");
-  const table = toHercegTable(result);
-  const model =
-    drawing.kind === "grid"
-      ? createGridModel(gridModelOptions(drawing, table))
-      : createPivotGridModel(pivotModelOptions(drawing, table));
-  try {
-    const lines = [model.columnLayout.map((c) => c.title)];
-    const shown = Math.min(model.rowCount, REPORT_LIMITS.tableRows);
-    for (let row = 0; row < shown; row++)
-      lines.push(model.columnLayout.map((_, i) => model.cellAt(row, i).text));
-    const cells = lines
-      .map((line, i) => {
-        const tag = i ? "td" : "th";
-        return `<tr>${line.map((t) => `<${tag} style="padding:6px;text-align:left;border-bottom:1px solid #d8dfde;overflow-wrap:anywhere">${escapeText(t)}</${tag}>`).join("")}</tr>`;
-      })
-      .join("");
-    const notes = noticeTexts(drawn.notices);
-    if (shown < model.rowCount) notes.unshift(`${model.rowCount - shown} more rows`);
-    return {
-      text: [...lines.map((l) => l.join(" | ")), ...notes].join("\n"),
-      html: `<table style="border-collapse:collapse;width:100%;font-size:14px">${cells}</table>${notes.map(paragraph).join("")}`,
-    };
-  } finally {
-    model.dispose();
-  }
+/** The authorized parts of one person's report, in reading order. */
+export interface Report {
+  name: string;
+  title: string;
+  owner: string;
+  open: string;
+  parts: (
+    | Answer
+    | { kind: "heading" | "text"; text: string }
+    | { kind: "link"; url: string; label: string }
+    | { kind: "csv"; content: Buffer }
+  )[];
 }
 
 /** One recipient, one query scope. An unavailable question contributes no title. */
@@ -132,13 +42,11 @@ export async function reportMessage(
   spec: SubscriptionSpec,
   owner: string,
   sending: string,
-  id: string,
-  token: string,
   now: number,
   signal: AbortSignal,
-  registry = createVisualizationRegistry(builtinVisualizations()),
+  pictures: Pictures,
   attachments = new Map<string, Buffer>(),
-): Promise<Message | null> {
+): Promise<Report | null> {
   // Opening the item alone grants no runs. Freeze the revisions from its visible cards before reading any rows.
   const subject = reportSubject(person, sending, spec.item);
   const checker = accessFor(services, subject);
@@ -152,17 +60,10 @@ export async function reportMessage(
       signal,
     };
   };
-  const files: Message["files"] = [];
-  const text: string[] = [],
-    html: string[] = [];
-  const say = (s: string) => {
-    text.push(s);
-    html.push(paragraph(s));
-  };
-  const title = (s: string) => {
-    text.push(s);
-    html.push(`<h2 style="font-size:18px;margin:24px 0 8px">${escapeText(s)}</h2>`);
-  };
+  const parts: Report["parts"] = [];
+  const say = (text: string) => parts.push({ kind: "text", text });
+  const title = (text: string) => parts.push({ kind: "heading", text });
+  const zone = (await readInstanceSettings(services.db)).reportTimeZone;
   let success = 0,
     attempts = 0;
   const answer = async (
@@ -182,13 +83,17 @@ export async function reportMessage(
         ...extra,
       });
       try {
-        const part = await answerPart(registry, name, held.result, choice);
-        if (part.file) text.push(name);
-        else if (spec.item.kind === "dashboard") title(name);
-        text.push(part.text);
-        html.push(part.html);
-        if (part.file) files.push(part.file);
+        const part = held.result.rowCount
+          ? await pictures.answer({ title: name, result: held.result, choice, locale: "en" })
+          : null;
+        if (part?.kind !== "picture" && spec.item.kind === "dashboard") title(name);
+        if (part) parts.push(part);
+        else say("No rows match.");
         success++;
+      } catch {
+        signal.throwIfAborted();
+        title(name);
+        say("This picture could not be drawn. Open the question in Novi to see the answer.");
       } finally {
         held.release();
       }
@@ -214,7 +119,7 @@ export async function reportMessage(
     if (success && spec.csv) {
       try {
         const content = await subscriptionCsv(env, q.id, spec.parameters, attachments);
-        if (content) files.push({ filename: "answer.csv", contentType: "text/csv", content });
+        if (content) parts.push({ kind: "csv", content });
         else say("The CSV exceeds 5 MB. Download the rows in Novi.");
       } catch {
         signal.throwIfAborted();
@@ -259,22 +164,19 @@ export async function reportMessage(
       } else if (c.kind === "link") {
         const label = c.title ?? c.url;
         if (/^(https?:|mailto:)/i.test(c.url)) {
-          text.push(`${label} ${c.url}`);
-          html.push(`<p>${link(c.url, label)}</p>`);
+          parts.push({ kind: "link", url: c.url, label });
         } else say(label);
       } else if (c.kind === "heading") title(c.text);
       else say(c.text);
     }
   }
-  if (!success && (attempts || !text.length)) return null;
+  if (!success && (attempts || !parts.length)) return null;
   if (Object.keys(spec.parameters).some((id) => !parameters.some((p) => p.id === id))) return null;
   const filters = parameters.flatMap((p) => {
     const v = Object.hasOwn(spec.parameters, p.id) ? spec.parameters[p.id] : p.default;
-    return v == null
-      ? []
-      : [
-          `${p.name} ${Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v)}`,
-        ];
+    if (v == null) return [];
+    const words = valueWords(p, v, zone);
+    return words ? [`${p.name} ${words}`] : [];
   });
   if (Object.keys(spec.parameters).length)
     url.searchParams.set("~values", JSON.stringify(spec.parameters));
@@ -282,17 +184,5 @@ export async function reportMessage(
     .join(" · ")
     .replace(/[\r\n]+/g, " ")
     .slice(0, 300);
-  const stop = `${services.config.site.origin}/unsubscribe#${token}`;
-  const reason = `${owner} subscribed you to ${name}.`;
-  const open = url.href;
-  return {
-    id,
-    subject: subjectLine,
-    files,
-    unsubscribe: `${services.config.site.origin}/unsubscribe?token=${token}`,
-    text: [subjectLine, ...text, `Open in Novi ${open}`, `${reason} Stop receiving ${stop}`].join(
-      "\n\n",
-    ),
-    html: `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;color:#10262b;background:white;font:16px/1.45 Arial,sans-serif"><main style="max-width:560px;margin:auto;padding:20px;overflow-wrap:anywhere"><h1 style="font-size:22px">${escapeText(subjectLine)}</h1>${html.join("")}<p>${link(open, "Open in Novi")}</p><p style="color:#51666b;font-size:13px">${escapeText(reason)} ${link(stop, "Stop receiving")}</p></main></body></html>`,
-  };
+  return { name, title: subjectLine, owner, open: url.href, parts };
 }

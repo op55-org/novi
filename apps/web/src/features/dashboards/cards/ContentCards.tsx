@@ -1,4 +1,4 @@
-import { newId } from "@novi/core";
+import { linkDestination, newId } from "@novi/core";
 import { Copy, Link2, Pencil, Trash2 } from "lucide-react";
 import { type FormEvent, memo, useCallback, useState } from "react";
 import { t } from "../../../i18n/index.ts";
@@ -210,6 +210,7 @@ export const LinkCard = memo(function LinkCard({ card, editing, onPlace }: Conte
         <div className="dash-card__link">
           <Link2 aria-hidden />
           {editing ? <span>{label}</span> : <ExternalLink href={card.url}>{label}</ExternalLink>}
+          {card.title ? <span>({linkDestination(card.url)})</span> : null}
         </div>
       </CardFrame>
       {changing ? (

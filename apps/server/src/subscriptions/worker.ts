@@ -1,8 +1,6 @@
 import { NoviError, newId, REPORT_LIMITS } from "@novi/core";
-import { builtinVisualizations, createVisualizationRegistry } from "@novi/viz";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { deliveryPerson } from "../access/subscriptions.ts";
-
 import { configured, messagePlace } from "../channels/settings.ts";
 import type { Executor } from "../db/database.ts";
 import {
@@ -20,6 +18,7 @@ import { hashToken } from "../platform/tokens.ts";
 import type { Services } from "../services.ts";
 import { pauseReason, recipients, tooManyRecipients } from "./items.ts";
 import { reportMessage } from "./message.ts";
+import { Pictures } from "./pictures.ts";
 import { dueSubscriptions, finishSending, type Unsent } from "./schedule.ts";
 
 /** The attempt number is monotone under the queue's lock, even after a suspension. */
@@ -42,7 +41,6 @@ async function current(db: Executor, run: JobRun) {
 
 /** One job may have several attempts. Never hold a transaction across a query or a handoff. */
 export function registerReports(services: Services) {
-  const registry = createVisualizationRegistry(builtinVisualizations());
   services.jobs.schedule("due-subscriptions", 30000, () => dueSubscriptions(services));
   services.jobs.register(
     "subscription",
@@ -120,6 +118,7 @@ export function registerReports(services: Services) {
         const { channel, value } = await configured(services, row.spec.channel);
         const attachments = new Map<string, Buffer>();
         const session = channel.open(value, signal);
+        const pictures = new Pictures(signal);
         try {
           for (const person of [...audience.slice(first), ...audience.slice(0, first)]) {
             signal.throwIfAborted();
@@ -148,11 +147,9 @@ export function registerReports(services: Services) {
                 row.spec,
                 owner.name,
                 run.id,
-                deliveryId,
-                token,
                 startedAt.getTime(),
                 signal,
-                registry,
+                pictures,
                 attachments,
               );
             } catch (error) {
@@ -240,6 +237,7 @@ export function registerReports(services: Services) {
           }
         } finally {
           session.close();
+          await pictures.close();
         }
       }
       try {

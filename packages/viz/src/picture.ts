@@ -60,6 +60,8 @@ export interface PictureOptions {
    * Text from a person or a database, written as text.
    */
   title: string;
+  /** A report can set the notices and data time as ordinary text beside the image. */
+  separateNotes?: boolean;
   /** The mode it is drawn in: the one on screen. */
   theme: "light" | "dark";
   /** BCP 47 locale numbers and dates are written in. */
@@ -175,7 +177,7 @@ export function drawPicture(
   const say = wordsOf({ translate: options.translate ?? english(), locale: options.locale });
   const when = dataTime(result, options.locale, say);
   const notesOf = (notices: readonly Notice[]) =>
-    [...noticeTexts(notices), when].map((text) =>
+    (options.separateNotes ? [] : [...noticeTexts(notices), when]).map((text) =>
       wrap(text, inner, NOTE.size, NOTE.weight, measure),
     );
   const notesHeight = (notes: readonly string[][]) =>
@@ -228,7 +230,7 @@ export function drawPicture(
       ` viewBox="0 0 ${width} ${total}" role="img"`,
       ` font-family="${escapeText(STATIC_FONT)}" direction="ltr">`,
       named === "" ? "" : `<title>${escapeText(named)}</title>`,
-      description === "" ? "" : `<desc>${escapeText(description)}</desc>`,
+      options.separateNotes || description === "" ? "" : `<desc>${escapeText(description)}</desc>`,
       `<rect width="${width}" height="${total}" fill="${colors.card}"/>`,
       ...parts,
       "</svg>",

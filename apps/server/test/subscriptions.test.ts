@@ -10,6 +10,7 @@ import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
 import { accessFor } from "../src/access/checker.ts";
 import { maySubscribe, reportSubject } from "../src/access/subscriptions.ts";
+import { emailMessage } from "../src/channels/email-message.ts";
 import {
   auditEvents,
   deliveries,
@@ -23,6 +24,7 @@ import {
 import { isAdministrator, loadUserSubject, type UserSubject } from "../src/identity/subject.ts";
 import { hashToken } from "../src/platform/tokens.ts";
 import { reportMessage } from "../src/subscriptions/message.ts";
+import { Pictures } from "../src/subscriptions/pictures.ts";
 import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
 import { buildSampleWorld } from "./support/sample-world.ts";
 import { smtpServer } from "./support/smtp.ts";
@@ -209,17 +211,29 @@ it("protects headers and markup, escapes formula cells, and never attaches a par
         csv: true,
         schedule: { frequency: "daily", hour: 7, minute: 5 },
       };
-      return reportMessage(
-        services,
-        person,
-        spec,
-        "<script>owner</script>",
-        newId(),
-        newId(),
-        "token",
-        Date.now(),
-        new AbortController().signal,
-      );
+      const { signal } = new AbortController();
+      const pictures = new Pictures(signal);
+      try {
+        const report = await reportMessage(
+          services,
+          person,
+          spec,
+          "<script>owner</script>",
+          newId(),
+          Date.now(),
+          signal,
+          pictures,
+        );
+        return (
+          report &&
+          emailMessage(
+            { report, id: newId(), token: "token", origin: services.config.site.origin },
+            "reports@example.org",
+          )
+        );
+      } finally {
+        await pictures.close();
+      }
     };
     const message = await make(`SELECT '=1+1' AS "=formula", '<img src=x onerror=1>' AS "value"`);
     expect(message?.subject).toContain("Results");

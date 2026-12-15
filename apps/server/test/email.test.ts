@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { newId, subscriptionRoutes as routes } from "@novi/core";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { email } from "../src/channels/email.ts";
+import { emailMessage } from "../src/channels/email-message.ts";
 import { channelConfigs } from "../src/db/schema.ts";
 import { createTestServer } from "./support/server.ts";
 import { smtpServer } from "./support/smtp.ts";
@@ -417,6 +418,37 @@ it("includes both one-click headers over HTTPS", async () => {
     );
     expect(relay.messages[0]).toContain(`List-Unsubscribe: <${url}>`);
     expect(relay.messages[0]).toContain("List-Unsubscribe-Post: List-Unsubscribe=One-Click");
+  } finally {
+    relay.close();
+  }
+});
+
+it("leaves out a part that would exceed the encoded message limit", async () => {
+  const relay = await smtpServer();
+  try {
+    const big = emailMessage(
+      {
+        id: newId(),
+        token: "secret",
+        origin: "http://localhost",
+        report: {
+          name: "Report",
+          title: "Report",
+          owner: "Owner",
+          open: "http://localhost",
+          parts: [{ kind: "csv", content: Buffer.alloc(8 * 1024 * 1024, 97) }],
+        },
+      },
+      settings.from,
+    );
+    await email({ allowedHosts: [] }).send(
+      { ...settings, port: relay.port },
+      to,
+      big,
+      new AbortController().signal,
+    );
+    expect(Buffer.byteLength(relay.messages[0] ?? "")).toBeLessThanOrEqual(10 * 1024 * 1024);
+    expect(relay.messages[0]).toContain("did not fit");
   } finally {
     relay.close();
   }

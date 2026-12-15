@@ -5537,8 +5537,17 @@ compiled, up to one attachment budget in the job's memory.
 The server uses the visualization registry's static light drawing and
 notices. It rasterizes SVG with the packaged Atkinson Hyperlegible Next
 fonts and system fonts disabled. Grids and pivots use the same Herceg
-models as the app. The channel receives an individual message containing
-plain text, HTML, and bytes for inline pictures and any attachment.
+models as the app. Each of two sending slots has at most one drawing
+worker. It accepts results and settings, checks the static markup again
+before rasterizing, and limits drawings to 8 MiB of SVG and 1216 by
+1920 pixels. The sending caches up to 10 MiB of output by a digest of
+the answer, title, locale and settings. The run id, elapsed time and
+cache hit flag have no effect on a drawing. Notices travel as text.
+
+A channel receives the authorized report in reading order, including
+tables, pictures and the link back to the item. It chooses the destination,
+formats the content and supplies a way to stop receiving. Email uses
+one relay connection per sending and reconnects on a disconnect.
 
 ### Scheduling and several servers
 
@@ -5570,8 +5579,8 @@ of the same person can undo the stop.
 ### Channels
 
 The server receives a channel registry. Each channel declares its form,
-which changes invalidate stored secrets, its validator and how to hand
-off one message. A successful test commits a versioned document under
+which changes invalidate stored secrets, its validator, destination, test and how to
+open and close a sending. A successful test commits a versioned document under
 the revision the administrator edited. Secret fields are sealed with the
 channel and field as context. Workers read tested settings at sending
 time. The outbound module checks the host and opens the socket to the

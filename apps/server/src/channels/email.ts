@@ -11,7 +11,8 @@ import { type FormValue, NoviError, newId } from "@novi/core";
 import MailComposer from "nodemailer/lib/mail-composer";
 import SMTPConnection from "nodemailer/lib/smtp-connection";
 import { z } from "zod";
-import type { Channel, Message } from "./registry.ts";
+import { emailMessage, type Message } from "./email-message.ts";
+import type { Channel } from "./registry.ts";
 
 const line = z
   .string()
@@ -135,8 +136,12 @@ export function email(options: RelayOptions) {
     check,
     destination: (person) => person.address,
     open(value, signal) {
-      const relay = openRelay(check(value), options, signal);
-      return { close: relay.close, send: (target, { report }) => relay.send(target, report) };
+      const settings = check(value);
+      const relay = openRelay(settings, options, signal);
+      return {
+        close: relay.close,
+        send: (target, delivery) => relay.send(target, emailMessage(delivery, settings.from)),
+      };
     },
     async test(value, person, signal) {
       const address = this.destination(person);

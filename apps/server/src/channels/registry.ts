@@ -1,15 +1,6 @@
 import type { FormSpec, FormValue } from "@novi/core";
+import type { Report } from "../subscriptions/message.ts";
 import { email } from "./email.ts";
-
-/** One message for one person, with no references to files on the server. */
-export interface Message {
-  id: string;
-  subject: string;
-  text: string;
-  html: string;
-  files: { filename: string; content: Buffer; contentType: string; cid?: string }[];
-  unsubscribe?: string;
-}
 /** Only identity-backed facts are available to choose a destination. */
 export interface DeliveryPerson {
   userId: string;
@@ -21,7 +12,7 @@ export interface DeliveryPerson {
 export interface Sending {
   send(
     target: string,
-    delivery: { id: string; report: Message; token: string; origin: string },
+    delivery: { id: string; report: Report; token: string; origin: string },
   ): Promise<void>;
   close(): void;
 }

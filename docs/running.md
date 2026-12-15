@@ -1595,6 +1595,7 @@ once. A day beyond the end of the month falls on its last day.
 | 120 outgoing attempts per minute across all servers, including tests | Stagger times to suit this and the relay's own limit. |
 | 15 minutes per sending from its first start | Reduce the number of recipients or questions. |
 | 10 displayed rows per table or pivot | Follow the link to see more. |
+| 10 MiB per encoded message | Parts that would exceed the budget are replaced with a note. Check the relay’s own message limit. |
 | 5 MiB per question CSV before transfer encoding | Narrow the filters. The installation's download limits also apply. |
 
 If no server runs at a due time, Novi catches up once when the most

@@ -17,6 +17,7 @@ export const REPORT_LIMITS = {
   lateMs: 6 * 60 * 60_000,
   tableRows: 10,
   csvBytes: 5 * 1024 * 1024,
+  messageBytes: 10 * 1024 * 1024,
   failures: 5,
 } as const;
 const revision = z.int().nonnegative();

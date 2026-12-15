@@ -2010,12 +2010,16 @@ the registry.
 - In `check`, parse the whole form, apply defaults and refuse invalid
   combinations with an actionable `NoviError`. Return only the declared
   fields. The successful test saves exactly that configuration.
-- In `send`, accept one destination and one message. Use its id for
-  retries. Resolve only the destination authorized for this delivery.
-  Read attachments from the supplied bytes. Use the outbound module for
-  every connection, including upgrades. Pass the cancellation signal
-  and a deadline covering resolution through handoff. Verify the original
-  host on a secured socket.
+- In `destination`, choose a reachable destination from the identity
+  facts access supplies. Return null if the evidence is insufficient.
+  Use the same rule in `test` for the administrator testing the form.
+- In `open`, create one sending. Its `send` receives a destination and
+  the authorized report. Format its parts, escape untrusted text, size
+  the finished message and offer a way to stop using the supplied
+  token. Use the delivery id for retries. Its `close` releases resources.
+  Use the outbound module for every connection, including upgrades.
+  Honor the signal, bound silence and total time, and verify the
+  original host on a secured socket.
 - Return after acceptance. Translate failures to safe messages and a
   fixed failure kind. Keep addresses, secrets, protocol replies and
   bodies out of logs. Test against a local stand-in with refusal, time
