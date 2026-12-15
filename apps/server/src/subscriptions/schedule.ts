@@ -189,8 +189,7 @@ export async function finishSending(
   });
   if (!row) return;
   const now = services.clock.now();
-  if (ending === "finished")
-    await advance(services, db, row, now, (await readInstanceSettings(db)).reportTimeZone);
+  await advance(services, db, row, now, (await readInstanceSettings(db)).reportTimeZone);
   const failures =
     ending !== "finished" || unsent.late ? row.failures : delivered || empty ? 0 : row.failures + 1;
   const pause = failures >= REPORT_LIMITS.failures && !row.paused && ending === "finished";

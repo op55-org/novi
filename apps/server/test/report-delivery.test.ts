@@ -665,3 +665,32 @@ test("prefix searches page only peers, group names follow the collection even on
   expect((await find("Builder", "groups")).items).toEqual([]);
   expect((await find("Analyst", "groups")).items).toContainEqual({ id: team.id, name: team.name });
 });
+
+test("an edited schedule that comes due before the first handoff ends also skips once", async ({
+  admin,
+  clock,
+  options,
+  db,
+  save,
+  spec,
+  send,
+  jobs,
+  relay,
+  services,
+}) => {
+  const id = await save();
+  options.received = async () => {
+    options.received = undefined;
+    await admin.ok(routes.save, { body: { edit: { id, revision: 1 }, spec } });
+    clock.advance(6 * 60_000);
+  };
+  await send(id);
+  await dueSubscriptions(services);
+  await jobs.runDue();
+  const events = await db
+    .select()
+    .from(auditEvents)
+    .where(eq(auditEvents.action, "subscription.send"));
+  expect(events.filter((e) => String(e.details.result).includes("Skipped"))).toHaveLength(1);
+  expect(relay.messages).toHaveLength(2);
+});
