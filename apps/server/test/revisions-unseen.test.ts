@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { tables } from "../src/db/schema.ts";
 import { revisionOf, type TestClient } from "./support/server.ts";
+import { smtpServer } from "./support/smtp.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
@@ -47,7 +48,7 @@ import { buildWorld, type World } from "./support/world.ts";
  */
 
 /** What a revision is of, by what a route's path names. */
-type Kind = "collection" | "dashboard" | "question" | "card" | "upload";
+type Kind = "collection" | "dashboard" | "question" | "card" | "upload" | "subscription";
 
 /** A thing a person may not see, and the request a route is sent for it at a revision. */
 interface Thing {
@@ -87,6 +88,17 @@ const SAMPLES: Record<
     input: (thing: Thing, revision: number) => { params: object; body: object };
   }
 > = {
+  "POST /api/v1/subscriptions": {
+    kind: "subscription",
+    input: (thing, revision) => ({
+      params: {},
+      body: { edit: { id: thing.id, revision }, spec: report },
+    }),
+  },
+  "POST /api/v1/subscriptions/:id/change": {
+    kind: "subscription",
+    input: (thing, revision) => ({ params: { id: thing.id }, body: { revision, action: "pause" } }),
+  },
   "POST /api/v1/uploads": {
     kind: "upload",
     input: (thing, revision) => ({
@@ -228,6 +240,7 @@ const SAMPLES: Record<
 };
 
 let world: World;
+let report: api.SubscriptionSpec;
 let viewerPersonal = "";
 let overviewRevision = 1;
 const things: Thing[] = [];
@@ -236,6 +249,40 @@ beforeAll(async () => {
   // Two rows a run, so a window of a table of more reads on past them.
   world = await buildWorld({ rows: true, runLimits: { maxRows: 2 } });
   const { admin, ids } = world;
+  const relay = await smtpServer();
+  try {
+    const [channel] = await admin.ok(api.subscriptionRoutes.channels, {});
+    if (!channel) throw new Error("No delivery channel");
+    await admin.ok(api.subscriptionRoutes.test, {
+      body: {
+        id: channel.id,
+        revision: 0,
+        value: { host: "127.0.0.1", port: relay.port, security: "plain", from: "novi@example.org" },
+      },
+    });
+    report = {
+      version: 1,
+      channel: channel.id,
+      item: { kind: "dashboard", id: ids.dashboard },
+      tabId: null,
+      parameters: {},
+      schedule: { frequency: "daily", hour: 8, minute: 0 },
+      people: [(await admin.me()).user.id],
+      groups: [],
+      csv: false,
+    };
+    const { id } = await admin.ok(api.subscriptionRoutes.save, {
+      body: { edit: null, spec: report },
+    });
+    things.push({
+      kind: "subscription",
+      label: "someone else's subscription",
+      id,
+      revision: async () => 1,
+    });
+  } finally {
+    relay.close();
+  }
   viewerPersonal = (await world.viewer.me()).user.personalCollectionId;
   const board = await admin.ok(dashboardRoutes.create, {
     body: { name: "Finance board", collectionId: ids.finance },

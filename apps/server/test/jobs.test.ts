@@ -427,3 +427,38 @@ describe("deadlines", () => {
     });
   });
 });
+
+it("a kind with its own limit runs beside the default queue and leaves its other work waiting", async () => {
+  const q = queue(),
+    held = blocking(),
+    db = server.services.db;
+  let active = 0,
+    peak = 0,
+    other = false;
+  q.register(
+    "slow",
+    async (payload, run) => {
+      peak = Math.max(++active, peak);
+      await held.handler(payload, run);
+      active--;
+    },
+    { concurrency: 1 },
+  );
+  q.register("other", async () => {
+    other = true;
+  });
+  for (const kind of ["slow", "slow", "other"]) {
+    await q.enqueue(db, { kind });
+    server.clock.advance(1);
+  }
+  const running = q.runDue();
+  try {
+    await held.started;
+    await expect.poll(() => other, { timeout: 1500 }).toBe(true);
+    expect(peak).toBe(1);
+  } finally {
+    held.release();
+    await running;
+  }
+  expect(await running).toBe(3);
+});

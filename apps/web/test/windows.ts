@@ -13,12 +13,14 @@ import type { FixtureTarget, WindowsFixture } from "@novi/viz/fixtures";
 export function windowStream(
   answer: () => Promise<ViewWindowAnswer>,
   signal: AbortSignal | null,
+  heartbeats: readonly RunEvent[] = [],
 ): Response {
   const encoder = new TextEncoder();
   const line = (event: RunEvent) => encoder.encode(`${JSON.stringify(event)}\n`);
   const body = new ReadableStream<Uint8Array>({
     async start(controller) {
       controller.enqueue(line({ type: "started", runId: "window" }));
+      for (const event of heartbeats) controller.enqueue(line(event));
       let events: RunEvent[];
       try {
         events = windowEvents(await answer());

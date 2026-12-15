@@ -4,9 +4,11 @@ import { join } from "node:path";
 import { uploadedFiles } from "@novi/connectors";
 import {
   authRoutes,
+  call,
   col,
   EVERYONE_GROUP_ID,
   publicLinkRoutes,
+  type Query,
   questionRoutes,
   ROOT_COLLECTION_ID,
   uploadRoutes as routes,
@@ -266,7 +268,8 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
     const sqlLink = await makeLink(admin, { kind: "question", id: directSql.id });
     const possible = await makeLink(admin, { kind: "question", id: named.id });
     const check = await preview("admin", "n\n7");
-    expect(check.impact.links?.broken.references).toEqual([explicit.reference, sqlLink.reference]);
+    expect(check.impact.links?.broken.references).toEqual([explicit.reference]);
+    expect(check.impact.links?.atRisk?.references).toEqual([sqlLink.reference]);
     expect(check.impact.links?.uncertain.references).toEqual([possible.reference]);
     await admin.ok(routes.discard, { params: check.params });
     const gain = await preview("analyst", "region,n,internal_note\nSouth,4,secret");
@@ -285,6 +288,8 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
     expect(await answer(guest, live, publicationId, publicationId)).toMatchObject({
       data: [["South"], [4]],
     });
+    for (const link of [live, explicit, sqlLink, possible])
+      await admin.ok(publicLinkRoutes.stop, { params: { id: link.id }, body: { linkRevision: 1 } });
   }, 60000);
   it("keeps a successful file and a failed file independent across a later publication", async () => {
     const a = await prepare(10);
@@ -410,4 +415,218 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
       });
       expect(await readdir(join(folder, "uploads", id))).toEqual(["data"]);
     }, 60000);
+  it("compares each replacement for the sender, administrator and visitor by confirmed name", async () => {
+    const admin = c.client(0, "admin");
+    const sender = c.client(1, "analyst");
+    await sharing(admin);
+    const name = "Freight";
+    const made = await prepare(2, null, "analyst");
+    expect((await made.confirm(1, name)).status).toBe(200);
+    await jobs();
+    const table = (await sender.ok(routes.mine, { query: {} })).tables.find((t) => t.name === name);
+    const { source } = await admin.ok(routes.permissions, {});
+    const host = c.servers[0];
+    if (!table || !source || !host) throw Error("Missing uploaded table");
+    const visitor = new TestClient(host.novi);
+    const base: StructuredQuery = {
+      version: 1,
+      type: "structured",
+      datasourceId: source,
+      source: { type: "table", schema: null, table: name },
+      stages: [{}],
+    };
+    const native = (text: string): Query => ({
+      version: 1,
+      type: "native",
+      language: "sql",
+      text,
+      tags: [],
+      datasourceId: source,
+    });
+    async function create(name: string, query: Query) {
+      return (
+        await admin.ok(questionRoutes.create, {
+          body: { collectionId: ROOT_COLLECTION_ID, name, query },
+        })
+      ).id;
+    }
+    const all = await create("All", base);
+    const star = await create("Star", native('select * from "Freight"'));
+    await runResult(admin, runRoutes.question, { params: { id: star }, body: { fresh: true } });
+    const over = (questionId: string): StructuredQuery => ({
+      ...base,
+      source: { type: "question", questionId },
+    });
+    const ids = [
+      all,
+      await create("Named", { ...base, stages: [{ fields: [col("region"), col("n")] }] }),
+      await create("Nested", over(all)),
+      await create("Joined", {
+        ...base,
+        stages: [
+          {
+            joins: [
+              {
+                alias: "second",
+                source: base.source,
+                strategy: "left",
+                on: call("=", [col("region"), col("region", { join: "second" })]),
+              },
+            ],
+          },
+        ],
+      }),
+      star,
+      await create("Named SQL", native("select region,n from main.freight")),
+      await create("On SQL", over(star)),
+      await create("Alias", native("select *, 7 as extra from Freight")),
+      await create("Count", {
+        ...base,
+        stages: [{ aggregations: [{ name: "Total", expr: call("count", []) }] }],
+      }),
+    ];
+    await create("Computed", native("select * from query_table('Fre' || 'ight')"));
+    const links: Awaited<ReturnType<typeof makeLink>>[] = [];
+    for (const id of ids) links.push(await makeLink(admin, { kind: "question", id }));
+    // Count membership lookups through the public route. Each address
+    // must still be decided even when all nine have the same publisher.
+    let lookups = 0,
+      complete = false;
+    const watch =
+      database === "pglite"
+        ? host.stage.hold((sql) => {
+            if (sql.includes('from "memberships"')) lookups++;
+            return complete;
+          })
+        : undefined;
+    watch?.release();
+    const other =
+      (await admin.ok(routes.manage, { params: { id: table.id } }))?.impact.links?.uncertain
+        .count ?? 0;
+    complete = true;
+    if (watch) expect.soft(lookups).toBeLessThanOrEqual(3);
+    // Columns are in the order of the nine addresses above. SQL can change
+    // shape only at execution, so R warns about either a loss or a refusal.
+    const steps = [
+      ["rows", "region,n\nWest,3", "West", 3, "---------", [], [], []],
+      ["lost", "region\nWest", "West", null, "FBFFRRRR-", [], [], ["n"]],
+      ["returns", "region,n\nWest,95", "West", 95, "----RRRR-", ["n"], [], []],
+      ["renamed", "branch,n\nSouth,8", "South", 8, "---------", ["region"], [], []],
+      [
+        "alias",
+        "region,n,extra,private_note\nEast,4,6,new",
+        "East",
+        4,
+        "-------R-",
+        [],
+        ["private_note"],
+        [],
+      ],
+      ["all replaced", "other\nNorth", null, null, "BBBBRRRR-", [], ["other"], ["region", "n"]],
+    ] as const;
+    let revision = 1;
+    for (const [step, body, region, n, states, shown, privateNames, gone] of steps) {
+      const draft = async (person: "admin" | "analyst") => {
+        const client = person === "admin" ? admin : sender;
+        const { id } = await client.ok(routes.begin, {
+          body: {
+            fileName: "Freight.csv",
+            size: body.length,
+            target: { mode: "replace", id: table.id, revision },
+          },
+        });
+        const params = { id };
+        expect((await sendPart(person === "admin" ? 0 : 1, id, body, person))?.status).toBe(200);
+        await client.ok(routes.finish, { params });
+        const result = await client.ok(routes.preview, {
+          params,
+          body: { header: true, ...(step === "renamed" ? { columns: [{ name: "region" }] } : {}) },
+        });
+        const impact = result.impact;
+        const names = [
+          "All",
+          "Named",
+          "Nested",
+          "Joined",
+          "Star",
+          "Named SQL",
+          "On SQL",
+          "Alias",
+          "Count",
+        ];
+        expect
+          .soft(impact.readers, step)
+          .toMatchObject(
+            person === "admin"
+              ? { names: expect.arrayContaining(names) }
+              : { names: [], others: 9 },
+          );
+        if (person === "admin") expect.soft(impact.possibleSql?.names).toContain("Computed");
+        expect.soft(impact.links, step).toMatchObject({
+          count: links.length + other,
+          columns: {
+            shown,
+            private: privateNames,
+            gone,
+            possible: step === "alias" ? ["extra"] : [],
+            possibleGone: step === "all replaced" ? ["extra"] : [],
+          },
+        });
+        for (const [letter, key] of [
+          ["B", "broken"],
+          ["F", "fewer"],
+          ["R", "atRisk"],
+        ] as const) {
+          const affected = links.filter((_link, index) => states[index] === letter);
+          expect.soft(impact.links?.[key], `${step} ${key}`).toEqual({
+            count: affected.length,
+            references: person === "admin" ? affected.map((l) => l.reference) : [],
+          });
+        }
+        if (step === "lost") {
+          const losses = impact.links?.losses ?? [];
+          expect
+            .soft(losses.map((l) => l.reference))
+            .toEqual(
+              person === "admin"
+                ? links.filter((_link, i) => states[i] === "F").map((l) => l.reference)
+                : [],
+            );
+          for (const entry of losses) expect.soft(entry.columns).toContain("n");
+        }
+        if (person === "analyst")
+          expect.soft(JSON.stringify(impact)).not.toContain(links[0]?.reference ?? "");
+        return { params, token: result.token };
+      };
+      const check = await draft("admin");
+      await admin.ok(routes.discard, { params: check.params });
+      const { params, token } = await draft("analyst");
+      await sender.ok(routes.confirm, { params, body: { name, token } });
+      await jobs();
+      expect((await progress(params.id, 1, "analyst")).stage).toBe("done");
+      revision++;
+      for (const [index, link] of links.entries()) {
+        const { publicationId } = await visitor.ok(visitorRoutes.page, {}, link.options);
+        const actual = await answer(visitor, link, publicationId, publicationId);
+        const values = region === null ? [] : n === null ? [[region]] : [[region], [n]];
+        const unavailable =
+          states[index] === "B" ||
+          (index === 5 && n === null) ||
+          (index === 6 && n === null) ||
+          (index === 7 && step === "alias") ||
+          (index === 4 && !region);
+        const expected =
+          index === 8
+            ? [[1]]
+            : index === 3
+              ? [...values, ...values]
+              : index === 7
+                ? [...values, [7]]
+                : values;
+        expect
+          .soft(typeof actual === "string" ? actual : actual.data, `${step} ${index}`)
+          .toEqual(unavailable ? "This question cannot be shown." : expected);
+      }
+    }
+  }, 120000);
 });

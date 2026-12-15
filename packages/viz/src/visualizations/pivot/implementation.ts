@@ -1,4 +1,4 @@
-import { NoviError } from "@novi/core";
+import { NoviError, type ResultSet, viewSorts } from "@novi/core";
 import { displayOf } from "herceg/fields";
 import { requireColumn } from "../../charts/common.ts";
 import { columnNamed, isAdditive, isDimension, isMeasure, type VizColumn } from "../../columns.ts";
@@ -144,6 +144,22 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
     }
     return {
       kind: "pivot",
+      ...(result.truncated
+        ? {
+            reading: {
+              allowed: pivotReadsOn(result, settings.measures, [rows.name, pivot.name]),
+              notice: [
+                say("Keys are in database order."),
+                ...([rows, pivot].some(
+                  (key) => key.baseType === "integer" || key.baseType === "decimal",
+                )
+                  ? [say("Numeric keys show their digits without formatting.")]
+                  : []),
+                ...(apart.length ? [say("Cells with several values are blank.")] : []),
+              ].join(" "),
+            },
+          }
+        : {}),
       rows: rows.name,
       pivot: pivot.name,
       measures: settings.measures.map((name) => {
@@ -165,6 +181,34 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
     };
   },
 };
+
+/** A pivot orders its own groups. Only limits on the answer itself still apply. */
+function pivotReadsOn(result: ResultSet, measures: string[], keys: string[]): ResultSet["readsOn"] {
+  const allowed = result.readsOn;
+  if (
+    allowed === undefined ||
+    (allowed !== true && allowed.code !== "no-order" && allowed.code !== "unsortable")
+  )
+    return allowed;
+  for (const column of result.columns) {
+    if (!keys.includes(column.name) && !measures.includes(column.name)) continue;
+    if (!viewSorts(column))
+      return {
+        code: "invalid",
+        message: `“${column.displayName}” cannot be used in a pivot in the database.`,
+      };
+    if (
+      measures.includes(column.name) &&
+      (column.baseType === "string" || column.baseType === "boolean")
+    )
+      return {
+        code: "invalid",
+        message:
+          "A pivot with text or yes and no in its cells can only show these rows. Choose a number or a time to read on.",
+      };
+  }
+  return true;
+}
 
 /** What a cell can show: any measure, a number or not. */
 const isCellMeasure = (column: VizColumn): boolean => column.role === "measure";

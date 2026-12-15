@@ -1,7 +1,7 @@
 import { NoviError, type UploadImpact } from "@novi/core";
 import { and, eq, sql } from "drizzle-orm";
 import { today } from "../access/public-links.ts";
-import { uploadRelation } from "../access/upload-uses.ts";
+import { namedColumns, uploadRelation } from "../access/upload-uses.ts";
 import { managedTable, uploadImpact } from "../access/uploads.ts";
 import type { Executor } from "../db/database.ts";
 import {
@@ -98,6 +98,9 @@ export async function failedImpact(services: Services, user: UserSubject, row: U
         columns,
         proposed,
         row.mode,
+        row.mode === "replace" && row.plan.reading
+          ? namedColumns(row.plan.choices, row.plan.reading)
+          : [],
       );
       await tx
         .update(uploads)

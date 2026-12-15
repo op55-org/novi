@@ -6,10 +6,11 @@ import { bodyLimit } from "hono/body-limit";
 import { except } from "hono/combine";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { publicSettings } from "./access/public-links.ts";
+import { publicSettings, warnClosedLinks } from "./access/public-links.ts";
 import { builtinTools } from "./agents/builtin.ts";
 import { mountMcp } from "./agents/mcp.ts";
 import { createToolRegistry, type ToolRegistry } from "./agents/registry.ts";
+import { builtinChannels, type ChannelRegistry } from "./channels/registry.ts";
 import type { Config } from "./config.ts";
 import { type ConnectContextFactory, createConnectionManager } from "./datasources/connections.ts";
 import { SYNC_JOB_TIMEOUT_MS } from "./datasources/sync.ts";
@@ -38,6 +39,7 @@ import { createPasswordHasher, type PasswordHasher } from "./platform/passwords.
 import type { SecretBox } from "./platform/secret-box.ts";
 import { readBaseMap } from "./services/settings.ts";
 import type { Services } from "./services.ts";
+import { mountOneClick } from "./subscriptions/routes.ts";
 
 /**
  * The HTTP application, built from its dependencies so that tests can build
@@ -62,6 +64,7 @@ export interface AppDependencies {
   clock?: Clock;
   passwords?: PasswordHasher;
   signIn?: SignInRegistry;
+  channels?: ChannelRegistry;
   /** The tools agents may call; Novi's own (`builtinTools()`) when absent. */
   tools?: ToolRegistry;
   /** The built web app to serve; nothing is served when null or missing. */
@@ -192,6 +195,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     }),
     jobs: createJobQueue({ db: deps.db, clock, logger: deps.logger, ready: deps.ready }),
     signIn,
+    channels: deps.channels ?? builtinChannels(deps.config.allowedHosts),
     tools: deps.tools ?? createToolRegistry(builtinTools()),
     membership,
     ready: async () =>
@@ -251,7 +255,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     }
     await next();
   });
-  for (const path of ["/mcp", "/auth/*"]) {
+  for (const path of ["/mcp", "/auth/*", "/unsubscribe"]) {
     app.use(path, async (c, next) => {
       const needs = services.schema.needs();
       if (needs !== null) return c.text(olderServerMessage(needs), 503);
@@ -259,6 +263,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     });
   }
 
+  mountOneClick(app, services);
   const router = createRouter(app, services);
   registerIdentityRoutes(router, services);
   registerModules(router, services);
@@ -313,6 +318,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     app,
     services,
     async start() {
+      await warnClosedLinks(services);
       services.schema.start();
       await membership?.start();
     },

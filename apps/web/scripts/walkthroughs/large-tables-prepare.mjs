@@ -195,14 +195,14 @@ async function main() {
     source: { type: "table", schema: null, table },
     stages: [stage],
   });
-  const save = async (name, stage, settings, table = TABLE) =>
+  const save = async (name, stage, settings, table = TABLE, type = "table") =>
     find("question", name) ??
     must(
       await admin("POST", "/api/v1/questions", {
         name,
         collectionId,
         query: query(stage, table),
-        visualization: { type: "table", settings },
+        visualization: { type, settings },
       }),
       `Saving ${name}`,
     );
@@ -225,37 +225,57 @@ async function main() {
     { totals: true, groupBy: ["region"] },
   );
 
-  let dashboard = find("dashboard", DASHBOARD);
-  if (!dashboard) {
-    const made = must(
-      await admin("POST", "/api/v1/dashboards", { name: DASHBOARD, collectionId }),
-      `Making ${DASHBOARD}`,
-    );
-    must(
-      await admin("PUT", `/api/v1/dashboards/${made.id}`, {
-        revision: made.revision,
-        name: made.name,
-        description: null,
-        parameters: [],
-        tabs: [],
-        cards: [
-          {
-            kind: "question",
-            id: crypto.randomUUID(),
-            tabId: null,
-            questionId: question.id,
-            x: 0,
-            y: 0,
-            w: 24,
-            h: 8,
-          },
-        ],
-      }),
-      `Putting ${QUESTION} on ${DASHBOARD}`,
-    );
-    dashboard = made;
-  }
+  const pivot = await save(
+    "Tickets by subject",
+    {
+      breakouts: ["position", "subject"].map((name) => ({ name, expr: column(name) })),
+      aggregations: [
+        { name: "amount", expr: { type: "call", fn: "sum", args: [column("position")] } },
+      ],
+    },
+    { rows: "position", pivot: "subject", measures: ["amount"], totals: true },
+    TICKETS,
+    "pivot",
+  );
 
+  async function card(name, questionId) {
+    let dashboard = find("dashboard", name);
+    if (!dashboard) {
+      const made = must(
+        await admin("POST", "/api/v1/dashboards", { name, collectionId }),
+        `Making ${name}`,
+      );
+      must(
+        await admin("PUT", `/api/v1/dashboards/${made.id}`, {
+          revision: made.revision,
+          name: made.name,
+          description: null,
+          parameters: [],
+          tabs: [],
+          cards: [
+            {
+              kind: "question",
+              id: crypto.randomUUID(),
+              tabId: null,
+              questionId,
+              x: 0,
+              y: 0,
+              w: 24,
+              h: 8,
+            },
+          ],
+        }),
+        `Putting ${questionId} on ${name}`,
+      );
+      dashboard = made;
+    }
+
+    return dashboard;
+  }
+  const dashboard = await card(DASHBOARD, question.id);
+  const board = await card("Tickets", pivot.id);
+  console.log(`export LARGE_PIVOT=${pivot.id}`);
+  console.log(`export PIVOT_BOARD=${board.id}`);
   console.log(`export LARGE_SOURCE=${source.id}`);
   console.log(`export LARGE_QUESTION=${question.id}`);
   console.log(`export LARGE_SUMMARY=${summary.id}`);

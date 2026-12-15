@@ -253,6 +253,13 @@ const WALKTHROUGHS = [
     prepare: { script: "large-tables-prepare.mjs", dataDir: true },
   },
   {
+    name: "large-pivots",
+    script: "large-pivots.steps",
+    sizes: "desktop,phone",
+    viewportOnly: true,
+    prepare: { script: "large-tables-prepare.mjs", dataDir: true },
+  },
+  {
     name: "large-tables-phone",
     script: "large-tables-phone.steps",
     sizes: "phone",
@@ -283,6 +290,11 @@ const WALKTHROUGHS = [
     viewportOnly: true,
   },
   { name: "public-links", script: "public-links.mjs" },
+  {
+    name: "subscriptions",
+    script: "subscriptions.mjs",
+    serve: { cwd: SERVER, script: "test/support/smtp-serve.ts" },
+  },
 ];
 
 function parseArgs(argv) {

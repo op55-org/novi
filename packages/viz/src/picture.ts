@@ -60,6 +60,8 @@ export interface PictureOptions {
    * Text from a person or a database, written as text.
    */
   title: string;
+  /** A report can set the notices and data time as ordinary text beside the image. */
+  separateNotes?: boolean;
   /** The mode it is drawn in: the one on screen. */
   theme: "light" | "dark";
   /** BCP 47 locale numbers and dates are written in. */
@@ -82,6 +84,8 @@ export interface PictureOptions {
 export interface Picture {
   /** A standalone SVG document. */
   svg: string;
+  /** The SVG's accessible description as text, including tile values and notices. */
+  description: string;
   /** Its size in CSS pixels. */
   width: number;
   height: number;
@@ -173,7 +177,7 @@ export function drawPicture(
   const say = wordsOf({ translate: options.translate ?? english(), locale: options.locale });
   const when = dataTime(result, options.locale, say);
   const notesOf = (notices: readonly Notice[]) =>
-    [...noticeTexts(notices), when].map((text) =>
+    (options.separateNotes ? [] : [...noticeTexts(notices), when]).map((text) =>
       wrap(text, inner, NOTE.size, NOTE.weight, measure),
     );
   const notesHeight = (notes: readonly string[][]) =>
@@ -220,18 +224,20 @@ export function drawPicture(
 
   const described = drawn.drawing.kind === "tile" ? spoken(drawn.drawing, say) : "";
   const description = [described, ...noticeTexts(notices), when].filter(Boolean).join(" ");
-  const svg = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${total}"`,
-    ` viewBox="0 0 ${width} ${total}" role="img"`,
-    ` font-family="${escapeText(STATIC_FONT)}" direction="ltr">`,
-    named === "" ? "" : `<title>${escapeText(named)}</title>`,
-    description === "" ? "" : `<desc>${escapeText(description)}</desc>`,
-    `<rect width="${width}" height="${total}" fill="${colors.card}"/>`,
-    ...parts,
-    "</svg>",
-  ].join("");
-  refuseActive(svg);
-  return { svg, width, height: total, notices };
+  const svg = xmlText(
+    [
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${total}"`,
+      ` viewBox="0 0 ${width} ${total}" role="img"`,
+      ` font-family="${escapeText(STATIC_FONT)}" direction="ltr">`,
+      named === "" ? "" : `<title>${escapeText(named)}</title>`,
+      options.separateNotes || description === "" ? "" : `<desc>${escapeText(description)}</desc>`,
+      `<rect width="${width}" height="${total}" fill="${colors.card}"/>`,
+      ...parts,
+      "</svg>",
+    ].join(""),
+  );
+  checkPicture(svg);
+  return { svg, description, width, height: total, notices };
 }
 
 /**
@@ -554,13 +560,17 @@ function withEllipsis(
  * the characters XML does not allow left out, so no text from a person or
  * a database can make a picture's markup, or break it.
  */
-export function escapeText(text: string): string {
-  return text
-    .replace(
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: these are the characters XML refuses.
-      /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
-      "",
-    )
+function xmlText(text: string): string {
+  return text.replace(
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: these are the characters XML refuses.
+    /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
+    "",
+  );
+}
+
+/** XML-safe text for a label or a quoted attribute. */
+export function escapeText(text: string) {
+  return xmlText(text)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
@@ -568,26 +578,65 @@ export function escapeText(text: string): string {
     .replaceAll("'", "&#39;");
 }
 
-/**
- * Refuses a picture that could run something or load something when
- * opened: scripts, event attributes, embedded HTML, style sheets that
- * import, entities, and links anywhere but inside the document or to an
- * embedded image. Herceg writes none; a self-drawn visualization's SVG is
- * its own, so it is checked too.
- */
-function refuseActive(svg: string): void {
-  const active = [
-    /<script\b/i,
-    /<foreignObject\b/i,
-    /<!ENTITY/i,
-    /<!DOCTYPE/i,
-    /\son[a-z]+\s*=/i,
-    /@import/i,
-    /\b(?:xlink:)?href\s*=\s*["'](?!#|data:image\/(?:png|jpeg|webp);)/i,
-    /url\(\s*["']?(?!#)/i,
-  ];
-  const found = active.find((pattern) => pattern.test(svg));
-  if (found !== undefined) {
+// The vocabulary of Herceg's static SVG renderer and Novi's picture writer.
+const pictureElements = new Set([
+  "svg",
+  "title",
+  "desc",
+  "defs",
+  "clipPath",
+  "g",
+  "rect",
+  "path",
+  "circle",
+  "line",
+  "text",
+  "tspan",
+  "linearGradient",
+  "stop",
+  "image",
+]);
+
+/** Check the markup of a static picture before download or rasterization. */
+export function checkPicture(svg: string): void {
+  // Read one tag at a time, including quoted '>' characters. Text between
+  // tags and labels can describe markup without becoming markup themselves.
+  const element = /<\/?([A-Za-z]+)(?=[\s/>])/y;
+  const attribute = /\s+([\w:.-]+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/y;
+  const end = /\s*\/?>/y;
+  for (let at = svg.indexOf("<"); at >= 0; at = svg.indexOf("<", end.lastIndex)) {
+    element.lastIndex = at;
+    const tag = element.exec(svg)?.[1];
+    if (!tag || !pictureElements.has(tag)) refuse();
+    end.lastIndex = element.lastIndex;
+    for (;;) {
+      attribute.lastIndex = end.lastIndex;
+      if (end.test(svg)) break;
+      const match = attribute.exec(svg);
+      if (!match?.[1]) refuse();
+      end.lastIndex = attribute.lastIndex;
+      const key = match[1];
+      const value = match[2] ?? match[3] ?? "";
+      if (key === "xmlns") {
+        if (value !== "http://www.w3.org/2000/svg") refuse();
+        continue;
+      }
+      if (key === "xmlns:xlink") {
+        if (value !== "http://www.w3.org/1999/xlink") refuse();
+        continue;
+      }
+      if (key.includes(":") && key !== "xlink:href") refuse();
+      const name = key === "xlink:href" ? "href" : key;
+      if (
+        /^on/i.test(name) ||
+        /^style$/i.test(name) ||
+        (/^href$/i.test(name) && !/^(?:#|data:image\/(?:png|jpeg|webp);base64,)/i.test(value)) ||
+        (/@import|url\(\s*["']?(?!#)|\\/i.test(value) && !/^aria-|^data-/i.test(name))
+      )
+        refuse();
+    }
+  }
+  function refuse(): never {
     throw new NoviError(
       "unsupported",
       "This visualization draws something a picture cannot hold, so it is not written as one.",

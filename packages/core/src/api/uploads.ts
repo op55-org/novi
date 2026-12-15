@@ -79,14 +79,33 @@ export const fileSampleSchema = z.strictObject({
 export type FileSample = z.infer<typeof fileSampleSchema>;
 
 const addresses = z.strictObject({ count: z.int().nonnegative(), references: z.array(z.string()) });
+const uses = z.strictObject({ names: z.array(z.string()), others: z.int().nonnegative() });
 /** Affected uses grouped by what a person will need to fix. */
 export const impactSchema = z.strictObject({
   links: addresses
-    .extend({ broken: addresses, filters: addresses, uncertain: addresses })
+    .extend({
+      broken: addresses,
+      filters: addresses,
+      uncertain: addresses,
+      fewer: addresses.optional(),
+      losses: z
+        .array(z.strictObject({ reference: z.string(), columns: z.array(z.string()) }))
+        .optional(),
+      atRisk: addresses.optional(),
+      direct: addresses.optional(),
+      columns: z
+        .strictObject({
+          shown: z.array(z.string()),
+          private: z.array(z.string()),
+          gone: z.array(z.string()),
+          possible: z.array(z.string()).optional(),
+          possibleGone: z.array(z.string()).optional(),
+        })
+        .optional(),
+    })
     .optional(),
-  possibleSql: z
-    .strictObject({ names: z.array(z.string()), others: z.int().nonnegative() })
-    .optional(),
+  readers: uses.optional(),
+  possibleSql: uses.optional(),
   filters: z.array(z.string()),
   policies: z.array(z.string()),
   metadata: z.array(z.string()),

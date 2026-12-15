@@ -101,3 +101,33 @@ describe("a window", () => {
     expect(viewWindowAnswerSchema.parse(answer)).toEqual(answer);
   });
 });
+
+it("reads a bounded pivot alongside existing views and refuses unknown groupings, totals and windows", () => {
+  const pivot = {
+    by: [{ kind: "value", column: "customer" }],
+    across: { kind: "value", column: "region" },
+    aggregates: [{ name: "amount", of: { kind: "column", function: "only", column: "amount" } }],
+    totals: { row: false, columns: false },
+    sort: [{ by: { kind: "cell", name: "amount", across: null }, direction: "asc" }],
+    maxKeys: 64,
+    acrossOrder: "desc",
+  };
+  const stored = { version: 1, sort: [], pivot };
+  expect(tableViewSchema.parse(stored)).toEqual(stored);
+  for (const bad of [
+    { maxKeys: 65 },
+    { by: [...pivot.by, ...pivot.by] },
+    { across: { kind: "bin", column: "region" } },
+    { aggregates: Array(7).fill(pivot.aggregates[0]) },
+    { totals: true },
+  ]) {
+    expect(tableViewSchema.safeParse({ ...stored, pivot: { ...pivot, ...bad } }).success).toBe(
+      false,
+    );
+  }
+  for (const part of ["across", "pivot"]) {
+    const page = { part, keys: [null, "", "9007199254740993"], skip: 0, limit: 100, after: null };
+    expect(viewWindowSchema.parse(page)).toEqual(page);
+    expect(viewWindowSchema.safeParse({ ...page, keys: Array(65).fill(null) }).success).toBe(false);
+  }
+});

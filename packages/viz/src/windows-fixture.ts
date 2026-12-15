@@ -1,13 +1,16 @@
 import {
   NoviError,
+  pivotColumns,
   RESULT_VERSION,
   type ResultColumn,
   type ResultSet,
   TABLE_VIEW_VERSION,
   type TableView,
+  tableViewSchema,
   type ViewAggregate,
   type ViewGroupValue,
   type ViewWindowAnswer,
+  viewWindowSchema,
 } from "@novi/core";
 import { compareDigits, digitsOf, sumDigits } from "./exact.ts";
 import type { WindowAsk, WindowReader } from "./remote.ts";
@@ -76,6 +79,7 @@ export class WindowsFixture {
   cut: number | undefined;
   estimate: number | null;
   #readings = new Map<string, { expired: boolean; startedAt: string; target: string }>();
+  #pivots = new Map<string, string>();
   #made = 0;
   #holds: Hold[] = [];
 
@@ -134,6 +138,8 @@ export class WindowsFixture {
       estimate: this.estimate,
       maxSkip: this.maxSkip,
     };
+    if ("keys" in window || ask.view.pivot)
+      return this.#pivot(ask, target, readingId, { token, ...end });
     if (window.part === "totals") {
       this.asked.push({ ...ask, readingId, placeAt: 0 });
       const rows = this.#listed(ask.view, [], target);
@@ -212,6 +218,144 @@ export class WindowsFixture {
         children: kept.map((group) => group.children),
       },
     };
+  }
+
+  /** A pivot's three reads, over the fixture's whole answer under the same filters. */
+  #pivot(
+    ask: WindowAsk,
+    target: FixtureTarget,
+    readingId: string,
+    reading: ViewWindowAnswer["reading"],
+  ): ViewWindowAnswer {
+    const { view, window } = ask;
+    const pivot = view.pivot;
+    const bad = () =>
+      new NoviError(
+        "invalid-request",
+        "This window does not belong to this pivot. Refresh the table.",
+      );
+    if (
+      !pivot ||
+      !("keys" in window) ||
+      !window.keys ||
+      !tableViewSchema.safeParse(view).success ||
+      !viewWindowSchema.safeParse(window).success
+    )
+      throw bad();
+    if (
+      window.part === "across" &&
+      (window.skip !== 0 || window.limit + window.keys.length !== pivot.maxKeys)
+    )
+      throw bad();
+    if (
+      (pivot.totals.row || pivot.totals.columns) &&
+      pivot.aggregates.some((a) => a.of.kind === "column" && a.of.function === "only")
+    )
+      throw bad();
+    const keys = window.keys;
+    const down = pivot.by[0]?.column ?? "";
+    const across = pivot.across.column;
+    const columns = new Map(this.columns.map((c) => [c.name, c]));
+    if (
+      !columns.has(down) ||
+      !columns.has(across) ||
+      pivot.aggregates.some((a) => a.of.kind === "column" && !columns.has(a.of.column))
+    )
+      throw bad();
+    const held = this.#pivots.get(readingId);
+    const signature = JSON.stringify([
+      pivot,
+      keys,
+      window.part === "across" ? window.after : null,
+      window.part === "across",
+    ]);
+    if (ask.reading === null) {
+      if (window.part !== "across" || window.after !== null || keys.length) throw bad();
+    } else if (held !== signature) throw bad();
+    const rows = this.rows.filter(target.keeps);
+    const grouped = new Map<Value, FixtureRow[]>();
+    for (const row of rows) {
+      const key = row[down] ?? null;
+      const group = grouped.get(key);
+      if (group) group.push(row);
+      else grouped.set(key, [row]);
+    }
+    const labels = [...new Set(rows.map((row) => row[across] ?? null))].sort((a, b) =>
+      compare(a, b, pivot.acrossOrder, columns.get(across)),
+    );
+    const cells = (rows: FixtureRow[], key: Value) =>
+      rows.filter((row) => (row[across] ?? null) === key);
+    const members = (rows: FixtureRow[], i: number) =>
+      i < 0 ? rows : cells(rows, keys[i] ?? null);
+    const summary = window.part === "totals";
+    const heading = window.part === "across";
+    const keyName = heading ? across : down;
+    const keyColumn = columns.get(keyName);
+    if (!keyColumn) throw bad();
+    const list = JSON.stringify([readingId, pivot, window.part]);
+    const place = (at: number) => JSON.stringify([at, list]);
+    const placeAt = summary || !window.after ? 0 : Number(JSON.parse(window.after)[0]);
+    if (!summary && window.after && place(placeAt) !== window.after) throw bad();
+    if (!summary && window.skip > this.maxSkip) throw bad();
+    this.asked.push({ ...ask, readingId, placeAt });
+    const start = placeAt + (summary ? 0 : window.skip);
+    const limit = summary ? 1 : Math.min(window.limit, this.cut ?? window.limit);
+    const names: ResultColumn[] = summary
+      ? [this.#number(pivotColumns.rows), this.#number(pivotColumns.across)]
+      : [{ ...keyColumn, name: pivotColumns.key }];
+    const indexes =
+      heading || (summary && !pivot.totals.row)
+        ? []
+        : [...keys.keys(), ...(pivot.totals.columns ? [-1] : [])];
+    for (const i of indexes) {
+      if (i >= 0 && !summary) names.push(this.#number(pivotColumns.count(i)));
+      for (const [j, each] of pivot.aggregates.entries())
+        names.push({
+          ...this.#aggregated(each),
+          name: i < 0 ? pivotColumns.total(j) : pivotColumns.cell(i, j),
+        });
+    }
+    const sorted = () =>
+      [...grouped].sort(([a, left], [b, right]) => {
+        for (const { by, direction } of pivot.sort) {
+          if (by.kind === "grouping") return compare(a, b, direction, columns.get(down));
+          const measure = pivot.aggregates.find((m) => m.name === by.name);
+          if (!measure) throw bad();
+          const value = (rows: FixtureRow[]) =>
+            aggregate(measure, by.kind === "total" ? rows : cells(rows, by.across));
+          const order = compare(value(left), value(right), direction, this.#aggregated(measure));
+          if (order) return order;
+        }
+        return compare(a, b, "asc", columns.get(down));
+      });
+    const draw = (key: Value, rows: FixtureRow[]) => [
+      ...(summary ? [grouped.size, labels.length] : [key]),
+      ...indexes.flatMap((i) => {
+        const group = members(rows, i);
+        return [
+          ...(i >= 0 && !summary ? [group.length] : []),
+          ...pivot.aggregates.map((each) => aggregate(each, group)),
+        ];
+      }),
+    ];
+    const kept = summary
+      ? [draw(null, rows)]
+      : heading
+        ? labels.slice(start, start + limit).map((key) => [key])
+        : sorted()
+            .slice(start, start + limit)
+            .map(([key, group]) => draw(key, group));
+    const more = !summary && start + limit < (heading ? labels.length : grouped.size);
+    const next = more ? place(start + limit) : null;
+    if (heading) {
+      const read = [...keys, ...kept.map((row) => row[0])];
+      const continues = more && read.length < pivot.maxKeys;
+      this.#pivots.set(
+        readingId,
+        JSON.stringify([pivot, read, continues ? next : null, continues]),
+      );
+    }
+    return { reading, result: this.#result(names, kept, more), next, more };
   }
 
   #open(token: string | null, target: string): string {
@@ -384,10 +528,16 @@ export class WindowsFixture {
 }
 
 /** Missing values last either way; numbers and booleans by value; text by UTF-16 code units. */
-function compare(a: Value, b: Value, direction: "asc" | "desc"): number {
+function compare(a: Value, b: Value, direction: "asc" | "desc", column?: ResultColumn): number {
   if (a === b) return 0;
   if (a === null) return 1;
   if (b === null) return -1;
+  if (column && NUMBER_TYPES.has(column.baseType)) {
+    const x = digitsOf(a);
+    const y = digitsOf(b);
+    if (x !== undefined && y !== undefined)
+      return direction === "asc" ? compareDigits(x, y) : compareDigits(y, x);
+  }
   const order = a < b ? -1 : a > b ? 1 : 0;
   return direction === "asc" ? order : -order;
 }
@@ -415,6 +565,10 @@ function aggregate(of: ViewAggregate, rows: readonly FixtureRow[]): number | str
         break;
     }
   }
+  if (of.of.function === "only")
+    return new Set(texts).size === 1
+      ? (rows.find((row) => row[column] != null)?.[column] as number | string)
+      : null;
   const values = texts.map(Number);
   switch (of.of.function) {
     case "count":

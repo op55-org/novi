@@ -324,6 +324,60 @@ const KINDS: Record<AuditAction, Kind> = {
           (e.details.reference ? ` · ${e.details.reference}` : ""),
       }),
   },
+  "channel.update": {
+    label: () => t("Delivery settings saved"),
+    sentence: (e) => t("{who} tested and saved delivery settings", { who: who(e) }),
+  },
+  "subscription.create": {
+    label: () => t("Subscription created"),
+    sentence: (e) =>
+      t("{who} created a subscription to {name}", {
+        who: who(e),
+        name: what(e, () => t("a removed item")),
+      }),
+  },
+  "subscription.update": {
+    label: () => t("Subscription changed"),
+    sentence: (e) =>
+      t("{who} changed a subscription to {name}", {
+        who: who(e),
+        name: what(e, () => t("a removed item")),
+      }),
+  },
+  "subscription.pause": {
+    label: () => t("Subscription paused"),
+    sentence: (e) =>
+      t("{who} paused a subscription to {name}", {
+        who: who(e),
+        name: what(e, () => t("a removed item")),
+      }),
+  },
+  "subscription.stop": {
+    label: () => t("Subscription stopped"),
+    sentence: (e) =>
+      t("{who} stopped a subscription to {name}", {
+        who: who(e),
+        name: what(e, () => t("a removed item")),
+      }),
+  },
+  "subscription.leave": {
+    label: () => t("Recipient left"),
+    sentence: (e) =>
+      t("{who} stopped receiving {name}", {
+        who: who(e),
+        name: what(e, () => t("a removed item")),
+      }),
+  },
+  "subscription.send": {
+    label: () => t("Scheduled delivery"),
+    sentence: (e) =>
+      t("{who} · {name} · {sent} of {count} delivered", {
+        who: who(e),
+        name: what(e, () => t("a removed item")),
+        sent: number(e, "delivered"),
+        count: number(e, "recipients"),
+      }),
+  },
   "public-link.settings": {
     label: () => t("Public link settings changed"),
     sentence: (e) => t("{who} changed the public link settings", { who: who(e) }),

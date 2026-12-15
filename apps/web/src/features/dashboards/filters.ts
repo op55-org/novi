@@ -5,6 +5,7 @@ import {
   type ParameterType,
   type ParameterValue,
   type ParameterValues,
+  parameterValuesSchema,
   TIME_UNITS,
 } from "@novi/core";
 import { hasValue, numberLiteral } from "@novi/query";
@@ -195,7 +196,10 @@ export function readValues(
   search: Readonly<Record<string, unknown>>,
 ): ParameterValues {
   const values: ParameterValues = {};
+  const report = parameterValuesSchema.safeParse(search["~values"]).data;
   for (const parameter of parameters) {
+    if (report && Object.hasOwn(report, parameter.id))
+      values[parameter.id] = report[parameter.id] ?? null;
     if (!Object.hasOwn(search, parameter.slug)) continue;
     const value = decodeValue(parameter, search[parameter.slug]);
     if (value !== undefined) values[parameter.id] = value;
@@ -213,6 +217,11 @@ export function writeValue(
   value: ParameterValue | undefined,
 ): Record<string, unknown> {
   const next: Record<string, unknown> = { ...search };
+  const report = parameterValuesSchema.safeParse(next["~values"]).data;
+  if (report) {
+    delete report[parameter.id];
+    next["~values"] = report;
+  }
   if (value === undefined || (!hasValue(value) && !hasValue(parameter.default ?? null))) {
     delete next[parameter.slug];
   } else next[parameter.slug] = encodeValue(parameter, value);
@@ -225,6 +234,7 @@ export function resetValues(
   parameters: readonly Parameter[],
 ): Record<string, unknown> {
   const next: Record<string, unknown> = { ...search };
+  delete next["~values"];
   for (const parameter of parameters) delete next[parameter.slug];
   return next;
 }
