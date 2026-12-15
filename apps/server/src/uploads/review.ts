@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { type FileReading, NoviError, type UploadImpact } from "@novi/core";
+import type { FileReading, UploadImpact } from "@novi/core";
 import { and, eq } from "drizzle-orm";
 import { uploadRelation } from "../access/upload-uses.ts";
 import { managedTable, queryableUploads, uploadAudience, uploadImpact } from "../access/uploads.ts";
@@ -9,6 +9,7 @@ import type { UserSubject } from "../identity/subject.ts";
 import { readInstanceSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
 import { changed, type Upload } from "./files.ts";
+import { ImpactChanged, receiptRevision } from "./receipt.ts";
 
 /** Columns the person chose to keep. */
 export const kept = (reading: FileReading) => reading.columns.filter((c) => !c.omit);
@@ -84,18 +85,18 @@ export async function account(
       row.physical,
       changedColumns,
       proposed,
+      row.mode,
     ),
   };
 }
 
 /** A refusal carries the fresh, visibility-limited account of affected uses. */
-export function checkImpact(prior: UploadImpact | undefined, impact: UploadImpact) {
-  if (!isDeepStrictEqual(prior, impact))
-    throw new NoviError(
-      "conflict",
-      "What uses this table changed. Check the affected items before trying again.",
-      { details: { impact } },
-    );
+export function checkImpact(
+  prior: UploadImpact | undefined,
+  impact: UploadImpact,
+  receipt?: { row: Upload; revision: string },
+) {
+  if (!isDeepStrictEqual(prior, impact)) throw new ImpactChanged(impact, receipt);
 }
 
 /** Recompute every decision the preview described, even for the same table revision. */
@@ -106,16 +107,21 @@ export async function checkReview(
   row: Upload,
 ) {
   const plan = row.plan;
+  const receipt =
+    row.stage === "reading" && row.mode !== "create"
+      ? { row, revision: await receiptRevision(services, tx, user) }
+      : undefined;
   if (row.mode === "remove") {
     checkImpact(
       plan.impact,
       await uploadImpact(services, tx, user, row.source, row.physical, [], null),
+      receipt,
     );
     return;
   }
   if (!plan.reading) throw changed();
   const check = await account(services, tx, user, row, plan.reading);
-  checkImpact(plan.impact, check.impact);
+  checkImpact(plan.impact, check.impact, receipt);
   if (
     check.problem ||
     check.timeZone !== plan.timeZone ||

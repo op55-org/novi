@@ -86,6 +86,8 @@ export interface ErrorStateProps {
   error: unknown;
   /** Says why in place of the error's message, when the title already says what the message would. */
   description?: ReactNode;
+  /** A public page omits the disclosure and its contents. */
+  hideDetails?: boolean | undefined;
   /** Tries again. Leave it out when trying again cannot help. */
   onRetry?: () => void;
   retrying?: boolean;
@@ -123,6 +125,7 @@ export function errorMessage(error: unknown): string {
  * "Show details" for whoever needs them.
  */
 export function ErrorState({
+  hideDetails,
   title,
   error,
   description,
@@ -163,7 +166,7 @@ export function ErrorState({
             </PopoverTrigger>
             <PopoverContent aria-label={t("Why")} className="ui-state__why">
               <p>{description ?? errorMessage(error)}</p>
-              <ErrorDetails error={error} />
+              {hideDetails ? null : <ErrorDetails error={error} />}
             </PopoverContent>
           </Popover>
         </div>
@@ -192,7 +195,7 @@ export function ErrorState({
         ) : undefined
       }
     >
-      <ErrorDetails error={error} />
+      {hideDetails ? null : <ErrorDetails error={error} />}
     </StateLayout>
   );
 }

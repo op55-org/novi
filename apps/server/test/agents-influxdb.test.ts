@@ -1,8 +1,16 @@
 import type { Client } from "@modelcontextprotocol/client";
-import { datasourceRoutes } from "@novi/core";
+import {
+  datasourceRoutes,
+  type Query,
+  questionRoutes,
+  ROOT_COLLECTION_ID,
+  visitorRoutes,
+} from "@novi/core";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { syncDatasource } from "../src/datasources/sync.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
-import { createTestServer, type TestServer } from "./support/server.ts";
+import { answer, makeLink, sharing } from "./support/public-links.ts";
+import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
 /**
  * A question in InfluxQL, run by an agent through run_query on a real
@@ -35,6 +43,7 @@ describe.skipIf(influxdb.url === null)(
   influxdb.reason ?? "a question in InfluxQL, run by an agent",
   () => {
     let server: TestServer;
+    let person: TestClient;
     let agent: Client;
     let datasourceId: string;
 
@@ -58,7 +67,7 @@ describe.skipIf(influxdb.url === null)(
       // Novi's own engines, InfluxDB among them.
       const { builtinEngines } = await import("../src/engines.ts");
       server = await createTestServer({ engines: builtinEngines() });
-      const person = await server.setupAdmin();
+      person = await server.setupAdmin();
       const created = await person.ok(datasourceRoutes.create, {
         body: {
           name: "Sensors",
@@ -141,6 +150,55 @@ describe.skipIf(influxdb.url === null)(
           ["cpu", "2026-03-01T01:00:00.000Z", 23.25],
         ],
       });
+    });
+
+    it("keeps an added InfluxDB field out of public table and SQL answers", async () => {
+      await sharing(person);
+      const visitor = server.client();
+      const links = [];
+      for (const query of [
+        {
+          type: "structured",
+          version: 1,
+          datasourceId,
+          source: { type: "table", schema: null, table: "cpu" },
+          stages: [{}],
+        },
+        {
+          type: "native",
+          version: 1,
+          datasourceId,
+          language: "sql",
+          text: "select * from cpu",
+          tags: [],
+        },
+        {
+          type: "native",
+          version: 1,
+          datasourceId,
+          language: "influxql",
+          text: "SELECT * FROM cpu",
+          tags: [],
+        },
+      ] satisfies Query[]) {
+        const q = await person.ok(questionRoutes.create, {
+          body: { name: "CPU usage", collectionId: ROOT_COLLECTION_ID, query },
+        });
+        links.push(await makeLink(person, { kind: "question", id: q.id }));
+      }
+      await admin(
+        "POST",
+        `/api/v3/write_lp?db=${DATABASE}&precision=nanosecond`,
+        "cpu,host=gamma usage=51,internal_note=86753 1772326800000000001",
+      );
+      await syncDatasource(server.services, datasourceId);
+      for (const link of links) {
+        const { publicationId } = await visitor.ok(visitorRoutes.page, {}, link.options);
+        const result = await answer(visitor, link, publicationId, publicationId);
+        const text = JSON.stringify(result);
+        expect(text).toContain("gamma");
+        expect(text).not.toMatch(/86753|internal_note/);
+      }
     });
   },
 );

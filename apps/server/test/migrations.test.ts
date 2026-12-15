@@ -786,6 +786,90 @@ describe("questions saved before lists read the tables a query reaches through k
   });
 });
 
+describe("subscriptions after public link references", () => {
+  const tag = "0041_subscriptions";
+
+  // Compare definitions by name. Object ids differ between installations.
+  async function schema(query: Query) {
+    const columns =
+      await query(`SELECT table_name, column_name, ordinal_position, udt_name, is_nullable, column_default
+      FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name, ordinal_position`);
+    const constraints =
+      await query(`SELECT conrelid::regclass::text AS relation, conname, pg_get_constraintdef(oid) AS definition
+      FROM pg_constraint WHERE connamespace='public'::regnamespace ORDER BY relation, conname`);
+    const indexes = await query(
+      `SELECT indexname, indexdef FROM pg_indexes WHERE schemaname='public' ORDER BY indexname`,
+    );
+    const sequences = await query(
+      `SELECT sequencename, start_value, increment_by FROM pg_sequences WHERE schemaname='public' ORDER BY sequencename`,
+    );
+    return {
+      columns: columns.rows,
+      constraints: constraints.rows,
+      indexes: indexes.rows,
+      sequences: sequences.rows,
+    };
+  }
+
+  async function compare(query: Query, database: DatabaseHandle, fresh: Query) {
+    const before = await schema(query);
+    expect(before.columns).toContainEqual(
+      expect.objectContaining({ table_name: "public_links", column_name: "number" }),
+    );
+    expect(before.columns.some((c) => c.table_name === "subscriptions")).toBe(false);
+    await database.migrate();
+    const after = await schema(query);
+    expect(after.columns).toContainEqual(
+      expect.objectContaining({ table_name: "subscriptions", column_name: "spec" }),
+    );
+    expect(after).toEqual(await schema(fresh));
+  }
+
+  it("matches a fresh PGlite schema after upgrading 0040", async () => {
+    const { client } = await databaseBefore(tag);
+    const fresh = await databaseBefore(null);
+    await compare(
+      (text, params) => client.query(text, params),
+      embeddedDatabase(client),
+      (text, params) => fresh.client.query(text, params),
+    );
+  });
+  it.skipIf(POSTGRES_URL === null)(
+    "matches a fresh PostgreSQL schema after upgrading 0040",
+    async () => {
+      const { url, query } = await postgresBefore(POSTGRES_URL as string, tag);
+      const fresh = await postgresBefore(POSTGRES_URL as string, null);
+      const db = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
+      cleanup.unshift(() => db.close());
+      await compare(query, db, fresh.query);
+    },
+  );
+});
+
+describe("public link references", () => {
+  const tag = "0040_public_link_numbers";
+  async function numbers(query: Query, db: DatabaseHandle) {
+    await query(`WITH maker AS (INSERT INTO users (id,email,name,sort_key,attributes,created_at,updated_at) VALUES (gen_random_uuid(),'a@example.org','A','a','{}',now(),now()) RETURNING id)
+      INSERT INTO public_links (id,digest,label,kind,target_id,maker_id,published_at,publication_id,copy,lifetime)
+      SELECT gen_random_uuid(),gen_random_uuid()::text,'Same','question',gen_random_uuid(),maker.id,now(),gen_random_uuid(),'{"version":1}',60 FROM maker,generate_series(1,3)`);
+    await db.migrate();
+    expect((await query("SELECT number FROM public_links ORDER BY number")).rows).toEqual([
+      { number: 1 },
+      { number: 2 },
+      { number: 3 },
+    ]);
+  }
+  it("numbers existing addresses once on PGlite", async () => {
+    const { client } = await databaseBefore(tag);
+    await numbers((text, params) => client.query(text, params), embeddedDatabase(client));
+  });
+  it.skipIf(POSTGRES_URL === null)("numbers existing addresses once on PostgreSQL", async () => {
+    const { url, query } = await postgresBefore(POSTGRES_URL as string, tag);
+    const db = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
+    cleanup.unshift(() => db.close());
+    await numbers(query, db);
+  });
+});
 describe("a database taking uploaded files for the first time", () => {
   const tag = "0039_uploads";
 

@@ -40,6 +40,7 @@ import {
   integer,
   pgTable,
   primaryKey,
+  serial,
   text,
   timestamp,
   unique,
@@ -1143,6 +1144,7 @@ export const auditEvents = pgTable(
 export const publicLinks = pgTable(
   "public_links",
   {
+    number: serial("number").unique(),
     id: uuid("id").primaryKey(),
     digest: text("digest").notNull().unique(),
     label: text("label").notNull(),
@@ -1597,6 +1599,7 @@ const uploadPlan = z.strictObject({
   token: z.uuid().optional(),
   groups: z.array(z.string()).optional(),
   impact: impactSchema.optional(),
+  receiptRevision: z.string().optional(),
   canQuery: z.boolean().optional(),
   problem: z.string().nullable().optional(),
 });
