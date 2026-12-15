@@ -172,10 +172,11 @@ describe("identical statements, with one place per person", () => {
     const holding = await rawRequest(world.server, world.clients.analyst, runRoutes.adHoc, {
       body: { query: world.native(`${ENDLESS} AND x > 4`) },
     });
+    // A heartbeat while its driver is still opening can say waiting.
     const held = await readUntil(holding, (events) =>
-      events.some((event) => event.type === "heartbeat"),
+      events.some((event) => event.type === "heartbeat" && event.state === "running"),
     );
-    expect(held.events.find((event) => event.type === "heartbeat")).toEqual({
+    expect(held.events).toContainEqual({
       type: "heartbeat",
       state: "running",
     });
@@ -187,6 +188,7 @@ describe("identical statements, with one place per person", () => {
       type: "heartbeat",
       state: "waiting",
     });
+    expect(waiting).not.toContainEqual({ type: "heartbeat", state: "running" });
     expect(waiting.find((event) => event.type === "error")).toMatchObject({
       error: { code: "rate-limited" },
     });
