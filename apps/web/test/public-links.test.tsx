@@ -13,7 +13,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../src/api/index.ts";
 import { PublicView } from "../src/features/public/PublicView.tsx";
-import { FakeNovi, openApp } from "./admin/harness.tsx";
+import { FakeNovi, me, openApp } from "./admin/harness.tsx";
 import { column, resultOf } from "./dashboards/harness.tsx";
 import { ordersQuery } from "./questions/fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./questions/harness.tsx";
@@ -116,6 +116,8 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       const reference = linkReference(++sequence);
       links.unshift({
         ...example,
+        maker: me().user.name,
+        makerId: me().user.id,
         id,
         reference,
         publishedAt: new Date().toISOString(),
@@ -128,13 +130,18 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     }
     if (
       link &&
-      path === (admin ? manage.takeOver : manage.publish).path.replace(":id", link.id) &&
+      [manage.takeOver, manage.publish].some(
+        (route) => path === route.path.replace(":id", link.id),
+      ) &&
       body.linkRevision === link.revision
     ) {
       link.revision++;
       link.publishedAt = new Date().toISOString();
       links.splice(links.indexOf(link), 1);
       links.unshift(link);
+      link.maker = me().user.name;
+      link.makerId = me().user.id;
+      link.needsReview = false;
       link.changed = false;
       return ok({ ok: true });
     }
@@ -158,6 +165,42 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
 }
 describe("public links in Share", () => {
   useBoxes(1200, 800);
+  it("credits a creation to the acting administrator", async () => {
+    const { wire } = await share(true, { ...example }, true);
+    const made = await wire.fetch(manage.make.path, {
+      method: "POST",
+      body: JSON.stringify({
+        target,
+        revision: 1,
+        seal: preview.seal,
+        label: "Another",
+        lifetime: 60,
+        ends: null,
+      }),
+    });
+    const { id } = manage.make.response.parse(await made.json());
+    const list = manage.list.response.parse(await (await wire.fetch(manage.list.path)).json());
+    expect(list.links.find((row) => row.id === id)).toMatchObject({
+      maker: me().user.name,
+      makerId: me().user.id,
+    });
+  });
+  it("opens the exact closed address from Admin for review", async () => {
+    const { wire } = await share(
+      true,
+      [
+        { ...example, needsReview: true, makerId: me().user.id },
+        { ...example, id: newId(), reference: linkReference(2) },
+      ],
+      true,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Review and publish again" }));
+    await screen.findByText("Reads Shop · Orders");
+    expect(wire.callsTo("POST", /preview$/)[0]?.body).toMatchObject({
+      ...target,
+      linkId: example.id,
+    });
+  });
   it("does not list or offer links without permission", async () => {
     const { wire } = await share(false);
     expect(wire.calls.map((c) => c.path)).toEqual([manage.allowed.path]);

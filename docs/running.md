@@ -1576,9 +1576,11 @@ and messages.
    confirm again.
 
 **Upgrading an installation with public links.** Addresses without a
-record of approved outputs close until reviewed. Find them in **Admin →
-Public links**, open each item in **Share**, check the columns and publish
-again. The address and reference stay the same.
+record of approved outputs close until reviewed. At startup Novi logs
+the count of these addresses, excluding stopped and expired links.
+In **Admin → Public links**, choose **Review and publish again** beside
+each closed address to open its Share review. Check the columns and
+publish as yourself. The address and reference stay the same.
 
 **Sites that can frame public pages** starts blank, blocking all framing.
 Enter one exact origin per line, such as `https://reports.example.org`

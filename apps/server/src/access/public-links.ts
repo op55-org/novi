@@ -9,7 +9,7 @@ import {
   publicSettingsSchema,
   ROOT_COLLECTION_ID,
 } from "@novi/core";
-import { and, eq, isNull, or, sql } from "drizzle-orm";
+import { and, count as countRows, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { dashboardTrash } from "../content/placement.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
@@ -149,6 +149,25 @@ export async function publishable(db: Executor, maker: UserSubject, target: Hist
 
 /** The public page changes day on the clock shared by every server. */
 export const today = sql<string>`to_char(now() at time zone 'UTC','YYYY-MM-DD')`;
+
+/** Addresses an administrator must review before they can serve any visits. */
+export async function warnClosedLinks({ db, logger }: Services) {
+  const [row] = await db
+    .select({ count: countRows() })
+    .from(publicLinks)
+    .where(
+      and(
+        isNull(publicLinks.stoppedAt),
+        or(isNull(publicLinks.ends), gt(publicLinks.ends, today)),
+        sql`${publicLinks.copy}->>'version'='1'`,
+      ),
+    );
+  if (row?.count)
+    logger.warn(
+      "Some public links have no confirmed columns. Review and publish them again in Admin.",
+      { count: row.count },
+    );
+}
 
 /** Link facts for a decision. Never read a large document for an address that does not work. */
 export const linkFacts = {

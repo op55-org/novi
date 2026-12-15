@@ -473,6 +473,12 @@ describe("a published dashboard built on saved SQL", () => {
         copy: sql`jsonb_set(${publicLinks.copy}-'inputs'-'outputs'-'remembered','{version}','1')`,
       })
       .where(eq(publicLinks.id, link.id));
+    await world.server.start();
+    const warnings = world.server.logs.lines.filter((line) =>
+      String(line.msg).includes("public links"),
+    );
+    expect(warnings).toEqual([expect.objectContaining({ level: "warn", count: 1 })]);
+    expect(JSON.stringify(warnings)).not.toContain("Legacy");
     const visitor = world.server.client();
     await visitor.fails(visitorRoutes.page, {}, "not-found", link.options);
     for (const query of [target, {}]) {

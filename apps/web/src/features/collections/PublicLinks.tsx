@@ -151,12 +151,19 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
                 </div>
                 {active ? (
                   <div className="sharing__buttons">
-                    {target && link.changed ? (
+                    {link.needsReview && link.state !== "trash" ? (
+                      <Button size="compact" onClick={() => setAction({ kind: "publish", link })}>
+                        {t("Review and publish again")}
+                      </Button>
+                    ) : target && link.changed ? (
                       <Button size="compact" onClick={() => setAction({ kind: "publish", link })}>
                         {t("Publish changes")}
                       </Button>
                     ) : null}
-                    {!target && link.makerId !== me.user.id && link.state !== "trash" ? (
+                    {!target &&
+                    !link.needsReview &&
+                    link.makerId !== me.user.id &&
+                    link.state !== "trash" ? (
                       <Button size="compact" onClick={() => setAction({ kind: "take-over", link })}>
                         {t("Make it mine")}
                       </Button>
