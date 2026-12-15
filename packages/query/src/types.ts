@@ -91,7 +91,7 @@ export function familyOf(type: BaseType): TypeFamily | "any" {
   return type === "unknown" ? "any" : typeFamily(type);
 }
 
-/** Whether values of the two types can be compared or combined. */
+/** Whether expressions can combine these types. Stored columns joined by equality use `keyMatch`. */
 export function compatible(a: BaseType, b: BaseType): boolean {
   const fa = familyOf(a);
   const fb = familyOf(b);

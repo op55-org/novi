@@ -121,6 +121,12 @@ export const REDSHIFT: EngineDescriptor = {
   languages: [redshift],
   schema: OWN_SCHEMA,
   instances: [{ name: "redshift", open }],
+  keys: {
+    doubles: true,
+    numbers: "whole",
+    text: (a, b) =>
+      `(COLLATE(${a}, 'case_sensitive') = COLLATE(${b}, 'case_sensitive') AND OCTET_LENGTH(${a}) = OCTET_LENGTH(${b}))`,
+  },
   types: {
     integer: "integer",
     bigint: "bigint",

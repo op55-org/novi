@@ -204,6 +204,7 @@ export function sourceOptions(
   const combining = services.engines.combining();
   return {
     functions: pipeline.functions,
+    keyTypes: dialect?.keyTypes ?? [],
     ...(dialect ? { supports: pipeline.supported(dialect) } : {}),
     ...(combining ? { combines: pipeline.supported(combining.dialect) } : {}),
   };

@@ -68,7 +68,7 @@ const column = (
   name,
   displayName: name.replace(/^./, (first) => first.toUpperCase()),
   baseType,
-  databaseType: baseType === "datetime" ? time.databaseType : null,
+  databaseType: baseType === "datetime" ? time.databaseType : baseType === "string" ? "TEXT" : null,
   semanticType: null,
   temporalStorage: baseType === "datetime" ? time.temporalStorage : null,
   primaryKey: name === "id",

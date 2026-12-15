@@ -1,0 +1,107 @@
+import { BASE_TYPES, call, col, metadataFrom } from "@novi/core";
+import { expect, it } from "vitest";
+import { joinCondition, joinSides, resolve, scope, tablesToRead } from "../src/index.ts";
+import { column, orders, ordersQuery, products, QUESTION } from "./fixtures.ts";
+
+it("offers, follows and proposes only exact keys, in either direction", () => {
+  const source = { type: "table", schema: "public", table: "products" } as const;
+  for (const a of BASE_TYPES)
+    for (const b of BASE_TYPES) {
+      const metadata = metadataFrom([
+        {
+          ...orders,
+          columns: [
+            column("ref", a, {
+              foreignKey: { schema: "public", table: "products", column: "code" },
+            }),
+          ],
+        },
+        { ...products, columns: [column("code", b), column("title", "string")] },
+      ]);
+      const fits = a === b && ["integer", "date", "boolean", "string"].includes(a);
+      const key = `${a} → ${b}`;
+      expect(
+        scope(ordersQuery({}), 0, "fields", metadata).some((g) => g.kind === "via"),
+        key,
+      ).toBe(fits);
+      expect(!!joinCondition(ordersQuery({}), 0, source, { metadata }), key).toBe(fits);
+      expect(
+        !!joinCondition({ ...ordersQuery({}), source }, 0, ordersQuery({}).source, { metadata }),
+        key,
+      ).toBe(fits);
+      const question = ordersQuery({ fields: [col("title", { via: ["ref"] })] });
+      const answer = resolve(question, metadata);
+      expect(answer.stages[0]?.via.length, key).toBe(Number(fits));
+      if (!fits)
+        expect(answer.diagnostics[0]?.message, key).toMatch(/Ref.*Products.*Code.*data model/i);
+    }
+});
+
+it("names both columns in an unsafe join, including inside a compound condition, and leaves filters alone", () => {
+  const metadata = metadataFrom([
+    orders,
+    { ...products, columns: [column("id", "float"), column("title", "string")] },
+  ]);
+  const on = call("=", [col("product_id"), col("id", { join: "p" })]);
+  const join = {
+    alias: "p",
+    source: { type: "table", schema: "public", table: "products" },
+    strategy: "left",
+    on,
+  } as const;
+  for (const condition of [on, call("and", [on, call("not-null", [col("product_id")])])]) {
+    const errors = resolve(
+      ordersQuery({ joins: [{ ...join, on: condition }] }),
+      metadata,
+    ).diagnostics;
+    expect(errors.map((e) => e.message).join(" ")).toMatch(
+      /Product ID.*Products.*ID.*exactly.*custom column/i,
+    );
+  }
+  expect(
+    resolve(ordersQuery({ filters: [call("=", [col("total"), col("product_id")])] }), metadata)
+      .diagnostics,
+  ).toEqual([]);
+});
+
+it("loads a joined question's stored types before offering matches", () => {
+  const source = { type: "question", questionId: QUESTION } as const;
+  const query = ordersQuery({
+    joins: [
+      {
+        alias: "saved",
+        source,
+        strategy: "left",
+        on: call("=", [col("product_id"), col("code", { join: "saved" })]),
+      },
+    ],
+  });
+  const questions = {
+    [QUESTION]: {
+      name: "Codes",
+      columns: [
+        {
+          name: "code",
+          displayName: "Code",
+          kind: "raw" as const,
+          role: "dimension" as const,
+          baseType: "float" as const,
+          field: { schema: "public", table: "codes", column: "code" },
+        },
+      ],
+    },
+  };
+  expect(
+    tablesToRead(query, metadataFrom([orders], questions), (table) => table.table !== "codes"),
+  ).toEqual([{ schema: "public", table: "codes" }]);
+  const metadata = metadataFrom(
+    [orders, { ...products, name: "codes", columns: [column("code", "float")] }],
+    questions,
+  );
+  const sides = joinSides(query, 0, { index: 0 }, { metadata });
+  const left = sides?.left[0]?.columns.find((c) => c.name === "product_id");
+  const right = sides?.right[0];
+  if (!left || !right) throw Error();
+  expect(sides?.fits(left, right)).toBe(false);
+  expect(resolve(query, metadata).diagnostics[0]?.message).toMatch(/exactly/);
+});

@@ -1,0 +1,344 @@
+import { type BaseType, call, col, metadataFrom, type Stage } from "@novi/core";
+import { keyMatch, outputColumns, resolve, scope } from "@novi/query";
+import { it as dialectTest, expect } from "vitest";
+import { compile, type SqlParam, tryCompile } from "../src/index.ts";
+import { LOUD_UUID } from "./engines/common.ts";
+import { type ColumnTypes, isLacking } from "./engines/descriptor.ts";
+import { type EngineDescriptor, forEachDialect, forEachEngine } from "./engines.ts";
+import { tableQuery } from "./fixtures.ts";
+import { info } from "./text-columns.ts";
+
+/** Each type the engine's fixtures introduce needs an explicit decision. */
+const kinds = {
+  integer: "integer",
+  bigint: "integer",
+  double: "float",
+  text: "string",
+  shortText: "string",
+  tag: "string",
+  boolean: "boolean",
+  date: "date",
+  wideDate: "date",
+  local: "datetime",
+  instant: "datetime",
+  wideInstant: "datetime",
+  commonInstant: "datetime",
+} satisfies Record<keyof ColumnTypes, BaseType>;
+
+interface KeyCase {
+  type: string;
+  base: BaseType;
+  group: string | null;
+  values: readonly SqlParam[];
+  name?: string;
+}
+
+const words = ["a", "A", "a ", "á"];
+const day = "2020-01-01";
+const midnight = `${day} 00:00:00`;
+
+function cases(d: EngineDescriptor) {
+  const rows: KeyCase[] = [];
+  const add = (type: string, base: BaseType, group: string | null, values: readonly SqlParam[]) => {
+    const found = rows.find((r) => r.type === type && r.base === base);
+    if (!found) rows.push({ type, base, group, values });
+    else if (values.length > found.values.length) found.values = values;
+  };
+  const numbers = d.keys.numbers;
+  for (const n of d.numberTypes) {
+    if (n.kind === "float")
+      add(n.sql, "float", d.keys.doubles && n.sql === d.types.double ? "double" : null, [
+        "9007199254740992",
+        "1",
+      ]);
+    else if (n.kind === "decimal")
+      add(n.sql, "decimal", numbers === "exact" ? "integer" : n.sql, [
+        "1",
+        "1.1",
+        n.max,
+        ...(n.max.indexOf(".") >= 16 ? ["9007199254740993"] : []),
+      ]);
+    else {
+      const group = d.keys.separate?.includes(n.sql)
+        ? n.sql
+        : numbers === "signed" && n.min === "0"
+          ? "unsigned"
+          : "integer";
+      add(n.sql, "integer", group, [
+        n.min === "0" ? "0" : "-1",
+        "1",
+        BigInt(n.max) > 2n ** 53n ? "9007199254740993" : "2",
+        n.max,
+      ]);
+    }
+  }
+  for (const [name, base] of Object.entries(kinds)) {
+    const type = d.types[name as keyof ColumnTypes];
+    switch (base) {
+      case "string":
+        add(type, base, "text", words);
+        break;
+      case "boolean":
+        add(type, base, "flag", [1, 0]);
+        break;
+      case "date":
+        add(type, base, "date", [day]);
+        break;
+      case "datetime":
+        add(type, base, type === d.types.text ? null : type, [midnight]);
+        break;
+      default:
+        expect(
+          rows.some((row) => row.type === type),
+          type,
+        ).toBe(true);
+    }
+  }
+  if (!isLacking(d.flagTypes))
+    for (const flag of d.flagTypes)
+      add(flag.sql, "boolean", flag.sql === d.types.boolean ? "flag" : flag.sql, flag.values);
+  if (!isLacking(d.textTypes))
+    for (const t of d.textTypes) {
+      add(
+        t.type,
+        "string",
+        t.name === "uid" ? "uuid" : d.keys.strings?.includes(t.name) ? "text" : null,
+        t.values,
+      );
+    }
+  for (const fine of [d.fineInstant, d.fineLocal]) {
+    if (isLacking(fine)) continue;
+    if (d.keys.requiredTime) {
+      const values = Array.from({ length: 5 }, (_, i) =>
+        fine.value(`2020-01-01T00:00:00.00000${i}Z`),
+      );
+      rows.push({
+        type: fine.type,
+        base: "datetime",
+        group: fine.type,
+        values,
+        name: d.keys.requiredTime,
+      });
+    } else {
+      const value = fine.value("2020-01-01T00:00:00.000001Z");
+      add(fine.type, "datetime", fine.type, [midnight, value]);
+    }
+  }
+  const values = { time: "12:00:00", binary: "a", unknown: "1 day", json: "{}" };
+  for (const base of Object.keys(values) as (keyof typeof values)[]) {
+    const type = d.keys.other?.[base];
+    if (type) add(type, base, base === "time" || base === "binary" ? base : null, [values[base]]);
+  }
+  return rows;
+}
+
+forEachDialect((d) => {
+  dialectTest(
+    "covers every key declaration and rechecks a resolved join against the compiling dialect",
+    () => {
+      const casesOf = cases(d);
+      const { dialect } = d;
+      for (const rule of dialect.keyTypes) {
+        const covered = casesOf.some((row) => {
+          const column = { baseType: row.base, databaseType: row.type };
+          return !!keyMatch(column, column, [rule]);
+        });
+        expect(covered, `Add a stored column for ${rule.pattern}`).toBe(true);
+      }
+
+      for (const a of casesOf)
+        for (const b of casesOf) {
+          const matches = keyMatch(
+            { baseType: a.base, databaseType: a.type },
+            { baseType: b.base, databaseType: b.type },
+            dialect.keyTypes,
+          );
+          expect(!!matches, `${a.type} → ${b.type}`).toBe(a.group !== null && a.group === b.group);
+        }
+      const column = info("ref", "string", d.types.text);
+      const other = info("code", "string", d.types.text);
+      const tables = [
+        { schema: d.schema, name: "payments", displayName: "Payments", columns: [column] },
+        { schema: d.schema, name: "accounts", displayName: "Accounts", columns: [other] },
+      ];
+      column.foreignKey = { schema: d.schema, table: "accounts", column: "code" };
+      const query = tableQuery(d.id, "payments", { fields: [col("code", { via: ["ref"] })] });
+      const options = { reportTimeZone: "UTC", weekStart: 1 } as const;
+      const resolved = resolve(query, metadataFrom(tables));
+      expect(resolved.diagnostics).toEqual([]);
+      const statement = compile(resolved, dialect, options).request.text;
+      expect(statement.split(" ON ").pop()).toBe(
+        d.keys.text(
+          `t0.${dialect.quoteIdentifier("ref")}`,
+          `t1.${dialect.quoteIdentifier("code")}`,
+        ),
+      );
+      // Even a plan resolved under a different engine's rules cannot write an unsafe comparison.
+      other.baseType = "float";
+      other.databaseType = d.types.double;
+      column.baseType = "integer";
+      column.databaseType = d.types.bigint;
+      const foreign = resolve(query, metadataFrom(tables), {
+        keyTypes: [
+          { baseType: "integer", pattern: ".+", group: "number" },
+          { baseType: "float", pattern: ".+", group: "number" },
+        ],
+      });
+      expect(foreign.diagnostics).toEqual([]);
+      expect(() => compile(foreign, dialect, options)).toThrow(/exactly/);
+    },
+  );
+});
+
+forEachEngine(({ engines, descriptor: d, it }) => {
+  it("looks up exactly equal stored values through a key and an explicit join", async () => {
+    const engine = engines[0];
+    if (!engine) return;
+    const casesOf = cases(d);
+    if (!isLacking(d.textTypes))
+      for (const t of d.textTypes) if (t.before) await engine.raw(t.before, []);
+    const columns = casesOf.map((r, i): [string, string] => [
+      r.name ?? `k${i}`,
+      r.group === "text" && r.type === d.types.text ? (d.keys.folded ?? r.type) : r.type,
+    ]);
+    const tables = ["payments", "accounts"].map((name) => ({
+      name,
+      displayName: name,
+      schema: d.schema,
+      columns: [
+        info("label", "integer", d.types.integer),
+        ...casesOf.map((r, i) => info(r.name ?? `k${i}`, r.base, r.type)),
+      ],
+    }));
+    const [left, right] = tables;
+    if (!left || !right) throw Error();
+    for (const table of tables) {
+      await engine.create(
+        table.name,
+        [["label", d.types.integer], ...columns],
+        Array.from({ length: 5 }, (_, index) => [
+          index + 1,
+          ...casesOf.map((r) => {
+            if (table === right && index === 0 && r.group === "uuid") return LOUD_UUID;
+            const v = r.values[index] ?? null;
+            return table === right && v === "1.1" ? "1.10" : v;
+          }),
+        ]),
+      );
+    }
+    const options = { reportTimeZone: "UTC", weekStart: 1 } as const;
+    const q = (stage: Stage) => tableQuery(engine.id, left.name, stage);
+    const metadata = { ...metadataFrom(tables), keyTypes: engine.dialect.keyTypes };
+    const target = { schema: d.schema, table: right.name };
+    const quote = engine.dialect.quoteIdentifier;
+    const mismatches: string[] = [];
+    for (const [i, a] of casesOf.entries())
+      for (const [j, b] of casesOf.entries()) {
+        const field = left.columns[i + 1];
+        const key = right.columns[j + 1];
+        if (!field || !key) throw Error();
+        field.foreignKey = { ...target, column: key.name };
+        const match = a.group !== null && a.group === b.group;
+        expect(!!keyMatch(field, key, engine.dialect.keyTypes), `${a.type} → ${b.type}`).toBe(
+          match,
+        );
+        const name = `${a.type} → ${b.type}`;
+        const via = { via: [field.name] };
+        const explicit = { join: "matched" };
+        for (const link of [via, explicit]) {
+          const query = q({
+            fields: [col("label"), col("label", link)],
+            ...(link === via
+              ? {}
+              : {
+                  joins: [
+                    {
+                      source: { type: "table", ...target },
+                      strategy: "left",
+                      alias: explicit.join,
+                      on: call("=", [col(field.name), col(key.name, explicit)]),
+                    },
+                  ],
+                }),
+          });
+          const resolved = resolve(query, metadata);
+          if (!match) {
+            expect(resolved.diagnostics[0]?.message, name).toMatch(/exactly/);
+            expect(() => compile(resolved, engine.dialect, options), name).toThrow();
+            continue;
+          }
+          if (resolved.diagnostics.length) {
+            mismatches.push(`${name} ${resolved.diagnostics[0]?.message}`);
+            continue;
+          }
+          const result = tryCompile(resolved, engine.dialect, options);
+          if (!result.ok) {
+            mismatches.push(`${name} ${result.diagnostics[0]?.message}`);
+            continue;
+          }
+          const { request } = result;
+          const l = `t0.${quote(field.name)}`,
+            r = `t1.${quote(key.name)}`;
+          const sql =
+            a.base === "decimal" && b.base === "integer" && d.keys.decimalToInteger
+              ? d.keys.decimalToInteger(l, r)
+              : a.group === "text"
+                ? d.keys.text(l, r)
+                : `${l} = ${r}`;
+          const rows = await engine
+            .raw(request.text, request.params, request.kinds)
+            .catch((error: unknown) => String(error));
+
+          const on = request.text.split(" ON ").pop();
+          if (a.base === "float") expect.soft(on, name).toContain(`) AND (${l} >`);
+          if (on?.startsWith("((") && a.group !== "text") {
+            expect.soft(on.startsWith(`((${sql}) AND `), name).toBe(true);
+          } else expect.soft(on, name).toBe(sql);
+          const expected = Array.from({ length: 5 }, (_, at) => {
+            const v = a.values[at];
+            const index = v == null ? -1 : b.values.indexOf(v);
+            return [at + 1, index < 0 ? null : index + 1];
+          });
+          expect
+            .soft(
+              typeof rows === "string"
+                ? rows
+                : rows.map((row) => row.map((v) => (v === null ? null : Number(v)))).sort(),
+              name,
+            )
+            .toEqual(expected);
+        }
+        const offered = scope(q({}), 0, "fields", metadata).some((g) => g.via?.[0] === field.name);
+        if (offered !== match) mismatches.push(`offered ${name}`);
+        if (i === j && a.group === "uuid") {
+          const fields = [col(field.name), col("label")];
+          for (const stage of [
+            { fields },
+            { breakouts: fields.map((expr) => ({ expr, name: expr.name })) },
+          ]) {
+            const inner = resolve(q(stage), metadata);
+            const saved = metadataFrom(tables, {
+              codes: { name: "Codes", columns: outputColumns(inner) },
+            });
+            const outer = resolve(
+              {
+                ...q({ fields: [col("label"), col("label", { via: [field.name] })] }),
+                source: { type: "question", questionId: "codes" },
+              },
+              saved,
+              { keyTypes: engine.dialect.keyTypes },
+            );
+            const { request } = compile(outer, engine.dialect, {
+              ...options,
+              questions: { codes: { type: "structured", resolved: inner } },
+            });
+            expect(request.text).toContain(`ON t0.k0 = t2.${quote(key.name)}`);
+            const rows = await engine.raw(request.text, request.params, request.kinds);
+            expect(rows.find((r) => Number(r[0]) === 1)?.map(Number)).toEqual([1, 1]);
+          }
+        }
+        field.foreignKey = null;
+      }
+    expect(mismatches).toEqual([]);
+  }, 120000);
+});

@@ -1103,6 +1103,8 @@ The contract is `Dialect` in `packages/sql/src/dialect.ts`, and
 [Architecture: The compiler](architecture.md#the-compiler) lists what a dialect
 covers. What most often needs care:
 
+- **Stored column comparisons** (`keyTypes`). Declare the exact pairs
+  and how to write them as described [below](#stored-column-comparisons).
 - **Functions** (`functions`): each one written with the meaning its
   definition states, including what a missing argument gives. One it
   cannot write that way is left out.
@@ -1304,6 +1306,49 @@ on every engine, or its default is never wrong, only slower:
 | `bindList` | Each choice bound as its own value | Never wrong: more parameters |
 | `quotient` | Every division guarded (`divide`) | Never wrong: a guard where none was needed |
 | `time.moveInstant` | A move as three calls | Never wrong: a longer statement |
+
+### Stored column comparisons
+
+Declare `Dialect.keyTypes` as a list of comparison groups. Each entry
+specifies a base type, a pattern for the **whole** type name as the driver
+reports it (case insensitive), and a group. The first matching entry wins.
+Unlisted types cannot be keys. An engine with no exact comparison declares
+`[]`. A shared group promises an exact, error-free comparison across every
+width and combination in it, in either direction. Use `identical: true`
+to require the same type including its parameters. The first capture, if
+present, is the part to compare, for example the type inside a nullable
+wrapper. Mark plain text with `text: true`. Run `pnpm fixtures` so the web
+app's tests use the engine's declarations.
+
+Use `keyText` for exact text equality if the dialect's `textBytes` is
+unsuitable. A shared `storedRead.key` allows raw text equality when both
+columns already use the same exact order. Use `keyEquality` to avoid a
+lossy or unindexed implicit conversion, keeping the target key bare where
+possible. Reject pairs without a safe form. An index must use the order
+of the comparison. A function of both columns can require a scan or a
+hash join instead of a lookup by an ordinary index.
+
+| Engine | Examples of exact pairs and limits |
+| --- | --- |
+| PostgreSQL | Whole numbers and numerics. A decimal referencing an integer must be integral and fit a bigint before casting. Text and varchar use both the default collation for the index and C for byte equality. UUID matches UUID. Timestamps match within one zone kind. |
+| DuckDB | Integers through HUGEINT, with UHUGEINT separate. Identical decimals and timestamp types. VARCHAR by encoded bytes, UUID by value. |
+| SQLite | Integer with integer, text under BINARY, dates by stored value. A NOCASE or RTRIM index cannot serve the BINARY comparison. |
+| ClickHouse | Separate signed and unsigned widths through 128 bits, 256-bit types separately. Identical decimals and datetimes. String by bytes, UUID by value. |
+| InfluxDB | Int64 and UInt64 separately. Strings and tags by value. Identical time types at nanosecond precision. No floating keys because the total order separates the two signs of zero. |
+| MariaDB and MySQL | Whole numbers and decimals. Text and varchar in the same unpadded binary collation compare directly. Other text compares as binary after conversion to utf8mb4. DATETIME and TIMESTAMP stay separate, including precision. |
+| Redshift | Whole numbers, identical decimals and identical timestamp types. VARCHAR needs case-sensitive equality and equal byte lengths to preserve trailing spaces. |
+
+Only like 64-bit doubles on PostgreSQL, DuckDB, SQLite, ClickHouse and
+Redshift qualify as floating keys. The field must be finite. Dates and
+datetimes, mixed numeric and floating types, and JSON are excluded.
+MySQL and Redshift declarations need verification against those servers.
+
+Give the engine independent expectations in its test descriptor. The
+shared `packages/sql/test/keys.test.ts` makes two tables and tries the
+cross product through both kinds of join, checking the SQL and the rows.
+Cover the driver's type spellings, wrappers, collations, numeric limits,
+values that become equal when rounded, blanks, and missing values. Add
+a row even for a type whose every pair must be refused.
 
 ### An engine that does not speak SQL
 
@@ -1532,6 +1577,7 @@ and what was not observed.
 | `id`, `dialect`, `languages`, `schema` | The dialect, the languages the server registers for it (its SQL first), and the schema the tests' tables are made in. |
 | `instances` | The engines the tests run statements on, each opened empty: one, or several (PostgreSQL on PGlite and on a server). One that cannot start here says why, and its cases are skipped with that reason. |
 | `types` | The engine's type for each kind of column the shared tests make (`ColumnTypes`): whole numbers, doubles, text, short text, true or false, days, instants, wall-clock times, the widest ranges. |
+| `keys` | Expected comparison groups, additional types, and the exact SQL for stored keys. |
 | `asDouble`, `nullable`, `asText` | SQL a person writes: a number read as a double, the type a driver reports for a nullable column, a cast to text. |
 | `decimals`, `numberTypes`, `nonFinite`, `sequence` | Its exact decimals, its number types tested at their extremes, how a double that is not finite is written, and how it makes many rows; or why it has none. |
 | `textTypes`, `flagTypes` | Types offered as text that are not text, and numbers offered as true or false, each with values; or why it has none. |

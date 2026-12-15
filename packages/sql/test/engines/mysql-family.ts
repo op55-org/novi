@@ -297,3 +297,12 @@ function mysqlShape(rows: unknown[][]): PlanShape {
   walk(JSON.parse(String(rows[0]?.[0])));
   return { scans, narrowed };
 }
+
+/** Exact comparisons expected on both products. */
+export const FAMILY_KEYS: EngineDescriptor["keys"] = {
+  numbers: "exact",
+  text: (a, b) =>
+    `CAST(CONVERT(${a} USING utf8mb4) AS BINARY) = CAST(CONVERT(${b} USING utf8mb4) AS BINARY)`,
+  strings: ["old", "three"],
+  other: { time: "time", binary: "varbinary(16)", json: "json" },
+};

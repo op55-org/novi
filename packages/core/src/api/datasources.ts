@@ -8,6 +8,7 @@ import {
   formValueSchema,
 } from "../form.ts";
 import { idSchema } from "../ids.ts";
+import { keyTypesSchema } from "../metadata.ts";
 import { JOIN_STRATEGIES, languageIdSchema, nativeSyntaxSchema } from "../query.ts";
 import { defineRoute } from "../route.ts";
 import { timeZoneSchema } from "../types.ts";
@@ -91,6 +92,7 @@ export const engineSchema = z.strictObject({
   /** Schema names for the sync settings, stored apart from the connection form. */
   schemaChoices: formListSchema.optional(),
   capabilities: engineCapabilitiesSchema,
+  keyTypes: keyTypesSchema.optional(),
   /**
    * The languages its questions may be written in by hand, the first the
    * one a new question starts in; empty where it takes none. A question
@@ -276,6 +278,7 @@ export const datasourceSummarySchema = z.strictObject({
    * available on this server or does not take SQL.
    */
   joinStrategies: z.array(z.enum(JOIN_STRATEGIES)).optional(),
+  keyTypes: keyTypesSchema.optional(),
   /**
    * How many tables sync found that are still there. Sent to administrators
    * only: other people see the tables their grants allow, in the metadata.

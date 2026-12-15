@@ -439,7 +439,7 @@ back as written; MySQL holds 30 digits after the point, MariaDB 38).
 | --- | --- |
 | `{ type: "column", name }` | A column of the stage's input: the source in the first stage, the previous stage's output after. |
 | `{ type: "column", name, join }` | A column of the explicit join with that alias. A join may read a table or saved question of another data source ([Questions over several data sources](#questions-over-several-data-sources)). |
-| `{ type: "column", name, via: [fk, …] }` | A column of the table reached by following foreign keys from the source. The compiler adds the left joins, one per distinct path. This is what makes "Orders by product category" one click, and what lets a dashboard filter reach a card through a key. A key is followed only where its column and the column it refers to hold values that `=` could compare (two numbers, two texts): one set in the data model between a text and a number is refused with the two columns named, and the scope does not offer its table. |
+| `{ type: "column", name, via: [fk, …] }` | A column of the table reached by following foreign keys from the source. The compiler adds the left joins, one per distinct path. This is what makes "Orders by product category" one click, and what lets a dashboard filter reach a card through a key. Only a key whose stored columns match exactly is offered or followed. A broken link names both ends and the reason to someone who can see them. |
 | `{ type: "custom", name }` | A custom column of the same stage. |
 | `{ type: "output", name }` | In `orderBy` of a stage that groups: one of its groupings or aggregations. |
 
@@ -1093,7 +1093,8 @@ every edit on generated queries broken in each of these ways.
 | `sentence(query, metadata)` | The question as an ordered list of parts: phrases (measures, the source, joins, custom columns, listed columns, groupings, filters, sorts, the limit) and the plain words between them. Each phrase carries its stage, its `PartRef` when it is one of a clause's parts, and the errors and warnings at or under its path in words for the person. A missing piece reads `…`, so a broken phrase stays in place to be fixed. Given the report's zone (`timeZone`), a range of times whose ends start days there reads as those days, or the whole months or years they make ("is in January 2026", "is from March 5, 2026 through March 11, 2026"; `timeRangeText`); any other range reads as its times. |
 | Edits (`newQuery`, `addFilter`, `addJoin`, `replacePart`, `removePart`, `addField`, `useDefaultFields`, `sortByColumns`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range, a value its clause cannot hold, and removing a stage's last column are refused, never thrown; with `buildableOnly`, so is an edit that would make the query read a table the person may not build on that it did not read before. Edits never change the query given, and their result always parses. |
 | `resultSort(query, metadata)` | The last stage's sorts as columns of the result, as a table's headers show them; `sortByColumns` sets them from a header click. |
-| `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one foreign key between them, in either direction; nothing when there is no single key. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
+| `keyMatch(field, key, types)` | The exact comparison for two stored columns, or nothing. The engine supplies its [comparison groups](extending.md#stored-column-comparisons). Without an engine only whole numbers with whole numbers, text with text, dates with dates and booleans with booleans qualify. |
+| `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one usable foreign key between them, in either direction. A pair chosen in the join editor must pass the same test. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
 | `joinSides(query, stage, join, context)`, `joinPairs(on, alias)`, `pairsCondition(pairs)` | For a join added by pairing a column of each side: the columns each side may pair (the stage's input and its joins; the joined table's or question's), and the pairs a condition is made of and back. Whether a row of the input can match several joined rows is the warning below, which `resolve` gives at the join. |
 | `parseFormula(text, columns)`, `printFormula(expr, columns)`, `readFormula(query, target, text, context)`, `formulaOf(query, target, expr, context)`, `formulaCompletions(query, target, text, cursor, context)` | Formulas for a custom column or a summary: `[Column]`, numbers, `"text"`, operators, and functions by name (`coalesce([Discount], 0)`). The reader and the printer round-trip every expression the schema accepts, checked on generated ones. `readFormula` reads a formula in its place in the query and gives its type and each problem as a span of the text, from `resolve`'s diagnostics; completions are the columns at that point and the functions the engine has. Each problem is said in the formula's own terms (`formula-words.ts`): what is wrong, by what was written, and what to write instead ("“-” needs a number on each side, and "x" is text: write a number, such as 10, or a column of numbers."; "There is no function named sume: did you mean sum(…)?"). A summary without an aggregate is said once, of the whole formula, and nothing inside a function that does not exist is judged. The page shows the words as given. |
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
@@ -1130,6 +1131,16 @@ they may not build on (a question saved by someone with more access) runs
 as saved, and once changed says which table and keeps what repairs it.
 
 ### The compiler
+
+A foreign-key lookup and an equality between two stored columns in a
+join use `keyMatch` in the resolver and again with the compiling dialect.
+Each uses the stored columns before display conversions or rounding to
+milliseconds. The dialect can keep a conversion on the referencing field
+(`keyEquality`) or specify exact text equality (`keyText`). Otherwise
+text uses the dialect's byte order and other pairs use equality with the
+dialect's test for missing values where needed. A direct comparison that
+has no exact form stops the question. Conversions in a custom column,
+filters and formulas use the expression rules (`compatible`).
 
 `@novi/sql` turns a resolved query into SQL and parameters for a dialect.
 
@@ -1793,11 +1804,16 @@ After a source is added, and on a schedule, Novi:
      none.
 
 Admins can edit display names, descriptions, semantic types, visibility,
-displays, how a column stores times, and foreign keys the database does not
-declare. A key is saved only to a column the source has whose values `=`
-could compare with the field's (`compatible` in `packages/query`, the rule
-the resolver follows a key by); the data model offers only such keys. A
-sync never overwrites an edit: every change to a source's tables
+displays, how a column stores times, and foreign keys. A working key the
+database declares is read-only. An unusable one can be cleared or redirected.
+A key can be saved only to an active column in the source that passes
+`keyMatch` with the referencing field. When asked for `checkKeys`, the table
+list checks both ends of each link in that part. A broken link to a table
+outside the reader's access contributes only to a count. An administrator
+can see stored references even to tables that are gone. A target named by
+a failed lookup still counts among the reads checked for access.
+
+A sync never overwrites an edit: every change to a source's tables
 and fields (a sync's page, an edit, putting a property back) holds the
 source's row first and reads what it changes after, so a page and an edit
 wait for each other and an edit committed at any moment is kept. The lock
@@ -2205,8 +2221,8 @@ rows keeps the schema.
   of the query pipeline. A use that resolves now and fails on the proposed
   schema is named. This includes collisions with added columns, joined
   fields, earlier calculations, questions built on other questions, and
-  a field looked up through a key whose two ends no longer hold the same
-  kind of value. An already broken use is left out and does not block
+  a field looked up through a key that fails `keyMatch` on the proposed
+  types. Both ends are checked together, including a link within the table. An already broken use is left out and does not block
   publication.
 - Each dashboard card's filters are checked separately, with their targets
   in the query and the type rules of the filter bar. The same wiring
