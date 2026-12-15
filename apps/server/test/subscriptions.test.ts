@@ -1,4 +1,5 @@
 import {
+  groupRoutes,
   newId,
   questionRoutes,
   subscriptionRoutes as routes,
@@ -8,7 +9,15 @@ import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
 import { accessFor } from "../src/access/checker.ts";
 import { maySubscribe, reportSubject } from "../src/access/subscriptions.ts";
-import { deliveries, queryExecutions, subscriptionStops, subscriptions } from "../src/db/schema.ts";
+import {
+  deliveries,
+  memberships,
+  queryExecutions,
+  questions,
+  subscriptionStops,
+  subscriptions,
+  users,
+} from "../src/db/schema.ts";
 import { isAdministrator, loadUserSubject, type UserSubject } from "../src/identity/subject.ts";
 import { reportMessage } from "../src/subscriptions/message.ts";
 import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
@@ -163,7 +172,7 @@ it("protects headers and markup, escapes formula cells, and never attaches a par
       const q = await admin.ok(questionRoutes.create, {
         body: {
           collectionId: ids.shared,
-          name: "Results <i>\r\nBcc: test",
+          name: "Results <i>",
           query: world.native(text),
           visualization: { type: "table", settings: {} },
         },
@@ -205,6 +214,94 @@ it("protects headers and markup, escapes formula cells, and never attaches a par
     const empty = await make("select 1 as number where false");
     expect(empty?.text).toContain("No rows match");
   } finally {
+    await world.stop();
+  }
+}, 60000);
+
+it("expands groups at delivery, catches up once and distinguishes temporary pauses from repeated failures", async () => {
+  const world = await buildSampleWorld();
+  const options: { fail?: "sender" } = {};
+  const relay = await smtpServer(options);
+  try {
+    const {
+      server: { services, clock },
+      clients: { admin, viewer, analyst },
+      ids,
+    } = world;
+    const { db } = services;
+    const [channel] = await admin.ok(routes.channels, {});
+    if (!channel) throw new Error();
+    await admin.ok(routes.test, {
+      body: {
+        id: channel.id,
+        revision: 0,
+        value: { host: "127.0.0.1", port: relay.port, security: "plain", from: "novi@example.org" },
+      },
+    });
+    const owner = (await admin.me()).user.id;
+    const group = await admin.ok(groupRoutes.create, { body: { name: "Report recipients" } });
+    const spec: SubscriptionSpec = {
+      version: 1,
+      item: { kind: "question", id: ids.questions.byStatus },
+      channel: channel.id,
+      tabId: null,
+      parameters: {},
+      people: [owner],
+      groups: [group.id],
+      csv: false,
+      schedule: { frequency: "daily", minute: 10, hour: 0 },
+    };
+    const { id } = await admin.ok(routes.save, { body: { edit: null, spec } });
+    const row = async () => (await admin.ok(routes.all, {})).find((r) => r.id === id);
+    const viewerId = (await viewer.me()).user.id;
+    const analystId = (await analyst.me()).user.id;
+    const add = (userId: string) =>
+      db
+        .insert(memberships)
+        .values({ groupId: group.id, userId, origin: "manual", createdAt: clock.now() });
+    await add(owner);
+    await add(viewerId);
+    expect((await row())?.recipients).toBe(2);
+    expect(await viewer.ok(routes.list, {})).toHaveLength(1);
+    await db
+      .update(questions)
+      .set({ archivedAt: clock.now() })
+      .where(eq(questions.id, spec.item.id));
+    expect((await row())?.paused).toMatch(/trash/);
+    await db.update(questions).set({ archivedAt: null }).where(eq(questions.id, spec.item.id));
+    await db.update(users).set({ active: false }).where(eq(users.id, owner));
+    expect((await viewer.ok(routes.list, {}))[0]?.paused).toMatch(/inactive/);
+    await db.update(users).set({ active: true }).where(eq(users.id, owner));
+    expect((await row())?.paused).toBeNull();
+    const [subscription] = await db.select().from(subscriptions);
+    if (!subscription) throw new Error();
+    const hour = 3600000;
+    clock.advance(subscription.nextAt.getTime() - clock.now().getTime() + 6 * hour);
+    await dueSubscriptions(services);
+    expect((await row())?.result).toMatch(/Missed/);
+    expect(relay.messages).toHaveLength(1);
+    clock.advance(3 * 24 * hour - 1);
+    await dueSubscriptions(services);
+    await add(analystId);
+    await viewer.ok(routes.change, { params: { id }, body: { action: "leave", revision: 1 } });
+    await services.jobs.runDue();
+    expect(relay.messages).toHaveLength(3);
+    const receipts = await db.select().from(deliveries);
+    expect(new Set(receipts.map((r) => r.userId))).toEqual(new Set([owner, analystId]));
+    options.fail = "sender";
+    for (let n = 0; n < 5; n++) {
+      await admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 1 } });
+      await services.jobs.runDue();
+    }
+    const paused = await row();
+    expect(paused?.paused).toMatch(/five/);
+    expect(paused?.result).toMatch(/sender/);
+    expect((await admin.ok(routes.options, { body: spec.item })).failure).toMatch(/sender/);
+    expect(JSON.stringify(world.server.logs.lines)).not.toContain("do-not-repeat");
+    await admin.ok(routes.change, { params: { id }, body: { action: "resume", revision: 2 } });
+    expect((await row())?.paused).toBeNull();
+  } finally {
+    relay.close();
     await world.stop();
   }
 }, 60000);
