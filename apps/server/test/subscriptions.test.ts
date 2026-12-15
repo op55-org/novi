@@ -66,7 +66,7 @@ it.each([
   expect(maySubscribe(person, action, facts)).toBe(expected),
 );
 
-it("reads dashboard cards per recipient, deduplicates, records denials, stops and undoes by bearer", async () => {
+it("reads dashboard cards per recipient, deduplicates, records denials, stops by bearer and undoes only as the recipient", async () => {
   const world = await buildSampleWorld();
   const relay = await smtpServer();
   try {
@@ -134,6 +134,8 @@ it("reads dashboard cards per recipient, deduplicates, records denials, stops an
     expect(
       (await server.client().call(routes.unsubscribe, { body: { token, undo: true } })).status,
     ).toBe(404);
+    const other = client === admin ? viewer : admin;
+    await other.fails(routes.unsubscribe, { body: { token, undo: true } }, "not-found");
     await client.ok(routes.unsubscribe, { body: { token, undo: true } });
     expect(await services.db.select().from(subscriptionStops)).toHaveLength(0);
     const response = await server.app.request(`/unsubscribe?token=${token}`, {
@@ -178,6 +180,8 @@ it("reads dashboard cards per recipient, deduplicates, records denials, stops an
     await admin.ok(routes.change, { params: { id }, body: { action: "pause", revision: 1 } });
     expect((await admin.call(routes.change, action)).status).toBe(409);
     expect((await services.db.select().from(subscriptions))[0]?.paused).toBe(true);
+    await admin.ok(routes.change, { params: { id }, body: { action: "stop", revision: 2 } });
+    await client.fails(routes.unsubscribe, { body: { token, undo: false } }, "not-found");
   } finally {
     relay.close();
     await world.stop();

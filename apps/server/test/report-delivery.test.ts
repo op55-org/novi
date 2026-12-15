@@ -338,6 +338,7 @@ test("a registered channel chooses its destination, test and format and closes o
   relay,
 }) => {
   const seen: string[] = [];
+  const targets: string[] = [];
   services.channels = new Map([
     [
       "example",
@@ -356,6 +357,7 @@ test("a registered channel chooses its destination, test and format and closes o
           return {
             async send(target, { report }) {
               expect(report).not.toHaveProperty("html");
+              targets.push(target);
               seen.push(`sent ${target}`);
             },
             close() {
@@ -368,6 +370,7 @@ test("a registered channel chooses its destination, test and format and closes o
   ]);
   await admin.ok(routes.test, { body: { id: "example", revision: 0, value: { name: "one" } } });
   await send(await save({ channel: "example" }));
+  expect(targets).toContain((await admin.me()).user.id);
   expect(seen).toEqual([
     expect.stringMatching(/^tested /),
     "opened",
@@ -401,6 +404,10 @@ test("dashboard text, label destinations and date ranges survive delivery", asyn
     '=HYPERLINK("x")',
     "override \u202eevil\u202c",
   ].join(" ");
+  await db
+    .update(questions)
+    .set({ archivedAt: new Date(), archivedBy: owner })
+    .where(eq(questions.id, ids.questions.finance));
   await db
     .insert(dashboardTabs)
     .values({ id: tabId, dashboardId, position: 0, name: hostile.slice(0, 60) });
@@ -445,15 +452,20 @@ test("dashboard text, label destinations and date ranges survive delivery", asyn
     signal,
     pictures,
   ).finally(() => pictures.close());
-  const message =
-    report &&
-    emailMessage(
-      { report, id: newId(), token: "secret", origin: services.config.site.origin },
-      "reports@example.org",
-    );
-  expect(message?.html).not.toMatch(/<script|<img src=x|<image|<svg|<a href="https:\/\/evil/);
-  expect(message?.html).toContain("</a> (destination.example.org)");
-  expect(message?.subject).toContain("Jan 1, 2024");
+  const unavailable = report?.parts.find(
+    (p) => p.kind === "text" && p.text === "This question is in the trash.",
+  );
+  if (!report || unavailable?.kind !== "text") throw new Error("Missing unavailable card");
+  // The catalog supplies fixed words. Exercise the channel with hostile text in this slot too.
+  unavailable.text = hostile;
+  const message = emailMessage(
+    { report, id: newId(), token: "secret", origin: services.config.site.origin },
+    "reports@example.org",
+  );
+  expect(message.html).not.toMatch(/<script|<img src=x|<image|<svg|href="https:\/\/evil/);
+  expect(message.html.match(/&lt;script&gt;/g)?.length).toBeGreaterThanOrEqual(5);
+  expect(message.html).toContain("</a> (destination.example.org)");
+  expect(message.subject).toContain("Jan 1, 2024");
 });
 
 test("editors see only known people and groups and cannot distinguish unknown ids", async ({
