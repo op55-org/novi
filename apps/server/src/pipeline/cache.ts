@@ -35,6 +35,8 @@ import type { ClaimedWrite } from "./claims.ts";
 
 /** What a cache entry is found by. */
 export interface CacheKeyParts {
+  /** Reuse only within this sending, including a takeover. */
+  sending?: string;
   datasourceId: string;
   settingsVersion: number;
   metadataGeneration: number;

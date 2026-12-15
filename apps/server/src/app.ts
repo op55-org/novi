@@ -39,6 +39,7 @@ import { createPasswordHasher, type PasswordHasher } from "./platform/passwords.
 import type { SecretBox } from "./platform/secret-box.ts";
 import { readBaseMap } from "./services/settings.ts";
 import type { Services } from "./services.ts";
+import { mountOneClick } from "./subscriptions/routes.ts";
 
 /**
  * The HTTP application, built from its dependencies so that tests can build
@@ -262,6 +263,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     });
   }
 
+  mountOneClick(app, services);
   const router = createRouter(app, services);
   registerIdentityRoutes(router, services);
   registerModules(router, services);

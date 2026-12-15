@@ -268,12 +268,18 @@ importers:
       '@novi/sql':
         specifier: workspace:*
         version: link:../../packages/sql
+      '@novi/viz':
+        specifier: workspace:*
+        version: link:../../packages/viz
       '@resvg/resvg-js':
         specifier: ^2.6.2
         version: 2.6.2
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(mysql2@3.26.1(@types/node@22.20.7))(pg@8.23.1)
+      herceg:
+        specifier: file:../../vendor/herceg-0.1.0.tgz
+        version: file:vendor/herceg-0.1.0.tgz
       hono:
         specifier: ^4.13.23
         version: 4.13.23
@@ -299,9 +305,6 @@ importers:
       '@modelcontextprotocol/client':
         specifier: 2.5.0
         version: 2.5.0
-      '@novi/viz':
-        specifier: workspace:*
-        version: link:../../packages/viz
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.7
@@ -311,9 +314,6 @@ importers:
       drizzle-kit:
         specifier: ^0.31.11
         version: 0.31.11
-      herceg:
-        specifier: file:../../vendor/herceg-0.1.0.tgz
-        version: file:vendor/herceg-0.1.0.tgz
       mysql2:
         specifier: 'catalog:'
         version: 3.26.1(@types/node@22.20.7)

@@ -10,6 +10,7 @@ import { pruneRateLimits } from "../identity/rate-limit.ts";
 import { pruneSessions } from "../identity/sessions.ts";
 import { tidyStoredResults } from "../pipeline/store.ts";
 import type { Services } from "../services.ts";
+import { registerReports } from "../subscriptions/worker.ts";
 import { tidyUploads } from "../uploads/files.ts";
 import { pruneJobs } from "./queue.ts";
 import { pruneKeptRecords } from "./retention.ts";
@@ -28,6 +29,7 @@ import { pruneKeptRecords } from "./retention.ts";
  * | `question-reads` | Works out again what one data source's questions read through keys, where it may have changed (`content/reads.ts`) | When its metadata changes, or a question those are built on does; and within five minutes of any change none was queued for |
  */
 export function registerJobs(services: Services): void {
+  registerReports(services);
   services.jobs.register(
     "sync",
     async (payload, run) => {

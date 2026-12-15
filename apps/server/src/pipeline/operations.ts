@@ -227,7 +227,7 @@ const noSuchCard = () =>
   new NoviError("not-found", "There is no such question card on this dashboard.");
 
 /** A card's wires with the filters they carry; a wire to a filter the dashboard does not have carries none. */
-function wiringOf(
+export function wiringOf(
   wires: readonly CardWiring[],
   parameters: ReadonlyMap<string, Parameter>,
 ): ParameterWiring[] {

@@ -1,4 +1,9 @@
-import { ADMIN_GROUP_ID, EVERYONE_GROUP_ID, type UserAttributes } from "@novi/core";
+import {
+  ADMIN_GROUP_ID,
+  EVERYONE_GROUP_ID,
+  type HistoryTarget,
+  type UserAttributes,
+} from "@novi/core";
 import { and, eq } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { collections, memberships, users } from "../db/schema.ts";
@@ -40,6 +45,8 @@ export interface UserSubject {
    */
   invocation: Invocation | null;
   link?: LinkInvocation;
+  /** The item and saved question revisions in one report, read as its recipient. */
+  report?: { sending: string; item: HistoryTarget; questions: ReadonlyMap<string, number> };
 }
 
 /** The server itself, running scheduled work. It passes every access check. */
@@ -60,7 +67,8 @@ export const systemSubject = (purpose: string): SystemSubject => ({ type: "syste
  */
 export function isAdministrator(subject: Subject): boolean {
   return (
-    subject.type === "system" || (subject.isAdmin && subject.invocation === null && !subject.link)
+    subject.type === "system" ||
+    (subject.isAdmin && subject.invocation === null && !subject.link && !subject.report)
   );
 }
 
