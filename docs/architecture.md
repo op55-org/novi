@@ -1047,10 +1047,13 @@ even unused duplicates can prevent the engine from reading the rows.
   PostgreSQL's `int2`, `int4` and `int8` can stand for one another, as
   can SQLite's declared integer spellings. Other differences in a
   reported database type require a fresh run, even some widenings.
-  SQLite expressions without a declared type give no kind at zero
-  rows. A scalar checks each value the outer query uses before the
-  engine can coerce it. Missing values pass and a whole number can
-  be read as a floating-point number.
+  The SQLite driver steps a prepared zero-row read of `sqlite_schema`
+  before each statement. This refreshes even a view that reads no table
+  and can otherwise keep its cached definition. SQLite expressions
+  without a declared type give no kind at zero rows. A scalar checks
+  each value the outer query uses before the engine can coerce it.
+  Missing values pass and a whole number can be read as a floating-point
+  number.
 - The two descriptions must match in full, including unused outputs.
   None of the connection interfaces promises one database snapshot
   across these requests. A change made and undone between checks can
@@ -2743,8 +2746,8 @@ encrypted in a private temporary file, unlinked before its first write.
 Each batch is bound to the download and its place in the file. Only
 after the check passes are the batches read back, one at a time. This
 needs temporary storage up to the size of the serialized rows plus
-encryption overhead and delays the first byte. In the web app a dashboard's card and the
-question page offer the same "Download up to 1,000,000 rows" menu (CSV,
+encryption overhead and delays the first byte. In the web app a
+dashboard's card and the question page offer the same "Download up to 1,000,000 rows" menu (CSV,
 JSON lines), its number the server's download limit as the instance's
 settings say it (`GET /api/v1/settings`, `limits.downloadRows`), and a
 table cut short offers all its rows: the question

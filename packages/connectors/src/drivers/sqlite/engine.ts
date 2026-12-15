@@ -210,6 +210,10 @@ function open(path: string, context: ConnectContext): Connection {
 
   // Reading the schema fails at once for a file that is not a database.
   all("SELECT count(*) FROM sqlite_schema");
+  // A view made entirely of expressions (for example a recursive CTE)
+  // can run without opening a table. SQLite can then keep compiling its
+  // cached definition after a replacement. Force its schema check first.
+  const checkSchema = db.prepare("SELECT 1 FROM sqlite_schema LIMIT 0");
   const version = String(all("SELECT sqlite_version()")[0]?.[0] ?? "");
 
   return {
@@ -259,6 +263,7 @@ function open(path: string, context: ConnectContext): Connection {
 
       const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
       try {
+        checkSchema.get();
         const statement = db.prepare(text);
         const cursor = statement.iterate(...params);
         // Stepping again after SQLITE_DONE would run the statement again.
