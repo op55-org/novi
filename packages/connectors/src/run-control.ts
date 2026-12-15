@@ -70,7 +70,7 @@ export class RunControl {
       get taken() {
         return room.taken;
       },
-      first: () => room.first(),
+      first: (start) => room.first(start),
       defer: () => room.defer?.(),
       turn: () => this.waitForTurn(room.turn()),
       ask: (bytes) => room.ask(bytes),
@@ -86,14 +86,22 @@ export class RunControl {
 
   /** The run's time does not pass while it waits for a source place or its first room. */
   async waitForTurn(turn: Promise<void>): Promise<void> {
-    clearTimeout(this.#timer);
-    const from = Date.now();
+    const resume = this.pause();
     try {
       await turn;
     } finally {
+      resume();
+    }
+  }
+
+  /** Suspend the driver timer during a turn wait. Resume once before starting another. */
+  pause(): () => void {
+    clearTimeout(this.#timer);
+    const from = Date.now();
+    return () => {
       this.#deadline += Date.now() - from;
       if (this.#reason === null && this.#timer !== undefined) this.#arm();
-    }
+    };
   }
 
   #arm(): void {
@@ -115,13 +123,14 @@ export class RunControl {
   async leased<T>(
     acquire: () => Promise<T>,
     giveBack: (leased: T) => void | Promise<void>,
+    start?: "dispatch",
   ): Promise<T> {
     for (;;) {
       const leased = await acquire();
       let first: boolean;
       try {
         this.throwIfStopped();
-        first = this.room.first();
+        first = this.room.first(start);
       } catch (error) {
         await giveBack(leased);
         throw error;

@@ -62,7 +62,7 @@ async function readingOf(
   try {
     const graph = await resolveSources(scopeFor(services, checker), query, {
       rootScope: "all",
-      resolve: () => ({}),
+      resolve: ({ engine }) => ({ keyTypes: services.engines?.get(engine)?.dialect?.keyTypes }),
       trash: "read",
     });
     if (!dataLevels.allows(lowestLevel(await inspectAccess(checker, graph)), "view")) return null;

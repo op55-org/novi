@@ -330,31 +330,41 @@ to start another host. If it keeps failing, check available memory and
 reduce concurrency or narrow the question. A failed download must be
 started again.
 
-A DuckDB source or synced copy normally shares one process. One
-account can end that shared process **once per source per server**
-before its next statements run apart. Every statement in the process
-can fail together, including several from one person. A SQLite
-statement already has a process of its own.
+A DuckDB source or synced copy normally shares one process. In ten
+minutes one account can end **at most one shared process per source
+per server**. All statements already in that process can fail together.
+Setting their owners apart never stops a statement in another process.
+A SQLite statement has a process of its own.
 
-- Everyone with a statement running there gets a host of their own
-  for the next ten minutes on that source. Each further exit while
-  they run there restarts the ten minutes. After ten minutes without
-  another such exit their next statement can share again, even if a
-  longer statement is still running apart. Each account uses at most
-  one host apart on this source, across settings changes and published
-  copies. Work on another copy waits for that host to be free.
-- When an account starts or restarts its ten minutes, Novi stops its
-  statements still running in other shared processes on this source.
-  The message is “This query was stopped. Run the question again.”
-  Start an interrupted download again from the beginning.
+- Everyone with a statement there runs separately for ten minutes.
+  An unexpected exit in their own process starts the ten minutes again.
+  An account uses only one process on the source at a time, from
+  reserving a turn through closing its last cursor and confirming any
+  stop. Across settings changes or publication of a copy, work on a
+  different generation waits for that account's earlier work to end.
+  If ten minutes pass during a long statement apart, the return to
+  sharing waits for that statement too. Neither wait takes an extra
+  process. Both count against the run's own time.
+- A cancellation or time limit still stops the statement. If the
+  process does not answer within two seconds, Novi kills it, even
+  with other statements inside. While any stop is pending, arrivals
+  wait for confirmation or exit. The two seconds per stop plus time
+  to confirm exit come out of the run's remaining wait allowance
+  (15 seconds in all), outside its query or download time limit.
+  Once the allowance runs out the run is refused as busy.
+- Signed-in readers whose engine ends see “This data source’s engine
+  was restarted. Run the question again.” with advice if it persists.
+  A person who cancelled or ran out of time keeps that outcome.
+  Visitors to a public address see only “This question cannot be shown.”
+  A download already streaming can break and must be started again.
 - An agent and every session of an account count together. Visitors of
   a public link count as that link, separately from its publisher and
   every other link. If two links and their publisher each have a
   statement in a process when it ends, all three are set apart.
 - Two links asking the same thing with the same cache lifetime can
   share one execution. Only its starter ran the statement. Anyone
-  waiting on it sees the same failure if the process ends or the
-  statement is stopped, and stays eligible to share a host.
+  waiting on it loses the answer if the process ends. Joining alone
+  never sets that reader apart.
 - Each server remembers its own exits in memory. Across three servers
   the same account could end three shared hosts, one on each server.
   Restarting a server clears its record.
@@ -363,7 +373,9 @@ statement already has a process of its own.
   query or download time. The wait uses one of the account’s own
   places. It holds no place at the source, pool connection or room
   for results, so other accounts can use the spare capacity. An
-  idle host can be replaced at once.
+  idle host can be replaced at once. A run keeps its turn among
+  runs of the same kind when it can use the place again, even
+  after waiting for room for its result.
   Allow for up to **9 GiB** in resident thresholds for one DuckDB
   pool at the defaults, or **6 GiB** for one synced copy, plus
   headroom for spikes. Each process has its own memory and disk
@@ -371,8 +383,8 @@ statement already has a process of its own.
 - A host apart stays with its account for as long as a statement of
   theirs runs in it. Two accounts with a long statement each can keep
   both in use. Anyone else set apart on that source and server then
-  waits until one is idle or their own ten minutes end. People who
-  were not set apart are not affected.
+  waits until one is idle or their own ten minutes end. This wait
+  leaves other accounts free to use any spare shared capacity.
 
 When a data source's host ends without the server ending it, or the
 server ends one that stopped answering, the log says so at `warn`: the
@@ -1852,6 +1864,20 @@ the failures it waits for), and the container's stop timeout to at least
 that plus 10 seconds (30 in the compose file and the AWS template).
 
 ## New versions
+
+**Check links after upgrading.** The stored links and questions stay as
+saved. Novi checks each link when it is read. In **Administration → Data
+model**, open each source, clear the search and schema filter, and go
+through the whole table list, including further pages. Open each table
+marked **Links to fix** and expand every field marked **Check link**.
+The field names its target and says whether a table or column is missing
+or the stored values cannot be matched exactly. Repoint it or clear it,
+including a link declared by the database. See [Points to](guide-notes.md).
+
+A question that follows an unusable link stops with a message. Run it
+again after correcting the link. For a join added in the builder, choose
+a pair that can match exactly or make the intended conversion in a custom
+column before joining. Check that the conversion preserves identifiers.
 
 A server serves only a database at exactly the version it was built for.
 Moving to a new version is therefore a short pause, not a rolling change:

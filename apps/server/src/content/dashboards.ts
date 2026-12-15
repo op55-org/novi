@@ -1067,7 +1067,9 @@ async function ownedChanges(
             .resultColumns
         : null;
     if (!changed) continue;
-    const reads = queryChanged ? await questionReads(services.db, input.query, input.id) : null;
+    const reads = queryChanged
+      ? await questionReads(services.db, input.query, input.id, services.engines)
+      : null;
     changes.push({ input, stored: row, resultColumns: described, reads, queryChanged });
   }
   return changes;

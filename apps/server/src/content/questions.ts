@@ -331,7 +331,7 @@ export async function createQuestion(
   const { resultColumns } = await authorizeQueryChange(services, checker, input.query);
   const now = services.clock.now();
   const id = newId(now.getTime());
-  const reads = await questionReads(services.db, input.query, id);
+  const reads = await questionReads(services.db, input.query, id, services.engines);
   const row = await treeChange(services.db, "shared", async (tx) => {
     await requireWritableCollection(accessFor({ db: tx }, checker.subject), collectionId);
     const [inserted] = await tx
@@ -595,7 +595,7 @@ export async function updateQuestion(
   const described = authorized
     ? (await authorizeQueryChange(services, checker, sent, id)).resultColumns
     : null;
-  const reads = authorized ? await questionReads(services.db, sent, id) : null;
+  const reads = authorized ? await questionReads(services.db, sent, id, services.engines) : null;
   return changeQuestion(
     services,
     checker,

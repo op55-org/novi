@@ -15,6 +15,7 @@
 // | subscriptions   | A crossed due time, a handoff interrupted by shutdown, death or suspension, unanswered DATA, and the last place in the shared minute. |
 // | upload         | Three servers receive, confirm and query one file. |
 // | upload-recovery | A successor completes a part, assembly and publication interrupted by process death, leaving one input and one copy. |
+// | engine-admission | An unanswered stop on a suspended DuckDB host and the first usable release for older waiters across servers. |
 // | limit           | Three servers never run more statements on a source than its limit, counted by the source itself, at limits 1 and 2, and refuse none. |
 // | takeover-term   | A run that waited 20 s on another server's statement takes it over when that server stops (SIGTERM), and answers; never two at once. |
 // | takeover-kill   | The same when that server is killed (SIGKILL): the taker waits out the lease. The dead server's statement ends within seconds where PostgreSQL checks for dead clients (14 and later), so never two at once there. |
@@ -599,6 +600,171 @@ async function megabyteRows(on, rows) {
   );
 }
 
+/** Stop a child of this installation and count actual dispatches through the two servers. */
+async function engineAdmission(url, keep) {
+  const on = await installation(url, "engine-admission");
+  const lines = [];
+  const file = (i) => join(on.dir, `events-${i}`);
+  const events = (i, kind) =>
+    readFileSync(file(i), "utf8")
+      .split("\n")
+      .filter((line) => line.startsWith(kind + " "))
+      .map((line) => Number(line.split(" ")[1]));
+  const sent = (i) => events(i, "run").length;
+  const returned = (i) => events(i, "returned").length;
+  const round = async (ready, what) => {
+    for (let n = 0; n < 3000; n++) {
+      if (await ready()) return;
+      await sleep(5);
+    }
+    throw Error(`Missing ${what}. Dispatches ${sent(0)}, ${sent(1)}.`);
+  };
+  const path = join(on.dir, "data.csv");
+  writeFileSync(path, "n\n1\n");
+  let suspended;
+  let tag = 0;
+  try {
+    for (const i of [0, 1]) {
+      writeFileSync(file(i), "");
+      await on.start(i, {
+        env: { NOVI_FILE_ROOTS: on.dir, NOVI_ENGINE_EVENTS: file(i) },
+        nodeArgs: ["--import", join(ROOT, "scripts/several-servers/hold-engine.mjs")],
+      });
+      if (!i) await on.setUpAdmin();
+    }
+    const id = await on.addSource({
+      name: "Readings",
+      engine: "duckdb",
+      settings: { dataFiles: path, maxConnections: 4, memoryLimitMb: 128 },
+      profiling: false,
+      statementLimit: 5,
+      access: "query",
+    });
+    await on.grantSql(id);
+    const people = await on.people(6);
+    const query = () => ({
+      version: 1,
+      type: "native",
+      language: "sql",
+      datasourceId: id,
+      text: `select 1 as marker_${++tag}`,
+      tags: [],
+    });
+    const ask = (i, person) => answerOf(on, i, people[person], query());
+    const check = async (result) => {
+      const answer = await result;
+      if (answer.error || answer.rows !== 1)
+        throw Error(`Expected a row. ${JSON.stringify(answer)}`);
+    };
+    await check(ask(0, 3));
+    suspended = events(0, "run").at(-1);
+    if (!suspended) throw Error("No DuckDB process.");
+    process.kill(suspended, "SIGSTOP");
+    const before = sent(0);
+    const neighbours = [ask(0, 0), ask(0, 1)];
+    await round(() => sent(0) === before + 2, "both neighbours");
+    const response = await on.requestAs(0, people[2], "POST", "/api/v1/queries/run", {
+      query: query(),
+    });
+    await round(() => sent(0) === before + 3, "third statement");
+    const stops = events(0, "stop").length;
+    await response.body.cancel();
+    await round(() => events(0, "stop").length > stops, "client stop");
+    const back = returned(0);
+    const arrival = ask(0, 3);
+    await round(() => returned(0) > back, "an arrival waiting during the stop");
+    if (sent(0) !== before + 3) throw Error("Sent work to a stopped process.");
+    for (const result of await Promise.all(neighbours)) {
+      if (
+        result.error?.code !== "query-failed" ||
+        !result.error.message.includes("engine was restarted")
+      )
+        throw Error("Missing restart");
+    }
+    await check(arrival);
+    if (events(0, "run").at(-1) === suspended) throw Error("No replacement");
+    suspended = undefined;
+    const warning = on
+      .logOf(0)
+      .split("\n")
+      .filter((line) => line.startsWith("{"))
+      .map((line) => JSON.parse(line))
+      .find((line) => line.datasourceId === id && line.cause === "unresponsive");
+    if (warning?.people !== 3 || warning.apart !== false) throw Error("Unexpected bystander count");
+    lines.push(
+      "Three readers in one suspended process. One cancelled, two lost their statements, the arrival ran on the replacement.",
+    );
+
+    // A later arrival is always queued when the first usable turn is
+    // released. Hold the winner, so a second release cannot hide a pass.
+    for (const owner of [0, 1]) {
+      const other = 1 - owner;
+      const turns = owner === 0 ? 2 : 4;
+      if ((await on.patchSource(0, { statementLimit: turns + 1 })) !== 200)
+        throw Error("Changing the limit failed.");
+      const releases = [];
+      const running = [];
+      let supplying = true;
+      let arrivals = [];
+      const hold = (i, person) => {
+        const mark = `${file(i)}-hold-${sent(i) + 1}`;
+        writeFileSync(mark, "");
+        const done = ask(i, person);
+        running.push(done);
+        const release = () => rmSync(mark, { force: true });
+        releases.push(release);
+        return release;
+      };
+      try {
+        for (let n = 0; n < turns; n++) {
+          const count = sent(owner);
+          hold(owner, n);
+          await round(() => events(owner, "held").includes(count + 1), "an occupied turn");
+        }
+        const given = returned(owner);
+        const own = sent(owner);
+        hold(owner, turns);
+        await round(() => returned(owner) > given, "the oldest reader returning its place");
+        const theirs = sent(other);
+        hold(other, 5);
+        await round(() => sent(other) === theirs + 1, "a borrowed place");
+        // Keep the queue supplied even if a later arrival goes through.
+        arrivals = Array.from({ length: 3 }, async (_, n) => {
+          do {
+            await check(ask(other, n));
+          } while (supplying);
+        });
+        await round(async () => {
+          const { rows } = await on.db.query(
+            "select sum(wanted)::int as n from source_shares where datasource_id=$1",
+            [id],
+          );
+          return rows[0]?.n === turns + 4;
+        }, "the later queue");
+        releases[0]();
+        await round(() => sent(owner) > own || sent(other) > theirs + 1, "first release");
+        if (sent(owner) !== own + 1 || sent(other) !== theirs + 1)
+          throw Error(`A later arrival passed the oldest on server ${owner}`);
+        lines.push(
+          `Server ${owner}, ${owner ? "pool turn" : "host apart"}: first eligible release, zero of three later arrivals passed.`,
+        );
+      } finally {
+        supplying = false;
+        for (const release of releases) release();
+        await Promise.all([...running.map(check), ...arrivals]);
+      }
+    }
+    return { ok: true, lines };
+  } finally {
+    if (suspended) {
+      try {
+        process.kill(suspended, "SIGCONT");
+      } catch {}
+    }
+    await on.close(keep);
+  }
+}
+
 const CHECKS = {
   async subscriptions(url, keep) {
     const on = await installation(url, "subscriptions");
@@ -748,6 +914,7 @@ const CHECKS = {
     }
   },
 
+  "engine-admission": engineAdmission,
   async "upload-recovery"(url, keep) {
     const on = await installation(url, "upload-recovery");
     const start = () =>

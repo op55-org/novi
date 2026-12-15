@@ -238,6 +238,7 @@ export const INFLUXDB: EngineDescriptor = {
   schema: null,
   instances: [{ name: "influxdb", open: () => openInfluxdb() }],
   // Its tables hold one timestamp, `time`: other times are text, as SQLite keeps them.
+  keys: { requiredTime: "time", numbers: "signed", text: (a, b) => `${a} = ${b}` },
   types: {
     integer: "Int64",
     bigint: "Int64",

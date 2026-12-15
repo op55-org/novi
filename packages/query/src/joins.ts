@@ -1,5 +1,6 @@
 import type { ColumnExpr, Expr, JoinSource, StructuredQuery } from "@novi/core";
 import { addJoin, type EditContext } from "./edits.ts";
+import { joinFits } from "./keys.ts";
 import { resolve } from "./resolve.ts";
 import { type ScopeEntry, type ScopeGroup, scopeOf } from "./scope.ts";
 
@@ -54,6 +55,8 @@ export function pairsCondition(pairs: readonly JoinPair[]): Expr {
 
 /** The columns each side of a join may pair. */
 export interface JoinSides {
+  /** Whether this pair can be used in the condition. */
+  fits(left: ScopeEntry, right: ScopeEntry): boolean;
   /** The join's alias: the one it has, or, for a join being added, the one `addJoin` will give it. */
   alias: string;
   /**
@@ -107,6 +110,7 @@ export function joinSides(
   if (!right) return undefined;
   return {
     alias,
+    fits: (a, b) => joinFits(a, b, resolved.keyTypes),
     left: groups.filter((group) => group !== right),
     right: right.columns,
     joined: right.displayName,

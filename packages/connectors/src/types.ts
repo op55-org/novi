@@ -276,6 +276,8 @@ export interface ConnectContext {
    * No key uses the ordinary host. Exclusive engines need no key.
    */
   engineKey?: (runId: string) => string | undefined;
+  /** Stable across overlapping leases of one starter. Never sent to the engine. */
+  engineOwner?: (runId: string) => symbol | undefined;
   /** The run's own time may expire while waiting for a separate host. */
   waitingForEngine?: (runId: string, message: string | undefined) => void;
   /**
@@ -463,7 +465,13 @@ export type RunRequest =
 
 /** A source place the run can return while waiting, keeping its person's place. */
 export interface StatementPlace {
+  /** Order at the source, carried through a wait for room or for a different pool. */
+  readonly order?: number;
   giveBack(): void;
+  /** Charge a pending engine stop to the turn, until the returned function is called. */
+  waitForStop?(expired: (error: unknown) => void): () => void;
+  /** The statement has been sent, after all its waits. */
+  started?(): void;
   /** Takes it now, or waits in the source's queue. Only one ask at a time. */
   take(signal: AbortSignal): void | Promise<void>;
 }

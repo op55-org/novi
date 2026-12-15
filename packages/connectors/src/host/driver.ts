@@ -14,7 +14,7 @@ import { restarted } from "./channel.ts";
 import { type EngineHost, GRACE_MS, HostLauncher, IDLE_MS } from "./process.ts";
 import type { ServerCalls, Session, Source } from "./protocol.ts";
 import { runHosted, type StatementLease, stopStream } from "./run.ts";
-import { EngineInterrupted, HostGroup, type SharedPool, Slot, type Start } from "./slots.ts";
+import { HostGroup, type SharedPool, Slot, type Start } from "./slots.ts";
 
 /** One pool per data source. Exclusive hosts run a single operation at a time. */
 export interface Hosting {
@@ -137,8 +137,10 @@ class HostedConnection implements Connection {
     if (this.#closed) throw new NoviError("datasource-unavailable", "This data source was closed.");
     control.throwIfStopped();
     const shared = this.#shared;
+    const owner = options && shared?.context.engineOwner?.(options.runId);
     let slot: Slot;
-    if (shared) slot = await shared.hosts.acquire(shared, control, options?.runId, options?.place);
+    if (shared)
+      slot = await shared.hosts.acquire(shared, control, options?.runId, options?.place, owner);
     else if (this.#pool) {
       slot = await this.#pool.acquire(control);
       slot.reserve();
@@ -150,7 +152,7 @@ class HostedConnection implements Connection {
       released = true;
       slot.give();
       this.#pool?.release(slot, true);
-      if (shared) shared.hosts.release(shared);
+      if (shared) shared.hosts.release(shared, owner);
     };
     let host: EngineHost<Source>;
     const detach = control.onStop(() => {
@@ -175,27 +177,19 @@ class HostedConnection implements Connection {
       detach();
     }
     // Another generation's host may have ended while this one opened.
-    if (shared && options && slot.key !== shared.context.engineKey?.(options.runId)) {
+    if (
+      slot.stops ||
+      (shared && options && slot.key !== shared.context.engineKey?.(options.runId))
+    ) {
       give();
       return this.#lease(control, options);
     }
     const id = host.stream();
-    if (options) slot.runs.set(id, options.runId);
-    if (options?.reportRead) slot.reports.set(id, options.reportRead);
-    const unwatch =
-      shared && options && slot.key === undefined
-        ? shared.hosts.watch(() => {
-            // The ending process reports its own failure. Interrupt only
-            // this cursor in a different, still healthy shared process.
-            if (host.available && shared.context.engineKey?.(options.runId) !== undefined)
-              control.stop("cancelled", new EngineInterrupted());
-          })
-        : undefined;
+
     const release = () => {
       // A dead cursor can return after its id has been reused in a replacement host.
       if (released) return;
       off();
-      unwatch?.();
       slot.runs.delete(id);
       slot.reports.delete(id);
       give();
@@ -210,7 +204,24 @@ class HostedConnection implements Connection {
       pipe: host.pipe,
       place: shared ? options?.place : undefined,
       release,
-      stop: (abort) => (abort && this.#pool ? host.kill() : stopStream(host, id, abort)),
+      begin: () => {
+        // A stop may arrive even between taking the first room and sending the request.
+        if (slot.stops) return false;
+        if (options) slot.runs.set(id, options.runId);
+        if (options?.reportRead) slot.reports.set(id, options.reportRead);
+        return true;
+      },
+      stop: async (abort) => {
+        if (abort && this.#pool) return host.kill();
+        slot.stops++;
+        shared?.hosts.changed();
+        try {
+          await stopStream(host, id, abort);
+        } finally {
+          slot.stops--;
+          shared?.hosts.changed();
+        }
+      },
     };
   }
 

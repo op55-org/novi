@@ -21,6 +21,7 @@ export {
 } from "./functions/time.ts";
 export * from "./history.ts";
 export * from "./joins.ts";
+export * from "./keys.ts";
 export * from "./listing.ts";
 export * from "./names.ts";
 export * from "./parameter-words.ts";

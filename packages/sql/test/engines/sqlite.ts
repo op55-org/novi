@@ -62,6 +62,13 @@ export const SQLITE: EngineDescriptor = {
   schema: null,
   instances: [{ name: "sqlite", open }],
   // Times are text, as SQLite keeps them.
+  keys: {
+    doubles: true,
+    numbers: "whole",
+    text: (a, b) => `${a} COLLATE BINARY = ${b}`,
+    folded: "TEXT COLLATE NOCASE",
+    other: { json: "JSON" },
+  },
   types: {
     integer: "INTEGER",
     bigint: "INTEGER",

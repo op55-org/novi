@@ -179,7 +179,8 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
             rowEstimate: null,
             columns: table.columns.map((column, position) => ({
               name: column.name,
-              databaseType: column.databaseType ?? column.baseType,
+              databaseType:
+                column.databaseType ?? (column.baseType === "string" ? "text" : column.baseType),
               baseType: column.baseType,
               temporalStorage: column.temporalStorage ?? null,
               nullable: column.nullable ?? true,

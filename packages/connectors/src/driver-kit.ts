@@ -42,6 +42,9 @@ export {
 export {
   type DatabasePosition,
   databaseDetails,
+  EngineFailure,
+  EngineInterrupted,
+  EngineRestarted,
   emptyStatement,
   errorField,
   invalidSetting,
@@ -59,7 +62,7 @@ export {
 } from "./errors.ts";
 export { type Hosting, hostedDriver } from "./host/driver.ts";
 export { serveDriver } from "./host/serve.ts";
-export { EngineInterrupted, HostGroup } from "./host/slots.ts";
+export { HostGroup } from "./host/slots.ts";
 export { type CheckedAgentOptions, checkedAgent } from "./http-agent.ts";
 export { Lines, NO_ROOM, TOO_LONG } from "./lines.ts";
 export { MESSAGE_BYTES, MessageHead, readMessage } from "./message.ts";

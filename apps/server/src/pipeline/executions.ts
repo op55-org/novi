@@ -126,7 +126,8 @@ export interface ExecutionControl {
 /** Told when an execution's waiters' time stops and runs again (`ExecutionControl.watchClock`). */
 export interface ClockWatcher {
   stopped(): void;
-  restarted(): void;
+  /** Its clock is running. Its driver may still be waiting for a connection or more room. */
+  timed(state: RunState): void;
 }
 
 /**
@@ -353,7 +354,7 @@ export class Executions {
     const waiters = new Set<Registered>();
     const entry: Entry = {
       controller: new AbortController(),
-      state: "running",
+      state: "waiting",
       waiters,
       clock: new TurnClock(
         () => {
@@ -362,7 +363,7 @@ export class Executions {
         },
         (from, to) => {
           for (const waiter of [...waiters]) waiter.restart(to - Math.max(from, waiter.joinedAt));
-          entry.watch?.restarted();
+          entry.watch?.timed(entry.state);
         },
       ),
       starter: null,
@@ -381,7 +382,9 @@ export class Executions {
     const control: ExecutionControl = {
       signal: entry.controller.signal,
       setState: (state) => {
+        if (entry.state === state) return;
         entry.state = state;
+        if (entry.clock.since === null) entry.watch?.timed(state);
         for (const waiter of entry.waiters) waiter.onState?.(state);
       },
       whenIdle: (handler) => {
@@ -395,6 +398,7 @@ export class Executions {
       },
       learned: entry.learned,
     };
+    control.setState("waiting");
     const forget = () => {
       if (this.#entries.get(key) === entry) this.#entries.delete(key);
     };

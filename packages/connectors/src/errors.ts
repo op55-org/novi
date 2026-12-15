@@ -1,8 +1,52 @@
-import { type Json, NoviError } from "@novi/core/engine";
+import {
+  type ExecutionFailure,
+  executionFailureSchema,
+  type Json,
+  NoviError,
+} from "@novi/core/engine";
 
 import { engineText } from "./message.ts";
 
 export { redact } from "./message.ts";
+
+/** The engine stopped the work without a verdict on the statement or the data source. */
+export abstract class EngineFailure extends NoviError {
+  constructor(message: string) {
+    super("query-failed", message);
+  }
+}
+
+/** An interruption from outside the statement. */
+export class EngineInterrupted extends EngineFailure {
+  constructor() {
+    super("This query was stopped. Run the question again.");
+  }
+}
+
+/** An engine process ended, including while another statement was running beside this one. */
+export class EngineRestarted extends EngineFailure {
+  constructor() {
+    super(
+      "This data source’s engine was restarted. Run the question again. If it keeps happening, narrow the question or ask an administrator to check the engine’s memory limit.",
+    );
+  }
+}
+
+/** What another process needs to distinguish an engine failure from a rejected statement. */
+export function executionFailure(error: NoviError): ExecutionFailure {
+  const body = error.toBody();
+  if (error instanceof EngineRestarted) return { ...body, engine: "restarted" };
+  if (error instanceof EngineInterrupted) return { ...body, engine: "interrupted" };
+  return body;
+}
+
+/** Restore the error type before any caller tries to diagnose the statement. */
+export function readExecutionFailure(value: unknown): NoviError {
+  const { engine, error } = executionFailureSchema.parse(value);
+  if (engine === "restarted") return new EngineRestarted();
+  if (engine === "interrupted") return new EngineInterrupted();
+  return new NoviError(error.code, error.message, { details: error.details });
+}
 
 interface MessageOptions {
   code?: string | number | undefined;

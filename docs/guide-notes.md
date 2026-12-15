@@ -224,10 +224,18 @@ words when a table or a field is hidden.
 | Hidden | Not offered or shown (see above: not a restriction). |
 
 **Points to.** When a field points to another table's key, people building
-a question on its table can use that table's fields too, without a join:
-on Orders, "Customer → Name". A field can point only to a key that holds
-the same kind of value: a number to a number, text to text. Keys the
-database declares are shown as declared and are not changed here.
+a question on its table can use fields such as "Customer → Name" on
+Orders without writing a join. Novi offers only keys whose stored values
+can be matched exactly. For example, a whole number cannot point to a
+floating-point number, and a date cannot point to a date and time. Text
+matches keep case, accents and trailing spaces.
+
+A working link declared by the database is read-only. For a field marked
+**Check link**, open the field to see what it points to and why it cannot
+be used. Choose a replacement table and key or use **Clear link**. This
+changes the data model only. Putting the property back restores what sync
+found. A question using the link can run again once it points to a
+compatible key on a table with the fields the question needs.
 
 **How values are written.** A field's number or time format applies
 everywhere it appears: tables, charts, and filters. A currency is its
