@@ -1,6 +1,6 @@
 import type { CardInput } from "@novi/core";
-import { linkDestination } from "@novi/core";
-import { ExternalLink, Markdown } from "../../ui/index.ts";
+import { Markdown } from "../../ui/index.ts";
+import { CardLink } from "./CardLink.tsx";
 
 /** A read-only text, heading or link card. No HTML or images come from its author. */
 export function StaticCard({ card }: { card: Exclude<CardInput, { kind: "question" }> }) {
@@ -10,8 +10,7 @@ export function StaticCard({ card }: { card: Exclude<CardInput, { kind: "questio
     case "link":
       return (
         <div className="dash-card__link">
-          <ExternalLink href={card.url}>{card.title || card.url}</ExternalLink>
-          {card.title ? <span>({linkDestination(card.url)})</span> : null}
+          <CardLink url={card.url} title={card.title} />
         </div>
       );
     case "text":

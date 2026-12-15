@@ -88,6 +88,36 @@ const cardIn = (cards: readonly CardInput[], id: string) => cards.find((card) =>
 describe("editing a dashboard", () => {
   useBoxes(1200, 800);
 
+  it.each(["Plan\u202e", "خطة المبيعات"])(
+    "isolates a link destination from the label %s in view and edit",
+    async (title) => {
+      const api = shop();
+      api.board.cards.push({
+        id: "0193b000-0000-7000-8000-0000000d0011",
+        kind: "link",
+        x: 0,
+        y: 20,
+        w: 8,
+        h: 2,
+        tabId: null,
+        title,
+        url: "https://evil.example\\@good.example/",
+      });
+      openDashboard(api);
+      const link = await screen.findByRole("link", { name: /Plan|خطة/ });
+      expect(link.getAttribute("href")).toBe("https://evil.example/@good.example/");
+      function check() {
+        expect(screen.getByText(title).closest("bdi")?.dir).toBe("auto");
+        expect(screen.getByText("(evil.example)").closest("bdi")?.dir).toBe("ltr");
+      }
+      check();
+      await userEvent.setup().click(screen.getByRole("button", { name: "Edit" }));
+      await screen.findByRole("button", { name: "Save" });
+      await waitFor(() => expect(document.querySelector(".react-grid-layout")).not.toBeNull());
+      check();
+    },
+  );
+
   it("moves and resizes a card from the keyboard, says so, undoes it, and saves it", async () => {
     const api = shop();
     const { user } = await editing(api);

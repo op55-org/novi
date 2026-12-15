@@ -1,4 +1,4 @@
-import { linkDestination, newId } from "@novi/core";
+import { newId } from "@novi/core";
 import { Copy, Link2, Pencil, Trash2 } from "lucide-react";
 import { type FormEvent, memo, useCallback, useState } from "react";
 import { t } from "../../../i18n/index.ts";
@@ -6,7 +6,6 @@ import {
   Button,
   Dialog,
   DialogFooter,
-  ExternalLink,
   Field,
   isSafeUrl,
   Markdown,
@@ -15,6 +14,7 @@ import {
   TextArea,
   TextField,
 } from "../../../ui/index.ts";
+import { CardLink } from "../CardLink.tsx";
 import { useDashboard } from "../context.ts";
 import type {
   HeadingCard as HeadingData,
@@ -209,8 +209,7 @@ export const LinkCard = memo(function LinkCard({ card, editing, onPlace }: Conte
       >
         <div className="dash-card__link">
           <Link2 aria-hidden />
-          {editing ? <span>{label}</span> : <ExternalLink href={card.url}>{label}</ExternalLink>}
-          {card.title ? <span>({linkDestination(card.url)})</span> : null}
+          <CardLink url={card.url} title={card.title} editing={editing} />
         </div>
       </CardFrame>
       {changing ? (
