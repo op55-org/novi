@@ -6,6 +6,7 @@ import {
   type UserAttributes,
 } from "@novi/core";
 import { and, eq } from "drizzle-orm";
+import type { ReportAccess } from "../access/report.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { collections, memberships, users } from "../db/schema.ts";
@@ -49,6 +50,7 @@ export interface UserSubject {
   link?: LinkInvocation;
   /** The item and saved question revisions in one report, read as its recipient. */
   report?: {
+    access?: ReportAccess | undefined;
     sending: string;
     item: HistoryTarget;
     parameters: ParameterValues;

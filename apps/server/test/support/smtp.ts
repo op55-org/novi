@@ -76,7 +76,7 @@ export async function smtpServer(
             const accepted = options.received?.(data);
             data = null;
             if (options.dropAnswer) {
-              stream.destroy();
+              void Promise.resolve(accepted).then(() => stream.destroy());
               return;
             }
             if (!options.holdAnswer)

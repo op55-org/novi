@@ -14,6 +14,7 @@ import { isAdministrator, type Subject, type UserSubject } from "../identity/sub
 import { hashToken } from "../platform/tokens.ts";
 import { accessFor } from "./checker.ts";
 import { knownByName } from "./readers.ts";
+import type { ReportAccess } from "./report.ts";
 
 /** Access facts for one item or one existing subscription. */
 export interface SubscriptionFacts {
@@ -135,6 +136,7 @@ export function reportSubject(
   item: HistoryTarget,
   questions: Iterable<readonly [string, number]> = [],
   options: Pick<SubscriptionSpec, "parameters" | "csv"> = { parameters: {}, csv: false },
+  access?: ReportAccess,
 ): UserSubject {
   if (!maySubscribe(person, "list"))
     throw new NoviError("forbidden", "A report needs an active recipient.");
@@ -142,6 +144,7 @@ export function reportSubject(
     ...person,
     sessionId: null,
     report: {
+      access,
       sending,
       item: { ...item },
       parameters: structuredClone(options.parameters),

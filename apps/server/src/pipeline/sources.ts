@@ -158,10 +158,18 @@ export async function resolveSources(
     for (const id of ids) {
       if (sources.has(id)) continue;
       const [row] = await scope.db
-        .select({ id: dataSources.id, name: dataSources.name, engine: dataSources.engine })
+        .select({
+          id: dataSources.id,
+          name: dataSources.name,
+          engine: dataSources.engine,
+          settingsVersion: dataSources.settingsVersion,
+          metadataGeneration: dataSources.metadataGeneration,
+          grantsRevision: dataSources.grantsRevision,
+        })
         .from(dataSources)
         .where(eq(dataSources.id, id));
       if (row === undefined) continue;
+      await scope.checker.report?.access?.source(scope.checker, row);
       sources.set(id, {
         ...row,
         metadata: scope.metadata(id),
@@ -203,6 +211,7 @@ export async function resolveSources(
         details: { questionId: row.id },
       });
     }
+    scope.checker.report?.access?.question(row.id, row.revision);
     visiting.add(id);
     let height = 0;
     for (const child of questionsRead(row.query)) {

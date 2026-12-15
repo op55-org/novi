@@ -1,5 +1,6 @@
 import { NoviError, newId, REPORT_LIMITS } from "@novi/core";
 import { and, eq, gt, sql } from "drizzle-orm";
+import { ReportAccess, sameReportAccess } from "../access/report.ts";
 import { deliveryPerson } from "../access/subscriptions.ts";
 import { configured, messagePlace } from "../channels/settings.ts";
 import type { Executor } from "../db/database.ts";
@@ -128,90 +129,102 @@ export function registerReports(services: Services) {
               if (!prior) unsent.stopped++;
               continue;
             }
-            const subject = await loadUserSubject(db, person.id, null);
-            const authorized = subject && (await deliveryPerson(db, subject));
-            if (!subject || !authorized || !channel.destination(authorized)) {
-              if (!prior) unsent.unconfirmed++;
-              continue;
-            }
             const deliveryId = prior?.id ?? newId();
             const token = Buffer.from(
               services.secrets.digest("unsubscribe", deliveryId),
               "hex",
             ).toString("base64url");
-            let report: Awaited<ReturnType<typeof reportMessage>> = null;
-            try {
-              report = await reportMessage(
-                services,
-                subject,
-                row.spec,
-                owner.name,
-                run.id,
-                startedAt.getTime(),
-                signal,
-                pictures,
-                attachments,
-              );
-            } catch (error) {
-              signal.throwIfAborted();
-              services.logger.warn("A report was unavailable.", {
-                kind: error instanceof NoviError ? error.code : "report",
-                jobId: run.id,
-              });
-            }
-            if (!report) {
-              if (!prior) unsent.denied++;
-              continue;
-            }
             let uncertain = !!prior;
-            for (let attempt = 0; attempt < (prior ? 1 : 2); attempt++) {
-              await messagePlace(services, signal);
-              const destination = await transaction(db, async (tx) => {
-                await current(tx, run);
-                const [active] = await tx
-                  .select()
-                  .from(subscriptions)
-                  .where(
-                    and(
-                      eq(subscriptions.id, id),
-                      eq(subscriptions.jobId, run.id),
-                      eq(subscriptions.revision, revision),
-                    ),
-                  )
-                  .for("share");
-                if (!active || (await pauseReason(tx, active))) return null;
-                if (!(await recipients(tx, active.spec, id, person.id)).length) {
-                  if (!uncertain) unsent.stopped++;
-                  return false;
-                }
-                const fresh = await deliveryPerson(tx, subject);
-                const target = fresh && channel.destination(fresh);
-                if (!target) {
-                  if (!uncertain) unsent.unconfirmed++;
-                  return false;
-                }
-                if (!prior && attempt === 0)
-                  await tx.insert(deliveries).values({
-                    tokenHash: hashToken(token),
-                    startedAt: clock.now(),
-                    id: deliveryId,
-                    jobId: run.id,
-                    subscriptionId: id,
-                    userId: person.id,
-                  });
-                else
-                  await tx
-                    .update(deliveries)
-                    .set({ retryTokenHash: hashToken(token) })
-                    .where(eq(deliveries.id, deliveryId));
-                return target;
-              });
-              if (destination === null) return;
-              if (!destination) break;
+            let reread = false;
+            for (;;) {
+              if (!reread) await messagePlace(services, signal);
+              const subject = await loadUserSubject(db, person.id, null);
+              const authorized = subject && (await deliveryPerson(db, subject));
+              if (!subject || !authorized || !channel.destination(authorized)) {
+                if (!uncertain) unsent.unconfirmed++;
+                break;
+              }
+              const access = new ReportAccess();
+              let report: Awaited<ReturnType<typeof reportMessage>> = null;
+              try {
+                report = await reportMessage(
+                  services,
+                  subject,
+                  row.spec,
+                  owner.name,
+                  run.id,
+                  startedAt.getTime(),
+                  signal,
+                  pictures,
+                  attachments,
+                  access,
+                );
+              } catch (error) {
+                signal.throwIfAborted();
+                services.logger.warn("A report was unavailable.", {
+                  kind: error instanceof NoviError ? error.code : "report",
+                  jobId: run.id,
+                });
+              }
+              if (!report) {
+                if (!uncertain) unsent.denied++;
+                break;
+              }
+              const handoff = await transaction(
+                db,
+                async (tx) => {
+                  await current(tx, run);
+                  const [active] = await tx
+                    .select()
+                    .from(subscriptions)
+                    .where(
+                      and(
+                        eq(subscriptions.id, id),
+                        eq(subscriptions.jobId, run.id),
+                        eq(subscriptions.revision, revision),
+                      ),
+                    )
+                    .for("share");
+                  if (!active || (await pauseReason(tx, active))) return null;
+                  if (!(await recipients(tx, active.spec, id, person.id)).length) {
+                    return "stopped" as const;
+                  }
+                  const fresh = await deliveryPerson(tx, subject);
+                  const target = fresh && channel.destination(fresh);
+                  if (!target) return "unconfirmed" as const;
+                  if (!(await sameReportAccess(tx, subject, row.spec.item, access)))
+                    return "stale" as const;
+                  if (!uncertain)
+                    await tx.insert(deliveries).values({
+                      tokenHash: hashToken(token),
+                      startedAt: clock.now(),
+                      id: deliveryId,
+                      jobId: run.id,
+                      subscriptionId: id,
+                      userId: person.id,
+                    });
+                  else
+                    await tx
+                      .update(deliveries)
+                      .set({ retryTokenHash: hashToken(token) })
+                      .where(eq(deliveries.id, deliveryId));
+                  return { target };
+                },
+                { isolationLevel: "repeatable read" },
+              );
+              if (handoff === null) return;
+              if (handoff === "stale" && !reread) {
+                reread = true;
+                continue;
+              }
+              if (typeof handoff === "string") {
+                if (!uncertain) unsent[handoff === "stale" ? "denied" : handoff]++;
+                break;
+              }
               signal.throwIfAborted();
               let outcome: "sent" | "failed" | "unknown" = "sent";
               try {
-                await session.send(destination, {
+                await session.send(handoff.target, {
                   id: deliveryId,
                   report,
                   token,
@@ -224,6 +237,7 @@ export function registerReports(services: Services) {
                 services.logger.warn("A report could not be delivered.", { kind, jobId: run.id });
                 if (kind === "unknown" && !uncertain && !signal.aborted) {
                   uncertain = true;
+                  reread = false;
                   continue;
                 }
                 outcome = kind === "unknown" || uncertain ? "unknown" : "failed";

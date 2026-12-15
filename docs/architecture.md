@@ -5799,7 +5799,14 @@ describes missed times and limits.
 The worker checks the job attempt and unexpired lease on the database
 clock under a shared lock before recording a handoff and again before
 recording its completion. It checks the subscription revision and current
-audience before sending. No database lock spans the relay exchange.
+audience before sending. Each attempt takes its minute allowance before
+reading. The opening and run scopes record the questions and data sources
+they actually reach, including joins and dependencies. The handoff checks
+the active subject and address, collection access, item and question
+revisions, grants and policies, and source connection, metadata and grant
+versions together at repeatable read. A change discards the message and
+allows one fresh reading. A retry or takeover reads for itself. No database
+lock spans the relay exchange.
 The delivery is unique by job and user. A successor skips a finished
 delivery and retries an unfinished one with its original id. Writing the
 retry's token digest before that handoff prevents a third attempt even

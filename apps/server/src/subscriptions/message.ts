@@ -8,6 +8,7 @@ import {
 } from "@novi/core";
 import { valueWords } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
+import { ReportAccess } from "../access/report.ts";
 import { reportSubject } from "../access/subscriptions.ts";
 import { getDashboard } from "../content/dashboards.ts";
 import { getQuestion } from "../content/questions.ts";
@@ -47,12 +48,14 @@ export async function reportMessage(
   signal: AbortSignal,
   pictures: Pictures,
   attachments = new Map<string, Buffer>(),
+  access = new ReportAccess(),
 ): Promise<Report | null> {
   // Opening the item alone grants no runs. Freeze the revisions from its visible cards before reading any rows.
-  const subject = reportSubject(person, sending, spec.item);
+  const subject = reportSubject(person, sending, spec.item, [], spec, access);
   const checker = accessFor(services, subject);
   const forQuestions = (revisions: readonly (readonly [string, number])[]): RunEnvironment => {
-    const reader = reportSubject(person, sending, spec.item, revisions, spec);
+    for (const [id, revision] of revisions) access.question(id, revision);
+    const reader = reportSubject(person, sending, spec.item, revisions, spec, access);
     return {
       services,
       subject: reader,
@@ -130,6 +133,7 @@ export async function reportMessage(
   } else {
     const d = await getDashboard(services, checker, subject, spec.item.id, { remember: false });
     if (d.archived) return null;
+    access.dashboard = d.revision;
     const tab = d.tabs.find((t) => t.id === spec.tabId);
     if (spec.tabId && !tab) throw new NoviError("invalid-request", "The chosen tab was removed.");
     name = tab ? `${d.name} — ${tab.name}` : d.name;
