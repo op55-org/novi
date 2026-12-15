@@ -248,7 +248,20 @@ export async function uploadImpact(
     result.signature = services.secrets.digest("upload-impact", JSON.stringify([owned.id, uses]));
     return result;
   };
-  const links = await uploadLinks(services, db, subject, owned, proposed);
+  const comparison =
+    proposed === undefined ? undefined : await uploadUses(services, db, source, table, proposed);
+  const current = comparison?.current;
+  // Only the physical table can tell a removal from a pure addition.
+  // A publication using SQL alone need not declare any of its fields.
+  const additionsOnly =
+    proposed && current && columns.every((name) => !current.columns.some((c) => c.name === name));
+  const links = await uploadLinks(
+    services,
+    db,
+    subject,
+    owned,
+    additionsOnly ? undefined : proposed,
+  );
   if (links) {
     result.links = links.summary;
     uses.push(...links.identities);
@@ -284,9 +297,8 @@ export async function uploadImpact(
     for (const q of statements) await includeSql(q);
     return finish();
   }
-  const comparison = await uploadUses(services, db, source, table, proposed);
-  const current = comparison.current;
-  if (!current) throw new NoviError("conflict", "This table is unavailable. Open it again.");
+  if (!comparison || !current)
+    throw new NoviError("conflict", "This table is unavailable. Open it again.");
   const remaining = new Set(proposed?.columns.map((c) => c.name));
   const changed = new Set(current.columns.filter((c) => !remaining.has(c.name)).map((c) => c.name));
   // A column that stays under its name and holds another kind of value: a key to or from it joins nothing.

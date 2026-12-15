@@ -249,8 +249,32 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
         references: canName ? [live.reference, explicit.reference] : [],
       });
     }
+    const directSql = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "Consignment SQL",
+        collectionId: ROOT_COLLECTION_ID,
+        query: {
+          type: "native",
+          version: 1,
+          language: "sql",
+          datasourceId: source,
+          text: "SELECT region FROM Consignments",
+          tags: [],
+        },
+      },
+    });
+    const sqlLink = await makeLink(admin, { kind: "question", id: directSql.id });
+    const possible = await makeLink(admin, { kind: "question", id: named.id });
+    const check = await preview("admin", "n\n7");
+    expect(check.impact.links?.broken.references).toEqual([explicit.reference, sqlLink.reference]);
+    expect(check.impact.links?.uncertain.references).toEqual([possible.reference]);
+    await admin.ok(routes.discard, { params: check.params });
     const gain = await preview("analyst", "region,n,internal_note\nSouth,4,secret");
-    expect(gain.impact.links).toMatchObject({ count: 2, broken: { count: 0 } });
+    expect(gain.impact.links).toMatchObject({
+      count: 4,
+      broken: { count: 0 },
+      uncertain: { count: 1, references: [] },
+    });
     await sender.ok(routes.confirm, { params: gain.params, body: { name, token: gain.token } });
     await jobs();
     expect((await progress(gain.params.id, 0, "analyst")).stage).toBe("done");

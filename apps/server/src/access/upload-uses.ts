@@ -99,17 +99,6 @@ export async function uploadUses(
   await before.metadata(source).load([ref]);
   await after.metadata(source).preview(ref, next);
   const current = before.metadata(source).get(ref)?.relation;
-  const proposed = after.metadata(source).get(ref)?.relation;
-  // Added fields alone stay outside a publication's projection.
-  const checkSql =
-    !copy ||
-    !proposed ||
-    current?.columns.some(
-      (column) =>
-        !proposed.columns.some(
-          (other) => other.name === column.name && other.baseType === column.baseType,
-        ),
-    );
   const options = ({ engine }: { engine: string }) =>
     sourceOptions(services, services.engines.get(engine)?.dialect);
 
@@ -129,8 +118,7 @@ export async function uploadUses(
       // Never run a person's SQL to discover other dependencies.
       for (const q of [query, ...Array.from(graph.questions.values(), (node) => node.row.query)]) {
         if (q.type !== "native") continue;
-        if (changed && checkSql && !wire && q.datasourceId === source && mentionsTable(q, table))
-          return false;
+        if (changed && !wire && q.datasourceId === source && mentionsTable(q, table)) return false;
         for (const tag of q.tags) {
           if (tag.kind !== "field-filter" || !tag.field) continue;
           const field = tag.field;
