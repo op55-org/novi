@@ -855,10 +855,13 @@ export class QueryCompiler {
           inner.columns.some((column) => column.nonFinite === true)
         ) {
           const outer = this.statement.alias();
-          const select = inner.columns.map((column) => {
+          const select = inner.columns.flatMap((column) => {
             const reference = sql`${raw(alias)}.${raw(column.alias)}`;
             const value = column.nonFinite === true ? dialect.finite(reference) : reference;
-            return sql`${value} AS ${raw(column.alias)}`;
+            const parts = [sql`${value} AS ${raw(column.alias)}`];
+            // The aggregate guard passes each grouping's stored key on too.
+            if (column.keyAlias) parts.push(sql`${raw(alias)}.${raw(column.keyAlias)}`);
+            return parts;
           });
           grouped = {
             sql: sql`(SELECT ${join(select, ", ")} FROM ${grouped.sql}) AS ${raw(outer)}`,

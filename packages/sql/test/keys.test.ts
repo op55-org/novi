@@ -1,4 +1,4 @@
-import { type BaseType, call, col, metadataFrom, type Stage } from "@novi/core";
+import { type BaseType, call, col, lit, metadataFrom, type Stage } from "@novi/core";
 import { keyMatch, outputColumns, resolve, scope } from "@novi/query";
 import { it as dialectTest, expect } from "vitest";
 import { compile, type SqlParam, tryCompile } from "../src/index.ts";
@@ -355,6 +355,12 @@ forEachEngine(({ engines, descriptor: d, it }) => {
           for (const stage of [
             { fields },
             { breakouts: fields.map((expr) => ({ expr, name: expr.name })) },
+            {
+              breakouts: fields.map((expr) => ({ expr, name: expr.name })),
+              aggregations: [
+                { name: "adjusted", expr: call("+", [call("sum", [lit(1.5)]), lit(1)]) },
+              ],
+            },
           ]) {
             const inner = resolve(q(stage), metadata);
             const saved = metadataFrom(tables, {
@@ -372,7 +378,9 @@ forEachEngine(({ engines, descriptor: d, it }) => {
               ...options,
               questions: { codes: { type: "structured", resolved: inner } },
             });
-            expect(comparison(request.text)).toBe(`t0.k0 = t2.${quote(key.name)}`);
+            expect(comparison(request.text).replace(/ = t\d+\./, " = target.")).toBe(
+              `t0.k0 = target.${quote(key.name)}`,
+            );
             const rows = await engine.raw(request.text, request.params, request.kinds);
             expect(rows.find((r) => Number(r[0]) === 1)?.map(Number)).toEqual([1, 1]);
           }
