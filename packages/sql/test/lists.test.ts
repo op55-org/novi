@@ -168,7 +168,7 @@ forEachEngine(({ engines, it }) => {
     },
     {
       name: "doubles: an exact choice with zero decimal places cannot select its neighbour",
-      filter: call("=", [exact("9007199254740993.0"), col("f")]),
+      filter: call("=", [exact(" 9007199254740993.0 "), col("f")]),
       ids: [],
     },
     {

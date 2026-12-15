@@ -93,7 +93,7 @@ function missesDouble(constant: Compiled, other: Compiled): boolean {
   const literal = constant.literal;
   if (other.type !== "float" || literal?.as !== "number" || typeof literal.value !== "string")
     return false;
-  const whole = /^([+-]?\d+)(?:\.0*)?$/.exec(literal.value)?.[1];
+  const whole = /^([+-]?\d+)(?:\.0*)?$/.exec(literal.value.trim())?.[1];
   return whole !== undefined && BigInt(whole) !== BigInt(Number(whole));
 }
 
