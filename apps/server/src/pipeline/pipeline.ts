@@ -155,8 +155,8 @@ export function createPipeline(
       }),
     );
   }
-  const gate = new RunGate(resolved, places);
-  const limitChanges = new LimitChanges(gate);
+  const gate = new RunGate(resolved, places, shared ? () => shared.membership.current : undefined);
+  const limitChanges = new LimitChanges(gate, shared);
   const executions = new Executions(resolved.maxWaiters);
   const cancel = () => {
     lifetime.abort();
@@ -203,6 +203,8 @@ export function createPipeline(
     async stop(step) {
       cancel();
       // Its statements are cancelled; their places are given back once they have ended.
+      step?.("source limit changes");
+      await limitChanges.stop();
       step?.("shared statement claims");
       await claims?.stop();
       step?.("source places");

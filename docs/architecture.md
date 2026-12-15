@@ -2730,7 +2730,30 @@ server; it is authorized as any run.
 | Time of a run, from when it starts: loading, resolving, compiling, executing, and reading rows (its waits for a turn do not count; they have their own limit) | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
 | Runs at once | 4 per person on each server, so 4 × N with N servers; a data source's statement limit, all servers together (below) |
 | Runs preparing at once | 4 per person on each server: what a run does before it takes a place (below) |
-| Waiting for a turn | Up to 15 seconds for all of a run's own waits together (a place, its result's first grant, its server current), then `rate-limited` with the reason; a result's waits to grow, while its statement runs, spend the same allowance ([Results held](#running-a-query)). Time it waits on another run's execution of its statement does not count, so a run that takes over a statement whose runner stopped has its own time to wait; nor does the time its driver takes to bring a connection, which is the run's own. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 places in each server's queue. The source refuses new arrivals at 50. Runs already admitted may rejoin even a full queue, temporarily taking it over 50. |
+| Waiting for a turn | Up to 15 seconds for all of a run's own waits together (a place, its result's first grant, its server current), then `rate-limited` with the reason; a result's waits to grow, while its statement runs, spend the same allowance ([Results held](#running-a-query)). Time it waits on another run's execution of its statement does not count, so a run that takes over a statement whose runner stopped has its own time to wait; nor does the time its driver takes to bring a connection, which is the run's own. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 places in each server's queue. The source refuses new arrivals at 50. Runs already admitted may rejoin even a full queue. |
+
+**How far past 50.** Each server admits at most the source's limit
+plus 100 runs there, two lines of 50 beyond the statements that can
+run. This counts each run once from its first request for a personal
+or source place until its final release, even while it has given
+back its source place. Refreshes and system work count too. A full
+source refuses a new arrival with the busy message. A return keeps
+its order, and work at another source has its own allowance. Lowering
+the limit leaves existing admissions in place. The most that can
+have been admitted is 1,100, at the highest setting of 1,000.
+
+Measured at the gate alone, one account per run, each giving its
+place back and then all asking again together (medians of seven
+runs on Node 22, macOS arm64). Heap includes the leases and abort
+controllers, measured after collection, excluding the rest of each
+request. In the last row the limit fell before the returns.
+
+| Limit at entry → return | Admitted | Queued on return | Admit all | Take or queue all returns | Heap with the line full |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 → 1 | 101 | 100 | 0.22 ms | 0.89 ms | 0.56 MB |
+| 16 → 16 | 116 | 100 | 0.18 ms | 0.51 ms | 0.57 MB |
+| 1,000 → 1,000 | 1,100 | 100 | 0.79 ms | 0.64 ms | 1.97 MB |
+| 1,000 → 1 | 1,100 | 1,099 | 0.81 ms | 6.10 ms | 6.07 MB |
 
 **Time stops while a run waits for a turn.** No run's time limit runs
 while it waits for a turn: its person's turn to prepare, its person's
@@ -2967,6 +2990,22 @@ the database's default) holding the source's advisory lock, after reading
 the others'. Waiting for the lock is limited to 2 seconds; a rebalance
 that waits longer is given up and tried again a poll interval later.
 
+- **Changing the limit.** The gate keeps the limit with the data
+  source's revision, even between runs. A save pauses new dispatches
+  at that source, including unused grants. Statements already sent
+  finish. A reader whose grant needs checking takes its original
+  position again. A raise wakes the readers that can use it.
+- **Saving across servers.** A pending limit has its own key in
+  `settings` (`source-limit-change/` and an id). Every live server
+  pauses that source before acknowledging, including for a copy
+  whose places it divides alone. Servers check at startup, on
+  `novi_limits` and after heartbeats. The writer removes the key
+  in the transaction that saves the limit. After one lease another
+  server can discard an unfinished change, and a writer without
+  its key cannot commit. On seeing the key gone a server reads the
+  saved revision before resuming. A shared place must come from a
+  division at least that recent. A server rejoining checks all
+  sources, since a whole change could have passed while it was out.
 - **The division.** Each server computes which classes have room
   within their caps, assigning places one at a time to the server
   holding fewest, then by longest wait. Within a class the oldest

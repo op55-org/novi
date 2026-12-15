@@ -284,11 +284,14 @@ export class RunGate {
   readonly #users = new Map<string, number>();
   readonly #userQueues = new Map<string, Waiter[]>();
   readonly #sources = new Map<string, SourceState>();
+  #rejoining = false;
+  readonly #current: () => boolean;
   readonly #paused = new Map<string, number>();
   // An older run may still be preparing after the last lease has gone.
   readonly #saved = new Map<string, { revision: number; limit: number }>();
 
-  constructor(limits: GateLimits, places: Places) {
+  constructor(limits: GateLimits, places: Places, current: () => boolean = () => true) {
+    this.#current = current;
     this.#limits = limits;
     this.#places = places;
     this.#ownPlaces = new LocalPlaces(limits.maintenancePerSource);
@@ -444,10 +447,27 @@ export class RunGate {
     };
   }
 
+  /** A lapsed server can have missed a whole edit while its shares were gone. */
+  rejoining(pending: boolean): void {
+    this.#rejoining = pending;
+    for (const source of this.#sources.values()) {
+      if (pending) source.generation++;
+      else this.#pumpSource(source.id);
+    }
+  }
+
+  /** Per-server copies have no shared division to wake their queue after a missed heartbeat. */
+  renewed(): void {
+    for (const source of this.#sources.values()) {
+      if (source.perServer && source.queue.length) this.#pumpSource(source.id);
+    }
+  }
+
   /** A committed setting, from the save or a run's source read. Older preparations cannot undo it. */
   saved(id: string, limit: number, revision: number): void {
     const prior = this.#saved.get(id);
     if (prior && prior.revision >= revision) return;
+    if (prior?.limit !== limit) this.#places.revised?.(id, revision);
     this.#saved.set(id, { limit, revision });
     const source = this.#sources.get(id);
     if (!source || source.limit === limit) return;
@@ -518,7 +538,7 @@ export class RunGate {
 
   /** Whether this run is first in its class and a place is free. */
   #sourceFree(source: SourceState, workClass: WorkClass, arrival: Arrival): boolean {
-    if (this.#paused.has(source.id)) return false;
+    if (!this.#current() || this.#rejoining || this.#paused.has(source.id)) return false;
     if (
       source.queue.some(
         (waiter) => waiter.workClass === workClass && waiter.arrival.order < arrival.order,
@@ -577,7 +597,7 @@ export class RunGate {
       else this.#end(source);
       if (user !== null) this.#giveUser(user);
     };
-    const current = () => held && arrival.grant === source.generation;
+    const current = () => held && arrival.grant === source.generation && this.#current();
     // Return in the original order with the same personal place and
     // admission. A later arrival cannot fill the queue against a return.
     const take = (signal: AbortSignal) => {
@@ -671,7 +691,7 @@ export class RunGate {
     const source = this.#sources.get(id);
     if (!source) return;
     let held = this.#held(source);
-    if (this.#paused.has(id)) return;
+    if (!this.#current() || this.#rejoining || this.#paused.has(id)) return;
     for (let index = 0; index < source.queue.length; ) {
       const waiter = source.queue[index] as Waiter;
       if (source.running[waiter.workClass] >= held[waiter.workClass]) {

@@ -337,6 +337,7 @@ export function createApp(deps: AppDependencies): NoviApp {
       await warnClosedLinks(services);
       services.schema.start();
       await membership?.start();
+      await pipeline.limitChanges.start();
     },
     unready() {
       stopping = true;

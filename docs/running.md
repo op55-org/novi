@@ -103,7 +103,7 @@ the application database and, for synced sources, the sync folder.
 | Shared | So that |
 | --- | --- |
 | A row per server, renewed every 2 seconds | Each knows which servers are up. One that stops is forgotten at once; one that dies, within 10 seconds. |
-| Each data source's statement limit | The servers together never run more statements on a source at once than its limit, however many there are. |
+| Each data source's statement limit | The servers divide it among them. For a synced source each server has the limit for its own copy. Statements already running when the limit falls or a server loses its lease can finish. |
 | Statements running | A statement asked for on several servers at once runs once; the others wait for it. |
 | Cached results, sealed with `NOVI_SECRET_KEY` | A result computed on one server is served by all of them, up to `NOVI_QUERY_SHARED_CACHE_MB` (1 GB by default) in the database: tidied back to it every 10 seconds, or sooner when a server wrote a quarter of it, so between tidies it may hold about a quarter more per server. |
 
@@ -142,12 +142,26 @@ still works):
 
 | Setting | Default | Means |
 | --- | --- | --- |
-| `statementLimit` | The engine's (16 unless the engine says) | How many queries Novi runs on the source at once, every server together. Give a warehouse its number of slots, less any kept for others. A quarter of it (at least one) is kept for people's questions: downloads and profiling never take those places, and profiling runs one query at a time and never on a source limited to one. |
+| `statementLimit` | The engine's (16 unless the engine says) | How many queries Novi runs on the source at once, all servers together or on each server for a synced copy. Give a warehouse its number of slots, less any kept for others. A quarter of it (at least one) is kept for people's questions: downloads and profiling never take those places, and profiling runs one query at a time and never on a source limited to one. |
 | `cacheTtlSeconds` | None | How long a result is kept and served again. Within the last tenth of it (at most a minute), a result still asked for is computed again once while it is served. |
 
 A server's own `NOVI_QUERY_CACHE_MB` is memory for the small cached
 results it serves most; "Connections at most" in a source's connection
 form is still each server's pool.
+
+A change to the limit waits for the live servers to pause starts at
+that source. Statements already sent can finish. The saved limit
+applies to everyone else, including those waiting for a connection or
+for room. Raising it lets more through as soon as places are available.
+If a server cannot confirm the pause, the save can be refused as busy.
+Check that each server can reach the application database and try again.
+
+A source with 50 runs in line refuses new arrivals. Readers already
+admitted can return to that line after waiting elsewhere. Each server
+admits at most the source's limit plus 100 at that source, counting
+personal queues, refreshes and upkeep too. After a decrease there can
+be more until some finish. A busy source leaves other sources their
+own allowances.
 
 ## Statements at once and memory
 
@@ -190,7 +204,8 @@ machine or container the heap and about 1 GB more.
   server's memory is all held by results waiting to grow, or a row in
   hand had none) gives back what it holds and runs its statement once
   more with room for a whole result.
-- A result that finds no room within 15 seconds is refused whole ("The
+- A result that finds no room within what remains of its 15 seconds
+  of waiting is refused whole ("The
   server is busy holding other large results…"), never cut. Its
   statement is stopped at its source.
 - Where many large results are asked for at once, all of their
