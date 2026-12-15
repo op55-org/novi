@@ -491,7 +491,7 @@ it("reviews filter-only uses, policies, saved fields and dependents and rechecks
   if (!field) throw Error("Missing field");
   await admin.ok(metadataRoutes.updateField, {
     params: { id: field.id },
-    body: { displayName: "Territory" },
+    body: { expected: field, displayName: "Territory" },
   });
   const permissions = { id: source };
   const { revision } = await admin.ok(permissionRoutes.data, { params: permissions });
@@ -648,7 +648,7 @@ it("resolves uses before and after each schema change and runs every question an
   if (!town) throw Error();
   await admin.ok(metadataRoutes.updateField, {
     params: { id: town.id },
-    body: { foreignKey: { schema: null, table: name, column: "city" } },
+    body: { expected: town, foreignKey: { schema: null, table: name, column: "city" } },
   });
   const collectionId = ROOT_COLLECTION_ID;
   const root: StructuredQuery = {
@@ -1064,7 +1064,7 @@ it("warns when replacing either end of a whole number key by a decimal", async (
   if (!code) throw Error();
   await admin.ok(metadataRoutes.updateField, {
     params: { id: code.id },
-    body: { foreignKey: { schema: null, table: "Accounts", column: "code" } },
+    body: { expected: code, foreignKey: { schema: null, table: "Accounts", column: "code" } },
   });
   for (const id of ids) {
     const params = { id: await ready("code\n1.05\n2.02", { id, revision: 1, mode: "replace" }) };

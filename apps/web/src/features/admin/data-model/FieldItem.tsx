@@ -6,7 +6,6 @@ import {
   type FieldVisibility,
   type KeyTypes,
   metadataRoutes,
-  type TableMetadata,
   type TemporalStorage,
   typeFamily,
 } from "@novi/core";
@@ -190,6 +189,7 @@ export function FieldItem({ field, tableId, datasourceId, keyTypes, unusable }: 
               : t("More about {field}", { field: field.displayName })
           }
           aria-expanded={open}
+          aria-describedby={unusable ? `${id}-db` : undefined}
           aria-controls={`${id}-more`}
           data-open={open ? "" : undefined}
           onClick={() => setOpen(!open)}
@@ -317,14 +317,6 @@ function Property({
 const refValue = (ref: Pick<FieldRef, "schema" | "table" | "column">) =>
   JSON.stringify([ref.schema, ref.table, ref.column]);
 
-/** The fields other tables' keys could point to: each table's primary key, else its fields that mean a key. */
-function keyFields(table: TableMetadata): Field[] {
-  const primary = table.fields.filter((field) => field.primaryKey);
-  return primary.length > 0
-    ? primary
-    : table.fields.filter((field) => field.semanticType === "key");
-}
-
 /** A table's value in the first step of a key's choice: where it is. */
 const placeValue = (place: { schema: string | null; name: string }) =>
   JSON.stringify([place.schema, place.name]);
@@ -334,10 +326,9 @@ const KEY_TABLES_PART = 50;
 
 /**
  * What a field points to, chosen in two steps: the table, searched on the
- * server, then among its key columns, read through the page's cache. A
- * table with one key is chosen with it; a table with no key says so. Only
- * keys holding values that can be compared with the field's are offered:
- * the server saves no other, and a question could not follow one.
+ * server, then any active column the field matches exactly. A single
+ * match is selected with its table. Keep the edit's starting values
+ * while the choice of a table waits for its columns.
  */
 function ForeignKey({
   keyTypes,
@@ -364,7 +355,7 @@ function ForeignKey({
           column: field.foreignKey.column,
         };
   const commit = (next: FieldRef | null) =>
-    save(
+    (chosen?.save ?? save)(
       "foreignKey",
       {
         foreignKey: next,
@@ -378,7 +369,11 @@ function ForeignKey({
     );
   const shown = shownOf(saved, pending);
   // A table chosen whose key is not chosen yet.
-  const [chosen, setChosen] = useState<{ schema: string | null; name: string } | null>(null);
+  const [chosen, setChosen] = useState<{
+    schema: string | null;
+    name: string;
+    save: SaveField;
+  } | null>(null);
   const place = chosen ?? (shown ? { schema: shown.schema, name: shown.table } : null);
   const [search, setSearch] = useState("");
 
@@ -395,8 +390,7 @@ function ForeignKey({
     place ? [{ datasourceId, schema: place.schema, table: place.name }] : [],
   );
   const target = entry?.data ?? undefined;
-  const everyKey = target ? keyFields(target) : [];
-  const keys = everyKey.filter((key) => !!keyMatch(field, key, keyTypes));
+  const keys = target?.fields.filter((key) => key.active && !!keyMatch(field, key, keyTypes)) ?? [];
   const targetField =
     shown && !chosen ? target?.fields.find((f) => f.name === shown.column) : undefined;
   const declared =
@@ -497,7 +491,7 @@ function ForeignKey({
             if (!Array.isArray(parsed) || parsed.length !== 2) return;
             const [schema, name] = parsed;
             if ((schema !== null && typeof schema !== "string") || typeof name !== "string") return;
-            setChosen({ schema, name });
+            setChosen({ schema, name, save });
           }}
         />
         {place === null ? null : entry === undefined || entry.isPending ? (
@@ -509,20 +503,11 @@ function ForeignKey({
               {t("Retry")}
             </Button>
           </p>
-        ) : reason && !keys.length ? null : targetField && !reason && !keys.length ? (
-          <p className="dm-text">{targetField.displayName}</p>
-        ) : target === undefined ? (
+        ) : reason && !keys.length ? null : target === undefined ? (
           <p className="dm-text dm-muted">{t("{table} is not here.", { table: tableName })}</p>
-        ) : everyKey.length === 0 ? (
-          <p className="dm-text dm-muted">
-            {t("{table} has no key to point to. Mark one of its fields as a key first.", {
-              table: tableName,
-            })}
-          </p>
         ) : keys.length === 0 ? (
           <p className="dm-text dm-muted">
-            {t("{field} cannot point to {table}. No key matches its stored values exactly.", {
-              field: field.displayName,
+            {t("No column in {table} matches exactly.", {
               table: tableName,
             })}
           </p>

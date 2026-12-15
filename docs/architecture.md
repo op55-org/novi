@@ -1832,6 +1832,18 @@ list checks both ends of each link in that part. A broken link to a table
 outside the reader's access contributes only to a count. An administrator
 can see stored references even to tables that are gone. A target named by
 a failed lookup still counts among the reads checked for access.
+An unavailable target gives a reader who cannot see it a request to
+have an administrator check the data model. A table read by id carries
+its own link issues, independent of any list. The agents' `describe_table`
+marks each visible link with `usable`.
+
+A field PATCH includes `expected`, the identity, stored type, editable
+values and edit marks the administrator saw. Under the source lock the
+server compares that snapshot with the current field. A difference
+returns a conflict with the current values. The draft keeps its snapshot
+through a background read. A successful save advances other edits in the
+same queue only when based on that same snapshot. Undo uses the field
+returned by the save.
 
 A sync never overwrites an edit: every change to a source's tables
 and fields (a sync's page, an edit, putting a property back) holds the

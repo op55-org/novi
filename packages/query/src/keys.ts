@@ -4,6 +4,10 @@ import type { ScopeColumn } from "./resolved.ts";
 import type { ScopeEntry } from "./scope.ts";
 import { compatible } from "./types.ts";
 
+/** Given for a missing or hidden link without disclosing whether its target exists. */
+export const LINK_UNAVAILABLE =
+  "This link is unavailable. Ask an administrator to check the data model.";
+
 export { type KeyColumn, keyMatch } from "@novi/core";
 
 /** The stored column behind a key. A bucket or a bin has lost its original values. */

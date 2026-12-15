@@ -1,11 +1,18 @@
-import { col, datasourceRoutes, metadataRoutes, runRoutes, type StructuredQuery } from "@novi/core";
+import {
+  col,
+  datasourceRoutes,
+  fieldSchema,
+  metadataRoutes,
+  runRoutes,
+  type StructuredQuery,
+} from "@novi/core";
 import pg from "pg";
 import { expect, it } from "vitest";
 import { builtinEngines } from "../src/engines.ts";
 import { freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { runError, runResult } from "./support/sample-world.ts";
 import { createTestServer } from "./support/server.ts";
-import { tablesWithFields } from "./support/tables.ts";
+import { readField, tablesWithFields } from "./support/tables.ts";
 
 it.skipIf(!hasPostgres)(
   "tries all 144 PostgreSQL key pairs and runs every saved lookup",
@@ -54,7 +61,10 @@ it.skipIf(!hasPostgres)(
           attempts.push(pair);
           const response = await admin.call(metadataRoutes.updateField, {
             params: { id: left.id },
-            body: { foreignKey: { schema: "public", table: "accounts", column: right.name } },
+            body: {
+              expected: left,
+              foreignKey: { schema: "public", table: "accounts", column: right.name },
+            },
           });
           const allowed =
             left.name === right.name
@@ -62,6 +72,7 @@ it.skipIf(!hasPostgres)(
               : ["num → deci", "deci → num"].includes(pair);
           expect.soft(response.status, pair).toBe(allowed ? 200 : 400);
           if (response.status !== 200) continue;
+          Object.assign(left, fieldSchema.parse(response.body));
           const query: StructuredQuery = {
             type: "structured",
             version: 1,
@@ -83,10 +94,13 @@ it.skipIf(!hasPostgres)(
       expect(failures).toEqual([]);
       const num = tables.find((t) => t.name === "payments")?.fields.find((f) => f.name === "num");
       if (!num) throw Error();
-      const point = (column: string) =>
+      const point = async (column: string) =>
         admin.ok(metadataRoutes.updateField, {
           params: { id: num.id },
-          body: { foreignKey: { schema: "public", table: "accounts", column } },
+          body: {
+            expected: await readField(admin, id, num.id),
+            foreignKey: { schema: "public", table: "accounts", column },
+          },
         });
       await point("num");
       const query: StructuredQuery = {

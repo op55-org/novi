@@ -37,6 +37,7 @@ export const describeTable = defineTool({
         primaryKey: field.primaryKey || field.declaredPrimaryKey,
         foreignKey: field.foreignKey
           ? {
+              usable: !table.keyIssues?.fields.includes(field.id),
               schema: field.foreignKey.schema,
               table: field.foreignKey.table,
               field: field.foreignKey.column,

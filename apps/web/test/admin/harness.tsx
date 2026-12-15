@@ -9,8 +9,10 @@ import {
   type Field,
   FORM_CHOICE_LIMIT,
   type FormValue,
+  fieldStateSchema,
   type Me,
   offeredFormList,
+  sameFieldState,
   secretKeys,
   TABLE_EDITS,
   type TableMetadata,
@@ -173,6 +175,22 @@ export class FakeNovi {
     return this.wire.callsTo(method, path);
   }
 
+  private withIssues(table: TableMetadata) {
+    const tables = this.tables.get(table.datasourceId) ?? [];
+    const types = this.sources.get(table.datasourceId)?.keyTypes;
+    const fields = table.fields
+      .filter((field) => {
+        const key = field.foreignKey;
+        if (!key) return false;
+        const target = tables
+          .find((t) => t.schema === key.schema && t.name === key.table)
+          ?.fields.find((f) => f.name === key.column);
+        return !target || !keyMatch(field, target, types);
+      })
+      .map((f) => f.id);
+    return fields.length ? { ...table, keyIssues: { fields, hidden: 0 } } : table;
+  }
+
   /**
    * A source's tables as the server lists and reads them (see `tables.ts`),
    * and one table read by its id; undefined for any other route.
@@ -185,23 +203,11 @@ export class FakeNovi {
       if (!this.sources.has(listed))
         return refuse(404, "not-found", "There is no such data source.");
       const tables = this.tables.get(listed) ?? [];
-      const types = this.sources.get(listed)?.keyTypes;
+
       const items =
         call.query?.get("checkKeys") !== "true"
           ? tables
-          : tables.map((table) => {
-              const fields = table.fields
-                .filter((field) => {
-                  const key = field.foreignKey;
-                  if (!key) return false;
-                  const target = tables
-                    .find((t) => t.schema === key.schema && t.name === key.table)
-                    ?.fields.find((f) => f.name === key.column);
-                  return !target || !keyMatch(field, target, types);
-                })
-                .map((f) => f.id);
-              return fields.length ? { ...table, keyIssues: { fields, hidden: 0 } } : table;
-            });
+          : tables.map((table) => this.withIssues(table));
       return tableListAnswer(items, call, { sizes: this.tableParts });
     }
     if (call.method === "POST" && read) {
@@ -211,7 +217,7 @@ export class FakeNovi {
     if (call.method === "GET" && byId) {
       const table = this.findTable(byId);
       return table?.active && table.access.level !== "none"
-        ? ok(table)
+        ? ok(this.withIssues(table))
         : refuse(404, "not-found", "There is no such table, or you do not have access to it.");
     }
     return undefined;
@@ -638,6 +644,15 @@ export class FakeNovi {
       for (const owner of list) {
         const current = owner.fields.find((candidate) => candidate.id === id);
         if (!current) continue;
+        const expected = fieldStateSchema.safeParse(body.expected);
+        if (!expected.success) return refuse(400, "invalid-request", "Include the field you read.");
+        if (!sameFieldState(current, expected.data))
+          return refuse(
+            409,
+            "conflict",
+            "This field changed. Check the saved values before saving again.",
+            { current: fieldStateSchema.parse(current) },
+          );
         const found = this.found.get(id) as Field;
         const reset = (body.reset as string[] | undefined) ?? [];
         // As the server: a key is saved only to a column the source has that holds the same kind of value.

@@ -469,6 +469,7 @@ export const describeTableOutput = z.strictObject({
             primaryKey: z.boolean(),
             foreignKey: z
               .strictObject({
+                usable: z.boolean(),
                 schema: holds("name", z.string().nullable()),
                 table: holds("name", z.string()),
                 field: holds("name", z.string()),

@@ -295,7 +295,7 @@ export function DataModelPage() {
               <TableDetail
                 key={table.id}
                 keyTypes={detail.keyTypes}
-                issues={tables.items.find((t) => t.id === table.id)?.keyIssues}
+                issues={opened.data?.keyIssues}
                 datasourceId={datasourceId}
                 table={table}
               />

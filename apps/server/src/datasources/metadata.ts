@@ -4,9 +4,13 @@ import {
   type FieldDisplay,
   type FieldEdit,
   type FieldRef,
+  type FieldState,
   type FieldVisibility,
   fieldEditSchema,
+  fieldStateSchema,
+  jsonSchema,
   NoviError,
+  sameFieldState,
   type TableAccess,
   type TableEdit,
   type TableMetadata,
@@ -398,7 +402,7 @@ function namedIn(names: readonly TableName[]) {
 
 /** One active table the subject may see, with its fields. */
 export async function tableWithFields(
-  services: Pick<Services, "db" | "secrets">,
+  services: Pick<Services, "db" | "secrets" | "engines">,
   checker: AccessChecker,
   tableId: string,
 ): Promise<TableMetadata> {
@@ -411,6 +415,10 @@ export async function tableWithFields(
   if (!row || !(await checker.hasAnyDataAccess(row.datasourceId))) throw unseenTable();
   const [table] = await tablesWithFields(services, checker, row.datasourceId, { ids: [tableId] });
   if (!table) throw unseenTable();
+  if (table.fields.some((field) => field.foreignKey)) {
+    const issues = await keyIssues(services, checker, row.datasourceId, [tableId]);
+    table.keyIssues = issues.get(tableId);
+  }
   return table;
 }
 
@@ -667,6 +675,7 @@ export async function updateField(
   input: {
     displayName?: string;
     description?: string | null;
+    expected: FieldState;
     semanticType?: string | null;
     visibility?: FieldVisibility;
     display?: FieldDisplay | null;
@@ -675,7 +684,7 @@ export async function updateField(
     reset?: FieldEdit[];
   },
 ): Promise<Field> {
-  const { reset = [], ...changes } = input;
+  const { expected, reset = [], ...changes } = input;
   const { foreignKey, ...rest } = changes;
   const changed = Object.keys(changes);
   // Read under the source's lock, so neither a sync nor another edit committed meanwhile is undone.
@@ -690,6 +699,13 @@ export async function updateField(
     }
     const [current] = await tx.select().from(fields).where(eq(fields.id, id));
     if (!current?.active) throw new NoviError("not-found", "There is no such field.");
+    const state = fieldStateSchema.parse(describeFieldForAdmin(current));
+    if (!sameFieldState(expected, state))
+      throw new NoviError(
+        "conflict",
+        "This field changed. Check the saved values before saving again.",
+        { details: { current: jsonSchema.parse(state) } },
+      );
     if (foreignKey) await requireKeyTarget(tx, owner.datasourceId, current, foreignKey, services);
     const edited = nextEdits(current.edited, changed, reset);
     const [updated] = await tx

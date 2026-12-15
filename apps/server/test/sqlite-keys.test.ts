@@ -52,9 +52,27 @@ it("retains a declared text-to-integer key, protects its name, and revives the s
     const repair = () =>
       admin.ok(metadataRoutes.updateField, {
         params: { id: field.id },
-        body: { foreignKey: { schema: null, table: "accounts", column: "code" } },
+        body: { expected: field, foreignKey: { schema: null, table: "accounts", column: "code" } },
       });
-    await repair();
+    const repaired = await repair();
+    const stale = await admin.call(metadataRoutes.updateField, {
+      params: { id: field.id },
+      // A client that does not send the field it saw cannot edit it.
+      body: { foreignKey: null } as never,
+    });
+    expect.soft(stale.status).toBe(400);
+    for (const change of [
+      { foreignKey: null },
+      { foreignKey: { schema: null, table: "accounts", column: "label" } },
+      { reset: ["foreignKey" as const] },
+      { description: "my edit" },
+    ]) {
+      const response = await admin.call(metadataRoutes.updateField, {
+        params: { id: field.id },
+        body: { expected: field, ...change },
+      });
+      expect.soft(response.status, JSON.stringify(change)).toBe(409);
+    }
     const { id } = await analyst.ok(questionRoutes.create, {
       body: { name: "Lookup", query, collectionId: world.ids.shared },
     });
@@ -62,12 +80,13 @@ it("retains a declared text-to-integer key, protects its name, and revives the s
     expect((await runResult(viewer, runRoutes.question, request)).data).toEqual([["The account"]]);
     await admin.ok(metadataRoutes.updateField, {
       params: { id: field.id },
-      body: { reset: ["foreignKey"] },
+      body: { expected: repaired, reset: ["foreignKey"] },
     });
     expect((await runError(viewer, runRoutes.question, request)).message).toMatch(
       /Accounts.*exactly.*data model/i,
     );
     const denied = await runError(ordersOnly, runRoutes.question, request);
+    expect(denied.message).toContain("Ask an administrator to check the data model");
     expect(JSON.stringify(denied)).not.toMatch(/accounts|account.code/i);
     const list = await ordersOnly.ok(metadataRoutes.tableList, {
       params: { id: source },

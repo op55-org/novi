@@ -201,22 +201,27 @@ function CurrencyCode({
   disabled: boolean | undefined;
   onSave: (code: string) => void;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<{ text: string; save: typeof onSave; start: string } | null>(
+    null,
+  );
   return (
     <InlineTextField
       id={id}
       size="compact"
       maxLength={3}
-      value={draft ?? code}
+      value={draft?.text ?? code}
       {...(disabled === undefined ? {} : { disabled })}
       spellCheck={false}
       placeholder="USD"
-      onChange={setDraft}
+      onChange={(text) =>
+        setDraft({ text, save: draft?.save ?? onSave, start: draft?.start ?? code })
+      }
       onSave={(typed) => {
         setDraft(null);
         const next = typed.trim().toUpperCase();
         // Only a complete code is a currency `Intl` knows.
-        if (/^[A-Z]{3}$/.test(next) && next !== code) onSave(next);
+        if (/^[A-Z]{3}$/.test(next) && next !== (draft?.start ?? code))
+          (draft?.save ?? onSave)(next);
       }}
       onDrop={() => setDraft(null)}
     />

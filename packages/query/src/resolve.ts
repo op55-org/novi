@@ -38,7 +38,7 @@ import {
   type FunctionRegistry,
   paramAt,
 } from "./functions/registry.ts";
-import { joinColumn, joinFits, keyField, keyMatch } from "./keys.ts";
+import { joinColumn, joinFits, keyField, keyMatch, LINK_UNAVAILABLE } from "./keys.ts";
 import { repeatedRows } from "./repeats.ts";
 import type {
   Binning,
@@ -1214,11 +1214,7 @@ class ViaResolver {
     if (known) return known;
     const target = foreignKeyOf(key, this.resolver.metadata);
     if (!target) {
-      this.resolver.report(
-        at,
-        "unknown-foreign-key",
-        `${key.displayName} does not refer to another table.`,
-      );
+      this.resolver.report(at, "unknown-foreign-key", LINK_UNAVAILABLE);
       return undefined;
     }
     const relation = this.resolver.metadata.table({ schema: target.schema, table: target.table });
