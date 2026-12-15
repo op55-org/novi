@@ -3546,10 +3546,9 @@ before it answers (`apps/server/src/db/sort-keys.ts`).
 - The limits in [Running a query](#running-a-query) cap what any one
   answer may hold. Larger answers are not a larger limit: a table the
   limit cut reads on a window at a time, each window a run
-  ([Large tables](#large-tables)); a pivot has a limit on cells and
-  groups the bounded result in the browser (grouping it in the database
-  is planned, as is bucketing a long series to its chart); all rows are a
-  download.
+  ([Large tables](#large-tables)). A pivot groups in the database too,
+  bounding the number of columns across. Downloads list the answer's
+  rows. Bucketing a long series to its chart is planned.
   A binary encoding of result columns comes with the first of these that
   needs it.
 - More people are served by more servers on one application database;
@@ -3645,6 +3644,37 @@ it ran (`readsOnOf`, from the query library's `readingOrder`).
 | Cut, of a question over several data sources (`several-sources`) | From the answer; the notice of the cut says why. Its answer is combined in the server's memory under a cap, and each window would read every input again, so a window of it is refused in the same words on every window route, once the person is found to be allowed to run it. |
 | A dashboard's card being edited, or out of date with its question | From the answer. |
 | Of a public link or a future signed embed | From the answer: neither has a window route. |
+
+**Which pivots read on**
+
+A complete answer uses the local pivot without another statement. On
+the question page, a dashboard card and the card opened large, the
+same decision that opens a table's reading uses the drawing's
+`reading.allowed`. The pivot takes the answer's refusal for `limited`,
+`language` and `several-sources` in the same words. It can read on for
+`no-order` and `unsortable` because its own groups have an order, provided
+the chosen axes and measures can be read. Text and yes-or-no measures
+keep the pivot local, with an explanation beside the cut. Editing a
+card, a card out of date, a public link and a mailed report all use the
+bounded answer. A window is unavailable through an agent's tools.
+
+The remote grid (`createRemotePivotModel`, `createRemotePivotGrid`)
+shows keys in database order, with missing last, instead of first
+appearance. Whole numbers and exact decimals on the axes use their
+digits as labels so neighbouring keys stay distinct. Named aggregates
+can give a number or a time. A cell holding several different values
+of a non-additive measure is blank where the local pivot says "Several
+values". The pivot says what differs once. The grid says how many
+keys across are shown when it leaves any out and, with total columns,
+that totals include them all.
+
+The page keeps the pivot's sort with its axes and measures as it keeps
+a table's view. A heading sorts the groups in the database. A row label
+or a cell in a total column stands for the key down. A shared cell stands
+for both keys. A cell of one record stands for its measure with its
+groupings in a summary. An absent cell or totals row offers no drill.
+The grid can copy a loaded cell. Novi offers no separate pivot export.
+Downloading still gives the question's rows in the question's order.
 
 An engine says what it can do in its own files: it writes an offset
 (`Dialect.offset`), it reads a table in its key's order at no cost
@@ -4695,7 +4725,7 @@ worse than no chart.
 | A missing measure | Never zero (below). |
 | A number that cannot be drawn: infinite; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
 | Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
-| Rows sharing a pivot's cell, of a measure that does not add up | The cell says "Several values" and is counted ("2 rows share a cell, and values of Average cannot be combined"). |
+| Rows sharing a pivot's cell, of a measure that does not add up | In a local pivot the cell says "Several values" and is counted ("2 rows share a cell, and values of Average cannot be combined"). |
 | A latitude or a longitude that no place has (beyond 90° or 180°) | Not drawn, and counted ("1 row has a Latitude that no place has and is not shown"). |
 | A place near a pole | Drawn. Beyond 80° from the equator the map uses Equal Earth with country outlines. A regional view without tiles also needs room for its whole margin inside that band to use Mercator. The view fits the points drawn and never collapses. |
 | Rows past an end a person set for a value axis (a chart's, a scatter's), or for a dial | Drawn to the edge and cut off, or not drawn where a mark has no length (a point), and counted in the same words everywhere ("go past the ends set for the axis"; a dial's ends are its own: "set for the dial"). An end left open comes from what is drawn: the stacks' extents for a stack, the values above zero on a logarithmic axis. An end the scale cannot have (zero or below on a logarithmic axis, ends that do not rise) is not used, and the chart says so beside it. |
@@ -6347,7 +6377,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
   is out of date a header does nothing. A table's grid model sorts nothing
   by itself (Herceg's `sortMode: "manual"`): a header click asks, and the
   page or the table answers, so one model serves both through a change of
-  who decides, keeping its scroll. A pivot's headers sort its rows.
+  who decides, keeping its scroll. A pivot's headers sort its rows, in the database where it reads on.
 - Development builds have galleries at `/dev/ui` (every component in every
   state) and `/dev/visualizations` (every visualization at card and page
   size, awkward results, every state, and timings of large results).

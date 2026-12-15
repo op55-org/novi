@@ -19,6 +19,7 @@ import {
   GridSourceError,
   type RemoteGridModel,
   type RemoteGridModelOptions,
+  type RemotePivotModel,
 } from "herceg/grid/remote";
 import {
   useCallback,
@@ -184,16 +185,7 @@ export function RemoteGridView({
     madeWith.set(made, options);
     return made;
   }, [source, timeZone, locale]);
-  useEffect(() => {
-    // React's strict mode unmounts and mounts again at once: keep the model then.
-    leaving.delete(model);
-    return () => {
-      leaving.add(model);
-      queueMicrotask(() => {
-        if (leaving.delete(model)) model.dispose();
-      });
-    };
-  }, [model]);
+  useReadingModel(model, source, result);
   useLayoutEffect(() => {
     const before = madeWith.get(model);
     if (before === options) return;
@@ -228,16 +220,6 @@ export function RemoteGridView({
   }, [kept, model]);
   const { box, onPointerDownCapture, place } = useClickPlace();
   useHeadingFocus(model, box);
-
-  // The page's answer was read again into the same table: its rows are read again, past the cache.
-  const shown = useRef({ source, result });
-  useLayoutEffect(() => {
-    const before = shown.current;
-    shown.current = { source, result };
-    if (before.source !== source || before.result === result) return;
-    source.freshen();
-    model.refresh();
-  }, [source, result, model]);
 
   const line = useLine(model, reading);
   const ended = readingEnded(line.error);
@@ -311,7 +293,7 @@ export function RemoteGridView({
  * The line under the table: where the reading stands, and Refresh, except
  * while the grid's notice offers it for a reading that ended.
  */
-function ReadingFooter({
+export function ReadingFooter({
   line,
   timeZone,
   onRefresh,
@@ -345,7 +327,7 @@ function ReadingFooter({
  * Refresh mends by reading the question again, whether the reading grew old
  * or the server ended it (`ReadingRefused`).
  */
-function readingEnded(error: Error | null): boolean {
+export function readingEnded(error: Error | null): boolean {
   return error instanceof GridSourceError && error.code === "snapshot-expired";
 }
 
@@ -354,7 +336,11 @@ function readingEnded(error: Error | null): boolean {
  * aborted when the reading ends, and when the view takes another source or
  * answer, or goes. A click after that carries a new one.
  */
-function useClicksEnd(source: TableSource, answer: ResultSet, ended: boolean): () => AbortSignal {
+export function useClicksEnd(
+  source: TableSource,
+  answer: ResultSet,
+  ended: boolean,
+): () => AbortSignal {
   const held = useRef<AbortController | null>(null);
   useEffect(() => {
     if (!ended) return;
@@ -379,7 +365,10 @@ function useClicksEnd(source: TableSource, answer: ResultSet, ended: boolean): (
  * reading the source last heard of (the newest; a refresh starts
  * another), how many rows where the end was read, and the latest failure.
  */
-function useLine(model: RemoteGridModel, reading: ReadingState | null): LineState {
+export function useLine(
+  model: RemoteGridModel | RemotePivotModel,
+  reading: ReadingState | null,
+): LineState {
   const [store] = useState(() => new LineStore());
   store.follow(model);
   const status = useSyncExternalStore(store.subscribe, store.read);
@@ -388,7 +377,8 @@ function useLine(model: RemoteGridModel, reading: ReadingState | null): LineStat
       reading: reading?.reading ?? null,
       stop: reading?.stop ?? null,
       total: status.total,
-      estimate: model.grouped ? status.estimate : (reading?.reading.estimate ?? null),
+      estimate:
+        model.grouped || model.query.pivot ? status.estimate : (reading?.reading.estimate ?? null),
       error: status.error,
     }),
     [reading, status, model],
@@ -397,7 +387,7 @@ function useLine(model: RemoteGridModel, reading: ReadingState | null): LineStat
 
 /** A model's status as one object while it says the same, for `useSyncExternalStore`. */
 class LineStore {
-  #model: RemoteGridModel | null = null;
+  #model: RemoteGridModel | RemotePivotModel | null = null;
   #status: Pick<LineState, "total" | "estimate" | "error"> = {
     total: null,
     estimate: null,
@@ -406,7 +396,7 @@ class LineStore {
   #listeners = new Set<() => void>();
   #stop: (() => void) | null = null;
 
-  follow(model: RemoteGridModel): void {
+  follow(model: RemoteGridModel | RemotePivotModel): void {
     if (this.#model === model) return;
     this.#stop?.();
     this.#model = model;
@@ -565,3 +555,30 @@ function takeView(model: RemoteGridModel, view: LeftView, here: Here): void {
 
 /** The options a remote grid model was made with or last given. */
 const madeWith = new WeakMap<object, RemoteGridModelOptions>();
+
+/** Release an abandoned reading, and read a refreshed answer again at the same place. */
+export function useReadingModel(
+  model: RemoteGridModel | RemotePivotModel,
+  source: TableSource,
+  result: ResultSet,
+) {
+  useEffect(() => {
+    // React's strict mode unmounts and mounts again at once: keep the model then.
+    leaving.delete(model);
+    return () => {
+      leaving.add(model);
+      queueMicrotask(() => {
+        if (leaving.delete(model)) model.dispose();
+      });
+    };
+  }, [model]);
+  // The page's answer was read again into the same table: its rows are read again, past the cache.
+  const shown = useRef({ source, result });
+  useLayoutEffect(() => {
+    const before = shown.current;
+    shown.current = { source, result };
+    if (before.source !== source || before.result === result) return;
+    source.freshen();
+    model.refresh();
+  }, [source, result, model]);
+}

@@ -1001,3 +1001,126 @@ describe("a table the row limit cut", () => {
     await waitFor(() => expect(waiting?.aborted).toBe(true));
   });
 });
+
+describe("a pivot the row limit cut", () => {
+  useBoxes(1200, 800);
+  function tickets(
+    readsOn: ResultSet["readsOn"] = true,
+    measure: ResultColumn["baseType"] = "integer",
+    truncated = true,
+  ) {
+    const { api } = shop();
+    const columns = [
+      ...COLUMNS,
+      { ...column("amount", "Amount", "aggregation", measure), additive: measure === "integer" },
+    ];
+    const rows = ALL.map((row) => ({ ...row, amount: measure === "integer" ? row.id : "value" }));
+    const windows = new WindowsFixture({ columns, rows });
+    api.windows = windows;
+    api.questions.set(ID, {
+      ...savedQuestion(ID, "Tickets", ordersQuery()),
+      visualization: {
+        type: "pivot",
+        settings: { rows: "id", pivot: "status", measures: ["amount"], totals: true },
+      },
+    });
+    api.answer = () => ({
+      ...resultOf(
+        columns,
+        rows.slice(0, truncated ? LIMIT : 20).map((row) => [row.id, row.status ?? "", row.amount]),
+      ),
+      truncated,
+      readsOn,
+    });
+    return { api, windows };
+  }
+  it.each(["no-order", "unsortable"])(
+    "orders its own groups, even for %s, and keeps a cell sort on Refresh",
+    async (code) => {
+      const { api, windows } = tickets({ code, message: "Rows cannot be read in this order." });
+      openQuestion(api, `/question/${ID}`);
+      expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
+      const answer = await answerRegion();
+      expect(answer.textContent).not.toContain("Rows cannot be read");
+      expect(answer.textContent).toContain("3,000 rows");
+      expect(windows.asked.slice(0, 3).map((a) => a.window.part)).toEqual([
+        "across",
+        "totals",
+        "pivot",
+      ]);
+      press(header("Paid"));
+      await waitFor(async () => expect((await idsShown()).slice(0, 3)).toEqual(["1", "4", "7"]));
+      const before = windows.asked.length;
+      fireEvent.click(within(answer).getByRole("button", { name: "Refresh" }));
+      await waitFor(() =>
+        expect(
+          windows.asked
+            .slice(before)
+            .some(
+              (ask) =>
+                ask.fresh &&
+                ask.window.part === "pivot" &&
+                ask.view.pivot?.sort[0]?.by.kind === "cell",
+            ),
+        ).toBe(true),
+      );
+      expect((await idsShown()).slice(0, 3)).toEqual(["1", "4", "7"]);
+    },
+  );
+  it("keeps whole answers and text cells in the page and explains the cut", async () => {
+    const { api } = tickets(true, "string");
+    openQuestion(api, `/question/${ID}`);
+    await screen.findByText(/A pivot with text or yes and no/, { selector: ".viz__notice" });
+    expect(api.windowCalls).toHaveLength(0);
+  });
+  it("keeps a complete pivot in the page", async () => {
+    const { api } = tickets(true, "integer", false);
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    expect(api.windowCalls).toHaveLength(0);
+  });
+  it.each(["limited", "several-sources", "language"])(
+    "gives the table's reason for %s",
+    async (code) => {
+      const { api } = tickets({ code, message: "This question cannot read on." });
+      openQuestion(api, `/question/${ID}`);
+      await screen.findByText(/This question cannot read on/, { selector: ".viz__notice" });
+      expect(api.windowCalls).toHaveLength(0);
+    },
+  );
+  it("offers Retry for a network failure, and Refresh for a reading that expired", async () => {
+    const { api, windows } = tickets();
+    windows.fail(new NoviError("unavailable", "The connection broke."));
+    openQuestion(api, `/question/${ID}`);
+    const failure = await noticeShown();
+    expect(failure.button?.textContent).toBe("Retry");
+    if (failure.button) fireEvent.click(failure.button);
+    await idsShown();
+    windows.expireAll();
+    const grid = within(await answerRegion()).getByRole("grid");
+    grid.focus();
+    fireEvent.keyDown(grid, { key: "End", ctrlKey: true });
+    const expired = await noticeShown();
+    expect(expired.words).toContain("These rows are out of date.");
+    expect(expired.button?.textContent).toBe("Refresh");
+  });
+  it("disowns a late sort while a second sort answers", async () => {
+    const { api, windows } = tickets();
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    await waitFor(() =>
+      expect(windows.asked.filter((a) => a.window.part === "pivot").length).toBeGreaterThan(1),
+    );
+    const first = windows.hold();
+    const count = api.windowCalls.length;
+    press(header("Paid"));
+    await waitFor(() => expect(api.windowCalls.length).toBeGreaterThan(count));
+    const signal = api.fetch.mock.calls
+      .filter(([url]) => String(url).endsWith("/window"))
+      .at(-1)?.[1]?.signal;
+    press(header("Shipped"));
+    await waitFor(() => expect(signal?.aborted).toBe(true));
+    first();
+    await waitFor(async () => expect((await idsShown()).slice(0, 3)).toEqual(["2", "5", "8"]));
+  });
+});
