@@ -337,19 +337,31 @@ statement already has a process of its own.
 - Everyone with a statement running there gets a host of their own
   for the next ten minutes on that source. Each further exit while
   they run there restarts the ten minutes. After ten minutes without
-  another such exit their next statement can share again. An agent
-  and every session of an account count together. Visitors of a
-  public link count together as that link: they never set its
-  publisher apart, or another link.
-- People waiting for the same execution see the same failure. Only
-  its starter ran the statement. Waiting on it alone leaves someone
-  on the ordinary host.
+  another such exit their next statement can share again, even if a
+  longer statement is still running apart. Each account uses at most
+  one host apart on this source, across settings changes and published
+  copies. Work on another copy waits for that host to be free.
+- When an account starts or restarts its ten minutes, Novi stops its
+  statements still running in other shared processes on this source.
+  The message is “This query was stopped. Run the question again.”
+  Start an interrupted download again from the beginning.
+- An agent and every session of an account count together. Visitors of
+  a public link count as that link, separately from its publisher and
+  every other link. If two links and their publisher each have a
+  statement in a process when it ends, all three are set apart.
+- Two links asking the same thing with the same cache lifetime can
+  share one execution. Only its starter ran the statement. Anyone
+  waiting on it sees the same failure if the process ends or the
+  statement is stopped, and stays eligible to share a host.
 - Each server remembers its own exits in memory. Across three servers
   the same account could end three shared hosts, one on each server.
   Restarting a server clears its record.
 - The source's statement limit and “Queries at once” still apply.
-  When both extra hosts are busy a run can wait for one within its
-  query or download time. An idle host can be replaced at once.
+  When both extra hosts are busy a run waits for one within its
+  query or download time. The wait uses one of the account’s own
+  places. It holds no place at the source, pool connection or room
+  for results, so other accounts can use the spare capacity. An
+  idle host can be replaced at once.
   Allow for up to **9 GiB** in resident thresholds for one DuckDB
   pool at the defaults, or **6 GiB** for one synced copy, plus
   headroom for spikes. Each process has its own memory and disk

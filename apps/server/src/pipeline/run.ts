@@ -6,6 +6,7 @@ import {
   collect,
   type Driver,
   type DriverValue,
+  EngineInterrupted,
   isExhausted,
   type Kept,
   keep as keepValues,
@@ -774,7 +775,16 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
       context.statement = statement;
     } else {
       const waitStarted = Date.now();
-      release = await gate.enter(admission(context), { signal });
+      const place = await gate.enter(admission(context), {
+        signal,
+        pause: () => {
+          const from = Date.now();
+          return () => {
+            context.deadline += Date.now() - from;
+          };
+        },
+      });
+      release = place;
       context.deadline += Date.now() - waitStarted;
       const linger = (stopped: Parameters<NonNullable<RunOptions["lingering"]>>[0]) =>
         lingering.push(
@@ -786,6 +796,7 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
         checkTime(context);
         return runStatement(context, leased.connection, statement, {
           signal,
+          place,
           // One more than kept, so a file cut by the limit is known to be.
           maxRows: statement.maxRows + 1,
           maxBytes: limits.downloadMaxBytes,
@@ -2252,6 +2263,7 @@ async function executeStatement(
     own(
       gate.enter(admission(context), {
         signal,
+        pause: control.pause,
         onWait: () => control.setState("waiting"),
         waitUntil: context.turnBy,
       }),
@@ -2280,6 +2292,7 @@ async function executeStatement(
           budget: new WaitBudget(limits.queueWaitMs),
           deadline: () => context.deadline,
           turnBy: context.turnBy,
+          turns: release.turns,
           pause: control.pause,
           learned: control.learned,
           onLearned: () => claim?.learn(),
@@ -2294,6 +2307,7 @@ async function executeStatement(
             if (!copyStands(context, pool.asOf)) throw new OwnRefusal(expired());
             return runStatement(context, pool.connection, statement, {
               signal,
+              place: release,
               // One more than kept, so a result cut by the limit is known to be.
               maxRows: statement.maxRows + 1,
               maxBytes: limits.maxResultBytes,
@@ -2403,6 +2417,12 @@ const kindWords: Record<BaseType, string> = {
   unknown: "an unknown type",
 };
 
+/** A binding failure can be diagnosed by the columns the SQL returns, independently of the engine's wording. */
+const mayBeColumns = (error: unknown): boolean =>
+  !(error instanceof EngineInterrupted) &&
+  isNoviError(error) &&
+  (error.code === "query-failed" || error.code === "invalid-query");
+
 function columnRefusal(
   row: Pick<QuestionRow, "name" | "id"> | undefined,
   changed: Pick<QueryColumn, "displayName"> | ChangedKind | "shape" | "during",
@@ -2454,6 +2474,7 @@ async function runStatement(
     try {
       const handle = await connection.run(describeNative(read, dialect), {
         ...time(),
+        place: options.place,
         maxRows: 1,
         maxBytes: context.env.services.pipeline.limits.maxResultBytes,
         lingering: options.lingering,
@@ -2466,8 +2487,7 @@ async function runStatement(
       }
       return handle.columns;
     } catch (error) {
-      if (!isNoviError(error) || (error.code !== "query-failed" && error.code !== "invalid-query"))
-        throw error;
+      if (!mayBeColumns(error)) throw error;
       if (read.id === VIEW_SOURCE) throw expired();
       if (before.has(read))
         throw columnRefusal(context.graph?.questions.get(read.id)?.row, "during");
@@ -2510,8 +2530,7 @@ async function runStatement(
     const handle = await connection.run(request, { ...options, ...time() });
     return { ...handle, verify };
   } catch (error) {
-    if (isNoviError(error) && (error.code === "query-failed" || error.code === "invalid-query"))
-      await verify();
+    if (mayBeColumns(error)) await verify();
     throw error;
   }
 }
