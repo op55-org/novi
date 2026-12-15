@@ -195,6 +195,7 @@ export {
   remoteFieldKind,
   remoteFieldRules,
   remoteGridModelOptions,
+  remotePivotModelOptions,
   type TableSource,
   type TableSourceOptions,
   tableSchema,
@@ -203,6 +204,7 @@ export {
   type WindowAsk,
   type WindowReader,
 } from "./remote.ts";
+export { pivotAggregates, remotePivotClick } from "./remote-pivot.ts";
 export type { SeriesSettings } from "./settings.ts";
 export {
   axesSection,

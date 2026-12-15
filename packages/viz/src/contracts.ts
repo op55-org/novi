@@ -352,6 +352,8 @@ export interface ChartDrawing {
 
 /** A table of the result's rows: what the web app makes a Herceg grid model of (see `gridModelOptions`). */
 export interface GridDrawing {
+  /** Whether the answer can be read in windows, where the page offers them. */
+  reading?: DrawingReading;
   kind: "grid";
   /** Every column in the order shown, hidden ones included. */
   columns: GridColumnDescription[];
@@ -388,9 +390,19 @@ export interface GridDrawing {
   issues?: DrawingIssue[] | undefined;
 }
 
+/** How a drawing reads past the row limit, and what changes where it does. */
+export interface DrawingReading {
+  allowed: ResultSet["readsOn"];
+  notice?: string;
+}
+
 /** A crosstab of one grouping by another (see `pivotModelOptions`). */
 export interface PivotDrawing {
+  /** Whether the answer can be read in windows, where the page offers them. */
+  reading?: DrawingReading;
   kind: "pivot";
+  /** Displays without mappings specific to the rows in the bounded answer. */
+  sourceFields?: FieldRule[];
   /** The grouping whose values are the rows. */
   rows: string;
   /** The grouping whose values become columns. */

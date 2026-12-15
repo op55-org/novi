@@ -4136,24 +4136,25 @@ limit cut carries (`ResultSet.textEquality`); and no infinities
 `apps/server/test/windows-conformance.test.ts` runs Herceg's fixtures for
 a remote source (`herceg/grid/conformance`) against that source, reading
 through the query window route of a test server on SQLite. Of their 107
-steps, 24 are checked, and pass; 8 do not apply, since they assume UTF-16
-order or infinities; 21 are pivot steps, which Herceg skips; and 54 are
-left out:
+steps, 32 pass, 8 assume UTF-16 order or infinities and do not apply,
+and 67 are left out. The 26 pivot requests account for 8 passes (two
+sets of cells and six invalid requests), one UTF-16 order assumption
+and 17 omissions (11 bucket requests, five with several keys down,
+one with a header filter).
 
 | Left out | Why |
 | --- | --- |
 | Steps that filter | A table is filtered by the page's filters; the source refuses a filter of the grid's (`unsupported-query`). |
 | The check of a source's own text order and equality | It filters by each group's key, which the source refuses: Herceg's fixtures do not check the order and equality the source declares. |
 | Steps grouping by a time's bucket or a number's bin, or naming the zone or week start that shape them | The database groups a table by its columns' values only (below); the source refuses buckets and bins. |
+| Pivots with several keys down | The view has one grouping down. |
 | Steps that insert rows | They expect a snapshot to hide rows added after it; a reading of a live database claims no such thing (What a snapshot is, above). |
 
 **Not in this piece**
 
-- Pivots, and groups by a time's bucket or a number's bin, in the
-  database. The view leaves room for both (grouping kinds, aggregates by
-  name, a version), and the build of Herceg Novi vendors has both
-  (`createRemotePivotModel`, buckets and bins in a remote grid's groups);
-  the table's source refuses them until they are taken up.
+- Groups by a time's bucket or a number's bin, including a pivot's axes.
+- Several keys down, and a pivot computing a question's own measures
+  again from their input rows, such as averages and distinct counts.
 - A combined question over several data sources, public links, and signed
   embeds: their tables stay bounded.
 - Filtering in a table's headers, beyond the page's filters and drills.
