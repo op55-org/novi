@@ -319,9 +319,13 @@ function Review({
       }}
       size="medium"
       title={
-        address
-          ? t("Public link for “{label}” · {reference}", { label, reference: address.reference })
-          : verb
+        address ? (
+          <span className="sharing__label">
+            {t("Public link for “{label}” · {reference}", { label, reference: address.reference })}
+          </span>
+        ) : (
+          verb
+        )
       }
     >
       {address ? (

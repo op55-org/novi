@@ -73,6 +73,7 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
   api.questions.set(target.id, savedQuestion(target.id, name, ordersQuery()));
   api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[3]]);
   const links = Array.isArray(existing) ? existing : existing ? [existing] : [];
+  let sequence = Math.max(0, ...links.map((l) => Number.parseInt(l.reference.slice(1), 36)));
   const state = { revision: 1, seal: preview.seal, allowed };
   const wire = new Wire(({ method, path, body, query }) => {
     if (admin && path === manage.settings.path)
@@ -112,7 +113,7 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       if (typeof body.ends === "string" && body.ends <= new Date().toISOString().slice(0, 10))
         return refuse(400, "invalid-request", "Choose a future day for the link to end.");
       const id = newId();
-      const reference = linkReference(links.length + 1);
+      const reference = linkReference(++sequence);
       links.unshift({
         ...example,
         id,
@@ -123,7 +124,7 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
         ends: typeof body.ends === "string" ? body.ends : null,
         changed: false,
       });
-      return ok({ id, reference, token });
+      return ok({ id, reference, token: sequence === 1 ? token : `novi_pub_${newId()}` });
     }
     if (
       link &&
@@ -131,6 +132,9 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       body.linkRevision === link.revision
     ) {
       link.revision++;
+      link.publishedAt = new Date().toISOString();
+      links.splice(links.indexOf(link), 1);
+      links.unshift(link);
       link.changed = false;
       return ok({ ok: true });
     }
@@ -337,6 +341,8 @@ describe("public links in Share", () => {
     const a = await make("Second");
     const b = await make("Third");
     expect(new Set([example.id, a.id, b.id]).size).toBe(3);
+    expect(new Set([example.reference, a.reference, b.reference]).size).toBe(3);
+    expect(a.token).not.toBe(b.token);
     const list = async () =>
       manage.list.response.parse(await (await wire.fetch(manage.list.path)).json()).links;
     expect((await list()).map((l) => l.id)).toEqual([b.id, a.id, example.id]);

@@ -1,6 +1,7 @@
 import {
   ADMIN_GROUP_ID,
   AGENT_SCOPES,
+  activityRoutes,
   CLOSED_LINK,
   publicLinkRoutes as manage,
   newId,
@@ -8,7 +9,7 @@ import {
   ROOT_COLLECTION_ID,
   visitorRoutes as visit,
 } from "@novi/core";
-import { and, eq, like } from "drizzle-orm";
+import { and, eq, like, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mayManageLinks, openPublicLink, VISITOR_LIMITS } from "../src/access/public-links.ts";
 import {
@@ -354,6 +355,24 @@ for (const database of CLUSTER_DATABASES)
       const events = await on.db.select().from(auditEvents);
       expect(events.map((e) => e.action)).toEqual(
         expect.arrayContaining(["public-link.create", "public-link.take-over", "public-link.stop"]),
+      );
+      const records = events.filter((e) => e.details.linkId === link.id);
+      expect(records.map((e) => e.details.reference)).toEqual([
+        link.reference,
+        link.reference,
+        link.reference,
+      ]);
+      // The audit log is immutable. A record that holds only the opaque id
+      // still names the same address on the administrator's activity page.
+      await on.db
+        .update(auditEvents)
+        .set({ details: sql`${auditEvents.details}-'reference'` })
+        .where(eq(auditEvents.action, "public-link.create"));
+      const activity = await next.ok(activityRoutes.list, {
+        query: { kind: "public-link.create" },
+      });
+      expect(activity.events.find((e) => e.details.linkId === link.id)?.details.reference).toBe(
+        link.reference,
       );
       for (const output of [events, ...on.servers.map((s) => s.logs.lines)])
         expect(JSON.stringify(output).includes(link.token)).toBe(false);
