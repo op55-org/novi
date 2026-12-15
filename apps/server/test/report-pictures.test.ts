@@ -149,3 +149,73 @@ it("keeps XML controls and apparent markup in a category out of the drawing", as
     await other.close();
   }
 });
+
+it("keeps controls out of message fields, alternative text and cells", () => {
+  const bad = Array.from({ length: 160 }, (_, i) => i).filter(
+    (n) => (n < 32 && n !== 9 && n !== 10 && n !== 13) || n >= 127,
+  );
+  const name = `left${String.fromCodePoint(...bad)}right\r\nA\u2028B\u2029C`;
+  const message = emailMessage(
+    {
+      report: {
+        name,
+        title: name,
+        owner: name,
+        open: "https://novi.example",
+        parts: [
+          { kind: "text", text: "first\tvalue\r\nsecond" },
+          { kind: "heading", text: name },
+          {
+            kind: "picture",
+            title: name,
+            description: name,
+            summary: name,
+            content: Buffer.from("png"),
+          },
+          { kind: "table", lines: [[name], [name]], align: ["start"], notes: [name] },
+        ],
+      },
+      id: "id",
+      origin: "https://novi.example",
+      token: "secret",
+    },
+    "report@example.org",
+  );
+  for (const text of [message.subject, message.text, message.html]) {
+    for (const n of [...bad, 13, 0x2028, 0x2029])
+      expect(text).not.toContain(String.fromCodePoint(n));
+  }
+  expect(message.subject).toBe("leftright A B C");
+  expect(message.text).toContain("first\tvalue\nsecond");
+  expect(message.html).toContain('alt="leftright A B C"');
+  expect(message.html).toMatch(/<td [^>]*>leftright/);
+});
+
+it.each([
+  ["Plan\u202e", "https://evil.example\\@good.example/", "https://evil.example/@good.example/"],
+  [
+    "خطة المبيعات",
+    "https://evil.example/\r\nBcc: x@evil.example",
+    "https://evil.example/Bcc:%20x@evil.example",
+  ],
+])("isolates a link destination from the label %s in both alternatives", (label, url, href) => {
+  const message = emailMessage(
+    {
+      report: {
+        name: "Report",
+        title: "Report",
+        owner: "Owner",
+        open: "https://novi.example",
+        parts: [{ kind: "link", label, url }],
+      },
+      id: "id",
+      origin: "https://novi.example",
+      token: "secret",
+    },
+    "report@example.org",
+  );
+  expect(message.html).toContain(`href="${href}">${label}</a> (evil.example)`);
+  expect(message.html).toMatch(/<a style="[^"]*unicode-bidi:isolate/);
+  expect(message.text).toContain(`${label}\n${href}`);
+  expect(message.text).not.toContain(url);
+});

@@ -2020,6 +2020,13 @@ the registry.
   Use the outbound module for every connection, including upgrades.
   Honor the signal, bound silence and total time, and verify the
   original host on a secured socket.
+- Report text arrives through `messageText` in `subscriptions/text.ts`.
+  Use it for text the channel adds too. It removes C0 controls except
+  tabs and intentional line feeds, DEL and C1. It turns carriage returns,
+  U+2028 and U+2029 into spaces or, for multiline text, line feeds.
+  Keep subjects, labels and picture alternatives on one line. Escape
+  text for the destination format after this step. Write the parsed
+  address and isolate the label's writing direction from its destination.
 - Return after acceptance. Translate failures to safe messages and a
   fixed failure kind. Keep addresses, secrets, protocol replies and
   bodies out of logs. Test against a local stand-in with refusal, time

@@ -11,6 +11,7 @@ import { type FormValue, NoviError, newId } from "@novi/core";
 import MailComposer from "nodemailer/lib/mail-composer";
 import SMTPConnection from "nodemailer/lib/smtp-connection";
 import { z } from "zod";
+import { messageText } from "../subscriptions/text.ts";
 import { emailMessage, type Message } from "./email-message.ts";
 import type { Channel } from "./registry.ts";
 
@@ -181,10 +182,10 @@ type Settings = z.infer<typeof settings>;
 async function compose(s: Settings, address: string, message: Message) {
   const domain = s.from.slice(s.from.lastIndexOf("@") + 1);
   return new MailComposer({
-    from: { address: s.from, name: s.name ?? "" },
+    from: { address: s.from, name: messageText(s.name ?? "") },
     to: { address, name: "" },
     replyTo: s.reply || undefined,
-    subject: message.subject.replace(/[\r\n]+/g, " "),
+    subject: messageText(message.subject),
     messageId: `<${message.id}@${domain}>`,
     text: message.text,
     html: message.html,

@@ -331,6 +331,7 @@ test("a non-admin owner gets totals only while Admin gets the reasons", async ({
   );
 });
 test("a registered channel chooses its destination, test and format and closes once", async ({
+  spec,
   services,
   admin,
   save,
@@ -339,6 +340,7 @@ test("a registered channel chooses its destination, test and format and closes o
 }) => {
   const seen: string[] = [];
   const targets: string[] = [];
+  const names: string[] = [];
   services.channels = new Map([
     [
       "example",
@@ -357,6 +359,7 @@ test("a registered channel chooses its destination, test and format and closes o
           return {
             async send(target, { report }) {
               expect(report).not.toHaveProperty("html");
+              names.push(report.name, report.title);
               targets.push(target);
               seen.push(`sent ${target}`);
             },
@@ -369,7 +372,12 @@ test("a registered channel chooses its destination, test and format and closes o
     ],
   ]);
   await admin.ok(routes.test, { body: { id: "example", revision: 0, value: { name: "one" } } });
+  await services.db
+    .update(questions)
+    .set({ name: "Ord\u0008ers\u007f\u0085\u2028today" })
+    .where(eq(questions.id, spec.item.id));
   await send(await save({ channel: "example" }));
+  expect(names).toEqual(Array(4).fill("Orders today"));
   expect(targets).toContain((await admin.me()).user.id);
   expect(seen).toEqual([
     expect.stringMatching(/^tested /),

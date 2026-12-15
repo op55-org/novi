@@ -20,6 +20,7 @@ import { readInstanceSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
 import { tooManyCards } from "./items.ts";
 import type { Answer, Pictures } from "./pictures.ts";
+import { messageContent } from "./text.ts";
 
 /** The authorized parts of one person's report, in reading order. */
 export interface Report {
@@ -162,10 +163,7 @@ export async function reportMessage(
           { dashboardId: d.id, wiring: wiringOf(c.wiring, byId) },
         );
       } else if (c.kind === "link") {
-        const label = c.title ?? c.url;
-        if (/^(https?:|mailto:)/i.test(c.url)) {
-          parts.push({ kind: "link", url: c.url, label });
-        } else say(label);
+        parts.push({ kind: "link", url: c.url, label: c.title ?? c.url });
       } else if (c.kind === "heading") title(c.text);
       else say(c.text);
     }
@@ -180,9 +178,6 @@ export async function reportMessage(
   });
   if (Object.keys(spec.parameters).length)
     url.searchParams.set("~values", JSON.stringify(spec.parameters));
-  const subjectLine = [name, ...filters]
-    .join(" · ")
-    .replace(/[\r\n]+/g, " ")
-    .slice(0, 300);
-  return { name, title: subjectLine, owner, open: url.href, parts };
+  const subjectLine = [name, ...filters].join(" · ").slice(0, 300);
+  return messageContent({ name, title: subjectLine, owner, open: url.href, parts });
 }
