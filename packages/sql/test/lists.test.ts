@@ -199,7 +199,8 @@ forEachEngine(({ engines, it }) => {
           }
           const query = filtered(engine, "choices", filter);
           if (
-            !name.startsWith("doubles") && exactChoices(filter).some((text) => bindsOrRefuses(engine.dialect, text) !== "bound")
+            !name.startsWith("doubles") &&
+            exactChoices(filter).some((text) => bindsOrRefuses(engine.dialect, text) !== "bound")
           ) {
             await expect(kept(engine, [relation(engine)], query)).rejects.toThrow(
               /cannot hold the number .* exactly/,

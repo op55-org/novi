@@ -68,6 +68,8 @@ import { exactProduct, exactResults, exactSum, exactTotal } from "./mysql-exact.
 
 /** What differs between the products this module writes for. */
 export interface MysqlProduct {
+  /** Stored comparisons established for this product, besides flags and bytes. */
+  keyTypes: Dialect["keyTypes"];
   id: string;
   displayName: string;
   /** Whether text matches a regular expression (as `regex` writes it), with case. */
@@ -165,7 +167,7 @@ const TEXT_TYPE =
  * exactly when its characters are: MariaDB's `_nopad_bin` collations and
  * MySQL's `utf8mb4_0900_bin`. Other `_bin` collations ignore trailing spaces.
  */
-const NO_PAD_BINARY = /(?:_nopad_bin|^utf8mb4_0900_bin)$/i;
+const NO_PAD_BINARY = /_nopad_bin$/i;
 
 /** The types that hold a calendar day, which the server may hold with no day named. */
 const DATE_TYPE = /^(?:date|datetime|timestamp)\b/i;
@@ -732,19 +734,7 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     offset: offsetClause,
     // Its collations set case, accents, and trailing blanks aside.
     keyTypes: [
-      {
-        baseType: "integer",
-        pattern: "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))?(?: unsigned)?",
-        group: "number",
-      },
-      { baseType: "decimal", pattern: "decimal\\(\\d+,\\s*\\d+\\)(?: unsigned)?", group: "number" },
-      {
-        baseType: "string",
-        pattern:
-          "(?:varchar\\(\\d+\\)|(?:tiny|medium|long)?text)(?: character set \\w+ collate \\w+)?",
-        group: "text",
-        text: true,
-      },
+      ...product.keyTypes,
       {
         baseType: "boolean",
         pattern: "tinyint\\(1\\)",
@@ -753,14 +743,6 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
         losesKeyOnGrouping: true,
       },
       { baseType: "boolean", pattern: "bit\\(1\\)", group: "same", identical: true },
-      { baseType: "date", pattern: "date", group: "day" },
-      {
-        baseType: "datetime",
-        pattern: "(?:timestamp|datetime)(?:\\(\\d\\))?",
-        group: "same",
-        identical: true,
-      },
-      { baseType: "time", pattern: "time(?:\\(\\d\\))?", group: "time" },
       { baseType: "binary", pattern: "varbinary\\(\\d+\\)", group: "bytes" },
     ],
     keyText: (left, right, a, b) => {

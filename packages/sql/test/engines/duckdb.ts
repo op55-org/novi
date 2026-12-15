@@ -98,6 +98,15 @@ export const DUCKDB: EngineDescriptor = {
   schema: "main",
   instances: [{ name: "duckdb", open }],
   keys: {
+    catalog: (engine, table) => engine.raw(`DESCRIBE ${engine.dialect.quoteIdentifier(table)}`, []),
+    spellings: [
+      ["datetime", "TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE"],
+      ["datetime", "TIMESTAMP_NS", "TIMESTAMP_NS"],
+      ["datetime", "TIMESTAMP_MS", "TIMESTAMP_MS"],
+      ["datetime", "TIMESTAMP_S", "TIMESTAMP_S"],
+      ["decimal", null, "DECIMAL"],
+      ["string", null, "BIT", "ENUM"],
+    ],
     index: { explain: "EXPLAIN ANALYZE", analyze: "ANALYZE", read: /Index Scan/ },
     doubles: true,
     numbers: "whole",

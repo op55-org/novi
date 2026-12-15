@@ -129,7 +129,21 @@ function cases(d: EngineDescriptor) {
     const type = d.keys.other?.[base];
     if (type) add(type, base, base === "time" || base === "binary" ? base : null, [values[base]]);
   }
+  for (const row of rows)
+    if (d.keys.none || d.keys.refused?.includes(row.base) || d.keys.refused?.includes(row.type))
+      row.group = null;
   return rows;
+}
+
+// These examples come from the fixtures and the drivers, never from the
+// patterns under test. A widened pattern must still refuse every exclusion.
+function reported(d: EngineDescriptor, rows: KeyCase[]) {
+  const names = rows.flatMap(({ base, group, type }) =>
+    [type, d.nullable(type)].map((type) => ({ base, group, type })),
+  );
+  for (const [base, group, ...types] of d.keys.spellings ?? [])
+    for (const type of types) names.push({ base, group: d.keys.none ? null : group, type });
+  return names;
 }
 
 // The live type proof follows the stored equality; key-values exercises
@@ -154,8 +168,9 @@ forEachDialect((d) => {
         expect(covered, `Add a stored column for ${rule.pattern}`).toBe(true);
       }
 
-      for (const a of casesOf)
-        for (const b of casesOf) {
+      const spellings = reported(d, casesOf);
+      for (const a of spellings)
+        for (const b of spellings) {
           const matches = keyMatch(
             { baseType: a.base, databaseType: a.type },
             { baseType: b.base, databaseType: b.type },
@@ -174,10 +189,11 @@ forEachDialect((d) => {
       const options = { reportTimeZone: "UTC", weekStart: 1 } as const;
       const resolved = resolve(query, metadataFrom(tables));
       expect(resolved.diagnostics).toEqual([]);
+      expect(() => compile(resolved, { ...dialect, keyTypes: [] }, options)).toThrow(/exactly/);
       if (keyMatch(column, other, dialect.keyTypes)) {
         const statement = compile(resolved, dialect, options).request.text;
         expect(comparison(statement)).toBe(
-          d.keys.text(
+          d.keys.text?.(
             `t0.${dialect.quoteIdentifier("ref")}`,
             `t1.${dialect.quoteIdentifier("code")}`,
             d.types.text,
@@ -238,6 +254,17 @@ forEachEngine(({ engines, descriptor: d, it }) => {
         ]),
       );
     }
+    const catalog = new Map(
+      (await d.keys.catalog(engine, left.name)).map(([name, type]) => [String(name), String(type)]),
+    );
+    const spellings = reported(d, casesOf);
+    for (const [i, row] of casesOf.entries()) {
+      const type = catalog.get(row.name ?? `k${i}`);
+      const named = spellings.find((s) => s.type === type && s.base === row.base);
+      expect
+        .soft(named?.group, `Decide ${row.type} reported as ${type} (${row.base})`)
+        .toEqual(row.group);
+    }
     const options = { reportTimeZone: "UTC", weekStart: 1 } as const;
     const q = (stage: Stage) => tableQuery(engine.id, left.name, stage);
     const metadata = { ...metadataFrom(tables), keyTypes: engine.dialect.keyTypes };
@@ -295,7 +322,7 @@ forEachEngine(({ engines, descriptor: d, it }) => {
             a.base === "decimal" && b.base === "integer" && d.keys.decimalToInteger
               ? d.keys.decimalToInteger(l, r)
               : a.group === "text" || d.keys.binaryStorage
-                ? d.keys.text(l, r, a.type, b.type)
+                ? d.keys.text?.(l, r, a.type, b.type)
                 : `${l} = ${r}`;
           const rows = await engine
             .raw(request.text, request.params, request.kinds)

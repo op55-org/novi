@@ -14,9 +14,10 @@ export const DUCKDB_KEY_TYPES: KeyTypes = [
   { baseType: "string", pattern: "UUID", group: "uuid" },
   { baseType: "binary", pattern: "BLOB", group: "bytes" },
   { baseType: "time", pattern: "TIME", group: "time" },
+  { baseType: "datetime", pattern: "TIMESTAMPTZ|TIMESTAMP WITH TIME ZONE", group: "instant" },
   {
     baseType: "datetime",
-    pattern: "TIMESTAMP(?:_NS|_MS|_S)?|TIMESTAMPTZ|TIMESTAMP WITH TIME ZONE",
+    pattern: "TIMESTAMP(?:_NS|_MS|_S)?",
     group: "same",
     identical: true,
   },

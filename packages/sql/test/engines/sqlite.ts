@@ -63,6 +63,17 @@ export const SQLITE: EngineDescriptor = {
   instances: [{ name: "sqlite", open }],
   // Times are text, as SQLite keeps them.
   keys: {
+    catalog: (engine, table) => engine.raw("SELECT name,type FROM pragma_table_info(?)", [table]),
+    spellings: [
+      ["integer", "integer", "BIGINT", "INT"],
+      ["string", "text", "CLOB", "VARCHAR(20)"],
+      ["boolean", "flag", "BOOLEAN", "BOOL"],
+      ["float", "double", "FLOAT", "DOUBLE", "DOUBLE PRECISION"],
+      ["datetime", "DATETIME", "TIMESTAMP"],
+      ["date", "date", "DATE"],
+      ["decimal", null, "NUMERIC", "DECIMAL(8,2)"],
+      ["binary", null, "BLOB"],
+    ],
     changedGroups: ["DATETIME"],
     index: { explain: "EXPLAIN QUERY PLAN", analyze: "ANALYZE", read: /SEARCH .*INDEX ix_key/ },
     doubles: true,

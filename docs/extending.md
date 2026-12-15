@@ -1341,18 +1341,27 @@ hash join instead of a lookup by an ordinary index.
 | SQLite | Integer with integer, text under BINARY, dates by stored value. A NOCASE or RTRIM index cannot serve the BINARY comparison. |
 | ClickHouse | Separate signed and unsigned widths through 128 bits, 256-bit types separately. Identical decimals and datetimes. String by bytes, UUID by value. |
 | InfluxDB | Int64 and UInt64 separately. Strings and tags by value. Identical time types at nanosecond precision. No floating keys because the total order separates the two signs of zero. |
-| MariaDB and MySQL | Whole numbers and decimals. Text and varchar in the same unpadded binary collation compare directly. Other text compares as binary after conversion to utf8mb4. Under a common UTF-8 order, ordinary equality also serves the index. DATETIME and TIMESTAMP stay separate, including precision. |
-| Redshift | Whole numbers, identical decimals and identical timestamp types. VARCHAR needs case-sensitive equality and equal byte lengths to preserve trailing spaces. |
+| MariaDB | Whole numbers and decimals. Text and varchar in the same unpadded binary collation compare directly. Other text compares as binary after conversion to utf8mb4. DATETIME and TIMESTAMP stay separate, including precision. |
+| MySQL | Whole numbers of like sign, identical decimals, VARBINARY, matching BIT(1) or TINYINT(1). Text and varchar require known utf8mb4 on both ends. No temporal keys. |
+| Redshift | Whole numbers, booleans, dates, identical decimals with specified precision and scale, and timestamps of the same zone kind. No text or floating keys. |
 
-Only like 64-bit doubles on PostgreSQL, DuckDB, SQLite, ClickHouse and
-Redshift qualify as floating keys. The field must be finite. A day against a date and time, mixed numeric and floating types, and JSON are excluded.
+For both MariaDB and MySQL a common UTF-8 character set and collation
+let ordinary equality serve the index alongside the byte comparison.
+
+Only like 64-bit doubles on PostgreSQL, DuckDB, SQLite and ClickHouse
+qualify as floating keys. The field must be finite. A day against a date and time, mixed numeric and floating types, and JSON are excluded.
 MySQL and Redshift declarations need verification against those servers.
 
 Give the engine independent expectations in its test descriptor. The
 shared `packages/sql/test/keys.test.ts` makes two tables and tries the
 cross product through both kinds of join, checking the SQL and the rows.
-An engine that refuses text must also refuse to compile a lookup
-resolved under another engine's text rules. For engines with a lookup
+The descriptor's `catalog` reads the fixture's column types. Give
+alternate spellings in `spellings`, each with its base type and expected
+fixture group or `null` for refusal. Include the names the driver reports
+for query outputs and deliberate exclusions such as PostgreSQL's OID.
+A dialect with no comparisons sets `keys.none` in its test descriptor.
+Omit `keys.text` when refusing text. The compiler must refuse that lookup
+even when resolved under another engine's text rules. For engines with a lookup
 index, declare how `key-plans.test.ts` can recognize it.
 Cover the driver's type spellings, wrappers, collations, numeric limits,
 values that become equal when rounded, blanks, and missing values. Add

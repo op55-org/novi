@@ -1,4 +1,4 @@
-import type { TemporalStorage } from "@novi/core";
+import type { BaseType, TemporalStorage } from "@novi/core";
 import type { Dialect, NativeLanguage, ParamKind, SqlParam } from "../../src/index.ts";
 import type { PlanRequest, PlanShape } from "../plans.ts";
 
@@ -33,13 +33,21 @@ export interface EngineDescriptor {
   types: ColumnTypes;
   /** Independent expectations for stored-column joins, including the SQL for text. */
   keys: {
+    /** The spelling the connector's catalog query reports, by column name. */
+    catalog(engine: Engine, table: string): Promise<unknown[][]>;
+    /** Extra catalog and result spellings with their independent fixture group. */
+    spellings?: [BaseType, string | null, ...string[]][];
+    /** Kinds or individual fixture declarations the engine cannot promise to match. */
+    refused?: readonly string[];
     /** Where an ordinary index supports a join lookup, how to see it in the plan. */
     index?: { explain: string; analyze: string; read: RegExp; merge?: boolean };
     doubles?: boolean;
     /** A time column required on every row, named by the engine. */
     requiredTime?: string;
     decimalToInteger?: (left: string, right: string) => string;
-    text(left: string, right: string, fieldType?: string, keyType?: string): string;
+    /** Explicit refusal of every type, including the fixture defaults. */
+    none?: true;
+    text?(left: string, right: string, fieldType?: string, keyType?: string): string;
     /** Any declared type can hold text under the column's collation. */
     binaryStorage?: boolean;
     /** Grouped readings which can stand for more than one stored value. */

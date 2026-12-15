@@ -190,6 +190,13 @@ export const postgresPlan = async (engine: Engine, request: PlanRequest): Promis
 const POSTGRES_ZONES =
   "its zones' conversions are its own, each costing several plain moves, and R2 takes two to show the stored reading as its instant does and two to show the moved one";
 
+/** Types of stored columns as the server catalogs them. */
+export const catalogTypes: EngineDescriptor["keys"]["catalog"] = (engine, table) =>
+  engine.raw(
+    "SELECT a.attname, format_type(a.atttypid, a.atttypmod) FROM pg_attribute a JOIN pg_class c ON a.attrelid=c.oid JOIN pg_namespace n ON c.relnamespace=n.oid WHERE n.nspname=$1 AND c.relname=$2 AND a.attnum>0",
+    [engine.descriptor.schema, table],
+  );
+
 export const POSTGRES: EngineDescriptor = {
   id: "postgres",
   dialect: postgres,
@@ -200,6 +207,23 @@ export const POSTGRES: EngineDescriptor = {
     { name: "postgres (server)", open: openServer },
   ],
   keys: {
+    catalog: catalogTypes,
+    spellings: [
+      ["integer", "integer", "int2", "int4", "int8"],
+      ["integer", null, "oid"],
+      ["float", "double", "float8"],
+      ["float", null, "float4"],
+      ["decimal", "integer", "numeric", "decimal", "numeric(20,2)", "numeric(8,-2)"],
+      ["string", "text", "character varying", "varchar", "character varying(20)", "varchar(20)"],
+      ["string", null, "bpchar", "char", "name", "cidr", "macaddr", "citext"],
+      ["time", "time", "time without time zone"],
+      ["time", null, "timetz", "time with time zone"],
+      ["datetime", "timestamp", "timestamp without time zone"],
+      ["datetime", "timestamptz", "timestamp with time zone"],
+      ["boolean", "flag", "bool"],
+      ["json", null, "jsonb"],
+      ["unknown", null, "money", "bit", "varbit"],
+    ],
     index: {
       explain: "EXPLAIN",
       analyze: "ANALYZE",

@@ -466,9 +466,10 @@ used for matching.
 | --- | --- |
 | PostgreSQL | A B-tree under the database default. For a column with another collation, index `(code COLLATE "default")`. |
 | DuckDB | An ordinary index on the VARCHAR key with binary ordering. |
-| MariaDB and MySQL | Index the VARCHAR key. Give both columns the same UTF-8 character set and collation. With different orders, conversion can require a scan. |
+| MariaDB and MySQL | Index the VARCHAR key. Give both columns the same utf8mb4 character set and collation. With different orders, conversion can require a scan. |
 | SQLite | A BINARY index, for example `CREATE INDEX accounts_code ON accounts(code COLLATE BINARY)`. |
-| ClickHouse, InfluxDB and Redshift | These joins have no equivalent single-row B-tree lookup. Limit the input where possible. |
+| ClickHouse and InfluxDB | These joins have no equivalent single-row B-tree lookup. Limit the input where possible. |
+| Redshift | Text links are unavailable. Use an exact whole-number key. |
 
 ### SQLite
 
@@ -671,7 +672,7 @@ each was written from its documentation.
 | Table names are read a page at a time, under `lower_case_table_names` 0, 1, and 2; a cancelled catalog read stops waiting for a connection | `packages/connectors/test/mariadb.test.ts`, MySQL's part |
 | The connection test's probes: `ICU_VERSION()`, `REGEXP_LIKE('a', 'A', 'c')`, and `CONVERT_TZ` in 2999 answer as recorded, and an 8.0.27 is refused as too old | `mysql-family.test.ts` (recorded answers) against the server's own |
 | Case: the letters `upper` and `lower` leave alone under Unicode 9.0, written from the tables rather than a server | `text.test.ts`, from `MYSQL_CASE` in `packages/sql/test/engines/mysql-family.ts`: correct the list to what the server gives |
-| A join of two text columns under `utf8mb4_0900_bin` compares them as stored | `stored-text.test.ts` |
+| A join of two text columns under `utf8mb4_0900_bin` checks the bytes as well as using the common order | `mysql-family.test.ts` |
 
 ### ClickHouse
 
