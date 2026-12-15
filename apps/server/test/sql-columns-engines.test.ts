@@ -3,6 +3,7 @@ import {
   col,
   type JoinSource,
   type NativeQuery,
+  pivotColumns,
   publicLinkRoutes,
   type Query,
   questionRoutes,
@@ -12,6 +13,9 @@ import {
   runRoutes,
   type Stage,
   type StructuredQuery,
+  subscriptionRoutes,
+  type TableView,
+  type ViewWindow,
   visitorRoutes,
 } from "@novi/core";
 import { eq } from "drizzle-orm";
@@ -20,12 +24,15 @@ import { questions } from "../src/db/schema.ts";
 import { type Activity, activityWorld } from "./support/activity.ts";
 import { answer, makeLink, refuseRepeatedLink } from "./support/public-links.ts";
 import { runEvents, runResult } from "./support/sample-world.ts";
+import { smtpServer } from "./support/smtp.ts";
 
+let relay: Awaited<ReturnType<typeof smtpServer>> | undefined;
 let world: Awaited<ReturnType<typeof activityWorld>>;
 beforeAll(async () => {
   world = await activityWorld();
 }, 120_000);
 afterAll(async () => {
+  relay?.close();
   await world?.stop();
 });
 
@@ -372,6 +379,110 @@ it("keeps a replaced upload's amount as text at all three published addresses", 
   }
 }, 60_000);
 
+async function withActivityStatements<T>(id: string, read: (sent: () => string[]) => Promise<T>) {
+  // Replacing an upload can also replace the connection.
+  const lease = await world.server.services.connections.lease(id);
+  const spy = vi.spyOn(lease.connection, "run");
+  try {
+    return await read(() => {
+      const sent = spy.mock.calls.map(([q]) => String(q.text)).filter((s) => s.includes(select));
+      spy.mockClear();
+      return sent;
+    });
+  } finally {
+    spy.mockRestore();
+    lease.release();
+  }
+}
+
+async function reportFor(id: string) {
+  const { server, admin } = world;
+  const [channel] = await admin.ok(subscriptionRoutes.channels, {});
+  if (!channel) throw Error("Missing email channel");
+  if (!relay) {
+    relay = await smtpServer();
+    await admin.ok(subscriptionRoutes.test, {
+      body: {
+        id: channel.id,
+        revision: 0,
+        value: {
+          host: "127.0.0.1",
+          port: relay.port,
+          from: "reports@example.org",
+          security: "plain",
+        },
+      },
+    });
+  }
+  const { messages } = relay;
+  const subscription = await admin.ok(subscriptionRoutes.save, {
+    body: {
+      edit: null,
+      spec: {
+        version: 1,
+        item: { kind: "question", id },
+        people: [(await admin.me()).user.id],
+        groups: [],
+        parameters: {},
+        schedule: { frequency: "daily", hour: 7, minute: 5 },
+        tabId: null,
+        csv: true,
+        channel: channel.id,
+      },
+    },
+  });
+  return async () => {
+    const before = messages.length;
+    await admin.ok(subscriptionRoutes.change, {
+      params: { id: subscription.id },
+      body: { action: "send", revision: 1 },
+    });
+    await server.services.jobs.runDue();
+    const mail = messages[before];
+    if (!mail) return null;
+    expect(messages).toHaveLength(before + 1);
+    const file = mail
+      .split(/Content-Type: text\/csv/i)[1]
+      ?.split("\r\n\r\n")[1]
+      ?.split("\r\n--")[0];
+    if (!file) throw Error("Missing report CSV");
+    return Buffer.from(file, "base64").toString().trim().split("\r\n").slice(1);
+  };
+}
+
+const pivot: TableView = {
+  version: 1,
+  sort: [],
+  pivot: {
+    by: [{ kind: "value", column: "returns" }],
+    across: { kind: "value", column: "rid" },
+    aggregates: [{ name: "orders", of: { kind: "column", function: "sum", column: "orders" } }],
+    sort: [],
+    acrossOrder: "asc",
+    maxKeys: 8,
+    totals: { row: true, columns: true },
+  },
+};
+
+async function pivotFor(id: string) {
+  const { revision } = await world.admin.ok(questionRoutes.get, { params: { id } });
+  const part = (window: ViewWindow, reading: string | null) =>
+    runEvents(world.admin, runRoutes.questionWindow, {
+      params: { id },
+      body: { revision, view: pivot, window, reading },
+    });
+  const first = await part({ part: "across", keys: [], limit: 8, skip: 0, after: null }, null);
+  const token = first.find((e) => e.type === "window")?.reading.token;
+  const answer = result(first);
+  if (!token || !answer) throw Error(JSON.stringify(failure(first)));
+  const keys = resultRows(answer).map((row) => row[pivotColumns.key] ?? null);
+  expect(keys.map(Number)).toEqual(rid);
+  return {
+    rows: () => part({ part: "pivot", keys, after: null, limit: 8, skip: 0 }, token),
+    totals: () => part({ part: "totals", keys }, token),
+  };
+}
+
 for (const engine of [
   "sqlite",
   "duckdb",
@@ -383,6 +494,58 @@ for (const engine of [
   "upload",
 ]) {
   describe(engine, () => {
+    it("checks a builder at public review, in a mailed CSV and in each pivot part", async (ctx) => {
+      const source = world.sources.get(engine);
+      if (!source) return ctx.skip(`No ${engine} server`);
+      const { id, replace } = source;
+      await replace(base);
+      const sql = await save("Orders source", native(id, select));
+      const refresh = () => runResult(world.admin, runRoutes.question, ask(sql));
+      await refresh();
+      const builder = await save(
+        "Orders by day",
+        built(id, sql, {
+          fields: [col("rid"), col("orders"), col("returns")],
+          orderBy: [{ by: col("rid"), direction: "asc" }],
+        }),
+      );
+      const guest = await published(builder);
+      const mail = await reportFor(builder);
+      await replace(changes.reorder.after);
+      const opened = await withActivityStatements(id, async (sent) => {
+        expect(await mail()).toEqual(["1,120,8", "2,180,12"]);
+        expect(sent().filter((s) => s.startsWith("WITH "))).toHaveLength(2);
+        const parts = await pivotFor(builder);
+        const rows = result(await parts.rows());
+        const totals = result(await parts.totals());
+        expect(rows && resultRows(rows).map((row) => Number(row[pivotColumns.total(0)]))).toEqual(
+          orders,
+        );
+        expect(totals && Number(resultRows(totals)[0]?.[pivotColumns.total(0)])).toBe(300);
+        expect(sent().filter((s) => s.startsWith("WITH "))).toHaveLength(3);
+
+        return parts;
+      });
+      await replace(changes.mixed.after);
+      await withActivityStatements(id, async (sent) => {
+        expect(await mail()).toBeNull();
+        // SQLite knows an expression's kind only when it reads the values.
+        expect(sent()).toHaveLength(engine === "sqlite" ? 3 : 1);
+        expect(await guest()).toBe("This question cannot be shown.");
+        const failed = failure(await opened.rows());
+        expect(failed?.code).toBe(engine === "upload" ? "conflict" : "invalid-query");
+        expect(sent().length).toBeGreaterThan(0);
+        const observed = await published(builder);
+        expect(sent()).toEqual([select, select]);
+        const expected = { data: [rid, changes.mixed.after.orders, returns] };
+        expect(await observed()).toMatchObject(expected);
+        const stored = await world.admin.ok(questionRoutes.get, { params: { id: sql } });
+        expect(stored.resultColumns.find((c) => c.name === "orders")?.baseType).toBe("integer");
+        await refresh();
+        expect(await guest()).toMatchObject(expected);
+        expect(await mail()).toEqual(["1,0008,8", "2,not known,12"]);
+      });
+    }, 60_000);
     for (const name of Object.keys(changes) as ChangeName[]) {
       it(`reads the right output or refuses after ${name}`, async (ctx) => {
         const source = world.sources.get(engine);
