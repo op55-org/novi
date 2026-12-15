@@ -4,14 +4,15 @@ import {
   questionRoutes,
   ROOT_COLLECTION_ID,
   subscriptionRoutes as routes,
+  settingsRoutes,
   userRoutes,
 } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
-import { deliveries, jobs, subscriptions } from "../src/db/schema.ts";
+import { deliveries, jobs, sendings, subscriptions } from "../src/db/schema.ts";
 import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
 import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
-import { TestClient } from "./support/server.ts";
+import { manualClock, TestClient } from "./support/server.ts";
 import { smtpServer } from "./support/smtp.ts";
 
 function gate() {
@@ -198,3 +199,34 @@ it("runs once for forty equal grants and forty times for forty policy values", a
     await c.stop();
   }
 }, 120000);
+
+it.each(CLUSTER_DATABASES)(
+  "two servers queue one occurrence across a zone change on %s",
+  async (database) => {
+    const c = await startCluster({ servers: 2, database, statementLimit: 4, delayMs: 1 });
+    const relay = await smtpServer();
+    try {
+      const [a, b] = c.servers.map((s) => s.novi.services);
+      if (!a || !b) throw new Error();
+      const clock = manualClock();
+      a.clock = b.clock = clock;
+      const admin = c.client(0, "admin");
+      const { id, spec } = await prepare(c, relay.port, [(await admin.me()).user.id]);
+      const schedule = { frequency: "daily" as const, hour: 14, minute: 31 };
+      await admin.ok(routes.save, {
+        body: { edit: { id, revision: 1 }, spec: { ...spec, schedule } },
+      });
+      clock.advance(50000);
+      const { revision } = await admin.ok(settingsRoutes.get, {});
+      await admin.ok(settingsRoutes.update, { body: { revision, reportTimeZone: "Asia/Kolkata" } });
+      const { nextAt } = await c.client(1, "admin").ok(routes.preview, { body: schedule });
+      clock.advance(20000);
+      await Promise.all([dueSubscriptions(a), dueSubscriptions(b)]);
+      expect(await c.db.select().from(sendings)).toMatchObject([{ dueAt: new Date(nextAt) }]);
+    } finally {
+      relay.close();
+      await c.stop();
+    }
+  },
+  60000,
+);

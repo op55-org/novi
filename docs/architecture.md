@@ -5787,7 +5787,10 @@ one relay connection per sending and reconnects on a disconnect.
 `nextOccurrence` in core uses the report zone and the same clock rules
 as the rest of Novi for calendar schedules. Hourly matches actual minutes,
 including both copies of a repeated minute. Each server checks due times every 30 seconds.
-Changing the zone computes a fresh next time. A short transaction locks
+A zone edit locks schedules in pages, settles due times on the old
+calendar through the instant of the edit and sets each next time from
+that instant in the new zone in the same transaction. A shared advisory
+lock on creation keeps an insert from missing a zone edit. A short transaction locks
 a due row with `SKIP LOCKED`, advances its cursor and enqueues a job
 deduplicated by subscription. A sending already in progress skips the
 next occurrence. The [running guide](running.md#email-and-subscriptions)

@@ -22,7 +22,7 @@ import {
   validateSpec,
 } from "./items.ts";
 import { listSubscriptions, targetItem } from "./list.ts";
-import { queueSending } from "./schedule.ts";
+import { creatingSchedule, queueSending } from "./schedule.ts";
 
 const missing = () =>
   new NoviError("not-found", "This subscription is unavailable. Check your account.");
@@ -225,6 +225,7 @@ export function registerSubscriptions(router: Router, services: Services) {
           throw missing();
         checkRevision(before, edit.revision);
       } else {
+        await creatingSchedule(tx);
         await tx
           .select({ id: users.id })
           .from(users)

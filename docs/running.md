@@ -1633,6 +1633,11 @@ never in a gap. For daily, weekly and monthly schedules a skipped clock
 time moves to the first real minute after the gap. A repeated time runs
 once. A day beyond the end of the month falls on its last day.
 
+Saving a different report time zone settles any time already due in the
+old zone. The next time is the first in the new zone after the save.
+A time crossed before the next 30-second check still counts, including
+when another zone change or a sending in progress crosses it.
+
 | Limit | What to do |
 | --- | --- |
 | 25 subscriptions per owner | Stop an unused schedule first. |

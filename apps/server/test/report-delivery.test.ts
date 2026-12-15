@@ -5,6 +5,7 @@ import {
   REPORT_LIMITS,
   subscriptionRoutes as routes,
   type SubscriptionSpec,
+  settingsRoutes,
   userRoutes,
 } from "@novi/core";
 import { eq } from "drizzle-orm";
@@ -748,4 +749,75 @@ test("a departed, deleted or unknown stop link gives one response", async ({
   expect.soft(await response(token)).toEqual(unknown);
   await admin.ok(routes.change, { params: { id }, body: { revision: 2, action: "stop" } });
   expect(await response(token)).toEqual(unknown);
+});
+
+for (const [when, from, to, hour, minute, expected] of [
+  ["2026-03-02T09:00:50Z", "UTC", "Asia/Kolkata", 14, 31, 1],
+  ["2026-03-02T09:00:50Z", "Asia/Kolkata", "UTC", 9, 1, 1],
+  ["2026-03-02T09:01:10Z", "UTC", "Asia/Kolkata", 14, 31, 0],
+  ["2026-03-02T09:01:10Z", "Asia/Kolkata", "UTC", 14, 31, 1],
+  ["2026-03-02T23:59:50Z", "UTC", "Asia/Tokyo", 9, 0, 1],
+  ["2026-03-08T06:59:50Z", "UTC", "America/New_York", 2, 30, 1],
+] as const)
+  test(`zone change ${from} to ${to} at ${when} settles the promised minute`, async ({
+    admin,
+    clock,
+    save,
+    services,
+    jobs,
+    relay,
+    owner,
+  }) => {
+    const zone = async (reportTimeZone: string) => {
+      const { revision } = await admin.ok(settingsRoutes.get, {});
+      await admin.ok(settingsRoutes.update, { body: { revision, reportTimeZone } });
+    };
+    clock.set(new Date(Date.parse(when) - 30000));
+    await zone(from);
+    const schedule = { frequency: "daily" as const, hour, minute };
+    await save({ people: [owner], schedule });
+    const preview = () => admin.ok(routes.preview, { body: schedule });
+    const previous = await preview();
+    clock.advance(30000);
+    await zone(to);
+    const current = await preview();
+    clock.advance(20000);
+    expect(
+      Number(
+        Date.parse(previous.nextAt) <= Date.parse(when) ||
+          Date.parse(current.nextAt) <= clock.now().getTime(),
+      ),
+    ).toBe(expected);
+    await dueSubscriptions(services);
+    await dueSubscriptions(services);
+    await jobs.runDue();
+    expect(relay.messages).toHaveLength(1 + expected);
+  });
+
+test("two zone changes between sweeps settle an overlap while delivery is in flight", async ({
+  admin,
+  clock,
+  save,
+  send,
+  db,
+  options,
+  owner,
+}) => {
+  const id = await save({
+    people: [owner],
+    schedule: { frequency: "daily", hour: 14, minute: 31 },
+  });
+  options.received = async () => {
+    for (const reportTimeZone of ["Asia/Kolkata", "UTC"]) {
+      clock.advance(40000);
+      const { revision } = await admin.ok(settingsRoutes.get, {});
+      await admin.ok(settingsRoutes.update, { body: { revision, reportTimeZone } });
+    }
+  };
+  await send(id);
+  const events = await db
+    .select()
+    .from(auditEvents)
+    .where(eq(auditEvents.action, "subscription.send"));
+  expect(events.map((e) => e.details.result)).toContainEqual(expect.stringMatching(/Skipped/));
 });

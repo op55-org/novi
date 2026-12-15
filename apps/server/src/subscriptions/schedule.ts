@@ -1,10 +1,9 @@
-import { NoviError, nextOccurrence, REPORT_LIMITS } from "@novi/core";
-import { and, eq, isNull, lte, ne, or } from "drizzle-orm";
+import { NoviError, nextOccurrence, REPORT_LIMITS, scheduleSchema } from "@novi/core";
+import { and, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { deliveries, jobs, sendings, subscriptions } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
-import { readInstanceSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
 import { pauseReason, type Subscription } from "./items.ts";
 
@@ -62,18 +61,13 @@ async function occurrence(services: Services, db: Executor, row: Subscription, r
 }
 
 /** Both the sweep and the finishing worker hold the schedule lock before consuming an overlap. */
-async function advance(
-  services: Services,
-  db: Executor,
-  row: Subscription,
-  now: Date,
-  zone: string,
-) {
-  if (row.zone === zone && row.nextAt > now) return;
+async function advance(services: Services, db: Executor, row: Subscription, now: Date) {
+  if (row.nextAt > now) return;
+  const zone = row.zone;
   const schedule = row.spec.schedule;
   const nextAt = new Date(nextOccurrence(schedule, zone, now.getTime()));
   await db.update(subscriptions).set({ nextAt, zone }).where(eq(subscriptions.id, row.id));
-  if (row.zone !== zone || (await pauseReason(db, row))) return;
+  if (await pauseReason(db, row)) return;
   if (row.jobId) return occurrence(services, db, row, skipped);
   const cutoff = now.getTime() - REPORT_LIMITS.lateMs;
   let due = row.nextAt.getTime();
@@ -90,6 +84,55 @@ async function advance(
   )
     due = next;
   await queueSending(services, db, row, new Date(due));
+}
+
+// Existing schedules serialize on their own rows. Only creation can slip
+// past a zone change without an existing row to lock.
+const ZONE_LOCK = 7366840132;
+
+/** Hold the installation zone from reading it through inserting a schedule. */
+export async function creatingSchedule(db: Executor) {
+  await db.execute(sql`select pg_advisory_xact_lock_shared(${ZONE_LOCK})`);
+}
+
+/** Settle the old calendar through the edit, then start the new one at that same instant.
+ * Page and group the writes so a large installation need not load every definition. */
+export async function changeReportZone(services: Services, db: Executor, zone: string, at: Date) {
+  await db.execute(sql`select pg_advisory_xact_lock(${ZONE_LOCK})`);
+  let after: string | undefined;
+  for (;;) {
+    const rows = await db
+      .select({
+        id: subscriptions.id,
+        next: subscriptions.nextAt,
+        schedule: sql`${subscriptions.spec}->'schedule'`.mapWith((value) =>
+          scheduleSchema.parse(value),
+        ),
+      })
+      .from(subscriptions)
+      .where(after ? gt(subscriptions.id, after) : undefined)
+      .orderBy(subscriptions.id)
+      .limit(500)
+      .for("update");
+    if (!rows.length) return;
+    const times = new Map<string, string>();
+    const instants: string[] = [];
+    for (const { id, schedule, next } of rows) {
+      if (next <= at) {
+        const [due] = await db.select().from(subscriptions).where(eq(subscriptions.id, id));
+        if (due) await advance(services, db, due, at);
+      }
+      const key = JSON.stringify(schedule);
+      const time =
+        times.get(key) ?? new Date(nextOccurrence(schedule, zone, at.getTime())).toISOString();
+      times.set(key, time);
+      instants.push(time);
+      after = id;
+    }
+    await db.execute(sql`update ${subscriptions} set zone=${zone},next_at=times.at
+      from unnest(${sql.param(rows.map((row) => row.id))}::uuid[],${sql.param(instants)}::timestamptz[]) as times(id,at)
+      where ${subscriptions.id}=times.id`);
+  }
 }
 
 /** Reasons with no handoff. Delivery outcomes themselves come from the durable receipts. */
@@ -189,7 +232,7 @@ export async function finishSending(
   });
   if (!row) return;
   const now = services.clock.now();
-  await advance(services, db, row, now, (await readInstanceSettings(db)).reportTimeZone);
+  await advance(services, db, row, now);
   const failures =
     ending !== "finished" || unsent.late ? row.failures : delivered || empty ? 0 : row.failures + 1;
   const pause = failures >= REPORT_LIMITS.failures && !row.paused && ending === "finished";
@@ -230,8 +273,7 @@ export async function dueSubscriptions(services: Services) {
       }),
     );
   const now = services.clock.now();
-  const zone = (await readInstanceSettings(db)).reportTimeZone;
-  const due = or(lte(subscriptions.nextAt, now), ne(subscriptions.zone, zone));
+  const due = lte(subscriptions.nextAt, now);
   const rows = await db.select({ id: subscriptions.id }).from(subscriptions).where(due);
   for (const { id } of rows)
     await transaction(db, async (tx) => {
@@ -240,6 +282,6 @@ export async function dueSubscriptions(services: Services) {
         .from(subscriptions)
         .where(and(eq(subscriptions.id, id), due))
         .for("update", { skipLocked: true });
-      if (row) await advance(services, tx, row, now, zone);
+      if (row) await advance(services, tx, row, now);
     });
 }
