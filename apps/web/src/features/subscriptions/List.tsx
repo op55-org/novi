@@ -87,7 +87,11 @@ function Row({ row }: { row: SubscriptionRow }) {
       <strong>{row.name}</strong>
       <span>
         {scheduleWords(row.schedule)} · {row.owner.name}
-        {row.manage ? t(" · {count} recipients", { count: row.recipients }) : null}
+        {row.manage
+          ? row.recipients === 1
+            ? t(" · 1 recipient")
+            : t(" · {count} recipients", { count: row.recipients })
+          : null}
       </span>
       <span className="reports__detail">
         {row.paused ??

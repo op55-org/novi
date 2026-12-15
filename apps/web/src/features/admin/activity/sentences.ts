@@ -363,7 +363,7 @@ const KINDS: Record<AuditAction, Kind> = {
   "subscription.send": {
     label: () => t("Scheduled delivery"),
     sentence: (e) =>
-      t("{who}’s subscription to {name} delivered {sent} of {count}", {
+      t("{who} · {name} · {sent} of {count} delivered", {
         who: who(e),
         name: what(e, () => t("a removed item")),
         sent: number(e, "delivered"),
