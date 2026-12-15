@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { setTimeout as wait } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import { BATCH_BYTES } from "../src/batch-bytes.ts";
+import { EngineHost } from "../src/host/process.ts";
 import {
   createConnectContext,
   type EngineEnd,
@@ -178,6 +179,21 @@ describe("a hosted driver", { timeout: 15000 }, () => {
       if (!pool) throw new Error("No pool.");
       const stale: number[] = [];
       // A warm host: walk each continuation until the request reaches the pipe.
+      // A cancelled opening can also leave an exit callback on the warm host,
+      // even when it never got as far as taking room or registering a cursor.
+      const listeners = new Set<() => void>();
+      const listen = EngineHost.prototype.onExit;
+      const exits = vi.spyOn(EngineHost.prototype, "onExit").mockImplementation(function (
+        this: typeof EngineHost.prototype,
+        callback,
+      ) {
+        listeners.add(callback);
+        const remove = listen.call(this, callback);
+        return () => {
+          listeners.delete(callback);
+          remove();
+        };
+      });
       let sent = 0;
       const requests = channel("novi.engine.request");
       const notice = (event: unknown) => {
@@ -212,6 +228,7 @@ describe("a hosted driver", { timeout: 15000 }, () => {
             atStop,
           );
           if (
+            listeners.size !== 0 ||
             pool.free !== 1 ||
             pool.ordinary.runs.size !== before[0] ||
             pool.ordinary.reports.size !== before[1]
@@ -219,6 +236,7 @@ describe("a hosted driver", { timeout: 15000 }, () => {
             stale.push(step);
         }
       } finally {
+        exits.mockRestore();
         requests.unsubscribe(notice);
       }
       await first.batches[Symbol.asyncIterator]().return?.();
