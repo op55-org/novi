@@ -19,39 +19,54 @@ import { contextFor } from "./support/languages.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
 describe("DuckDB's reading of large values", { timeout: 30_000 }, () => {
-  it("closes a native streaming result before handing over the oversize marker", async () => {
-    const connection = openDuckdb({ dataFiles: csv, memoryLimitMb: 128 }, context, FILE_OPEN_WORDS);
-    try {
-      const handle = await connection.run(
-        {
-          kind: "sql",
-          text: "SELECT repeat(?, ?) AS n FROM range(10000)",
-          params: ["x", 32],
-          kinds: ["string", "integer"],
-        },
-        {
-          runId: TEST_RUN,
-          signal: new AbortController().signal,
-          timeoutMs: 10_000,
-          maxRowBytes: 16,
-        },
+  it.each([
+    { ending: "oversize value", limit: { maxRowBytes: 16 }, cut: true },
+    { ending: "byte limit", limit: { maxBytes: 16 }, cut: true },
+    { ending: "reader return", limit: {}, cut: false },
+  ])(
+    "closes a native streaming result at the cut or on return ($ending)",
+    async ({ limit, cut }) => {
+      const connection = openDuckdb(
+        { dataFiles: csv, memoryLimitMb: 128 },
+        context,
+        FILE_OPEN_WORDS,
       );
-      const close = vi.spyOn(DuckDBResult.prototype, "closeSync");
-      const destroy = vi.spyOn(DuckDBPreparedStatement.prototype, "destroySync");
       try {
-        const rows = handle.batches[Symbol.asyncIterator]();
-        expect(await rows.next()).toMatchObject({ done: false, value: [[{ oversize: 35 }]] });
-        expect(close).toHaveBeenCalledOnce();
-        expect(destroy).toHaveBeenCalledOnce();
-        await rows.return?.();
+        const handle = await connection.run(
+          {
+            kind: "sql",
+            text: "SELECT repeat(?, ?) AS n FROM range(10000)",
+            params: ["x", 32],
+            kinds: ["string", "integer"],
+          },
+          {
+            runId: TEST_RUN,
+            signal: new AbortController().signal,
+            timeoutMs: 10_000,
+            ...limit,
+          },
+        );
+        const close = vi.spyOn(DuckDBResult.prototype, "closeSync");
+        const destroy = vi.spyOn(DuckDBPreparedStatement.prototype, "destroySync");
+        try {
+          const rows = handle.batches[Symbol.asyncIterator]();
+          const first = await rows.next();
+          if (cut) expect(first).toMatchObject({ done: false, value: [[{ oversize: 35 }]] });
+          else expect(first.done).toBe(false);
+          expect(close).toHaveBeenCalledTimes(cut ? 1 : 0);
+          expect(destroy).toHaveBeenCalledTimes(cut ? 1 : 0);
+          await rows.return?.();
+          expect(close).toHaveBeenCalledOnce();
+          expect(destroy).toHaveBeenCalledOnce();
+        } finally {
+          close.mockRestore();
+          destroy.mockRestore();
+        }
       } finally {
-        close.mockRestore();
-        destroy.mockRestore();
+        await connection.close();
       }
-    } finally {
-      await connection.close();
-    }
-  });
+    },
+  );
 
   it("measures text where DuckDB keeps it, and never makes a string of one too large", async () => {
     const connection = openDuckdb({ dataFiles: csv }, context, FILE_OPEN_WORDS);
