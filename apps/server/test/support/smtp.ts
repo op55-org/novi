@@ -8,6 +8,7 @@ export async function smtpServer(
     upgrade?: "hidden" | "refuse" | "pretend" | "inject";
     delayMs?: number;
     flood?: boolean;
+    port?: number;
     holdData?: boolean;
     holdAnswer?: boolean;
     dropAnswer?: boolean;
@@ -122,7 +123,7 @@ export async function smtpServer(
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
+    server.listen(options.port ?? 0, "127.0.0.1", resolve);
   });
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Expected a TCP port");

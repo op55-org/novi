@@ -12,6 +12,7 @@
 //
 // | Check           | Holds |
 // | --------------- | ----- |
+// | subscriptions   | A crossed due time, a handoff interrupted by shutdown, death or suspension, unanswered DATA, and the last place in the shared minute. |
 // | upload         | Three servers receive, confirm and query one file. |
 // | upload-recovery | A successor completes a part, assembly and publication interrupted by process death, leaving one input and one copy. |
 // | limit           | Three servers never run more statements on a source than its limit, counted by the source itself, at limits 1 and 2, and refuse none. |
@@ -31,6 +32,7 @@
 // either, the checks are skipped and it says how to get one. It exits with
 // 1 when a check fails, after running the rest.
 
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -49,6 +51,8 @@ import { loadavg } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { COLLECTION_TREE_LOCK } from "../apps/server/src/db/transactions.ts";
+import { smtpServer } from "../apps/server/test/support/smtp.ts";
+import { REPORT_LIMITS, ROOT_COLLECTION_ID } from "../packages/core/src/index.ts";
 import { setup as startPostgres, teardown as stopPostgres } from "./postgres-test-server.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -596,6 +600,154 @@ async function megabyteRows(on, rows) {
 }
 
 const CHECKS = {
+  async subscriptions(url, keep) {
+    const on = await installation(url, "subscriptions");
+    const options = { port: 3207 };
+    const relay = await smtpServer(options);
+    const lines = [];
+    try {
+      let leader = 0;
+      await on.start(leader);
+      await on.setUpAdmin();
+      const { db } = on;
+      const call = async (path, body) => {
+        const response = await on.request(leader, body ? "POST" : "GET", `/api/v1/${path}`, body);
+        if (!response.ok) throw new Error(`${path}: ${await response.text()}`);
+        return response.json();
+      };
+      const source = await on.addSource({
+        name: "Reports",
+        engine: "postgres",
+        settings: on.sourceSettings(),
+        profiling: false,
+        access: "query",
+      });
+      const { user } = await call("me");
+      const [channel] = await call("channels");
+      const settings = {
+        id: channel.id,
+        revision: 0,
+        value: {
+          host: "127.0.0.1",
+          port: relay.port,
+          security: "plain",
+          from: "sender@example.org",
+        },
+      };
+      await call("channels/test", settings);
+      const question = await call("questions", {
+        name: "Orders",
+        collectionId: ROOT_COLLECTION_ID,
+        query: native(source, "select 7 as orders"),
+        visualization: { type: "table", settings: {} },
+      });
+      const { id } = await call("subscriptions", {
+        edit: null,
+        spec: {
+          version: 1,
+          channel: channel.id,
+          item: { kind: "question", id: question.id },
+          tabId: null,
+          parameters: {},
+          csv: false,
+          groups: [],
+          people: [user.id],
+          schedule: { frequency: "daily", hour: (new Date().getUTCHours() + 3) % 24, minute: 0 },
+        },
+      });
+      const send = () => call(`subscriptions/${id}/change`, { action: "send", revision: 1 });
+      const finished = async () =>
+        until(
+          async () => {
+            const { rows } = await db.query(
+              "select job_id, result from subscriptions where id=$1",
+              [id],
+            );
+            return !rows[0].job_id && rows[0].result;
+          },
+          120000,
+          "The sending did not finish.",
+        );
+      const hold = async () => {
+        const gate = Promise.withResolvers();
+        options.received = () => gate.promise;
+        const before = relay.messages.length;
+        await send();
+        await until(() => relay.messages.length > before, 60000, "The relay received no message.");
+        options.received = undefined;
+        return gate.resolve;
+      };
+      const repeated = (before) => {
+        const ids = relay.messages.slice(before).map((m) => /^Message-ID: (.+)$/im.exec(m)?.[1]);
+        assert.equal(ids.length, 2);
+        assert.ok(ids[0]);
+        assert.equal(ids[1], ids[0]);
+      };
+      // Put the boundary inside the handoff and release it before another periodic sweep.
+      const release = await hold();
+      await db.query("update subscriptions set next_at=now() where id=$1", [id]);
+      release();
+      await finished();
+      const skipped = await db.query(
+        "select count(*)::int as n from audit_events where action='subscription.send' and details->>'result' like 'Skipped%'",
+      );
+      assert.equal(skipped.rows[0].n, 1);
+      assert.equal(relay.messages.length, 2);
+      lines.push("One acceptance and one recorded skip when a due time crossed the handoff.");
+      for (const signal of ["SIGTERM", "SIGKILL", "SIGSTOP"]) {
+        const before = relay.messages.length;
+        const unlock = await hold();
+        const previous = leader;
+        const exit = await on.signal(previous, signal);
+        if (signal !== "SIGSTOP") assert.ok(exit?.at);
+        // A suspended server cannot renew. Advance only the database lease, keeping all other clocks real.
+        await db.query(
+          "update jobs set lease_expires_at=now()-interval '1 second', run_at=now() where kind='subscription' and status in ('queued','running')",
+        );
+        leader = 1 - previous;
+        await on.start(leader);
+        assert.equal(await finished(), "Sent");
+        unlock();
+        if (signal === "SIGSTOP") {
+          await on.signal(previous, "SIGCONT");
+          await until(() => relay.open === 0, 30000, "The old handoff stayed open.");
+        }
+        repeated(before);
+        lines.push(
+          `${signal} after DATA, one retry with the same Message-ID and a finished receipt.`,
+        );
+      }
+      const before = relay.messages.length;
+      options.holdAnswer = true;
+      await send();
+      assert.match(await finished(), /may have arrived/i);
+      options.holdAnswer = false;
+      repeated(before);
+      lines.push("Two replies held past the silence limit left one unknown delivery.");
+      await db.query(
+        "update rate_limits set count=$1,window_start=now() where key like 'outgoing-message:%'",
+        [REPORT_LIMITS.perMinute - 1],
+      );
+      const start = relay.messages.length;
+      const results = await Promise.all(
+        [0, 1].map((i) =>
+          on.request(i, "POST", "/api/v1/channels/test", { ...settings, revision: 1 }),
+        ),
+      );
+      assert.deepEqual(results.map((r) => r.status).sort(), [200, 429]);
+      assert.equal(relay.messages.length, start + 1);
+      const { rows } = await db.query("select outcome from deliveries");
+      assert.equal(rows.length, 5);
+      assert.equal(rows.filter((r) => r.outcome === "sent").length, 4);
+      assert.equal(rows.filter((r) => r.outcome === "unknown").length, 1);
+      lines.push("Two processes contending for the last place in the minute made one handoff.");
+      return { ok: true, lines };
+    } finally {
+      relay.close();
+      await on.close(keep);
+    }
+  },
+
   async "upload-recovery"(url, keep) {
     const on = await installation(url, "upload-recovery");
     const start = () =>
