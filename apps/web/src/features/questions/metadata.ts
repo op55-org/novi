@@ -115,6 +115,7 @@ export function questionMetadata(
       listed,
     ),
   );
+  provider.keyTypes = datasource?.keyTypes;
   const byTable = new Map(ownTables.map((table) => [nameKey(table.schema, table.name), table]));
   const anywhere = new Map(
     tables.map((table) => [sourceKey(table.datasourceId, table.schema, table.name), table]),
@@ -326,6 +327,7 @@ export function withTables(
   return {
     ...context,
     metadata: {
+      keyTypes: before.keyTypes,
       table: (ref) => held.table(ref) ?? before.table(ref),
       question: (id) => before.question(id),
       source: (id) => {
@@ -348,6 +350,7 @@ export function withReadQuestions(queryClient: QueryClient, context: EditContext
   return {
     ...context,
     metadata: {
+      keyTypes: before.keyTypes,
       table: (ref) => before.table(ref),
       question: (id) => {
         const known = before.question(id);

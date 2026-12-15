@@ -241,8 +241,8 @@ describe("diagnostics", () => {
   it.each([
     ["string", ["type-mismatch"]],
     ["boolean", ["type-mismatch"]],
-    ["decimal", []],
-    ["unknown", []],
+    ["decimal", ["type-mismatch"]],
+    ["unknown", ["type-mismatch"]],
   ] as const)(
     "follows a key to a column of %s only where the two can be compared",
     (type, codes) => {
@@ -259,7 +259,7 @@ describe("diagnostics", () => {
         expect(resolved.diagnostics[0]).toMatchObject({
           path: "stages[0].fields[1]",
           message:
-            "Product ID cannot be looked up in Products: ID there holds another kind of value. Check the link between them in the data model.",
+            "Product ID points to Products → ID. Their stored values cannot be matched exactly. Ask an administrator to fix the link in the data model.",
         });
     },
   );

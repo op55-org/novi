@@ -590,6 +590,62 @@ export const clickhouse: Dialect = {
   },
   limit: limitClause,
   offset: offsetClause,
+  keyTypes: [
+    {
+      baseType: "float",
+      pattern: "(?:(?:Nullable|LowCardinality)\\(){0,2}Float64\\){0,2}",
+      group: "double",
+    },
+    {
+      baseType: "integer",
+      pattern: "(?:(?:Nullable|LowCardinality)\\(){0,2}(Int(?:8|16|32|64|128))\\){0,2}",
+      group: "signed",
+    },
+    {
+      baseType: "integer",
+      pattern: "(?:(?:Nullable|LowCardinality)\\(){0,2}(UInt(?:8|16|32|64|128))\\){0,2}",
+      group: "unsigned",
+    },
+    {
+      baseType: "integer",
+      pattern: "(?:(?:Nullable|LowCardinality)\\(){0,2}(U?Int256)\\){0,2}",
+      group: "same",
+      identical: true,
+    },
+    {
+      baseType: "decimal",
+      pattern: "(?:(?:Nullable|LowCardinality)\\(){0,2}(Decimal\\(\\d+,\\s*\\d+\\))\\){0,2}",
+      group: "same",
+      identical: true,
+    },
+    {
+      baseType: "string",
+      pattern: "(?:(?:Nullable|LowCardinality)\\(){0,2}(String)\\){0,2}",
+      group: "text",
+      text: true,
+    },
+    {
+      baseType: "string",
+      pattern: "(?:(?:Nullable|LowCardinality)\\(){0,2}(UUID)\\){0,2}",
+      group: "uuid",
+    },
+    {
+      baseType: "date",
+      pattern: "(?:(?:Nullable|LowCardinality)\\(){0,2}(Date(?:32)?)\\){0,2}",
+      group: "day",
+    },
+    {
+      baseType: "boolean",
+      pattern: "(?:(?:Nullable|LowCardinality)\\(){0,2}(Bool)\\){0,2}",
+      group: "flag",
+    },
+    {
+      baseType: "datetime",
+      pattern: "(?:(?:Nullable|LowCardinality)\\(){0,2}(DateTime(?:64)?(?:\\([^()]*\\))?)\\){0,2}",
+      group: "same",
+      identical: true,
+    },
+  ],
   textOrderTotal: true,
   // Strings compare by their bytes, and no column has a collation of its own.
   textBytes: "own",

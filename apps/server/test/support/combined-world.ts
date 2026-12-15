@@ -163,7 +163,7 @@ async function buildIn(dir: string, options: CombinedWorldOptions): Promise<Comb
   const shop = new DatabaseSync(shopPath, { enableForeignKeyConstraints: false });
   shop.exec(SHOP);
   if (options.numbers !== undefined) {
-    shop.exec(`CREATE TABLE numbers AS
+    shop.exec(`CREATE TABLE numbers (id INTEGER, customer_id INTEGER, label TEXT); INSERT INTO numbers
       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${options.numbers})
       SELECT i AS id, i % 7 + 1 AS customer_id, printf('%080d', i) AS label FROM n`);
   }

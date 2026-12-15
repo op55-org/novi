@@ -38,6 +38,7 @@ import {
   type FunctionRegistry,
   paramAt,
 } from "./functions/registry.ts";
+import { keyField, keyMatch } from "./keys.ts";
 import { repeatedRows } from "./repeats.ts";
 import type {
   Binning,
@@ -53,9 +54,11 @@ import type {
   StageOutput,
   ViaJoin,
 } from "./resolved.ts";
-import { commonType, compatible, familyOf, literalProblem, literalType, ordered } from "./types.ts";
+import { commonType, familyOf, literalProblem, literalType, ordered } from "./types.ts";
 
 export interface ResolveOptions {
+  /** The source dialect’s stored types when supplied separately from its tables. */
+  keyTypes?: MetadataProvider["keyTypes"];
   /** The functions expressions may call; the built-in set when absent. */
   functions?: FunctionRegistry | undefined;
   /**
@@ -93,7 +96,7 @@ export function resolve(
   options: ResolveOptions = {},
 ): ResolvedQuery {
   const resolver = new Resolver(
-    metadata,
+    options.keyTypes ? { ...metadata, keyTypes: options.keyTypes } : metadata,
     options.functions ?? builtinFunctions(),
     options.supports,
     options.combines,
@@ -133,6 +136,7 @@ interface ExprScope {
   input: Map<string, ScopeColumn>;
   /** Set when the input could not be read: references to it are not reported again. */
   inputMissing: boolean;
+  joining?: boolean;
   joins: ResolvedJoin[];
   custom: ResolvedNamed[];
   via: ViaResolver | undefined;
@@ -142,6 +146,7 @@ const ERROR = "error" as const;
 
 class Resolver {
   readonly diagnostics: Diagnostic[] = [];
+  readonly refusedTargets = new Set<RelationInfo>();
   readonly metadata: MetadataProvider;
   readonly functions: FunctionRegistry;
   readonly supports: ReadonlySet<string> | undefined;
@@ -202,7 +207,15 @@ class Resolver {
       this.diagnostics.push(...repeatedRows(resolved, source));
       stages.push(resolved);
     });
-    return { query, source, stages, diagnostics: this.diagnostics, functions: this.functions };
+    return {
+      query,
+      source,
+      stages,
+      keyTypes: this.metadata.keyTypes,
+      refusedTargets: [...this.refusedTargets],
+      diagnostics: this.diagnostics,
+      functions: this.functions,
+    };
   }
 
   /**
@@ -405,7 +418,12 @@ class Resolver {
         path: formatPath(at("joins", j)),
       };
       scope.joins = [...joins, resolvedJoin];
-      resolvedJoin.on = this.condition(join.on, at("joins", j, "on"), scope, "A join condition");
+      resolvedJoin.on = this.condition(
+        join.on,
+        at("joins", j, "on"),
+        { ...scope, joining: true },
+        "A join condition",
+      );
       joins.push(resolvedJoin);
     });
     scope.joins = joins;
@@ -888,7 +906,32 @@ class Resolver {
       );
     }
     const options = this.options(fn, expr.options, path);
-    this.checkArguments(fn, args, path, options);
+    // A join compares two stored columns in their original types. A conversion
+    // chosen in a formula is an expression, with the ordinary typing rules.
+    const [a, b] = args;
+    let keyPair: ResolvedCall["keyPair"];
+    if (
+      scope.joining &&
+      fn.name === "=" &&
+      args.length === 2 &&
+      a?.kind === "column" &&
+      b?.kind === "column"
+    ) {
+      const left = keyField(a.column, this.metadata);
+      const right = keyField(b.column, this.metadata);
+      if (left && right) {
+        const across = a.column.field?.datasourceId || b.column.field?.datasourceId;
+        if (!keyMatch(left, right, across ? undefined : this.metadata.keyTypes)) {
+          this.report(
+            path,
+            "type-mismatch",
+            `${columnLabel(a.column)} and ${columnLabel(b.column)} cannot be matched exactly. Convert one side in a custom column before joining.`,
+          );
+        }
+        keyPair = [left, right];
+      }
+    }
+    if (!keyPair) this.checkArguments(fn, args, path, options);
     const binning = fn.name === "bin" ? this.binning(args[0], options, path) : undefined;
     const info: CallInfo = {
       args,
@@ -896,6 +939,7 @@ class Resolver {
     };
     const resolved: ResolvedCall = {
       kind: "call",
+      ...(keyPair ? { keyPair } : {}),
       type: returnType(fn, info),
       path: at,
       fn,
@@ -1188,31 +1232,34 @@ class ViaResolver {
       this.resolver.report(
         at,
         "unknown-table",
-        `The table ${key.displayName} refers to does not exist or you cannot see it.`,
+        `${key.displayName} points to ${target.table} → ${target.column}. The table is missing. Ask an administrator to fix the link in the data model.`,
       );
       return undefined;
     }
     const targetColumn = relation.columns.find((column) => column.name === target.column);
     if (!targetColumn) {
+      this.resolver.refusedTargets.add(relation);
       this.resolver.report(
         at,
         "unknown-foreign-key",
-        `${relation.displayName} has no column named ${target.column}.`,
+        `${key.displayName} points to ${relation.displayName} → ${target.column}. The column is missing. Ask an administrator to fix the link in the data model.`,
       );
       return undefined;
     }
-    // The join a key makes is the comparison `=` makes, and is refused where that would be.
-    if (!compatible(key.baseType, targetColumn.baseType)) {
+    const field = keyField(key, this.resolver.metadata);
+    if (!field || !keyMatch(field, targetColumn, this.resolver.metadata.keyTypes)) {
+      this.resolver.refusedTargets.add(relation);
       this.resolver.report(
         at,
         "type-mismatch",
-        `${key.displayName} cannot be looked up in ${relation.displayName}: ${targetColumn.displayName} there holds another kind of value. Check the link between them in the data model.`,
+        `${key.displayName} points to ${relation.displayName} → ${targetColumn.displayName}. Their stored values cannot be matched exactly. Ask an administrator to fix the link in the data model.`,
       );
       return undefined;
     }
     const join: ViaJoin = {
       path: [...path],
       key,
+      field,
       table: { type: "table", schema: target.schema, table: target.table },
       relation,
       target: targetColumn,

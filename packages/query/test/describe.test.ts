@@ -245,7 +245,7 @@ group("scope", () => {
         .filter((g) => g.kind === "via")
         .map((g) => g.displayName);
     expect(offered(column("id", "integer"))).toEqual(["Product", "User"]);
-    expect(offered(column("id", "decimal"))).toEqual(["Product", "User"]);
+    expect(offered(column("id", "decimal"))).toEqual(["User"]);
     expect(offered(column("id", "string"))).toEqual(["User"]);
     expect(offered(undefined)).toEqual(["User"]);
   });

@@ -664,3 +664,35 @@ describe("at a phone's width", () => {
     }
   });
 });
+
+describe("matching stored columns", () => {
+  useBoxes(1200, 800);
+  it("does not offer a floating point match for an integer", async () => {
+    const api = shop();
+    api.tables = api.tables.map((t) =>
+      t.name !== "reviews"
+        ? t
+        : {
+            ...t,
+            fields: t.fields.map((f) =>
+              f.name === "rating"
+                ? { ...f, baseType: "float", databaseType: "double precision" }
+                : f,
+            ),
+          },
+    );
+    const { user } = await onOrders(api);
+    const popover = await add(user, "Data from another table");
+    await user.click(within(popover).getByRole("option", { name: "Reviews" }));
+    await user.click(await within(popover).findByRole("combobox", { name: "Column of Orders" }));
+    await user.click(
+      within(await screen.findByRole("listbox", { name: "Column of Orders" })).getByRole("option", {
+        name: /^Customer ID/,
+      }),
+    );
+    await user.click(within(popover).getByRole("combobox", { name: "Column of Reviews" }));
+    const right = within(await screen.findByRole("listbox", { name: "Column of Reviews" }));
+    expect(right.queryByRole("option", { name: /Rating/ })).toBeNull();
+    expect(right.getByRole("option", { name: /Customer ID/ })).toBeTruthy();
+  });
+});
