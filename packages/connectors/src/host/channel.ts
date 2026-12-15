@@ -1,4 +1,6 @@
-import { type ErrorBody, errorBodySchema, NoviError } from "@novi/core/engine";
+import { type ExecutionFailure, NoviError } from "@novi/core/engine";
+
+import { EngineRestarted, executionFailure, readExecutionFailure } from "../errors.ts";
 
 /** The two ends of the pipe run the same build. Only explicitly supplied methods can be called. */
 export type Methods<T> = { [K in keyof T]: (...args: never[]) => unknown };
@@ -6,14 +8,11 @@ export type Methods<T> = { [K in keyof T]: (...args: never[]) => unknown };
 type Message =
   | { id: number; method: string; args: unknown[] }
   | { id: number; value: unknown }
-  | { id: number; failure: ErrorBody };
+  | { id: number; failure: ExecutionFailure };
 
 /** Failure of a whole host, including statements beside the one that made it fail. */
-export function restarted(): NoviError {
-  return new NoviError(
-    "query-failed",
-    "This data source’s engine was restarted. Run the question again. If it keeps happening, narrow the question or ask an administrator to check the engine’s memory limit.",
-  );
+export function restarted(): EngineRestarted {
+  return new EngineRestarted();
 }
 
 /**
@@ -55,15 +54,14 @@ export class Channel<Remote extends Methods<Remote>> {
       } catch (error) {
         // Neither a binding's exception nor its stack belongs on the channel.
         const failure = error instanceof NoviError ? error : restarted();
-        this.#send?.({ id, failure: failure.toBody() });
+        this.#send?.({ id, failure: executionFailure(failure) });
       }
       return;
     }
     const waiting = this.#waiting.get(id);
     if (!waiting) return;
     if ("failure" in message) {
-      const { error } = errorBodySchema.parse(message.failure);
-      waiting.reject(new NoviError(error.code, error.message, { details: error.details }));
+      waiting.reject(readExecutionFailure(message.failure));
     } else {
       waiting.resolve(message.value);
     }

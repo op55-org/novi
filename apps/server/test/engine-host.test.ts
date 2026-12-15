@@ -1,9 +1,10 @@
-import { call, col, type Query, runRoutes } from "@novi/core";
+import { call, col, publicLinkRoutes, type Query, questionRoutes, runRoutes } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world.ts";
 import { expectEngineWait, killOn } from "./support/engine-host.ts";
 import { NOTHING, nothingHeld } from "./support/held.ts";
 import { createHolds } from "./support/holds.ts";
+import { sharing } from "./support/public-links.ts";
 import { rawRequest, runError, runResult } from "./support/sample-world.ts";
 
 let world: CombinedWorld;
@@ -41,6 +42,48 @@ async function free() {
 }
 
 describe("losing an engine during a request", { timeout: 60_000 }, () => {
+  it("reports an engine end during public review and keeps the unchanged SQL outputs", async () => {
+    const { admin } = world.clients;
+    await sharing(admin);
+    const { id } = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "Ledger balance",
+        collectionId: world.ids.shared,
+        query: sql(world.ids.ledger, "SELECT 3 AS units"),
+      },
+    });
+    const request = { body: { kind: "question" as const, id } };
+    const before = await admin.ok(publicLinkRoutes.preview, request);
+    const error = await killOn("duckdb/engine.ts", 1, () =>
+      admin.fails(publicLinkRoutes.preview, request, "query-failed"),
+    );
+    expect(error).toMatchObject(restart);
+    await free();
+    expect(await admin.ok(publicLinkRoutes.preview, request)).toEqual(before);
+    await free();
+  });
+
+  it("reports an engine end during a saved question’s column check and runs the unchanged question again", async () => {
+    const { admin } = world.clients;
+    const { id } = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "Doubles",
+        collectionId: world.ids.shared,
+        query: sql(world.ids.ledger, "SELECT 1 AS x, 2 AS x"),
+      },
+    });
+    await runResult(admin, runRoutes.question, { params: { id }, body: {} });
+    const query: Query = {
+      ...world.table("ledger", "accounts"),
+      source: { type: "question", questionId: id },
+      stages: [{ fields: [col("x_2")] }],
+    };
+    expect(await killOn("duckdb/engine.ts", 1, () => failure(query))).toMatchObject(restart);
+    await free();
+    expect((await run(query)).rowCount).toBe(1);
+    await free();
+  });
+
   it.each([
     ["shop", "SELECT replace(hex(zeroblob(300000000)), '0', 'x')"],
     ["ledger", "SELECT CAST(repeat('x', 560000000) AS INTEGER)"],

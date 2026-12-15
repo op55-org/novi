@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { setTimeout as wait } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import { BATCH_BYTES } from "../src/batch-bytes.ts";
+import { EngineHost } from "../src/host/process.ts";
 import {
   createConnectContext,
   type EngineEnd,
@@ -178,15 +179,31 @@ describe("a hosted driver", { timeout: 15000 }, () => {
       if (!pool) throw new Error("No pool.");
       const stale: number[] = [];
       // A warm host: walk each continuation until the request reaches the pipe.
-      let sent = false;
+      // A cancelled opening can also leave an exit callback on the warm host,
+      // even when it never got as far as taking room or registering a cursor.
+      const listeners = new Set<() => void>();
+      const listen = EngineHost.prototype.onExit;
+      const exits = vi.spyOn(EngineHost.prototype, "onExit").mockImplementation(function (
+        this: typeof EngineHost.prototype,
+        callback,
+      ) {
+        listeners.add(callback);
+        const remove = listen.call(this, callback);
+        return () => {
+          listeners.delete(callback);
+          remove();
+        };
+      });
+      let sent = 0;
       const requests = channel("novi.engine.request");
       const notice = (event: unknown) => {
-        if ((event as { method: string }).method === "run") sent = true;
+        if ((event as { method: string }).method === "run") sent++;
       };
       requests.subscribe(notice);
       try {
-        for (let step = 0; step < 12 || !sent; step++) {
+        for (let step = 0; !sent; step++) {
           if (step >= 100) throw new Error("No request reached the host.");
+          const room = new RecordingRoom(BATCH_BYTES);
           const before = [pool.ordinary.runs.size, pool.ordinary.reports.size];
           const cancel = new AbortController();
           const stops: Promise<StopOutcome>[] = [];
@@ -195,17 +212,23 @@ describe("a hosted driver", { timeout: 15000 }, () => {
             {
               ...options(),
               runId: "second",
+              room,
               signal: cancel.signal,
               reportRead: () => {},
               lingering: (stop) => stops.push(stop),
             },
           );
           for (let n = 0; n < step; n++) await Promise.resolve();
+          const atStop = { requests: sent, grants: room.firsts };
           cancel.abort();
           await expect(pending).rejects.toMatchObject({ code: "query-cancelled" });
           await Promise.all(stops);
           await new Promise<void>((resolve) => setImmediate(resolve));
+          expect({ requests: sent, grants: room.firsts }, `stop at continuation ${step}`).toEqual(
+            atStop,
+          );
           if (
+            listeners.size !== 0 ||
             pool.free !== 1 ||
             pool.ordinary.runs.size !== before[0] ||
             pool.ordinary.reports.size !== before[1]
@@ -213,6 +236,7 @@ describe("a hosted driver", { timeout: 15000 }, () => {
             stale.push(step);
         }
       } finally {
+        exits.mockRestore();
         requests.unsubscribe(notice);
       }
       await first.batches[Symbol.asyncIterator]().return?.();
@@ -286,6 +310,73 @@ describe("a hosted driver", { timeout: 15000 }, () => {
     } finally {
       room.offer();
       await result;
+      await connection.close();
+    }
+  });
+
+  it("sends the statement before a stop from its running notification", async () => {
+    const cancel = new AbortController();
+    const connection = await registration().connect({}, context);
+    const requests = channel("novi.engine.request");
+    const order: string[] = [];
+    const notice = (event: unknown) => {
+      const { method } = event as { method: string };
+      if (method === "run" || method === "stop") order.push(method);
+    };
+    const stops: Promise<StopOutcome>[] = [];
+    requests.subscribe(notice);
+    try {
+      await expect(
+        connection.run(
+          { kind: "ok" },
+          {
+            ...options(),
+            signal: cancel.signal,
+            place: {
+              take() {},
+              giveBack() {},
+              started() {
+                order.push("running");
+                cancel.abort();
+              },
+            },
+            lingering: (stop) => stops.push(stop),
+          },
+        ),
+      ).rejects.toMatchObject({ code: "query-cancelled" });
+      await Promise.all(stops);
+      expect(order).toEqual(["run", "running", "stop"]);
+    } finally {
+      requests.unsubscribe(notice);
+      await connection.close();
+    }
+  });
+
+  it("checks for a pending stop again at dispatch, after the first grant", async () => {
+    const cancel = new AbortController();
+    const connection = await registration().connect({}, context);
+    const requests = channel("novi.engine.request");
+    const order: string[] = [];
+    const notice = (event: unknown) => {
+      const { method } = event as { method: string };
+      if (method === "run" || method === "stop") order.push(method);
+    };
+    const room = new RecordingRoom(BATCH_BYTES);
+    const first = room.first.bind(room);
+    room.first = () => {
+      cancel.abort();
+      return first();
+    };
+    try {
+      const earlier = await connection.run({ kind: "ok" }, { ...options(), signal: cancel.signal });
+      requests.subscribe(notice);
+      const later = await connection.run({ kind: "ok" }, { ...options(), runId: "later", room });
+      expect(later.engineId).toBe(earlier.engineId);
+      expect(order).toEqual(["stop", "run"]);
+      expect(room.firsts).toBe(2);
+      await later.batches[Symbol.asyncIterator]().return?.();
+    } finally {
+      requests.unsubscribe(notice);
       await connection.close();
     }
   });
