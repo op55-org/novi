@@ -145,6 +145,40 @@ async function beside(people: TestClient[], work: () => Promise<void>) {
 }
 
 describe("a shared engine that ends", { timeout: 30_000 }, () => {
+  it("keeps the pin after the first of two cursors closes across a settings change", async () => {
+    const one = held(a, "first_cursor");
+    const two = held(a, "second_cursor");
+    let newer: ReturnType<typeof held> | undefined;
+    try {
+      await Promise.all([one.reached, two.reached]);
+      const params = { id: source };
+      const { settingsVersion } = await a.ok(datasourceRoutes.get, { params });
+      await a.ok(datasourceRoutes.update, {
+        params,
+        body: { settings: { host: "different" }, settingsVersion },
+      });
+      one.release();
+      const old = await one.result;
+      newer = held(a, "next_cursor");
+      let entered = false;
+      void newer.reached.then(() => {
+        entered = true;
+      });
+      await inRounds(() => entered || waiting.size === 1, Boolean, "No admission decision");
+      expect(entered).toBe(false);
+      two.release();
+      expect(await two.result).toBe(old);
+      await newer.reached;
+      newer.release();
+      expect(await newer.result).not.toBe(old);
+    } finally {
+      one.release();
+      two.release();
+      newer?.release();
+      await Promise.allSettled([one.result, two.result, newer?.result]);
+    }
+  });
+
   it.each(["settings change", "expiry"] as const)(
     "waits for the starter’s last cursor across %s without stopping a bystander",
     async (change) => {
