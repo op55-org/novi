@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { stoppedError } from "@novi/connectors";
-import { type ErrorCode, errorBodySchema, NoviError, type RunState } from "@novi/core";
+import { executionFailure, readExecutionFailure, stoppedError } from "@novi/connectors";
+import { NoviError, type RunState } from "@novi/core";
 import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import { inTexts } from "../db/arrays.ts";
 import type { Database, Executor } from "../db/database.ts";
@@ -389,7 +389,10 @@ export class Claims {
       failed: (error) =>
         end({
           status: "failed",
-          error: this.#secrets.seal(JSON.stringify(error.toBody()), binding(stored, token)),
+          error: this.#secrets.seal(
+            JSON.stringify(executionFailure(error)),
+            binding(stored, token),
+          ),
         }),
       abandon: () => end(held.reserved ? GIVEN_UP : null),
       forget: () => end(null),
@@ -592,12 +595,7 @@ export class Claims {
   #errorOf(stored: string, token: string, sealed: string | null): NoviError {
     try {
       if (sealed === null) throw new Error("No error was recorded.");
-      const body = errorBodySchema.parse(
-        JSON.parse(this.#secrets.open(sealed, binding(stored, token))),
-      );
-      return new NoviError(body.error.code as ErrorCode, body.error.message, {
-        ...(body.error.details ? { details: body.error.details } : {}),
-      });
+      return readExecutionFailure(JSON.parse(this.#secrets.open(sealed, binding(stored, token))));
     } catch {
       return new NoviError("internal", "The query failed on another server, which logged why.");
     }

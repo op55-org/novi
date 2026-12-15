@@ -1550,8 +1550,11 @@ the signal and clock, and counts the stop until it is confirmed.
 - Exit fails all outstanding calls and releases the pool member.
   A process exit or an outside interruption is a failure of the engine
   itself (`EngineFailure`). Neither justifies a column check or says
-  anything about the columns of a saved SQL question. An execution
-  passes that failure to its waiters and keeps no result.
+  anything about the columns of a saved SQL question. Reviewing a
+  public address then fails with the engine error. It cannot conclude
+  that any approved output was lost. The private engine pipe and
+  sealed claim carry the failure's kind so that waiters on another
+  server reach the same decision. The execution keeps no result.
   Cursors never continue in a replacement. Only another request starts
   one. Cancelling the last caller during startup retires that start at
   once. The next caller waits for the process to exit before reusing

@@ -1,3 +1,4 @@
+import { EngineInterrupted, EngineRestarted } from "@novi/connectors";
 import { NoviError } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
@@ -58,6 +59,34 @@ it.each(CLUSTER_DATABASES)(
     } finally {
       await claim.abandon();
       await pending;
+    }
+  },
+);
+
+it.each(CLUSTER_DATABASES)(
+  "preserves engine failures for another server reviewing SQL (%s)",
+  {
+    timeout: 60_000,
+  },
+  async (database) => {
+    cluster = await startCluster({ database, servers: 2, statementLimit: 2 });
+    const [here, there] = cluster.servers.map((server) => server.novi.services.pipeline.claims);
+    if (!here || !there) throw new Error("No claims.");
+    const key = "SQL under review";
+    for (const error of [
+      new EngineRestarted(),
+      new EngineInterrupted(),
+      new NoviError("query-failed", "Bad SQL"),
+    ]) {
+      const deadline = Date.now() + 60_000;
+      const claim = await here.claim(key, cluster.datasourceId, deadline);
+      if (!claim) throw new Error("No claim.");
+      const waiting = there.wait(key, { deadline, signal: new AbortController().signal });
+      await claim.failed(error);
+      const outcome = await waiting;
+      if (outcome.type !== "failed") throw new Error("The waiter missed the failure.");
+      expect(outcome.error.constructor).toBe(error.constructor);
+      expect(outcome.error.toBody()).toEqual(error.toBody());
     }
   },
 );

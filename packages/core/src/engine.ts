@@ -1,5 +1,11 @@
 /** Runtime imports of engine hosts. Opening one needs no API, dashboard, or route schemas. */
-export { type ErrorBody, errorBodySchema, isNoviError, NoviError } from "./errors.ts";
+export {
+  type ErrorBody,
+  errorBodySchema,
+  executionFailureSchema,
+  isNoviError,
+  NoviError,
+} from "./errors.ts";
 export type * from "./index.ts";
 export { withHiddenCharactersAs } from "./names.ts";
 export { SQL_LANGUAGE } from "./query.ts";

@@ -1,6 +1,6 @@
-import { type ErrorBody, errorBodySchema, NoviError } from "@novi/core/engine";
+import { type ExecutionFailure, NoviError } from "@novi/core/engine";
 
-import { EngineInterrupted, EngineRestarted } from "../errors.ts";
+import { EngineRestarted, executionFailure, readExecutionFailure } from "../errors.ts";
 
 /** The two ends of the pipe run the same build. Only explicitly supplied methods can be called. */
 export type Methods<T> = { [K in keyof T]: (...args: never[]) => unknown };
@@ -8,7 +8,7 @@ export type Methods<T> = { [K in keyof T]: (...args: never[]) => unknown };
 type Message =
   | { id: number; method: string; args: unknown[] }
   | { id: number; value: unknown }
-  | { id: number; failure: ErrorBody; engine?: "restarted" | "interrupted" | undefined };
+  | { id: number; failure: ExecutionFailure };
 
 /** Failure of a whole host, including statements beside the one that made it fail. */
 export function restarted(): EngineRestarted {
@@ -54,26 +54,14 @@ export class Channel<Remote extends Methods<Remote>> {
       } catch (error) {
         // Neither a binding's exception nor its stack belongs on the channel.
         const failure = error instanceof NoviError ? error : restarted();
-        this.#send?.({
-          id,
-          failure: failure.toBody(),
-          engine:
-            failure instanceof EngineRestarted
-              ? "restarted"
-              : failure instanceof EngineInterrupted
-                ? "interrupted"
-                : undefined,
-        });
+        this.#send?.({ id, failure: executionFailure(failure) });
       }
       return;
     }
     const waiting = this.#waiting.get(id);
     if (!waiting) return;
     if ("failure" in message) {
-      const { error } = errorBodySchema.parse(message.failure);
-      if (message.engine === "restarted") waiting.reject(restarted());
-      else if (message.engine === "interrupted") waiting.reject(new EngineInterrupted());
-      else waiting.reject(new NoviError(error.code, error.message, { details: error.details }));
+      waiting.reject(readExecutionFailure(message.failure));
     } else {
       waiting.resolve(message.value);
     }
