@@ -1,6 +1,6 @@
 import { droppedRow, rowBytes } from "../batch-bytes.ts";
 import { BatchStream, CONFIRMED, RunControl, untilStopped } from "../run-control.ts";
-import type { DriverValue, RunHandle, RunOptions, RunRequest } from "../types.ts";
+import type { DriverValue, RunHandle, RunOptions, RunRequest, StatementPlace } from "../types.ts";
 import type { Channel } from "./channel.ts";
 import { GRACE_MS } from "./process.ts";
 import type { Statements } from "./protocol.ts";
@@ -8,6 +8,7 @@ import type { Statements } from "./protocol.ts";
 /** A statement lease survives cancellation until the interrupt or the process exit is confirmed. */
 export interface StatementLease {
   id: number;
+  place?: StatementPlace;
   pipe: Channel<Statements>;
   stop(abort: boolean): Promise<void>;
   release(): void;
@@ -25,8 +26,8 @@ export async function runHosted(
   acquire: (control: RunControl) => Promise<StatementLease>,
   request: RunRequest,
   options: RunOptions,
+  control = new RunControl(options),
 ): Promise<RunHandle> {
-  const control = new RunControl(options);
   let lease: StatementLease | undefined;
   let stopping: Promise<void> | undefined;
   const release = async (ended: boolean) => {
@@ -43,7 +44,10 @@ export async function runHosted(
     // Nothing is sent to a host before its run has its first room.
     lease = await control.leased(
       () => acquire(control),
-      (unused) => unused.release(),
+      (unused) => {
+        unused.place?.giveBack();
+        unused.release();
+      },
     );
     control.throwIfStopped();
     const held = lease;
@@ -108,6 +112,9 @@ export async function runHosted(
     return { ...answer, batches, readAhead: () => ({ rows: 0, bytes: 0 }) };
   } catch (error) {
     control.dispose();
+    // A binding failure can lead to a column check on another lease.
+    // No cursor reached the reader, so it needs none of this grant.
+    control.room.defer?.();
     if (!stopping) await release(true);
     throw control.settle(error);
   }

@@ -40,6 +40,15 @@ function alive(pid: number) {
   }
 }
 
+/** Observe process transitions in rounds so a slow round costs no more than a fast one. */
+async function untilEngine(ready: () => boolean) {
+  for (let round = 0; round < 2000; round++) {
+    if (ready()) return;
+    await wait(5);
+  }
+  expect(ready()).toBe(true);
+}
+
 describe("a hosted driver", { timeout: 15000 }, () => {
   it("shares one process per key and keeps unkeyed runs apart from them", async () => {
     const connection = await registration().connect(
@@ -64,10 +73,11 @@ describe("a hosted driver", { timeout: 15000 }, () => {
 
   it("bounds hosts apart across pools, waits without room and gives up a cancelled place", async () => {
     const waiting = new Set<string>();
+    const together = new Set(["ordinary"]);
     const group = {
       ...context,
       hosts: new HostGroup(),
-      engineKey: (id: string) => (id === "ordinary" ? undefined : id),
+      engineKey: (id: string) => (together.has(id) ? undefined : id),
       waitingForEngine(id: string, message: string | undefined) {
         if (message) waiting.add(id);
         else waiting.delete(id);
@@ -94,17 +104,217 @@ describe("a hosted driver", { timeout: 15000 }, () => {
         message: expect.stringContaining("waiting for this data source"),
       });
       const waitingForA = run("e", { room });
+      const later = run("f");
       const ordinary = await run("ordinary");
-      expect(waiting).toEqual(new Set(["e"]));
+      expect(waiting).toEqual(new Set(["e", "f"]));
       expect(room.firsts).toBe(0);
       await a.batches[Symbol.asyncIterator]().return?.();
-      const e = await waitingForA;
+      const e = await Promise.race([waitingForA, later]);
+      expect(waiting).toEqual(new Set(["f"]));
       expect(room.firsts).toBe(1);
+      // The later run can share again without waiting for either host to exit.
+      together.add("f");
+      group.hosts.changed();
+      expect((await later).engineId).toBe(ordinary.engineId);
       expect(waiting.size).toBe(0);
       expect(alive(Number(a.engineId))).toBe(false);
       expect(new Set([e.engineId, b.engineId, ordinary.engineId]).size).toBe(3);
     } finally {
       await Promise.all([old.close(), current.close()]);
+    }
+  });
+
+  it("lets one key hold only one host apart across pools, without blocking another key", async () => {
+    const waiting = new Set<string>();
+    const group = {
+      ...context,
+      hosts: new HostGroup(),
+      engineKey: (id: string) => id[0],
+      waitingForEngine(id: string, message: string | undefined) {
+        if (message) waiting.add(id);
+        else waiting.delete(id);
+      },
+    };
+    const driver = registration();
+    const old = await driver.connect({}, group);
+    const current = await driver.connect({}, group);
+    const run = (runId: string) => current.run({ kind: "ok" }, { ...options(), runId });
+    try {
+      const first = await old.run({ kind: "ok" }, { ...options(), runId: "a1" });
+      const second = run("a2");
+      const queued = waiting.has("a2");
+      if (!queued) await second;
+      expect(queued).toBe(true);
+      const b = await run("b");
+      expect(waiting).toEqual(new Set(["a2"]));
+      await first.batches[Symbol.asyncIterator]().return?.();
+      const moved = await second;
+      expect(alive(Number(first.engineId))).toBe(false);
+      expect(moved.engineId).not.toBe(b.engineId);
+      expect(waiting.size).toBe(0);
+    } finally {
+      await Promise.all([old.close(), current.close()]);
+    }
+  });
+
+  it("forgets the run and its read callback at every stop during opening", async () => {
+    class Observed extends HostGroup {
+      pool?: Parameters<HostGroup["acquire"]>[0];
+      override acquire(...args: Parameters<HostGroup["acquire"]>) {
+        this.pool = args[0];
+        return super.acquire(...args);
+      }
+    }
+    const hosts = new Observed();
+    const driver = hostedDriver(sqliteDriver(), {
+      entry: new URL("./support/host-engine.ts", import.meta.url),
+      languages: [],
+      configure: () => ({ atOnce: 2 }),
+    });
+    const connection = await driver.connect({}, { ...context, hosts });
+    try {
+      const first = await connection.run({ kind: "ok" }, options());
+      const pool = hosts.pool;
+      if (!pool) throw new Error("No pool.");
+      const stale: number[] = [];
+      // A warm host: walk each continuation until the request reaches the pipe.
+      let sent = false;
+      const requests = channel("novi.engine.request");
+      const notice = (event: unknown) => {
+        if ((event as { method: string }).method === "run") sent = true;
+      };
+      requests.subscribe(notice);
+      try {
+        for (let step = 0; step < 12 || !sent; step++) {
+          if (step >= 100) throw new Error("No request reached the host.");
+          const before = [pool.ordinary.runs.size, pool.ordinary.reports.size];
+          const cancel = new AbortController();
+          const stops: Promise<StopOutcome>[] = [];
+          const pending = connection.run(
+            { kind: "ok" },
+            {
+              ...options(),
+              runId: "second",
+              signal: cancel.signal,
+              reportRead: () => {},
+              lingering: (stop) => stops.push(stop),
+            },
+          );
+          for (let n = 0; n < step; n++) await Promise.resolve();
+          cancel.abort();
+          await expect(pending).rejects.toMatchObject({ code: "query-cancelled" });
+          await Promise.all(stops);
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          if (
+            pool.free !== 1 ||
+            pool.ordinary.runs.size !== before[0] ||
+            pool.ordinary.reports.size !== before[1]
+          )
+            stale.push(step);
+        }
+      } finally {
+        requests.unsubscribe(notice);
+      }
+      await first.batches[Symbol.asyncIterator]().return?.();
+      expect(stale).toEqual([]);
+      expect(pool.free).toBe(2);
+      expect(pool.ordinary.busy).toBe(false);
+      expect(pool.ordinary.runs.size + pool.ordinary.reports.size).toBe(0);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("retires a cancelled start before the next caller starts in its folder", async () => {
+    const events = channel("novi.engine.host");
+    const pids: number[] = [];
+    const overlapping: number[] = [];
+    const started = (event: unknown) => {
+      overlapping.push(pids.filter(alive).length);
+      pids.push((event as { pid: number }).pid);
+    };
+    events.subscribe(started);
+    let signalStart = () => {};
+    const reached = new Promise<void>((resolve) => {
+      signalStart = resolve;
+    });
+    const connection = await registration().connect(
+      {},
+      {
+        ...context,
+        resolveFile: async (path) => {
+          if (pids.length === 1) {
+            signalStart();
+            return new Promise<string>(() => {});
+          }
+          return path;
+        },
+      },
+    );
+    try {
+      const cancel = new AbortController();
+      const original = connection.run({ kind: "ok" }, { ...options(), signal: cancel.signal });
+      await reached;
+      cancel.abort();
+      const next = connection.run({ kind: "ok" }, options());
+      await expect(original).rejects.toMatchObject({ code: "query-cancelled" });
+      await expect(next).resolves.toHaveProperty("engineId");
+      expect(overlapping).toEqual([0, 0]);
+    } finally {
+      events.unsubscribe(started);
+      await connection.close();
+    }
+  });
+
+  it("closes a run waiting for its first room without a memory wake", async () => {
+    const connection = await registration().connect({}, context);
+    const room = new RecordingRoom(16, { notYet: 1 });
+    let outcome: unknown;
+    const result = connection
+      .run({ kind: "ok" }, { ...options(), room })
+      .catch((error: unknown) => {
+        outcome = error;
+      });
+    try {
+      await room.turning();
+      await connection.close();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(outcome).toMatchObject({
+        code: "datasource-unavailable",
+        message: "This data source was closed.",
+      });
+    } finally {
+      room.offer();
+      await result;
+      await connection.close();
+    }
+  });
+
+  it("includes the client who cancelled when the engine cannot answer its stop", async () => {
+    const ends: SourceEngineEnd[] = [];
+    const connection = await registration().connect(
+      {},
+      { ...context, engineEnded: (end) => ends.push(end) },
+    );
+    const stopped: Promise<StopOutcome>[] = [];
+    const cancel = new AbortController();
+    try {
+      const run = connection.run(
+        { kind: "block" },
+        {
+          ...options(),
+          signal: cancel.signal,
+          reportRead: () => cancel.abort(),
+          lingering: (stop) => stopped.push(stop),
+        },
+      );
+      await expect(run).rejects.toMatchObject({ code: "query-cancelled" });
+      expect(await Promise.all(stopped)).toEqual([{ confirmed: true }]);
+      expect(ends).toEqual([
+        expect.objectContaining({ cause: "unresponsive", runIds: [TEST_RUN] }),
+      ]);
+    } finally {
+      await connection.close();
     }
   });
 
@@ -126,7 +336,7 @@ describe("a hosted driver", { timeout: 15000 }, () => {
       const b = await run("b1");
       const another = await run("a3");
       process.kill(Number(a.engineId), "SIGKILL");
-      await expect.poll(() => ends.length).toBe(1);
+      await untilEngine(() => ends.length === 1);
       expect(ends).toEqual([
         expect.objectContaining({
           apart: true,
@@ -195,7 +405,7 @@ describe("a hosted driver", { timeout: 15000 }, () => {
     );
     try {
       const moved = connection.run({ kind: "ok" }, { ...options(), runId: "moved" });
-      await expect.poll(() => stalled).toBe(true);
+      await untilEngine(() => stalled);
       key = "apart";
       open();
       const apart = await moved;
@@ -220,7 +430,7 @@ describe("a hosted driver", { timeout: 15000 }, () => {
       expect(room.firsts).toBe(2);
       expect(a.engineId).not.toBe(c.engineId);
       await a.batches[Symbol.asyncIterator]().return?.();
-      await expect.poll(() => alive(Number(a.engineId))).toBe(false);
+      await untilEngine(() => !alive(Number(a.engineId)));
       expect(alive(Number(c.engineId))).toBe(true);
     } finally {
       await connection.close();
@@ -296,7 +506,7 @@ describe("a hosted driver", { timeout: 15000 }, () => {
         done: true,
         value: { complete: false, cut: "rows" },
       });
-      await expect.poll(() => alive(Number(handle.engineId))).toBe(false);
+      await untilEngine(() => !alive(Number(handle.engineId)));
       expect((await connection.test()).version).not.toBe(handle.engineId);
       expect(checks).toBe(2);
     } finally {
@@ -470,13 +680,13 @@ describe("a hosted driver", { timeout: 15000 }, () => {
     try {
       const a = start(first.signal);
       const b = start(last.signal);
-      await expect.poll(() => pid).toBeGreaterThan(1);
+      await untilEngine(() => pid > 1);
       first.abort();
       await a;
       expect(alive(pid)).toBe(true);
       last.abort();
       await b;
-      await expect.poll(() => alive(pid), { timeout: 3000 }).toBe(false);
+      await untilEngine(() => !alive(pid));
     } finally {
       hosts.unsubscribe(launched);
       await connection.close();
@@ -490,7 +700,7 @@ describe("a hosted driver", { timeout: 15000 }, () => {
       const pid = Number(old.engineId);
       expect(pid).toBeGreaterThan(1);
       process.kill(pid, "SIGKILL");
-      await expect.poll(() => alive(pid)).toBe(false);
+      await untilEngine(() => !alive(pid));
       const reports: (number | null)[] = [];
       const current = await connection.run(
         { kind: "ok" },
@@ -614,7 +824,7 @@ describe("a hosted driver", { timeout: 15000 }, () => {
       expect(alive(pid)).toBe(true);
       parent.kill("SIGKILL");
       await exited;
-      await expect.poll(() => alive(Number(pid)), { timeout: 3000 }).toBe(false);
+      await untilEngine(() => !alive(Number(pid)));
     } finally {
       if (!parent.killed) parent.kill("SIGKILL");
       await exited;

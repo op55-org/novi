@@ -10,10 +10,11 @@ import type {
   RunOptions,
   RunRequest,
 } from "../types.ts";
+import { restarted } from "./channel.ts";
 import { type EngineHost, GRACE_MS, HostLauncher, IDLE_MS } from "./process.ts";
 import type { ServerCalls, Session, Source } from "./protocol.ts";
 import { runHosted, type StatementLease, stopStream } from "./run.ts";
-import { HostGroup, type SharedPool, Slot, type Start } from "./slots.ts";
+import { EngineInterrupted, HostGroup, type SharedPool, Slot, type Start } from "./slots.ts";
 
 /** One pool per data source. Exclusive hosts run a single operation at a time. */
 export interface Hosting {
@@ -125,28 +126,28 @@ class HostedConnection implements Connection {
       });
   }
 
+  // Watch the run across all its leases, including waits for its first room.
+  #control(options: RunOptions): RunControl {
+    const control = new RunControl(options, () => this.#controls.delete(control));
+    this.#controls.add(control);
+    return control;
+  }
+
   async #lease(control: RunControl, options?: RunOptions): Promise<Lease> {
     if (this.#closed) throw new NoviError("datasource-unavailable", "This data source was closed.");
     control.throwIfStopped();
     const shared = this.#shared;
-    this.#controls.add(control);
     let slot: Slot;
-    try {
-      if (shared) slot = await shared.hosts.acquire(shared, control, options?.runId);
-      else if (this.#pool) {
-        slot = await this.#pool.acquire(control);
-        slot.reserve();
-      } else throw new NoviError("internal", "This data source has no pool.");
-    } catch (error) {
-      this.#controls.delete(control);
-      throw error;
-    }
+    if (shared) slot = await shared.hosts.acquire(shared, control, options?.runId, options?.place);
+    else if (this.#pool) {
+      slot = await this.#pool.acquire(control);
+      slot.reserve();
+    } else throw new NoviError("internal", "This data source has no pool.");
     const opening = slot.take(control);
     let released = false;
     const give = () => {
       if (released) return;
       released = true;
-      this.#controls.delete(control);
       slot.give();
       this.#pool?.release(slot, true);
       if (shared) shared.hosts.release(shared);
@@ -164,6 +165,9 @@ class HostedConnection implements Connection {
     });
     try {
       host = await untilStopped(opening, control);
+      // A stop after resolution may already have given back this turn.
+      control.throwIfStopped();
+      if (!host.available) throw restarted();
     } catch (error) {
       opening.then(give, give);
       throw error;
@@ -178,10 +182,20 @@ class HostedConnection implements Connection {
     const id = host.stream();
     if (options) slot.runs.set(id, options.runId);
     if (options?.reportRead) slot.reports.set(id, options.reportRead);
+    const unwatch =
+      shared && options && slot.key === undefined
+        ? shared.hosts.watch(() => {
+            // The ending process reports its own failure. Interrupt only
+            // this cursor in a different, still healthy shared process.
+            if (host.available && shared.context.engineKey?.(options.runId) !== undefined)
+              control.stop("cancelled", new EngineInterrupted());
+          })
+        : undefined;
     const release = () => {
       // A dead cursor can return after its id has been reused in a replacement host.
       if (released) return;
       off();
+      unwatch?.();
       slot.runs.delete(id);
       slot.reports.delete(id);
       give();
@@ -194,13 +208,14 @@ class HostedConnection implements Connection {
       host,
       id,
       pipe: host.pipe,
+      place: shared ? options?.place : undefined,
       release,
       stop: (abort) => (abort && this.#pool ? host.kill() : stopStream(host, id, abort)),
     };
   }
 
   async test() {
-    const control = new RunControl({
+    const control = this.#control({
       runId: "test",
       signal: new AbortController().signal,
       timeoutMs: 30_000,
@@ -218,7 +233,7 @@ class HostedConnection implements Connection {
   }
 
   async *introspect({ signal = new AbortController().signal, ...options }: IntrospectOptions = {}) {
-    const control = new RunControl({ runId: "list", signal, timeoutMs: Infinity });
+    const control = this.#control({ runId: "list", signal, timeoutMs: Infinity });
     try {
       const lease = await this.#lease(control);
       let stopping: Promise<void> | undefined;
@@ -244,12 +259,22 @@ class HostedConnection implements Connection {
   }
 
   run(request: RunRequest, options: RunOptions) {
-    return runHosted((control) => this.#lease(control, options), request, options);
+    return runHosted(
+      (control) => this.#lease(control, options),
+      request,
+      options,
+      this.#control(options),
+    );
   }
 
   async close() {
     this.#closed = true;
-    for (const control of this.#controls) control.stop("cancelled");
+    for (const control of this.#controls) {
+      control.stop(
+        "cancelled",
+        new NoviError("datasource-unavailable", "This data source was closed."),
+      );
+    }
     this.#pool?.close();
     if (this.#shared) await this.#shared.hosts.close(this.#shared);
     await this.#pool?.drained(GRACE_MS * 2);
