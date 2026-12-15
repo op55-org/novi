@@ -73,10 +73,11 @@ describe("a hosted driver", { timeout: 15000 }, () => {
 
   it("bounds hosts apart across pools, waits without room and gives up a cancelled place", async () => {
     const waiting = new Set<string>();
+    const together = new Set(["ordinary"]);
     const group = {
       ...context,
       hosts: new HostGroup(),
-      engineKey: (id: string) => (id === "ordinary" ? undefined : id),
+      engineKey: (id: string) => (together.has(id) ? undefined : id),
       waitingForEngine(id: string, message: string | undefined) {
         if (message) waiting.add(id);
         else waiting.delete(id);
@@ -103,12 +104,18 @@ describe("a hosted driver", { timeout: 15000 }, () => {
         message: expect.stringContaining("waiting for this data source"),
       });
       const waitingForA = run("e", { room });
+      const later = run("f");
       const ordinary = await run("ordinary");
-      expect(waiting).toEqual(new Set(["e"]));
+      expect(waiting).toEqual(new Set(["e", "f"]));
       expect(room.firsts).toBe(0);
       await a.batches[Symbol.asyncIterator]().return?.();
-      const e = await waitingForA;
+      const e = await Promise.race([waitingForA, later]);
+      expect(waiting).toEqual(new Set(["f"]));
       expect(room.firsts).toBe(1);
+      // The later run can share again without waiting for either host to exit.
+      together.add("f");
+      group.hosts.changed();
+      expect((await later).engineId).toBe(ordinary.engineId);
       expect(waiting.size).toBe(0);
       expect(alive(Number(a.engineId))).toBe(false);
       expect(new Set([e.engineId, b.engineId, ordinary.engineId]).size).toBe(3);
