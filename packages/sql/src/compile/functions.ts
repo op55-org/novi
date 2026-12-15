@@ -50,6 +50,8 @@ export const affirmation = (condition: Sql, dialect?: Dialect): Sql =>
  */
 function compareValues(context: CallContext, operator: Comparison): Compiled {
   const [first, second] = context.args as [Compiled, Compiled];
+  if (operator === "=" && (missesDouble(first, second) || missesDouble(second, first)))
+    return definite(raw("(1 = 0)"));
   const left = asDouble(first, second);
   const right = asDouble(second, first);
   if (operator === "=" && (isNull(left) || isNull(right))) {
@@ -83,6 +85,16 @@ function compareValues(context: CallContext, operator: Comparison): Compiled {
     storedComparison(left, right, operator) ?? storedComparison(right, left, FLIPPED[operator]);
   if (stored !== undefined) return bool(stored);
   return bool(sql`(${left.sql} ${raw(operator)} ${right.sql})`);
+}
+
+/** Exact whole digits that rounding to the nearest double would change.
+ * Fractional choices still use the nearest double, as in 0.1. */
+function missesDouble(constant: Compiled, other: Compiled): boolean {
+  const literal = constant.literal;
+  if (other.type !== "float" || literal?.as !== "number" || typeof literal.value !== "string")
+    return false;
+  const whole = /^([+-]?\d+)(?:\.0*)?$/.exec(literal.value)?.[1];
+  return whole !== undefined && BigInt(whole) !== BigInt(Number(whole));
 }
 
 /**
@@ -236,7 +248,9 @@ function timeChoices(
 const inList: FunctionWriter = (context) => {
   const [subject, ...all] = context.args as [Compiled, ...Compiled[]];
   const missing = all.some(isNull);
-  const values = all.filter((value) => !isNull(value)).map((value) => asDouble(value, subject));
+  const values = all
+    .filter((value) => !isNull(value) && !missesDouble(value, subject))
+    .map((value) => asDouble(value, subject));
   const parts: Sql[] = [];
   const read = subject.storedRead;
   if (subject.time !== undefined) {

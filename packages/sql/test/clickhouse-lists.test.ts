@@ -170,6 +170,8 @@ function equal(stored: string, choice: string, each: TypeCase): boolean {
     default: {
       if (each.baseType === "float") {
         const value = each.type === "Float32" ? Math.fround(Number(stored)) : Number(stored);
+        if (Number.isInteger(value) && /^[-+]?\d+$/.test(choice))
+          return BigInt(value) === BigInt(choice);
         return value === Number(choice);
       }
       const canonical = (text: string) => {
