@@ -182,9 +182,11 @@ export class ServerRoom implements RunRoom {
     return this.#place;
   }
 
-  /** An offer cannot keep room from others while this run waits for a host. */
+  /** An offer or unused grant cannot keep room from others while this run waits for a host. */
   defer(): void {
-    if (this.#hold !== null) return;
+    if (this.#taken !== 0 || this.#growing !== null) return;
+    this.#hold?.release();
+    this.#hold = null;
     this.#place?.leave();
     this.#place = null;
   }

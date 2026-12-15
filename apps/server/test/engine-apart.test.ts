@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import { createConnectContext, hostedDriver, type RunOptions } from "@novi/connectors";
 import {
   dashboardRoutes,
@@ -349,6 +350,69 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
       room.release();
     }
     expect(memory.held + memory.waiting).toBe(0);
+  });
+
+  it("releases the first grant before a rejected statement's column checks can wait for a host", async () => {
+    const connection = await driver.connect({}, createConnectContext());
+    const memory = new ResultMemory(100, 60_000);
+    const signal = new AbortController().signal;
+    const room = new ServerRoom({
+      memory,
+      person: "reader",
+      cap: 100,
+      signal,
+      budget: new WaitBudget(60_000),
+      deadline: () => Infinity,
+      turnBy: performance.now() + 60_000,
+      pause: () => () => {},
+    });
+    try {
+      await expect(
+        connection.run(
+          { kind: "sql", text: "SELECT binding_marker", params: [] },
+          { signal, runId: "reader", timeoutMs: 30_000, room },
+        ),
+      ).rejects.toMatchObject({ code: "invalid-query" });
+      expect(memory.held).toBe(0);
+    } finally {
+      room.release();
+      await connection.close();
+    }
+  });
+
+  it("sets the cancelling client apart when the engine never answers the stop", async () => {
+    const requests = channel("novi.engine.request");
+    let pulling = false;
+    const notice = (event: unknown) => {
+      const { method, entry } = event as { method: string; entry: string };
+      if (entry.endsWith("ending-engine.ts") && method === "next") pulling = true;
+    };
+    requests.subscribe(notice);
+    try {
+      const response = await rawRequest(server, a, runRoutes.adHoc, {
+        body: { query: query("unresponsive_marker"), fresh: true },
+      });
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error("No response stream.");
+      try {
+        await reader.read();
+        await inRounds(() => pulling, Boolean, "The engine never started reading");
+      } finally {
+        await reader.cancel();
+      }
+      const warning = await inRounds(
+        () =>
+          server.logs.lines.find(
+            (line) => line.datasourceId === source && line.cause === "unresponsive",
+          ),
+        Boolean,
+        "The host never reported the unanswered stop",
+      );
+      expect(warning).toMatchObject({ people: 1, apart: false });
+      expect(await ask(a, "again")).not.toBe(await ask(b, "ordinary"));
+    } finally {
+      requests.unsubscribe(notice);
+    }
   });
 
   it("sets every runner apart, so B fails once and C never fails as A repeats", async () => {

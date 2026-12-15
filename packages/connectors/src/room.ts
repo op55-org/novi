@@ -49,7 +49,7 @@ export interface RunRoom {
    * waits for the run's turn (`turn`).
    */
   first(): boolean;
-  /** Free an untaken offer when the connection is unavailable. Keep the run's arrival. */
+  /** Free an offer or unused first grant before another wait. Keep the run's arrival. */
   defer?(): void;
   /**
    * Waits until the run may have its first room, holding nothing; the

@@ -1589,7 +1589,8 @@ attempt is made to identify which statement caused the exit.
   its source place, pool turn and any offer of room, so ordinary work
   can use all three. The group checks the key and the pool again when
   the source queue admits the run. A wait for a first grant gives
-  back the source place, pool turn and host. Each queue remembers
+  back the source place, pool turn and host. A failed binding releases
+  its unused grant before any diagnostic column check. Each queue remembers
   the run's order while it waits there. Returning to the source queue
   and waiting for room spend the same remaining time for a turn.
 

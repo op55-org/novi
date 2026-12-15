@@ -112,6 +112,9 @@ export async function runHosted(
     return { ...answer, batches, readAhead: () => ({ rows: 0, bytes: 0 }) };
   } catch (error) {
     control.dispose();
+    // A binding failure can lead to a column check on another lease.
+    // No cursor reached the reader, so it needs none of this grant.
+    control.room.defer?.();
     if (!stopping) await release(true);
     throw control.settle(error);
   }
