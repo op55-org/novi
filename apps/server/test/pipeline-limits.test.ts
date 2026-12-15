@@ -5,6 +5,7 @@ import {
   classCaps,
   type Demand,
   LocalPlaces,
+  MAX_STATEMENT_LIMIT,
   reservedFor,
   settle,
   type WorkClass,
@@ -153,6 +154,49 @@ describe("the run gate", () => {
     }
     expect(gate.waiting("source:shop") + gate.running("source:shop")).toBe(0);
     (await gate.enter(run("another", 1), { signal: signal() }))();
+  });
+
+  it("keeps every return when a full source drops from the maximum limit to one", async () => {
+    const gate = gateOf({ queueLength: 50 });
+    const source = { id: "shop", limit: MAX_STATEMENT_LIMIT, revision: 1 };
+    const take = (userId: string) =>
+      gate.enter({ source, userId, workClass: "question" }, { signal: signal() });
+    const leases = [];
+    for (let i = 0; i < MAX_STATEMENT_LIMIT + 100; i++) {
+      const lease = await take(String(i));
+      lease.giveBack();
+      leases.push(lease);
+    }
+    gate.saved("shop", 1, 2);
+    const returns = leases.map((lease) => lease.take(signal()));
+    expect(gate.waiting("source:shop")).toBe(leases.length - 1);
+    await expect(take("fresh")).rejects.toMatchObject({ code: "rate-limited" });
+    for (const [index, lease] of leases.entries()) {
+      await returns[index];
+      expect(gate.running("source:shop")).toBe(1);
+      lease();
+    }
+    expect(gate.running("source:shop") + gate.waiting("source:shop")).toBe(0);
+  });
+
+  it("counts personal waiters before they reach a source and returns the count on cancellation", async () => {
+    const gate = gateOf({ queueLength: 1 });
+    const personal = await gate.enter(
+      { ...run("person"), source: { id: "other", limit: 1 } },
+      { signal: signal() },
+    );
+    const controller = new AbortController();
+    const waiting = Promise.allSettled(
+      Array.from({ length: 3 }, () => gate.enter(run("person", 1), { signal: controller.signal })),
+    );
+    expect(gate.waiting("user:person")).toBe(3);
+    await expect(gate.enter(run("extra", 1), { signal: signal() })).rejects.toMatchObject({
+      code: "rate-limited",
+    });
+    controller.abort();
+    expect((await waiting).every((result) => result.status === "rejected")).toBe(true);
+    (await gate.enter(run("extra", 1), { signal: signal() }))();
+    personal();
   });
 
   it("checks an unused grant in its original order after a decrease", async () => {
