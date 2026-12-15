@@ -8,7 +8,6 @@ import {
   uploadRoutes,
 } from "@novi/core";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
-import { uploadRelation } from "../access/upload-uses.ts";
 import {
   canUpload,
   managedTable,
@@ -44,6 +43,7 @@ import {
   received,
   type Upload,
 } from "./files.ts";
+import { failedImpact, receiptRevision } from "./receipt.ts";
 import { account, checkImpact, checkReview, kept } from "./review.ts";
 
 type UserActor = Actor & { subject: UserSubject };
@@ -88,26 +88,9 @@ async function status(services: Services, user: UserSubject, row: Upload): Promi
     rows: 0,
     table: null,
   };
-  if (
-    row.stage === "failed" &&
-    (row.mode === "replace" || row.mode === "remove") &&
-    row.plan.impact &&
-    (await managedTable(services.db, user, row.tableId))
-  ) {
-    result.impact = await uploadImpact(
-      services,
-      services.db,
-      user,
-      row.source,
-      row.physical,
-      row.plan.impact.columns,
-      row.mode === "remove"
-        ? null
-        : row.plan.reading
-          ? await uploadRelation(services.db, row.tableId, row.physical, row.plan.reading)
-          : undefined,
-      row.mode,
-    );
+  if (row.stage === "failed" && row.mode !== "create" && row.plan.impact) {
+    const impact = await failedImpact(services, user, row);
+    if (impact) result.impact = impact;
   }
   if (row.stage === "reading") result.rows = row.plan.rowsRead ?? 0;
   if (row.stage === "published" || result.stage === "done")
@@ -219,6 +202,7 @@ async function confirm(
     if (row.stage !== "ready") throw changed();
     if (plan.problem) throw new NoviError("invalid-request", plan.problem);
     await holdSource(tx, row.source);
+    if (row.mode !== "create") plan.receiptRevision = await receiptRevision(services, tx, user);
     await checkReview(services, tx, user, row);
     if (row.mode === "create") {
       await available(tx, row.source, row.tableId, input.name);
@@ -240,7 +224,7 @@ async function confirm(
     await schedule(services, tx, actor, row);
     await tx
       .update(uploads)
-      .set({ stage: "reading", name: row.name, physical: row.physical })
+      .set({ stage: "reading", name: row.name, physical: row.physical, plan })
       .where(eq(uploads.id, id));
     row.stage = "reading";
     return row;
@@ -346,6 +330,7 @@ export function registerUploads(router: Router, services: Services) {
       if (!table) throw noTable();
       if (table.uploadRevision !== body.revision) throw changed();
       await holdSource(tx, table.datasourceId);
+      const revision = await receiptRevision(services, tx, subject);
       checkImpact(
         body.impact,
         await uploadImpact(services, tx, subject, table.datasourceId, table.name, [], null),
@@ -364,7 +349,7 @@ export function registerUploads(router: Router, services: Services) {
           name: table.displayName,
           revision: body.revision,
           stage: "reading",
-          plan: { version: 1, choices: {}, impact: body.impact },
+          plan: { version: 1, choices: {}, impact: body.impact, receiptRevision: revision },
           expiresAt: expires,
         })
         .returning();

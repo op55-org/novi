@@ -1595,6 +1595,7 @@ const uploadPlan = z.strictObject({
   token: z.uuid().optional(),
   groups: z.array(z.string()).optional(),
   impact: impactSchema.optional(),
+  receiptRevision: z.string().optional(),
   canQuery: z.boolean().optional(),
   problem: z.string().nullable().optional(),
 });

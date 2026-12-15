@@ -24,7 +24,7 @@ import {
   type UploadStatus,
 } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { canUpload } from "../src/access/uploads.ts";
 import { dataSources, tables, uploads } from "../src/db/schema.ts";
 import { syncedEngine } from "../src/engines.ts";
@@ -522,7 +522,11 @@ it("reviews filter-only uses, policies, saved fields and dependents and rechecks
   expect((await approve(next.token)).status).toBe(200);
   await wire("Region");
   await server.services.jobs.runDue();
+  const digest = vi.spyOn(server.services.secrets, "digest");
   const failed = await admin.ok(routes.status, { params: draft });
+  expect(await admin.ok(routes.status, { params: draft })).toEqual(failed);
+  expect(digest.mock.calls.filter(([purpose]) => purpose === "upload-impact")).toHaveLength(0);
+  digest.mockRestore();
   expect(failed).toMatchObject({
     stage: "failed",
     impact: { filters: ["Overview · Offices · Region"] },

@@ -2197,7 +2197,11 @@ requires another look, even if the counts stayed the same. A refused
 preview stays disabled until another preview succeeds. A failed recheck
 keeps the revised impact and offers Retry. Publication
 holds the collection tree lock against concurrent content edits, even
-for a replacement that only adds columns.
+for a replacement that only adds columns. A failed upload keeps its
+decision with the revisions of the content, sources, access rules, people
+and addresses it depended on. A status request checks current management
+access and compares those revisions and the UTC day. It resolves the
+impact again only on a change, then stores that reading for other servers.
 Appends require matching names and types in any order, including the number
 of decimal places. A mismatch prevents adding rows and leaves the schema
 alone. Renaming keeps the physical identity for saved questions. Reusing
