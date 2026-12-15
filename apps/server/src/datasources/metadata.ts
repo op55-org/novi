@@ -33,7 +33,7 @@ import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { describeField } from "./field.ts";
-import { keyColumn, keyIssues, sourceKeyTypes } from "./keys.ts";
+import { keyColumn, keyIssues, sourceKeyTypes, storedKeys } from "./keys.ts";
 import { humanize, inferSemanticType } from "./naming.ts";
 
 /**
@@ -339,35 +339,16 @@ export async function tablesWithFields(
     services.db,
     visible.map((entry) => entry.row.id),
   );
-  // The tables their foreign keys name, and which of those the subject may see.
-  const targets = new Set<string>();
-  for (const list of byTable.values()) {
-    for (const field of list) {
-      const reference = describeField(field).foreignKey;
-      if (reference) targets.add(JSON.stringify([reference.schema, reference.table]));
+  // A vanished column is as unavailable to a reader as a missing
+  // table. An administrator still sees the reference to repair it.
+  const seen = new Set<string>();
+  if (!checker.isAdmin && [...byTable.values()].some((list) => list.some((f) => f.foreignKey))) {
+    const ids = visible.map(({ row }) => row.id);
+    for (const { field, target, column } of await storedKeys(services.db, datasourceId, { ids })) {
+      if (!target || !column || !(await seenAccess(checker, { ...target, datasourceId }))) continue;
+      const ref = describeField(field).foreignKey;
+      if (ref) seen.add(JSON.stringify([ref.schema, ref.table, ref.column]));
     }
-  }
-  const named =
-    targets.size === 0
-      ? []
-      : await services.db
-          .select()
-          .from(tables)
-          .where(
-            and(
-              eq(tables.datasourceId, datasourceId),
-              eq(tables.active, true),
-              inTexts(
-                tables.name,
-                [...targets].map((key) => (JSON.parse(key) as [string | null, string])[1]),
-              ),
-            ),
-          );
-  // Administrators can mend a saved reference even after its table disappears.
-  const seen = new Set<string>(checker.isAdmin ? targets : []);
-  for (const row of named) {
-    const key = JSON.stringify([row.schema, row.name]);
-    if (targets.has(key) && (await seenAccess(checker, row))) seen.add(key);
   }
   const order = new Map<string, number>(ids.map((id, index) => [id, index]));
   names.forEach((name, index) => {
@@ -381,7 +362,7 @@ export async function tablesWithFields(
     .map(({ row, access }) =>
       shownTo(
         describeTable(row, byTable.get(row.id) ?? [], access, checker, services.secrets),
-        seen,
+        checker.isAdmin ? undefined : seen,
       ),
     );
 }
@@ -427,13 +408,15 @@ export async function tableWithFields(
  * see is left out, so it does not name that table. (What all its rows tell
  * is left out where their rows are limited, by `describeTable`.)
  */
-function shownTo(table: TableMetadata, visible: ReadonlySet<string>): TableMetadata {
+function shownTo(table: TableMetadata, visible: ReadonlySet<string> | undefined): TableMetadata {
+  if (!visible) return table;
   return {
     ...table,
     fields: table.fields.map((field) => {
       const reference = field.foreignKey;
       const hidden =
-        reference !== null && !visible.has(JSON.stringify([reference.schema, reference.table]));
+        reference !== null &&
+        !visible.has(JSON.stringify([reference.schema, reference.table, reference.column]));
       return hidden ? { ...field, foreignKey: null } : field;
     }),
   };

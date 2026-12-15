@@ -330,9 +330,13 @@ export class SourceMetadata {
           ...entry.relation,
           columns: entry.relation.columns.map((column) => {
             const key = column.foreignKey;
-            return key && this.#loaded.get(tableKey(key)) === null
-              ? { ...column, foreignKey: null }
-              : column;
+            if (!key) return column;
+            const target = this.#loaded.get(tableKey(key));
+            // An unloaded table must remain reachable for the next pass.
+            return target === undefined ||
+              target?.relation.columns.some((c) => c.name === key.column)
+              ? column
+              : { ...column, foreignKey: null };
           }),
         };
       }
@@ -354,7 +358,13 @@ export class SourceMetadata {
       if (key === null) return column;
       const target = this.#loaded.get(tableKey({ schema: key.schema, table: key.table }));
       if (target === undefined) missed({ schema: key.schema, table: key.table });
-      if (this.#checker.isAdmin || (target && target.access.level !== "none")) return column;
+      if (
+        this.#checker.isAdmin ||
+        (target &&
+          target.access.level !== "none" &&
+          target.relation.columns.some((c) => c.name === key.column))
+      )
+        return column;
       changed = true;
       return { ...column, foreignKey: null };
     });

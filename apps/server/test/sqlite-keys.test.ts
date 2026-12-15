@@ -98,6 +98,26 @@ it("retains a declared text-to-integer key, protects its name, and revives the s
     });
     await repair();
     expect((await runResult(viewer, runRoutes.question, request)).data).toEqual([["The account"]]);
+    for (const statement of [
+      "ALTER TABLE accounts RENAME COLUMN code TO replacement",
+      "ALTER TABLE accounts RENAME TO former_accounts",
+    ]) {
+      const writer = new DatabaseSync(world.samplePath);
+      try {
+        writer.exec(statement);
+      } finally {
+        writer.close();
+      }
+      await admin.ok(datasourceRoutes.sync, { params: { id: source } });
+      await world.server.services.jobs.runDue();
+      const gone = await runError(viewer, runRoutes.question, request);
+      expect.soft(gone.message).toContain("Ask an administrator to check the data model");
+      expect.soft(JSON.stringify(gone)).not.toMatch(/accounts|replacement/i);
+      const visible = (await tablesWithFields(analyst, source)).find((t) => t.name === "orders");
+      expect(visible?.fields.find((f) => f.id === field.id)?.foreignKey).toBeNull();
+      const detail = await runError(admin, runRoutes.question, request);
+      expect.soft(detail.message).toMatch(/accounts.*code.*missing/i);
+    }
   } finally {
     await world.stop();
   }

@@ -1832,8 +1832,9 @@ list checks both ends of each link in that part. A broken link to a table
 outside the reader's access contributes only to a count. An administrator
 can see stored references even to tables that are gone. A target named by
 a failed lookup still counts among the reads checked for access.
-An unavailable target gives a reader who cannot see it a request to
-have an administrator check the data model. A table read by id carries
+When a target table or column disappears, only administrators can see
+the saved reference. Other readers get the same request to have an
+administrator check the data model as for a hidden target. A table read by id carries
 its own link issues, independent of any list. The agents' `describe_table`
 marks each visible link with `usable`.
 
