@@ -130,6 +130,31 @@ describe("the words of a picture", () => {
   if (bar === undefined) throw new Error("No bar chart.");
   const { implementation, example } = bar;
 
+  it.each([
+    "Sales online = 5",
+    "curl(7) calls",
+    "see url(reports)",
+    "@import duty",
+    "control \u0000\u0008 characters",
+    '<image href="/tmp/file"/>',
+  ])("keeps ordinary words and escaped markup as text: %s", (name) => {
+    const result = fixtures.makeResult(
+      [
+        { name: "category", baseType: "string" },
+        { name: "total", baseType: "integer", kind: "aggregation" },
+      ],
+      [
+        [name, 4],
+        ["plain", 3],
+      ],
+    );
+    const written = picture(implementation, "bar", result, {}, "light", name);
+    expect(written.svg).toContain(escapeText(name));
+    expect(written.svg).not.toContain("\u0000");
+    expect(written.svg).not.toContain("\u0008");
+    expect(wellFormed(written.svg)).toEqual([]);
+  });
+
   it("writes text from a person or a database as text, never as markup", () => {
     const name = `Sales </text><script>alert(1)</script> & "more" \u0007'`;
     const written = picture(implementation, "bar", example.result, {}, "light", name);
@@ -256,6 +281,13 @@ describe("a visualization that draws itself", () => {
 
   it("is refused where what it writes would run or load something", async () => {
     for (const bad of [
+      '<image href="/tmp/image.png"/>',
+      '<image xlink:href="file:///tmp/image.svg"/>',
+      '<use href="/tmp/image.svg#id"/>',
+      '<pattern href="https://example.org/x"/>',
+      '<!DOCTYPE svg [<!ENTITY file SYSTEM "/tmp/x">]>',
+      '<style>@import "remote"</style>',
+      '<rect title=">" onload="run()"/>',
       '<script>alert("x")</script>',
       '<rect onclick="alert(1)" width="1" height="1"/>',
       '<image href="https://example.com/a.png" width="1" height="1"/>',

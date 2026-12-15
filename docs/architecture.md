@@ -4727,8 +4727,9 @@ settings, by the registry alone (`drawPicture`, `Visualization`'s
 
 The document says how it looks in presentation attributes alone: no
 style elements or attributes, no scripts, nothing that loads from
-elsewhere; text from a database or a person is escaped, and a picture
-that would run or load something is refused. The PNG is the SVG drawn
+elsewhere. Text is escaped and the assembled document drops characters
+XML forbids. The writer checks tags and attributes for active content
+and external resources, leaving words in labels alone. The PNG is the SVG drawn
 as an image from a `blob:` address on a canvas, which the content
 security policy's `img-src` allows for this alone
 ([Content security policy](#content-security-policy)); it is drawn in the fonts of the

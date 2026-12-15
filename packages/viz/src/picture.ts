@@ -222,17 +222,19 @@ export function drawPicture(
 
   const described = drawn.drawing.kind === "tile" ? spoken(drawn.drawing, say) : "";
   const description = [described, ...noticeTexts(notices), when].filter(Boolean).join(" ");
-  const svg = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${total}"`,
-    ` viewBox="0 0 ${width} ${total}" role="img"`,
-    ` font-family="${escapeText(STATIC_FONT)}" direction="ltr">`,
-    named === "" ? "" : `<title>${escapeText(named)}</title>`,
-    description === "" ? "" : `<desc>${escapeText(description)}</desc>`,
-    `<rect width="${width}" height="${total}" fill="${colors.card}"/>`,
-    ...parts,
-    "</svg>",
-  ].join("");
-  refuseActive(svg);
+  const svg = xmlText(
+    [
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${total}"`,
+      ` viewBox="0 0 ${width} ${total}" role="img"`,
+      ` font-family="${escapeText(STATIC_FONT)}" direction="ltr">`,
+      named === "" ? "" : `<title>${escapeText(named)}</title>`,
+      description === "" ? "" : `<desc>${escapeText(description)}</desc>`,
+      `<rect width="${width}" height="${total}" fill="${colors.card}"/>`,
+      ...parts,
+      "</svg>",
+    ].join(""),
+  );
+  checkPicture(svg);
   return { svg, description, width, height: total, notices };
 }
 
@@ -556,13 +558,17 @@ function withEllipsis(
  * the characters XML does not allow left out, so no text from a person or
  * a database can make a picture's markup, or break it.
  */
-export function escapeText(text: string): string {
-  return text
-    .replace(
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: these are the characters XML refuses.
-      /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
-      "",
-    )
+function xmlText(text: string): string {
+  return text.replace(
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: these are the characters XML refuses.
+    /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
+    "",
+  );
+}
+
+/** XML-safe text for a label or a quoted attribute. */
+export function escapeText(text: string) {
+  return xmlText(text)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
@@ -577,19 +583,32 @@ export function escapeText(text: string): string {
  * embedded image. Herceg writes none; a self-drawn visualization's SVG is
  * its own, so it is checked too.
  */
-function refuseActive(svg: string): void {
-  const active = [
-    /<script\b/i,
-    /<foreignObject\b/i,
-    /<!ENTITY/i,
-    /<!DOCTYPE/i,
-    /\son[a-z]+\s*=/i,
-    /@import/i,
-    /\b(?:xlink:)?href\s*=\s*["'](?!#|data:image\/(?:png|jpeg|webp);)/i,
-    /url\(\s*["']?(?!#)/i,
-  ];
-  const found = active.find((pattern) => pattern.test(svg));
-  if (found !== undefined) {
+export function checkPicture(svg: string): void {
+  // Read complete tags including quoted '>' characters. Only attribute names
+  // and values have meaning here. In particular, labels can discuss URLs.
+  const tags = /<([^<>"']|"[^"<]*"|'[^'<]*')*>/gy;
+  const attributes = /([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  for (let at = svg.indexOf("<"); at >= 0; at = svg.indexOf("<", tags.lastIndex)) {
+    tags.lastIndex = at;
+    const tag = tags.exec(svg)?.[0];
+    if (
+      !tag ||
+      /^<[!?]|^<\/?(?:[\w.-]+:)?(?:script|style|foreignObject|animate\w*|set)\b/i.test(tag)
+    )
+      refuse();
+    for (const [, key, double, single] of tag.matchAll(attributes)) {
+      const name = key?.split(":").pop() ?? "";
+      const value = double ?? single ?? "";
+      if (
+        /^on/i.test(name) ||
+        /^style$/i.test(name) ||
+        (/^href$/i.test(name) && !/^(?:#|data:image\/(?:png|jpeg|webp);base64,)/i.test(value)) ||
+        (/@import|url\(\s*["']?(?!#)|\\/i.test(value) && !/^aria-|^data-/i.test(name))
+      )
+        refuse();
+    }
+  }
+  function refuse(): never {
     throw new NoviError(
       "unsupported",
       "This visualization draws something a picture cannot hold, so it is not written as one.",
