@@ -1,6 +1,6 @@
 import { droppedRow, rowBytes } from "../batch-bytes.ts";
 import { BatchStream, CONFIRMED, RunControl, untilStopped } from "../run-control.ts";
-import type { DriverValue, RunHandle, RunOptions, RunRequest } from "../types.ts";
+import type { DriverValue, RunHandle, RunOptions, RunRequest, StatementPlace } from "../types.ts";
 import type { Channel } from "./channel.ts";
 import { GRACE_MS } from "./process.ts";
 import type { Statements } from "./protocol.ts";
@@ -8,6 +8,7 @@ import type { Statements } from "./protocol.ts";
 /** A statement lease survives cancellation until the interrupt or the process exit is confirmed. */
 export interface StatementLease {
   id: number;
+  place?: StatementPlace;
   pipe: Channel<Statements>;
   stop(abort: boolean): Promise<void>;
   release(): void;
@@ -43,7 +44,10 @@ export async function runHosted(
     // Nothing is sent to a host before its run has its first room.
     lease = await control.leased(
       () => acquire(control),
-      (unused) => unused.release(),
+      (unused) => {
+        unused.place?.giveBack();
+        unused.release();
+      },
     );
     control.throwIfStopped();
     const held = lease;

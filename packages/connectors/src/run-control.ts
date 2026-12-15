@@ -71,16 +71,8 @@ export class RunControl {
         return room.taken;
       },
       first: () => room.first(),
-      turn: async () => {
-        clearTimeout(this.#timer);
-        const from = Date.now();
-        try {
-          await room.turn();
-        } finally {
-          this.#deadline += Date.now() - from;
-          if (this.#reason === null && this.#timer !== undefined) this.#arm();
-        }
-      },
+      defer: () => room.defer?.(),
+      turn: () => this.waitForTurn(room.turn()),
       ask: (bytes) => room.ask(bytes),
       take: (bytes) => room.take(bytes),
     };
@@ -90,6 +82,18 @@ export class RunControl {
     }
     options.signal.addEventListener("abort", this.#onAbort, { once: true });
     if (Number.isFinite(options.timeoutMs) && options.timeoutMs >= 0) this.#arm();
+  }
+
+  /** The run's time does not pass while it waits for a source place or its first room. */
+  async waitForTurn(turn: Promise<void>): Promise<void> {
+    clearTimeout(this.#timer);
+    const from = Date.now();
+    try {
+      await turn;
+    } finally {
+      this.#deadline += Date.now() - from;
+      if (this.#reason === null && this.#timer !== undefined) this.#arm();
+    }
   }
 
   #arm(): void {
@@ -116,6 +120,7 @@ export class RunControl {
       const leased = await acquire();
       let first: boolean;
       try {
+        this.throwIfStopped();
         first = this.room.first();
       } catch (error) {
         await giveBack(leased);
@@ -123,6 +128,7 @@ export class RunControl {
       }
       if (first) return leased;
       await giveBack(leased);
+      this.throwIfStopped();
       await untilStopped(this.room.turn(), this);
     }
   }

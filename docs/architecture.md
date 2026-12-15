@@ -1583,9 +1583,15 @@ attempt is made to identify which statement caused the exit.
   host or to a host for its key alone, within the pool's `atOnce`.
   At most two extra hosts exist, with at most one for a key. A run
   on another pool waits for that key's member to be idle. An idle
-  member can change pools or keys once its process has exited. Waiting
-  uses the run's own time and holds no result room. A run waiting for
-  its first room gives back both its turn and its place in the host.
+  member can change pools or keys once its process has exited.
+- A wait for a host uses the run's own time. It keeps its place in
+  the host queue and counts against its person's limit. It gives back
+  its source place, pool turn and any offer of room, so ordinary work
+  can use all three. The group checks the key and the pool again when
+  the source queue admits the run. A wait for a first grant gives
+  back the source place, pool turn and host. Each queue remembers
+  the run's order while it waits there. Returning to the source queue
+  and waiting for room spend the same remaining time for a turn.
 
 #### Files and access
 
@@ -2425,9 +2431,10 @@ each person's runs are.
   run holding memory waits for what only a run waiting for memory can
   give. The line keeps the room it reached a run with from the runs
   behind it until that run takes it or leaves, never from a result that
-  grows. That wait is a wait for a turn, and only the time spent in it
-  counts as one: the time a driver takes to bring a connection (a source
-  whose connections are all busy) is the run's own time, so a run that
+  grows. A run waiting for a shared engine's turn, host or source
+  place leaves that line and returns in its original order. Waiting
+  for room counts as a wait for a turn. The time a driver takes to
+  bring a connection when all are busy is the run's own time. A run that
   waited long for a connection still has its turn's time to wait for
   room. At 4.25 MB a first grant, the
   default 256 MB holds 60 running statements before the next waits. As

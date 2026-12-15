@@ -1,6 +1,6 @@
 import { NoviError } from "@novi/core/engine";
 import { type RunControl, stoppedError } from "../run-control.ts";
-import type { ConnectContext, ReadReport } from "../types.ts";
+import type { ConnectContext, ReadReport, StatementPlace } from "../types.ts";
 import { type EngineHost, GRACE_MS } from "./process.ts";
 import type { Source } from "./protocol.ts";
 
@@ -126,7 +126,6 @@ const WAIT_MESSAGE =
 export class HostGroup {
   readonly #apart = new Map<number, { pool: SharedPool; slot: Slot }>();
   readonly #waiting = new Set<() => void>();
-
   readonly #ordinary = new Set<() => void>();
 
   /** A key may outlive its ten minutes in a cursor still open in its own process. */
@@ -140,54 +139,97 @@ export class HostGroup {
     return () => this.#ordinary.delete(check);
   }
 
-  #find(pool: SharedPool, key: string): Slot | undefined {
+  // Only select a member here. Replacing an idle process has to wait
+  // until both the pool and the source can give the run a place.
+  #member(pool: SharedPool, key: string): number | undefined {
+    for (const { slot, pool: owner } of this.#apart.values()) {
+      if (slot.key === key) return owner === pool || !slot.busy ? slot.member : undefined;
+    }
     let idle: number | undefined;
-    for (const entry of this.#apart.values()) {
-      if (entry.slot.key !== key) continue;
-      if (entry.pool === pool) return entry.slot;
-      if (entry.slot.busy) return;
-      idle = entry.slot.member;
-    }
-    for (let member = 1; idle === undefined && member <= MAX_APART; member++) {
+    for (let member = 1; member <= MAX_APART; member++) {
       const entry = this.#apart.get(member);
-      if (!entry) {
-        idle = member;
-        break;
-      }
-      if (!entry.slot.busy) idle = member;
+      if (!entry) return member;
+      if (!entry.slot.busy) idle ??= member;
     }
-    if (idle === undefined || pool.free === 0) return;
-    const closing = this.#apart.get(idle)?.slot.close(true);
-    const slot = new Slot(pool.start, pool.idleMs, idle, key, closing);
-    this.#apart.set(idle, { pool, slot });
+    return idle;
+  }
+
+  #slot(pool: SharedPool, member: number, key: string | undefined): Slot {
+    if (key === undefined) return pool.ordinary;
+    const entry = this.#apart.get(member);
+    if (entry?.pool === pool && entry.slot.key === key) return entry.slot;
+    const slot = new Slot(pool.start, pool.idleMs, member, key, entry?.slot.close(true));
+    this.#apart.set(member, { pool, slot });
     return slot;
   }
 
-  acquire(pool: SharedPool, control: RunControl, runId?: string): Promise<Slot> {
+  acquire(
+    pool: SharedPool,
+    control: RunControl,
+    runId?: string,
+    place?: StatementPlace,
+  ): Promise<Slot> {
     return new Promise((resolve, reject) => {
       const { context } = pool;
       let blocked = false;
+      let asking: AbortController | undefined;
       const waiting = (apart: boolean) => {
         if (runId === undefined || blocked === apart) return;
         blocked = apart;
         context.waitingForEngine?.(runId, apart ? WAIT_MESSAGE : undefined);
       };
+      const leave = () => {
+        this.#waiting.delete(admit);
+        asking?.abort();
+        waiting(false);
+      };
       const admit = () => {
         const key = runId === undefined ? undefined : context.engineKey?.(runId);
-        const slot = key === undefined ? pool.ordinary : this.#find(pool, key);
-        waiting(!slot);
-        if (!slot || pool.free === 0) return;
+        const member = key === undefined ? 0 : this.#member(pool, key);
+        if (member === undefined || pool.free === 0) {
+          // Stay in this queue, in order. An offer in either other queue
+          // must not block a run that can use it now.
+          asking?.abort();
+          place?.giveBack();
+          control.room.defer?.();
+          waiting(member === undefined);
+          return;
+        }
+        waiting(false);
+        if (asking) return;
+        if (place) {
+          const attempt = new AbortController();
+          const turn = place.take(attempt.signal);
+          if (turn) {
+            control.room.defer?.();
+            asking = attempt;
+            const retry = () => {
+              asking = undefined;
+              if (!control.reason) admit();
+            };
+            control.waitForTurn(turn).then(retry, (error) => {
+              if (attempt.signal.aborted) return retry();
+              leave();
+              off();
+              reject(error);
+            });
+            return;
+          }
+        }
         this.#waiting.delete(admit);
         off();
+        const slot = this.#slot(pool, member, key);
         pool.free--;
         slot.reserve();
+        // A run already asking the source for a place may have lost its
+        // member or the pool's last turn to this run.
+        if (this.#waiting.size) queueMicrotask(() => this.#reconsider());
         resolve(slot);
       };
       this.#waiting.add(admit);
       const off = control.onStop((reason) => {
-        this.#waiting.delete(admit);
         if (blocked && reason === "timeout") control.timeoutMessage = WAIT_MESSAGE;
-        waiting(false);
+        leave();
         reject(stoppedError(reason));
       });
       if (!control.reason) admit();
@@ -196,13 +238,17 @@ export class HostGroup {
 
   release(pool: SharedPool): void {
     pool.free++;
+    this.#reconsider();
+  }
+
+  #reconsider(): void {
     for (const admit of this.#waiting) admit();
   }
 
   /** Reconsider waiting turns when a place or the keys on leases change. */
   changed(): void {
     for (const check of this.#ordinary) check();
-    for (const admit of this.#waiting) admit();
+    this.#reconsider();
   }
 
   async close(pool: SharedPool): Promise<void> {
@@ -216,5 +262,6 @@ export class HostGroup {
       );
     }
     await Promise.all(closing);
+    this.#reconsider();
   }
 }

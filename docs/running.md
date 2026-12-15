@@ -357,8 +357,11 @@ statement already has a process of its own.
   the same account could end three shared hosts, one on each server.
   Restarting a server clears its record.
 - The source's statement limit and “Queries at once” still apply.
-  When both extra hosts are busy a run can wait for one within its
-  query or download time. An idle host can be replaced at once.
+  When both extra hosts are busy a run waits for one within its
+  query or download time. The wait uses one of the account’s own
+  places. It holds no place at the source, pool connection or room
+  for results, so other accounts can use the spare capacity. An
+  idle host can be replaced at once.
   Allow for up to **9 GiB** in resident thresholds for one DuckDB
   pool at the defaults, or **6 GiB** for one synced copy, plus
   headroom for spikes. Each process has its own memory and disk

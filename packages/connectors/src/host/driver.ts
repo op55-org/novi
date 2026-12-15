@@ -10,6 +10,7 @@ import type {
   RunOptions,
   RunRequest,
 } from "../types.ts";
+import { restarted } from "./channel.ts";
 import { type EngineHost, GRACE_MS, HostLauncher, IDLE_MS } from "./process.ts";
 import type { ServerCalls, Session, Source } from "./protocol.ts";
 import { runHosted, type StatementLease, stopStream } from "./run.ts";
@@ -137,7 +138,7 @@ class HostedConnection implements Connection {
     control.throwIfStopped();
     const shared = this.#shared;
     let slot: Slot;
-    if (shared) slot = await shared.hosts.acquire(shared, control, options?.runId);
+    if (shared) slot = await shared.hosts.acquire(shared, control, options?.runId, options?.place);
     else if (this.#pool) {
       slot = await this.#pool.acquire(control);
       slot.reserve();
@@ -166,6 +167,7 @@ class HostedConnection implements Connection {
       host = await untilStopped(opening, control);
       // A stop after resolution may already have given back this turn.
       control.throwIfStopped();
+      if (!host.available) throw restarted();
     } catch (error) {
       opening.then(give, give);
       throw error;
@@ -206,6 +208,7 @@ class HostedConnection implements Connection {
       host,
       id,
       pipe: host.pipe,
+      place: shared ? options?.place : undefined,
       release,
       stop: (abort) => (abort && this.#pool ? host.kill() : stopStream(host, id, abort)),
     };

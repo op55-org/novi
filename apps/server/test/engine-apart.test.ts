@@ -1,4 +1,4 @@
-import { hostedDriver } from "@novi/connectors";
+import { createConnectContext, hostedDriver, type RunOptions } from "@novi/connectors";
 import {
   dashboardRoutes,
   datasourceRoutes,
@@ -12,6 +12,8 @@ import {
 } from "@novi/core";
 import { postgres } from "@novi/sql";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { ResultMemory } from "../src/pipeline/memory.ts";
+import { ServerRoom, WaitBudget } from "../src/pipeline/room.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { countingState, createCountingDriver } from "./support/counting-driver.ts";
 import { addOwnedQuestion } from "./support/dashboards.ts";
@@ -22,12 +24,21 @@ import { answer, makeLink, sharing } from "./support/public-links.ts";
 import { rawRequest, runEvents } from "./support/sample-world.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
+const waiting = new Set<string>();
 const holds = createHolds();
 const driver = holds.driver(
   hostedDriver(createCountingDriver(countingState()), {
     entry: new URL("./support/ending-engine.ts", import.meta.url),
     languages: [],
-    configure: () => ({ atOnce: 4 }),
+    configure: (_, context) => {
+      const tell = context.waitingForEngine;
+      context.waitingForEngine = (id, message) => {
+        if (message) waiting.add(id);
+        else waiting.delete(id);
+        tell?.(id, message);
+      };
+      return { atOnce: 4 };
+    },
   }),
 );
 let server: TestServer;
@@ -177,6 +188,168 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
       expect(await ask(a, "starter")).not.toBe(ordinary);
     },
   );
+
+  it("keeps a source place free for ordinary work while a third person waits for a host apart", async () => {
+    const params = { id: source };
+    const { revision } = await a.ok(datasourceRoutes.get, { params });
+    await a.ok(datasourceRoutes.update, { params, body: { statementLimit: 3, revision } });
+    const d = await server.addUser(a, { name: "Dan", email: "dan@example.com" });
+    await beside([b, c], async () => {
+      expect(await ask(a, "restart_marker")).toBe("restarted");
+    });
+    const { gate } = server.services.pipeline;
+    let pending: ReturnType<typeof ask> | undefined;
+    try {
+      await beside([a, b], async () => {
+        pending = ask(c, "waiting");
+        await inRounds(
+          () => waiting.size,
+          (n) => n === 1,
+          "No host wait",
+        );
+        expect(gate.running(`source:${source}`)).toBe(2);
+        expect(await ask(d, "ordinary")).toBeTypeOf("number");
+        expect(waiting.size).toBe(1);
+      });
+    } finally {
+      await pending;
+    }
+    expect(waiting.size).toBe(0);
+    expect(gate.running(`source:${source}`)).toBe(0);
+  });
+
+  it.each(["cancel", "close", "admit"] as const)(
+    "returns the source place while waiting for room and rechecks it after the offer (%s)",
+    async (end) => {
+      const { gate } = server.services.pipeline;
+      const controller = new AbortController();
+      const { signal } = controller;
+      const acquire = (userId: string) =>
+        gate.enter({ userId, source: { id: source, limit: 1 }, workClass: "question" }, { signal });
+      const place = await acquire("first");
+      const memory = new ResultMemory(100, 60_000);
+      const held = await memory.reserve(null, 100, signal);
+      const room = new ServerRoom({
+        memory,
+        person: "first",
+        cap: 100,
+        signal,
+        budget: new WaitBudget(60_000),
+        deadline: () => Infinity,
+        turnBy: performance.now() + 60_000,
+        pause: () => () => {},
+      });
+      const connection = await driver.connect(
+        {},
+        { ...createConnectContext(), engineKey: () => "first" },
+      );
+      const work = connection.run(
+        { kind: "ok" },
+        { runId: "first", signal, timeoutMs: 30_000, room, place },
+      );
+      let other: (() => void) | undefined;
+      const key = `source:${source}`;
+      try {
+        await inRounds(
+          () => memory.waiting,
+          (n) => n === 1,
+          "No room wait",
+        );
+        expect(gate.running(key)).toBe(0);
+        expect(gate.running("user:first")).toBe(1);
+        other = await acquire("second");
+        held.release();
+        await inRounds(
+          () => gate.waiting(key),
+          (n) => n === 1,
+          "No source wait",
+        );
+        expect(memory.waiting + memory.held).toBe(0);
+        if (end === "admit") {
+          other();
+          const handle = await work;
+          expect(memory.held).toBe(100);
+          expect(gate.running(key)).toBe(1);
+          await handle.batches[Symbol.asyncIterator]().return?.();
+        } else {
+          const result = expect(work).rejects.toMatchObject({
+            code: end === "close" ? "datasource-unavailable" : "query-cancelled",
+          });
+          // Include the race where the source queue has already given out the place.
+          if (end === "cancel") {
+            other();
+            controller.abort();
+          } else await connection.close();
+          await result;
+        }
+      } finally {
+        held.release();
+        other?.();
+        await Promise.allSettled([work, connection.close()]);
+        place();
+        room.release();
+      }
+      expect(gate.running(key) + gate.waiting(key) + gate.running("user:first")).toBe(0);
+      expect(memory.held + memory.waiting).toBe(0);
+    },
+  );
+
+  it("gives up an offered first room while waiting for a displaced host apart", async () => {
+    const memory = new ResultMemory(100, 60_000);
+    const signal = new AbortController().signal;
+    const earlier = await memory.reserve("earlier", 100, signal);
+    const room = new ServerRoom({
+      memory,
+      person: "c",
+      cap: 100,
+      signal,
+      budget: new WaitBudget(60_000),
+      deadline: () => Infinity,
+      turnBy: performance.now() + 60_000,
+      pause: () => () => {},
+    });
+    const connection = await driver.connect(
+      {},
+      {
+        ...createConnectContext(),
+        engineKey: (id) => id,
+      },
+    );
+    const run = (runId: string, extra: Partial<RunOptions> = {}) =>
+      connection.run({ kind: "ok" }, { runId, signal, timeoutMs: 30_000, ...extra });
+
+    const pending = run("c", { room });
+    let behind: ReturnType<ResultMemory["firstPlace"]> | undefined;
+    try {
+      await inRounds(
+        () => memory.waiting,
+        (n) => n === 1,
+        "No room wait",
+      );
+      const first = await run("a");
+      await run("b");
+      earlier.release();
+      await inRounds(
+        () => waiting.size,
+        (n) => n === 1,
+        "No host wait",
+      );
+      expect(memory.held).toBe(0);
+      behind = memory.firstPlace("behind", 100);
+      const other = behind.take();
+      expect(other).not.toBeNull();
+      other?.release();
+      await first.batches[Symbol.asyncIterator]().return?.();
+      await pending;
+      expect(memory.held).toBe(100);
+    } finally {
+      earlier.release();
+      behind?.leave();
+      await Promise.allSettled([pending, connection.close()]);
+      room.release();
+    }
+    expect(memory.held + memory.waiting).toBe(0);
+  });
 
   it("sets every runner apart, so B fails once and C never fails as A repeats", async () => {
     const log = server.logs.lines.length;
