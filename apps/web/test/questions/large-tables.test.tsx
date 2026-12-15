@@ -1104,6 +1104,49 @@ describe("a pivot the row limit cut", () => {
     expect(expired.words).toContain("These rows are out of date.");
     expect(expired.button?.textContent).toBe("Refresh");
   });
+  it.each(["stale revision", "lost access", "unreachable window"])(
+    "handles %s between pivot pages as it does between table pages",
+    async (change) => {
+      const { api, windows } = tickets();
+      openQuestion(api, `/question/${ID}`);
+      await idsShown();
+      await waitFor(() =>
+        expect(windows.asked.filter((a) => a.window.part === "pivot").length).toBeGreaterThan(1),
+      );
+      const revision = api.questions.get(ID)?.revision ?? 0;
+      const far =
+        "The data source cannot reach these rows from the last ones read. Scroll to them from the rows above, sort the other way, or filter the table.";
+      if (change === "stale revision") api.saveAsSomeoneElse(ID, { name: "Tickets, renamed" });
+      else if (change === "lost access")
+        api.tables = [{ ...orders, access: { level: "none", rowsLimited: false } }];
+      else windows.fail(new NoviError("invalid-request", far, { details: { reading: "too-far" } }));
+      const scroller = (await answerRegion()).querySelector<HTMLElement>(".hg-scroller");
+      if (!scroller) throw new Error("No scroller.");
+      scroller.scrollTop = 1500 * 40;
+      fireEvent.scroll(scroller);
+      const notice = await noticeShown();
+      if (change === "unreachable window") {
+        expect(notice.words).toBe(far);
+        expect(notice.button).toBeNull();
+        return;
+      }
+      expect(notice.words).toBe("These rows are out of date.");
+      expect(notice.button?.textContent).toBe("Refresh");
+      if (change === "lost access") {
+        await lineSays(/^You do not have access to the data this reads\. Ask an administrator/);
+      } else {
+        if (notice.button) fireEvent.click(notice.button);
+        await waitFor(() =>
+          expect(
+            api.windowCalls.some(
+              ({ body }) => body?.revision === revision + 1 && body?.reading === null,
+            ),
+          ).toBe(true),
+        );
+        await idsShown();
+      }
+    },
+  );
   it("disowns a late sort while a second sort answers", async () => {
     const { api, windows } = tickets();
     openQuestion(api, `/question/${ID}`);
