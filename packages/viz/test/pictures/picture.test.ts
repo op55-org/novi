@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
 import {
   builtinVisualizations,
+  checkPicture,
   createVisualizationRegistry,
   drawPicture,
   drawsAsPicture,
@@ -122,6 +123,66 @@ describe("a picture of what a chart draws besides one series a measure", () => {
     expect(() => picture(pivot, "pivot", fixtures.latestOrderByChannelAndCategory(), {})).toThrow(
       /A table is not written as a picture/,
     );
+  });
+});
+
+describe("static picture markup", () => {
+  const svg = "http://www.w3.org/2000/svg";
+  const html = "http://www.w3.org/1999/xhtml";
+  const xlink = "http://www.w3.org/1999/xlink";
+  it.each([
+    ...["iframe", "img", "meta", "object", "embed", "video", "form"].flatMap((tag) => [
+      `<h:${tag} xmlns:h="${html}" src="https://example.org"/>`,
+      `<${tag} xmlns="${html}" src="https://example.org"/>`,
+    ]),
+    "<unknown/>",
+    `<s:rect xmlns:s="${svg}"/>`,
+    `<rect xmlns="${html}"/>`,
+    `<g xmlns:xlink="${html}"/>`,
+    `<g xmlns:other="${xlink}"/>`,
+    `<g xmlns="${xlink}"/>`,
+    `<g xmlns:xlink="${svg}"/>`,
+    '<g xmlns="http://www.w3.org/2000/svg/"/>',
+    '<rect xmlns = "http://www.w3.org/1999/xht&#109;l"/>',
+  ])("refuses elements and namespaces outside a static drawing: %s", (element) => {
+    expect(() => checkPicture(`<svg xmlns="${svg}">${element}</svg>`)).toThrow(/cannot hold/);
+  });
+  it("leaves discussion of markup in a label alone", () => {
+    checkPicture(
+      `<svg xmlns="${svg}" xmlns:xlink="${xlink}"><text y="20">&lt;script&gt; url(x) href=y @import</text><g aria-label="see url(reports) @import onload=x"><rect width="4" height="4"/></g></svg>`,
+    );
+  });
+  it("uses only static elements across the registry and map layers", () => {
+    const elements = new Set<string>();
+    const grids = new Set<string>();
+    for (const { definition, implementation, example } of examples) {
+      const variants: StoredSettings[] = [example.settings ?? {}];
+      if (definition.id === "map") {
+        for (const size of [null, "count"])
+          for (const color of [null, "city"])
+            for (const showBaseMap of [true, false])
+              variants.push({ size, color, showBaseMap, name: "city", legend: "top" });
+      }
+      for (const settings of variants) {
+        const { drawing } = drawWith(implementation, definition.id, example.result, settings, {
+          timeZone: example.result.timeZone,
+          locale: "en",
+          width: PICTURE_SIZE.width,
+          height: PICTURE_SIZE.height,
+          mode: "static",
+          theme: "light",
+        });
+        if (!drawsAsPicture(drawing)) {
+          grids.add(drawing.kind);
+          continue;
+        }
+        const { svg } = picture(implementation, definition.id, example.result, settings);
+        for (const [, name] of svg.matchAll(/<([^/\s>]+)/g)) if (name) elements.add(name);
+      }
+    }
+    expect(grids).toEqual(new Set(["grid", "pivot"]));
+    expect(elements).toContain("svg");
+    for (const name of elements) expect(() => checkPicture(`<${name}/>`), name).not.toThrow();
   });
 });
 

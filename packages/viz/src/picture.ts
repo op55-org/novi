@@ -578,29 +578,55 @@ export function escapeText(text: string) {
     .replaceAll("'", "&#39;");
 }
 
-/**
- * Refuses a picture that could run something or load something when
- * opened: scripts, event attributes, embedded HTML, style sheets that
- * import, entities, and links anywhere but inside the document or to an
- * embedded image. Herceg writes none; a self-drawn visualization's SVG is
- * its own, so it is checked too.
- */
+// The vocabulary of Herceg's static SVG renderer and Novi's picture writer.
+const pictureElements = new Set([
+  "svg",
+  "title",
+  "desc",
+  "defs",
+  "clipPath",
+  "g",
+  "rect",
+  "path",
+  "circle",
+  "line",
+  "text",
+  "tspan",
+  "linearGradient",
+  "stop",
+  "image",
+]);
+
+/** Check the markup of a static picture before download or rasterization. */
 export function checkPicture(svg: string): void {
-  // Read complete tags including quoted '>' characters. Only attribute names
-  // and values have meaning here. In particular, labels can discuss URLs.
-  const tags = /<([^<>"']|"[^"<]*"|'[^'<]*')*>/gy;
-  const attributes = /([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-  for (let at = svg.indexOf("<"); at >= 0; at = svg.indexOf("<", tags.lastIndex)) {
-    tags.lastIndex = at;
-    const tag = tags.exec(svg)?.[0];
-    if (
-      !tag ||
-      /^<[!?]|^<\/?(?:[\w.-]+:)?(?:script|style|foreignObject|animate\w*|set)\b/i.test(tag)
-    )
-      refuse();
-    for (const [, key, double, single] of tag.matchAll(attributes)) {
-      const name = key?.split(":").pop() ?? "";
-      const value = double ?? single ?? "";
+  // Read one tag at a time, including quoted '>' characters. Text between
+  // tags and labels can describe markup without becoming markup themselves.
+  const element = /<\/?([A-Za-z]+)(?=[\s/>])/y;
+  const attribute = /\s+([\w:.-]+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/y;
+  const end = /\s*\/?>/y;
+  for (let at = svg.indexOf("<"); at >= 0; at = svg.indexOf("<", end.lastIndex)) {
+    element.lastIndex = at;
+    const tag = element.exec(svg)?.[1];
+    if (!tag || !pictureElements.has(tag)) refuse();
+    end.lastIndex = element.lastIndex;
+    for (;;) {
+      attribute.lastIndex = end.lastIndex;
+      if (end.test(svg)) break;
+      const match = attribute.exec(svg);
+      if (!match?.[1]) refuse();
+      end.lastIndex = attribute.lastIndex;
+      const key = match[1];
+      const value = match[2] ?? match[3] ?? "";
+      if (key === "xmlns") {
+        if (value !== "http://www.w3.org/2000/svg") refuse();
+        continue;
+      }
+      if (key === "xmlns:xlink") {
+        if (value !== "http://www.w3.org/1999/xlink") refuse();
+        continue;
+      }
+      if (key.includes(":") && key !== "xlink:href") refuse();
+      const name = key === "xlink:href" ? "href" : key;
       if (
         /^on/i.test(name) ||
         /^style$/i.test(name) ||
