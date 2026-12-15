@@ -290,6 +290,15 @@ describe("dividing a source's limit", () => {
     expect(settle(5, caps, demands, given, [2, 4], "me").question).toBe(2);
   });
 
+  it("hands the next contested place to the oldest run even above its server's share", () => {
+    const caps = classCaps(3, 1);
+    const demands = [demand("busy", 3, 1_000), demand("other", 2, 2_000)];
+    const given = allocate(3, caps, demands);
+    expect(given).toEqual([2, 1]);
+    expect(settle(3, caps, demands, given, [2, 0], "busy").question).toBe(3);
+    expect(settle(3, caps, demands, given, [2, 0], "other").question).toBe(0);
+  });
+
   it("hands a place nobody holds to the server the division serves first", () => {
     const caps = classCaps(5, 1);
     // Server x holds more than its part; y and z each hold one of the two they are owed.

@@ -2871,21 +2871,26 @@ the database's default) holding the source's advisory lock, after reading
 the others'. Waiting for the lock is limited to 2 seconds; a rebalance
 that waits longer is given up and tried again a poll interval later.
 
-- **The division.** The limit is divided among the servers that want
-  places, the same way by each: one place at a time to the server holding
-  fewest, and among equals to the one whose run has waited longest (as
-  whole milliseconds, the same number in every server's division), within
-  the class caps. A server takes only places no other server holds, and of
-  those only what a hand-out in the division's order gives it among the
-  servers holding fewer than their part, so a place a server lets go goes
-  to the server first owed it, and two servers owed more never both leave
-  it idle for the other.
-- **Giving back.** A server holds what its statements use and up to its
-  part. One holding more than its part gives the rest back at once, and
-  the rest of what it runs as each statement ends; one whose place falls
-  idle gives it back after 100 ms. While another server wants more than it
-  holds, each statement that ends here starts the division again before
-  anything starts on the place it left.
+- **The division.** Each server computes which classes have room
+  within their caps, assigning places one at a time to the server
+  holding fewest, then by longest wait. Within a class the oldest
+  eligible request goes first, even if its server already holds more
+  than an equal share. Only the first eligible request on each server
+  is published. Where several servers compete for a class, each round
+  settles one free place in that class and the next round compares
+  the updated heads. There can be an extra database round trip for
+  each contested place.
+- **Order.** On one server a counter orders arrivals. Across servers
+  the comparison uses the arrivals visible under the lock, translated
+  from each server's elapsed time to the database clock in whole
+  milliseconds. The server id breaks ties. A run waiting for a pool
+  turn, a host or a first grant of room gives up its place. Once it
+  can use one again it asks with its original arrival time. A grant
+  already made before the return was visible stands.
+- **Giving back.** A server keeps the places its statements use.
+  When another server wants more or a local run waits, a statement
+  ending starts a round before that place is reused. A place left
+  idle is given back after 100 ms.
 - **A row says what its server's runs want.** A server divides one source
   one round at a time. A run that arrives or leaves while a round is under
   way starts another as soon as that one commits, and a server stops

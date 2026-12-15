@@ -20,17 +20,10 @@ import type { Logger } from "../platform/logger.ts";
  * | `download` | The limit less the places kept for questions (`reservedFor`) |
  * | `maintenance` | `maintenancePerSource`, within what downloads may hold, and never the last place |
  *
- * **Division.** `allocate` divides the limit among the servers that want
- * places, one place at a time to whichever server holds the fewest so far,
- * and among equals to the one whose run has waited longest; a server
- * wanting fewer than its equal part leaves the rest to others. Each server
- * computes the division from what all of them want, as written in the
- * database, and takes only places no other server holds, handed out in the
- * division's order to the servers holding fewer than their part
- * (`settle`): a server never lets go of a place a statement is using, so a
- * server whose part shrinks gives places back as its statements end, and
- * the server first owed them takes them then, before a server over its part
- * can take them again.
+ * **Division.** `allocate` bounds each class of work. In `settle`, a
+ * contested place within a class goes to the server with the oldest
+ * eligible request. A server never lets go of a place its statement is
+ * using and takes only places no other server holds.
  *
  * In embedded mode there is one server, and the same division is made in
  * memory (`LocalPlaces`). In PostgreSQL mode each server keeps its part in
@@ -167,12 +160,10 @@ function handOut(
  * of the places no server holds, those handed to it. `demands` are every
  * server's, `given` the division of them (`allocate`), and `holding` what
  * each holds now: the others as their rows say, `me` what it runs. The
- * places no server holds go one at a time, in the division's order
- * (`handOut`), to demands holding fewer than the division gives them, so
- * that two servers owed more never both leave one for the other while a
- * third holds more than its part. Every server computes the same hand-out
- * from the same rows; a server takes only places nobody holds, so the
- * servers together never hold more than the limit. Never less than what it
+ * free places are handed out by class within the division. Where
+ * servers compete in one class only their first requests are known,
+ * so grant one contested place at a time. Every server computes the same
+ * hand-out from the same rows. Never less than what the server
  * runs.
  */
 export function settle(
@@ -192,6 +183,35 @@ export function settle(
     counts,
     (index) => (counts[index] as number) < (given[index] as number),
   );
+  // The division decides which classes have room. Within a class give a
+  // newly free place to the oldest eligible head, even when its server
+  // already runs more than an equal share. Only the head is published,
+  // so ask for the next one before assigning another contested place.
+  if (free > 0)
+    for (const workClass of WORK_CLASSES) {
+      let first: Demand | undefined;
+      let contenders = 0;
+      let available = false;
+      for (const [index, entry] of demands.entries()) {
+        if (entry.workClass !== workClass) continue;
+        const used = holding[index] as number;
+        if ((counts[index] as number) > used) available = true;
+        if (entry.wanted <= used || entry.waitingSince === null) continue;
+        contenders++;
+        if (
+          !first ||
+          entry.waitingSince < (first.waitingSince ?? Infinity) ||
+          (entry.waitingSince === first.waitingSince && entry.server < first.server)
+        )
+          first = entry;
+      }
+      if (available && contenders > 1) {
+        for (const [index, entry] of demands.entries()) {
+          if (entry.workClass === workClass)
+            counts[index] = (holding[index] as number) + (entry === first ? 1 : 0);
+        }
+      }
+    }
   const held = noneByClass();
   for (const [index, demand] of demands.entries()) {
     if (demand.server === me) held[demand.workClass] += counts[index] as number;
@@ -309,6 +329,8 @@ interface SharedSource {
   published: ByClass | null;
   /** What the latest rebalance took as wanted at its snapshot, under way or done. */
   asked: ByClass | null;
+  /** Heads at the snapshot. A return can change the order without changing demand. */
+  heads: SourceDemand["waitingSince"] | null;
   /** What `held` last answered for the source, so the gate is told when that changes. */
   told: ByClass;
   /**
@@ -434,6 +456,7 @@ export class SharedPlaces implements Places {
         retry: null,
         published: null,
         asked: null,
+        heads: null,
         told: noneByClass(),
         epochs: new Map(),
         contended: false,
@@ -442,7 +465,7 @@ export class SharedPlaces implements Places {
     }
     const ended = total(demand.running) < total(source.demand.running);
     source.demand = demand;
-    if (ended && source.contended && !this.#stopped) {
+    if (ended && (source.contended || total(demand.waiting) > 0) && !this.#stopped) {
       source.capped = minOf(source.capped, demand.running);
       source.capOwner = {};
       this.#rebalance(demand.id);
@@ -522,7 +545,9 @@ export class SharedPlaces implements Places {
       (c) =>
         waiting[c] > 0 &&
         wanted[c] > Math.max(source.held[c], running[c]) &&
-        (asked === null || asked[c] !== wanted[c]),
+        (asked === null ||
+          asked[c] !== wanted[c] ||
+          source.heads?.[c] !== source.demand.waitingSince[c]),
     );
     // A row saying it wants more than it does, beyond what it holds, keeps others from room.
     const overstates =
@@ -615,6 +640,7 @@ export class SharedPlaces implements Places {
     const me = this.#membership.id;
     const before = { ...source.held };
     const publishedBefore = source.published;
+    const headsBefore = source.heads;
     const owner = {};
     const lift = () => {
       if (source.capOwner !== owner) return;
@@ -636,7 +662,7 @@ export class SharedPlaces implements Places {
             .select({
               engine: dataSources.engine,
               statementLimit: dataSources.statementLimit,
-              now: sql<string>`(extract(epoch from now()) * 1000)::float8`,
+              now: sql<string>`(extract(epoch from clock_timestamp()) * 1000)::float8`,
               // By the database's clock, in this statement: a server whose clocks did not
               // see time pass (it was suspended) learns here that its row lapsed.
               current: sql<boolean>`exists (select 1 from ${servers} where ${servers.id} = ${me} and ${servers.expiresAt} > now())`,
@@ -645,6 +671,9 @@ export class SharedPlaces implements Places {
             .where(eq(dataSources.id, id));
           if (!row) return null;
           if (!row.current) throw new Lapsed();
+          // Pair a database reading taken after the lock with our monotonic
+          // clock before any further round trips. Lock time is not queue age.
+          const elapsed = performance.now();
           const limit = this.#limitOf(row.engine, row.statementLimit);
           const caps = classCaps(limit, this.#maintenancePerSource);
           // From here a round asked for needs a round of its own: what asked for it may come
@@ -671,7 +700,6 @@ export class SharedPlaces implements Places {
           source.capped = running;
           source.capOwner = owner;
           const nowEpoch = Number(row.now);
-          const elapsed = performance.now();
           const starts = new Set(Object.values(demand.waitingSince));
           for (const since of source.epochs.keys()) {
             if (!starts.has(since)) source.epochs.delete(since);
@@ -685,6 +713,7 @@ export class SharedPlaces implements Places {
             return epoch;
           });
           source.asked = wantedOf(demand);
+          source.heads = demand.waitingSince;
           const demands: Demand[] = [
             ...mine,
             ...others.map((other) => ({
@@ -706,6 +735,9 @@ export class SharedPlaces implements Places {
             ...others.map((other) => other.held),
           ];
           const held = settle(limit, caps, demands, given, holding, me);
+          for (const c of WORK_CLASSES) {
+            if (held[c] > running[c]) target[c] = Math.max(target[c], held[c]);
+          }
           source.contended = others.some((other) => other.wanted > other.held);
           written = held;
           for (const entry of mine) {
@@ -768,7 +800,9 @@ export class SharedPlaces implements Places {
     const unmet = WORK_CLASSES.some((c) => outcome.held[c] < outcome.wanted[c]);
     const wantsChanged =
       publishedBefore === null ||
-      WORK_CLASSES.some((c) => outcome.wanted[c] !== publishedBefore[c]);
+      WORK_CLASSES.some(
+        (c) => outcome.wanted[c] !== publishedBefore[c] || headsBefore?.[c] !== source.heads?.[c],
+      );
     const wantsLess =
       publishedBefore !== null && WORK_CLASSES.some((c) => outcome.wanted[c] < publishedBefore[c]);
     this.#tell(id, source);
