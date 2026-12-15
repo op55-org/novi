@@ -338,6 +338,9 @@ until an administrator reviews and publishes each one again.
   and tags before using any observation. An interruption requires a retry.
   SQL that fails or yields no columns prevents publication. An observation
   never edits the question or substitutes remembered columns for a failure.
+  Only the fresh result supplies names and kinds. Assign its builder keys
+  as on a signed-in rerun, so a review cannot move a saved reference to
+  another output.
   A variable shows its name, kind, field and alias when bound, type,
   operator, whether it takes multiple values, whether a value is required
   and its default. For each added
@@ -1061,7 +1064,8 @@ question whose outputs it needs, once before running and once after
 closing the cursor. The graph admits at most 32 saved questions. Both
 descriptions use the same rendered SQL, tags and bound values as the
 statement, on the same connection lease, inside the same authorization,
-source limit and deadline. They ask for no result rows. Where a dialect
+source limit and deadline. Pivot parts, scheduled reports and their CSV
+attachments use these checks too. The descriptions ask for no result rows. Where a dialect
 replaces an outer limit with zero it drops only the bindings of the
 replaced clause. A count that reads no column needs no check unless
 even unused duplicates can prevent the engine from reading the rows.

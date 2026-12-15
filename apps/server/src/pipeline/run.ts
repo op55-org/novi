@@ -225,6 +225,8 @@ export type RunSource = { type: "question"; questionId: string } | { type: "quer
 
 /** One run, as an operation describes it. */
 export interface RunSpec {
+  /** A publication observes fresh SQL. Use the saved keys solely to prevent assigning one to another output. */
+  reviewKeys?: readonly QueryColumn[];
   /** Only a public card sets this. SQL is sent intact, then projected before sharing the result. */
   confirmed?: readonly string[];
   kind: RunKind;
@@ -2855,7 +2857,7 @@ function nativeName(name: string, index: number): string {
 function nativeColumns(collected: Collected, context: RunContext): ResultColumn[] {
   const { keys, retired } = nativeNames(
     collected.columns.map((c) => c.name),
-    context.question?.resultColumns ?? [],
+    context.question?.resultColumns ?? context.spec.reviewKeys ?? [],
     context.dialect,
   );
   if (retired.length) context.retiredNames = retired;

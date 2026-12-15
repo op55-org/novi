@@ -3,6 +3,7 @@ import {
   col,
   type JoinSource,
   type NativeQuery,
+  publicLinkRoutes,
   type Query,
   questionRoutes,
   ROOT_COLLECTION_ID,
@@ -259,21 +260,51 @@ it("withholds a confirmed SQL output when ClickHouse gives its name to an added 
   expect(await guest()).toBe("This question cannot be shown.");
 }, 60_000);
 
-it("keeps the ClickHouse names seen at review across a refresh and a shared answer", async (ctx) => {
+it("refuses a fresh review that would move a builder's ClickHouse name to the other table", async (ctx) => {
   const source = world.sources.get("clickhouse");
   if (!source) return ctx.skip("No ClickHouse server");
   const { id, replace } = source;
   await replace(single);
+  const sql = await save("One side", native(id, repeated));
+  await runResult(world.admin, runRoutes.question, ask(sql));
+  const builder = await save("Original sum", built(id, sql, sum("orders")));
+  expect(result(await run(builder))?.data).toEqual([[300]]);
+  await replace({ ...single, orders: returns });
+  expect(failure(await run(builder))?.code).toBe("invalid-query");
+  await world.admin.fails(
+    publicLinkRoutes.preview,
+    {
+      body: { kind: "question", id: builder },
+    },
+    "invalid-query",
+  );
+}, 60_000);
+
+it("keeps the ClickHouse names seen at review across a refresh and a shared answer", async (ctx) => {
+  const source = world.sources.get("clickhouse");
+  if (!source) return ctx.skip("No ClickHouse server");
+  const { id, replace } = source;
+  await replace({ ...single, orders: returns });
   const sql = await save("Both sides", native(id, repeated));
   const refresh = () => runResult(world.admin, runRoutes.question, ask(sql));
   await refresh();
   const builder = await save("Shared sum", built(id, sql, sum("orders")));
 
-  // The review sees a.orders and b.orders. Neither signed-in run does.
-  await replace({ ...single, orders: returns });
   const reviewed = await published(builder, false);
   expect(await reviewed()).toMatchObject({ data: [[20]] });
 
+  // Editing away from the published SQL and back clears the saved names.
+  // The published copy still knows that both sides had an orders column.
+  const params = { id: sql };
+  const { revision } = await world.admin.ok(questionRoutes.get, { params });
+  const edited = await world.admin.ok(questionRoutes.update, {
+    params,
+    body: { revision, query: native(id, "SELECT 1 AS other") },
+  });
+  await world.admin.ok(questionRoutes.update, {
+    params,
+    body: { revision: edited.revision, query: native(id, repeated) },
+  });
   await replace({ returns, rid });
   const current = await refresh();
   expect(current.columns.map((c) => c.reportedName)).toEqual(["returns", "rid", "orders"]);
