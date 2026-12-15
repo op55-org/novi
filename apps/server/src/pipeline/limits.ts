@@ -583,36 +583,43 @@ export class RunGate {
     const take = (signal: AbortSignal) => {
       if (released || signal.aborted) return Promise.reject(cancelled());
       if (current()) return;
-      giveBack();
+      // Recheck an unused grant in place. Giving it to the queue first
+      // would let a later arrival pass this reader at every edit.
+      const recheck = held;
+      if (recheck) {
+        held = false;
+        source.running[workClass]--;
+      }
       if (this.#sourceFree(source, workClass, arrival)) {
         this.#take(source, workClass, arrival);
         held = true;
         return;
       }
+      if (recheck) options.onWait?.();
       const resume = options.pause?.();
-      return turns
-        .spend(async () => {
-          pending = new AbortController();
-          try {
-            await this.#wait(
-              source,
-              workClass,
-              arrival,
-              {
-                signal: AbortSignal.any([signal, pending.signal]),
-                waitUntil: performance.now() + turns.left,
-              },
-              null,
-              false,
-            );
-            held = true;
-            if (released || signal.aborted) giveBack();
-          } finally {
-            pending = undefined;
-            if (released) this.#end(source);
-          }
-        })
-        .finally(resume);
+      const waiting = turns.spend(async () => {
+        pending = new AbortController();
+        try {
+          await this.#wait(
+            source,
+            workClass,
+            arrival,
+            {
+              signal: AbortSignal.any([signal, pending.signal]),
+              waitUntil: performance.now() + turns.left,
+            },
+            null,
+            false,
+          );
+          held = true;
+          if (released || signal.aborted) giveBack();
+        } finally {
+          pending = undefined;
+          if (released) this.#end(source);
+        }
+      });
+      if (recheck) this.#pumpSource(source.id);
+      return waiting.finally(resume);
     };
     const waitForStop = (expired: (error: unknown) => void) => {
       const resume = options.pause?.();

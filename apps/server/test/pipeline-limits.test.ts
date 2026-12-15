@@ -155,6 +155,26 @@ describe("the run gate", () => {
     (await gate.enter(run("another", 1), { signal: signal() }))();
   });
 
+  it("checks an unused grant in its original order after a decrease", async () => {
+    const gate = gateOf();
+    const ask = (id: string) => gate.enter(run(id, 2), { signal: signal() });
+    const sent = await ask("sent");
+    const first = await ask("first");
+    const later = ask("later");
+    gate.saved("shop", 1, 2);
+    sent();
+    try {
+      const returned = Promise.resolve(first.take(signal()));
+      expect(await Promise.race([returned.then(() => "first"), later.then(() => "later")])).toBe(
+        "first",
+      );
+    } finally {
+      first();
+      (await later)();
+    }
+    expect(gate.running("source:shop") + gate.waiting("source:shop")).toBe(0);
+  });
+
   it("keeps the original order when a full source queue meets a returning reader", async () => {
     const gate = gateOf({ queueLength: 1 });
     const enter = (id: string) => gate.enter(run(id, 1), { signal: signal() });

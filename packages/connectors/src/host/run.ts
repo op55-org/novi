@@ -38,7 +38,8 @@ export async function runHosted(
         () => acquire(control),
         (unused) => {
           unused.release();
-          unused.place?.giveBack();
+          // RunControl rechecks a stale grant in its original position.
+          if (unused.place?.current?.() !== false) unused.place?.giveBack();
         },
         options.place?.started ? "dispatch" : undefined,
       );
