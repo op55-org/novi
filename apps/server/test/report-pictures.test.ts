@@ -52,5 +52,7 @@ it.each(registry.list())(
       .render()
       .asPng();
     expect(part.file?.content.equals(expected)).toBe(true);
+    expect(part.text).toContain(picture.description);
+    if (drawing.kind === "tile") expect(picture.description.length).toBeGreaterThan(0);
   },
 );

@@ -82,6 +82,8 @@ export interface PictureOptions {
 export interface Picture {
   /** A standalone SVG document. */
   svg: string;
+  /** The SVG's accessible description as text, including tile values and notices. */
+  description: string;
   /** Its size in CSS pixels. */
   width: number;
   height: number;
@@ -231,7 +233,7 @@ export function drawPicture(
     "</svg>",
   ].join("");
   refuseActive(svg);
-  return { svg, width, height: total, notices };
+  return { svg, description, width, height: total, notices };
 }
 
 /**

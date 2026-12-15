@@ -228,8 +228,17 @@ async function walk(viewport) {
           document.images[0].naturalWidth > 0 && document.documentElement.scrollWidth <= innerWidth,
       ),
     );
-    await preview.screenshot({ path: join(out, `message-${width}.png`), fullPage: true });
+    const height = await preview.evaluate(async () => {
+      await Promise.all([...document.images].map((img) => img.decode()));
+      return document.documentElement.scrollHeight;
+    });
+    await preview.setViewportSize({ width, height });
+    await preview.screenshot({ path: join(out, `message-${width}.png`) });
   }
+  await preview.getByRole("link", { name: "Open in Novi" }).click();
+  await preview.getByRole("heading", { name, exact: true }).first().waitFor({ timeout: 12000 });
+  assert.equal(JSON.parse(new URL(preview.url()).searchParams.get("~values")).plan, "Free");
+  await preview.close();
   const stop = theirs.match(/href="([^"]+\/unsubscribe#[^"]+)"/)?.[1];
   assert.ok(stop);
   await guest.clearCookies();

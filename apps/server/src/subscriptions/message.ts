@@ -85,12 +85,14 @@ export async function answerPart(
       .asPng();
     const cid = `${newId()}@novi.invalid`;
     const text = [
-      `${result.rowCount} rows. Open in Novi to see the chart.`,
-      ...noticeTexts(picture.notices),
-    ].join("\n");
+      drawing.kind === "tile" ? "" : `${result.rowCount} rows. Open in Novi to see the chart.`,
+      picture.description,
+    ]
+      .filter(Boolean)
+      .join("\n");
     return {
       text,
-      html: `<img src="cid:${cid}" alt="${escapeText(title)}" width="560" style="display:block;width:100%;height:auto">`,
+      html: `<img src="cid:${cid}" alt="${escapeText([title, text].join(" "))}" width="560" style="display:block;width:100%;height:auto">`,
       file: { cid, filename: "chart.png", contentType: "image/png", content },
     };
   }
@@ -162,7 +164,6 @@ export async function reportMessage(
     extra: Partial<Pick<RunSpec, "wiring" | "dashboardId">> = {},
   ) => {
     attempts++;
-    title(name);
     questions.set(q, revision);
     try {
       const held = await runHeld(env, {
@@ -174,6 +175,8 @@ export async function reportMessage(
       });
       try {
         const part = await answerPart(registry, name, held.result, choice);
+        if (part.file) text.push(name);
+        else if (spec.item.kind === "dashboard") title(name);
         text.push(part.text);
         html.push(part.html);
         if (part.file) files.push(part.file);
@@ -183,6 +186,7 @@ export async function reportMessage(
       }
     } catch (error) {
       signal.throwIfAborted();
+      title(name);
       say(
         error instanceof NoviError && error.code === "unsupported"
           ? error.message
