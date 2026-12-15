@@ -222,6 +222,7 @@ async function inputSource(context: RunContext, datasourceId: string) {
       settingsVersion: dataSources.settingsVersion,
       metadataGeneration: dataSources.metadataGeneration,
       statementLimit: dataSources.statementLimit,
+      revision: dataSources.revision,
     })
     .from(dataSources)
     .where(eq(dataSources.id, datasourceId));

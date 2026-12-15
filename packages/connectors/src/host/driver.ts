@@ -209,7 +209,7 @@ class HostedConnection implements Connection {
         // replacement may already be using this stream number.
         if (released || !host.available) throw restarted();
         // A stop may arrive even between taking the first room and sending the request.
-        if (slot.stops) return false;
+        if (slot.stops || options?.place?.current?.() === false) return false;
         if (options) slot.runs.set(id, options.runId);
         if (options?.reportRead) slot.reports.set(id, options.reportRead);
         return true;

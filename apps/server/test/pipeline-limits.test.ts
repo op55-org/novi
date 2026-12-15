@@ -83,6 +83,43 @@ describe("the run gate", () => {
     },
   );
 
+  it.each([false, true])(
+    "keeps newer settings across a personal wait and a stale arrival (per server %s)",
+    async (perServer) => {
+      const gate = gateOf();
+      const controller = new AbortController();
+      const options = { signal: controller.signal };
+      const enter = (userId: string, limit: number, revision: number) =>
+        gate.enter(
+          {
+            userId,
+            workClass: "question",
+            source: { id: "shop", limit, revision, perServer },
+          },
+          options,
+        );
+      const first = await gate.enter(
+        { ...run("busy"), source: { id: "other", limit: 1 } },
+        options,
+      );
+      const waiting = enter("busy", 3, 1);
+      const running = await enter("other", 1, 2);
+      const stale = enter("late", 3, 1);
+      first();
+      try {
+        expect(gate.waiting("source:shop")).toBe(2);
+        expect(gate.running("source:shop")).toBe(1);
+      } finally {
+        controller.abort();
+        running();
+        for (const result of await Promise.allSettled([waiting, stale])) {
+          if (result.status === "fulfilled") result.value();
+        }
+      }
+      expect(gate.waiting("source:shop") + gate.running("source:shop")).toBe(0);
+    },
+  );
+
   it("bounds the source population before returns, including refreshes and system work", async () => {
     const gate = gateOf({ queueLength: 50 });
     const controller = new AbortController();

@@ -849,6 +849,75 @@ function held(client: TestClient, marker: string) {
 }
 
 describe("taking a source place again", { timeout: 60_000 }, () => {
+  it("rechecks an outstanding grant before dispatch when a lower limit is saved", async () => {
+    await limit(3);
+    const { gate } = server.services.pipeline;
+    const key = `source:${source}`;
+    const blocker = held(b, "still_running");
+    const delayed = holds.hold({ at: "statement", text: /not_yet_sent/ });
+    const before = holds.seen.started;
+    const notSent = held(c, "not_yet_sent");
+    try {
+      await Promise.all([blocker.reached, delayed.reached]);
+      expect(gate.running(key)).toBe(2);
+      await limit(1);
+      delayed.release();
+      await inRounds(
+        () => gate.waiting(key) === 1 || holds.seen.started === before + 2,
+        Boolean,
+        "No dispatch decision",
+      );
+      expect(holds.seen.started - before).toBe(1);
+      expect(gate.waiting(key)).toBe(1);
+      blocker.release();
+      await notSent.reached;
+    } finally {
+      delayed.release();
+      blocker.release();
+      notSent.release();
+      await Promise.all([blocker.result, notSent.result]);
+    }
+  });
+
+  it("applies a lowered limit to both readers returning from room and wakes on a raise", async () => {
+    const { gate, limits, memory } = server.services.pipeline;
+    const key = `source:${source}`;
+    await limit(3);
+    const block = await memory.reserve(null, limits.heldResultBytes, new AbortController().signal);
+    const readers = [held(b, "before_one"), held(c, "before_two")];
+    let started = 0;
+    const both = Promise.all(
+      readers.map(async (item) => {
+        await item.reached;
+        started++;
+      }),
+    );
+    try {
+      await inRounds(
+        () => memory.waiting,
+        (n) => n === 2,
+        "Both should wait for room",
+      );
+      expect(gate.running(key)).toBe(0);
+      await limit(1);
+      block.release();
+      await inRounds(
+        () => started + gate.waiting(key),
+        (n) => n === 2,
+        "No admission decision",
+      );
+      expect([started, gate.running(key), gate.waiting(key)]).toEqual([1, 1, 1]);
+      await limit(2);
+      await both;
+      expect(gate.running(key)).toBe(2);
+    } finally {
+      block.release();
+      for (const reader of readers) reader.release();
+      await Promise.all(readers.map((reader) => reader.result));
+    }
+    expect(gate.running(key) + gate.waiting(key)).toBe(0);
+  });
+
   it.each(["ordinary", "apart", "pool"] as const)(
     "admits the oldest eligible reader on the first release with later %s arrivals",
     async (kind) => {

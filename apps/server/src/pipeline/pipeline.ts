@@ -11,6 +11,7 @@ import { Claims } from "./claims.ts";
 import { CombiningPlaces } from "./combining-places.ts";
 import { Executions } from "./executions.ts";
 import type { HookResults, HookViews } from "./hooks.ts";
+import { LimitChanges } from "./limit-changes.ts";
 import { RunGate, type RunLimits, resolveRunLimits } from "./limits.ts";
 import { ResultMemory } from "./memory.ts";
 import { LocalPlaces, type Places, SharedPlaces } from "./shares.ts";
@@ -67,6 +68,8 @@ export interface Pipeline {
   /** Each person's turns to prepare runs, before they take a place (`turns.ts`). */
   turns: PrepareTurns;
   gate: RunGate;
+  /** Coordinates edits of a source's statement limit before the save commits. */
+  limitChanges: LimitChanges;
   /** Statements executing on this server, which identical ones join. */
   executions: Executions;
   /** Statements claimed across servers; null for a server alone. */
@@ -151,6 +154,8 @@ export function createPipeline(
       }),
     );
   }
+  const gate = new RunGate(resolved, places);
+  const limitChanges = new LimitChanges(gate);
   const executions = new Executions(resolved.maxWaiters);
   const cancel = () => {
     lifetime.abort();
@@ -159,7 +164,8 @@ export function createPipeline(
   return {
     limits: resolved,
     turns: new PrepareTurns(resolved, lifetime.signal),
-    gate: new RunGate(resolved, places),
+    gate,
+    limitChanges,
     executions,
     claims,
     stops: new Stops(),

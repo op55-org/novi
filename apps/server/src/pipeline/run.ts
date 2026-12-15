@@ -298,6 +298,7 @@ export interface RunDatasource {
   metadataGeneration: number;
   /** How many statements it runs at once, all servers together: its own setting, else its engine's default. */
   statementLimit: number;
+  revision: number;
   /** The limit holds on each server instead (its engine's `statementLimitPerServer`). */
   limitPerServer: boolean;
 }
@@ -922,6 +923,7 @@ async function load(context: RunContext): Promise<void> {
       settingsVersion: dataSources.settingsVersion,
       metadataGeneration: dataSources.metadataGeneration,
       statementLimit: dataSources.statementLimit,
+      revision: dataSources.revision,
     })
     .from(dataSources)
     .where(eq(dataSources.id, query.datasourceId));
@@ -1714,7 +1716,12 @@ function admission(context: RunContext) {
   const { kind, refreshes } = context.spec;
   return {
     userId: personOf(context.env, kind),
-    source: { id: source.id, limit: source.statementLimit, perServer: source.limitPerServer },
+    source: {
+      id: source.id,
+      limit: source.statementLimit,
+      revision: source.revision,
+      perServer: source.limitPerServer,
+    },
     // A refresh does the work of the run that found the entry, in its class.
     workClass: workClassOf(kind === "refresh" ? (refreshes ?? "question") : kind),
   };

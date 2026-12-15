@@ -189,7 +189,7 @@ export interface Admission {
    * together (a source whose data is on each server's own disk: its
    * engine's `Driver.statementLimitPerServer`).
    */
-  source: { id: string; limit: number; perServer?: boolean | undefined };
+  source: { id: string; limit: number; revision?: number; perServer?: boolean | undefined };
   workClass: WorkClass;
 }
 
@@ -220,6 +220,8 @@ interface Arrival {
   /** The monotonic clock orders servers via their database timestamps. The count breaks local ties. */
   since: number;
   order: number;
+  /** Generation at the last grant. A later decrease invalidates a grant until dispatch. */
+  grant: number;
 }
 
 interface Waiter {
@@ -239,6 +241,7 @@ interface Waiter {
 interface SourceState {
   id: string;
   limit: number;
+  generation: number;
   /** Its limit holds on this server alone (`Admission.source.perServer`). */
   perServer: boolean;
   /** From the first admission through the last release, including runs away for room or a host. */
@@ -281,6 +284,9 @@ export class RunGate {
   readonly #users = new Map<string, number>();
   readonly #userQueues = new Map<string, Waiter[]>();
   readonly #sources = new Map<string, SourceState>();
+  readonly #paused = new Map<string, number>();
+  // An older run may still be preparing after the last lease has gone.
+  readonly #saved = new Map<string, { revision: number; limit: number }>();
 
   constructor(limits: GateLimits, places: Places) {
     this.#limits = limits;
@@ -316,14 +322,16 @@ export class RunGate {
     const { signal } = options;
     // A caller with no earlier wait starts its budget here, before either queue.
     const now = performance.now();
-    const arrival = { since: now, order: ++this.#next };
+    const arrival = { since: now, order: ++this.#next, grant: 0 };
     const waitUntil = Math.min(options.waitUntil ?? Infinity, now + this.#limits.queueWaitMs);
     options = { ...options, waitUntil };
     if (signal.aborted) throw cancelled();
-    const { workClass } = admission;
+    const { workClass, source: snapshot } = admission;
+    if (snapshot.revision !== undefined) this.saved(snapshot.id, snapshot.limit, snapshot.revision);
+    const limit = this.#saved.get(snapshot.id)?.limit ?? snapshot.limit;
     if (
       workClass === "maintenance" &&
-      classCaps(admission.source.limit, this.#limits.maintenancePerSource).maintenance === 0
+      classCaps(limit, this.#limits.maintenancePerSource).maintenance === 0
     ) {
       throw new NoviError(
         "unsupported",
@@ -331,11 +339,7 @@ export class RunGate {
       );
     }
     const user = admission.userId === null ? null : `user:${admission.userId}`;
-    const source = this.#source(
-      admission.source.id,
-      admission.source.limit,
-      admission.source.perServer === true,
-    );
+    const source = this.#source(snapshot.id, limit, snapshot.perServer === true);
     if (source.admitted >= source.limit + 2 * this.#limits.queueLength) {
       throw this.#refusal("source");
     }
@@ -352,7 +356,7 @@ export class RunGate {
       }
       if (holdsUser || user === null) {
         if (this.#sourceFree(source, workClass, arrival)) {
-          this.#take(source, workClass);
+          this.#take(source, workClass, arrival);
         } else {
           if (source.queue.length >= this.#limits.queueLength) throw this.#refusal("source");
           const waiting = this.#wait(source, workClass, arrival, options, user, holdsUser);
@@ -425,14 +429,52 @@ export class RunGate {
     else source.queue.splice(later, 0, waiter);
   }
 
+  /** Blocks grants, including those taken but not sent, until a save is decided. */
+  pause(id: string): () => void {
+    this.#paused.set(id, (this.#paused.get(id) ?? 0) + 1);
+    const source = this.#sources.get(id);
+    if (source) source.generation++;
+    return () => {
+      const left = (this.#paused.get(id) ?? 1) - 1;
+      if (left > 0) this.#paused.set(id, left);
+      else {
+        this.#paused.delete(id);
+        this.#pumpSource(id);
+      }
+    };
+  }
+
+  /** A committed setting, from the save or a run's source read. Older preparations cannot undo it. */
+  saved(id: string, limit: number, revision: number): void {
+    const prior = this.#saved.get(id);
+    if (prior && prior.revision >= revision) return;
+    this.#saved.set(id, { limit, revision });
+    const source = this.#sources.get(id);
+    if (!source || source.limit === limit) return;
+    if (limit < source.limit) source.generation++;
+    source.limit = limit;
+    this.#pumpSource(id);
+  }
+
+  /** Deleted source ids are never reused. */
+  forget(id: string): void {
+    this.#saved.delete(id);
+  }
+
   #source(id: string, limit: number, perServer: boolean): SourceState {
     let source = this.#sources.get(id);
     if (!source) {
-      source = { id, limit, perServer, admitted: 0, running: noneByClass(), queue: [] };
+      source = {
+        id,
+        limit,
+        perServer,
+        generation: 0,
+        admitted: 0,
+        running: noneByClass(),
+        queue: [],
+      };
       this.#sources.set(id, source);
     }
-    source.limit = limit;
-    source.perServer = perServer;
     return source;
   }
 
@@ -476,6 +518,7 @@ export class RunGate {
 
   /** Whether this run is first in its class and a place is free. */
   #sourceFree(source: SourceState, workClass: WorkClass, arrival: Arrival): boolean {
+    if (this.#paused.has(source.id)) return false;
     if (
       source.queue.some(
         (waiter) => waiter.workClass === workClass && waiter.arrival.order < arrival.order,
@@ -490,7 +533,8 @@ export class RunGate {
   }
 
   /** Counts a run as running at its source, and tells the places. */
-  #take(source: SourceState, workClass: WorkClass): void {
+  #take(source: SourceState, workClass: WorkClass, arrival: Arrival): void {
+    arrival.grant = source.generation;
     source.running[workClass]++;
     this.#held(source);
   }
@@ -533,13 +577,15 @@ export class RunGate {
       else this.#end(source);
       if (user !== null) this.#giveUser(user);
     };
+    const current = () => held && arrival.grant === source.generation;
     // Return in the original order with the same personal place and
     // admission. A later arrival cannot fill the queue against a return.
     const take = (signal: AbortSignal) => {
       if (released || signal.aborted) return Promise.reject(cancelled());
-      if (held) return;
+      if (current()) return;
+      giveBack();
       if (this.#sourceFree(source, workClass, arrival)) {
-        this.#take(source, workClass);
+        this.#take(source, workClass, arrival);
         held = true;
         return;
       }
@@ -582,6 +628,7 @@ export class RunGate {
     return Object.assign(release, {
       giveBack,
       order: arrival.order,
+      current,
       take,
       turns,
       waitForStop,
@@ -598,7 +645,7 @@ export class RunGate {
       waiter.holdsUser = true;
       const source = waiter.source;
       if (this.#sourceFree(source, waiter.workClass, waiter.arrival)) {
-        this.#take(source, waiter.workClass);
+        this.#take(source, waiter.workClass, waiter.arrival);
         this.#admit(waiter);
       } else if (source.queue.length >= this.#limits.queueLength) {
         this.#settle(waiter);
@@ -617,6 +664,7 @@ export class RunGate {
     const source = this.#sources.get(id);
     if (!source) return;
     let held = this.#held(source);
+    if (this.#paused.has(id)) return;
     for (let index = 0; index < source.queue.length; ) {
       const waiter = source.queue[index] as Waiter;
       if (source.running[waiter.workClass] >= held[waiter.workClass]) {
@@ -624,6 +672,7 @@ export class RunGate {
         continue;
       }
       source.queue.splice(index, 1);
+      waiter.arrival.grant = source.generation;
       source.running[waiter.workClass]++;
       this.#admit(waiter);
       held = this.#held(source);

@@ -463,6 +463,8 @@ export interface StatementPlace {
   /** Order at the source, carried through a wait for room or for a different pool. */
   readonly order?: number;
   giveBack(): void;
+  /** A source whose limit fell may require another turn before dispatch. */
+  current?(): boolean;
   /** Charge a pending engine stop to the turn, until the returned function is called. */
   waitForStop?(expired: (error: unknown) => void): () => void;
   /** The statement has been sent, after all its waits. */
