@@ -788,6 +788,8 @@ export interface Dialect extends RenderTarget {
 
 /** How the engine identifies and describes an embedded statement's columns. */
 export interface NativeColumns {
+  /** How to read a quoted output without another output or a string taking its place. */
+  reference: "qualified" | "unqualified";
   /** Names with the same key cannot be told apart, even quoted. */
   key(name: string): string;
   /** Names the engine might invent while making a subquery's names unique. */

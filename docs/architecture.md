@@ -994,9 +994,12 @@ stored columns are `describe()`'s, refreshed the same way when a sync
 changed its tables. Runs never read them.
 
 A question built on SQL selects just the outputs it reads, including
-those used by filters, joins, groups and sorts. The compiler qualifies
-and quotes each reported name before giving it an internal alias
-(`d0."orders" AS c0`). The names survive reordering, additions and
+those used by filters, joins, groups and sorts. The compiler quotes each
+reported name and normally qualifies it (`d0."orders" AS c0`). SQLite
+can take an unknown quoted word alone as text. ClickHouse can take a
+qualified reference as a column whose name contains the dot, so it reads
+the quoted name alone and gives it its internal alias in the enclosing
+column list, outside the scope of the other references. The names survive reordering, additions and
 removal of unused outputs. Selecting by name costs no extra statement.
 If binding the statement fails, the server can ask what the SQL returns
 now. A missing or ambiguous name gets a message naming the question and

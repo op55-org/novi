@@ -532,6 +532,7 @@ export const duckdb: Dialect = {
   },
   defaultTemporalStorage: "local",
   nativeColumns: {
+    reference: "qualified",
     key: asciiName,
     synthetic: (name) => /_[1-9][0-9]*$/.test(name),
     // A subquery adds suffixes to duplicate names. A top-level limit keeps them.

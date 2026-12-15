@@ -368,6 +368,7 @@ export const sqlite: Dialect = {
   },
   defaultTemporalStorage: "iso-text",
   nativeColumns: {
+    reference: "qualified",
     key: asciiName,
     synthetic: (name) => /:[0-9]+$/.test(name),
     describe: describeSelect,

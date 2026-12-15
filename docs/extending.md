@@ -1111,7 +1111,11 @@ covers. What most often needs care:
   ranges of the stored column), truncation and arithmetic in a zone, and
   `instantAs` when a column of a type without a zone holds instants and an
   instant must be bound as its reading to compare with it as stored.
-- **Columns of SQL questions** (`nativeColumns`). Give quoted names that
+- **Columns of SQL questions** (`nativeColumns`). Set `reference` to
+  `qualified` when the engine reads the table alias and quoted column
+  separately. Use `unqualified` when the engine reads a qualification
+  as part of a name and refuses an unknown quoted word. Check both
+  `x` and `d0.x` together with `c0` and `c1`. Give quoted names that
   the engine treats alike the same `key`. Declare names a subquery can
   make up for a duplicate (`synthetic`), whether even unused duplicates
   require a column list (`uniqueRequired`), and any case where that list

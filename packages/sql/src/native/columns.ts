@@ -19,8 +19,8 @@ export interface NativeRead extends Omit<NativeSource, "cte"> {
 
 /**
  * A column list renames every output by place. Use one only when a name
- * cannot identify a single output. Even a quoted name must be qualified:
- * some engines read an unknown quoted word by itself as a string.
+ * cannot identify a single output. With unqualified names, introduce the
+ * aliases outside the SELECT so they cannot shadow its other inputs.
  */
 export function bindNative(
   sources: NativeSource[],
@@ -48,6 +48,7 @@ export function bindNative(
         );
       }
       if (!name || repeated.has(rules.key(name)) || rules.synthetic?.(name)) positional = true;
+      else if (rules.reference === "unqualified") select.push(ident(name));
       else select.push(sql`d0.${ident(name)} AS ${raw(`c${index}`)}`);
     }
     if (used.size > 0) {
@@ -60,6 +61,10 @@ export function bindNative(
     if (positional) {
       const names = columns.map((_, index) => raw(`c${index}`));
       return sql`${raw(cte)} (${join(names, ", ")}) AS (\n${text}\n)`;
+    }
+    if (select.length && rules.reference === "unqualified") {
+      const names = [...used].map((index) => raw(`c${index}`));
+      return sql`${raw(cte)} (${join(names, ", ")}) AS (SELECT ${join(select, ", ")} FROM (\n${text}\n) AS d0)`;
     }
     // COUNT(*) needs the rows alone.
     if (!select.length) select.push(raw("1 AS c0"));

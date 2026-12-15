@@ -636,7 +636,8 @@ export const clickhouse: Dialect = {
   },
   defaultTemporalStorage: "instant",
   session: { settings: SETTINGS },
-  nativeColumns: namedColumns,
+  // With d0.x present the analyzer takes d0.`x` to mean that output.
+  nativeColumns: { ...namedColumns, reference: "unqualified" },
   // `DateTime` and `DateTime64` hold instants, with their zone or the server's.
   nativeTimes: [
     { pattern: /^(?:(?:Nullable|LowCardinality)\()*DateTime(?:64)?\b/, time: "instant" },
