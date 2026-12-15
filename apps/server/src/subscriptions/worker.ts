@@ -2,10 +2,17 @@ import { NoviError, newId, REPORT_LIMITS } from "@novi/core";
 import { builtinVisualizations, createVisualizationRegistry } from "@novi/viz";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { deliveryPerson } from "../access/subscriptions.ts";
-import type { Message } from "../channels/registry.ts";
+
 import { configured, messagePlace } from "../channels/settings.ts";
 import type { Executor } from "../db/database.ts";
-import { deliveries, jobs, subscriptions, users } from "../db/schema.ts";
+import {
+  deliveries,
+  jobs,
+  sendings,
+  subscriptionStops,
+  subscriptions,
+  users,
+} from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { loadUserSubject } from "../identity/subject.ts";
 import type { JobRun } from "../jobs/queue.ts";
@@ -13,7 +20,7 @@ import { hashToken } from "../platform/tokens.ts";
 import type { Services } from "../services.ts";
 import { pauseReason, recipients, tooManyRecipients } from "./items.ts";
 import { reportMessage } from "./message.ts";
-import { dueSubscriptions, outcome } from "./schedule.ts";
+import { dueSubscriptions, finishSending, type Unsent } from "./schedule.ts";
 
 /** The attempt number is monotone under the queue's lock, even after a suspension. */
 async function current(db: Executor, run: JobRun) {
@@ -39,182 +46,214 @@ export function registerReports(services: Services) {
   services.jobs.schedule("due-subscriptions", 30000, () => dueSubscriptions(services));
   services.jobs.register(
     "subscription",
-    async (payload, run) => {
+    async (_, run) => {
       const { db, clock } = services;
-      const { subscriptionId: id, revision, at, requestedBy } = payload;
-      if (
-        typeof id !== "string" ||
-        typeof at !== "number" ||
-        typeof revision !== "number" ||
-        typeof requestedBy !== "string"
-      )
-        throw new Error("Invalid subscription job.");
-      const [row] = await db
-        .select()
-        .from(subscriptions)
-        .where(and(eq(subscriptions.id, id), eq(subscriptions.jobId, run.id)));
-      if (!row) return;
-      const counts = { total: 0, delivered: 0, denied: 0 };
-      let problem = "No recipients could open this item. Check access and the saved questions.";
-      let completed = false;
-      const remaining = REPORT_LIMITS.durationMs - (clock.now().getTime() - at);
+      const sending = await transaction(db, async (tx) => {
+        await current(tx, run);
+        const [row] = await tx
+          .update(sendings)
+          .set({
+            startedAt: sql`coalesce(${sendings.startedAt},${clock.now().toISOString()}::timestamptz)`,
+          })
+          .where(eq(sendings.jobId, run.id))
+          .returning();
+        return row;
+      });
+      if (!sending?.startedAt) return;
+      const { subscriptionId: id, revision, startedAt, dueAt } = sending;
+      const remaining = REPORT_LIMITS.durationMs - (clock.now().getTime() - startedAt.getTime());
       const signal = AbortSignal.any([
         run.signal,
         AbortSignal.timeout(Math.max(1, Math.min(remaining, REPORT_LIMITS.durationMs))),
       ]);
-      try {
+      const unsent: Unsent = { denied: 0, stopped: 0, unconfirmed: 0 };
+      async function deliver() {
+        if (startedAt.getTime() - dueAt.getTime() >= REPORT_LIMITS.lateMs) {
+          unsent.late = true;
+          return;
+        }
+        if (remaining <= 0) {
+          unsent.timeout = true;
+          return;
+        }
+        const [row] = await db
+          .select()
+          .from(subscriptions)
+          .where(
+            and(
+              eq(subscriptions.id, id),
+              eq(subscriptions.jobId, run.id),
+              eq(subscriptions.revision, revision),
+            ),
+          );
+        if (!row || (await pauseReason(db, row))) return;
         const [owner] = await db
           .select({ name: users.name })
           .from(users)
           .where(eq(users.id, row.ownerId));
-        if (!owner || revision !== row.revision || (await pauseReason(db, row))) {
-          completed = true;
-          return;
-        }
-        const audience = await recipients(db, row.spec, id);
-        counts.total = audience.length;
+        if (!owner) return;
+        const audience = await recipients(db, row.spec);
         if (audience.length > REPORT_LIMITS.recipients) throw tooManyRecipients();
+        await transaction(db, async (tx) => {
+          await current(tx, run);
+          await tx
+            .update(sendings)
+            .set({ recipients: audience.length })
+            .where(eq(sendings.jobId, run.id));
+        });
+        const stops = new Set(
+          (
+            await db
+              .select()
+              .from(subscriptionStops)
+              .where(eq(subscriptionStops.subscriptionId, id))
+          ).map((r) => r.userId),
+        );
+        const receipts = new Map(
+          (await db.select().from(deliveries).where(eq(deliveries.jobId, run.id))).map((r) => [
+            r.userId,
+            r,
+          ]),
+        );
+        // The random suffix rotates priority but stays the same on takeover.
+        const first = Number.parseInt(run.id.slice(-8), 16) % Math.max(1, audience.length);
         const { channel, value } = await configured(services, row.spec.channel);
         const attachments = new Map<string, Buffer>();
-        for (const person of audience) {
-          if (signal.aborted || remaining <= 0) break;
-          const [prior] = await db
-            .select()
-            .from(deliveries)
-            .where(and(eq(deliveries.jobId, run.id), eq(deliveries.userId, person.id)));
-          if (prior?.finishedAt) {
-            counts.delivered++;
-            continue;
-          }
-          const subject = await loadUserSubject(db, person.id, null);
-          if (!subject || !(await deliveryPerson(db, subject))?.address) {
-            counts.denied++;
-            continue;
-          }
-          const deliveryId = prior?.id ?? newId();
-          const token = Buffer.from(
-            services.secrets.digest("unsubscribe", deliveryId),
-            "hex",
-          ).toString("base64url");
-          let message: Message | null;
-          try {
-            message = await reportMessage(
-              services,
-              subject,
-              row.spec,
-              owner.name,
-              run.id,
-              deliveryId,
-              token,
-              at,
-              signal,
-              registry,
-              attachments,
-            );
-          } catch (e) {
-            if (e instanceof NoviError && (e.code === "not-found" || e.code === "forbidden"))
-              counts.denied++;
-            else
-              problem =
-                "This report could not be read. Check the item, filters and number of questions.";
-            services.logger.warn("A report was unavailable.", {
-              kind: e instanceof NoviError ? e.code : "report",
-              jobId: run.id,
-            });
-            continue;
-          }
-          if (!message) {
-            problem = "No question could run. Check the item, filters and data access.";
-            continue;
-          }
-          await messagePlace(services);
-          const begin = await transaction(db, async (tx) => {
-            await current(tx, run);
-            const [active] = await tx
-              .select()
-              .from(subscriptions)
-              .where(
-                and(
-                  eq(subscriptions.id, id),
-                  eq(subscriptions.jobId, run.id),
-                  eq(subscriptions.revision, revision),
-                ),
-              )
-              .for("share");
-            if (!active || (await pauseReason(tx, active))) return "cancel";
-            if (
-              !(await deliveryPerson(tx, subject))?.address ||
-              !(await recipients(tx, active.spec, id, person.id)).length
-            )
-              return "skip";
-            const receipt = { tokenHash: hashToken(token), startedAt: clock.now() };
-            if (prior)
-              await tx.update(deliveries).set(receipt).where(eq(deliveries.id, deliveryId));
-            else
-              await tx.insert(deliveries).values({
-                ...receipt,
-                id: deliveryId,
-                jobId: run.id,
-                subscriptionId: id,
-                userId: person.id,
-              });
-            return "send";
-          });
-          if (begin === "cancel" || signal.aborted) break;
-          if (begin === "skip") continue;
-          try {
-            await channel.send(value, subject, message, signal);
-          } catch (e) {
-            run.signal.throwIfAborted();
-            problem =
-              e instanceof NoviError
-                ? e.message
-                : "Delivery failed. Ask an administrator to test the channel.";
-            services.logger.warn("A report could not be delivered.", {
-              kind: e instanceof NoviError ? (e.details?.kind ?? e.code) : "channel",
-              jobId: run.id,
-            });
-            continue;
-          }
-          await transaction(db, async (tx) => {
-            await current(tx, run);
-            await tx
-              .update(deliveries)
-              .set({ finishedAt: clock.now() })
-              .where(eq(deliveries.id, deliveryId));
-          });
-          counts.delivered++;
-        }
-        completed = true;
-      } catch (error) {
-        if (!(error instanceof NoviError)) throw error;
-        completed = true;
-        problem = error.message;
-      } finally {
-        if (completed && !run.signal.aborted)
-          await transaction(db, async (tx) => {
-            await current(tx, run);
-            const [latest] = await tx
-              .select()
-              .from(subscriptions)
-              .where(and(eq(subscriptions.id, id), eq(subscriptions.jobId, run.id)))
-              .for("update");
-            if (!latest) return;
-            if (latest.revision !== revision || (await pauseReason(tx, latest))) {
-              await tx.update(subscriptions).set({ jobId: null }).where(eq(subscriptions.id, id));
-              return;
+        const session = channel.open(value, signal);
+        try {
+          for (const person of [...audience.slice(first), ...audience.slice(0, first)]) {
+            signal.throwIfAborted();
+            const prior = receipts.get(person.id);
+            if (prior?.finishedAt) continue;
+            if (stops.has(person.id)) {
+              unsent.stopped++;
+              continue;
             }
-            if (signal.aborted || remaining <= 0)
-              problem =
-                "Sending took longer than 15 minutes. Choose fewer recipients or questions.";
-            const { total, delivered, denied } = counts;
-            const summary =
-              delivered === total && total
-                ? "Sent"
-                : `${delivered} of ${total} sent. ${denied ? `${denied} could not open the item. ` : ""}${delivered + denied < total || !total ? problem : ""}`.trim();
-            await outcome(services, tx, latest, summary, counts, requestedBy);
-          });
+            const subject = await loadUserSubject(db, person.id, null);
+            const authorized = subject && (await deliveryPerson(db, subject));
+            if (!subject || !authorized || !channel.destination(authorized)) {
+              unsent.unconfirmed++;
+              continue;
+            }
+            const deliveryId = prior?.id ?? newId();
+            const token = Buffer.from(
+              services.secrets.digest("unsubscribe", deliveryId),
+              "hex",
+            ).toString("base64url");
+            let report: Awaited<ReturnType<typeof reportMessage>> = null;
+            try {
+              report = await reportMessage(
+                services,
+                subject,
+                row.spec,
+                owner.name,
+                run.id,
+                deliveryId,
+                token,
+                startedAt.getTime(),
+                signal,
+                registry,
+                attachments,
+              );
+            } catch (error) {
+              signal.throwIfAborted();
+              services.logger.warn("A report was unavailable.", {
+                kind: error instanceof NoviError ? error.code : "report",
+                jobId: run.id,
+              });
+            }
+            if (!report) {
+              unsent.denied++;
+              continue;
+            }
+            let uncertain = !!prior;
+            for (let attempt = 0; attempt < (prior ? 1 : 2); attempt++) {
+              await messagePlace(services, signal);
+              const destination = await transaction(db, async (tx) => {
+                await current(tx, run);
+                const [active] = await tx
+                  .select()
+                  .from(subscriptions)
+                  .where(
+                    and(
+                      eq(subscriptions.id, id),
+                      eq(subscriptions.jobId, run.id),
+                      eq(subscriptions.revision, revision),
+                    ),
+                  )
+                  .for("share");
+                if (!active || (await pauseReason(tx, active))) return null;
+                if (!(await recipients(tx, active.spec, id, person.id)).length) {
+                  unsent.stopped++;
+                  return false;
+                }
+                const fresh = await deliveryPerson(tx, subject);
+                const target = fresh && channel.destination(fresh);
+                if (!target) {
+                  unsent.unconfirmed++;
+                  return false;
+                }
+                if (!prior && attempt === 0)
+                  await tx.insert(deliveries).values({
+                    tokenHash: hashToken(token),
+                    startedAt: clock.now(),
+                    id: deliveryId,
+                    jobId: run.id,
+                    subscriptionId: id,
+                    userId: person.id,
+                  });
+                return target;
+              });
+              if (destination === null) return;
+              if (!destination) break;
+              signal.throwIfAborted();
+              let outcome: "sent" | "failed" | "unknown" = "sent";
+              try {
+                await session.send(destination, {
+                  id: deliveryId,
+                  report,
+                  token,
+                  origin: services.config.site.origin,
+                });
+              } catch (error) {
+                run.signal.throwIfAborted();
+                const kind =
+                  error instanceof NoviError ? (error.details?.kind ?? error.code) : "channel";
+                services.logger.warn("A report could not be delivered.", { kind, jobId: run.id });
+                if (kind === "unknown" && !uncertain && !signal.aborted) {
+                  uncertain = true;
+                  continue;
+                }
+                outcome = kind === "unknown" || uncertain ? "unknown" : "failed";
+                if (outcome === "failed")
+                  unsent.problem = error instanceof NoviError ? error.message : "Delivery failed.";
+              }
+              await transaction(db, async (tx) => {
+                await current(tx, run);
+                await tx
+                  .update(deliveries)
+                  .set({ outcome, finishedAt: clock.now() })
+                  .where(eq(deliveries.id, deliveryId));
+              });
+              break;
+            }
+          }
+        } finally {
+          session.close();
+        }
       }
+      try {
+        await deliver();
+      } catch (error) {
+        run.signal.throwIfAborted();
+        if (signal.aborted) unsent.timeout = true;
+        else if (error instanceof NoviError) unsent.problem = error.message;
+        else throw error;
+      }
+      await transaction(db, async (tx) => {
+        await current(tx, run);
+        await finishSending(services, tx, run.id, unsent);
+      });
     },
     { concurrency: 2, timeoutMs: REPORT_LIMITS.durationMs + 30000 },
   );

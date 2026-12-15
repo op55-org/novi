@@ -1,5 +1,5 @@
 {
-  "id": "719f4bc2-9690-45e7-958d-7e964a66b56a",
+  "id": "05625143-933f-4680-94e4-624c047452c9",
   "prevId": "ac883938-70a5-4e67-a46d-0a2fdcb0cb94",
   "version": "7",
   "dialect": "postgresql",
@@ -1755,6 +1755,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "outcome": {
+          "name": "outcome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "user_id": {
           "name": "user_id",
           "type": "uuid",
@@ -1789,6 +1795,18 @@
               "isExpression": false,
               "asc": true,
               "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "started_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
             }
           ],
           "isUnique": false,
@@ -1798,19 +1816,6 @@
         }
       },
       "foreignKeys": {
-        "deliveries_subscription_id_subscriptions_id_fk": {
-          "name": "deliveries_subscription_id_subscriptions_id_fk",
-          "tableFrom": "deliveries",
-          "tableTo": "subscriptions",
-          "columnsFrom": [
-            "subscription_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
         "deliveries_user_id_users_id_fk": {
           "name": "deliveries_user_id_users_id_fk",
           "tableFrom": "deliveries",
@@ -3988,6 +3993,74 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.sendings": {
+      "name": "sendings",
+      "schema": "",
+      "columns": {
+        "job_id": {
+          "name": "job_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "subscription_id": {
+          "name": "subscription_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revision": {
+          "name": "revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "requested_by": {
+          "name": "requested_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "item_id": {
+          "name": "item_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "item_kind": {
+          "name": "item_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "due_at": {
+          "name": "due_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "recipients": {
+          "name": "recipients",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.servers": {
       "name": "servers",
       "schema": "",
@@ -5053,6 +5126,12 @@
         },
         "result": {
           "name": "result",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "owner_result": {
+          "name": "owner_result",
           "type": "text",
           "primaryKey": false,
           "notNull": false

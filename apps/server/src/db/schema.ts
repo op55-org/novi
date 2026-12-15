@@ -1654,6 +1654,7 @@ export const subscriptions = pgTable(
     failures: integer("failures").notNull().default(0),
     lastAt: at("last_at"),
     result: text("result"),
+    ownerResult: text("owner_result"),
     jobId: uuid("job_id"),
   },
   (t) => [index("subscriptions_due").on(t.nextAt), index("subscriptions_owner").on(t.ownerId)],
@@ -1673,15 +1674,27 @@ export const subscriptionStops = pgTable(
   (t) => [primaryKey({ columns: [t.subscriptionId, t.userId] })],
 );
 
+/** Until Activity records the outcome, this survives even deletion of the schedule. */
+export const sendings = pgTable("sendings", {
+  jobId: uuid("job_id").primaryKey(),
+  subscriptionId: uuid("subscription_id").notNull(),
+  revision: integer("revision").notNull(),
+  requestedBy: uuid("requested_by").notNull(),
+  itemId: uuid("item_id").notNull(),
+  itemKind: text("item_kind").notNull(),
+  dueAt: at("due_at").notNull(),
+  startedAt: at("started_at"),
+  recipients: integer("recipients").notNull().default(0),
+});
+
 /** A job has one durable delivery per person, shared by all its attempts. */
 export const deliveries = pgTable(
   "deliveries",
   {
     id: uuid("id").primaryKey(),
     jobId: uuid("job_id").notNull(),
-    subscriptionId: uuid("subscription_id")
-      .notNull()
-      .references(() => subscriptions.id, { onDelete: "cascade" }),
+    subscriptionId: uuid("subscription_id").notNull(),
+    outcome: text("outcome").$type<"sent" | "failed" | "unknown">(),
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
@@ -1691,6 +1704,6 @@ export const deliveries = pgTable(
   },
   (t) => [
     unique("deliveries_once").on(t.jobId, t.userId),
-    index("deliveries_subscription").on(t.subscriptionId),
+    index("deliveries_subscription").on(t.subscriptionId, t.userId, t.startedAt.desc()),
   ],
 );

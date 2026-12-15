@@ -10,6 +10,7 @@ export async function smtpServer(
     flood?: boolean;
     holdData?: boolean;
     holdAnswer?: boolean;
+    dropAnswer?: boolean;
     cert?: string;
     key?: string;
     fail?: "auth" | "sender" | "stall" | "disconnect";
@@ -73,6 +74,10 @@ export async function smtpServer(
             messages.push(data);
             const accepted = options.received?.(data);
             data = null;
+            if (options.dropAnswer) {
+              stream.destroy();
+              return;
+            }
             if (!options.holdAnswer)
               void Promise.resolve(accepted).then(() => reply("250 accepted\r\n"));
             continue;

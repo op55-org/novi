@@ -7,7 +7,7 @@ import {
   OutboundError,
   outboundSocket,
 } from "@novi/connectors";
-import { type FormValue, NoviError } from "@novi/core";
+import { type FormValue, NoviError, newId } from "@novi/core";
 import MailComposer from "nodemailer/lib/mail-composer";
 import SMTPConnection from "nodemailer/lib/smtp-connection";
 import { z } from "zod";
@@ -92,7 +92,7 @@ interface RelayOptions {
 }
 
 /** Email delivery over a checked SMTP connection. */
-export function email(options: RelayOptions): Channel {
+export function email(options: RelayOptions) {
   return {
     id: "smtp",
     name: "Email",
@@ -133,7 +133,27 @@ export function email(options: RelayOptions): Channel {
       ],
     },
     check,
-    async send(value, to, message, signal) {
+    destination: (person) => person.address,
+    open(value, signal) {
+      const relay = openRelay(check(value), options, signal);
+      return { close: relay.close, send: (target, { report }) => relay.send(target, report) };
+    },
+    async test(value, person, signal) {
+      const address = this.destination(person);
+      if (!address)
+        throw new NoviError(
+          "forbidden",
+          "Sign in with your current address before sending a test.",
+        );
+      const text = "Novi can send messages with these settings.";
+      await this.send(
+        value,
+        { email: address },
+        { id: newId(), subject: "Test from Novi", text, html: `<p>${text}</p>`, files: [] },
+        signal,
+      );
+    },
+    async send(value: FormValue, to: { email: string }, message: Message, signal: AbortSignal) {
       const relay = openRelay(check(value), options, signal);
       try {
         await relay.send(to.email, message);
@@ -141,6 +161,13 @@ export function email(options: RelayOptions): Channel {
         relay.close();
       }
     },
+  } satisfies Channel & {
+    send(
+      value: FormValue,
+      to: { email: string },
+      message: Message,
+      signal: AbortSignal,
+    ): Promise<void>;
   };
 }
 

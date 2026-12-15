@@ -5556,7 +5556,12 @@ clock under a shared lock before recording a handoff and again before
 recording its completion. It checks the subscription revision and current
 audience before sending. No database lock spans the relay exchange.
 The delivery is unique by job and user. A successor skips a finished
-delivery and retries an unfinished one with its original id. The relay
+delivery and retries an unfinished one with its original id. A sending
+has its own row for the original requester, item, due time and first
+start. At completion the worker consumes that row and records Activity
+in one transaction, settling any crossed due time under the schedule
+lock. The sweep also settles abandoned sendings after the final attempt.
+Receipts survive schedule deletion, which invalidates their stop links. The relay
 may have accepted the first attempt. The delivery id also derives a
 separate unsubscribe secret with the installation key. Only its digest
 is stored. A bearer can stop that copy and nothing else. Only a session

@@ -10,11 +10,20 @@ export interface Message {
   files: { filename: string; content: Buffer; contentType: string; cid?: string }[];
   unsubscribe?: string;
 }
-/** All destinations for a person come from the installation. */
-export interface Destination {
+/** Only identity-backed facts are available to choose a destination. */
+export interface DeliveryPerson {
   userId: string;
-  email: string;
   name: string;
+  address: string | null;
+}
+
+/** Opened for a sending and closed even on cancellation. */
+export interface Sending {
+  send(
+    target: string,
+    delivery: { id: string; report: Message; token: string; origin: string },
+  ): Promise<void>;
+  close(): void;
 }
 /** Channels validate their own forms, and return only safe errors. */
 export interface Channel {
@@ -24,7 +33,9 @@ export interface Channel {
   /** Changes requiring every saved credential to be supplied again. */
   resetOn: string[];
   check(value: FormValue): FormValue;
-  send(value: FormValue, to: Destination, message: Message, signal: AbortSignal): Promise<void>;
+  destination(person: DeliveryPerson): string | null;
+  test(value: FormValue, person: DeliveryPerson, signal: AbortSignal): Promise<void>;
+  open(value: FormValue, signal: AbortSignal): Sending;
 }
 /** Channels offered on this installation. */
 export type ChannelRegistry = ReadonlyMap<string, Channel>;

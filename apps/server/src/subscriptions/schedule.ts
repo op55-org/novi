@@ -1,121 +1,241 @@
 import { NoviError, nextOccurrence, REPORT_LIMITS } from "@novi/core";
-import { and, eq, isNotNull, lte, ne, or } from "drizzle-orm";
+import { and, eq, isNull, lte, ne, or } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
-import { jobs, subscriptions } from "../db/schema.ts";
+import { deliveries, jobs, sendings, subscriptions } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import { readInstanceSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
 import { pauseReason, type Subscription } from "./items.ts";
 
-/** Advance the cursor and enqueue under the same subscription row lock. */
+/** The actor and item belong to the sending even if the subscription is deleted. */
 export async function queueSending(
   services: Services,
   db: Executor,
   row: Subscription,
-  now: Date,
+  dueAt: Date,
   requestedBy = row.ownerId,
 ) {
   const id = await services.jobs.enqueue(db, {
     kind: "subscription",
     dedupeKey: `subscription:${row.id}`,
-    payload: { subscriptionId: row.id, revision: row.revision, at: now.getTime(), requestedBy },
   });
   if (!id)
     throw new NoviError("conflict", "This subscription is already sending. Wait for it to finish.");
+  await db.insert(sendings).values({
+    jobId: id,
+    subscriptionId: row.id,
+    revision: row.revision,
+    requestedBy,
+    itemKind: row.spec.item.kind,
+    itemId: row.spec.item.id,
+    dueAt,
+  });
   await db.update(subscriptions).set({ jobId: id }).where(eq(subscriptions.id, row.id));
 }
 
-/** Record an occurrence even if the installation was down or the preceding job overlapped it. */
-export async function outcome(
+const skipped = "Skipped because the previous sending was still running.";
+const missed = "Missed while the server was unavailable.";
+
+async function occurrence(services: Services, db: Executor, row: Subscription, result: string) {
+  await db
+    .update(subscriptions)
+    .set({ lastAt: services.clock.now(), result, ownerResult: result })
+    .where(eq(subscriptions.id, row.id));
+  await audit(
+    services,
+    db,
+    { subject: { type: "user", userId: row.ownerId }, request: null },
+    {
+      action: "subscription.send",
+      entityType: row.spec.item.kind,
+      entityId: row.spec.item.id,
+      details: {
+        subscriptionId: row.id,
+        result,
+        recipients: 0,
+        delivered: 0,
+        dueAt: row.nextAt.toISOString(),
+      },
+    },
+  );
+}
+
+/** Both the sweep and the finishing worker hold the schedule lock before consuming an overlap. */
+async function advance(
   services: Services,
   db: Executor,
   row: Subscription,
-  result: string,
-  counts?: { total: number; delivered: number; denied: number },
-  requestedBy = row.ownerId,
+  now: Date,
+  zone: string,
 ) {
-  const failures = counts ? (counts.delivered ? 0 : row.failures + 1) : row.failures;
-  const pause = failures >= REPORT_LIMITS.failures && !row.paused;
+  if (row.zone === zone && row.nextAt > now) return;
+  const schedule = row.spec.schedule;
+  const nextAt = new Date(nextOccurrence(schedule, zone, now.getTime()));
+  await db.update(subscriptions).set({ nextAt, zone }).where(eq(subscriptions.id, row.id));
+  if (row.zone !== zone || (await pauseReason(db, row))) return;
+  if (row.jobId) return occurrence(services, db, row, skipped);
+  const cutoff = now.getTime() - REPORT_LIMITS.lateMs;
+  let due = row.nextAt.getTime();
+  if (due <= cutoff) {
+    await occurrence(services, db, row, missed);
+    due = nextOccurrence(schedule, zone, cutoff);
+    if (due > now.getTime()) return;
+  }
+  // Only the most recent occurrence in the grace period is queued.
+  for (
+    let next = nextOccurrence(schedule, zone, due);
+    next <= now.getTime();
+    next = nextOccurrence(schedule, zone, due)
+  )
+    due = next;
+  await queueSending(services, db, row, new Date(due));
+}
+
+/** Reasons with no handoff. Delivery outcomes themselves come from the durable receipts. */
+export interface Unsent {
+  denied: number;
+  stopped: number;
+  unconfirmed: number;
+  problem?: string;
+  late?: boolean;
+  timeout?: boolean;
+}
+
+/** Consume the independent sending once, with its audit event in the same transaction. */
+export async function finishSending(
+  services: Services,
+  db: Executor,
+  jobId: string,
+  unsent: Unsent,
+) {
+  const [sending] = await db.delete(sendings).where(eq(sendings.jobId, jobId)).returning();
+  if (!sending) return;
+  const { subscriptionId, requestedBy, itemId, itemKind } = sending;
+  const [row] = await db
+    .select()
+    .from(subscriptions)
+    .where(and(eq(subscriptions.id, subscriptionId), eq(subscriptions.jobId, jobId)))
+    .for("update");
+  const ending = !row
+    ? "stopped"
+    : row.revision !== sending.revision || (await pauseReason(db, row))
+      ? "changed"
+      : "finished";
+  const receipts = await db
+    .select({ outcome: deliveries.outcome })
+    .from(deliveries)
+    .where(eq(deliveries.jobId, jobId));
+  const delivered = receipts.filter((r) => r.outcome === "sent").length;
+  const failed = receipts.filter((r) => r.outcome === "failed").length;
+  const unknown = receipts.length - delivered - failed;
+  const { denied, stopped, unconfirmed, problem } = unsent;
+  const total = Math.max(sending.recipients, receipts.length + denied + stopped + unconfirmed);
+  const left = total - receipts.length - denied - stopped - unconfirmed;
+  const empty = stopped + unconfirmed === total && !problem;
+  const summary = unsent.late
+    ? missed
+    : total && delivered === total
+      ? "Sent"
+      : `${delivered} of ${total} sent.`;
+  const ownerResult = [
+    summary,
+    unknown ? "A message may have arrived without confirmation." : null,
+    !delivered && (failed || problem)
+      ? "Delivery failed. Ask an administrator to check delivery."
+      : null,
+    unsent.timeout ? "Sending ran out of time. Choose fewer recipients or questions." : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const result = [
+    summary,
+    empty && !unsent.late ? "Nobody is left to receive this report." : null,
+    denied ? `${denied} could not open the item.` : null,
+    stopped ? `${stopped} stopped receiving.` : null,
+    unconfirmed ? `${unconfirmed} have no confirmed destination.` : null,
+    failed ? `${failed} not reached.` : null,
+    unknown ? `${unknown} not confirmed. A message may have arrived.` : null,
+    unsent.timeout ? `${left} could not be sent in time.` : null,
+    problem,
+    ending === "changed" ? "Changed while sending." : ending === "stopped" ? "Stopped." : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
   const actor = { subject: { type: "user" as const, userId: requestedBy }, request: null };
-  const entry = { entityType: row.spec.item.kind, entityId: row.spec.item.id };
+  const entity = { entityType: itemKind, entityId: itemId };
+  await audit(services, db, actor, {
+    ...entity,
+    action: "subscription.send",
+    details: {
+      subscriptionId,
+      jobId,
+      result,
+      ending,
+      recipients: total,
+      delivered,
+      denied,
+      stopped,
+      unconfirmed,
+      failed,
+      unknown,
+      left,
+    },
+  });
+  if (!row) return;
+  const now = services.clock.now();
+  if (ending === "finished")
+    await advance(services, db, row, now, (await readInstanceSettings(db)).reportTimeZone);
+  const failures =
+    ending !== "finished" || unsent.late ? row.failures : delivered || empty ? 0 : row.failures + 1;
+  const pause = failures >= REPORT_LIMITS.failures && !row.paused && ending === "finished";
   await db
     .update(subscriptions)
     .set({
-      result,
-      lastAt: services.clock.now(),
+      jobId: null,
+      lastAt: now,
       failures,
-      ...(counts ? { jobId: null } : {}),
+      result,
+      ownerResult,
       ...(pause ? { paused: true, revision: row.revision + 1 } : {}),
     })
-    .where(eq(subscriptions.id, row.id));
-  await audit(services, db, actor, {
-    ...entry,
-    action: "subscription.send",
-    details: {
-      subscriptionId: row.id,
-      result,
-      recipients: counts?.total ?? 0,
-      delivered: counts?.delivered ?? 0,
-    },
-  });
+    .where(eq(subscriptions.id, subscriptionId));
   if (pause)
     await audit(services, db, actor, {
-      ...entry,
+      ...entity,
       action: "subscription.pause",
-      details: { subscriptionId: row.id },
+      details: { subscriptionId },
     });
 }
 
 /** One catch-up at most, for the most recent occurrence within the grace period. */
 export async function dueSubscriptions(services: Services) {
+  const { db } = services;
+  const abandoned = await db
+    .select({ id: sendings.jobId })
+    .from(sendings)
+    .leftJoin(jobs, eq(sendings.jobId, jobs.id))
+    .where(or(isNull(jobs.id), eq(jobs.status, "failed"), eq(jobs.status, "done")));
+  for (const { id } of abandoned)
+    await transaction(db, (tx) =>
+      finishSending(services, tx, id, {
+        denied: 0,
+        stopped: 0,
+        unconfirmed: 0,
+        problem: "Sending stopped before it finished. Try again.",
+      }),
+    );
   const now = services.clock.now();
-  const zone = (await readInstanceSettings(services.db)).reportTimeZone;
-  const due = or(
-    lte(subscriptions.nextAt, now),
-    ne(subscriptions.zone, zone),
-    isNotNull(subscriptions.jobId),
-  );
-  const rows = await services.db.select({ id: subscriptions.id }).from(subscriptions).where(due);
+  const zone = (await readInstanceSettings(db)).reportTimeZone;
+  const due = or(lte(subscriptions.nextAt, now), ne(subscriptions.zone, zone));
+  const rows = await db.select({ id: subscriptions.id }).from(subscriptions).where(due);
   for (const { id } of rows)
-    await transaction(services.db, async (db) => {
-      const [row] = await db
+    await transaction(db, async (tx) => {
+      const [row] = await tx
         .select()
         .from(subscriptions)
         .where(and(eq(subscriptions.id, id), due))
         .for("update", { skipLocked: true });
-      if (!row) return;
-      if (row.jobId) {
-        const [job] = await db
-          .select({ status: jobs.status })
-          .from(jobs)
-          .where(eq(jobs.id, row.jobId));
-        if (!job || job.status === "failed" || job.status === "done") {
-          await outcome(services, db, row, "Sending stopped before it finished. Try again.", {
-            total: 0,
-            delivered: 0,
-            denied: 0,
-          });
-          return;
-        }
-      }
-      if (row.nextAt > now && row.zone === zone) return;
-      const schedule = row.spec.schedule;
-      const nextAt = new Date(nextOccurrence(schedule, zone, now.getTime()));
-      await db.update(subscriptions).set({ nextAt, zone }).where(eq(subscriptions.id, id));
-      if (row.zone !== zone || (await pauseReason(db, row))) return;
-      if (row.jobId)
-        return outcome(
-          services,
-          db,
-          row,
-          "Skipped because the previous sending was still running.",
-        );
-      const latestStart = now.getTime() - REPORT_LIMITS.lateMs;
-      if (row.nextAt.getTime() <= latestStart) {
-        await outcome(services, db, row, "Missed while the server was unavailable.");
-        if (nextOccurrence(schedule, zone, latestStart) > now.getTime()) return;
-      }
-      await queueSending(services, db, row, now);
+      if (row) await advance(services, tx, row, now, zone);
     });
 }

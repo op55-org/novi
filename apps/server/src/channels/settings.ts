@@ -1,8 +1,8 @@
+import { setTimeout as wait } from "node:timers/promises";
 import {
   type ChannelSettings,
   type FormValue,
   NoviError,
-  newId,
   REPORT_LIMITS,
   secretKeys,
   subscriptionRoutes,
@@ -62,20 +62,29 @@ export async function configured(services: Services, id: string) {
 }
 
 /** Tests and reports count against the same installation-wide minute. */
-export async function messagePlace(services: Services) {
-  try {
-    await takeAttempt(
-      services,
-      { name: "outgoing-message", max: REPORT_LIMITS.perMinute, windowMs: 60000 },
-      "installation",
-    );
-  } catch (e) {
-    if (e instanceof NoviError && e.code === "rate-limited")
-      throw new NoviError(
-        "rate-limited",
-        `Novi can send ${REPORT_LIMITS.perMinute} messages a minute. Try again in a minute or stagger the schedules.`,
+export async function messagePlace(services: Services, signal?: AbortSignal) {
+  for (;;) {
+    signal?.throwIfAborted();
+    try {
+      await takeAttempt(
+        services,
+        { name: "outgoing-message", max: REPORT_LIMITS.perMinute, windowMs: 60000 },
+        "installation",
       );
-    throw e;
+      return;
+    } catch (e) {
+      if (e instanceof NoviError && e.code === "rate-limited") {
+        if (signal) {
+          await wait(Number(e.details?.retryAfterSeconds ?? 1) * 1000, undefined, { signal });
+          continue;
+        }
+        throw new NoviError(
+          "rate-limited",
+          `Novi can send ${REPORT_LIMITS.perMinute} messages a minute. Try again in a minute or stagger the schedules.`,
+        );
+      }
+      throw e;
+    }
   }
 }
 
@@ -95,8 +104,8 @@ export function registerChannels(router: Router, services: Services) {
     const { id, revision } = body;
     const channel = services.channels.get(id);
     if (!channel) throw new NoviError("not-found", "Choose an available channel.");
-    if (!(await deliveryPerson(db, subject))?.address)
-      throw new NoviError("forbidden", "Sign in with your current address before sending a test.");
+    const person = await deliveryPerson(db, subject);
+    if (!person) throw new NoviError("forbidden", "Sign in again before sending a test.");
     const [before] = await db.select().from(channelConfigs).where(eq(channelConfigs.id, id));
     const conflict = () =>
       new NoviError(
@@ -116,14 +125,8 @@ export function registerChannels(router: Router, services: Services) {
         secrets[field] = services.secrets.seal(secret, { entity: "channel", id, field });
     }
     await messagePlace(services);
-    const text = "Novi can send messages with these settings.";
     try {
-      await channel.send(
-        checked,
-        subject,
-        { id: newId(), subject: "Test from Novi", text, html: `<p>${text}</p>`, files: [] },
-        c.req.raw.signal,
-      );
+      await channel.test(checked, person, c.req.raw.signal);
     } catch (error) {
       services.logger.warn("A delivery test failed.", {
         kind: error instanceof NoviError ? (error.details?.kind ?? error.code) : "channel",

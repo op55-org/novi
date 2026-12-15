@@ -317,7 +317,7 @@ it("expands groups at delivery, catches up once and distinguishes temporary paus
     const paused = await row();
     expect(paused?.paused).toMatch(/five/);
     expect(paused?.result).toMatch(/sender/);
-    expect((await admin.ok(routes.options, { body: spec.item })).failure).toMatch(/sender/);
+    expect((await admin.ok(routes.options, { body: spec.item })).failure).toMatch(/administrator/);
     expect(JSON.stringify(world.server.logs.lines)).not.toContain("do-not-repeat");
     await admin.ok(routes.change, { params: { id }, body: { action: "resume", revision: 2 } });
     expect((await row())?.paused).toBeNull();
@@ -383,7 +383,7 @@ it("keeps ownership on an administrator's send, caps a person's schedules, and a
     expect(relay.messages).toHaveLength(2);
     await admin.ok(routes.change, { params: { id }, body: { action: "stop", revision: 1 } });
     expect((await viewer.ok(routes.list, {})).some((row) => row.id === id)).toBe(false);
-    expect(await services.db.select().from(deliveries)).toHaveLength(0);
+    expect(await services.db.select().from(deliveries)).toHaveLength(1);
     await save();
   } finally {
     relay.close();

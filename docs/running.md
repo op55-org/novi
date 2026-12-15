@@ -1593,18 +1593,35 @@ once. A day beyond the end of the month falls on its last day.
 | 100 distinct recipients per subscription | Choose fewer people or smaller groups. |
 | 20 cards per dashboard tab sent | Split the dashboard into tabs. |
 | 120 outgoing attempts per minute across all servers, including tests | Stagger times to suit this and the relay's own limit. |
-| 15 minutes per sending from queueing | Reduce the number of recipients or questions. |
+| 15 minutes per sending from its first start | Reduce the number of recipients or questions. |
 | 10 displayed rows per table or pivot | Follow the link to see more. |
 | 5 MiB per question CSV before transfer encoding | Narrow the filters. The installation's download limits also apply. |
 
 If no server runs at a due time, Novi catches up once when the most
 recent time is less than six hours old. An older time is recorded as
 missed. If a sending is still running, the next is recorded as skipped.
+The worker records overlaps before releasing the schedule, even if no
+server polled while the sending ran. Waiting for a worker uses the
+six-hour grace period. Two sendings can run on each server beside other
+background work. A sending rotates the starting recipient and waits
+for room in the next minute, within its 15 minutes.
+
 An inactive owner or an item in the trash or gone pauses delivery until
 the cause ends. Five consecutive sendings that reach nobody pause the
 subscription until someone fixes the problem and chooses **Resume**.
 
-**Sent** means the relay accepted the message. A server that takes
+When everyone has stopped receiving or has no confirmed destination,
+there is nobody to send to. This does not count as a failure. Owners
+see totals. Admin separates items people could not open, people who
+stopped, unconfirmed destinations, refusals, unconfirmed handoffs
+and deliveries that ran out of time. Activity records counts for the
+original item and requester even if the subscription changed or ended.
+
+**Sent** means the relay accepted the message. If its final reply never
+arrives, Novi retries once with the same Message-ID. An unconfirmed
+message may have arrived. Sending again manually may produce duplicates.
+Novi reuses one connection for the sending while the relay keeps it open.
+ A server that takes
 over a job skips completed deliveries. If the first server stopped after
 the relay accepted a message but before it recorded that fact, the
 successor sends it again with the same Message-ID. A duplicate is

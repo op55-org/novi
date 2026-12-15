@@ -67,6 +67,7 @@ const row = z.strictObject({
   running: z.boolean(),
   manage: z.boolean(),
   receiving: z.boolean(),
+  stopped: z.boolean(),
   spec: subscriptionSpec.nullable(),
   ready: z.boolean(),
 });

@@ -128,14 +128,20 @@ async function list(services: Services, subject: UserSubject, all: boolean) {
     const manage = maySubscribe(subject, "manage", row) && (all || owner.id === subject.userId);
     const audience = await recipients(db, spec, id, manage ? undefined : subject.userId);
     const receiving = audience.some((person) => person.id === subject.userId);
-    if (!manage && !receiving) continue;
+    const stopped =
+      !receiving && (await recipients(db, spec, undefined, subject.userId)).length > 0;
+    if (!manage && !receiving && !stopped) continue;
     const facts = await itemFacts(db, subject, spec.item);
     const visible = facts && maySubscribe(subject, "self", facts);
     if (!visible && !manage) continue;
     const [receipt] = manage
       ? []
       : await db
-          .select({ started: deliveries.startedAt, finished: deliveries.finishedAt })
+          .select({
+            started: deliveries.startedAt,
+            finished: deliveries.finishedAt,
+            outcome: deliveries.outcome,
+          })
           .from(deliveries)
           .where(and(eq(deliveries.subscriptionId, id), eq(deliveries.userId, subject.userId)))
           .orderBy(desc(deliveries.startedAt))
@@ -148,14 +154,17 @@ async function list(services: Services, subject: UserSubject, all: boolean) {
       name: visible ? facts.name : "Unavailable item",
       manage,
       receiving,
+      stopped,
       schedule: spec.schedule,
       recipients: manage ? audience.length : 1,
       lastAt:
         (manage ? row.lastAt : (receipt?.finished ?? receipt?.started))?.toISOString() ?? null,
       result: manage
-        ? row.result
+        ? all
+          ? row.result
+          : row.ownerResult
         : receipt
-          ? receipt.finished
+          ? receipt.outcome === "sent"
             ? "Sent"
             : "Delivery could not be confirmed."
           : null,
@@ -201,7 +210,7 @@ export function registerSubscriptions(router: Router, services: Services) {
     );
     return {
       channels: available,
-      failure: failed?.result ?? null,
+      failure: failed?.ownerResult ?? null,
       zone: (await readInstanceSettings(db)).reportTimeZone,
       people: others
         ? await db

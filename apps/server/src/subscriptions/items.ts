@@ -91,7 +91,6 @@ export async function recipients(
       and(
         onlyId ? eq(users.id, onlyId) : undefined,
         eq(users.active, true),
-        eq(users.emailVerified, true),
         spec.groups.includes(EVERYONE_GROUP_ID)
           ? undefined
           : or(inIds(users.id, spec.people), sql`exists (${member})`),
