@@ -162,10 +162,10 @@ export class ServerRoom implements RunRoom {
     return this.#hold;
   }
 
-  first(): boolean {
+  first(start?: "dispatch"): boolean {
     if (this.#hold !== null || this.#released) return true;
     this.#hold = this.#placed().take();
-    if (this.#hold) this.#options.onRun?.();
+    if (this.#hold && !start) this.#options.onRun?.();
     return this.#hold !== null;
   }
 

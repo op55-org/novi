@@ -465,7 +465,7 @@ export interface StatementPlace {
   giveBack(): void;
   /** Charge a pending engine stop to the turn, until the returned function is called. */
   waitForStop?(expired: (error: unknown) => void): () => void;
-  /** The statement is about to be sent, after all its waits. */
+  /** The statement has been sent, after all its waits. */
   started?(): void;
   /** Takes it now, or waits in the source's queue. Only one ask at a time. */
   take(signal: AbortSignal): void | Promise<void>;

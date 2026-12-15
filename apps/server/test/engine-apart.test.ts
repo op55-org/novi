@@ -773,6 +773,11 @@ it("reports waiting for room and again at the source until the engine starts", a
   const signal = new AbortController().signal;
   const all = await memory.reserve("earlier", limits.heldResultBytes, signal);
   const states: string[] = [];
+  const requests = channel("novi.engine.request");
+  const notice = (event: unknown) => {
+    if ((event as { method: string }).method === "run") states.push("sent");
+  };
+  requests.subscribe(notice);
   const pending = observedQuery(signal, states);
   let second: (() => void) | undefined;
   try {
@@ -796,9 +801,9 @@ it("reports waiting for room and again at the source until the engine starts", a
   } finally {
     all.release();
     second?.();
-    await pending;
+    await pending.finally(() => requests.unsubscribe(notice));
   }
-  expect(states).toEqual(["waiting", "running"]);
+  expect(states).toEqual(["waiting", "sent", "running"]);
 });
 
 function held(client: TestClient, marker: string) {

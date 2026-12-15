@@ -2654,8 +2654,8 @@ turn of one of its inputs. A result waiting to grow is not waiting for a
 turn: its statement runs (Results held, above).
 
 - Progress begins at `waiting`. The execution tells its readers
-  `running` when the driver has its connection and room, and
-  `waiting` again when it queues for a place, a host or room.
+  `running` when the driver has its connection and room (for a
+  hosted statement, once the request has been sent), and `waiting` again when it queues for a place, a host or room.
   An offer of room alone leaves it waiting.
 - The time stops when a turn wait begins, for every run waiting
   on that execution (`ExecutionControl.pause` in

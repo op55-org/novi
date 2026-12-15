@@ -50,6 +50,7 @@ export async function runHosted(
           unused.release();
           unused.place?.giveBack();
         },
+        options.place?.started ? "dispatch" : undefined,
       );
       control.throwIfStopped();
       if (lease.begin?.() !== false) break;
@@ -57,14 +58,9 @@ export async function runHosted(
       lease.release();
       lease = undefined;
     }
-    lease.place?.started?.();
     const held = lease;
     const { id, pipe } = held;
-    control.onStop(() => {
-      stopping ??= held.stop(true).finally(() => held.release());
-      options.lingering?.(stopping.then(() => CONFIRMED));
-    });
-    const answer = await untilStopped(
+    const pending = untilStopped(
       pipe.call("run", id, request, {
         runId: options.runId,
         timeoutMs: options.timeoutMs,
@@ -75,6 +71,14 @@ export async function runHosted(
       }),
       control,
     );
+    control.onStop(() => {
+      stopping ??= held.stop(true).finally(() => held.release());
+      options.lingering?.(stopping.then(() => CONFIRMED));
+    });
+    // A progress listener can stop the run synchronously. Its interrupt
+    // must follow the request on the pipe.
+    options.place?.started?.();
+    const answer = await pending;
     let ended = false;
     const { room } = control;
     const batches = new BatchStream(

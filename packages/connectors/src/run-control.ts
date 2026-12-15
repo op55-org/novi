@@ -70,7 +70,7 @@ export class RunControl {
       get taken() {
         return room.taken;
       },
-      first: () => room.first(),
+      first: (start) => room.first(start),
       defer: () => room.defer?.(),
       turn: () => this.waitForTurn(room.turn()),
       ask: (bytes) => room.ask(bytes),
@@ -123,13 +123,14 @@ export class RunControl {
   async leased<T>(
     acquire: () => Promise<T>,
     giveBack: (leased: T) => void | Promise<void>,
+    start?: "dispatch",
   ): Promise<T> {
     for (;;) {
       const leased = await acquire();
       let first: boolean;
       try {
         this.throwIfStopped();
-        first = this.room.first();
+        first = this.room.first(start);
       } catch (error) {
         await giveBack(leased);
         throw error;

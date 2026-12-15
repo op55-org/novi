@@ -314,6 +314,44 @@ describe("a hosted driver", { timeout: 15000 }, () => {
     }
   });
 
+  it("sends the statement before a stop from its running notification", async () => {
+    const cancel = new AbortController();
+    const connection = await registration().connect({}, context);
+    const requests = channel("novi.engine.request");
+    const order: string[] = [];
+    const notice = (event: unknown) => {
+      const { method } = event as { method: string };
+      if (method === "run" || method === "stop") order.push(method);
+    };
+    const stops: Promise<StopOutcome>[] = [];
+    requests.subscribe(notice);
+    try {
+      await expect(
+        connection.run(
+          { kind: "ok" },
+          {
+            ...options(),
+            signal: cancel.signal,
+            place: {
+              take() {},
+              giveBack() {},
+              started() {
+                order.push("running");
+                cancel.abort();
+              },
+            },
+            lingering: (stop) => stops.push(stop),
+          },
+        ),
+      ).rejects.toMatchObject({ code: "query-cancelled" });
+      await Promise.all(stops);
+      expect(order).toEqual(["run", "running", "stop"]);
+    } finally {
+      requests.unsubscribe(notice);
+      await connection.close();
+    }
+  });
+
   it("checks for a pending stop again at dispatch, after the first grant", async () => {
     const cancel = new AbortController();
     const connection = await registration().connect({}, context);
