@@ -11,6 +11,7 @@ import {
   ConfirmDialog,
   DialogError,
   ErrorState,
+  Link,
   Loading,
   SkeletonText,
 } from "../../ui/index.ts";
@@ -22,6 +23,11 @@ export function Subscriptions({ admin = false }: { admin?: boolean }) {
   const read = useQuery({
     ...apiQuery(admin ? routes.all : routes.list),
     refetchInterval: (query) => (query.state.data?.some((r) => r.running) ? 2000 : false),
+  });
+  const me = useMe();
+  const status = useQuery({
+    ...apiQuery(routes.status),
+    enabled: !admin && read.data?.length === 0,
   });
   return (
     <section className="reports" aria-label={t("Subscriptions")}>
@@ -36,7 +42,17 @@ export function Subscriptions({ admin = false }: { admin?: boolean }) {
         read.data.length ? (
           read.data.map((row) => <Row key={row.id} row={row} />)
         ) : (
-          <p>{t("No subscriptions yet.")}</p>
+          <p>
+            {!admin && status.data?.ready === false ? (
+              me.isAdmin ? (
+                <Link to="/admin/subscriptions">{t("Set up and test delivery in Admin")}</Link>
+              ) : (
+                t("Ask an administrator to set up delivery.")
+              )
+            ) : (
+              t("No subscriptions yet.")
+            )}
+          </p>
         )
       ) : (
         <Loading label={t("Loading subscriptions")}>
@@ -54,7 +70,7 @@ function Row({ row }: { row: SubscriptionRow }) {
   const [stop, setStop] = useState<SubscriptionRow | null>(null);
   const refresh = async () => {
     await Promise.all(
-      [routes.all, routes.list, routes.options].map((route) =>
+      [routes.all, routes.list, routes.options, routes.status].map((route) =>
         client.invalidateQueries({ queryKey: apiKey(route) }),
       ),
     );

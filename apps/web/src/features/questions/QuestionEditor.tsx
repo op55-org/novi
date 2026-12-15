@@ -89,7 +89,7 @@ import { keepStashedEditForSignIn, returnQuestion, stashedEditKey } from "../das
 import { useReportZone } from "../filters/index.ts";
 import { History } from "../history/History.tsx";
 import { type DownloadSort, downloadRun } from "../runs/index.ts";
-import { Subscribe } from "../subscriptions/Subscribe.tsx";
+import { Subscribe, useSubscriptionEntry } from "../subscriptions/Subscribe.tsx";
 import { preloadDrawing } from "../visualization/index.ts";
 import { takeChangedQuestion } from "./changes.ts";
 import { changedRows, draftParts, partWords, type QuestionPart } from "./conflict.ts";
@@ -871,10 +871,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   // A saved question in a collection can be shared and put on a dashboard; one of a dashboard's
   // own is shared with its dashboard.
   const placed = question !== null && question.collectionId !== null && !forDashboard;
+  const subscribe = useSubscriptionEntry("question", question?.id);
   const moreEntries: MenuEntry[] = [];
   if (placed && !question.archived) {
     moreEntries.push({
-      label: t("Subscribe"),
+      label: subscribe.label,
       disabled: dirty,
       onSelect: () => setDialog("subscribe"),
     });
@@ -966,6 +967,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         <Menu
           align="end"
           trigger={<IconButton label={t("More")} icon={<Ellipsis />} variant="quiet" />}
+          onOpenChange={subscribe.onOpenChange}
           entries={moreEntries}
         />
       ) : null}

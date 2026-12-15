@@ -80,7 +80,7 @@ import { fieldValuesSource, useReportZone, type ValuesSource } from "../filters/
 import { History } from "../history/History.tsx";
 import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
 import { downloadRun, downloadSortOf, tableReads } from "../runs/index.ts";
-import { Subscribe } from "../subscriptions/Subscribe.tsx";
+import { Subscribe, useSubscriptionEntry } from "../subscriptions/Subscribe.tsx";
 import {
   type KeptView,
   keptView,
@@ -1503,6 +1503,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   );
 
   // -- Sharing --
+  const subscribe = useSubscriptionEntry("dashboard", dashboard.id);
   const [subscribing, setSubscribing] = useState(false);
   const [sharing, setSharing] = useState(false);
   /** The questions on it, as saved, that people who can open what `readers` can open could not. */
@@ -1677,6 +1678,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       />
       <Menu
         align="end"
+        onOpenChange={subscribe.onOpenChange}
         trigger={
           <IconButton
             label={
@@ -1689,7 +1691,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
           />
         }
         entries={[
-          { label: t("Subscribe"), onSelect: () => setSubscribing(true) },
+          { label: subscribe.label, onSelect: () => setSubscribing(true) },
           showHistory,
           { kind: "separator" },
           { kind: "label", label: t("Refresh automatically") },

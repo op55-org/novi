@@ -81,7 +81,8 @@ function Settings({ saved }: { saved: ChannelSettings }) {
                 (old: ChannelSettings[] | undefined) =>
                   old?.map((c) => (c.id === data.id ? data : c)),
               );
-              void client.invalidateQueries({ queryKey: apiKey(routes.options) });
+              for (const route of [routes.options, routes.status, routes.list, routes.all])
+                void client.invalidateQueries({ queryKey: apiKey(route) });
               setDraft(null);
               setShowErrors(false);
               setTested(true);

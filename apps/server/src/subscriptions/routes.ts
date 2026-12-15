@@ -6,7 +6,7 @@ import {
   type SubscriptionRow,
   subscriptionRoutes,
 } from "@novi/core";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, gt } from "drizzle-orm";
 import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deliveryAccess, maySubscribe, ownOrAddressed } from "../access/subscriptions.ts";
@@ -176,6 +176,17 @@ export function registerSubscriptions(router: Router, services: Services) {
   router.publicRoute(subscriptionRoutes.unsubscribe, ({ body, subject }) =>
     byLink(services, body.token, subject, body.undo),
   );
+  router.route(subscriptionRoutes.status, async ({ subject }) => {
+    if (!maySubscribe(subject, "list")) throw missing();
+    const failed = await db
+      .select({ spec: subscriptions.spec })
+      .from(subscriptions)
+      .where(and(eq(subscriptions.ownerId, subject.userId), gt(subscriptions.failures, 0)));
+    return {
+      ready: (await channels(services, db)).length > 0,
+      failed: failed.map(({ spec }) => spec.item),
+    };
+  });
   router.route(subscriptionRoutes.options, async ({ body, subject }) => {
     const facts = await requireItem(db, subject, body);
     const available = await channels(services, db);

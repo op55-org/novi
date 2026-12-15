@@ -100,6 +100,12 @@ export const subscriptionRoutes = {
     response: channelSettings,
     summary: "Send a test to yourself and save the settings if it passes.",
   }),
+  status: defineRoute({
+    method: "GET",
+    path: "/api/v1/subscriptions/status",
+    response: z.strictObject({ ready: z.boolean(), failed: z.array(historyTargetSchema) }),
+    summary: "Whether delivery is ready and which of your items failed to send.",
+  }),
   options: defineRoute({
     method: "POST",
     path: "/api/v1/subscriptions/options",

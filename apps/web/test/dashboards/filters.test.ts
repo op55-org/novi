@@ -115,6 +115,24 @@ describe("filters in the address", () => {
     expect(writeValue({ status: "Paid" }, withDefault, undefined)).toEqual({});
   });
 
+  it("opens a report with exact values and drops the saved value when that filter changes", () => {
+    const parameters = [status, total, gift];
+    const values = {
+      [status.id]: [" first ", "last"],
+      [total.id]: "9007199254740993",
+      [gift.id]: null,
+    };
+    const search = { "~tab": "tab", "~values": parseExactJson(JSON.stringify(values)) };
+    expect(readValues(parameters, search)).toEqual(values);
+    const changed = writeValue(search, total, 12);
+    expect(readValues(parameters, changed)).toEqual({ ...values, [total.id]: 12 });
+    expect(readValues(parameters, writeValue(changed, total, undefined))).not.toHaveProperty(
+      total.id,
+    );
+    expect(resetValues(search, parameters)).toEqual({ "~tab": "tab" });
+    expect(readValues(parameters, search)).toEqual(values);
+  });
+
   it("resets every filter and keeps the page's own keys", () => {
     expect(
       resetValues({ status: "Paid", total: 3, "~tab": "t", "~refresh": 5 }, [status, total]),

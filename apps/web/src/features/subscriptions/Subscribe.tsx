@@ -12,7 +12,7 @@ import {
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { apiKey, call, useMe } from "../../api/index.ts";
+import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
@@ -32,6 +32,17 @@ import {
 } from "../../ui/index.ts";
 import { FilterBar, type FilterBarProps } from "../dashboards/filterbar/FilterBar.tsx";
 import { When } from "./Schedule.tsx";
+
+/** Check when the menu opens, without loading people or groups. */
+export function useSubscriptionEntry(kind: HistoryTarget["kind"], id?: string) {
+  const [open, setOpen] = useState(false);
+  const { data } = useQuery({ ...apiQuery(routes.status), enabled: open && !!id, staleTime: 0 });
+  const failed = data?.failed.some((item) => item.kind === kind && item.id === id);
+  return {
+    onOpenChange: setOpen,
+    label: failed ? t("Subscribe · Delivery failed") : t("Subscribe"),
+  };
+}
 
 interface Props {
   item: HistoryTarget;
@@ -71,7 +82,7 @@ export function Subscribe({ item, tabId, parameters, values, sourceFor, edit, cl
       },
   );
   const read = useQuery({
-    queryKey: [...apiKey(routes.options), spec.item, edit?.id],
+    queryKey: [...apiKey(routes.options), spec.item, edit?.id, fields],
     queryFn: async ({ signal }) => {
       const options = await call(routes.options, { body: spec.item }, { signal });
       const input = { params: { id: spec.item.id } };
@@ -105,7 +116,7 @@ export function Subscribe({ item, tabId, parameters, values, sourceFor, edit, cl
     };
     void submit.run(({ signal }) => call(routes.save, { body }, { signal }), {
       done: () => {
-        for (const route of [routes.all, routes.list, routes.options])
+        for (const route of [routes.all, routes.list, routes.options, routes.status])
           void client.invalidateQueries({ queryKey: apiKey(route) });
         close();
         toast({ title: edit ? t("Subscription saved") : t("Subscribed") });

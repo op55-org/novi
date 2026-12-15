@@ -723,6 +723,8 @@ export class FakeBrowserNovi {
       this.signedIn = null;
       return ok({ ok: true });
     }
+    if (route === "GET /api/v1/subscriptions/status") return ok({ ready: false, failed: [] });
+    if (route === "GET /api/v1/subscriptions") return ok([]);
     if (route === "GET /api/v1/me/tokens") {
       const own = this.tokens.filter((each) => each.ownerId === who).map((each) => each.token);
       return ok({ policy: this.tokenPolicy, tokens: own.reverse() });
