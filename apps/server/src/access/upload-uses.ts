@@ -11,7 +11,7 @@ import {
 } from "@novi/core";
 import { filterTargets, parameterFits, withFilterTargets } from "@novi/query";
 import { eq } from "drizzle-orm";
-import { describeField } from "../datasources/metadata.ts";
+import { describeField } from "../datasources/field.ts";
 import { humanize, inferSemanticType } from "../datasources/naming.ts";
 import type { Executor } from "../db/database.ts";
 import { fields } from "../db/schema.ts";

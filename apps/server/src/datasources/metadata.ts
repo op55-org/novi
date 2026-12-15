@@ -14,7 +14,6 @@ import {
   type TableSummary,
   type TemporalStorage,
   tableEditSchema,
-  temporalStorageSchema,
 } from "@novi/core";
 import { compatible } from "@novi/query";
 import { and, asc, eq, getTableColumns, ilike, isNull, or, sql } from "drizzle-orm";
@@ -29,6 +28,7 @@ import { dataSources, fields, tables } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
+import { describeField } from "./field.ts";
 import { humanize, inferSemanticType } from "./naming.ts";
 
 /**
@@ -40,30 +40,6 @@ import { humanize, inferSemanticType } from "./naming.ts";
 
 type TableRow = typeof tables.$inferSelect;
 type FieldRow = typeof fields.$inferSelect;
-
-export function describeField(row: FieldRow): Field {
-  const baseType = baseTypeSchema.safeParse(row.baseType);
-  const storage = temporalStorageSchema.safeParse(row.temporalStorage);
-  return {
-    id: row.id,
-    name: row.name,
-    displayName: row.displayName,
-    description: row.description,
-    databaseType: row.databaseType,
-    baseType: baseType.success ? baseType.data : "unknown",
-    semanticType: row.semanticType,
-    temporalStorage: storage.success ? storage.data : null,
-    position: row.position,
-    nullable: row.nullable,
-    primaryKey: row.primaryKey,
-    declaredPrimaryKey: row.declaredPrimaryKey,
-    foreignKey: row.foreignKey,
-    visibility: row.visibility,
-    display: row.display,
-    fingerprint: row.fingerprint,
-    active: row.active,
-  };
-}
 
 /** The properties of a list of edits that this version knows, in their schema's order. */
 function knownEdits<T extends string>(edited: readonly string[], known: readonly T[]): T[] {

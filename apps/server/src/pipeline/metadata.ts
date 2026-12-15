@@ -9,7 +9,7 @@ import { toRelationInfo } from "@novi/core";
 import { type ResolvedQuery, type ResolveOptions, resolve } from "@novi/query";
 import { and, asc, eq, isNull, or } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
-import { describeField } from "../datasources/metadata.ts";
+import { describeField } from "../datasources/field.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { fields, tables } from "../db/schema.ts";
