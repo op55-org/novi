@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { EngineInterrupted } from "@novi/connectors";
+import { EngineInterrupted, EngineRestarted } from "@novi/connectors";
 import {
   publicLinkRoutes as links,
   type ParameterValue,
@@ -75,24 +75,28 @@ describe("SQL at publication", () => {
     }
     expect((await admin.ok(links.list, { query: target })).links).toEqual([]);
   });
-  it("propagates an interruption on confirmation and stores no address", async () => {
-    const admin = world.clients.admin;
-    const target = await save("select 1 as amount");
-    const { seal, revision } = await admin.ok(links.preview, { body: target });
-    const spy = vi
-      .spyOn(world.server.services.connections, "lease")
-      .mockRejectedValueOnce(new EngineInterrupted());
-    try {
-      await admin.fails(
-        links.make,
-        { body: { target, seal, revision, ends: null, label: "Stopped", lifetime: 60 } },
-        "query-failed",
-      );
-    } finally {
-      spy.mockRestore();
-    }
-    expect((await admin.ok(links.list, { query: target })).links).toEqual([]);
-  });
+  it.each([new EngineInterrupted(), new EngineRestarted()])(
+    "propagates a host failure on confirmation and stores no address · $message",
+    async (failure) => {
+      const admin = world.clients.admin;
+      const target = await save("select 1 as amount");
+      const { seal, revision } = await admin.ok(links.preview, { body: target });
+      const spy = vi
+        .spyOn(world.server.services.connections, "lease")
+        .mockRejectedValueOnce(failure);
+      try {
+        const error = await admin.fails(
+          links.make,
+          { body: { target, seal, revision, ends: null, label: "Stopped", lifetime: 60 } },
+          "query-failed",
+        );
+        expect(error.message).toBe(failure.message);
+      } finally {
+        spy.mockRestore();
+      }
+      expect((await admin.ok(links.list, { query: target })).links).toEqual([]);
+    },
+  );
   const day = "2026-03-01";
   const cases: [string, TemplateTag[], ParameterValue?][] = [
     ["no variables", []],
