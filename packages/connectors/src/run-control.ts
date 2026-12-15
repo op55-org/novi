@@ -39,6 +39,8 @@ export function stoppedError(reason: StopReason): NoviError {
  */
 export class RunControl {
   #reason: StopReason | null = null;
+  #failure?: NoviError;
+  #onDispose?: () => void;
   /** A more specific explanation when time runs out waiting for a resource. */
   timeoutMessage?: string;
   #timer: NodeJS.Timeout | undefined;
@@ -56,7 +58,8 @@ export class RunControl {
   /** The batch built last, with the bytes it was counted in the room as; until it is handed over. */
   #counted: { batch: DriverValue[][]; bytes: number } | null = null;
 
-  constructor(options: RunOptions) {
+  constructor(options: RunOptions, onDispose?: () => void) {
+    this.#onDispose = onDispose;
     this.#signal = options.signal;
     this.#deadline = Date.now() + options.timeoutMs;
     const room = options.room ?? unboundedRoom();
@@ -68,16 +71,8 @@ export class RunControl {
         return room.taken;
       },
       first: () => room.first(),
-      turn: async () => {
-        clearTimeout(this.#timer);
-        const from = Date.now();
-        try {
-          await room.turn();
-        } finally {
-          this.#deadline += Date.now() - from;
-          if (this.#reason === null && this.#timer !== undefined) this.#arm();
-        }
-      },
+      defer: () => room.defer?.(),
+      turn: () => this.waitForTurn(room.turn()),
       ask: (bytes) => room.ask(bytes),
       take: (bytes) => room.take(bytes),
     };
@@ -87,6 +82,18 @@ export class RunControl {
     }
     options.signal.addEventListener("abort", this.#onAbort, { once: true });
     if (Number.isFinite(options.timeoutMs) && options.timeoutMs >= 0) this.#arm();
+  }
+
+  /** The run's time does not pass while it waits for a source place or its first room. */
+  async waitForTurn(turn: Promise<void>): Promise<void> {
+    clearTimeout(this.#timer);
+    const from = Date.now();
+    try {
+      await turn;
+    } finally {
+      this.#deadline += Date.now() - from;
+      if (this.#reason === null && this.#timer !== undefined) this.#arm();
+    }
   }
 
   #arm(): void {
@@ -113,6 +120,7 @@ export class RunControl {
       const leased = await acquire();
       let first: boolean;
       try {
+        this.throwIfStopped();
         first = this.room.first();
       } catch (error) {
         await giveBack(leased);
@@ -120,6 +128,7 @@ export class RunControl {
       }
       if (first) return leased;
       await giveBack(leased);
+      this.throwIfStopped();
       await untilStopped(this.room.turn(), this);
     }
   }
@@ -172,9 +181,10 @@ export class RunControl {
   }
 
   /** Stops the run for `reason`, unless it was already stopped. */
-  stop(reason: StopReason): void {
+  stop(reason: StopReason, failure?: NoviError): void {
     if (this.#reason !== null) return;
     this.#reason = reason;
+    this.#failure = failure;
     this.dispose();
     for (const listener of this.#listeners.splice(0)) {
       try {
@@ -187,7 +197,7 @@ export class RunControl {
 
   /** Throws the stop error if the run was stopped. */
   throwIfStopped(): void {
-    if (this.#reason !== null) throw stoppedError(this.#reason);
+    if (this.#reason !== null) throw this.#failure ?? stoppedError(this.#reason);
   }
 
   /**
@@ -195,6 +205,7 @@ export class RunControl {
    * (whatever the engine reported as it stopped), else `error` itself.
    */
   settle(error: unknown): unknown {
+    if (this.#failure) return this.#failure;
     if (this.#reason === "timeout" && this.timeoutMessage)
       return new NoviError("query-timeout", this.timeoutMessage);
     return this.#reason !== null ? stoppedError(this.#reason) : error;
@@ -219,6 +230,8 @@ export class RunControl {
 
   /** Stops watching. The run goes on to finish or fail by itself. */
   dispose(): void {
+    this.#onDispose?.();
+    this.#onDispose = undefined;
     this.#counted = null;
     clearTimeout(this.#timer);
     this.#timer = undefined;

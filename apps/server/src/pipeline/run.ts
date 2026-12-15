@@ -6,6 +6,7 @@ import {
   collect,
   type Driver,
   type DriverValue,
+  EngineInterrupted,
   isExhausted,
   type Kept,
   keep as keepValues,
@@ -796,7 +797,16 @@ export async function openDownload(
       context.statement = statement;
     } else {
       const waitStarted = Date.now();
-      release = await gate.enter(admission(context), { signal });
+      const place = await gate.enter(admission(context), {
+        signal,
+        pause: () => {
+          const from = Date.now();
+          return () => {
+            context.deadline += Date.now() - from;
+          };
+        },
+      });
+      release = place;
       context.deadline += Date.now() - waitStarted;
       const linger = (stopped: Parameters<NonNullable<RunOptions["lingering"]>>[0]) =>
         lingering.push(
@@ -808,6 +818,7 @@ export async function openDownload(
         checkTime(context);
         return runStatement(context, leased.connection, statement, {
           signal,
+          place,
           // One more than kept, so a file cut by the limit is known to be.
           maxRows: statement.maxRows + 1,
           maxBytes: limits.downloadMaxBytes,
@@ -2278,6 +2289,7 @@ async function executeStatement(
     own(
       gate.enter(admission(context), {
         signal,
+        pause: control.pause,
         onWait: () => control.setState("waiting"),
         waitUntil: context.turnBy,
       }),
@@ -2306,6 +2318,7 @@ async function executeStatement(
           budget: new WaitBudget(limits.queueWaitMs),
           deadline: () => context.deadline,
           turnBy: context.turnBy,
+          turns: release.turns,
           pause: control.pause,
           learned: control.learned,
           onLearned: () => claim?.learn(),
@@ -2320,6 +2333,7 @@ async function executeStatement(
             if (!copyStands(context, pool.asOf)) throw new OwnRefusal(expired());
             return runStatement(context, pool.connection, statement, {
               signal,
+              place: release,
               // One more than kept, so a result cut by the limit is known to be.
               maxRows: statement.maxRows + 1,
               maxBytes: limits.maxResultBytes,
@@ -2415,7 +2429,9 @@ function copyStands(context: RunContext, asOf: Date | null): boolean {
 
 /** A binding failure can be diagnosed by the columns the SQL returns, independently of the engine's wording. */
 const mayBeColumns = (error: unknown): boolean =>
-  isNoviError(error) && (error.code === "query-failed" || error.code === "invalid-query");
+  !(error instanceof EngineInterrupted) &&
+  isNoviError(error) &&
+  (error.code === "query-failed" || error.code === "invalid-query");
 
 /**
  * One source place, lease, and deadline for the checks and the statement.
@@ -2439,6 +2455,7 @@ async function runStatement(
     try {
       const handle = await connection.run(describeNative(read, dialect), {
         ...time(),
+        place: options.place,
         maxRows: 1,
         maxBytes: context.env.services.pipeline.limits.maxResultBytes,
         lingering: options.lingering,

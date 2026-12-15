@@ -109,6 +109,8 @@ export interface ServerRoomOptions {
    * waits for its first grant may take together.
    */
   turnBy: number;
+  /** Shared with a run that can return its source place and wait for one again. */
+  turns?: WaitBudget;
   /** Stops its waiters' time for a wait for a turn; the function returned starts it again. */
   pause: () => () => void;
   /**
@@ -132,6 +134,7 @@ export class ServerRoom implements RunRoom {
   #hold: MemoryHold | null;
   /** Its place in the line for its first grant or its whole limit, from its first ask. */
   #place: MemoryPlace | null = null;
+  #arrival?: number;
   #taken = 0;
   #growing: Promise<void> | null = null;
   #refusal: RoomRefusal | null = null;
@@ -142,7 +145,7 @@ export class ServerRoom implements RunRoom {
   constructor(options: ServerRoomOptions) {
     this.#options = options;
     this.#hold = null;
-    this.#turns = new WaitBudget(Math.max(0, options.turnBy - performance.now()));
+    this.#turns = options.turns ?? new WaitBudget(Math.max(0, options.turnBy - performance.now()));
   }
 
   get held(): number {
@@ -171,11 +174,21 @@ export class ServerRoom implements RunRoom {
 
   /** Its place in the line, made at its first ask: for its whole limit, or its first grant. */
   #placed(): MemoryPlace {
-    const { memory, person, cap, whole, arrival } = this.#options;
+    const { memory, person, cap, whole } = this.#options;
+    this.#arrival ??= this.#options.arrival ?? memory.arrival();
     this.#place ??= whole
-      ? memory.place(person, cap, arrival)
-      : memory.firstPlace(person, cap, arrival);
+      ? memory.place(person, cap, this.#arrival)
+      : memory.firstPlace(person, cap, this.#arrival);
     return this.#place;
+  }
+
+  /** An offer or unused grant cannot keep room from others while this run waits for a host. */
+  defer(): void {
+    if (this.#taken !== 0 || this.#growing !== null) return;
+    this.#hold?.release();
+    this.#hold = null;
+    this.#place?.leave();
+    this.#place = null;
   }
 
   async turn(): Promise<void> {
