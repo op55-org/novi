@@ -40,6 +40,15 @@ function alive(pid: number) {
   }
 }
 
+/** Observe process transitions in rounds so a slow round costs no more than a fast one. */
+async function untilEngine(ready: () => boolean) {
+  for (let round = 0; round < 2000; round++) {
+    if (ready()) return;
+    await wait(5);
+  }
+  expect(ready()).toBe(true);
+}
+
 describe("a hosted driver", { timeout: 15000 }, () => {
   it("shares one process per key and keeps unkeyed runs apart from them", async () => {
     const connection = await registration().connect(
@@ -320,7 +329,7 @@ describe("a hosted driver", { timeout: 15000 }, () => {
       const b = await run("b1");
       const another = await run("a3");
       process.kill(Number(a.engineId), "SIGKILL");
-      await expect.poll(() => ends.length).toBe(1);
+      await untilEngine(() => ends.length === 1);
       expect(ends).toEqual([
         expect.objectContaining({
           apart: true,
@@ -389,7 +398,7 @@ describe("a hosted driver", { timeout: 15000 }, () => {
     );
     try {
       const moved = connection.run({ kind: "ok" }, { ...options(), runId: "moved" });
-      await expect.poll(() => stalled).toBe(true);
+      await untilEngine(() => stalled);
       key = "apart";
       open();
       const apart = await moved;
@@ -414,7 +423,7 @@ describe("a hosted driver", { timeout: 15000 }, () => {
       expect(room.firsts).toBe(2);
       expect(a.engineId).not.toBe(c.engineId);
       await a.batches[Symbol.asyncIterator]().return?.();
-      await expect.poll(() => alive(Number(a.engineId))).toBe(false);
+      await untilEngine(() => !alive(Number(a.engineId)));
       expect(alive(Number(c.engineId))).toBe(true);
     } finally {
       await connection.close();
@@ -490,7 +499,7 @@ describe("a hosted driver", { timeout: 15000 }, () => {
         done: true,
         value: { complete: false, cut: "rows" },
       });
-      await expect.poll(() => alive(Number(handle.engineId))).toBe(false);
+      await untilEngine(() => !alive(Number(handle.engineId)));
       expect((await connection.test()).version).not.toBe(handle.engineId);
       expect(checks).toBe(2);
     } finally {
@@ -664,13 +673,13 @@ describe("a hosted driver", { timeout: 15000 }, () => {
     try {
       const a = start(first.signal);
       const b = start(last.signal);
-      await expect.poll(() => pid).toBeGreaterThan(1);
+      await untilEngine(() => pid > 1);
       first.abort();
       await a;
       expect(alive(pid)).toBe(true);
       last.abort();
       await b;
-      await expect.poll(() => alive(pid), { timeout: 3000 }).toBe(false);
+      await untilEngine(() => !alive(pid));
     } finally {
       hosts.unsubscribe(launched);
       await connection.close();
@@ -684,7 +693,7 @@ describe("a hosted driver", { timeout: 15000 }, () => {
       const pid = Number(old.engineId);
       expect(pid).toBeGreaterThan(1);
       process.kill(pid, "SIGKILL");
-      await expect.poll(() => alive(pid)).toBe(false);
+      await untilEngine(() => !alive(pid));
       const reports: (number | null)[] = [];
       const current = await connection.run(
         { kind: "ok" },
@@ -808,7 +817,7 @@ describe("a hosted driver", { timeout: 15000 }, () => {
       expect(alive(pid)).toBe(true);
       parent.kill("SIGKILL");
       await exited;
-      await expect.poll(() => alive(Number(pid)), { timeout: 3000 }).toBe(false);
+      await untilEngine(() => !alive(Number(pid)));
     } finally {
       if (!parent.killed) parent.kill("SIGKILL");
       await exited;
