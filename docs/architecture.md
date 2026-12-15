@@ -4066,6 +4066,37 @@ server to the rows they select.
 - Every value, a place's included, is a bound parameter; every identifier
   is quoted by the dialect.
 
+**A pivot's statements**
+
+A view can describe a pivot in place of the table's groups, sort and
+totals. It names one grouping down, one across, up to six aggregates and
+the totals to show, the order and bound across (up to 64 values), and
+an order by keys down, cells at specific keys across, or totals. Version
+1 remains unambiguous. A reader without this option rejects the extra
+field in the strict view, and a view without it keeps its meaning.
+
+Each part is a structured query over the question (`windowQuery`). The
+question itself can be in SQL. It runs with the same access, policies,
+turns, limits, cache, cancellation and logging as a window of rows.
+
+- `across` groups by the across key and takes the first keys in order.
+  Missing is a key of its own on either axis and sorts last.
+- `totals` counts distinct keys on each axis, including missing. For a
+  totals row it computes the measures for each key across. The grand
+  total includes every key, even those past the bound.
+- `pivot` groups by the down key. Each cell counts its records and
+  aggregates the values matching its bound key. Zero records means an
+  absent cell. A total column aggregates all records of the row. The
+  requested sort is followed by the key down to settle ties. A place
+  holds those values and skips the equal row as for a table.
+
+The inputs are the values of the answer. Text groups by its exact bytes,
+times by epoch millisecond, exact decimals by value before projecting
+their digits. A sum adds the non-missing values. The named aggregate
+`only` compares the minimum and maximum of the non-missing values and
+gives their common value if they agree, otherwise nothing. No totals are
+asked when a measure does not add up.
+
 **Herceg's conformance**
 
 The table's source declares what the database does otherwise than
@@ -4127,6 +4158,34 @@ ClickHouse's rows read by its own account.
 | Totals: count, sum, average, earliest, latest | 1.2 s | 27 ms | | 193 ms |
 | Count alone | 551 ms | 0.5 ms | | 1.6 ms (from its parts' counts) |
 | A stage over the question, by the key: first / after a place 1 million deep / offset 1 million | 0.5 / 0.6 / 66 ms | 2.4 / 3.5 / 7.1 ms | | 1.8 / 1.9 / 22 ms |
+
+Pivot statements on 50 million rows, in milliseconds. Each number is
+the median of three runs after one warm-up, including the result read,
+without the application cache. The question sums the double by a key
+and the UTC month of the time (12 months). The key is the text column
+(100 values) or the whole number (id modulo 1,000,000). The pivot sums
+the answer by that key down and month across. Both totals are on.
+DuckDB used four threads in id order. ClickHouse used a MergeTree in
+id order. PostgreSQL used its primary key index and default work memory.
+
+| Key and window | PostgreSQL 17 | DuckDB | ClickHouse |
+| --- | ---: | ---: | ---: |
+| Text, keys across | 2,847 | 97 | 182 |
+| First 32 | 2,833 | 115 | 205 |
+| After g70 | 1,607 | 87 | 148 |
+| By January descending | 3,141 | 128 | 226 |
+| Counts and totals | 2,795 | 119 | 214 |
+| Whole number, keys across | 15,778 | 976 | 342 |
+| First 128 | 7,459 | 1,484 | 1,030 |
+| After 899,999 | 928 | 175 | 113 |
+| By January descending | 85,616 | 1,489 | 967 |
+| Counts and totals | 33,206 | 1,605 | 652 |
+
+A place on the grouping key can narrow the input before grouping. A
+sort by a cell or a total can cost the whole grouping on every window.
+The same time and memory limits apply. A window the data source cannot
+reach is refused in the table's words, with the same advice to scroll
+from the rows above, sort the other way, or filter.
 
 A window of 2,000 rows by the column no index serves took 1.1 s on
 PostgreSQL and 321 ms on ClickHouse, against 1.6 s and 185 ms for 128:

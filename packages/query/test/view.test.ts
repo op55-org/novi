@@ -828,3 +828,96 @@ describe("a window's query", () => {
     ).toBeNull();
   });
 });
+
+describe("the queries of a pivot", () => {
+  const make = (): NonNullable<TableView["pivot"]> => ({
+    by: [{ kind: "value", column: "down" }],
+    across: { kind: "value", column: "across" },
+    aggregates: [{ name: "amount", of: { kind: "column", function: "sum", column: "amount" } }],
+    totals: { row: true, columns: true },
+    sort: [],
+    acrossOrder: "desc",
+    maxKeys: 2,
+  });
+  const values = [
+    ["integer", "9007199254740993"],
+    ["decimal", "1.0000000000000001"],
+    ["float", -0],
+    ["date", -62167219200000],
+    ["datetime", -123],
+    ["boolean", true],
+    ["string", "a "],
+  ] as const;
+  for (const [type, key] of values) {
+    it(`counts, groups and sorts ${type} keys, including a missing key on both axes`, () => {
+      const columns = [
+        nativeColumn("down", type),
+        nativeColumn("across", type),
+        nativeColumn("amount", "integer"),
+      ];
+      const pivot = make();
+      const page = { limit: 2, after: null, skip: 0 };
+      const read = (window: Parameters<typeof windowQuery>[0]["window"]) => {
+        expect(viewProblem(view({ pivot }), columns)).toBeNull();
+        const built = windowQuery({
+          datasourceId: DATASOURCE,
+          columns,
+          view: view({ pivot }),
+          order: { keys: [], unique: true },
+          window,
+          place: null,
+          engine: ENGINE,
+        });
+        if (!built || isViewRefusal(built)) throw new Error(JSON.stringify(built));
+        const resolved = resolve(
+          built.query,
+          metadataFrom([], { [VIEW_SOURCE]: { name: "Question", columns } }),
+          windowResolveOptions(),
+        );
+        expect(resolved.diagnostics).toEqual([]);
+        return built;
+      };
+      const keys = [key, null];
+      const across = read({ ...page, part: "across", keys: [] });
+      expect(across.keys).toEqual([{ column: "__key", direction: "desc" }]);
+      expect(across.query.stages[0]?.breakouts).toHaveLength(1);
+      const totals = read({ part: "totals", keys });
+      expect(totals.query.stages[0]?.aggregations?.map((a) => a.name)).toEqual([
+        "__rows",
+        "__across",
+        "__c0_0",
+        "__c1_0",
+        "__t0",
+      ]);
+      pivot.sort = [
+        { by: { kind: "cell", name: "amount", across: null }, direction: "desc" },
+        { by: { kind: "total", name: "amount" }, direction: "asc" },
+        { by: { kind: "grouping", column: "down" }, direction: "desc" },
+      ];
+      const body = read({ ...page, part: "pivot", keys });
+      expect(body.keys.map((k) => [k.column, k.direction])).toEqual([
+        ["__c1_0", "desc"],
+        ["__t0", "asc"],
+        ["__key", "desc"],
+      ]);
+      pivot.aggregates = Array.from({ length: 6 }, (_, i) => ({
+        name: `m${i}`,
+        of: { kind: "column", function: i === 0 ? "only" : "sum", column: "amount" },
+      }));
+      expect(viewProblem(view({ pivot }), columns)?.code).toBe("invalid");
+      pivot.totals = { row: false, columns: false };
+      pivot.sort = [];
+      expect(read({ part: "totals", keys }).query.stages[0]?.aggregations).toHaveLength(2);
+      expect(read({ ...page, part: "pivot", keys }).query.stages[0]?.aggregations).toHaveLength(14);
+    });
+  }
+  it("keeps the question's limit refusal, orders its groups even without a row order and refuses an unknown axis", () => {
+    const pivot = make();
+    const columns = [nativeColumn("payload", "unknown")];
+    expect(
+      readingOrder({ resolved: null, columns, unconditioned: true }, view({ pivot }), ENGINE),
+    ).toEqual({ keys: [], unique: true });
+    expect(codeOf(orderOf(ordersQuery({ limit: 20 }), view({ pivot })))).toBe("limited");
+    expect(viewProblem(view({ pivot }), columns)?.code).toBe("invalid");
+  });
+});

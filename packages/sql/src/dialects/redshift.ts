@@ -549,6 +549,7 @@ export const redshift: Dialect = {
     addMinutes: (instant, minutes) =>
       sql`DATEADD('minute', CAST(${minutes} AS INTEGER), ${instant})`,
     // Microseconds are counted exactly; a double would not hold them past 2^53.
+    epochMilliseconds: (value) => sql`FLOOR(DATEDIFF('microsecond', ${EPOCH}, ${value}) / 1000.0)`,
     epochSeconds: (value) => sql`(DATEDIFF('microsecond', ${EPOCH}, ${value}) / 1000000.0)`,
     now: () => raw("GETDATE()"),
     // Instants reach the driver as TIMESTAMPTZ, with their offset.
@@ -588,6 +589,9 @@ export const redshift: Dialect = {
   // A collation may set case aside, and text compares without its trailing blanks; it is not
   // written by its bytes here.
   textBytes: null,
+  // Keep final spaces inside the compared text. This expression belongs
+  // to the grouping, never to an index on the stored column.
+  groupedText: { order: (text) => caseSensitive(sql`(${text} || CHR(1))`) },
   // No order is free: a sort key's order is still a sort of every row
   // read, where a limit with no order stops the scan.
   mapError(error) {

@@ -340,6 +340,7 @@ export const postgres: Dialect = {
       sql`(${local} + MAKE_INTERVAL(${raw(unit === "day" ? "days" : "months")} => CAST(${amount} AS integer)))`,
     addMinutes: (instant, minutes) =>
       sql`(${instant} + MAKE_INTERVAL(mins => CAST(${minutes} AS integer)))`,
+    epochMilliseconds: (value) => sql`CAST(FLOOR(EXTRACT(EPOCH FROM ${value}) * 1000) AS bigint)`,
     epochSeconds: (value) => sql`EXTRACT(EPOCH FROM ${value})`,
     now: () => raw("CURRENT_TIMESTAMP"),
     output: (value) => value,

@@ -6,6 +6,7 @@ import {
   PLACE_COMPARE,
   PLACE_TEXT,
   type PlaceOperator,
+  VIEW_MILLISECOND,
   type ViewEngine,
 } from "@novi/query";
 import type { CallContext, Compiled, Dialect, FunctionWriter, TextBytes } from "../dialect.ts";
@@ -66,7 +67,7 @@ const NO_BYTES =
 
 /** The dialect's way of comparing text by its bytes, where it writes one. */
 const bytesOf = (context: CallContext): TextBytes | undefined => {
-  const bytes = context.dialect.textBytes;
+  const bytes = context.dialect.textBytes ?? context.dialect.groupedText;
   return bytes === null || bytes === "own" ? undefined : bytes;
 };
 
@@ -110,6 +111,7 @@ export function viewEngine(dialect: Dialect): ViewEngine {
     freeOrder: dialect.freeOrder ?? (() => []),
     textBytes:
       bytes === null || bytes === "own" ? bytes : bytes.text === undefined ? "written" : "read",
+    groupedText: dialect.groupedText !== undefined,
     exactTimes: dialect.time.exactTime !== null,
     exactDecimals: dialect.doubleDecimals !== true,
   };
@@ -117,6 +119,15 @@ export function viewEngine(dialect: Dialect): ViewEngine {
 
 /** The writer of a place function, or undefined for any other function. */
 export function placeWriter(fn: FunctionDef): FunctionWriter | undefined {
+  if (fn.name === VIEW_MILLISECOND)
+    return (context) => {
+      const time = context.args[0];
+      if (!time) return context.unsupported("Choose a time to group by.");
+      return {
+        sql: context.dialect.time.epochMilliseconds(context.time.toInstant(time)),
+        type: "integer",
+      };
+    };
   if (fn.name === PLACE_TEXT) return placeText;
   if (fn.name === PLACE_COMPARE) return placeCompare;
   if (fn.name === PLACE_BYTES) return placeBytes;

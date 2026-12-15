@@ -9,6 +9,7 @@ import type {
   StructuredQuery,
   TableView,
   ViewGroupValue,
+  ViewWindow,
 } from "@novi/core";
 import { call, col, metadataFrom, TABLE_VIEW_VERSION } from "@novi/core";
 import {
@@ -61,9 +62,11 @@ const SETTINGS = { ...ZONES, weekStart: 1 as const };
 /** Whole numbers past 2^53: their digits, as a result holds them. */
 const BIG = ["9007199254740993", "9007199254740992", "-9007199254740993", "12", null];
 const TEXT = ["b", "a", null, "B", "a", "é", "a "];
+const LABEL = "a' OR 1=1 --";
 const DOUBLES = [
   1.5,
   -2,
+  -0,
   0,
   null,
   1.5,
@@ -354,6 +357,12 @@ async function runWindow(
     offset: built.offset,
     questions: question.questions,
   });
+  if (JSON.stringify(built.query).includes(LABEL)) {
+    expect(compiled.request.text).not.toContain(LABEL);
+    expect(compiled.request.params).toContain(LABEL);
+    expect(compiled.request.text).toMatch(/GROUP BY/i);
+    expect(compiled.request.text).toMatch(/CASE WHEN/i);
+  }
   const raw = await engine.raw(
     compiled.request.text,
     compiled.request.params,
@@ -613,6 +622,95 @@ forEachEngine(({ engines, it: test }) => {
           value !== null && (best === null || compare(value, best) < 0) ? value : best,
         null,
       );
+
+    test("pivots the whole answer, with a missing key in both directions, exact single values and bound labels", async () => {
+      for (const engine of engines) {
+        const question = structured(questionOf(engine, windowed(engine)));
+        const rows = await rowsOf(engine, question);
+        const keys = ["B", "a", "a ", "b", "é", null];
+        const pivot: NonNullable<TableView["pivot"]> = {
+          by: [{ kind: "value", column: "flag" }],
+          across: { kind: "value", column: "grp" },
+          maxKeys: 6,
+          acrossOrder: "asc",
+          sort: [],
+          totals: { row: false, columns: false },
+          aggregates: [
+            { name: "amount", of: { kind: "column", column: "x", function: "sum" } },
+            { name: "number", of: { kind: "column", column: "big", function: "only" } },
+            { name: "when", of: { kind: "column", column: "time", function: "only" } },
+          ],
+        };
+        const run = async (window: ViewWindow, place: Place | null = null) => {
+          const built = windowQuery({
+            datasourceId: DATASOURCE,
+            columns: question.columns,
+            view: { ...NO_SORT, pivot },
+            order: { keys: [], unique: true },
+            window,
+            place,
+            engine: viewEngine(engine.dialect),
+          });
+          if (!built || isViewRefusal(built)) throw new Error("No pivot.");
+          return runWindow(
+            engine,
+            question,
+            built,
+            window.part === "totals" ? 1 : window.limit,
+            place,
+            0,
+          );
+        };
+        const page = { after: null, skip: 0, limit: 6 };
+        expect((await run({ ...page, part: "across", keys: [] })).rows).toEqual(
+          keys.map((key) => [key]),
+        );
+        const sum = (members: Value[][]) => {
+          const values = members.flatMap((row) => (typeof row[2] === "number" ? [row[2]] : []));
+          return values.length ? values.reduce((total, n) => total + n, 0) : null;
+        };
+        const only = (members: Value[][], at: number) => {
+          const values = new Set(members.flatMap((row) => (row[at] == null ? [] : [row[at]])));
+          return values.size === 1 ? [...values][0] : null;
+        };
+        const list = { ...page, part: "pivot" as const, keys, limit: 2 };
+        const expected = [false, true, null].map((flag) => [
+          flag,
+          ...keys.flatMap((key) => {
+            const members = rows.filter((row) => row[7] === flag && row[1] === key);
+            return [members.length, sum(members), only(members, 3), only(members, 4)];
+          }),
+        ]);
+        expect((await run({ ...list, keys: [LABEL], limit: 4 })).rows).toEqual(
+          [false, true, null].map((flag) => [flag, 0, null, null, null]),
+        );
+        const page1 = await run(list);
+        expect(page1.next).not.toBeNull();
+        expect([...page1.rows, ...(await run(list, page1.next)).rows]).toEqual(expected);
+        pivot.aggregates = pivot.aggregates.slice(0, 1);
+        pivot.totals = { row: true, columns: true };
+        const kept = keys.slice(0, 2);
+        pivot.maxKeys = 2;
+        expect((await run({ part: "totals", keys: kept })).rows).toEqual([
+          [3, 6, ...kept.map((key) => sum(rows.filter((row) => row[1] === key))), sum(rows)],
+        ]);
+        pivot.sort = [{ by: { kind: "cell", name: "amount", across: "a" }, direction: "desc" }];
+        const sorted = [false, true, null]
+          .map((flag) => {
+            const group = rows.filter((row) => row[7] === flag);
+            return [
+              flag,
+              ...kept.flatMap((key) => {
+                const cell = group.filter((row) => row[1] === key);
+                return [cell.length, sum(cell)];
+              }),
+              sum(group),
+            ];
+          })
+          .sort((a, b) => compare(b[4] ?? null, a[4] ?? null));
+        expect((await run({ ...list, keys: kept, limit: 4 })).rows).toEqual(sorted);
+      }
+    }, 120_000);
 
     /** A level's groups as the rows say: value, rows, subgroups (above the last level), and the aggregates. */
     function expected(rows: Value[][], at: number, under: number | undefined): Value[][] {
