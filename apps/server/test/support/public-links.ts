@@ -1,6 +1,7 @@
 import {
   type HistoryTarget,
   publicLinkRoutes as manage,
+  type ParameterValues,
   ResultAssembler,
   runEventSchema,
   visitorRoutes as visit,
@@ -14,11 +15,15 @@ export async function sharing(admin: TestClient, enabled = true) {
 }
 
 /** Publish exactly the version the administrator saw. */
-export async function makeLink(admin: TestClient, target: HistoryTarget) {
-  const preview = await admin.ok(manage.preview, { body: target });
+export async function makeLink(
+  admin: TestClient,
+  target: HistoryTarget,
+  reviewValues?: Record<string, ParameterValues>,
+) {
+  const preview = await admin.ok(manage.preview, { body: { ...target, reviewValues } });
   const { seal, revision } = preview;
   const link = await admin.ok(manage.make, {
-    body: { target, seal, revision, label: "Website", lifetime: 60, ends: null },
+    body: { target, seal, revision, reviewValues, label: "Website", lifetime: 60, ends: null },
   });
   return { ...link, preview, options: { headers: { "x-novi-link": link.token } } };
 }
@@ -29,7 +34,7 @@ export async function answer(
   link: Awaited<ReturnType<typeof makeLink>>,
   publicationId: string,
   cardId: string,
-  parameters: Record<string, string> = {},
+  parameters: ParameterValues = {},
 ) {
   const response = await client.call(
     visit.run,

@@ -84,7 +84,9 @@ function audience(review: UploadReview, impact: UploadImpact) {
 export function Impact({ impact }: { impact: UploadImpact }) {
   const [all, setAll] = useState(false);
   const list = new Intl.ListFormat(locale());
-  const { links, possibleSql } = impact;
+  const { links, possibleSql, readers } = impact;
+  const names = links?.columns;
+  const readerCount = (readers?.names.length ?? 0) + (readers?.others ?? 0);
   const lists = [
     impact.columns,
     impact.names,
@@ -92,9 +94,12 @@ export function Impact({ impact }: { impact: UploadImpact }) {
     impact.policies,
     impact.metadata,
     links?.references ?? [],
-    possibleSql?.names ?? [],
+    readers?.names ?? [],
+    ...Object.values(names ?? {}),
   ];
-  const long = lists.some((names) => names.length > NAMES_SHOWN);
+  const long =
+    Boolean(links?.losses?.length || possibleSql?.names.length) ||
+    lists.some((names) => names.length > NAMES_SHOWN);
   const some = (names: string[]) =>
     list.format(
       all || names.length <= NAMES_SHOWN
@@ -115,13 +120,56 @@ export function Impact({ impact }: { impact: UploadImpact }) {
           ? t("One public link. An administrator can tell you which.")
           : t("{count} public links. An administrator can tell you which.", { count: links.count })
       : null,
-    links && impact.columns.length
-      ? t("New columns stay private until the links are published again.")
+    links?.direct?.count && links.uncertain.count
+      ? t("Public links that read this table · {links}.", { links: describe(links.direct) })
+      : null,
+    names?.shown.length
+      ? t(
+          "Links will show values under {columns}. Approval follows the name, even if you give it to a different column.",
+          { columns: some(names.shown) },
+        )
+      : null,
+    names?.possible?.length
+      ? t("SQL links may show values under the approved names {columns}.", {
+          columns: some(names.possible),
+        })
+      : null,
+    names?.private.length
+      ? names.private.length === 1
+        ? t("The name {columns} stays private until the links are published again.", {
+            columns: some(names.private),
+          })
+        : t("The names {columns} stay private until the links are published again.", {
+            columns: some(names.private),
+          })
+      : null,
+    names?.gone.length ? t("Links will lose {columns}.", { columns: some(names.gone) }) : null,
+    names?.possibleGone?.length
+      ? t("SQL links may lose {columns}.", { columns: some(names.possibleGone) })
+      : null,
+    links?.fewer?.count
+      ? t("Public links that will show fewer columns · {links}.", { links: describe(links.fewer) })
+      : null,
+    all && links?.losses?.length
+      ? links.losses
+          .map((entry) =>
+            t("{link} loses {columns}.", { link: entry.reference, columns: some(entry.columns) }),
+          )
+          .join(" ")
       : null,
     links?.broken.count
-      ? t("Public links with questions that may stop working: {links}.", {
-          links: describe(links.broken),
-        })
+      ? t(
+          "Some questions cannot be shown because required or approved fields will be missing or incompatible. Affected links · {links}.",
+          {
+            links: describe(links.broken),
+          },
+        )
+      : null,
+    links?.atRisk?.count
+      ? t(
+          "SQL may stop working if a name is repeated or a required column changes. Check these links · {links}.",
+          { links: describe(links.atRisk) },
+        )
       : null,
     links?.filters.count
       ? t("Public links with filters that will stop applying: {links}.", {
@@ -133,12 +181,21 @@ export function Impact({ impact }: { impact: UploadImpact }) {
           links: describe(links.uncertain),
         })
       : null,
+    readers && readerCount
+      ? [
+          t("Questions and cards that read this table · {count}.", { count: readerCount }),
+          readers.names.length ? some(readers.names) + "." : null,
+          readers.others ? t("Hidden uses · {count}.", { count: readers.others }) : null,
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : null,
     possibleSql && sqlCount
       ? [
           sqlCount === 1
             ? t("One SQL question may read this table.")
             : t("{count} SQL questions may read this table.", { count: sqlCount }),
-          possibleSql.names.length ? some(possibleSql.names) + "." : null,
+          all && possibleSql.names.length ? some(possibleSql.names) + "." : null,
         ]
           .filter(Boolean)
           .join(" ")

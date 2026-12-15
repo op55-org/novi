@@ -322,29 +322,39 @@ until an administrator reviews and publishes each one again.
   Show the tables and the sources of native queries (SQL can read any
   table there). Name omitted cards. Compare a replacement with the prior
   copy in history's words. Show link destinations as text, including both
-  addresses when a destination changes. Keep the builder sentences and SQL variable
+  addresses when a destination changes. Every review, including a
+  takeover without edits, has one disclosure for all included cards,
+  destinations, output names, queries and sources. The comparison
+  above it covers changes alone. Keep the builder sentences and SQL variable
   descriptions drawn from the authorized queries for future comparisons.
   List the approved output names, including each addition on replacement.
-  For Share, review and confirmation, discover SQL names with one fresh
+  Review and confirmation each discover SQL names with one fresh
   single-row run per distinct SQL question through the pipeline, outside
-  the transaction. Use defaults and sample values for required variables.
+  the transaction. Before running anything, ask for required variables
+  without defaults, grouped by question. A dashboard must wire them to
+  filters. Review values are shown to the administrator and bound into
+  the seal. They are neither saved nor used as visitor defaults.
   Rebuild and authorize the graph in another snapshot. Match the exact SQL
-  and tags before using any observation. A query that cannot be measured
-  grants no outputs. The run does not edit the question.
+  and tags before using any observation. An interruption requires a retry.
+  SQL that fails or yields no columns prevents publication. An observation
+  never edits the question or substitutes remembered columns for a failure.
   A variable shows its name, kind, field and alias when bound, type,
   operator, whether it takes multiple values, whether a value is required
   and its default. For each added
   or changed question, including sources of other questions, the same
   response shows its sentence or SQL and the prior one when changed.
   It identifies the link and its revision at this reading.
-- **Share.** Build one candidate publication as the reader and compare
-  its content hash with each link's. The hash covers the item, names,
+- **Share.** Compare saved content and known columns in one snapshot.
+  When SQL has no remembered columns, compare the rest of the saved
+  content against each address, leaving its approved names in place.
+  Offer explicit review for SQL even when no edit is known. Share,
+  Admin and file previews run no data source statements. The hash covers the item, names,
   descriptions, queries, charts, dashboard layout, wiring, filters, tabs,
   omissions, output names and ids of tables and SQL sources. Only a difference in those
   choices marks the link as showing an older version. When no replacement
   can be built, the link can still be stopped. Admin skips the comparison.
 - **Confirm.** Rebuild the document at repeatable read. Check the keyed
-  seal of the publisher and the same content hash. A replacement seal also
+  seal of the publisher, review values and the same content hash. A replacement seal also
   covers the address id and its revision. Item revision counters,
   derived sentences, source display names and columns remembered by a
   run cannot invalidate the review. Store the columns at confirmation
@@ -2228,18 +2238,38 @@ rows keeps the schema.
 - Each dashboard card's filters are checked separately, with their targets
   in the query and the type rules of the filter bar. The same wiring
   drives cross-filtering by click. For SQL, Novi checks declared field
-  filters. A field filter declaring the table or text spelling its name,
-  in any letter case, identifies SQL that may break. A comment can match
-  and a computed name can escape detection. Every other SQL question on
-  the source is counted separately as a possible use on replacement and
-  removal. Novi neither parses nor runs SQL to discover these uses.
+  filters. Replacements, appends and removal list questions and cards
+  that read this table, including SQL that names it in a field filter or
+  as a complete identifier. The source's lexer recognizes quoted names,
+  ignores strings and comments and allows a schema before the name.
+  Uploaded files use case-insensitive identifiers. This is a name check,
+  not SQL dependency analysis. A column or alias can have the same name.
+  Other SQL on the source might construct the name or use a variable.
+  Count these possible uses separately and show their names on demand.
+  Bind both lists and their revisions even when only rows change.
 - The audience includes active public addresses as well as administrators
   and groups. For replacements, appends and removal, read each published
   graph in its own scope, independent of edits to saved questions. Count
-  affected addresses and filter failures, including addresses whose SQL
-  might read the table. A new field alone cannot widen their projection.
-  Only link managers see references. File changes and link writes take
-  opposing locks on upload settings through commit.
+  direct and possible readers separately. Batch the publishers, memberships
+  and item placements. Check each publisher's access independently.
+  Reuse identical readings only within one graph and schema comparison.
+  Keep every address, publication id and revision in the confirmation.
+- For a schema change use the visitor's saved query, projection and
+  compiler with the proposed metadata. Report questions that cannot
+  answer, including an empty projection, questions that lose outputs,
+  and filters that stop applying. Show link managers the references and
+  lost outputs per address. Everyone sees counts and the file's own
+  column names. Report names that links will show again, names that
+  stay private until publication, and names that disappear. Renaming
+  another field onto an approved name can show its values immediately.
+  The person replacing the rows confirms that choice.
+- Check stored SQL names with the same rule that rejects a repeated
+  approved name on a visit. A preview runs no source statement. It
+  cannot predict expansion of a star, an alias or a computed table.
+  Flag possible exposure and loss separately. Warn that SQL can fail
+  when an added name matches a confirmed output or an input changes.
+  File changes and link writes take opposing locks on upload settings
+  through commit.
 - Row policies are resolved on both schemas. The sender's own effective
   policies are also checked with their attributes for the preview, receipt
   and list of tables. Losing access to ask questions leaves management

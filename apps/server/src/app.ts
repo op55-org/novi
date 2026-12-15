@@ -6,7 +6,7 @@ import { bodyLimit } from "hono/body-limit";
 import { except } from "hono/combine";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { publicSettings } from "./access/public-links.ts";
+import { publicSettings, warnClosedLinks } from "./access/public-links.ts";
 import { builtinTools } from "./agents/builtin.ts";
 import { mountMcp } from "./agents/mcp.ts";
 import { createToolRegistry, type ToolRegistry } from "./agents/registry.ts";
@@ -318,6 +318,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     app,
     services,
     async start() {
+      await warnClosedLinks(services);
       services.schema.start();
       await membership?.start();
     },

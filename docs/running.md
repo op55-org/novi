@@ -997,16 +997,28 @@ build questions separately on **Uploaded files**. See
 [how a file becomes a table](architecture.md#uploaded-files).
 
 Check who can see the rows before replacing or appending. Anyone with
-a listed public link may see new rows. New columns need a separate review
-in **Share**. Link managers see address references. Other senders see
-counts and can ask an administrator to identify the links. Check affected
-public questions and filters before removing a table, too.
+a listed public link may see new rows. Check the names before replacing
+a file. Approval follows the name.
 
-Review SQL on **Uploaded files** when replacing or removing a table.
-Novi flags questions that spell its name or declare it in a field filter.
-Other SQL may build the name or take it from a variable. Novi lists these
-possibilities separately without running the SQL. A changed review needs
-a fresh preview before you can confirm.
+- A returning name can show its values immediately. If you rename
+  `branch` to the approved name `city`, visitors can see the branches
+  under `city`. Keep a different name if those values must stay private.
+- Names no link has approved stay private until you publish again in
+  **Share**.
+- Removing columns can leave a link with fewer columns or prevent a
+  question from answering at all. Check the affected questions and
+  filters before removing a table, too.
+
+Link managers see address references. Other senders see counts and the
+file's column names. Ask an administrator to identify the links.
+
+Check questions, cards and links that read the table, including SQL
+that names it. Other SQL might build the name or take it from a
+variable. Use **Show all** for the names you can see. File previews
+do not run SQL. A new column can repeat the name of an approved SQL
+output, for example when `SELECT *` expands alongside an alias. The
+question can stop answering. Check the SQL in **Share**. If a reader
+changes, preview the file again before confirming.
 
 Give each record as many fields as the heading. Novi accepts one
 extra unquoted empty field at the end of a row, as in `1,North,` below
@@ -1678,8 +1690,9 @@ after `#`, like a password. It can survive in browser history, screenshots
 and messages.
 
 1. In **Share → Public links**, review the tables and omitted cards.
-   Open a question to check its sentence or SQL, including questions used
-   as sources. For SQL, check each variable’s field, type, comparison,
+   Open **What this link shows** to check every destination, column and
+   question, including the SQL and questions used as sources. Check this
+   even when taking over a link without changes. For SQL, check each variable’s field, type, comparison,
    required value and default along with the text. On replacement,
    compare the old and proposed queries.
    Anyone with the address can see answers as the publisher and change
@@ -1694,11 +1707,17 @@ and messages.
 3. Edits stay private until **Publish changes**. Share marks a link as
    changed when the review would show a difference, including when a
    card can be included again or must be left out. New rows can appear
-   immediately. A new column stays private even for “all fields” or
-   `SELECT *`. Review the names added to every question before publishing
-   again. Share, review and confirmation run SQL for up to one row to
-   check its outputs. Variables use defaults or sample values where needed.
-   A missing or ambiguous output may keep a card from answering.
+   immediately. “All fields” and `SELECT *` show only approved names.
+   A name that returns or is reused can show different values immediately.
+   Review the names added to every question before publishing again. Opening Share does not run SQL. Choose **Review SQL columns**
+   to check for changes at a source even when nobody edited the question.
+   Review and publication each run SQL for up to one row. A summary
+   may still read the whole table. Supply required values without defaults
+   when asked. Check the values shown before publishing. Visitors choose
+   their own values and see only results with approved names. A failed
+   review leaves the address unchanged. Check the SQL and variables or
+   retry an interrupted review. A missing or ambiguous output may keep
+   a question from answering.
    Run the SQL question again after a change to its output types.
    The published queries still read live sources. A cached answer can be reused for 1 minute
    (default), 5 minutes, 15 minutes or 1 hour. The selection applies even
@@ -1719,9 +1738,11 @@ and messages.
    confirm again.
 
 **Upgrading an installation with public links.** Addresses without a
-record of approved outputs close until reviewed. Find them in **Admin →
-Public links**, open each item in **Share**, check the columns and publish
-again. The address and reference stay the same.
+record of approved outputs close until reviewed. At startup Novi logs
+the count of these addresses, excluding stopped and expired links.
+In **Admin → Public links**, choose **Review and publish again** beside
+each closed address to open its Share review. Check the columns and
+publish as yourself. The address and reference stay the same.
 
 **Sites that can frame public pages** starts blank, blocking all framing.
 Enter one exact origin per line, such as `https://reports.example.org`
