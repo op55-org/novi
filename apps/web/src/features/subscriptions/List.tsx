@@ -20,14 +20,17 @@ import { Subscribe } from "./Subscribe.tsx";
 
 /** Owners manage delivery. Other recipients can stop their own copy. */
 export function Subscriptions({ admin = false }: { admin?: boolean }) {
+  const [pages, setPages] = useState<string[]>([]);
+  const cursor = pages.at(-1);
   const read = useQuery({
-    ...apiQuery(admin ? routes.all : routes.list),
-    refetchInterval: (query) => (query.state.data?.some((r) => r.running) ? 2000 : false),
+    ...apiQuery(admin ? routes.all : routes.list, { query: { cursor } }),
+    refetchInterval: (query) =>
+      query.state.data?.subscriptions.some((r) => r.running) ? 3000 : false,
   });
   const me = useMe();
   const status = useQuery({
     ...apiQuery(routes.status),
-    enabled: !admin && read.data?.length === 0,
+    enabled: !admin && read.data?.subscriptions.length === 0,
   });
   return (
     <section className="reports" aria-label={t("Subscriptions")}>
@@ -39,8 +42,8 @@ export function Subscriptions({ admin = false }: { admin?: boolean }) {
           onRetry={() => void read.refetch()}
         />
       ) : read.data ? (
-        read.data.length ? (
-          read.data.map((row) => <Row key={row.id} row={row} />)
+        read.data.subscriptions.length ? (
+          read.data.subscriptions.map((row) => <Row key={row.id} row={row} />)
         ) : (
           <p>
             {!admin && status.data?.ready === false ? (
@@ -59,6 +62,26 @@ export function Subscriptions({ admin = false }: { admin?: boolean }) {
           <SkeletonText lines={2} />
         </Loading>
       )}
+      {pages.length || read.data?.nextCursor ? (
+        <div className="reports__actions">
+          {pages.length ? (
+            <Button size="compact" onClick={() => setPages(pages.slice(0, -1))}>
+              {t("Previous")}
+            </Button>
+          ) : null}
+          {read.data?.nextCursor ? (
+            <Button
+              size="compact"
+              onClick={() => {
+                const next = read.data?.nextCursor;
+                if (next) setPages([...pages, next]);
+              }}
+            >
+              {t("Next")}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -75,7 +98,7 @@ function Row({ row }: { row: SubscriptionRow }) {
       ),
     );
   };
-  function change(action: "send" | "pause" | "resume" | "leave") {
+  function change(action: "send" | "pause" | "resume" | "leave" | "join") {
     const body = { revision: row.revision, action };
     void submit.run(
       ({ signal }) => call(routes.change, { params: { id: row.id }, body }, { signal }),
@@ -120,7 +143,7 @@ function Row({ row }: { row: SubscriptionRow }) {
                 {t("Send now")}
               </Button>
             ) : null}
-            {row.spec && row.ready ? (
+            {row.editable && row.ready ? (
               <Button size="compact" disabled={submit.busy} onClick={() => setEdit(row)}>
                 {t("Edit")}
               </Button>
@@ -141,6 +164,11 @@ function Row({ row }: { row: SubscriptionRow }) {
               {t("Stop")}
             </Button>
           </>
+        ) : null}
+        {row.stopped ? (
+          <Button size="compact" disabled={submit.busy} onClick={() => change("join")}>
+            {t("Receive again")}
+          </Button>
         ) : null}
         {row.receiving ? (
           <Button

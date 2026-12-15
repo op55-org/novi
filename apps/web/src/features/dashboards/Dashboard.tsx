@@ -159,6 +159,7 @@ import {
   DashboardRunner,
   type PlannedCard,
 } from "./runs.ts";
+import { savedValuesSource } from "./saved-values.ts";
 import { cardShape, phoneHeight } from "./shape.ts";
 import {
   clearStashedEdit,
@@ -1468,22 +1469,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       if (!parameter.values) return null;
       const savedParameter = parametersById.get(parameter.id);
       if (savedParameter && !editing) {
-        const others = Object.fromEntries(
-          Object.entries(runValues).filter(([id]) => id !== parameter.id),
-        );
-        return {
-          key: ["dashboard-values", dashboard.id, parameter.id, others],
-          whole: true,
-          list: (text, limit, signal) =>
-            call(
-              runRoutes.parameterValues,
-              {
-                params: { id: dashboard.id, parameterId: parameter.id },
-                body: { ...(text ? { search: text } : {}), limit, parameters: others },
-              },
-              { signal },
-            ),
-        };
+        return savedValuesSource(dashboard.id, parameter, runValues);
       }
       // While editing, a filter not saved yet lists the values of the first field it is wired to.
       for (const card of questionCards) {
@@ -2078,7 +2064,6 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
           tabId={tabId}
           parameters={draft.parameters}
           values={values}
-          sourceFor={sourceFor}
           close={() => setSubscribing(false)}
         />
       ) : null}

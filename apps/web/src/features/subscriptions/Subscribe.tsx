@@ -5,6 +5,7 @@ import {
   type Parameter,
   type ParameterValues,
   questionRoutes,
+  type RouteResponse,
   subscriptionRoutes as routes,
   type SubscriptionRow,
   type SubscriptionSpec,
@@ -27,10 +28,11 @@ import {
   Loading,
   Select,
   SkeletonText,
-  TextField,
   useToast,
 } from "../../ui/index.ts";
-import { FilterBar, type FilterBarProps } from "../dashboards/filterbar/FilterBar.tsx";
+import { FilterBar } from "../dashboards/filterbar/FilterBar.tsx";
+import { savedValuesSource } from "../dashboards/saved-values.ts";
+import { Recipients } from "./Recipients.tsx";
 import { When } from "./Schedule.tsx";
 
 /** Check when the menu opens, without loading people or groups. */
@@ -40,7 +42,12 @@ export function useSubscriptionEntry(kind: HistoryTarget["kind"], id?: string) {
   const failed = data?.failed.some((item) => item.kind === kind && item.id === id);
   return {
     onOpenChange: setOpen,
-    label: failed ? t("Subscribe · Delivery failed") : t("Subscribe"),
+    label:
+      data?.ready === false
+        ? t("Subscribe · Delivery isn’t set up")
+        : failed
+          ? t("Subscribe · Delivery failed")
+          : t("Subscribe"),
   };
 }
 
@@ -49,22 +56,62 @@ interface Props {
   tabId?: string | null;
   parameters?: readonly Parameter[];
   values?: ParameterValues;
-  sourceFor?: FilterBarProps["sourceFor"];
   edit?: SubscriptionRow;
   close: () => void;
 }
 
 /** Create from the open item's tab and filters or edit a frozen account row. */
-export function Subscribe({ item, tabId, parameters, values, sourceFor, edit, close }: Props) {
+export function Subscribe(props: Props) {
+  if (!props.edit) return <Editor {...props} />;
+  return <Edit {...props} edit={props.edit} />;
+}
+function Edit(props: Props & { edit: SubscriptionRow }) {
+  const read = useQuery({
+    ...apiQuery(routes.definition, { params: { id: props.edit.id } }),
+    gcTime: 0,
+    staleTime: 0,
+  });
+  if (read.data) return <Editor {...props} definition={read.data} />;
+  return (
+    <Dialog
+      open
+      title={t("Edit subscription")}
+      onOpenChange={(open) => {
+        if (!open) props.close();
+      }}
+    >
+      {read.isError ? (
+        <ErrorState
+          title={t("Could not load subscription")}
+          error={read.error}
+          onRetry={() => void read.refetch()}
+        />
+      ) : (
+        <Loading label={t("Loading subscription")}>
+          <SkeletonText lines={3} />
+        </Loading>
+      )}
+    </Dialog>
+  );
+}
+function Editor({
+  item,
+  tabId,
+  parameters,
+  values,
+  edit,
+  definition,
+  close,
+}: Props & { definition?: RouteResponse<typeof routes.definition> }) {
   const me = useMe();
   const client = useQueryClient();
   const submit = useSubmit();
   const toast = useToast();
-  const [search, setSearch] = useState("");
+  const [revision] = useState(definition?.revision);
   const [fields] = useState(parameters);
   const [spec, setSpec] = useState<SubscriptionSpec>(
     () =>
-      edit?.spec ?? {
+      definition?.spec ?? {
         version: 1,
         channel: "",
         item,
@@ -97,21 +144,23 @@ export function Subscribe({ item, tabId, parameters, values, sourceFor, edit, cl
     },
     refetchOnMount: "always",
   });
+  const preview = useQuery({
+    queryKey: [...apiKey(routes.preview), spec.schedule],
+    queryFn: ({ signal }) => call(routes.preview, { body: spec.schedule }, { signal }),
+    enabled: !!read.data?.channels.length,
+    staleTime: 0,
+    gcTime: 0,
+    refetchInterval: 5000,
+  });
   const data = read.data;
   const channel = spec.channel || data?.channels[0]?.id || "";
   const change = (patch: Partial<SubscriptionSpec>) =>
     setSpec((before) => ({ ...before, ...patch }));
   const toggle = (field: "people" | "groups", id: string, on: boolean) =>
     change({ [field]: on ? [...spec[field], id] : spec[field].filter((i) => i !== id) });
-  const choices = [
-    ...(data?.people ?? [])
-      .filter((p) => p.id !== me.user.id)
-      .map((p) => ({ ...p, field: "people" as const })),
-    ...(data?.groups ?? []).map((g) => ({ ...g, field: "groups" as const })),
-  ];
   const save = () => {
     const body = {
-      edit: edit ? { id: edit.id, revision: edit.revision } : null,
+      edit: edit && revision !== undefined ? { id: edit.id, revision } : null,
       spec: { ...spec, channel },
     };
     void submit.run(({ signal }) => call(routes.save, { body }, { signal }), {
@@ -165,9 +214,10 @@ export function Subscribe({ item, tabId, parameters, values, sourceFor, edit, cl
             ) : null}
             <When
               schedule={spec.schedule}
-              zone={data.zone}
+              preview={preview.isError ? undefined : preview.data}
               change={(schedule) => change({ schedule })}
             />
+            {preview.isError ? <DialogError error={preview.error} /> : null}
             {data.filters.length ? (
               <FilterBar
                 parameters={data.filters}
@@ -189,8 +239,12 @@ export function Subscribe({ item, tabId, parameters, values, sourceFor, edit, cl
                 }
                 opened={null}
                 editing={false}
-                timeZone={data.zone}
-                sourceFor={sourceFor ?? (() => null)}
+                timeZone={preview.data?.zone ?? data.zone}
+                sourceFor={(p) =>
+                  spec.item.kind === "dashboard"
+                    ? savedValuesSource(spec.item.id, p, spec.parameters)
+                    : null
+                }
               />
             ) : null}
             {spec.item.kind === "question" ? (
@@ -204,32 +258,7 @@ export function Subscribe({ item, tabId, parameters, values, sourceFor, edit, cl
             >
               {t("Send to me")}
             </Checkbox>
-            {choices.length ? (
-              <>
-                <Field label={t("People and groups")}>
-                  <TextField
-                    type="search"
-                    placeholder={t("Search")}
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                </Field>
-                <div className="reports__people">
-                  {choices
-                    .filter((p) => p.name.toLowerCase().includes(search.toLowerCase()))
-                    .map((p) => (
-                      <Checkbox
-                        key={p.id}
-                        checked={spec[p.field].includes(p.id)}
-                        onCheckedChange={(on) => toggle(p.field, p.id, on)}
-                      >
-                        {p.name}
-                        {p.field === "groups" ? t(" (group)") : ""}
-                      </Checkbox>
-                    ))}
-                </div>
-              </>
-            ) : null}
+            <Recipients spec={spec} toggle={toggle} others={data.others} definition={definition} />
           </fieldset>
           {submit.error ? <DialogError error={submit.error} /> : null}
           <DialogFooter>

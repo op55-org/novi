@@ -104,6 +104,13 @@ async function walk(viewport) {
     groupIds: [group.id],
     attributes: { country: "Sweden" },
   });
+  const invited = `invited${suffix}@example.org`;
+  await send("users", {
+    name: `Pending ${suffix}`,
+    email: invited,
+    groupIds: [group.id],
+    attributes: { country: "Sweden" },
+  });
   const guest = await browser.newContext({
     baseURL: base,
     viewport,
@@ -205,6 +212,8 @@ async function walk(viewport) {
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("searchbox").fill(`North ${suffix}`);
   await dialog.getByText(`North ${suffix}`, { exact: true }).click();
+  await dialog.getByRole("searchbox").fill(`Pending ${suffix}`);
+  await dialog.getByText(`Pending ${suffix}`, { exact: true }).click();
   await shot("subscribe");
   await button(dialog, "Subscribe").click();
   await dialog.waitFor({ state: "hidden" });
@@ -216,7 +225,18 @@ async function walk(viewport) {
   const theirs = htmlOf(messages.find((m) => m.includes(colleague)));
   assert.ok(theirs.includes("Sweden") && !theirs.includes("Germany"));
   assert.ok(own.includes("Germany") && own.includes("Plan Free"));
-  await row.getByText(/Sent ·/).waitFor();
+  await row.getByText(/2 of 3 sent/).waitFor();
+  assert.ok(!messages.some((message) => message.includes(invited)));
+  assert.ok(!existsSync(inbox(index + 1)), "An unaccepted address received a message.");
+  await button(row, "Edit").click();
+  if (viewport.width === 390) await dialog.getByRole("button", { name: /Filters/ }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /Plan.*Free/ })
+    .click();
+  await page.getByText("Free", { exact: true }).last().waitFor();
+  await page.keyboard.press("Escape");
+  await button(dialog, "Cancel").click();
   await shot("account");
   const preview = await context.newPage();
   for (const width of [600, 360]) {
@@ -241,11 +261,28 @@ async function walk(viewport) {
   assert.ok(stop);
   await guest.clearCookies();
   const confirm = await guest.newPage();
+  let posts = 0;
+  confirm.on("request", (req) => {
+    if (req.method() === "POST" && req.url().endsWith("/api/v1/unsubscribe")) posts++;
+  });
   await confirm.goto(stop);
+  await button(confirm, "Stop receiving").waitFor();
+  assert.equal(posts, 0);
+  await button(confirm, "Stop receiving").click();
   await confirm.getByText(/stopped receiving this dashboard/).waitFor({ timeout: 12000 });
   await confirm.screenshot({ path: join(out, `${suffix}-stopped.png`) });
-  const after = (await send("subscriptions")).find((s) => s.name === name);
-  assert.equal(after.recipients, 1);
+  assert.equal(posts, 1);
+  const signed = await guest.request.post("/api/v1/auth/sign-in", {
+    data: { email: colleague, password: "a-long-test-password" },
+    headers: { Origin: base, "X-Novi-Request": "1" },
+  });
+  assert.ok(signed.ok());
+  await confirm.goto("/account");
+  const copy = confirm.getByRole("article").filter({ hasText: name });
+  await button(copy, "Receive again").click();
+  await button(copy, "Stop receiving").waitFor();
+  const after = (await send("subscriptions")).subscriptions.find((s) => s.name === name);
+  assert.equal(after.recipients, 3);
   await guest.close();
   await context.close();
 }

@@ -1,6 +1,6 @@
 import "./subscriptions.css";
 import { subscriptionRoutes as routes } from "@novi/core";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { call } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
@@ -12,12 +12,12 @@ export function Unsubscribe() {
   const [stopped, setStopped] = useState<{ name: string; canUndo: boolean } | null>(null);
   const [undone, setUndone] = useState(false);
   const { busy, error, run } = useSubmit();
-  useEffect(() => {
+  const stop = () => {
     void run(
       ({ signal }) => call(routes.unsubscribe, { body: { token, undo: false } }, { signal }),
       { done: setStopped },
     );
-  }, [run, token]);
+  };
   return (
     <main className="reports reports__stop">
       {undone ? (
@@ -40,7 +40,15 @@ export function Unsubscribe() {
             </Button>
           ) : null}
         </>
-      ) : null}
+      ) : (
+        <>
+          <h1>{t("Stop receiving this report?")}</h1>
+          <p>{t("This stops your copy of this subscription. Others will keep receiving it.")}</p>
+          <Button loading={busy} onClick={stop}>
+            {t("Stop receiving")}
+          </Button>
+        </>
+      )}
       {error ? <DialogError error={error} /> : null}
     </main>
   );

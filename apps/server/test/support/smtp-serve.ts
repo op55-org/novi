@@ -7,6 +7,7 @@ mkdirSync(root, { recursive: true });
 const inbox = mkdtempSync(join(root, "inbox-"));
 let count = 0;
 const relay = await smtpServer({
+  port: Number(process.env.NOVI_TEST_SMTP_PORT) || 0,
   received(mail) {
     writeFileSync(join(inbox, String(++count)), mail, { mode: 0o600 });
   },

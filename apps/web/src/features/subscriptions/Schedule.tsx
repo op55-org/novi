@@ -1,4 +1,4 @@
-import { nextOccurrence, type Schedule } from "@novi/core";
+import type { Schedule } from "@novi/core";
 import { locale, t } from "../../i18n/index.ts";
 import { Checkbox, Field, Select, TextField } from "../../ui/index.ts";
 
@@ -23,23 +23,24 @@ export function scheduleWords(s: Schedule) {
 /** Preview the same instant the server queues, in the installation's own zone. */
 export function When({
   schedule: s,
-  zone,
+  preview,
   change,
 }: {
   schedule: Schedule;
-  zone: string;
+  preview?: { nextAt: string; zone: string };
   change: (s: Schedule) => void;
 }) {
   const hour = "hour" in s ? s.hour : 9;
-  const next = new Date(nextOccurrence(s, zone, Date.now())).toLocaleString(locale(), {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone: zone,
-    timeZoneName: "short",
-  });
+  const next =
+    preview &&
+    new Date(preview.nextAt).toLocaleString(locale(), {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZone: preview.zone,
+    });
   return (
     <>
       <div className="reports__when">
@@ -111,7 +112,11 @@ export function When({
           ))}
         </div>
       ) : null}
-      <span className="reports__detail">{t("Next delivery {next}", { next })}</span>
+      <span className="reports__detail">
+        {next
+          ? t("Next delivery {next} · {zone}", { next, zone: preview?.zone ?? "" })
+          : t("Checking next delivery…")}
+      </span>
     </>
   );
 }
