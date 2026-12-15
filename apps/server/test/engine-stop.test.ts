@@ -9,6 +9,7 @@ import {
   EVERYONE_GROUP_ID,
   newId,
   permissionRoutes,
+  publicLinkRoutes,
   type Query,
   questionRoutes,
   ROOT_COLLECTION_ID,
@@ -20,8 +21,9 @@ import { accessFor } from "../src/access/checker.ts";
 import { reportSubject } from "../src/access/subscriptions.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
 import { subscriptionCsv } from "../src/pipeline/download.ts";
-import { openDownload } from "../src/pipeline/run.ts";
+import { openDownload, runQuery } from "../src/pipeline/run.ts";
 import { scopeFor } from "../src/pipeline/scope.ts";
+import { sharing } from "./support/public-links.ts";
 import { rawRequest, runResult } from "./support/sample-world.ts";
 import { createTestServer } from "./support/server.ts";
 
@@ -38,6 +40,8 @@ async function until(ready: () => boolean) {
 const endings = [
   "oversize value",
   "report CSV",
+  "report answer",
+  "SQL review",
   "row limit",
   "byte limit",
   "reader return",
@@ -58,6 +62,7 @@ it.each(endings.flatMap((ending) => [false, true].map((exit) => ({ ending, exit 
     const server = await createTestServer({
       engines: [{ driver: duckdbDriver(), dialect: duckdb }],
       runLimits: {
+        maxRows: 1,
         downloadMaxRowBytes:
           ending === "oversize value" || ending === "report CSV" ? 16 : 1024 * 1024,
         downloadMaxBytes: ending === "byte limit" ? 8 : 1024 * 1024,
@@ -106,13 +111,18 @@ it.each(endings.flatMap((ending) => [false, true].map((exit) => ({ ending, exit 
         tags: [],
         text,
       });
+      if (ending === "SQL review") await sharing(admin);
       const saved =
-        ending === "report CSV"
+        ending === "report CSV" || ending === "report answer" || ending === "SQL review"
           ? await admin.ok(questionRoutes.create, {
               body: {
                 collectionId: ROOT_COLLECTION_ID,
                 name: "Report",
-                query: query("SELECT repeat('x',32) AS n"),
+                query: query(
+                  ending === "report CSV"
+                    ? "SELECT repeat('x',32) AS n"
+                    : "SELECT i FROM range(4) t(i)",
+                ),
               },
             })
           : null;
@@ -141,28 +151,38 @@ it.each(endings.flatMap((ending) => [false, true].map((exit) => ({ ending, exit 
       const timers = vi.spyOn(globalThis, "setTimeout");
       requests.subscribe(watch);
       try {
-        if (saved) {
+        if (saved && ending === "SQL review") {
+          closing = admin.ok(publicLinkRoutes.preview, {
+            body: { kind: "question", id: saved.id },
+          });
+        } else if (saved) {
           const reader = reportSubject(
             subject,
             newId(),
             { kind: "question", id: saved.id },
             [[saved.id, saved.revision]],
-            { csv: true, parameters: {} },
+            { csv: ending === "report CSV", parameters: {} },
           );
-          closing = expect(
-            subscriptionCsv(
-              {
-                services,
-                subject: reader,
-                scope: scopeFor(services, accessFor(services, reader)),
-                now: server.clock.now().getTime(),
-                signal: new AbortController().signal,
-              },
-              saved.id,
-              {},
-              new Map(),
-            ),
-          ).rejects.toMatchObject({ code: "query-too-large" });
+          const env = {
+            services,
+            subject: reader,
+            scope: scopeFor(services, accessFor(services, reader)),
+            now: server.clock.now().getTime(),
+            signal: new AbortController().signal,
+          };
+          closing =
+            ending === "report CSV"
+              ? expect(subscriptionCsv(env, saved.id, {}, new Map())).rejects.toMatchObject({
+                  code: "query-too-large",
+                })
+              : expect(
+                  runQuery(env, {
+                    kind: "subscription",
+                    origin: "saved",
+                    source: { type: "question", questionId: saved.id },
+                    values: {},
+                  }),
+                ).resolves.toMatchObject({ truncated: true, rowCount: 1 });
         } else if (
           ending === "reader return" ||
           ending === "person stops" ||
