@@ -801,7 +801,7 @@ it("reports waiting again while a running statement needs more room", async () =
     grant.mockRestore();
     await pending;
   }
-  expect(states).toEqual(["waiting", "running", "waiting", "running"]);
+  expect(states).toEqual(["waiting", "running", "waiting", "running", "waiting"]);
 });
 
 it("reports waiting for room and again at the source until the engine starts", async () => {
@@ -840,7 +840,7 @@ it("reports waiting for room and again at the source until the engine starts", a
     second?.();
     await pending.finally(() => requests.unsubscribe(notice));
   }
-  expect(states).toEqual(["waiting", "sent", "running"]);
+  expect(states).toEqual(["waiting", "sent", "running", "waiting"]);
 });
 
 function held(client: TestClient, marker: string) {

@@ -54,7 +54,6 @@ async function runWindow(
   target: string,
   request: WindowRequest,
 ): Promise<void> {
-  stream.state("", "waiting");
   try {
     const subject = env.subject;
     if (subject.type !== "user") {
@@ -77,14 +76,12 @@ async function runWindow(
       },
     );
     try {
-      stream.state("", null);
       await stream.result(held.result, undefined, held.questionRevision ?? undefined);
       if (held.window !== null) await stream.emit({ type: "window", ...held.window });
     } finally {
       held.release();
     }
   } catch (error) {
-    stream.state("", null);
     await stream.emit(errorEvent(error));
   }
 }

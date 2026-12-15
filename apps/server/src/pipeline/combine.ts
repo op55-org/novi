@@ -52,6 +52,7 @@ import type { CachedResult } from "./cache.ts";
 import { type Executed, type ExecutionControl, OwnRefusal, TurnClock } from "./executions.ts";
 import type { MemoryHold } from "./memory.ts";
 import { type QuestionColumns, readKey } from "./metadata.ts";
+import { together } from "./progress.ts";
 import { SEVERAL_SOURCES_READS_ON } from "./readings.ts";
 import { type Attempt, readied, WaitBudget, withRoom } from "./room.ts";
 import {
@@ -696,7 +697,7 @@ async function readInputs(
   const tell = (at: number, state: RunState | null) => {
     if (state === null) states.delete(at);
     else states.set(at, state);
-    setState([...states.values()].includes("running") ? "running" : "waiting");
+    setState(together(states.values()));
   };
 
   const children: (RunContext | undefined)[] = inputs.map(() => undefined);
@@ -1014,7 +1015,7 @@ export async function executeCombined(
       context,
       control.signal,
       questionClock(context, control.pause, control.stoppedSince),
-      (state) => control.setState(state),
+      (state) => control.progress.follow(state),
     );
   } catch (error) {
     // The person's limit, or this server's, refused an input: another run sharing this one may run.
@@ -1039,7 +1040,6 @@ export async function executeCombined(
         budget.spend(() => places.enter(person, control.signal, performance.now() + budget.left)),
       ),
     );
-    control.setState("running");
     const step = await startCombining(context, read, times, control.signal, {
       maxRows: need(context.statement, "compile").maxRows + 1,
       maxBytes: limits.maxResultBytes,
@@ -1058,8 +1058,7 @@ export async function executeCombined(
           budget,
           deadline: () => context.deadline,
           pause: control.pause,
-          onWait: () => control.setState("waiting"),
-          onRun: () => control.setState("running"),
+          ...control.progress,
           learned: control.learned,
         },
         async (room): Promise<Attempt<Collected>> => {

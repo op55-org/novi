@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import {
   dashboardRoutes,
   datasourceRoutes,
@@ -33,6 +34,7 @@ import {
 } from "./support/sample-world.ts";
 
 let world: SampleWorld;
+let finished: (() => void) | undefined;
 let person: string;
 let publisher: string;
 let pivotRevision: number;
@@ -61,6 +63,9 @@ let agent: Awaited<ReturnType<typeof connect>>;
 
 beforeAll(async () => {
   world = await buildSampleWorld({ runLimits: { perUser: 1 } });
+  world.server.services.pipeline.hooks.add("afterExecute", () => {
+    finished?.();
+  });
   const {
     server,
     ids,
@@ -291,15 +296,42 @@ it.each(routes)(
   "spends one wait allowance from preparation to admission for %s",
   { timeout: 60_000 },
   async (route) => {
-    const { turns, gate, limits } = world.server.services.pipeline;
+    const { turns, gate, limits, memory, executions } = world.server.services.pipeline;
     const who =
       route === "visitor" ? `link:${link.id}` : route === "SQL review" ? publisher : person;
     const id = world.ids.source;
     const signal = new AbortController().signal;
     const preparation = await turns.take(who, signal);
+    const personal = await gate.enter(
+      { userId: who, source: { id: "other", limit: 1 }, workClass: "question" },
+      { signal },
+    );
+    const room = route.endsWith("CSV")
+      ? null
+      : await memory.reserve(null, limits.heldResultBytes, signal);
     const first = await gate.enter(
       { userId: "block", source: { id, limit: 1 }, workClass: "question" },
       { signal },
+    );
+    // Leave just one byte for a first grant, so the first real row
+    // also has to wait for growth.
+    const grants = vi
+      .spyOn(memory, "firstPlace")
+      .mockImplementation((person, _cap, arrival) => memory.place(person, 1, arrival));
+    const states: string[] = [];
+    const join = executions.join.bind(executions);
+    const observeStates = vi.spyOn(executions, "join").mockImplementation((key, waiter, start) =>
+      join(
+        key,
+        {
+          ...waiter,
+          onState(state) {
+            states.push(state);
+            waiter.onState?.(state);
+          },
+        },
+        start,
+      ),
     );
     const enter = gate.enter.bind(gate);
     const left: number[] = [];
@@ -308,7 +340,25 @@ it.each(routes)(
       left.push(place.turns.left);
       return place;
     });
-    vi.useFakeTimers({ toFake: ["performance", "setInterval", "clearInterval"] });
+    vi.useFakeTimers({ toFake: ["performance"] });
+    // Ask for a heartbeat in each line. A request with no stream still
+    // spends the same allowance, including a report and its CSV.
+    const timers = vi.spyOn(globalThis, "setInterval");
+    const beat = () => {
+      const tick = timers.mock.calls.find(([, ms]) => ms === limits.heartbeatMs)?.[0];
+      if (typeof tick === "function") tick();
+    };
+    let sent = false;
+    const requests = channel("novi.engine.request");
+    const notice = (event: unknown) => {
+      if (!sent && (event as { method: string }).method === "run") {
+        sent = true;
+        // The listener sees the send before it returns to the driver.
+        queueMicrotask(beat);
+      }
+    };
+    requests.subscribe(notice);
+    finished = beat;
     let common: typeof preparation | undefined;
     let done = false;
     const work = request(route).finally(() => {
@@ -319,17 +369,32 @@ it.each(routes)(
       if (route === "card" || route === "draft card") {
         // The dashboard spends 3 seconds planning all its cards. The next
         // turn belongs to the card, with the same full allowance as a question.
+        beat();
         const next = turns.take(who, signal);
         vi.advanceTimersByTime(3000);
         preparation.end();
         common = await next;
         await inRounds(() => turns.waiting(who) === 1 || done, Boolean, "No card wait");
       }
+      beat();
       vi.advanceTimersByTime(limits.queueWaitMs - 1000);
       (common ?? preparation).end();
+      await inRounds(() => gate.waiting(`user:${who}`) > 0 || done, Boolean, "No personal wait");
+      beat();
+      vi.advanceTimersByTime(250);
+      personal();
       await inRounds(() => gate.waiting(`source:${id}`) > 0 || done, Boolean, "No source wait");
-      vi.advanceTimersByTime(500);
+      beat();
+      vi.advanceTimersByTime(250);
       first();
+      if (room) {
+        await inRounds(() => memory.waiting > 0 || done, Boolean, "No room wait");
+        beat();
+        room.shrink(limits.heldResultBytes - 1);
+        await inRounds(() => memory.growing > 0 || done, Boolean, "No growth wait");
+        beat();
+        room.release();
+      }
       const response = await work;
       expect(response.status).toBe(200);
       if (response instanceof Response) await response.arrayBuffer();
@@ -339,15 +404,54 @@ it.each(routes)(
           .split("\n")
           .map((line) => runEventSchema.parse(JSON.parse(line)));
         expect(events.some((event) => event.type === "result")).toBe(true);
+        // Preparation, person, source, first grant, dispatch to
+        // the engine, growth, then the answer awaiting normalization.
+        const beats = events
+          .filter((event) => event.type === "heartbeat")
+          .map((event) => event.state);
+        expect
+          .soft(beats)
+          .toEqual([
+            ...(common ? ["waiting"] : []),
+            "waiting",
+            "waiting",
+            "waiting",
+            "waiting",
+            "running",
+            "waiting",
+            "waiting",
+          ]);
+      }
+      if (room) {
+        // Also covers callers without a heartbeat, including a report
+        // and the fresh observation for a SQL question's review.
+        expect.soft(states).toEqual([
+          "waiting",
+          "running",
+          "waiting",
+          "running",
+          "waiting",
+          // The other two lists have room for every row when they start.
+          ...(route === "filter values"
+            ? ["waiting", "running", "waiting", "waiting", "running", "waiting"]
+            : []),
+        ]);
       }
       expect(left.length).toBeGreaterThan(0);
       expect(new Set(left)).toEqual(new Set([500]));
     } finally {
+      timers.mockRestore();
+      requests.unsubscribe(notice);
+      finished = undefined;
+      personal();
+      room?.release();
       preparation.end();
       common?.end();
       first();
       await Promise.allSettled([work]);
       observe.mockRestore();
+      observeStates.mockRestore();
+      grants.mockRestore();
       vi.useRealTimers();
     }
   },

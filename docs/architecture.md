@@ -2456,10 +2456,15 @@ then `result` or `error` for each card, keyed by card id, as each
 completes, and ends with `done`. A card the person may not see answers
 `forbidden` alone, without its title or query.
 
-- A heartbeat says `waiting` while queued for a place, a host, a
-  pool turn or room, including on a return to any queue. A memory
-  offer alone does not mean the statement can run. A dashboard's
-  stream lists the cards that wait.
+- A heartbeat says `waiting` from preparation on, including for a
+  visitor or a window of a table or pivot. It says `running` while
+  the engine has the statement, going back to `waiting` when the
+  statement needs room to go on or the engine has finished. Each
+  reader follows its execution, including one on another server.
+  Waiting for room here to read that server's answer is a wait too.
+  A dashboard lists the cards waiting and says `running` if any
+  card runs. A question over several sources counts its inputs the
+  same way.
 - A large result is written in pieces of about 64 KB: its columns' values
   in `result-values` lines, then its `result` without values. No line, and
   no step of the server, holds the whole result; `ResultAssembler` in
@@ -2733,10 +2738,11 @@ place or its source's, its result's first grant, a place to combine, or a
 turn of one of its inputs. A result waiting to grow is not waiting for a
 turn: its statement runs (Results held, above).
 
-- Progress begins at `waiting`. The execution tells its readers
-  `running` when the driver has its connection and room (for a
-  hosted statement, once the request has been sent), and `waiting` again when it queues for a place, a host or room.
-  An offer of room alone leaves it waiting.
+- Progress (`pipeline/progress.ts`) and the clock are independent.
+  A run can be waiting for a pool turn or for room to grow with its
+  time running. An offer of room leaves it waiting. The driver needs
+  both a connection and room, and for a hosted statement the request
+  must have gone to the host, before readers see it running.
 - The time stops when a turn wait begins, for every run waiting
   on that execution (`ExecutionControl.pause` in
   `pipeline/executions.ts`). The runner publishes progress and clock
@@ -2771,6 +2777,12 @@ arrival, and nobody else waits in it.
   the SQL of a query. A route's own preparing for its runs together
   (loading a dashboard and its cards, judging a draft's filters, planning
   a filter's value lists) is done in a turn too, with `inTurn`.
+- Where a request prepares one run before entering the pipeline,
+  `startingRun` sets the same deadline the run will use for a place.
+  This includes revision checks for a download or a window and
+  planning the lists for a filter. Loading a dashboard for all its
+  cards uses one turn of the dashboard's own. Each card's allowance
+  starts with its own preparation, including judging a draft.
 - A caller that prepares part of one run itself takes the turn with
   `takeTurn` and passes it on the run's environment
   (`RunEnvironment.turn`), and the run prepares in it and ends it: a

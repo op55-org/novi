@@ -1989,7 +1989,7 @@ async function obtain(
         signal: control.signal,
         deadline: context.deadline,
         onState: (state, paused) => {
-          control.setState(state);
+          control.progress.follow(state);
           if (paused) stop.resume ??= control.pause();
           else {
             stop.resume?.();
@@ -1997,7 +1997,12 @@ async function obtain(
           }
         },
       })
-      .finally(() => stop.resume?.());
+      .finally(() => {
+        // The remote statement ended. Reading its answer, or taking
+        // over its claim, can have waits of its own on this server.
+        control.progress.onWait();
+        stop.resume?.();
+      });
     // Waiting on another server's execution is not this run's wait for its turn.
     context.turnBy += performance.now() - waitedFrom;
     if (outcome.type === "failed") throw outcome.error;
@@ -2326,10 +2331,7 @@ async function executeStatement(
   const person = personOf(context.env, context.spec.kind);
   // Waiting for a place, and for the result's first grant, has its own limit, so neither wait
   // counts against the time of any run waiting on the execution, this one's included.
-  const progress = {
-    onWait: () => control.setState("waiting"),
-    onRun: () => control.setState("running"),
-  };
+  const { progress } = control;
   const release = await waitingForTurn(
     control.pause,
     own(
@@ -2347,7 +2349,7 @@ async function executeStatement(
   let pool: PoolLease | undefined;
   try {
     // The claim's deadline moves with the run's, past its waits for a turn.
-    await claim?.running(context.deadline, "waiting");
+    await claim?.running(context.deadline, progress.state);
     const started = performance.now();
     const linger = (stopped: Parameters<NonNullable<RunOptions["lingering"]>>[0]) =>
       lingering.push(

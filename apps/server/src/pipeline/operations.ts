@@ -64,20 +64,18 @@ async function runOne(
   await stream.emit(
     key === undefined ? { type: "started", runId } : { type: "started", runId, key },
   );
-  stream.state(slot, "waiting");
+
   try {
     const held = await runHeld(
       { ...env, progress: (state) => stream.state(slot, state) },
       { ...spec, runId },
     );
     try {
-      stream.state(slot, null);
       await stream.result(held.result, key, held.questionRevision ?? undefined);
     } finally {
       held.release();
     }
   } catch (error) {
-    stream.state(slot, null);
     await stream.emit(errorEvent(error, key));
   }
 }
