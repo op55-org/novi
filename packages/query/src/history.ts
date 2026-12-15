@@ -191,11 +191,17 @@ function byId<T extends { id: string }>(list: T[]) {
   return new Map(list.map((item) => [item.id, item]));
 }
 
+/** Destinations are shown as text even when the link has its own title. */
+export function linkDestinations(cards: readonly CardInput[]) {
+  return cards.flatMap((card) => (card.kind === "link" ? [`Links to ${card.url}`] : []));
+}
+
 function cardChanges(before: DashboardSnapshot, after: DashboardSnapshot, names: HistoryNames) {
   const old = byId(before.cards);
   const next = byId(after.cards);
   const owned = byId(before.questions);
   const now = byId(after.questions);
+  const destinations: string[] = [];
   const groups = new Map<string, CardInput[]>();
   function add(verb: string, card: CardInput) {
     const group = groups.get(verb) ?? [];
@@ -205,6 +211,8 @@ function cardChanges(before: DashboardSnapshot, after: DashboardSnapshot, names:
   for (const card of before.cards) if (!next.has(card.id)) add("Removed", card);
   for (const card of after.cards) {
     const was = old.get(card.id);
+    if (card.kind === "link" && was?.kind !== "link")
+      destinations.push(...linkDestinations([card]));
     if (!was) {
       add("Added", card);
       continue;
@@ -228,32 +236,38 @@ function cardChanges(before: DashboardSnapshot, after: DashboardSnapshot, names:
       card.kind === "link" &&
       (was.url !== card.url || was.title !== card.title)
     )
-      add("Changed the link on", card);
+      destinations.push(
+        was.url === card.url
+          ? `Changed the title of the link to ${card.url}`
+          : `Changed the link from ${was.url} to ${card.url}`,
+      );
     else if ("text" in was && "text" in card && was.text !== card.text)
       add("Changed the text on", card);
   }
-  return [...groups].map(([verb, cards]) => {
-    const dashboard = verb === "Removed" ? before : after;
-    const titles =
-      cards.length > 3
-        ? []
-        : cards.flatMap((card) => {
-            const label =
-              card.kind === "question"
-                ? names.question(card, dashboard)
-                : card.kind === "heading"
-                  ? card.text
-                  : undefined;
-            return label ? [`“${label}”`] : [];
-          });
-    return `${verb} ${cards.length} ${cards.length === 1 ? "card" : "cards"}${titles.length ? ` (${titles.join(", ")})` : ""}`;
-  });
+  return destinations.concat(
+    [...groups].map(([verb, cards]) => {
+      const dashboard = verb === "Removed" ? before : after;
+      const titles =
+        cards.length > 3
+          ? []
+          : cards.flatMap((card) => {
+              const label =
+                card.kind === "question"
+                  ? names.question(card, dashboard)
+                  : card.kind === "heading"
+                    ? card.text
+                    : undefined;
+              return label ? [`“${label}”`] : [];
+            });
+      return `${verb} ${cards.length} ${cards.length === 1 ? "card" : "cards"}${titles.length ? ` (${titles.join(", ")})` : ""}`;
+    }),
+  );
 }
 
 /** The same change labels for a history in the browser and a tool's answer. */
 export function revisionWords(entry: HistoryEntry): string[] {
   if (!entry.available) return ["This version cannot be shown"];
-  if (entry.revision === 1) return ["Created"];
+  if (entry.revision === 1) return ["Created", ...entry.changes];
   if (entry.restoredFrom) {
     const date = new Date(entry.restoredFrom).toLocaleDateString("en-GB", {
       day: "numeric",

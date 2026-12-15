@@ -232,6 +232,86 @@ async function reports(datasourceId: string, change: Change) {
   };
 }
 
+it("withholds a confirmed SQL output when ClickHouse gives its name to an added field", async (ctx) => {
+  const source = world.sources.get("clickhouse");
+  if (!source) return ctx.skip("No ClickHouse server");
+  const { id, replace } = source;
+  await replace(single);
+  const sql = await save("Shared orders", native(id, repeated));
+  const refresh = () => runResult(world.admin, runRoutes.question, ask(sql));
+  await refresh();
+  const guest = await published(sql);
+  const original = await guest();
+  if (typeof original === "string") throw Error(original);
+  expect(
+    original.data[original.columns.findIndex((c) => c.name === "orders")]?.map(Number),
+  ).toEqual([150, 150]);
+  await replace({ ...single, orders: returns });
+  expect.soft(await guest()).toBe("This question cannot be shown.");
+  const current = await refresh();
+  const values = (name: string) =>
+    current.data[current.columns.findIndex((c) => c.reportedName === name)]?.map(Number);
+  expect(values("orders")).toEqual(returns);
+  expect(values("b.orders")).toEqual([150, 150]);
+  expect(await guest()).toBe("This question cannot be shown.");
+}, 60_000);
+
+it("keeps a replaced upload's amount as text at all three published addresses", async () => {
+  const upload = world.sources.get("upload");
+  if (!upload) throw Error("Missing uploaded table");
+  const { id, replace } = upload;
+  await replace({ rid, amount: orders });
+  const sql = await save("Uploaded amounts", native(id, select));
+  const refresh = () => runResult(world.admin, runRoutes.question, ask(sql));
+  await refresh();
+  const question = built(id, sql, {});
+  const nested = await save("Built on uploaded SQL", question);
+  const table = await save("Uploaded table", {
+    ...question,
+    source: { type: "table", schema: null, table: "activity" },
+  });
+  const direct = await published(sql),
+    onSQL = await published(nested),
+    onTable = await published(table);
+  const expected = (baseType: string, amount: readonly (string | number)[]) => ({
+    columns: [
+      { name: "rid", baseType: "integer" },
+      { name: "amount", baseType },
+    ],
+    data: [rid, amount],
+  });
+  for (const read of [direct, onSQL, onTable])
+    expect(await read()).toMatchObject(expected("integer", orders));
+  const amount = ["0008", "not known"] as const;
+  await replace({ rid, internal_note: ["private", "secret"], amount });
+  const lease = await world.server.services.connections.lease(id);
+  const spy = vi.spyOn(lease.connection, "run");
+  try {
+    const current = expected("string", amount);
+    expect(await direct()).toMatchObject(current);
+    expect(await onTable()).toMatchObject(current);
+    spy.mockClear();
+    expect(await onSQL()).toBe("This question cannot be shown.");
+    expect(spy.mock.calls.map(([q]) => q.text)).toEqual([expect.stringContaining(select)]);
+    const saved = await world.admin.ok(questionRoutes.get, { params: { id: sql } });
+    expect(saved.resultColumns.map((c) => c.baseType)).toEqual(["integer", "integer"]);
+    expect((await refresh()).columns.map((c) => c.baseType)).toEqual([
+      "integer",
+      "string",
+      "string",
+    ]);
+    for (const read of [direct, onTable, onSQL]) expect(await read()).toMatchObject(current);
+    expect(
+      spy.mock.calls.some(
+        ([q]) => String(q.text).startsWith("WITH ") && String(q.text).includes(select),
+      ),
+    ).toBe(true);
+  } finally {
+    spy.mockRestore();
+    lease.release();
+  }
+}, 60_000);
+
 for (const engine of [
   "sqlite",
   "duckdb",

@@ -786,6 +786,30 @@ describe("questions saved before lists read the tables a query reaches through k
   });
 });
 
+describe("public link references", () => {
+  const tag = "0040_public_link_numbers";
+  async function numbers(query: Query, db: DatabaseHandle) {
+    await query(`WITH maker AS (INSERT INTO users (id,email,name,sort_key,attributes,created_at,updated_at) VALUES (gen_random_uuid(),'a@example.org','A','a','{}',now(),now()) RETURNING id)
+      INSERT INTO public_links (id,digest,label,kind,target_id,maker_id,published_at,publication_id,copy,lifetime)
+      SELECT gen_random_uuid(),gen_random_uuid()::text,'Same','question',gen_random_uuid(),maker.id,now(),gen_random_uuid(),'{"version":1}',60 FROM maker,generate_series(1,3)`);
+    await db.migrate();
+    expect((await query("SELECT number FROM public_links ORDER BY number")).rows).toEqual([
+      { number: 1 },
+      { number: 2 },
+      { number: 3 },
+    ]);
+  }
+  it("numbers existing addresses once on PGlite", async () => {
+    const { client } = await databaseBefore(tag);
+    await numbers((text, params) => client.query(text, params), embeddedDatabase(client));
+  });
+  it.skipIf(POSTGRES_URL === null)("numbers existing addresses once on PostgreSQL", async () => {
+    const { url, query } = await postgresBefore(POSTGRES_URL as string, tag);
+    const db = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
+    cleanup.unshift(() => db.close());
+    await numbers(query, db);
+  });
+});
 describe("a database taking uploaded files for the first time", () => {
   const tag = "0039_uploads";
 

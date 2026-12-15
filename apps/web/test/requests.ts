@@ -64,7 +64,7 @@ export async function runRequests(
         code,
         empty: value === null,
         ...(fields?.stage !== undefined ? { stage: fields.stage } : {}),
-        ...(fields?.allowed !== undefined ? { allowed: fields.allowed } : {}),
+        ...(typeof fields?.allowed === "boolean" ? { allowed: fields.allowed } : {}),
       }),
     });
   }

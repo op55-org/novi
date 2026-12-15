@@ -23,6 +23,7 @@ const step = (key, options = {}) => {
     ...options,
   };
 };
+const rootPath = (key) => uploadRoutes.status.path.replace(":id", key);
 const begin = step("begin", { body: start, capture: { $draft: "id" } });
 const part = step("part", { bytes: file });
 const finish = step("finish");
@@ -71,7 +72,7 @@ export async function uploadRequests(root) {
     }
     const send = async (actor, path, init) => {
       await grant(actor !== "revoked");
-      const cookie = (actor === "peer" ? peer : sender).cookie;
+      const cookie = (actor === "admin" ? admin : actor === "peer" ? peer : sender).cookie;
       const headers = {
         origin: ORIGIN,
         "x-novi-request": "1",
@@ -90,6 +91,15 @@ export async function uploadRequests(root) {
     const { tables } = await sender.ok(uploadRoutes.mine, { query: {} });
     return await runRequests(
       [
+        step("permissions", { actor: "admin" }),
+        ...["$a", "$b", "$c"].map((key) => ({ ...begin, capture: { [key]: "id" } })),
+        step("begin", { body: start }),
+        step("discard", { path: rootPath("$b") }),
+        step("status", { path: rootPath("$a") }),
+        step("status", { path: rootPath("$c") }),
+        begin,
+        step("discard"),
+        ...["$a", "$c"].map((key) => step("discard", { path: rootPath(key) })),
         management,
         step("begin", {
           body: { ...start, target: { id: "$table", mode: "replace", revision: 0 } },

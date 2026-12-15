@@ -131,7 +131,7 @@ import {
 } from "./hooks.ts";
 import { type MemoryPerson, MemoryRefusal } from "./memory.ts";
 import { type QuestionColumns, readKey } from "./metadata.ts";
-import { generatedName, nativeNames } from "./native-names.ts";
+import { confirmedColumns, generatedName, nativeNames } from "./native-names.ts";
 import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
 import type { HookPoint } from "./pipeline.ts";
 import { holdsNumber, tablePolicy } from "./policies.ts";
@@ -219,6 +219,8 @@ export type RunSource = { type: "question"; questionId: string } | { type: "quer
 
 /** One run, as an operation describes it. */
 export interface RunSpec {
+  /** Only a public card sets this. SQL is sent intact, then projected before sharing the result. */
+  confirmed?: readonly string[];
   kind: RunKind;
   /**
    * `saved`: exactly as someone saved it, so `view` on its data is enough.
@@ -1651,6 +1653,9 @@ export function statementKey(context: RunContext, combined?: Json): string {
         databaseType ?? "",
       ]),
     })),
+    ...(statement.columns === null && context.spec.confirmed
+      ? { confirmed: context.spec.confirmed }
+      : {}),
     ...(context.input !== null ? { purpose: "combining" as const } : {}),
     ...(combined !== undefined ? { combined } : {}),
     // A public lifetime must never lengthen the life of a private answer.
@@ -2333,6 +2338,13 @@ async function executeStatement(
             room,
           });
           await handle.verify?.();
+          if (statement.columns === null && context.spec.confirmed) {
+            collected.columns = confirmedColumns(
+              context.spec.confirmed,
+              collected.columns,
+              context.dialect,
+            );
+          }
           // Cut short of the row limit: it may have been cut where its room was refused.
           const cut = collected.truncated && collected.rowCount < statement.maxRows;
           return { value: { kind: "collected", collected }, cut };
@@ -2497,7 +2509,7 @@ async function runStatement(
   };
   for (const read of statement.native) {
     const found = await describe(read);
-    const changed = changedColumn(read, found, dialect);
+    const changed = changedColumn(read, found, dialect, !!context.env.scope.checker.link);
     if (changed) {
       if (read.id === VIEW_SOURCE) throw expired();
       throw columnRefusal(context.graph?.questions.get(read.id)?.row, changed);

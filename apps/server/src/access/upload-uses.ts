@@ -2,14 +2,16 @@ import { uploadedColumn } from "@novi/connectors";
 import {
   type FileReading,
   isNoviError,
+  type NativeQuery,
   type ParameterTarget,
   type ParameterType,
+  type Publication,
   type Query,
   type RelationInfo,
 } from "@novi/core";
 import { filterTargets, parameterFits, withFilterTargets } from "@novi/query";
 import { eq } from "drizzle-orm";
-import { describeField } from "../datasources/metadata.ts";
+import { describeField } from "../datasources/field.ts";
 import { humanize, inferSemanticType } from "../datasources/naming.ts";
 import type { Executor } from "../db/database.ts";
 import { fields } from "../db/schema.ts";
@@ -19,6 +21,7 @@ import { targetKey } from "../pipeline/parameters.ts";
 import { QueryScope } from "../pipeline/scope.ts";
 import { graphColumns, graphErrors, resolveSources } from "../pipeline/sources.ts";
 import type { Services } from "../services.ts";
+import { PublishedScope } from "../sharing/scope.ts";
 import { accessFor } from "./checker.ts";
 
 /** How sync will describe the new copy. A field returning by name
@@ -63,12 +66,12 @@ export async function uploadRelation(
   };
 }
 
-/** Whether a SQL question's own text may read the table. Its text is never
- * parsed or run to find out, so spelling the table's name counts, in any
- * letter case and with a quote in the name doubled as SQL writes it: a
- * statement cannot read a table without spelling its name, and one that
- * spells it in a comment is named without need. */
-function spells(text: string, table: string) {
+/** SQL can construct identifiers dynamically. These are positive hints
+ * only. An absence of hints never establishes independence. */
+export function mentionsTable(query: NativeQuery, table: string) {
+  if (query.tags.some((tag) => tag.kind === "field-filter" && tag.field?.table === table))
+    return true;
+  const text = query.text;
   const written = text.toLowerCase();
   const name = table.toLowerCase();
   return written.includes(name) || written.includes(name.replaceAll('"', '""'));
@@ -85,13 +88,17 @@ export async function uploadUses(
   source: string,
   table: string,
   next: RelationInfo | null,
+  copy?: Publication,
 ) {
   const checker = accessFor({ db }, systemSubject("uploaded table dependencies"));
-  const before = new QueryScope(db, checker);
-  const after = new QueryScope(db, checker);
+  const scopeForReading = () =>
+    copy ? new PublishedScope(db, checker, copy) : new QueryScope(db, checker);
+  const before = scopeForReading();
+  const after = scopeForReading();
   const ref = { schema: null, table };
   await before.metadata(source).load([ref]);
   await after.metadata(source).preview(ref, next);
+  const current = before.metadata(source).get(ref)?.relation;
   const options = ({ engine }: { engine: string }) =>
     sourceOptions(services, services.engines.get(engine)?.dialect);
 
@@ -111,7 +118,7 @@ export async function uploadUses(
       // Never run a person's SQL to discover other dependencies.
       for (const q of [query, ...Array.from(graph.questions.values(), (node) => node.row.query)]) {
         if (q.type !== "native") continue;
-        if (changed && !wire && q.datasourceId === source && spells(q.text, table)) return false;
+        if (changed && !wire && q.datasourceId === source && mentionsTable(q, table)) return false;
         for (const tag of q.tags) {
           if (tag.kind !== "field-filter" || !tag.field) continue;
           const field = tag.field;
@@ -146,7 +153,7 @@ export async function uploadUses(
     }
   }
   return {
-    current: before.metadata(source).get(ref)?.relation,
+    current,
     async breaks(query: Query, wire?: { type: ParameterType; target: ParameterTarget }) {
       return (await resolves(before, query, wire)) && !(await resolves(after, query, wire));
     },

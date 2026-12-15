@@ -49,7 +49,7 @@ const freshness = (seconds: number) =>
 function state(link: PublicLink) {
   switch (link.state) {
     case "works":
-      return t("Works");
+      return link.needsReview ? t("Closed") : t("Works");
     case "ended":
       return t("Ended");
     case "deactivated":
@@ -65,43 +65,20 @@ function state(link: PublicLink) {
   }
 }
 
-// A repeated label gets a short reference from the address's public id.
-// Extend it only as far as needed to distinguish even matching suffixes.
-function references(links: PublicLink[]) {
-  const groups = new Map<string, string[]>();
-  for (const { target, label, id } of links) {
-    const key = JSON.stringify([target.kind, target.id, label]);
-    const group = groups.get(key) ?? [];
-    group.push(id);
-    groups.set(key, group);
-  }
-  const references = new Map<string, string>();
-  for (const ids of groups.values()) {
-    if (ids.length < 2) continue;
-    let length = 6;
-    while (length < 36 && new Set(ids.map((id) => id.slice(-length))).size !== ids.length)
-      length += 2;
-    for (const id of ids) references.set(id, id.slice(-length).toUpperCase());
-  }
-  return references;
-}
-
 function Identity({
   link,
   target,
   name,
-  reference,
 }: {
   link: NonNullable<PublicPreview["link"]>;
   target: HistoryTarget;
   name: string;
-  reference: string | undefined;
 }) {
   return (
     <div className="sharing__identity">
       <strong>
         {target.kind === "dashboard" ? t("Dashboard") : t("Question")} · {name} ·{" "}
-        <span>{link.label}</span>
+        <span className="sharing__label">{link.label}</span> · {link.reference}
       </strong>
       <span>
         {t("Published by {maker} on {day} at {time} UTC", {
@@ -113,7 +90,6 @@ function Identity({
       <span>
         {link.ends ? t("End date {day} UTC", { day: day(link.ends) }) : t("No end date")} ·{" "}
         {t("Reuse answers for {duration}", { duration: freshness(link.lifetime) })}
-        {reference ? ` · ${t("Link {reference}", { reference })}` : null}
       </span>
     </div>
   );
@@ -125,7 +101,7 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
   const [action, setAction] = useState<Action | null>(null);
   const list = useQuery({ ...apiQuery(routes.list, { query: target ?? {} }), staleTime: 0 });
   const links = list.data?.links ?? [];
-  const codes = references(links);
+
   return (
     <div className="sharing" data-reviewing={action ? "" : undefined}>
       {target ? (
@@ -154,13 +130,12 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
             return (
               <li key={link.id}>
                 <div className="sharing__facts">
-                  <Identity
-                    link={link}
-                    target={link.target}
-                    name={link.name}
-                    reference={codes.get(link.id)}
-                  />
-                  {target && link.changed ? (
+                  <Identity link={link} target={link.target} name={link.name} />
+                  {link.needsReview ? (
+                    <span className="sharing__change">
+                      {t("Review and publish again to reopen this link.")}
+                    </span>
+                  ) : target && link.changed ? (
                     <span className="sharing__change">
                       {t("Shows the version of {day}, changed since", {
                         day: day(link.publishedAt),
@@ -205,7 +180,6 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
       {action ? (
         <Review
           action={action}
-          reference={action.kind === "make" ? undefined : codes.get(action.link.id)}
           close={() => setAction(null)}
           refresh={async () => (await list.refetch({ throwOnError: true })).data?.links ?? []}
         />
@@ -216,18 +190,16 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
 
 function Review({
   action,
-  reference,
   close,
   refresh,
 }: {
   action: Action;
-  reference: string | undefined;
   close: () => void;
   refresh: () => Promise<PublicLink[]>;
 }) {
   const client = useQueryClient();
   const submit = useSubmit();
-  const [address, setAddress] = useState("");
+  const [address, setAddress] = useState<{ href: string; reference: string }>();
   const [copied, setCopied] = useState<"yes" | "failed">();
   const [label, setLabel] = useState("");
   const end = useRef<HTMLInputElement>(null);
@@ -299,7 +271,10 @@ function Review({
           { body: { target, revision, seal, label, ends, lifetime } },
           { signal },
         );
-        return new URL(`/public#${made.token}`, window.location.href).href;
+        return {
+          href: new URL(`/public#${made.token}`, window.location.href).href,
+          reference: made.reference,
+        };
       }
       if (reviewed)
         await call(
@@ -343,12 +318,25 @@ function Review({
         if (!open) close();
       }}
       size="medium"
-      title={address ? t("Public link for “{label}”", { label }) : verb}
+      title={
+        address ? (
+          <span className="sharing__label">
+            {t("Public link for “{label}” · {reference}", { label, reference: address.reference })}
+          </span>
+        ) : (
+          verb
+        )
+      }
     >
       {address ? (
         <div className="app-dialog-form sharing__review">
           <Field label={t("Copy this address now. You won’t see it again.")}>
-            <TextArea readOnly value={address} rows={3} onFocus={(e) => e.currentTarget.select()} />
+            <TextArea
+              readOnly
+              value={address.href}
+              rows={3}
+              onFocus={(e) => e.currentTarget.select()}
+            />
           </Field>
           {copied === "failed" ? <p role="alert">{t("Select the address and copy it.")}</p> : null}
           <DialogFooter>
@@ -357,7 +345,7 @@ function Review({
               variant="primary"
               onClick={async () => {
                 try {
-                  await navigator.clipboard.writeText(address);
+                  await navigator.clipboard.writeText(address.href);
                   setCopied("yes");
                 } catch {
                   setCopied("failed");
@@ -399,12 +387,7 @@ function Review({
             <>
               {reading.link ? (
                 <div className="sharing__facts">
-                  <Identity
-                    link={reading.link}
-                    target={target}
-                    name={reading.name}
-                    reference={reference}
-                  />
+                  <Identity link={reading.link} target={target} name={reading.name} />
                 </div>
               ) : null}
               {reading.preview ? <Summary preview={reading.preview} /> : null}

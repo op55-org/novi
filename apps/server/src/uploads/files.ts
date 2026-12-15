@@ -189,7 +189,7 @@ export const busy = () =>
 export const unfinished = () =>
   new NoviError(
     "rate-limited",
-    "You have uploads that are not finished. Finish or cancel one where it is open, or try again later: an unfinished upload is cleared after an hour.",
+    "Finish or cancel an upload where it is open. An unused place clears after two minutes. A draft with data clears after an hour.",
   );
 /** Conflicting table or audience change. */
 export const changed = () =>

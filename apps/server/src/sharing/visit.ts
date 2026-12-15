@@ -9,66 +9,20 @@ import {
   type PublicPage,
   publicPageSchema,
 } from "@novi/core";
-import { parameterFilter, sameExpr } from "@novi/query";
+import { parameterFilter } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
 import type { openPublicLink } from "../access/public-links.ts";
-import type { QuestionRow } from "../content/items.ts";
-import { publishedColumns } from "../pipeline/native-names.ts";
 import { type RunEnvironment, runHeld } from "../pipeline/run.ts";
-import { QueryScope, type StoredQuestion } from "../pipeline/scope.ts";
 import { eventStream } from "../pipeline/stream.ts";
 import { parameterValues } from "../pipeline/values.ts";
 import { readInstanceSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
+import { PublishedScope } from "./scope.ts";
 
 type Visit = Awaited<ReturnType<typeof openPublicLink>>;
 type Card = Extract<CardInput, { kind: "question" }>;
 const invalid = () =>
   new NoviError("invalid-request", "Choose a question and filter values from this page.");
-
-/** Substitute the publication's graph at the pipeline's saved-question boundary. Never fall through to live questions. */
-class PublishedScope extends QueryScope {
-  readonly #rows = new Map<string, QuestionRow>();
-  constructor(services: Services, { copy, subject }: Visit) {
-    super(services.db, accessFor(services, subject));
-    for (const { id, revision, snapshot } of copy.questions) {
-      const { query } = snapshot;
-      this.#rows.set(id, {
-        ...snapshot,
-        id,
-        revision,
-        queryType: query.type,
-        datasourceId: query.datasourceId,
-        sortKey: "",
-        createdBy: null,
-        updatedBy: null,
-        createdAt: new Date(0),
-        updatedAt: new Date(0),
-        archivedAt: null,
-        archivedBy: null,
-        depth: null,
-        builtOn: null,
-        readTables: null,
-        readsBasis: null,
-      });
-    }
-  }
-  override async stored(id: string): Promise<StoredQuestion | undefined> {
-    const row = this.#rows.get(id);
-    if (!row) return undefined;
-    // Only the columns of this exact SQL are live. Keep the published query,
-    // placement and revision even when the saved question moved or was edited.
-    if (row.query.type === "native") {
-      const live = await super.stored(id);
-      if (live && sameExpr(row.query, live.row.query))
-        row.resultColumns = publishedColumns(row.resultColumns, live.row.resultColumns);
-    }
-    return { row, trashed: false };
-  }
-  override async canViewQuestion(row: QuestionRow) {
-    return this.#rows.get(row.id) === row;
-  }
-}
 
 function layout({
   copy,
@@ -146,7 +100,7 @@ function environment(services: Services, visit: Visit, signal: AbortSignal): Run
   return {
     services,
     subject: visit.subject,
-    scope: new PublishedScope(services, visit),
+    scope: new PublishedScope(services.db, accessFor(services, visit.subject), visit.copy),
     now: services.clock.now().getTime(),
     signal,
   };
@@ -184,6 +138,7 @@ export function publicRun(
           { ...environment(services, visit, signal), progress: (state) => writer.state("", state) },
           {
             runId,
+            confirmed: visit.copy.outputs[card.questionId] ?? [],
             kind: visit.copy.dashboard ? "card" : "question",
             origin: "saved",
             source: { type: "question", questionId: card.questionId },
@@ -198,6 +153,9 @@ export function publicRun(
             textEquality: _equality,
             ...answer
           } = held.result;
+          // Even a changed expansion or an unfamiliar driver must fail closed.
+          const approved = new Set(visit.copy.outputs[card.questionId]);
+          if (answer.columns.some((c) => !approved.has(c.reportedName ?? c.name))) throw invalid();
           await writer.result({
             ...answer,
             columns: answer.columns.map(

@@ -52,6 +52,8 @@ export interface CacheKeyParts {
   maxRows: number;
   maxBytes: number;
   decodings: readonly ColumnDecoding[] | null;
+  /** Direct SQL is projected before caching. Different approvals cannot share it. */
+  confirmed?: readonly string[];
   /** SQL questions and the names, kinds and used places checked on a miss. */
   native?: { id: string; columns: string[][]; used: number[]; positional: boolean }[] | undefined;
   /**

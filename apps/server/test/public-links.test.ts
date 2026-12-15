@@ -50,6 +50,9 @@ describe("a published copy", () => {
     const target = { kind: "dashboard" as const, id: ids.dashboard };
     const link = await makeLink(admin, target);
     const { options, token } = link;
+    expect(link.reference).toMatch(/^L[0-9A-Z]{7}$/);
+    const versions = await admin.ok(historyRoutes.list, { params: target, query: {} });
+    expect(versions.entries[0]?.links).toContain(link.reference);
     expect(token).toMatch(/^novi_pub_/);
     expect(link.preview.tables.join(" ")).toMatch(/orders.*salaries.*SQL/);
     const guest = server.client();
@@ -710,7 +713,7 @@ describe("a published copy", () => {
       .from(auditEvents)
       .where(eq(auditEvents.action, "public-link.publish"));
     expect(events.map((event) => event.details)).toContainEqual(
-      expect.objectContaining({ linkId: link.id }),
+      expect.objectContaining({ linkId: link.id, reference: link.reference }),
     );
     const latest = await page();
     expect(latest).toMatchObject({ name: "People", parameters: [] });

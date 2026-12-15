@@ -134,6 +134,8 @@ export function changedColumn(
   read: NativeRead,
   found: readonly DescribedColumn[],
   dialect: Dialect,
+  // A published name cannot authorize one of several outputs by position.
+  requireUnique = false,
 ): QueryColumn | ChangedKind | "shape" | null {
   const { columns, positional, used } = read;
   const rules = dialect.nativeColumns;
@@ -155,7 +157,11 @@ export function changedColumn(
     const name = before[index];
     if (!column || name === undefined) return "shape";
     const named = byName.get(rules.key(name));
-    if (named === undefined || qualified.has(name) || (!positional && named?.name !== name))
+    if (
+      named === undefined ||
+      qualified.has(name) ||
+      ((!positional || requireUnique) && named?.name !== name)
+    )
       return column;
     if (!same) continue;
     const now = positional ? found[index] : named;
