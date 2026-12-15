@@ -2,7 +2,7 @@ import { channel } from "node:diagnostics_channel";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { DuckDBVarCharVector } from "@duckdb/node-api";
+import { DuckDBPreparedStatement, DuckDBResult, DuckDBVarCharVector } from "@duckdb/node-api";
 import { valueAt } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { FILE_OPEN_WORDS } from "../src/drivers/duckdb/driver.ts";
@@ -19,6 +19,40 @@ import { contextFor } from "./support/languages.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 
 describe("DuckDB's reading of large values", { timeout: 30_000 }, () => {
+  it("closes a native streaming result before handing over the oversize marker", async () => {
+    const connection = openDuckdb({ dataFiles: csv, memoryLimitMb: 128 }, context, FILE_OPEN_WORDS);
+    try {
+      const handle = await connection.run(
+        {
+          kind: "sql",
+          text: "SELECT repeat(?, ?) AS n FROM range(10000)",
+          params: ["x", 32],
+          kinds: ["string", "integer"],
+        },
+        {
+          runId: TEST_RUN,
+          signal: new AbortController().signal,
+          timeoutMs: 10_000,
+          maxRowBytes: 16,
+        },
+      );
+      const close = vi.spyOn(DuckDBResult.prototype, "closeSync");
+      const destroy = vi.spyOn(DuckDBPreparedStatement.prototype, "destroySync");
+      try {
+        const rows = handle.batches[Symbol.asyncIterator]();
+        expect(await rows.next()).toMatchObject({ done: false, value: [[{ oversize: 35 }]] });
+        expect(close).toHaveBeenCalledOnce();
+        expect(destroy).toHaveBeenCalledOnce();
+        await rows.return?.();
+      } finally {
+        close.mockRestore();
+        destroy.mockRestore();
+      }
+    } finally {
+      await connection.close();
+    }
+  });
+
   it("measures text where DuckDB keeps it, and never makes a string of one too large", async () => {
     const connection = openDuckdb({ dataFiles: csv }, context, FILE_OPEN_WORDS);
     const made = vi.spyOn(DuckDBVarCharVector.prototype, "getItem");
