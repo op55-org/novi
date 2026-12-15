@@ -1,7 +1,6 @@
 import { type Join, type JoinSource, lit, type StructuredQuery } from "@novi/core";
 import {
   addJoin,
-  compatible,
   type EditContext,
   type JoinPair,
   type JoinSides,
@@ -53,12 +52,12 @@ interface PendingPair {
   right?: ScopeEntry | undefined;
 }
 
-const complete = (pairs: readonly PendingPair[]): JoinPair[] | undefined => {
+const complete = (pairs: readonly PendingPair[], sides: JoinSides): JoinPair[] | undefined => {
   const done: JoinPair[] = [];
   for (const pair of pairs) {
     if (!pair.left || !pair.right) return undefined;
     if (pair.left.ref.type !== "column" || pair.right.ref.type !== "column") return undefined;
-    if (!compatible(pair.left.baseType, pair.right.baseType)) return undefined;
+    if (!sides.fits(pair.left, pair.right)) return undefined;
     done.push({ left: pair.left.ref, right: pair.right.ref });
   }
   return done.length > 0 ? done : undefined;
@@ -271,9 +270,7 @@ function PairsFields({
       sides.left.flatMap((group) =>
         group.columns
           .filter((entry) => entry.ref.type === "column")
-          .filter((entry) =>
-            sides.right.some((other) => compatible(entry.baseType, other.baseType)),
-          )
+          .filter((entry) => sides.right.some((other) => sides.fits(entry, other)))
           .map((entry) => ({ entry, group: group.displayName })),
       ),
     [sides],
@@ -292,9 +289,7 @@ function PairsFields({
     <fieldset className="question-join__pairs">
       <legend className="question-filter__heading">{t("Matched on")}</legend>
       {pairs.map((pair, index) => {
-        const rights = sides.right.filter(
-          (entry) => !pair.left || compatible(pair.left.baseType, entry.baseType),
-        );
+        const rights = sides.right.filter((entry) => !pair.left || sides.fits(pair.left, entry));
         return (
           <div className="question-join__pair" key={index}>
             <Combobox
@@ -308,9 +303,7 @@ function PairsFields({
                 const entry = leftEntries.find((each) => columnId(each.entry) === value)?.entry;
                 // A column of the joined data that no longer fits the new type is cleared.
                 const keep =
-                  entry && pair.right && compatible(entry.baseType, pair.right.baseType)
-                    ? pair.right
-                    : undefined;
+                  entry && pair.right && sides.fits(entry, pair.right) ? pair.right : undefined;
                 set(index, { left: entry, right: keep });
               }}
             />
@@ -339,7 +332,7 @@ function PairsFields({
           </div>
         );
       })}
-      {complete(pairs) ? (
+      {complete(pairs, sides) ? (
         <Button
           size="compact"
           variant="quiet"
@@ -385,7 +378,7 @@ function PairNewJoin({
       </>
     );
   }
-  const done = complete(pairs);
+  const done = complete(pairs, sides);
   const edit = done
     ? (query: typeof env.query) =>
         addJoin(query, stage, { source, strategy, on: () => pairsCondition(done) }, context)
@@ -515,7 +508,7 @@ function ChangeJoin({ stage, index }: { stage: number; index: number }) {
         pairs={pairs}
         onChange={(next) => {
           setPairs(next);
-          const done = complete(next);
+          const done = complete(next, sides);
           if (done) replace({ on: pairsCondition(done) });
         }}
       />

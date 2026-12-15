@@ -312,7 +312,7 @@ describe("the data model", () => {
     await user.click(await screen.findByRole("option", { name: /^Customers/ }));
     expect(
       await screen.findByText(
-        "Status cannot point to Customers: its key holds another kind of value.",
+        "Status cannot point to Customers. No key matches its stored values exactly.",
       ),
     ).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: /^Key of Customers/ })).toBeNull();
@@ -346,13 +346,17 @@ describe("the data model", () => {
         error: {
           code: "invalid-request",
           message:
-            "Status cannot refer to Customers · ID: the two hold different kinds of value. Choose a column that holds the same kind.",
+            "Status cannot refer to Customers · ID. Their stored values cannot be matched exactly. Choose another column.",
         },
       },
     });
     expect(await send({ schema: "public", table: "customers", column: "gone" })).toMatchObject({
       status: 400,
-      body: { error: { message: "Choose a column this data source has." } },
+      body: {
+        error: {
+          message: "Status cannot refer to customers → gone. Choose a column this data source has.",
+        },
+      },
     });
     expect(fieldOf(api, source.id, "status")?.foreignKey).toBeNull();
   });
@@ -676,4 +680,98 @@ it("keeps the table open when its foreign key list refuses access", async () => 
   expect(
     screen.getByRole("textbox", { name: "Display name of the table public.orders" }),
   ).toBeTruthy();
+});
+
+it.each(["retyped", "missing column", "missing table", "declared"] as const)(
+  "shows both ends of a %s key and lets an administrator clear it",
+  async (reason) => {
+    const { api, source, customers, orders } = shop();
+    const reference = orders.fields.find((f) => f.name === "customer_id");
+    if (!reference) throw Error();
+    reference.foreignKey = {
+      schema: "public",
+      table: "customers",
+      column: "id",
+      declaredBy: reason === "declared" ? "database" : "admin",
+    };
+    if (reason !== "declared") reference.edited = ["foreignKey"];
+    customers.fields =
+      reason === "missing column"
+        ? []
+        : [field("id", { displayName: "ID", baseType: "float", databaseType: "double precision" })];
+    api.seed(source, reason === "missing table" ? [orders] : [orders, customers]);
+    const user = userEvent.setup();
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "More about Customer ID" }));
+    await screen.findByText("Links to fix (1)");
+    await screen.findByText("Check link");
+    const notice = await screen.findByText(/Customer ID.*customers.*id.*(exactly|missing)/i);
+    expect(notice.textContent).toMatch(
+      reason === "missing table"
+        ? /table.*missing/i
+        : reason === "missing column"
+          ? /column.*missing/i
+          : /exactly/,
+    );
+    expect(screen.queryByText(/has no key to point to/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Clear link" }));
+    await waitFor(() => expect(fieldOf(api, source.id, "customer_id")?.foreignKey).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Check link")).toBeNull());
+  },
+);
+
+it("does not offer or save a UUID key for ordinary text", async () => {
+  const { api, source, customers, orders } = shop();
+  customers.fields = [field("id", { primaryKey: true, baseType: "string", databaseType: "uuid" })];
+  api.seed(source, [orders, customers]);
+  const user = userEvent.setup();
+  openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+  await user.click(await screen.findByRole("button", { name: "More about Status" }));
+  await user.click(screen.getByRole("combobox", { name: "What Status points to" }));
+  await user.click(await screen.findByRole("option", { name: /^Customers/ }));
+  await screen.findByText(/Status cannot point to Customers/);
+  expect(api.callsTo("PATCH", /fields\//)).toHaveLength(0);
+  const status = orders.fields.find((f) => f.name === "status");
+  const response = await api.fetch(`http://novi.test/api/v1/fields/${status?.id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ foreignKey: { schema: "public", table: "customers", column: "id" } }),
+  });
+  expect(response.status).toBe(400);
+});
+
+it("repoints a broken declared key to the remaining exact column", async () => {
+  const { api, source, customers, orders } = shop();
+  const reference = orders.fields.find((f) => f.name === "customer_id");
+  if (!reference) throw Error();
+  reference.foreignKey = {
+    schema: "public",
+    table: "customers",
+    column: "id",
+    declaredBy: "database",
+  };
+  customers.fields = [
+    field("id", { primaryKey: true, baseType: "float", databaseType: "double precision" }),
+    field("code", { primaryKey: true, displayName: "Account number" }),
+  ];
+  api.seed(source, [orders, customers]);
+  const user = userEvent.setup();
+  openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+  await user.click(await screen.findByRole("button", { name: "More about Customer ID" }));
+  await screen.findByText(/stored values cannot be matched exactly/);
+  await user.click(
+    await screen.findByRole("combobox", { name: "Key of Customers that Customer ID points to" }),
+  );
+  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+    "Account number",
+  ]);
+  await user.click(screen.getByRole("option", { name: "Account number" }));
+  await waitFor(() =>
+    expect(fieldOf(api, source.id, "customer_id")?.foreignKey).toMatchObject({
+      table: "customers",
+      column: "code",
+      declaredBy: "admin",
+    }),
+  );
+  await waitFor(() => expect(screen.queryByText("Check link")).toBeNull());
 });

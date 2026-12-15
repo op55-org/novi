@@ -136,7 +136,7 @@ export function DataModelPage() {
     metadataRoutes.tableList,
     {
       params: { id: datasourceId },
-      query: { limit: TABLES_PART },
+      query: { limit: TABLES_PART, checkKeys: "true" },
     },
     (answer) => answer.tables,
     { search },
@@ -292,7 +292,13 @@ export function DataModelPage() {
             {isForbidden(opened.error) ? (
               <DataNoAccess />
             ) : table && !missing ? (
-              <TableDetail key={table.id} datasourceId={datasourceId} table={table} />
+              <TableDetail
+                key={table.id}
+                keyTypes={detail.keyTypes}
+                issues={tables.items.find((t) => t.id === table.id)?.keyIssues}
+                datasourceId={datasourceId}
+                table={table}
+              />
             ) : missing ? (
               <EmptyState
                 size="compact"

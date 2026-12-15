@@ -269,6 +269,10 @@ export class ModelSaves {
         field.id === target.id ? merge(field, answer, keys, FIELD_EDITS) : field,
       );
       savedTable(this.#queryClient, { ...table, fields }, []);
+      if (keys.includes("foreignKey"))
+        void this.#queryClient.invalidateQueries({
+          queryKey: [...apiKey(metadataRoutes.tableList), { id: this.#datasourceId }],
+        });
     }
   }
 

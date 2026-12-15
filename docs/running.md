@@ -1690,6 +1690,20 @@ that plus 10 seconds (30 in the compose file and the AWS template).
 
 ## New versions
 
+**Check links after upgrading.** The stored links and questions stay as
+saved. Novi checks each link when it is read. In **Administration → Data
+model**, open each source, clear the search and schema filter, and go
+through the whole table list, including further pages. Open each table
+marked **Links to fix** and expand every field marked **Check link**.
+The field names its target and says whether a table or column is missing
+or the stored values cannot be matched exactly. Repoint it or clear it,
+including a link declared by the database. See [Points to](guide-notes.md).
+
+A question that follows an unusable link stops with a message. Run it
+again after correcting the link. For a join added in the builder, choose
+a pair that can match exactly or make the intended conversion in a custom
+column before joining. Check that the conversion preserves identifiers.
+
 A server serves only a database at exactly the version it was built for.
 Moving to a new version is therefore a short pause, not a rolling change:
 once the database moves ahead, servers of the old version report not ready
