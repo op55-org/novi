@@ -84,6 +84,7 @@ export async function account(
       row.physical,
       changedColumns,
       proposed,
+      row.mode,
     ),
   };
 }

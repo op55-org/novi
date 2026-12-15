@@ -78,8 +78,15 @@ export const fileSampleSchema = z.strictObject({
 /** What the writer saw before any table exists. */
 export type FileSample = z.infer<typeof fileSampleSchema>;
 
+const addresses = z.strictObject({ count: z.int().nonnegative(), references: z.array(z.string()) });
 /** Affected uses grouped by what a person will need to fix. */
 export const impactSchema = z.strictObject({
+  links: addresses
+    .extend({ broken: addresses, filters: addresses, uncertain: addresses })
+    .optional(),
+  possibleSql: z
+    .strictObject({ names: z.array(z.string()), others: z.int().nonnegative() })
+    .optional(),
   filters: z.array(z.string()),
   policies: z.array(z.string()),
   metadata: z.array(z.string()),

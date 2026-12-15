@@ -60,6 +60,22 @@ export function revisedImpact(error: unknown) {
 /** How many names one list of affected things shows before the rest are counted. */
 const NAMES_SHOWN = 6;
 
+function audience(review: UploadReview, impact: UploadImpact) {
+  const count = impact.links?.count ?? 0;
+  if (!count && !review.groups.length) return t("Only administrators can see these rows.");
+  const people = [t("administrators"), ...review.groups];
+  if (count)
+    people.push(
+      count === 1
+        ? t("anyone with the public link")
+        : t("anyone with one of {count} public links", { count }),
+    );
+  const groups = new Intl.ListFormat(locale()).format(people);
+  return impact.links?.uncertain.count
+    ? t("Rows may be visible to {groups}.", { groups })
+    : t("Rows visible to {groups}.", { groups });
+}
+
 /**
  * Names and counts are already limited to what the sender may see. A table
  * hundreds of questions use names a few of each kind and counts the rest,
@@ -68,7 +84,16 @@ const NAMES_SHOWN = 6;
 export function Impact({ impact }: { impact: UploadImpact }) {
   const [all, setAll] = useState(false);
   const list = new Intl.ListFormat(locale());
-  const lists = [impact.columns, impact.names, impact.filters, impact.policies, impact.metadata];
+  const { links, possibleSql } = impact;
+  const lists = [
+    impact.columns,
+    impact.names,
+    impact.filters,
+    impact.policies,
+    impact.metadata,
+    links?.references ?? [],
+    possibleSql?.names ?? [],
+  ];
   const long = lists.some((names) => names.length > NAMES_SHOWN);
   const some = (names: string[]) =>
     list.format(
@@ -79,7 +104,45 @@ export function Impact({ impact }: { impact: UploadImpact }) {
             t("{count} more", { count: names.length - NAMES_SHOWN }),
           ],
     );
+  const describe = (addresses: { count: number; references: string[] }) =>
+    addresses.references.length ? some(addresses.references) : String(addresses.count);
+  const sqlCount = (possibleSql?.names.length ?? 0) + (possibleSql?.others ?? 0);
   const messages = [
+    links
+      ? links.references.length
+        ? t("Public links: {links}.", { links: describe(links) })
+        : links.count === 1
+          ? t("One public link. An administrator can tell you which.")
+          : t("{count} public links. An administrator can tell you which.", { count: links.count })
+      : null,
+    links && impact.columns.length
+      ? t("New columns stay private until the links are published again.")
+      : null,
+    links?.broken.count
+      ? t("Public links with questions that may stop working: {links}.", {
+          links: describe(links.broken),
+        })
+      : null,
+    links?.filters.count
+      ? t("Public links with filters that will stop applying: {links}.", {
+          links: describe(links.filters),
+        })
+      : null,
+    links?.uncertain.count
+      ? t("SQL may read this table on these public links: {links}.", {
+          links: describe(links.uncertain),
+        })
+      : null,
+    possibleSql && sqlCount
+      ? [
+          sqlCount === 1
+            ? t("One SQL question may read this table.")
+            : t("{count} SQL questions may read this table.", { count: sqlCount }),
+          possibleSql.names.length ? some(possibleSql.names) + "." : null,
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : null,
     impact.columns.length
       ? t("Columns added, changed or removed: {columns}.", { columns: some(impact.columns) })
       : null,
@@ -374,11 +437,7 @@ export function Preview({
               {review.problem ? <Notice>{review.problem}</Notice> : null}
               <div className="upload-confirm">
                 <span>
-                  {review.groups.length
-                    ? t("Rows visible to administrators and {groups}.", {
-                        groups: new Intl.ListFormat(locale()).format(review.groups),
-                      })
-                    : t("Only administrators can see these rows.")}{" "}
+                  {audience(review, revised ?? review.impact)}{" "}
                   {review.canQuery
                     ? t("You can build questions on this table.")
                     : t("Ask an administrator for permission to build questions on this table.")}

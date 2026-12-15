@@ -106,6 +106,7 @@ async function status(services: Services, user: UserSubject, row: Upload): Promi
         : row.plan.reading
           ? await uploadRelation(services.db, row.tableId, row.physical, row.plan.reading)
           : undefined,
+      row.mode,
     );
   }
   if (row.stage === "reading") result.rows = row.plan.rowsRead ?? 0;

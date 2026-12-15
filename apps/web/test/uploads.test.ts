@@ -61,7 +61,10 @@ class Files {
     choices: {},
   };
   drafts = new Map<string, UploadStatus>();
-  reviews = new Map<string, { token: string; blocked: boolean }>();
+  reviews = new Map<
+    string,
+    { token: string; blocked: boolean; impact: UploadImpact; canQuery: boolean }
+  >();
   get exists() {
     return this.drafts.has(this.status.id);
   }
@@ -202,13 +205,18 @@ class Files {
       const count = type === "text" ? 0 : 1;
       const blocked = !!(edit?.omit || (count && !edit?.emptyInvalid));
       const token = newId();
-      this.reviews.set(row.id, { blocked, token });
+      this.reviews.set(row.id, {
+        blocked,
+        token,
+        impact: row.target ? this.table.impact : impact,
+        canQuery: this.shell.isAdmin,
+      });
       return ok({
         token,
         timeZone: "UTC",
         canQuery: this.shell.isAdmin,
         groups: ["Planning"],
-        impact,
+        impact: row.target ? this.table.impact : impact,
         problem: blocked ? "Choose a type." : null,
         values: [[choices.header === false ? "City" : "<city>"]],
         problems: [{ count, examples: count ? ["<city>"] : [], ambiguous: false }],
@@ -230,6 +238,13 @@ class Files {
       });
     }
     if (path.endsWith("/confirm") && review && body?.token === review.token && !review.blocked) {
+      if (
+        review.canQuery !== this.shell.isAdmin ||
+        (row.target &&
+          (!sameExpr(review.impact, this.table.impact) ||
+            row.target.revision !== this.table.revision))
+      )
+        return conflict();
       if (
         !row.target &&
         !this.removed &&
@@ -647,3 +662,40 @@ it("asks before recovering an inherited draft and never discards it in the other
   expect(api.exists).toBe(true);
   expect(api.wire.callsTo("DELETE", /uploads/)).toHaveLength(0);
 });
+
+it.each([true, false])(
+  "names public access and limits references to link managers (admin %s)",
+  async (manager) => {
+    const api = new Files(),
+      user = userEvent.setup();
+    api.shell.isAdmin = manager;
+    const none = { count: 0, references: [] };
+    const names = Array.from({ length: 8 }, (_, i) => "SQL " + (i + 1));
+    api.table = {
+      ...api.table,
+      impact: {
+        ...impact,
+        links: {
+          count: 2,
+          references: manager ? ["L0000001", "L0000002"] : [],
+          broken: none,
+          filters: none,
+          uncertain: none,
+        },
+        possibleSql: manager ? { names, others: 0 } : { names: [], others: 8 },
+      },
+    };
+    openApp("/upload?table=" + api.table.id, api);
+    await user.click(await button("Replace rows"));
+    await choose();
+    await screen.findByText(/administrators, Planning, and anyone with one of 2 public links/);
+    const notice = await screen.findByText(/8 SQL questions may read this table/);
+    expect(notice.textContent?.includes("L0000001")).toBe(manager);
+    expect(notice.textContent?.includes("An administrator can tell you which")).toBe(!manager);
+    expect(notice.textContent).not.toContain("SQL 8");
+    if (manager) {
+      await user.click(await button("Show all"));
+      expect(notice.textContent).toContain("SQL 8");
+    }
+  },
+);

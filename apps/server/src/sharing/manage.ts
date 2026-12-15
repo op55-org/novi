@@ -19,8 +19,16 @@ import {
   today,
 } from "../access/public-links.ts";
 import { inIds } from "../db/arrays.ts";
+import type { Executor } from "../db/database.ts";
 import { DB_NOW } from "../db/now.ts";
-import { dashboards, publicLinks, questions, settings, users } from "../db/schema.ts";
+import {
+  dashboards,
+  publicLinks,
+  questions,
+  settings,
+  uploadSettings,
+  users,
+} from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { newPrefixedToken } from "../identity/access-tokens.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -38,9 +46,16 @@ const conflict = () =>
     "This changed while you were reviewing it. Open it again to review the changes.",
   );
 
+// File confirmations and publications take the exclusive side while
+// checking their audience. Keep link changes concurrent with each other.
+async function holdAudience(tx: Executor) {
+  await tx.select({ id: uploadSettings.id }).from(uploadSettings).for("share");
+}
+
 /** One revision protects the switch and the list of framing sites. */
 export function configure(services: Services, actor: Manager, input: PublicSettings) {
   return transaction(services.db, async (tx) => {
+    await holdAudience(tx);
     await requireLinks(tx, actor.subject, "switch");
     await requireLinks(tx, actor.subject, "frames");
     if (!(await bumpCounter(tx, "public-links-revision", input.revision, services.clock.now())))
@@ -241,6 +256,7 @@ export async function publish(
     transaction(
       services.db,
       async (tx) => {
+        await holdAudience(tx);
         await requireLinks(tx, actor.subject, action, true);
         const { copy, preview } = await publication(
           { ...services, db: tx },
@@ -354,6 +370,7 @@ export async function publish(
 /** Revocation keeps an audit trail and never depends on the target still being readable. */
 export function stop(services: Services, actor: Manager, id: string, revision: number) {
   return transaction(services.db, async (tx) => {
+    await holdAudience(tx);
     await requireLinks(tx, actor.subject, "stop", true);
     const [row] = await tx
       .update(publicLinks)

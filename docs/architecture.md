@@ -2164,13 +2164,18 @@ rows keeps the schema.
 - Each dashboard card's filters are checked separately, with their targets
   in the query and the type rules of the filter bar. The same wiring
   drives cross-filtering by click. For SQL, Novi checks declared field
-  filters. It does not parse a SQL question's text or run it during
-  review, so what the text needs of the table is not known: a SQL
-  question on the source whose text spells the table's name, in any
-  letter case, is named whenever the table's columns change or the table
-  is removed, as one that may stop working. One that spells the name
-  only in a comment is named without need; none that reads the table is
-  missed.
+  filters. A field filter declaring the table or text spelling its name,
+  in any letter case, identifies SQL that may break. A comment can match
+  and a computed name can escape detection. Every other SQL question on
+  the source is counted separately as a possible use on replacement and
+  removal. Novi neither parses nor runs SQL to discover these uses.
+- The audience includes active public addresses as well as administrators
+  and groups. For replacements, appends and removal, read each published
+  graph in its own scope, independent of edits to saved questions. Count
+  affected addresses and filter failures, including addresses whose SQL
+  might read the table. A new field alone cannot widen their projection.
+  Only link managers see references. File changes and link writes take
+  opposing locks on upload settings through commit.
 - Row policies are resolved on both schemas. The sender's own effective
   policies are also checked with their attributes for the preview, receipt
   and list of tables. Losing access to ask questions leaves management
@@ -2186,7 +2191,8 @@ rows keeps the schema.
   replacement.
 
 Confirmation and publication each check the revision, audience and uses
-again. A keyed digest includes the identities of hidden uses. A change
+again. A keyed digest includes hidden identities, SQL revisions and
+publication ids, even for a replacement at the same address. A change
 requires another look, even if the counts stayed the same. A refused
 preview stays disabled until another preview succeeds. A failed recheck
 keeps the revised impact and offers Retry. Publication

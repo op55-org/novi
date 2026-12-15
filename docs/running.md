@@ -970,6 +970,18 @@ use **Who can upload files** on the data permissions page. Set who can
 build questions separately on **Uploaded files**. See
 [how a file becomes a table](architecture.md#uploaded-files).
 
+Check who can see the rows before replacing or appending. Anyone with
+a listed public link may see new rows. New columns need a separate review
+in **Share**. Link managers see address references. Other senders see
+counts and can ask an administrator to identify the links. Check affected
+public questions and filters before removing a table, too.
+
+Review SQL on **Uploaded files** when replacing or removing a table.
+Novi flags questions that spell its name or declare it in a field filter.
+Other SQL may build the name or take it from a variable. Novi lists these
+possibilities separately without running the SQL. A changed review needs
+a fresh preview before you can confirm.
+
 Give each record as many fields as the heading. Novi accepts one
 extra unquoted empty field at the end of a row, as in `1,North,` below
 `id,city`. A quoted empty field counts. Blank lines are skipped but count
@@ -997,10 +1009,10 @@ It holds company data in plain files. The `uploads` subfolder holds both
 parts and original inputs needed to rebuild tables, under generated ids.
 An unused reservation lasts two minutes. Each received part and final
 assembly give a draft an hour. At most three uploads per
-person and twelve in all can be active. Leaving the upload page gives a
-draft back at once; closing its tab leaves it for the hour, and a person
-whose three places are all held by such drafts is told that their own
-uploads are unfinished and when they are cleared. Each server also limits concurrent
+person and twelve in all can be active. Cancel releases the draft.
+A reload or returning with Forward can recover a draft in its own tab.
+When ownership is uncertain, continue in this tab or leave it in the other
+one. Closing the tab leaves unused places and drafts until they expire. Each server also limits concurrent
 receivers to three per person and twelve in all, preview writers to two
 per person and four in all. A preview or file read uses a private DuckDB
 reader with a 384 MB memory setting in addition to the copy writer when

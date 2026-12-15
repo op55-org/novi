@@ -31,6 +31,7 @@ import { syncedEngine } from "../src/engines.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
 import { filePath, tidyUploads } from "../src/uploads/files.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
+import { makeLink, sharing } from "./support/public-links.ts";
 import { rawRequest, runResult } from "./support/sample-world.ts";
 import { createTestServer, ORIGIN, type TestClient, type TestServer } from "./support/server.ts";
 
@@ -459,7 +460,10 @@ it("reviews filter-only uses, policies, saved fields and dependents and rechecks
     });
   };
   await wire("Region");
+  await sharing(admin);
+  const link = await makeLink(admin, { kind: "dashboard", id: board.id });
   const notice = await inspect();
+  expect(notice.impact.links?.filters).toEqual({ count: 1, references: [link.reference] });
   expect(notice.impact.names).toEqual([]);
   expect(notice.impact.filters).toEqual(["Overview · Offices · Region"]);
   expect((await approve(before.token)).status).toBe(409);
@@ -527,6 +531,9 @@ it("reviews filter-only uses, policies, saved fields and dependents and rechecks
   if (!managed) throw Error();
   expect(managed.revision).toBe(1);
   await wire("Area");
+  expect((await admin.ok(routes.status, { params: draft })).impact?.filters).toEqual([
+    "Overview · Offices · Area",
+  ]);
   expect(
     (await admin.call(routes.remove, { params, body: { revision: 1, impact: managed.impact } }))
       .status,
@@ -989,3 +996,52 @@ it("says a preview's process ended in a file's words, and in the log with its so
   const again = await admin.ok(routes.preview, { params, body: { header: true } });
   expect(again.reading.columns.map((c) => c.name)).toEqual(["secret_heading", "qty"]);
 });
+
+it("counts possible SQL uses including constructed names and tag defaults, and binds their revisions", async () => {
+  const { table } = await save(await ready("region,qty\nSouth,2"), "Parcels");
+  if (!table) throw Error("Missing table");
+  const row = (await admin.ok(routes.mine, { query: {} })).tables.find((t) => t.name === "Parcels");
+  if (!row) throw Error("Missing upload");
+  const params = { id: await ready("region\nSouth", { id: row.id, revision: 1, mode: "replace" }) };
+  const inspect = () => admin.ok(routes.preview, { params, body: { header: true } });
+  const before = await inspect();
+  const names = ["Pieces", "Concatenate", "Tag"];
+  for (const [i, expression] of [
+    "'Par' || 'cels'",
+    "concat('Par', 'cels')",
+    "{{which}}",
+  ].entries()) {
+    const q = await admin.ok(questionRoutes.create, {
+      body: {
+        collectionId: ROOT_COLLECTION_ID,
+        name: names[i] ?? "",
+        query: {
+          type: "native",
+          version: 1,
+          datasourceId: table.source,
+          language: "sql",
+          text: `select qty from query_table(${expression})`,
+          tags: i === 2 ? [{ name: "which", kind: "value", type: "text", default: "Parcels" }] : [],
+        },
+      },
+    });
+    expect(
+      (await runResult(admin, runRoutes.question, { params: { id: q.id }, body: { fresh: true } }))
+        .data,
+    ).toEqual([[2]]);
+  }
+  const review = await inspect();
+  expect(review.impact.possibleSql?.names).toEqual(expect.arrayContaining(names));
+  expect(
+    (await admin.call(routes.confirm, { params, body: { token: before.token, name: "Parcels" } }))
+      .status,
+  ).toBe(409);
+  const append = {
+    id: await ready("region,qty\nNorth,3", { id: row.id, revision: 1, mode: "append" }),
+  };
+  expect(
+    (await admin.ok(routes.preview, { params: append, body: { header: true } })).impact.possibleSql,
+  ).toBeUndefined();
+  await admin.ok(routes.discard, { params: append });
+  await admin.ok(routes.discard, { params });
+}, 60000);
