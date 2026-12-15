@@ -108,6 +108,39 @@ describe("a hosted driver", { timeout: 15000 }, () => {
     }
   });
 
+  it("lets one key hold only one host apart across pools, without blocking another key", async () => {
+    const waiting = new Set<string>();
+    const group = {
+      ...context,
+      hosts: new HostGroup(),
+      engineKey: (id: string) => id[0],
+      waitingForEngine(id: string, message: string | undefined) {
+        if (message) waiting.add(id);
+        else waiting.delete(id);
+      },
+    };
+    const driver = registration();
+    const old = await driver.connect({}, group);
+    const current = await driver.connect({}, group);
+    const run = (runId: string) => current.run({ kind: "ok" }, { ...options(), runId });
+    try {
+      const first = await old.run({ kind: "ok" }, { ...options(), runId: "a1" });
+      const second = run("a2");
+      const queued = waiting.has("a2");
+      if (!queued) await second;
+      expect(queued).toBe(true);
+      const b = await run("b");
+      expect(waiting).toEqual(new Set(["a2"]));
+      await first.batches[Symbol.asyncIterator]().return?.();
+      const moved = await second;
+      expect(alive(Number(first.engineId))).toBe(false);
+      expect(moved.engineId).not.toBe(b.engineId);
+      expect(waiting.size).toBe(0);
+    } finally {
+      await Promise.all([old.close(), current.close()]);
+    }
+  });
+
   it("forgets the run and its read callback at every stop during opening", async () => {
     class Observed extends HostGroup {
       pool?: Parameters<HostGroup["acquire"]>[0];

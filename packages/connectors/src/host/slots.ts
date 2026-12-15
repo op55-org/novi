@@ -105,6 +105,13 @@ export interface SharedPool {
   context: ConnectContext;
 }
 
+/** A stopped statement must not be diagnosed as a change to its columns. */
+export class EngineInterrupted extends NoviError {
+  constructor() {
+    super("query-failed", "This query was stopped. Run the question again.");
+  }
+}
+
 // Each extra process has the engine's full memory allowance.
 const MAX_APART = 2;
 const WAIT_MESSAGE =
@@ -120,18 +127,34 @@ export class HostGroup {
   readonly #apart = new Map<number, { pool: SharedPool; slot: Slot }>();
   readonly #waiting = new Set<() => void>();
 
+  readonly #ordinary = new Set<() => void>();
+
+  /** A key may outlive its ten minutes in a cursor still open in its own process. */
+  owns(key: string): boolean {
+    return [...this.#apart.values()].some(({ slot }) => slot.key === key);
+  }
+
+  /** Recheck a shared cursor even when its reader is between pulls. */
+  watch(check: () => void): () => void {
+    this.#ordinary.add(check);
+    return () => this.#ordinary.delete(check);
+  }
+
   #find(pool: SharedPool, key: string): Slot | undefined {
-    for (const entry of this.#apart.values()) {
-      if (entry.pool === pool && entry.slot.key === key) return entry.slot;
-    }
     let idle: number | undefined;
-    for (let member = 1; member <= MAX_APART; member++) {
+    for (const entry of this.#apart.values()) {
+      if (entry.slot.key !== key) continue;
+      if (entry.pool === pool) return entry.slot;
+      if (entry.slot.busy) return;
+      idle = entry.slot.member;
+    }
+    for (let member = 1; idle === undefined && member <= MAX_APART; member++) {
       const entry = this.#apart.get(member);
       if (!entry) {
         idle = member;
         break;
       }
-      if (!entry.slot.busy) idle ??= member;
+      if (!entry.slot.busy) idle = member;
     }
     if (idle === undefined || pool.free === 0) return;
     const closing = this.#apart.get(idle)?.slot.close(true);
@@ -173,11 +196,12 @@ export class HostGroup {
 
   release(pool: SharedPool): void {
     pool.free++;
-    this.changed();
+    for (const admit of this.#waiting) admit();
   }
 
   /** Reconsider waiting turns when a place or the keys on leases change. */
   changed(): void {
+    for (const check of this.#ordinary) check();
     for (const admit of this.#waiting) admit();
   }
 

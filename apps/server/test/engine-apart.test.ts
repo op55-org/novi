@@ -16,6 +16,7 @@ import { connect, makeToken, structured, turnOnAgents } from "./support/agents.t
 import { countingState, createCountingDriver } from "./support/counting-driver.ts";
 import { addOwnedQuestion } from "./support/dashboards.ts";
 import { expectEngineWait } from "./support/engine-host.ts";
+import { inRounds } from "./support/held.ts";
 import { createHolds } from "./support/holds.ts";
 import { answer, makeLink, sharing } from "./support/public-links.ts";
 import { rawRequest, runEvents } from "./support/sample-world.ts";
@@ -126,6 +127,57 @@ async function beside(people: TestClient[], work: () => Promise<void>) {
 }
 
 describe("a shared engine that ends", { timeout: 30_000 }, () => {
+  it.each(["settings change", "expiry"] as const)(
+    "stops a starter's shared cursor and its joiner after a second end across %s",
+    async (change) => {
+      if (change === "expiry") expect(await ask(a, "restart_marker")).toBe("restarted");
+      const old = holds.hold({ at: "rows", text: /restart_marker/ });
+      const ending = ask(a, "restart_marker");
+      await old.reached;
+      const current = holds.hold({ at: "rows", text: /still_here/ });
+      const answers: ReturnType<typeof runEvents>[] = [];
+      const run = (client: TestClient) =>
+        runEvents(client, runRoutes.adHoc, { body: { query: query("still_here"), fresh: true } });
+      let ordinary: number | "restarted";
+      try {
+        if (change === "expiry") server.clock.advance(10 * 60_000);
+        else {
+          const params = { id: source };
+          const { settingsVersion } = await a.ok(datasourceRoutes.get, { params });
+          await a.ok(datasourceRoutes.update, {
+            params,
+            body: { settings: { host: "changed" }, settingsVersion },
+          });
+        }
+        ordinary = await ask(c, "before");
+        answers.push(run(a));
+        await current.reached;
+        answers.push(run(b));
+        await inRounds(
+          () => server.services.pipeline.executions.waiters,
+          (n) => n === 3,
+          "No joiner",
+        );
+        expect(server.services.pipeline.executions.size).toBe(2);
+        old.release();
+        expect(await ending).toBe("restarted");
+        expect(await ask(c, "after")).toBe(ordinary);
+      } finally {
+        old.release();
+        current.release();
+        await Promise.all([ending, ...answers]);
+      }
+      for (const events of await Promise.all(answers)) {
+        expect(events.find((event) => event.type === "error")?.error).toEqual({
+          code: "query-failed",
+          message: "This query was stopped. Run the question again.",
+        });
+      }
+      expect(await ask(b, "waiter")).toBe(ordinary);
+      expect(await ask(a, "starter")).not.toBe(ordinary);
+    },
+  );
+
   it("sets every runner apart, so B fails once and C never fails as A repeats", async () => {
     const log = server.logs.lines.length;
     const failures = { a: 0, b: 0, c: 0 };
@@ -226,7 +278,11 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
     await hold.reached;
     const joined = ask(b, "restart_marker");
     try {
-      await expect.poll(() => server.services.pipeline.executions.waiters).toBe(2);
+      await inRounds(
+        () => server.services.pipeline.executions.waiters,
+        (n) => n === 2,
+        "No joiner",
+      );
       expect(server.services.pipeline.executions.size).toBe(1);
     } finally {
       hold.release();

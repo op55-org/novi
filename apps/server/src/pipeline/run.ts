@@ -6,6 +6,7 @@ import {
   collect,
   type Driver,
   type DriverValue,
+  EngineInterrupted,
   isExhausted,
   type Kept,
   keep as keepValues,
@@ -2362,7 +2363,9 @@ function copyStands(context: RunContext, asOf: Date | null): boolean {
 
 /** A binding failure can be diagnosed by the columns the SQL returns, independently of the engine's wording. */
 const mayBeColumns = (error: unknown): boolean =>
-  isNoviError(error) && (error.code === "query-failed" || error.code === "invalid-query");
+  !(error instanceof EngineInterrupted) &&
+  isNoviError(error) &&
+  (error.code === "query-failed" || error.code === "invalid-query");
 
 /**
  * One source place, lease, and deadline for the checks and the statement.

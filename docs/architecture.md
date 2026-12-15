@@ -1561,19 +1561,29 @@ attempt is made to identify which statement caused the exit.
   check, the statement and a retry. Downloads, value lists, windows,
   background refreshes and inputs of combined questions use the same
   rule. Agents and sessions count as their person. A public link's
-  visitors count as that link, never as its publisher. A run joining
-  an execution shares its failure but puts no statement in the host.
+  visitors count as that link, separately from its publisher and
+  other links. Every account and link running in the process at exit
+  is set apart. Two links asking the same thing with the same cache
+  lifetime can share one execution. A run joining it shares the
+  starter's failure but puts no statement in the host.
 - The driver reports the run ids still in the process, including
   cursors between pulls, before releasing its turns. The connection
   manager maps these to people and gives each an opaque key. The
   driver asks for the key at admission and checks it after opening,
   so a run queued before the exit also runs apart. Neither people nor
   keys go to a child.
+- The ten minutes can expire with a cursor still running apart.
+  If its host ends, or another pool's host ends, the group checks
+  open shared cursors as soon as the server assigns keys. It stops
+  each affected statement in a surviving shared host, including one
+  between pulls. The starter and anyone waiting on it see “This query
+  was stopped. Run the question again.”
 - A `HostGroup` belongs to one source on this server across changes
   of settings and published copies. It admits a run to the ordinary
   host or to a host for its key alone, within the pool's `atOnce`.
-  At most two extra hosts exist. An idle one can make way for another
-  key, with its exit awaited before starting the replacement. Waiting
+  At most two extra hosts exist, with at most one for a key. A run
+  on another pool waits for that key's member to be idle. An idle
+  member can change pools or keys once its process has exited. Waiting
   uses the run's own time and holds no result room. A run waiting for
   its first room gives back both its turn and its place in the host.
 
