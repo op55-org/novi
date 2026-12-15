@@ -1,38 +1,27 @@
-import {
-  NoviError,
-  newId,
-  nextOccurrence,
-  REPORT_LIMITS,
-  type SubscriptionRow,
-  subscriptionRoutes,
-} from "@novi/core";
-import { and, desc, eq, gt } from "drizzle-orm";
+import { NoviError, newId, nextOccurrence, REPORT_LIMITS, subscriptionRoutes } from "@novi/core";
+import { and, eq, gt, ilike, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { deliveryAccess, maySubscribe, ownOrAddressed } from "../access/subscriptions.ts";
+import { deliveryAccess, maySubscribe, nameable } from "../access/subscriptions.ts";
 import type { Executor } from "../db/database.ts";
-import {
-  channelConfigs,
-  deliveries,
-  groups,
-  subscriptionStops,
-  subscriptions,
-  users,
-} from "../db/schema.ts";
+import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
+import { channelConfigs, groups, subscriptionStops, subscriptions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { AppEnv, Router } from "../http/router.ts";
+import { addressKey, takeAttempt } from "../identity/rate-limit.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import { readInstanceSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
 import {
-  itemFacts,
+  chosenNames,
   pauseReason,
   recipients,
   requireItem,
   type Subscription,
   validateSpec,
 } from "./items.ts";
+import { listSubscriptions, targetItem } from "./list.ts";
 import { queueSending } from "./schedule.ts";
 
 const missing = () =>
@@ -95,6 +84,7 @@ async function byLink(
       .where(eq(subscriptions.id, access.row.subscriptionId))
       .for("update");
     if (!row) throw missing();
+    if (!(await recipients(db, row.spec, undefined, access.row.userId)).length) throw missing();
     await optOut(services, db, row, access.row.userId, undo);
     return { name: row.spec.item.kind, canUndo: access.canUndo };
   });
@@ -103,6 +93,7 @@ async function byLink(
 /** Mail clients send a form without a session or origin. Only the bearer grants this single operation. */
 export function mountOneClick(app: Hono<AppEnv>, services: Services) {
   app.post("/unsubscribe", bodyLimit({ maxSize: 4096 }), async (c) => {
+    await limitStops(services, c.get("request").ipAddress);
     const token = c.req.query("token");
     if (token?.length !== 43) throw missing();
     const fields = await c.req.formData().catch(() => null);
@@ -112,116 +103,116 @@ export function mountOneClick(app: Hono<AppEnv>, services: Services) {
   });
 }
 
-async function list(services: Services, subject: UserSubject, all: boolean) {
-  if (!maySubscribe(subject, all ? "admin" : "list")) throw missing();
-  const db = services.db;
-  const ready = await channels(services, db);
-  const rows = await db
-    .select({ row: subscriptions, owner: { id: users.id, name: users.name } })
-    .from(subscriptions)
-    .innerJoin(users, eq(users.id, subscriptions.ownerId))
-    .where(all ? undefined : ownOrAddressed(subject))
-    .orderBy(subscriptions.id);
-  const output: SubscriptionRow[] = [];
-  for (const { row, owner } of rows) {
-    const { spec, id } = row;
-    const manage = maySubscribe(subject, "manage", row) && (all || owner.id === subject.userId);
-    const audience = await recipients(db, spec, id, manage ? undefined : subject.userId);
-    const receiving = audience.some((person) => person.id === subject.userId);
-    const stopped =
-      !receiving && (await recipients(db, spec, undefined, subject.userId)).length > 0;
-    if (!manage && !receiving && !stopped) continue;
-    const facts = await itemFacts(db, subject, spec.item);
-    const visible = facts && maySubscribe(subject, "self", facts);
-    if (!visible && !manage) continue;
-    const [receipt] = manage
-      ? []
-      : await db
-          .select({
-            started: deliveries.startedAt,
-            finished: deliveries.finishedAt,
-            outcome: deliveries.outcome,
-          })
-          .from(deliveries)
-          .where(and(eq(deliveries.subscriptionId, id), eq(deliveries.userId, subject.userId)))
-          .orderBy(desc(deliveries.startedAt))
-          .limit(1);
-    output.push({
-      id,
-      revision: row.revision,
-      item: spec.item,
-      owner,
-      name: visible ? facts.name : "Unavailable item",
-      manage,
-      receiving,
-      stopped,
-      schedule: spec.schedule,
-      recipients: manage ? audience.length : 1,
-      lastAt:
-        (manage ? row.lastAt : (receipt?.finished ?? receipt?.started))?.toISOString() ?? null,
-      result: manage
-        ? all
-          ? row.result
-          : row.ownerResult
-        : receipt
-          ? receipt.outcome === "sent"
-            ? "Sent"
-            : "Delivery could not be confirmed."
-          : null,
-      canResume: row.paused,
-      paused: await pauseReason(db, row),
-      running: !!row.jobId,
-      spec: manage && visible ? spec : null,
-      ready: ready.some((c) => c.id === spec.channel),
-    });
-  }
-  return output;
+function limitStops(services: Services, address: string | null) {
+  return takeAttempt(
+    services,
+    { name: "subscription-stop", max: 60, windowMs: 60_000 },
+    addressKey(address),
+  );
 }
 
 /** Signed-in routes decide management independently of the recipient's right to opt out. */
 export function registerSubscriptions(router: Router, services: Services) {
   const { db } = services;
-  router.route(subscriptionRoutes.all, ({ subject }) => list(services, subject, true));
-  router.route(subscriptionRoutes.list, ({ subject }) => list(services, subject, false));
-  router.publicRoute(subscriptionRoutes.unsubscribe, ({ body, subject }) =>
-    byLink(services, body.token, subject, body.undo),
-  );
+  for (const route of [subscriptionRoutes.all, subscriptionRoutes.list]) {
+    router.route(route, async ({ subject, query }) =>
+      listSubscriptions(
+        services,
+        subject,
+        route === subscriptionRoutes.all,
+        query,
+        (await channels(services, db)).map((c) => c.id),
+      ),
+    );
+  }
+  router.publicRoute(subscriptionRoutes.unsubscribe, async ({ body, subject, request }) => {
+    await limitStops(services, request.ipAddress);
+    return byLink(services, body.token, subject, body.undo);
+  });
+  router.route(subscriptionRoutes.preview, async ({ subject, body }) => {
+    if (!maySubscribe(subject, "list")) throw missing();
+    const zone = (await readInstanceSettings(db)).reportTimeZone;
+    return {
+      zone,
+      nextAt: new Date(nextOccurrence(body, zone, services.clock.now().getTime())).toISOString(),
+    };
+  });
+  router.route(subscriptionRoutes.definition, async ({ subject, params }) => {
+    const [row] = await db.select().from(subscriptions).where(eq(subscriptions.id, params.id));
+    if (!row || !maySubscribe(subject, "manage", row)) throw missing();
+    const facts = await requireItem(db, subject, row.spec.item);
+    return {
+      spec: row.spec,
+      revision: row.revision,
+      ...(await chosenNames(db, subject, facts, row.spec)),
+    };
+  });
+  router.route(subscriptionRoutes.choices, async ({ body, subject }) => {
+    const { item, type, q, cursor, limit } = body;
+    const facts = await requireItem(db, subject, item);
+    if (!maySubscribe(subject, "others", facts))
+      throw new NoviError("forbidden", "You need edit access to subscribe other people.");
+    const allowed = await nameable(db, subject, facts);
+    const table = type === "people" ? users : groups;
+    const parts: KeyPart[] = [
+      { expr: sql`lower(${table.name}) collate "C"`, kind: "text", direction: "asc" },
+      { expr: sql`${table.id}`, kind: "text", direction: "asc" },
+    ];
+    return judgedPart<{ id: string; name: string }, { id: string; name: string }>({
+      parts,
+      cursor,
+      limit: limit ?? 20,
+      seal: cursorSeal(
+        services.secrets,
+        subject,
+        `subscription:${item.kind}:${item.id}:${type}:${q}`,
+      ),
+      sources: [
+        (after, size) =>
+          readKeyed(
+            db,
+            table,
+            { id: table.id, name: table.name },
+            parts,
+            and(allowed[type], ilike(table.name, `${likeLiteral(q)}%`)),
+            after,
+            size,
+          ),
+      ],
+      judge: async (rows) => [...rows],
+    });
+  });
   router.route(subscriptionRoutes.status, async ({ subject }) => {
     if (!maySubscribe(subject, "list")) throw missing();
     const failed = await db
-      .select({ spec: subscriptions.spec })
+      .select({ item: targetItem })
       .from(subscriptions)
       .where(and(eq(subscriptions.ownerId, subject.userId), gt(subscriptions.failures, 0)));
     return {
       ready: (await channels(services, db)).length > 0,
-      failed: failed.map(({ spec }) => spec.item),
+      failed: failed.map(({ item }) => item),
     };
   });
   router.route(subscriptionRoutes.options, async ({ body, subject }) => {
     const facts = await requireItem(db, subject, body);
     const available = await channels(services, db);
     const others = available.length > 0 && maySubscribe(subject, "others", facts);
-    const own = await db
-      .select()
+    const [failed] = await db
+      .select({ ownerResult: subscriptions.ownerResult })
       .from(subscriptions)
-      .where(eq(subscriptions.ownerId, subject.userId));
-    const failed = own.find(
-      (r) => r.spec.item.id === body.id && r.spec.item.kind === body.kind && r.failures > 0,
-    );
+      .where(
+        and(
+          eq(subscriptions.ownerId, subject.userId),
+          gt(subscriptions.failures, 0),
+          sql`${targetItem} = ${JSON.stringify(body)}::jsonb`,
+        ),
+      )
+      .limit(1);
     return {
       channels: available,
+      others,
       failure: failed?.ownerResult ?? null,
       zone: (await readInstanceSettings(db)).reportTimeZone,
-      people: others
-        ? await db
-            .select({ id: users.id, name: users.name })
-            .from(users)
-            .where(and(eq(users.active, true), eq(users.emailVerified, true)))
-            .orderBy(users.sortKey)
-        : [],
-      groups: others
-        ? await db.select({ id: groups.id, name: groups.name }).from(groups).orderBy(groups.name)
-        : [],
     };
   });
   router.route(subscriptionRoutes.save, ({ actor, body, subject }) =>

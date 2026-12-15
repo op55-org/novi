@@ -5506,6 +5506,15 @@ subscription. A recipient can opt out of just their copy, even through a
 group. The access decisions live in `access/subscriptions.ts`. Agent
 invocations, public links and report subjects have no management rights.
 
+Recipient searches and saves use the same access predicates. Editors
+can name their own groups and those visible in the collection audience,
+and active people sharing an explicit group. Administrators can name
+any active person and any group. Account and Admin use sealed cursors.
+The statement restricts ownership and membership, collection access
+and question reads. Content listings supply the final judgment. Each
+part batches counts, last receipts and pause reasons. Only opening the
+editor fetches a definition. Counts include people who opted out.
+
 ### Reading a report
 
 Each sending expands the audience again. Identity records evidence of
@@ -5574,7 +5583,8 @@ Receipts survive schedule deletion, which invalidates their stop links. The rela
 may have accepted the first attempt. The delivery id also derives a
 separate unsubscribe secret with the installation key. Only its digest
 is stored. A bearer can stop that copy and nothing else. Only a session
-of the same person can undo the stop.
+of the same person can undo the stop. Both stop endpoints use the
+identity module's database-backed address counter.
 
 ### Channels
 

@@ -57,4 +57,6 @@ ALTER TABLE "subscription_stops" ADD CONSTRAINT "subscription_stops_user_id_user
 ALTER TABLE "subscriptions" ADD CONSTRAINT "subscriptions_owner_id_users_id_fk" FOREIGN KEY ("owner_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "deliveries_subscription" ON "deliveries" USING btree ("subscription_id","user_id","started_at" DESC NULLS LAST);--> statement-breakpoint
 CREATE INDEX "subscriptions_due" ON "subscriptions" USING btree ("next_at");--> statement-breakpoint
-CREATE INDEX "subscriptions_owner" ON "subscriptions" USING btree ("owner_id");
+CREATE INDEX "subscriptions_owner" ON "subscriptions" USING btree ("owner_id");--> statement-breakpoint
+CREATE INDEX "subscriptions_people" ON "subscriptions" USING gin (("spec"->'people'));--> statement-breakpoint
+CREATE INDEX "subscriptions_groups" ON "subscriptions" USING gin (("spec"->'groups'));

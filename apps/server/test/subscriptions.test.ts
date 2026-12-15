@@ -22,6 +22,7 @@ import {
   users,
 } from "../src/db/schema.ts";
 import { isAdministrator, loadUserSubject, type UserSubject } from "../src/identity/subject.ts";
+import { createSecretBox } from "../src/platform/secret-box.ts";
 import { hashToken } from "../src/platform/tokens.ts";
 import { reportMessage } from "../src/subscriptions/message.ts";
 import { Pictures } from "../src/subscriptions/pictures.ts";
@@ -102,12 +103,12 @@ it("reads dashboard cards per recipient, deduplicates, records denials, stops an
     expect((await viewer.call(routes.change, action)).status).toBe(404);
     await admin.ok(routes.change, action);
     await services.jobs.runDue();
-    const [row] = await admin.ok(routes.list, {});
+    const [row] = (await admin.ok(routes.list, { query: {} })).subscriptions;
     expect(row?.result).toContain("3 of 4 sent");
-    expect(await viewer.ok(routes.list, {})).toMatchObject([
-      { result: "Sent", spec: null, manage: false, recipients: 1 },
+    expect((await viewer.ok(routes.list, { query: {} })).subscriptions).toMatchObject([
+      { result: "Sent", editable: false, manage: false, recipients: 1 },
     ]);
-    expect(await nobody.ok(routes.list, {})).toEqual([]);
+    expect((await nobody.ok(routes.list, { query: {} })).subscriptions).toEqual([]);
     expect(relay.messages).toHaveLength(4);
     expect(relay.messages[1]).toMatch(/Content-Type: image\/png/i);
     const receipts = await services.db.select().from(deliveries);
@@ -122,7 +123,10 @@ it("reads dashboard cards per recipient, deduplicates, records denials, stops an
     expect(receipts.every((r) => r.finishedAt !== null)).toBe(true);
     expect(JSON.stringify(receipts)).not.toContain(token);
     expect(relay.messages.join("")).not.toContain("List-Unsubscribe");
+    const original = services.secrets;
+    services.secrets = createSecretBox([Buffer.alloc(32, 0x39)]);
     const stopped = await server.client().ok(routes.unsubscribe, { body: { token, undo: false } });
+    services.secrets = original;
     expect(stopped).toEqual({ name: "dashboard", canUndo: false });
     const [stop] = await services.db.select().from(subscriptionStops);
     const client = [admin, regional, viewer][people.indexOf(stop?.userId ?? "")];
@@ -287,7 +291,8 @@ it("expands groups at delivery, catches up once and distinguishes temporary paus
       schedule: { frequency: "daily", minute: 10, hour: 0 },
     };
     const { id } = await admin.ok(routes.save, { body: { edit: null, spec } });
-    const row = async () => (await admin.ok(routes.all, {})).find((r) => r.id === id);
+    const row = async () =>
+      (await admin.ok(routes.all, { query: {} })).subscriptions.find((r) => r.id === id);
     const viewerId = (await viewer.me()).user.id;
     const analystId = (await analyst.me()).user.id;
     const add = (userId: string) =>
@@ -297,7 +302,7 @@ it("expands groups at delivery, catches up once and distinguishes temporary paus
     await add(owner);
     await add(viewerId);
     expect((await row())?.recipients).toBe(2);
-    expect(await viewer.ok(routes.list, {})).toHaveLength(1);
+    expect((await viewer.ok(routes.list, { query: {} })).subscriptions).toHaveLength(1);
     await db
       .update(questions)
       .set({ archivedAt: clock.now() })
@@ -305,7 +310,9 @@ it("expands groups at delivery, catches up once and distinguishes temporary paus
     expect((await row())?.paused).toMatch(/trash/);
     await db.update(questions).set({ archivedAt: null }).where(eq(questions.id, spec.item.id));
     await db.update(users).set({ active: false }).where(eq(users.id, owner));
-    expect((await viewer.ok(routes.list, {}))[0]?.paused).toMatch(/inactive/);
+    expect((await viewer.ok(routes.list, { query: {} })).subscriptions[0]?.paused).toMatch(
+      /inactive/,
+    );
     await db.update(users).set({ active: true }).where(eq(users.id, owner));
     expect((await row())?.paused).toBeNull();
     const [subscription] = await db.select().from(subscriptions);
@@ -355,7 +362,7 @@ it("keeps ownership on an administrator's send, caps a person's schedules, and a
     const { user } = await viewer.me();
     const target = { kind: "question" as const, id: ids.questions.byStatus };
     expect(await viewer.ok(routes.status, {})).toEqual({ ready: false, failed: [] });
-    expect((await viewer.ok(routes.options, { body: target })).people).toEqual([]);
+    expect((await viewer.ok(routes.options, { body: target })).others).toBe(false);
     const body = {
       id: channel.id,
       revision: 0,
@@ -380,7 +387,9 @@ it("keeps ownership on an administrator's send, caps a person's schedules, and a
     const full = await viewer.call(routes.save, { body: { edit: null, spec } });
     expect(full.status).toBe(400);
     expect(JSON.stringify(full.body)).toContain("Stop one");
-    const owner = (await admin.ok(routes.all, {})).find((r) => r.id === id)?.owner;
+    const owner = (await admin.ok(routes.all, { query: {} })).subscriptions.find(
+      (r) => r.id === id,
+    )?.owner;
     expect(owner?.id).toBe(user.id);
     await admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 1 } });
     await services.jobs.runDue();
@@ -396,7 +405,9 @@ it("keeps ownership on an administrator's send, caps a person's schedules, and a
     expect(JSON.stringify([event, world.server.logs.lines])).not.toContain(user.email);
     expect(relay.messages).toHaveLength(2);
     await admin.ok(routes.change, { params: { id }, body: { action: "stop", revision: 1 } });
-    expect((await viewer.ok(routes.list, {})).some((row) => row.id === id)).toBe(false);
+    expect(
+      (await viewer.ok(routes.list, { query: {} })).subscriptions.some((row) => row.id === id),
+    ).toBe(false);
     expect(await services.db.select().from(deliveries)).toHaveLength(1);
     await save();
   } finally {

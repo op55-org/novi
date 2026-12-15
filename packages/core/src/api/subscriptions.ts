@@ -4,7 +4,7 @@ import { idSchema } from "../ids.ts";
 import { parameterValuesSchema } from "../query.ts";
 import { defineRoute } from "../route.ts";
 import { scheduleSchema } from "../schedule.ts";
-import { idParamsSchema, instantSchema, okSchema } from "./common.ts";
+import { idParamsSchema, instantSchema, okSchema, partQueryShape, partShape } from "./common.ts";
 import { historyTargetSchema } from "./history.ts";
 
 /** Installation limits, shared by the editor, scheduler and delivery worker. */
@@ -69,15 +69,14 @@ const row = z.strictObject({
   manage: z.boolean(),
   receiving: z.boolean(),
   stopped: z.boolean(),
-  spec: subscriptionSpec.nullable(),
+  editable: z.boolean(),
   ready: z.boolean(),
 });
 /** An account or administration row. Only managers can receive the definition. */
 export type SubscriptionRow = z.infer<typeof row>;
 const options = z.strictObject({
   channels: z.array(label),
-  people: z.array(label),
-  groups: z.array(label),
+  others: z.boolean(),
   zone: z.string(),
   failure: z.string().nullable(),
 });
@@ -115,6 +114,37 @@ export const subscriptionRoutes = {
     response: options,
     summary: "Choices for a subscription to this item.",
   }),
+  choices: defineRoute({
+    method: "POST",
+    path: "/api/v1/subscriptions/choices",
+    body: z.strictObject({
+      item: historyTargetSchema,
+      type: z.enum(["people", "groups"]),
+      q: z.string().trim().min(1).max(255),
+      ...partQueryShape,
+    }),
+    response: z.strictObject({ items: z.array(label), ...partShape }),
+    summary: "Find people or groups by the start of a name.",
+  }),
+  definition: defineRoute({
+    method: "GET",
+    path: "/api/v1/subscriptions/:id/edit",
+    params: idParamsSchema,
+    response: z.strictObject({
+      spec: subscriptionSpec,
+      revision,
+      people: z.array(label),
+      groups: z.array(label),
+    }),
+    summary: "Read a subscription for editing.",
+  }),
+  preview: defineRoute({
+    method: "POST",
+    path: "/api/v1/subscriptions/preview",
+    body: scheduleSchema,
+    response: z.strictObject({ nextAt: instantSchema, zone: z.string() }),
+    summary: "Next sending in the installation's time zone.",
+  }),
   save: defineRoute({
     method: "POST",
     path: "/api/v1/subscriptions",
@@ -128,14 +158,16 @@ export const subscriptionRoutes = {
   list: defineRoute({
     method: "GET",
     path: "/api/v1/subscriptions",
-    response: z.array(row),
+    query: z.strictObject(partQueryShape),
+    response: z.strictObject({ subscriptions: z.array(row), ...partShape }),
     summary: "Subscriptions you own or receive.",
   }),
   all: defineRoute({
     method: "GET",
     path: "/api/v1/subscriptions/all",
     access: "admin",
-    response: z.array(row),
+    query: z.strictObject(partQueryShape),
+    response: z.strictObject({ subscriptions: z.array(row), ...partShape }),
     summary: "All subscriptions.",
   }),
   change: defineRoute({

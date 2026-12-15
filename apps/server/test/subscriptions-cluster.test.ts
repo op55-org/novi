@@ -175,7 +175,7 @@ it("runs once for forty equal grants and forty times for forty policy values", a
       c.source.received.length = 0;
       await admin.ok(routes.change, { params: { id }, body: { revision, action: "send" } });
       await c.servers[0]?.novi.services.jobs.runDue();
-      expect((await admin.ok(routes.list, {}))[0]?.result).toBe("Sent");
+      expect((await admin.ok(routes.list, { query: {} })).subscriptions[0]?.result).toBe("Sent");
       return c.source.received.length;
     };
     expect(await run(1)).toBe(1);

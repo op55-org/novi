@@ -1657,7 +1657,12 @@ export const subscriptions = pgTable(
     ownerResult: text("owner_result"),
     jobId: uuid("job_id"),
   },
-  (t) => [index("subscriptions_due").on(t.nextAt), index("subscriptions_owner").on(t.ownerId)],
+  (t) => [
+    index("subscriptions_due").on(t.nextAt),
+    index("subscriptions_owner").on(t.ownerId),
+    index("subscriptions_people").using("gin", sql`(${t.spec}->'people')`),
+    index("subscriptions_groups").using("gin", sql`(${t.spec}->'groups')`),
+  ],
 );
 
 /** A recipient can opt out even when a group keeps including them. */

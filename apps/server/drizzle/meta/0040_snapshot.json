@@ -1,5 +1,5 @@
 {
-  "id": "05625143-933f-4680-94e4-624c047452c9",
+  "id": "965369e3-4a44-4736-b09d-39b10e680838",
   "prevId": "ac883938-70a5-4e67-a46d-0a2fdcb0cb94",
   "version": "7",
   "dialect": "postgresql",
@@ -5172,6 +5172,36 @@
           "isUnique": false,
           "concurrently": false,
           "method": "btree",
+          "with": {}
+        },
+        "subscriptions_people": {
+          "name": "subscriptions_people",
+          "columns": [
+            {
+              "expression": "(\"spec\"->'people')",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        },
+        "subscriptions_groups": {
+          "name": "subscriptions_groups",
+          "columns": [
+            {
+              "expression": "(\"spec\"->'groups')",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
           "with": {}
         }
       },

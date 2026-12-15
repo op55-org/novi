@@ -8,7 +8,7 @@ import {
 import { and, eq, notExists, or, sql } from "drizzle-orm";
 import { isTrashed } from "../access/actions.ts";
 import { accessFor, loadCollectionNodes, pathOf, unseen } from "../access/checker.ts";
-import { maySubscribe } from "../access/subscriptions.ts";
+import { maySubscribe, nameable } from "../access/subscriptions.ts";
 import { dashboardTrash, ownerDashboards, questionTrash } from "../content/placement.ts";
 import { canSeeQuestion } from "../content/questions.ts";
 import { inIds } from "../db/arrays.ts";
@@ -21,7 +21,7 @@ import {
   memberships,
   questions,
   subscriptionStops,
-  type subscriptions,
+  subscriptions,
   users,
 } from "../db/schema.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -36,6 +36,7 @@ export async function itemFacts(db: Executor, subject: UserSubject, item: Histor
     const [row] = await db.select().from(dashboards).where(eq(dashboards.id, item.id));
     if (!row) return null;
     return {
+      collectionId: row.collectionId,
       name: row.name,
       trash: isTrashed(await dashboardTrash(checker, row)),
       level: await checker.collectionLevel(row.collectionId),
@@ -46,6 +47,7 @@ export async function itemFacts(db: Executor, subject: UserSubject, item: Histor
   if (!row) return null;
   const parent = (await ownerDashboards(db, [row])).get(row.dashboardId ?? "");
   return {
+    collectionId: await checker.questionCollection(row),
     name: row.name,
     trash: isTrashed(await questionTrash(checker, row, parent)),
     level: (await canSeeQuestion({ db }, checker, row))
@@ -58,8 +60,9 @@ export async function itemFacts(db: Executor, subject: UserSubject, item: Histor
 /** Never expose names or choices to a reader who cannot open this item. */
 export async function requireItem(db: Executor, subject: UserSubject, item: HistoryTarget) {
   const facts = await itemFacts(db, subject, item);
-  if (!facts || facts.trash || !maySubscribe(subject, "self", facts)) throw unseen(item.kind);
-  return facts;
+  if (!facts?.collectionId || facts.trash || !maySubscribe(subject, "self", facts))
+    throw unseen(item.kind);
+  return { ...facts, collectionId: facts.collectionId };
 }
 
 /** Group membership is live. Everyone has no explicit membership rows. */
@@ -133,24 +136,15 @@ export async function validateSpec(
     if (cards.filter((c) => c.tab === spec.tabId).length > REPORT_LIMITS.cards)
       throw tooManyCards();
   } else if (spec.tabId !== null) throw new NoviError("invalid-request", "A question has no tabs.");
-  const chosen = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(
-      and(inIds(users.id, spec.people), eq(users.active, true), eq(users.emailVerified, true)),
-    );
-  const teams = await db
-    .select({ id: groups.id })
-    .from(groups)
-    .where(inIds(groups.id, spec.groups));
+  const labels = await chosenNames(db, subject, facts, spec);
   if (
-    chosen.length !== spec.people.length ||
-    teams.length !== spec.groups.length ||
-    (!chosen.length && !teams.length)
+    labels.people.length !== spec.people.length ||
+    labels.groups.length !== spec.groups.length ||
+    (!labels.people.length && !labels.groups.length)
   )
     throw new NoviError(
       "invalid-request",
-      "Choose active people with verified addresses or existing groups.",
+      "Choose available people or groups. Remove anyone who is unavailable.",
     );
   if ((await recipients(db, spec)).length > REPORT_LIMITS.recipients) throw tooManyRecipients();
 }
@@ -167,43 +161,71 @@ export const tooManyRecipients = () =>
 
 /** A temporary cause never changes the owner's pause switch. */
 export async function pauseReason(db: Executor, row: Subscription) {
-  if (row.paused)
-    return row.failures >= REPORT_LIMITS.failures ? "Paused after five failed sendings." : "Paused";
-  const [owner] = await db
-    .select({ active: users.active })
-    .from(users)
-    .where(eq(users.id, row.ownerId));
-  if (!owner?.active) return "Paused because the owner is inactive.";
-  const item = row.spec.item;
-  let place: { archivedAt: Date | null; collectionId: string | null } | undefined;
-  if (item.kind === "question") {
-    const [question] = await db
-      .select({
-        archivedAt: questions.archivedAt,
-        collectionId: questions.collectionId,
-        dashboardId: questions.dashboardId,
-      })
-      .from(questions)
-      .where(eq(questions.id, item.id));
-    if (question?.archivedAt) return "Paused because the item is in the trash.";
-    place = question?.dashboardId
-      ? (await ownerDashboards(db, [question])).get(question.dashboardId)
-      : question;
-  } else {
-    [place] = await db
-      .select({ archivedAt: dashboards.archivedAt, collectionId: dashboards.collectionId })
-      .from(dashboards)
-      .where(eq(dashboards.id, item.id));
-  }
-  if (!place) return "Paused because the item was removed.";
-  if (place.archivedAt) return "Paused because the item is in the trash.";
-  if (place.collectionId) {
-    if (
-      pathOf(await loadCollectionNodes(db, [place.collectionId]), place.collectionId).some(
-        (node) => node.archivedAt,
-      )
+  return (await pauseReasons(db, [row.id])).get(row.id) ?? null;
+}
+
+/** Read the live owner, item and parent placement for a whole page. */
+export async function pauseReasons(db: Executor, ids: string[]) {
+  const pauses = new Map<string, string>();
+  if (!ids.length) return pauses;
+  const kind = sql`${subscriptions.spec}->'item'->>'kind'`;
+  const target = sql`(${subscriptions.spec}->'item'->>'id')::uuid`;
+  const rows = await db
+    .select({
+      id: subscriptions.id,
+      paused: subscriptions.paused,
+      failures: subscriptions.failures,
+      active: users.active,
+      archived: sql<boolean>`${questions.archivedAt} is not null or ${dashboards.archivedAt} is not null`,
+      collection: sql<
+        string | null
+      >`coalesce(${questions.collectionId},${dashboards.collectionId})`,
+    })
+    .from(subscriptions)
+    .innerJoin(users, eq(users.id, subscriptions.ownerId))
+    .leftJoin(questions, and(sql`${kind}='question'`, eq(questions.id, target)))
+    .leftJoin(
+      dashboards,
+      eq(
+        dashboards.id,
+        sql`case when ${kind}='dashboard' then ${target} else ${questions.dashboardId} end`,
+      ),
     )
-      return "Paused because the collection is in the trash.";
+    .where(inIds(subscriptions.id, ids));
+  const nodes = await loadCollectionNodes(
+    db,
+    rows.flatMap((r) => (r.collection ? [r.collection] : [])),
+  );
+  for (const row of rows) {
+    if (row.paused)
+      pauses.set(
+        row.id,
+        row.failures >= REPORT_LIMITS.failures ? "Paused after five failed sendings." : "Paused",
+      );
+    else if (!row.active) pauses.set(row.id, "Paused because the owner is inactive.");
+    else if (!row.collection) pauses.set(row.id, "Paused because the item was removed.");
+    else if (row.archived) pauses.set(row.id, "Paused because the item is in the trash.");
+    else if (pathOf(nodes, row.collection).some((n) => n.archivedAt))
+      pauses.set(row.id, "Paused because the collection is in the trash.");
   }
-  return null;
+  return pauses;
+}
+
+/** Missing labels mean a selection must be removed before saving. */
+export async function chosenNames(
+  db: Executor,
+  subject: UserSubject,
+  facts: Awaited<ReturnType<typeof requireItem>>,
+  spec: SubscriptionSpec,
+) {
+  const allowed = await nameable(db, subject, facts);
+  const people = await db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(and(inIds(users.id, spec.people), allowed.people));
+  const teams = await db
+    .select({ id: groups.id, name: groups.name })
+    .from(groups)
+    .where(and(inIds(groups.id, spec.groups), allowed.groups));
+  return { people, groups: teams };
 }

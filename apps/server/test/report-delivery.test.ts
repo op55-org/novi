@@ -266,10 +266,12 @@ test("a stopped recipient can join from Account and empty sendings never pause",
     viewer.ok(routes.change, { params: { id }, body: { revision: 1, action } });
   await act("leave");
   for (let i = 0; i < 5; i++) await send(id);
-  expect(await admin.ok(routes.all, {})).toMatchObject([
+  expect((await admin.ok(routes.all, { query: {} })).subscriptions).toMatchObject([
     { paused: null, result: expect.stringMatching(/nobody|no recipients left/i) },
   ]);
-  expect(await viewer.ok(routes.list, {})).toMatchObject([{ receiving: false, stopped: true }]);
+  expect((await viewer.ok(routes.list, { query: {} })).subscriptions).toMatchObject([
+    { receiving: false, stopped: true },
+  ]);
   await act("join");
   await send(id);
   expect(relay.messages).toHaveLength(2);
@@ -303,7 +305,9 @@ test("retries an unconfirmed acceptance once with the same id and records uncert
   expect(relay.messages).toHaveLength(3);
   const sent = relay.messages.slice(1).map((m) => m.match(/^Message-ID: (.+)$/im)?.[1]);
   expect(new Set(sent).size).toBe(1);
-  expect((await admin.ok(routes.all, {}))[0]?.result).toMatch(/may have arrived/i);
+  expect((await admin.ok(routes.all, { query: {} })).subscriptions[0]?.result).toMatch(
+    /may have arrived/i,
+  );
 });
 
 test("a non-admin owner gets totals only while Admin gets the reasons", async ({
@@ -318,9 +322,11 @@ test("a non-admin owner gets totals only while Admin gets the reasons", async ({
   const id = await save({ people: [], groups: [team.id] }, analyst);
   await analyst.ok(routes.change, { params: { id }, body: { action: "leave", revision: 1 } });
   await send(id);
-  const [mine] = await analyst.ok(routes.list, {});
+  const [mine] = (await analyst.ok(routes.list, { query: {} })).subscriptions;
   expect(mine?.result).toBe("0 of 1 sent.");
-  expect((await admin.ok(routes.all, {}))[0]?.result).toMatch(/stopped receiving/i);
+  expect((await admin.ok(routes.all, { query: {} })).subscriptions[0]?.result).toMatch(
+    /stopped receiving/i,
+  );
 });
 test("a registered channel chooses its destination, test and format and closes once", async ({
   services,
@@ -446,4 +452,87 @@ test("dashboard text, label destinations and date ranges survive delivery", asyn
   expect(message?.html).not.toMatch(/<script|<img src=x|<image|<svg|<a href="https:\/\/evil/);
   expect(message?.html).toContain("</a> (destination.example.org)");
   expect(message?.subject).toContain("Jan 1, 2024");
+});
+
+test("editors see only known people and groups and cannot distinguish unknown ids", async ({
+  admin,
+  analyst,
+  spec,
+  reader,
+  viewer,
+}) => {
+  const secret = await admin.ok(groupRoutes.create, { body: { name: "Hidden staff" } });
+  const options = await analyst.ok(routes.options, { body: spec.item });
+  expect(options).not.toHaveProperty("people");
+  expect(options).not.toHaveProperty("groups");
+  for (const [type, id, q] of [
+    ["people", reader, (await viewer.me()).user.name],
+    ["groups", secret.id, "Hidden"],
+  ] as const) {
+    const body = { item: spec.item, type, q };
+    expect((await analyst.ok(routes.choices, { body })).items.map((p) => p.id)).not.toContain(id);
+    expect((await admin.ok(routes.choices, { body })).items.map((p) => p.id)).toContain(id);
+    await viewer.fails(routes.choices, { body }, "forbidden");
+    const refuse = (value: string) =>
+      analyst.fails(
+        routes.save,
+        { body: { edit: null, spec: { ...spec, people: [], [type]: [value] } } },
+        "invalid-request",
+      );
+    expect((await refuse(id)).message).toBe((await refuse(newId())).message);
+  }
+  const me = (await analyst.me()).user;
+  expect(
+    (
+      await analyst.ok(routes.choices, {
+        body: { item: spec.item, type: "people", q: me.name.slice(0, 1) },
+      })
+    ).items,
+  ).toContainEqual({ id: me.id, name: me.name });
+});
+test("lists page through authorized summaries and fetch a definition only on edit", async ({
+  admin,
+  viewer,
+  save,
+  spec,
+  owner,
+  reader,
+  server,
+}) => {
+  const ids = [await save(), await save(), await save({ people: [owner] })].sort();
+  for (const route of [routes.all, routes.list]) {
+    const page = await admin.ok(route, { query: { limit: 1 } });
+    expect(page.subscriptions).toHaveLength(1);
+    expect(page.subscriptions[0]).not.toHaveProperty("spec");
+    expect(page.nextCursor).toBeTruthy();
+    const rest = await admin.ok(route, { query: { cursor: page.nextCursor ?? "" } });
+    expect([...page.subscriptions, ...rest.subscriptions].map((r) => r.id)).toEqual(ids);
+    expect(rest.nextCursor).toBeNull();
+  }
+  const { subscriptions: theirs } = await viewer.ok(routes.list, { query: {} });
+  expect(theirs).toHaveLength(2);
+  const id = theirs[0]?.id ?? "";
+  await viewer.fails(routes.definition, { params: { id } }, "not-found");
+  expect((await admin.ok(routes.definition, { params: { id } })).spec).toEqual(spec);
+  await changePerson(admin, reader, { active: false });
+  const edit = await admin.ok(routes.definition, { params: { id } });
+  expect(edit.spec.people).toContain(reader);
+  expect(edit.people.map((p) => p.id)).not.toContain(reader);
+  const next = await admin.ok(routes.preview, { body: spec.schedule });
+  expect(new Date(next.nextAt).getTime()).toBeGreaterThan(server.clock.now().getTime());
+});
+test("both signed-out stop endpoints share the address limit", async ({ server }) => {
+  const token = "x".repeat(43);
+  for (let i = 0; i < 60; i++)
+    await server.client().fails(routes.unsubscribe, { body: { token, undo: false } }, "not-found");
+  const response = await server.app.request(
+    `/unsubscribe?token=${token}`,
+    {
+      method: "POST",
+      body: new URLSearchParams({ "List-Unsubscribe": "One-Click" }),
+    },
+    { incoming: { socket: { remoteAddress: "203.0.113.5" } } },
+  );
+  expect(response.status).toBe(429);
+  await server.client().fails(routes.unsubscribe, { body: { token, undo: false } }, "rate-limited");
 });

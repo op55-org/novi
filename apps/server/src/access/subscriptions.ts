@@ -1,15 +1,19 @@
 import {
   type ContentLevel,
+  EVERYONE_GROUP_ID,
   type HistoryTarget,
   NoviError,
   type SubscriptionSpec,
 } from "@novi/core";
-import { eq, or, sql } from "drizzle-orm";
+import { and, eq, exists, or, sql } from "drizzle-orm";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
-import { deliveries, subscriptions, users } from "../db/schema.ts";
+import { deliveries, groups, memberships, subscriptions, users } from "../db/schema.ts";
 import { deliveryAddress } from "../identity/delivery.ts";
 import { isAdministrator, type Subject, type UserSubject } from "../identity/subject.ts";
 import { hashToken } from "../platform/tokens.ts";
+import { accessFor } from "./checker.ts";
+import { knownByName } from "./readers.ts";
 
 /** Access facts for one item or one existing subscription. */
 export interface SubscriptionFacts {
@@ -40,13 +44,42 @@ export function maySubscribe(
   }
 }
 
-/** Restrict an account listing before reading definitions. The live audience also checks opt-outs. */
-export function ownOrAddressed(subject: UserSubject) {
-  return or(
-    eq(subscriptions.ownerId, subject.userId),
-    sql`${subscriptions.spec}->'people' ? ${subject.userId}`,
-    sql`${subscriptions.spec}->'groups' ?| ${sql.param([...subject.groupIds])}::text[]`,
-  );
+/** Addressing is independent of opting out, so Account can offer receiving again. */
+export function addressed(subject: UserSubject) {
+  return sql<boolean>`(${subscriptions.spec}->'people' ? ${subject.userId} or ${subscriptions.spec}->'groups' ?| ${sql.param([...subject.groupIds])}::text[])`;
+}
+
+/** Search, resolving saved choices and validation all use these predicates. */
+export async function nameable(
+  db: Executor,
+  subject: UserSubject,
+  facts: SubscriptionFacts & { collectionId: string },
+) {
+  const others = maySubscribe(subject, "others", facts);
+  const checker = accessFor({ db }, subject);
+  const known = others ? await knownByName(checker, facts.collectionId) : new Set<string>();
+  const shared = [...subject.groupIds].filter((id) => id !== EVERYONE_GROUP_ID);
+  return {
+    people: and(
+      eq(users.active, true),
+      others && checker.isAdmin
+        ? undefined
+        : or(
+            eq(users.id, subject.userId),
+            others
+              ? exists(
+                  db
+                    .select({ userId: memberships.userId })
+                    .from(memberships)
+                    .where(
+                      and(eq(memberships.userId, users.id), inIds(memberships.groupId, shared)),
+                    ),
+                )
+              : undefined,
+          ),
+    ),
+    groups: known === "all" ? undefined : inIds(groups.id, [...known]),
+  };
 }
 
 /** A bearer can stop just this delivery's subscription for its original recipient. */
@@ -104,6 +137,6 @@ export async function deliveryPerson(db: Executor, person: UserSubject) {
     })
     .from(users)
     .where(eq(users.id, person.userId));
-  if (!row || !row.active || row.email !== person.email) return null;
+  if (!row?.active || row.email !== person.email) return null;
   return { userId: person.userId, name: person.name, address: deliveryAddress(row) };
 }

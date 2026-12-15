@@ -1552,8 +1552,12 @@ and links to reports can include sensitive filter values.
 Choose **Subscribe** in the **More** menu of a saved question or a
 dashboard. Check the tab and filters before saving. Anyone who can open
 the item may subscribe themselves. Editors may choose other people and
-groups. Membership is read at sending time, once per active person even
-if groups overlap.
+groups by the start of a name. Editors can name people who share a
+group with them other than Everyone. They can name their own groups
+and groups named in the collection's audience. Administrators may
+choose any active person or group. Membership is read at sending time,
+once per active person even if groups overlap. Remove unavailable
+recipients when editing.
 
 An address entered by an administrator reserves it for account sign-in
 and recovery. Reports and test messages also require use of that address
@@ -1577,7 +1581,12 @@ Use **Account → Subscriptions** for results, changes and **Send now**.
 Administrators can manage everyone's schedules under **Admin →
 Subscriptions**. **Stop** ends the subscription for everyone.
 **Stop receiving** affects just that person's copy, including through a
-group. The link works signed out. Undo requires that recipient's session.
+group. The link opens a confirmation page and works signed out for
+as long as the subscription and recipient remain. Changing the
+installation key leaves links working because Novi looks them up by
+hash. Both stop endpoints share a limit of 60 requests per minute per
+network address. Only the signed-in recipient can undo the stop,
+from the confirmation page or **Receive again** in Account.
 
 ### Times, outages and limits
 
