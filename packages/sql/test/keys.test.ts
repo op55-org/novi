@@ -132,6 +132,14 @@ function cases(d: EngineDescriptor) {
   return rows;
 }
 
+// The live type proof follows the stored equality; key-values exercises
+// it across a change of physical type.
+function comparison(sql: string) {
+  const on = sql.split(" ON ").pop() ?? "";
+  const guard = on.search(/ AND (?:CASE WHEN pg_catalog.pg_typeof|\(typeof\()/);
+  return guard < 0 ? on : on.slice(1, guard);
+}
+
 forEachDialect((d) => {
   dialectTest(
     "covers every key declaration and rechecks a resolved join against the compiling dialect",
@@ -166,13 +174,17 @@ forEachDialect((d) => {
       const options = { reportTimeZone: "UTC", weekStart: 1 } as const;
       const resolved = resolve(query, metadataFrom(tables));
       expect(resolved.diagnostics).toEqual([]);
-      const statement = compile(resolved, dialect, options).request.text;
-      expect(statement.split(" ON ").pop()).toBe(
-        d.keys.text(
-          `t0.${dialect.quoteIdentifier("ref")}`,
-          `t1.${dialect.quoteIdentifier("code")}`,
-        ),
-      );
+      if (keyMatch(column, other, dialect.keyTypes)) {
+        const statement = compile(resolved, dialect, options).request.text;
+        expect(comparison(statement)).toBe(
+          d.keys.text(
+            `t0.${dialect.quoteIdentifier("ref")}`,
+            `t1.${dialect.quoteIdentifier("code")}`,
+            d.types.text,
+            d.types.text,
+          ),
+        );
+      } else expect(() => compile(resolved, dialect, options)).toThrow(/exactly/);
       // Even a plan resolved under a different engine's rules cannot write an unsafe comparison.
       other.baseType = "float";
       other.databaseType = d.types.double;
@@ -282,16 +294,17 @@ forEachEngine(({ engines, descriptor: d, it }) => {
           const sql =
             a.base === "decimal" && b.base === "integer" && d.keys.decimalToInteger
               ? d.keys.decimalToInteger(l, r)
-              : a.group === "text"
-                ? d.keys.text(l, r)
+              : a.group === "text" || d.keys.binaryStorage
+                ? d.keys.text(l, r, a.type, b.type)
                 : `${l} = ${r}`;
           const rows = await engine
             .raw(request.text, request.params, request.kinds)
             .catch((error: unknown) => String(error));
 
-          const on = request.text.split(" ON ").pop();
-          if (a.base === "float") expect.soft(on, name).toContain(`) AND (${l} >`);
-          if (on?.startsWith("((") && a.group !== "text") {
+          const on = comparison(request.text);
+          if (a.base === "float") expect.soft(on, name).toContain(`) AND (${r} >`);
+          if (d.keys.binaryStorage && a.base === "float") expect.soft(on, name).toContain(sql);
+          else if (on?.startsWith("((") && a.group !== "text" && !d.keys.binaryStorage) {
             expect.soft(on.startsWith(`((${sql}) AND `), name).toBe(true);
           } else expect.soft(on, name).toBe(sql);
           const expected = Array.from({ length: 5 }, (_, at) => {
@@ -332,7 +345,7 @@ forEachEngine(({ engines, descriptor: d, it }) => {
               ...options,
               questions: { codes: { type: "structured", resolved: inner } },
             });
-            expect(request.text).toContain(`ON t0.k0 = t2.${quote(key.name)}`);
+            expect(comparison(request.text)).toBe(`t0.k0 = t2.${quote(key.name)}`);
             const rows = await engine.raw(request.text, request.params, request.kinds);
             expect(rows.find((r) => Number(r[0]) === 1)?.map(Number)).toEqual([1, 1]);
           }

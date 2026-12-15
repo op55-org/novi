@@ -525,6 +525,24 @@ export const duckdb: Dialect = {
     { baseType: "date", pattern: "DATE", group: "day" },
     { baseType: "boolean", pattern: "BOOLEAN", group: "flag" },
   ],
+  // typeof binds to a constant before the join is planned. Use only
+  // bound values for reported type names, including decimal parameters.
+  keyGuard(left, right, field, key) {
+    const name = (type: string | null) =>
+      param(
+        (type ?? "")
+          .toUpperCase()
+          .replace(/,\s+/g, ",")
+          .replace(/^TIMESTAMPTZ$/, "TIMESTAMP WITH TIME ZONE"),
+        "text",
+      );
+    return sql`(typeof(${left}) = ${name(field.databaseType)} AND typeof(${right}) = ${name(key.databaseType)})`;
+  },
+  keyEquality: (left, right, field) =>
+    field === "datetime" || field === "date"
+      ? sql`((${left} = ${right}) AND ISFINITE(${right}))`
+      : undefined,
+  keyText: (left, right) => sql`${left} COLLATE "binary" = ${right} COLLATE "binary"`,
   textOrderTotal: true,
   // A blob compares by its bytes; a cast to text keeps a column's collation (`NOCASE`, `NFC`).
   textBytes: { order: (text) => sql`encode(CAST(${text} AS VARCHAR))` },

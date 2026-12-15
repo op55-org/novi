@@ -98,10 +98,11 @@ export const DUCKDB: EngineDescriptor = {
   schema: "main",
   instances: [{ name: "duckdb", open }],
   keys: {
+    index: { explain: "EXPLAIN ANALYZE", analyze: "ANALYZE", read: /Index Scan/ },
     doubles: true,
     numbers: "whole",
     separate: ["UHUGEINT"],
-    text: (a, b) => `encode(CAST(${a} AS VARCHAR)) = encode(CAST(${b} AS VARCHAR))`,
+    text: (a, b) => `${a} COLLATE "binary" = ${b} COLLATE "binary"`,
     folded: "VARCHAR COLLATE NOCASE",
     other: { time: "TIME", binary: "BLOB", unknown: "INTERVAL", json: "JSON" },
   },

@@ -200,9 +200,15 @@ export const POSTGRES: EngineDescriptor = {
     { name: "postgres (server)", open: openServer },
   ],
   keys: {
+    index: {
+      explain: "EXPLAIN",
+      analyze: "ANALYZE",
+      read: /Index (Only )?Scan using ix_key/,
+      merge: true,
+    },
     doubles: true,
     numbers: "exact",
-    text: (a, b) => `(${a} COLLATE "default" = ${b} AND ${a} COLLATE "C" = ${b})`,
+    text: (a, b) => `${a} COLLATE "pg_catalog"."default" = ${b}`,
     decimalToInteger: (a, b) =>
       `CASE WHEN ${a} BETWEEN -9223372036854775808 AND 9223372036854775807 AND TRUNC(${a}) = ${a} THEN CAST(${a} AS BIGINT) END = ${b}`,
     other: { time: "time", binary: "bytea", unknown: "interval", json: "json" },

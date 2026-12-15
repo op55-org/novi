@@ -148,6 +148,13 @@ const functions: Record<string, FunctionWriter> = {
 /** Text with the connection's case folding, for matching that ignores case. */
 const fold = (text: Sql): Sql => sql`NOVI_FOLD(${text})`;
 
+// Unary + strips affinity without changing the stored value. The first
+// comparison serves the index: equal storage values already agree under
+// the common affinity, and SQLite compares integers to reals numerically.
+function storedEquality(field: Sql, key: Sql): Sql {
+  return sql`((${field} COLLATE BINARY = ${key}) AND (+${field} COLLATE BINARY = +${key}))`;
+}
+
 export const sqlite: Dialect = {
   id: "sqlite",
   displayName: "SQLite",
@@ -334,7 +341,11 @@ export const sqlite: Dialect = {
     { baseType: "date", pattern: "DATE|TEXT", group: "day" },
     { baseType: "datetime", pattern: "DATETIME|TIMESTAMP", group: "datetime" },
   ],
-  keyText: (field, key) => sql`${field} COLLATE BINARY = ${key}`,
+  keyText: storedEquality,
+  keyEquality: (field, key, base) => {
+    const equal = storedEquality(field, key);
+    return base === "float" ? sql`(${equal} AND (${key} > -9e999 AND ${key} < 9e999))` : equal;
+  },
   textOrderTotal: true,
   // `BINARY` compares the bytes of the text, whatever the column's collation (`NOCASE`, `RTRIM`).
   textBytes: { order: (text) => sql`CAST(${text} AS TEXT) COLLATE BINARY` },

@@ -33,11 +33,15 @@ export interface EngineDescriptor {
   types: ColumnTypes;
   /** Independent expectations for stored-column joins, including the SQL for text. */
   keys: {
+    /** Where an ordinary index supports a join lookup, how to see it in the plan. */
+    index?: { explain: string; analyze: string; read: RegExp; merge?: boolean };
     doubles?: boolean;
     /** A time column required on every row, named by the engine. */
     requiredTime?: string;
     decimalToInteger?: (left: string, right: string) => string;
-    text(left: string, right: string): string;
+    text(left: string, right: string, fieldType?: string, keyType?: string): string;
+    /** Any declared type can hold text under the column's collation. */
+    binaryStorage?: boolean;
     numbers: "exact" | "whole" | "signed" | "separate";
     /** A column whose own collation ignores case. */
     folded?: string;

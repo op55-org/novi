@@ -63,9 +63,11 @@ export const SQLITE: EngineDescriptor = {
   instances: [{ name: "sqlite", open }],
   // Times are text, as SQLite keeps them.
   keys: {
+    index: { explain: "EXPLAIN QUERY PLAN", analyze: "ANALYZE", read: /SEARCH .*INDEX ix_key/ },
     doubles: true,
     numbers: "whole",
-    text: (a, b) => `${a} COLLATE BINARY = ${b}`,
+    text: (a, b) => `((${a} COLLATE BINARY = ${b}) AND (+${a} COLLATE BINARY = +${b}))`,
+    binaryStorage: true,
     folded: "TEXT COLLATE NOCASE",
     other: { json: "JSON" },
   },

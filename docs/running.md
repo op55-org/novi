@@ -451,6 +451,25 @@ second that its client is still connected (`client_connection_check_interval`).
 On other engines, and older PostgreSQL, a dead server's statements run to
 their own time limit.
 
+### Type changes and indexes for links
+
+Pause questions and scheduled runs that use a column before changing
+its type or collation at the source. Have an administrator sync the data
+model, check the links and run the questions again before relying on
+their answers. **Run fresh** alone uses the types from the last sync.
+A changed type can make a lookup miss, fail or return another row.
+
+For an indexed lookup by text, index the target column in the order
+used for matching.
+
+| Engine | Index |
+| --- | --- |
+| PostgreSQL | A B-tree under the database default. For a column with another collation, index `(code COLLATE "default")`. |
+| DuckDB | An ordinary index on the VARCHAR key with binary ordering. |
+| MariaDB and MySQL | Index the VARCHAR key. Give both columns the same UTF-8 character set and collation. With different orders, conversion can require a scan. |
+| SQLite | A BINARY index, for example `CREATE INDEX accounts_code ON accounts(code COLLATE BINARY)`. |
+| ClickHouse, InfluxDB and Redshift | These joins have no equivalent single-row B-tree lookup. Limit the input where possible. |
+
 ### SQLite
 
 | Setting | Default | Means |
@@ -458,7 +477,10 @@ their own time limit.
 | File on the server that runs Novi | | The full path of the file on Novi's server, such as `/data/files/shop.db`. It must be in a folder [the operator allows](#what-data-sources-may-reach), which the form lists under it; a file on someone's own computer must be copied there, or mounted into Novi's container. |
 | Queries at once (advanced) | 2 | How many queries may read the file at the same time. Each uses a process of its own. |
 
-Novi opens the file read-only, with extensions off.
+Novi opens the file read-only, with extensions off. A key comparison
+uses BINARY even on numeric columns, which can hold text. A NOCASE or
+RTRIM index cannot serve that comparison. Integer and real values match
+only when numerically equal. Text and numbers are distinct.
 
 ### DuckDB
 

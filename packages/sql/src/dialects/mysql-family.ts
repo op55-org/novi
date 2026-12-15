@@ -756,6 +756,16 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
       { baseType: "time", pattern: "time(?:\\(\\d\\))?", group: "time" },
       { baseType: "binary", pattern: "varbinary\\(\\d+\\)", group: "bytes" },
     ],
+    keyText: (left, right, a, b) => {
+      const exact = sql`CAST(CONVERT(${left} USING utf8mb4) AS BINARY) = CAST(CONVERT(${right} USING utf8mb4) AS BINARY)`;
+      // Only a known common order can bind the bare equality. In UTF-8
+      // conversion to utf8mb4 preserves each character, so byte equality
+      // implies equality under even a folding or padding order.
+      const order = (type: string) =>
+        / character set (?:utf8mb[34]|utf8) collate \w+$/i.exec(type)?.[0].toLowerCase();
+      const common = order(a);
+      return common && common === order(b) ? sql`(${left} = ${right} AND ${exact})` : exact;
+    },
     textOrderTotal: false,
     // A binary string compares by its bytes, trailing blanks too (no collation pads it), once the
     // text is in one character set whatever the column's.

@@ -1,5 +1,6 @@
 import type {
   BaseType,
+  FieldOrigin,
   Join,
   KeyTypes,
   NativeSyntax,
@@ -515,10 +516,18 @@ export interface TimeDialect {
 export interface Dialect extends RenderTarget {
   /** Exhaustive groups of stored types the engine can match exactly. */
   keyTypes: KeyTypes;
+  /** Additional proof of the live column types, where the engine can still use a key index. */
+  keyGuard?: (
+    left: Sql,
+    right: Sql,
+    field: { baseType: BaseType; databaseType: string | null },
+    key: { baseType: BaseType; databaseType: string | null },
+    origin?: FieldOrigin,
+  ) => Sql | undefined;
   /** An exact comparison that keeps an implicit conversion off the target key. */
   keyEquality?: (left: Sql, right: Sql, field: BaseType, key: BaseType) => Sql | undefined;
   /** Exact equality where the order by bytes is unnecessary or unavailable. */
-  keyText?: (field: Sql, key: Sql) => Sql;
+  keyText?: (field: Sql, key: Sql, fieldType: string, keyType: string) => Sql;
   /** Its id, as drivers name it (`postgres`, `sqlite`). */
   id: string;
   displayName: string;

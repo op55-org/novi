@@ -1142,6 +1142,19 @@ dialect's test for missing values where needed. A direct comparison that
 has no exact form stops the question. Conversions in a custom column,
 filters and formulas use the expression rules (`compatible`).
 
+Missing values, including infinite PostgreSQL and DuckDB dates and
+timestamps, never match. Where equality makes one presence test enough,
+checking the target lets a left join filter it before merging. SQLite
+compares the storage classes without affinity under BINARY. PostgreSQL
+overrides text collations with the deterministic database default.
+
+The catalog reflects the last sync. A dialect can check live types
+(`keyGuard`). DuckDB checks the bound types and PostgreSQL checks the
+numeric kinds on both sides, so a whole number changed to a double
+cannot match on those paths. Other changes can still give a wrong
+answer or a database error. [Sync after changing a type](running.md#type-changes-and-indexes-for-links)
+before resuming reads.
+
 `@novi/sql` turns a resolved query into SQL and parameters for a dialect.
 
 - It writes generated aliases (`t0`, `c0`) for every table and output

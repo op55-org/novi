@@ -300,9 +300,14 @@ function mysqlShape(rows: unknown[][]): PlanShape {
 
 /** Exact comparisons expected on both products. */
 export const FAMILY_KEYS: EngineDescriptor["keys"] = {
+  index: { explain: "EXPLAIN", analyze: "ANALYZE TABLE", read: /[a-z_]*ref ix_key ix_key/i },
   numbers: "exact",
-  text: (a, b) =>
-    `CAST(CONVERT(${a} USING utf8mb4) AS BINARY) = CAST(CONVERT(${b} USING utf8mb4) AS BINARY)`,
+  text: (a, b, fieldType, keyType) => {
+    const exact = `CAST(CONVERT(${a} USING utf8mb4) AS BINARY) = CAST(CONVERT(${b} USING utf8mb4) AS BINARY)`;
+    return fieldType === keyType && fieldType?.includes("character set utf8")
+      ? `(${a} = ${b} AND ${exact})`
+      : exact;
+  },
   strings: ["old", "three"],
   other: { time: "time", binary: "varbinary(16)", json: "json" },
 };

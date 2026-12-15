@@ -1320,6 +1320,7 @@ present, is the part to compare, for example the type inside a nullable
 wrapper. Mark plain text with `text: true`. Run `pnpm fixtures` so the web
 app's tests use the engine's declarations.
 
+Use `keyGuard` to check live types where the engine can do so cheaply.
 Use `keyText` for exact text equality if the dialect's `textBytes` is
 unsuitable. A shared `storedRead.key` allows raw text equality when both
 columns already use the same exact order. Use `keyEquality` to avoid a
@@ -1330,22 +1331,24 @@ hash join instead of a lookup by an ordinary index.
 
 | Engine | Examples of exact pairs and limits |
 | --- | --- |
-| PostgreSQL | Whole numbers and numerics. A decimal referencing an integer must be integral and fit a bigint before casting. Text and varchar use both the default collation for the index and C for byte equality. UUID matches UUID. Timestamps match within one zone kind. |
-| DuckDB | Integers through HUGEINT, with UHUGEINT separate. Identical decimals and timestamp types. VARCHAR by encoded bytes, UUID by value. |
+| PostgreSQL | Whole numbers and numerics. A decimal referencing an integer must be integral and fit a bigint before casting. Text and varchar use the deterministic database default, overriding both column orders. UUID matches UUID. Timestamps match within one zone kind. |
+| DuckDB | Integers through HUGEINT, with UHUGEINT separate. Identical decimals and timestamp types. VARCHAR under explicit binary order, UUID by value. |
 | SQLite | Integer with integer, text under BINARY, dates by stored value. A NOCASE or RTRIM index cannot serve the BINARY comparison. |
 | ClickHouse | Separate signed and unsigned widths through 128 bits, 256-bit types separately. Identical decimals and datetimes. String by bytes, UUID by value. |
 | InfluxDB | Int64 and UInt64 separately. Strings and tags by value. Identical time types at nanosecond precision. No floating keys because the total order separates the two signs of zero. |
-| MariaDB and MySQL | Whole numbers and decimals. Text and varchar in the same unpadded binary collation compare directly. Other text compares as binary after conversion to utf8mb4. DATETIME and TIMESTAMP stay separate, including precision. |
+| MariaDB and MySQL | Whole numbers and decimals. Text and varchar in the same unpadded binary collation compare directly. Other text compares as binary after conversion to utf8mb4. Under a common UTF-8 order, ordinary equality also serves the index. DATETIME and TIMESTAMP stay separate, including precision. |
 | Redshift | Whole numbers, identical decimals and identical timestamp types. VARCHAR needs case-sensitive equality and equal byte lengths to preserve trailing spaces. |
 
 Only like 64-bit doubles on PostgreSQL, DuckDB, SQLite, ClickHouse and
-Redshift qualify as floating keys. The field must be finite. Dates and
-datetimes, mixed numeric and floating types, and JSON are excluded.
+Redshift qualify as floating keys. The field must be finite. A day against a date and time, mixed numeric and floating types, and JSON are excluded.
 MySQL and Redshift declarations need verification against those servers.
 
 Give the engine independent expectations in its test descriptor. The
 shared `packages/sql/test/keys.test.ts` makes two tables and tries the
 cross product through both kinds of join, checking the SQL and the rows.
+An engine that refuses text must also refuse to compile a lookup
+resolved under another engine's text rules. For engines with a lookup
+index, declare how `key-plans.test.ts` can recognize it.
 Cover the driver's type spellings, wrappers, collations, numeric limits,
 values that become equal when rounded, blanks, and missing values. Add
 a row even for a type whose every pair must be refused.

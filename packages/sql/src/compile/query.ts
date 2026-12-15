@@ -905,6 +905,7 @@ export class QueryCompiler {
         key.keyValue ?? storedColumn(key),
         target,
         `stages[${stage.index}]`,
+        via.key.field,
       );
       joins.push(sql`LEFT JOIN ${item.sql} ON ${on}`);
     }
