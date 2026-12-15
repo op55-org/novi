@@ -1542,8 +1542,8 @@ A relay can require the From address to belong to the signed-in account.
 Check its sending limits and configure authentication and signing for
 your domain there. Novi omits the one-click headers when the site URL
 uses HTTP. With HTTPS, allow inbound POST requests to `/unsubscribe`
-and have the relay include
-both list headers in its DKIM signature. Keep query strings and request
+and have the relay include both list headers in its DKIM signature.
+Keep query strings and request
 bodies out of proxy logs. The one-click POST contains a bearer secret
 and links to reports can include sensitive filter values.
 
@@ -1565,11 +1565,12 @@ at setup, invitation acceptance or password sign-in, or a matching
 address from sign-in through a provider that Novi trusts. A provider's
 unverified address alone is insufficient. A replacement address waits
 for fresh evidence. People upgrading with an existing account should
-sign in again. This establishes account use, not proof of mailbox control.
+sign in again. This establishes account use. It does not prove who
+controls the mailbox.
 
 Each person gets their own view of the live item as it is read for
-them. Edits between recipients can appear in later copies. The relay and mailbox
-receive the recipient's address, item name and filter values, the
+them. Edits between recipients can appear in later copies. The relay
+and mailbox receive the recipient's address, item name and filter values, the
 owner's name, card text, inline chart pictures, table excerpts, links
 and any requested CSV. The CSV can contain all the rows they may
 download. A file over a limit is omitted with a note. No remote image
@@ -1631,11 +1632,12 @@ original item and requester even if the subscription changed or ended.
 arrives, Novi retries once with the same Message-ID. An unconfirmed
 message may have arrived. Sending again manually may produce duplicates.
 Novi reuses one connection for the sending while the relay keeps it open.
- A server that takes
-over a job skips completed deliveries. If the first server stopped after
-the relay accepted a message but before it recorded that fact, the
-successor sends it again with the same Message-ID. A duplicate is
-possible because missing a report would be worse.
+
+A server that takes over a job skips completed deliveries. If the first
+server stopped after the relay accepted a message but before it recorded
+that fact, the successor uses the same Message-ID for the retry. If the
+retry is interrupted too, the result stays unconfirmed. Novi allows one
+possible duplicate to reduce the chance of missing a report.
 
 ## Public links
 
