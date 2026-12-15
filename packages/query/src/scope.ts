@@ -12,9 +12,9 @@ import type {
 } from "@novi/core";
 import { foreignKeyOf, tableColumn, underlyingColumn } from "./columns.ts";
 import { columnLabel, foreignKeyLabel, humanize } from "./display.ts";
+import { type KeyColumn, keyField, keyMatch } from "./keys.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import type { ResolvedQuery, ResolvedStage, ScopeColumn } from "./resolved.ts";
-import { compatible } from "./types.ts";
 
 /**
  * Scopes: the columns that may be used at a point of a query, grouped by
@@ -46,6 +46,8 @@ export interface ScopeEntry {
   /** Its display name with where it comes from ("Product → Category"). */
   label: string;
   baseType: BaseType;
+  /** The stored type for pairing columns of a join. */
+  stored?: KeyColumn | undefined;
   semanticType: string | null;
   /** `details` columns are offered but left out of a table's default columns. */
   visibility: "visible" | "details";
@@ -111,13 +113,15 @@ export function scopeOf(
       },
     ];
   }
+  const inJoins = typeof point === "object" && point.clause === "joins";
+  const offer = (column: ScopeColumn) => entry(column, inJoins ? metadata : undefined);
   const source = resolved.source;
   const inputOffered = stageIndex > 0 || source.type !== "table" || offered(source.relation);
   const groups: ScopeGroup[] = [
     {
       kind: "input",
       displayName: inputName(resolved, stage),
-      columns: inputOffered ? stage.inputColumns.flatMap(entry) : [],
+      columns: inputOffered ? stage.inputColumns.flatMap(offer) : [],
     },
   ];
   const joinLimit =
@@ -128,11 +132,11 @@ export function scopeOf(
       kind: "join",
       displayName: join.columns[0]?.prefix ?? humanize(join.alias),
       join: join.alias,
-      columns: join.columns.flatMap(entry),
+      columns: join.columns.flatMap(offer),
     });
   }
-  if (stageIndex === 0 && inputOffered) groups.push(...viaGroups(stage, metadata, offered));
-  const inJoins = typeof point === "object" && point.clause === "joins";
+  if (stageIndex === 0 && inputOffered)
+    groups.push(...viaGroups(stage, metadata, offered, resolved.keyTypes, offer));
   if (!inJoins) {
     const customLimit =
       typeof point === "object" && point.clause === "custom" ? point.index : stage.custom.length;
@@ -169,11 +173,12 @@ function inputName(resolved: ResolvedQuery, stage: ResolvedStage): string {
   return "Source";
 }
 
-function entry(column: ScopeColumn): ScopeEntry[] {
+function entry(column: ScopeColumn, metadata?: MetadataProvider): ScopeEntry[] {
   if (column.visibility === "hidden") return [];
   return [
     {
       ref: column.ref,
+      ...(metadata ? { stored: keyField(column, metadata) } : {}),
       name: column.name,
       displayName: column.displayName,
       label: columnLabel(column),
@@ -239,6 +244,8 @@ function viaGroups(
   stage: ResolvedStage,
   metadata: MetadataProvider,
   offered: (relation: RelationInfo) => boolean,
+  types: MetadataProvider["keyTypes"],
+  offer: (column: ScopeColumn) => ScopeEntry[],
 ): ScopeGroup[] {
   const groups: ScopeGroup[] = [];
   for (const { column: key, target } of followedKeys(stage, metadata)) {
@@ -247,10 +254,11 @@ function viaGroups(
     if (!relation || !offered(relation)) continue;
     // A key the resolver would refuse to follow is not offered: one whose column is gone, or holds another kind of value.
     const referred = relation.columns.find((info) => info.name === target.column);
-    if (!referred || !compatible(key.baseType, referred.baseType)) continue;
+    const field = keyField(key, metadata);
+    if (!field || !referred || !keyMatch(field, referred, types)) continue;
     const prefix = foreignKeyLabel(key.displayName);
     const columns = relation.columns.flatMap((info) =>
-      entry(
+      offer(
         tableColumn(
           info,
           relation,
