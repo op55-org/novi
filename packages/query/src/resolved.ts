@@ -18,6 +18,7 @@ import type {
 } from "@novi/core";
 import type { Diagnostic } from "./diagnostics.ts";
 import type { FunctionDef, FunctionRegistry } from "./functions/registry.ts";
+import type { JoinColumn } from "./keys.ts";
 
 /**
  * The resolved form of a structured query: every reference bound to the
@@ -129,7 +130,7 @@ export interface ResolvedCall extends Typed {
   kind: "call";
   fn: FunctionDef;
   /** Equality of two stored columns inside a join. Filters retain expression semantics. */
-  keyPair?: [ColumnInfo, ColumnInfo];
+  keyPair?: [JoinColumn, JoinColumn];
   args: ResolvedExpr[];
   options: Record<string, Json>;
   /** Whether an aggregate call is inside (or is) this expression. */
@@ -176,6 +177,8 @@ export interface ResolvedNamed {
 }
 
 export interface ResolvedJoin {
+  /** This join runs over transferred values. */
+  combined?: boolean;
   alias: string;
   strategy: Join["strategy"];
   source: ResolvedRelation;

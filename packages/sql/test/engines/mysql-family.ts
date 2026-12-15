@@ -300,6 +300,7 @@ function mysqlShape(rows: unknown[][]): PlanShape {
 
 /** Exact comparisons expected on both products. */
 export const FAMILY_KEYS: EngineDescriptor["keys"] = {
+  changedGroups: ["tinyint(1)"],
   index: { explain: "EXPLAIN", analyze: "ANALYZE TABLE", read: /[a-z_]*ref ix_key ix_key/i },
   numbers: "exact",
   text: (a, b, fieldType, keyType) => {

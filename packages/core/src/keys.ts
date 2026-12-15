@@ -8,7 +8,12 @@ export function keyClassification(column: KeyColumn, types: KeyTypes | undefined
   const { baseType, databaseType } = column;
   if (!types) {
     if (["integer", "string", "date", "boolean"].includes(baseType))
-      return { group: baseType, text: baseType === "string", identity: undefined };
+      return {
+        losesKeyOnGrouping: false,
+        group: baseType,
+        text: baseType === "string",
+        identity: undefined,
+      };
     return;
   }
   if (!databaseType) return;
@@ -18,6 +23,7 @@ export function keyClassification(column: KeyColumn, types: KeyTypes | undefined
     if (match)
       return {
         group: rule.group,
+        losesKeyOnGrouping: rule.losesKeyOnGrouping,
         text: !!rule.text,
         identity: rule.identical ? (match[1] ?? match[0]) : undefined,
       };

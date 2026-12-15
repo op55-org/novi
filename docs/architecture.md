@@ -1139,8 +1139,15 @@ milliseconds. The dialect can keep a conversion on the referencing field
 (`keyEquality`) or specify exact text equality (`keyText`). Otherwise
 text uses the dialect's byte order and other pairs use equality with the
 dialect's test for missing values where needed. A direct comparison that
-has no exact form stops the question. Conversions in a custom column,
-filters and formulas use the expression rules (`compatible`).
+has no exact form stops the question. A saved SQL question supplies the
+reported database type for each output. An unknown type stops the match.
+Selections and identity aliases keep the source type through nested
+questions. A grouping keeps a link only if grouping preserves the key.
+The compiler carries the original value alongside its display value
+through these steps and omits it from the final result. Unit changes,
+bins and groupings that merge distinct stored keys lose the link.
+A calculated output is marked so an explicit conversion can use the
+expression rules (`compatible`) even through another question.
 
 Missing values, including infinite PostgreSQL and DuckDB dates and
 timestamps, never match. Where equality makes one presence test enough,
@@ -3270,6 +3277,12 @@ each chosen to hold every value of the column exactly:
 | Time of day | `TIME`, floored likewise | As above |
 | Binary | Its placeholder text, as a result shows it (`<12 bytes>`) | |
 | Anything else (JSON, an identifier, a list) | Its text, passed through, never compared | |
+
+When matching columns across inputs, the builder first admits the
+kinds guaranteed by transfer (whole numbers, plain text, booleans and
+dates, each with its own kind). The rest is resolved and compiled again
+using the loaded types and the combining engine's comparison groups.
+A saved question on another source follows the same checks as a table.
 
 A value the column's type cannot hold (a date that is no day: a 13th
 month, 30 February, an hour of 25, a 60th second; a time of day may be

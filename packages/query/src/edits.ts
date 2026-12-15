@@ -26,7 +26,7 @@ import {
   structuredQuerySchema,
 } from "@novi/core";
 import { z } from "zod";
-import { foreignKeyOf } from "./columns.ts";
+import { describedColumn, foreignKeyOf } from "./columns.ts";
 import { type Diagnostic, parsePath } from "./diagnostics.ts";
 import { exprText, humanize } from "./display.ts";
 import { sameExpr } from "./equal.ts";
@@ -468,13 +468,15 @@ export function joinCondition(
 ): ((alias: string) => Expr) | undefined {
   const resolved = resolve(query, context.metadata, context).stages[stage];
   if (!resolved || !stageAt(query, stage)) return undefined;
-  const metadata = context.metadata;
+  const metadata = context.keyTypes
+    ? { ...context.metadata, keyTypes: context.keyTypes }
+    : context.metadata;
   const joined = joinedColumns(source, metadata, query.datasourceId);
   const input = resolved.inputColumns.filter((column) => column.visibility !== "hidden");
   const pairs = new Map<string, { left: Expr; right: string }>();
   const add = (left: ScopeColumn, right: JoinedColumn) => {
     const field = keyField(left, metadata);
-    if (field && right.info && keyMatch(field, right.info, context.keyTypes ?? metadata.keyTypes))
+    if (field && right.info && keyMatch(field, right.info, metadata.keyTypes))
       pairs.set(JSON.stringify([left.ref, right.name]), { left: left.ref, right: right.name });
   };
 
@@ -538,16 +540,20 @@ function joinedColumns(
   const question = metadata.question(source.questionId);
   return (question?.columns ?? []).map((column) => {
     const field = column.field;
-    const info =
-      field && field.datasourceId === undefined
-        ? metadata
-            .table({ schema: field.schema, table: field.table })
-            ?.columns.find((candidate) => candidate.name === field.column)
-        : undefined;
+    const info = keyField(
+      describedColumn(
+        column,
+        0,
+        { kind: "source" },
+        { type: "column", name: column.name },
+        column.name,
+      ),
+      metadata,
+    );
     return {
       name: column.name,
       field,
-      info: column.unit || column.binning ? undefined : info,
+      info,
       key: field && !field.via ? (info?.foreignKey ?? undefined) : undefined,
     };
   });

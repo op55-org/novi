@@ -1071,6 +1071,7 @@ export const influxdb: Dialect = {
     { baseType: "date", pattern: "Utf8", group: "day" },
     {
       baseType: "datetime",
+      losesKeyOnGrouping: true,
       pattern: "Timestamp\\(ns(?:, [^)]*)?\\)",
       group: "same",
       identical: true,

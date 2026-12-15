@@ -1320,6 +1320,11 @@ present, is the part to compare, for example the type inside a nullable
 wrapper. Mark plain text with `text: true`. Run `pnpm fixtures` so the web
 app's tests use the engine's declarations.
 
+Declare `losesKeyOnGrouping` for a type whose displayed value can
+merge distinct keys, such as nanoseconds read as milliseconds or an
+integer read as true or false. Test an identity alias and repeated
+groupings through saved questions as well as a direct match.
+
 Use `keyGuard` to check live types where the engine can do so cheaply.
 Use `keyText` for exact text equality if the dialect's `textBytes` is
 unsuitable. A shared `storedRead.key` allows raw text equality when both

@@ -84,6 +84,8 @@ export const queryColumnSchema = z.object({
   field: fieldOriginSchema.optional(),
   /** How values are written, from the field's metadata. */
   display: fieldDisplaySchema.optional(),
+  /** A formula chosen by the author, distinct from a raw output of unknown type. */
+  calculated: z.literal(true).optional(),
   /** The type as the database names it, where known. */
   databaseType: z.string().optional(),
 });

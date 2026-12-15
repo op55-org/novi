@@ -350,6 +350,73 @@ forEachEngine(({ engines, descriptor: d, it }) => {
             expect(rows.find((r) => Number(r[0]) === 1)?.map(Number)).toEqual([1, 1]);
           }
         }
+        if (i === j && match) {
+          const alias = { type: "custom", name: "alias" } as const;
+          const identity = resolve(
+            q({
+              custom: [
+                { name: "pass", expr: col(field.name) },
+                { name: alias.name, expr: { type: "custom", name: "pass" } },
+              ],
+              fields: [alias, col("label")],
+            }),
+            metadata,
+          );
+          const grouped = {
+            breakouts: ["alias", "label"].map((key) => ({ name: key, expr: col(key) })),
+          };
+          const saved = (name: string, inner: typeof identity) => ({
+            ...metadataFrom(tables, { [name]: { name, columns: outputColumns(inner) } }),
+            keyTypes: engine.dialect.keyTypes,
+          });
+          const source = (questionId: string) => ({ type: "question" as const, questionId });
+          const once = resolve(
+            { ...q(grouped), source: source("identity") },
+            saved("identity", identity),
+          );
+          const twice = resolve({ ...q(grouped), source: source("once") }, saved("once", once));
+          const questions = {
+            identity: { type: "structured", resolved: identity },
+            once: { type: "structured", resolved: once },
+            twice: { type: "structured", resolved: twice },
+          } as const;
+          for (const id of ["identity", "twice"] as const) {
+            const over = saved(id, questions[id].resolved);
+            const query = {
+              ...q({ fields: [col("label"), col("label", { via: ["alias"] })] }),
+              source: source(id),
+            };
+            const outer = resolve(query, over);
+            const changed = id === "twice" && !!d.keys.changedGroups?.includes(a.type);
+            expect(
+              scope(query, 0, "fields", over).some((g) => g.via?.[0] === "alias"),
+              name,
+            ).toBe(!changed);
+            if (changed) {
+              expect(outer.diagnostics[0]?.message).toMatch(/exactly/);
+              continue;
+            }
+            const { request, columns } = compile(outer, engine.dialect, { ...options, questions });
+            expect(columns).toHaveLength(2);
+            expect(request.text).toContain("LEFT JOIN");
+            if (a.group === "uuid") expect.soft(request.text, name).toContain("t0.k0 = ");
+            const rows = await engine
+              .raw(request.text, request.params, request.kinds)
+              .catch((error: unknown) => String(error));
+            const expected = Array.from({ length: 5 }, (_, at) => [
+              at + 1,
+              a.values[at] == null ? null : at + 1,
+            ]);
+            expect
+              .soft(
+                typeof rows === "string"
+                  ? rows
+                  : rows.map((row) => row.map((v) => (v === null ? null : Number(v)))).sort(),
+                name,
+              )
+              .toEqual(expected);
+          }
+        }
         field.foreignKey = null;
       }
     expect(mismatches).toEqual([]);

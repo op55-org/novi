@@ -194,6 +194,8 @@ export const keyTypesSchema = z.array(
     pattern: z.string(),
     group: z.string(),
     identical: z.boolean().optional(),
+    /** Grouping the displayed value can collapse different stored keys. */
+    losesKeyOnGrouping: z.boolean().optional(),
     text: z.boolean().optional(),
   }),
 );

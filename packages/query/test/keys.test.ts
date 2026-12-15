@@ -105,3 +105,54 @@ it("loads a joined question's stored types before offering matches", () => {
   expect(sides?.fits(left, right)).toBe(false);
   expect(resolve(query, metadata).diagnostics[0]?.message).toMatch(/exactly/);
 });
+
+it("checks SQL output types and transferred saved columns in scope and resolution", () => {
+  const known = [
+    { baseType: "integer" as const, pattern: "bigint|int8", group: "whole" },
+    { baseType: "float" as const, pattern: "float8", group: "double" },
+  ];
+  const id = column("ref", "integer", { databaseType: "bigint" });
+  const join = {
+    alias: "q",
+    source: { type: "question", questionId: QUESTION },
+    strategy: "left",
+    on: call("=", [col("ref"), col("code", { join: "q" })]),
+  } as const;
+  const query = ordersQuery({ joins: [join] });
+  for (const other of [false, true]) {
+    for (const type of ["float8", "int8", undefined]) {
+      const code = {
+        name: "code",
+        displayName: "Code",
+        kind: "raw" as const,
+        role: "dimension" as const,
+        baseType: type === "float8" ? ("float" as const) : ("integer" as const),
+        databaseType: type,
+        ...(other ? { field: { schema: "public", table: "codes", column: "code" } } : {}),
+      };
+      const metadata = {
+        ...metadataFrom([{ ...orders, columns: [id] }], {
+          [QUESTION]: {
+            name: "Codes",
+            columns: [code],
+            ...(other ? { datasourceId: "elsewhere" } : {}),
+          },
+        }),
+        source: () => ({ name: "Elsewhere", table: () => undefined }),
+        keyTypes: known,
+      };
+      const sides = joinSides(query, 0, { index: 0 }, { metadata });
+      const left = sides?.left[0]?.columns[0],
+        right = sides?.right[0];
+      if (!left || !right) throw Error("missing side");
+      const fits = type === "int8" || (other && type === undefined);
+      expect.soft(sides?.fits(left, right), JSON.stringify({ type, other })).toBe(fits);
+      const resolved = resolve(query, metadata);
+      if (!fits)
+        expect
+          .soft(resolved.diagnostics[0]?.message ?? "")
+          .toMatch(/cannot be matched exactly.*custom column/);
+      else expect(resolved.diagnostics).toEqual([]);
+    }
+  }
+});

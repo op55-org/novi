@@ -1,10 +1,11 @@
-import { type ColumnInfo, type FieldOrigin, parseTime } from "@novi/core";
+import { type FieldOrigin, parseTime } from "@novi/core";
 import {
   type Diagnostic,
   type DiagnosticCode,
   expandCall,
   expansionBuilder,
   type FunctionRegistry,
+  type JoinColumn,
   keyMatch,
   type ResolvedCall,
   type ResolvedExpr,
@@ -48,8 +49,8 @@ export class Statement {
 
   /** Recheck the pair against the dialect actually writing this statement. */
   match(
-    field: ColumnInfo,
-    key: ColumnInfo,
+    field: JoinColumn,
+    key: JoinColumn,
     left: Sql,
     right: Sql,
     path: string,
@@ -60,7 +61,7 @@ export class Statement {
     return guard ? sql`(${equal} AND ${guard})` : equal;
   }
 
-  private equality(field: ColumnInfo, key: ColumnInfo, left: Sql, right: Sql, path: string): Sql {
+  private equality(field: JoinColumn, key: JoinColumn, left: Sql, right: Sql, path: string): Sql {
     const form = keyMatch(field, key, this.dialect.keyTypes);
     const read = this.dialect.storedRead;
     const a = read?.(left, {

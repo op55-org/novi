@@ -63,6 +63,7 @@ export const SQLITE: EngineDescriptor = {
   instances: [{ name: "sqlite", open }],
   // Times are text, as SQLite keeps them.
   keys: {
+    changedGroups: ["DATETIME"],
     index: { explain: "EXPLAIN QUERY PLAN", analyze: "ANALYZE", read: /SEARCH .*INDEX ix_key/ },
     doubles: true,
     numbers: "whole",

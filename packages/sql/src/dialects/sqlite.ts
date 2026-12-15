@@ -339,7 +339,12 @@ export const sqlite: Dialect = {
     { baseType: "string", pattern: ".*(?:CHAR|TEXT|CLOB).*", group: "text", text: true },
     { baseType: "boolean", pattern: "BOOLEAN|BOOL|INTEGER", group: "flag" },
     { baseType: "date", pattern: "DATE|TEXT", group: "day" },
-    { baseType: "datetime", pattern: "DATETIME|TIMESTAMP", group: "datetime" },
+    {
+      baseType: "datetime",
+      pattern: "DATETIME|TIMESTAMP",
+      group: "datetime",
+      losesKeyOnGrouping: true,
+    },
   ],
   keyText: storedEquality,
   keyEquality: (field, key, base) => {

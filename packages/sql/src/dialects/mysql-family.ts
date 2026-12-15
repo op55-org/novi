@@ -745,7 +745,14 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
         group: "text",
         text: true,
       },
-      { baseType: "boolean", pattern: "tinyint\\(1\\)|bit\\(1\\)", group: "same", identical: true },
+      {
+        baseType: "boolean",
+        pattern: "tinyint\\(1\\)",
+        group: "same",
+        identical: true,
+        losesKeyOnGrouping: true,
+      },
+      { baseType: "boolean", pattern: "bit\\(1\\)", group: "same", identical: true },
       { baseType: "date", pattern: "date", group: "day" },
       {
         baseType: "datetime",

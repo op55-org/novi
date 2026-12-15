@@ -42,6 +42,8 @@ export interface EngineDescriptor {
     text(left: string, right: string, fieldType?: string, keyType?: string): string;
     /** Any declared type can hold text under the column's collation. */
     binaryStorage?: boolean;
+    /** Grouped readings which can stand for more than one stored value. */
+    changedGroups?: string[];
     numbers: "exact" | "whole" | "signed" | "separate";
     /** A column whose own collation ignores case. */
     folded?: string;

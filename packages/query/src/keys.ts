@@ -1,5 +1,5 @@
 import type { ColumnInfo, KeyTypes, MetadataProvider } from "@novi/core";
-import { keyMatch } from "@novi/core";
+import { type KeyColumn, keyClassification, keyMatch } from "@novi/core";
 import type { ScopeColumn } from "./resolved.ts";
 import type { ScopeEntry } from "./scope.ts";
 import { compatible } from "./types.ts";
@@ -12,18 +12,56 @@ export function keyField(column: ScopeColumn, metadata: MetadataProvider): Colum
   const { description } = column.read;
   const field = column.field;
   if (!field || field.datasourceId !== undefined || description.unit || description.binning) return;
-  return metadata
+  const source = metadata
     .table({ schema: field.schema, table: field.table })
     ?.columns.find((info) => info.name === field.column);
+  if (
+    source &&
+    description.kind === "breakout" &&
+    (source.baseType !== description.baseType ||
+      keyClassification(source, metadata.keyTypes)?.losesKeyOnGrouping)
+  )
+    return;
+  return source;
 }
 
-/** Columns computed by a question compare as expressions. Direct columns
- * from different sources meet as the values transferred to the combiner. */
-export function joinFits(left: ScopeEntry, right: ScopeEntry, types?: KeyTypes) {
-  if (!left.stored || !right.stored) return compatible(left.baseType, right.baseType);
-  return !!keyMatch(
-    left.stored,
-    right.stored,
-    left.field?.datasourceId || right.field?.datasourceId ? undefined : types,
-  );
+/** A join needs only the comparison type and a name for a diagnostic. */
+export type JoinColumn = KeyColumn & { displayName: string };
+
+/** Identity projections keep their field. Native outputs and materialized
+ * inputs have a reported storage type of their own. Absence of both is
+ * never evidence that the author chose a conversion. */
+export function joinColumn(
+  column: ScopeColumn,
+  metadata: MetadataProvider,
+  combined: boolean,
+): JoinColumn | "calculation" {
+  const { baseType, displayName } = column;
+  const output = column.read.type === "position" ? column.read.description : undefined;
+  if (output?.calculated || output?.kind === "aggregation" || output?.unit || output?.binning)
+    return "calculation";
+  // The first pass over a combined question checks the kinds guaranteed
+  // by transfer. The rest resolves again over the actual loaded columns.
+  if (combined) return { baseType, displayName, databaseType: null };
+  const field = keyField(column, metadata);
+  if (field) return field;
+  const databaseType = output?.databaseType ?? null;
+  if (
+    output?.kind === "breakout" &&
+    keyClassification({ baseType, databaseType }, metadata.keyTypes)?.losesKeyOnGrouping
+  )
+    return { baseType, displayName, databaseType: null };
+  return { baseType, databaseType, displayName };
+}
+
+/** Scope and resolution distinguish an author's calculation from an
+ * unknown column. Only the former uses expression compatibility. */
+export function joinFits(
+  left: Pick<ScopeEntry, "baseType" | "stored">,
+  right: Pick<ScopeEntry, "baseType" | "stored">,
+  types?: KeyTypes,
+) {
+  if (left.stored === "calculation" || right.stored === "calculation")
+    return compatible(left.baseType, right.baseType);
+  return !!(left.stored && right.stored && keyMatch(left.stored, right.stored, types));
 }
