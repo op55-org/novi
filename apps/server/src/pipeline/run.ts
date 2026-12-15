@@ -2232,18 +2232,21 @@ async function executeStatement(
   const person = personOf(context.env, context.spec.kind);
   // Waiting for a place, and for the result's first grant, has its own limit, so neither wait
   // counts against the time of any run waiting on the execution, this one's included.
+  const progress = {
+    onWait: () => control.setState("waiting"),
+    onRun: () => control.setState("running"),
+  };
   const release = await waitingForTurn(
     control.pause,
     own(
       gate.enter(admission(context), {
         signal,
         pause: control.pause,
-        onWait: () => control.setState("waiting"),
+        ...progress,
         waitUntil: context.turnBy,
       }),
     ),
   );
-  control.setState("running");
   // Work a stopped statement leaves running in the engine; the run keeps its place until it ends.
   const lingering: Promise<unknown>[] = [];
   // The pool the statement runs on; it stays open for the run even if the source's settings change.
@@ -2270,8 +2273,7 @@ async function executeStatement(
           pause: control.pause,
           learned: control.learned,
           onLearned: () => claim?.learn(),
-          onWait: () => control.setState("waiting"),
-          onRun: () => control.setState("running"),
+          ...progress,
         },
         async (room): Promise<Attempt<Read>> => {
           const handle = await reach(async () => {

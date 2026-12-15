@@ -10,6 +10,7 @@ export interface StatementLease {
   id: number;
   place?: StatementPlace;
   pipe: Channel<Statements>;
+  begin?(): boolean;
   stop(abort: boolean): Promise<void>;
   release(): void;
 }
@@ -42,14 +43,21 @@ export async function runHosted(
   };
   try {
     // Nothing is sent to a host before its run has its first room.
-    lease = await control.leased(
-      () => acquire(control),
-      (unused) => {
-        unused.place?.giveBack();
-        unused.release();
-      },
-    );
-    control.throwIfStopped();
+    for (;;) {
+      lease = await control.leased(
+        () => acquire(control),
+        (unused) => {
+          unused.release();
+          unused.place?.giveBack();
+        },
+      );
+      control.throwIfStopped();
+      if (lease.begin?.() !== false) break;
+      control.room.defer?.();
+      lease.release();
+      lease = undefined;
+    }
+    lease.place?.started?.();
     const held = lease;
     const { id, pipe } = held;
     control.onStop(() => {

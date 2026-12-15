@@ -61,13 +61,21 @@ export class WaitBudget {
     return this.#left;
   }
 
+  /** Begin a wait. The returned function ends and accounts for it once. */
+  start(): () => void {
+    const from = performance.now();
+    return () => {
+      this.#left = Math.max(0, this.#left - (performance.now() - from));
+    };
+  }
+
   /** Waits for `wait`, spending the time it took. */
   async spend<T>(wait: () => Promise<T>): Promise<T> {
-    const from = performance.now();
+    const end = this.start();
     try {
       return await wait();
     } finally {
-      this.#left = Math.max(0, this.#left - (performance.now() - from));
+      end();
     }
   }
 }
@@ -124,7 +132,7 @@ export interface ServerRoomOptions {
    * batch (`BATCH_BYTES`) unless given.
    */
   ahead?: number | undefined;
-  /** Told while it waits, holding nothing, for its whole limit; and once it has it, or not. */
+  /** Progress changes when room is missing and when the statement can run. */
   onWait?: (() => void) | undefined;
   onRun?: (() => void) | undefined;
 }
@@ -169,6 +177,7 @@ export class ServerRoom implements RunRoom {
   first(): boolean {
     if (this.#hold !== null || this.#released) return true;
     this.#hold = this.#placed().take();
+    if (this.#hold) this.#options.onRun?.();
     return this.#hold !== null;
   }
 
@@ -196,7 +205,7 @@ export class ServerRoom implements RunRoom {
     const { signal, pause, whole, budget } = this.#options;
     const turns = this.#turns;
     const place = this.#placed();
-    if (whole) this.#options.onWait?.();
+    this.#options.onWait?.();
     const resume = pause();
     try {
       if (whole) await budget.spend(() => place.turn(signal, performance.now() + budget.left));
@@ -208,7 +217,6 @@ export class ServerRoom implements RunRoom {
       throw error;
     } finally {
       resume();
-      if (whole) this.#options.onRun?.();
     }
   }
 
@@ -264,12 +272,15 @@ export class ServerRoom implements RunRoom {
     const byDeadline = untilDeadline < budget.left;
     const limit = Math.max(0, Math.min(budget.left, untilDeadline));
     try {
+      this.#options.onWait?.();
       await budget.spend(() => hold.grow(want, signal, performance.now() + limit));
     } catch (error) {
       if (!(error instanceof MemoryRefusal)) throw error;
       if (error.why === "waited" && byDeadline) throw stoppedError("timeout");
       this.#refusal = { again: error.why !== "waited", started: true, error };
       throw error;
+    } finally {
+      this.#options.onRun?.();
     }
   }
 

@@ -296,6 +296,35 @@ describe("a hosted driver", { timeout: 15000 }, () => {
     }
   });
 
+  it("checks for a pending stop again at dispatch, after the first grant", async () => {
+    const cancel = new AbortController();
+    const connection = await registration().connect({}, context);
+    const requests = channel("novi.engine.request");
+    const order: string[] = [];
+    const notice = (event: unknown) => {
+      const { method } = event as { method: string };
+      if (method === "run" || method === "stop") order.push(method);
+    };
+    const room = new RecordingRoom(BATCH_BYTES);
+    const first = room.first.bind(room);
+    room.first = () => {
+      cancel.abort();
+      return first();
+    };
+    try {
+      const earlier = await connection.run({ kind: "ok" }, { ...options(), signal: cancel.signal });
+      requests.subscribe(notice);
+      const later = await connection.run({ kind: "ok" }, { ...options(), runId: "later", room });
+      expect(later.engineId).toBe(earlier.engineId);
+      expect(order).toEqual(["stop", "run"]);
+      expect(room.firsts).toBe(2);
+      await later.batches[Symbol.asyncIterator]().return?.();
+    } finally {
+      requests.unsubscribe(notice);
+      await connection.close();
+    }
+  });
+
   it("includes the client who cancelled when the engine cannot answer its stop", async () => {
     const ends: SourceEngineEnd[] = [];
     const connection = await registration().connect(

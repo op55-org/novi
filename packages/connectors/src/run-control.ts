@@ -86,14 +86,22 @@ export class RunControl {
 
   /** The run's time does not pass while it waits for a source place or its first room. */
   async waitForTurn(turn: Promise<void>): Promise<void> {
-    clearTimeout(this.#timer);
-    const from = Date.now();
+    const resume = this.pause();
     try {
       await turn;
     } finally {
+      resume();
+    }
+  }
+
+  /** Suspend the driver timer during a turn wait. Resume once before starting another. */
+  pause(): () => void {
+    clearTimeout(this.#timer);
+    const from = Date.now();
+    return () => {
       this.#deadline += Date.now() - from;
       if (this.#reason === null && this.#timer !== undefined) this.#arm();
-    }
+    };
   }
 
   #arm(): void {

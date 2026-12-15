@@ -197,8 +197,9 @@ export interface Admission {
 export interface EnterOptions {
   /** Aborted while waiting: give up with `query-cancelled`. */
   signal: AbortSignal;
-  /** Called once if the run has to wait for a place, before it waits. */
+  /** Called when the run queues, including when it returns a place. */
   onWait?: (() => void) | undefined;
+  onRun?: (() => void) | undefined;
   /**
    * When the run's wait for its turn ends, as `performance.now()`, if
    * sooner than `queueWaitMs` from now: a run that already waited (on
@@ -482,6 +483,7 @@ export class RunGate {
     const giveBack = () => {
       const back = held;
       held = undefined;
+      if (back && !released) options.onWait?.();
       back?.();
     };
     const release = () => {
@@ -512,7 +514,24 @@ export class RunGate {
         })
         .finally(resume);
     };
-    return Object.assign(release, { giveBack, take, turns });
+    const waitForStop = (expired: (error: unknown) => void) => {
+      const resume = options.pause?.();
+      const end = turns.start();
+      const timer = setTimeout(() => expired(this.#refusal("source")), turns.left);
+      timer.unref?.();
+      return () => {
+        clearTimeout(timer);
+        end();
+        resume?.();
+      };
+    };
+    return Object.assign(release, {
+      giveBack,
+      take,
+      turns,
+      waitForStop,
+      started: () => options.onRun?.(),
+    });
   }
 
   /** Moves a person's waiting runs, oldest first, to their source while the person has places. */

@@ -1577,19 +1577,36 @@ attempt is made to identify which statement caused the exit.
   driver asks for the key at admission and checks it after opening,
   so a run queued before the exit also runs apart. Neither people nor
   keys go to a child.
-- The ten minutes can expire with a cursor still running apart.
-  If its host ends, or another pool's host ends, the group checks
-  open shared cursors as soon as the server assigns keys. It stops
-  each affected statement in a surviving shared host, including one
-  between pulls. The starter and anyone waiting on it see “This query
-  was stopped. Run the question again.”
+- One starter can be in at most one process of a shared engine on
+  this source and server at once. An opaque token follows overlapping
+  leases. The group counts reservations from before opening until the
+  last cursor and any outstanding stop have ended. A statement for
+  another generation (a settings change or a published copy) waits for
+  the last such reservation. So does a return to sharing when ten
+  minutes expire with a private cursor still open. A wait takes the
+  starter's own time and personal place, and uses neither extra host.
+  The driver rechecks the key before sending work.
+- Setting someone apart never stops work in another process. At most
+  once in ten minutes per source and server, a starter can cost other
+  people statements in one shared process. Only work already there
+  can fail with it, including the answers of runs joined to that work.
+  Signed-in readers see “This data source’s engine was restarted. Run
+  the question again.” with advice if it persists. Visitors see only
+  “This question cannot be shown.” A server restart clears the record.
+- A process with an unanswered stop accepts no more statements.
+  This includes a cursor closed early, a cancellation and a time limit.
+  Admission checks again after taking room, immediately before dispatch.
+  The watchdog allows two seconds per stop before killing the process.
+  Waiting for confirmation or exit spends the remaining turn allowance,
+  with both the driver's and execution's clocks paused. Other waits
+  for this engine use the run's own time.
 - A `HostGroup` belongs to one source on this server across changes
   of settings and published copies. It admits a run to the ordinary
   host or to a host for its key alone, within the pool's `atOnce`.
   At most two extra hosts exist, with at most one for a key. A run
   on another pool waits for that key's member to be idle. An idle
   member can change pools or keys once its process has exited.
-- A wait for a host uses the run's own time. It keeps its place in
+- A run waiting for a host keeps its place in
   the host queue and counts against its person's limit. It gives back
   its source place, pool turn and any offer of room, so ordinary work
   can use all three. The group checks the key and the pool again when
@@ -2357,9 +2374,10 @@ then `result` or `error` for each card, keyed by card id, as each
 completes, and ends with `done`. A card the person may not see answers
 `forbidden` alone, without its title or query.
 
-- A heartbeat says what the run is doing: `waiting` for a place at its
-  data source (the app shows "Waiting for other questions to finish") or
-  `running`. In a dashboard's stream it lists the cards that wait.
+- A heartbeat says `waiting` while queued for a place, a host, a
+  pool turn or room, including on a return to any queue. A memory
+  offer alone does not mean the statement can run. A dashboard's
+  stream lists the cards that wait.
 - A large result is written in pieces of about 64 KB: its columns' values
   in `result-values` lines, then its `result` without values. No line, and
   no step of the server, holds the whole result; `ResultAssembler` in
