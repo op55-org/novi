@@ -242,7 +242,11 @@ export async function openPublicLink(services: Services, token: string, address:
       if (isUnreadableDocument(e)) return [];
       throw e;
     });
-  if (!found || found.copy.target.id !== row.targetId || found.copy.target.kind !== row.kind)
+  if (
+    found?.copy.version !== 2 ||
+    found.copy.target.id !== row.targetId ||
+    found.copy.target.kind !== row.kind
+  )
     return refuse();
   if (row.lastUsed !== row.today)
     await db

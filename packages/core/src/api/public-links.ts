@@ -43,7 +43,7 @@ export const publicSettingsSchema = z.strictObject({
 export type PublicSettings = z.infer<typeof publicSettingsSchema>;
 
 /** Server only. The graph includes questions used as sources, even when no card shows them. */
-export const publicationSchema = z.strictObject({
+const originalPublication = z.strictObject({
   version: z.literal(1),
   target: historyTargetSchema,
   revision,
@@ -65,6 +65,16 @@ export const publicationSchema = z.strictObject({
   tables: z.array(z.strictObject({ id: idSchema, datasourceId: idSchema })),
   nativeSources: z.array(idSchema),
 });
+/** An address without a confirmed output list cannot grant access to live columns. */
+export const publicationSchema = z.discriminatedUnion("version", [
+  originalPublication,
+  originalPublication.extend({
+    version: z.literal(2),
+    remembered: z.record(idSchema, z.string()),
+    outputs: z.record(idSchema, z.array(z.string())),
+    inputs: z.record(idSchema, z.array(z.strictObject({ name: z.string(), visible: z.boolean() }))),
+  }),
+]);
 /** A complete copy, checked on both sides of storage. */
 export type Publication = z.infer<typeof publicationSchema>;
 
@@ -122,6 +132,7 @@ export const publicLinkSchema = linkOptions.extend({
   lastUsed: z.iso.date().nullable(),
   state: z.enum(["works", "stopped", "ended", "deactivated", "demoted", "trash", "unavailable"]),
   changed: z.boolean(),
+  needsReview: z.boolean().optional(),
 });
 /** A link as its managers see it. */
 export type PublicLink = z.infer<typeof publicLinkSchema>;

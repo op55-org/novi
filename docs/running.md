@@ -1526,10 +1526,12 @@ and messages.
    shown. If it is lost, revoke it and make another.
 3. Edits stay private until **Publish changes**. Share marks a link as
    changed when the review would show a difference, including when a
-   card can be included again or must be left out. Refreshing a question's
-   result columns or renaming a data source does not require publishing
-   again. A question built on SQL uses the columns from its latest
-   signed-in run while the saved SQL and its tags still match the copy.
+   card can be included again or must be left out. New rows can appear
+   immediately. A new column stays private even for “all fields” or
+   `SELECT *`. Review the names added to every question before publishing
+   again. Share, review and confirmation run SQL for up to one row to
+   check its outputs. Variables use defaults or sample values where needed.
+   A missing or ambiguous output may keep a card from answering.
    Run the SQL question again after a change to its output types.
    The published queries still read live sources. A cached answer can be reused for 1 minute
    (default), 5 minutes, 15 minutes or 1 hour. The selection applies even
@@ -1548,6 +1550,11 @@ and messages.
    Activity and History. It cannot open the page. If someone else
    changes the link, Novi refreshes the details and waits for you to
    confirm again.
+
+**Upgrading an installation with public links.** Addresses without a
+record of approved outputs close until reviewed. Find them in **Admin →
+Public links**, open each item in **Share**, check the columns and publish
+again. The address and reference stay the same.
 
 **Sites that can frame public pages** starts blank, blocking all framing.
 Enter one exact origin per line, such as `https://reports.example.org`

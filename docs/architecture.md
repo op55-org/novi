@@ -299,13 +299,16 @@ The application database holds:
 
 ### Public links
 
-A publication freezes the *instructions* for drawing the page. Rows come
+A publication freezes the instructions and approved outputs for drawing the page. Rows come
 from running those instructions. Each address has its own copy, even when
 two addresses share a dashboard. A copy holds the layout, tabs, filters
 and wires, and the questions reachable from the cards, including questions
 saved in collections and those used as sources. Each question carries its
 own revision. A question on its own is drawn as one card. Stored documents
-are versioned and parsed at the database boundary.
+are versioned and parsed at the database boundary. Version 2 records the
+names each question can return and the fields and visibility available to
+its builder. Version 1 lacks this evidence. Its addresses stay closed
+until an administrator reviews and publishes each one again.
 
 - **Address.** Store only the SHA-256 hash of the bearer token, which
   includes 256 random bits. As for sessions, rotating the installation
@@ -320,6 +323,13 @@ are versioned and parsed at the database boundary.
   copy in history's words. Show link destinations as text, including both
   addresses when a destination changes. Keep the builder sentences and SQL variable
   descriptions drawn from the authorized queries for future comparisons.
+  List the approved output names, including each addition on replacement.
+  For Share, review and confirmation, discover SQL names with one fresh
+  single-row run per distinct SQL question through the pipeline, outside
+  the transaction. Use defaults and sample values for required variables.
+  Rebuild and authorize the graph in another snapshot. Match the exact SQL
+  and tags before using any observation. A query that cannot be measured
+  grants no outputs. The run does not edit the question.
   A variable shows its name, kind, field and alias when bound, type,
   operator, whether it takes multiple values, whether a value is required
   and its default. For each added
@@ -329,7 +339,7 @@ are versioned and parsed at the database boundary.
 - **Share.** Build one candidate publication as the reader and compare
   its content hash with each link's. The hash covers the item, names,
   descriptions, queries, charts, dashboard layout, wiring, filters, tabs,
-  omissions and ids of tables and SQL sources. Only a difference in those
+  omissions, output names and ids of tables and SQL sources. Only a difference in those
   choices marks the link as showing an older version. When no replacement
   can be built, the link can still be stopped. Admin skips the comparison.
 - **Confirm.** Rebuild the document at repeatable read. Check the keyed
@@ -346,11 +356,15 @@ are versioned and parsed at the database boundary.
   After republication a card or choice conflict cancels outstanding
   requests and triggers one fresh document read. Keep compatible choices
   by filter id. A failed read or another conflict waits for Reload.
-  Saved queries resolve only inside the copy. When the saved SQL and
-  tags still match, a visit takes the columns remembered by its latest
-  signed-in run, including for a source question in the trash. If the
-  question has changed or been deleted, the published SQL keeps its
-  own columns. A visit never updates a question. A missing table can
+  Saved queries resolve only inside the copy. Project live metadata onto
+  the approved fields before expanding builder queries, joins, filter
+  choices and inputs from other sources. SQL runs unchanged. Before
+  caching its answer, keep only the approved names as the engine reports
+  them. Refuse a repeated approved name or no matching names. These names
+  also distinguish cache entries. Check a SQL source's names before using
+  it as a derived table. A later signed-in reading of that same SQL and
+  tags may update the copy's knowledge of existing columns within this
+  limit. A visit never updates a question. A missing table can
   prevent one card from running while the others still answer.
 
 ## Queries

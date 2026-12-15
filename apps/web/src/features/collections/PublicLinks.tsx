@@ -49,7 +49,7 @@ const freshness = (seconds: number) =>
 function state(link: PublicLink) {
   switch (link.state) {
     case "works":
-      return t("Works");
+      return link.needsReview ? t("Closed") : t("Works");
     case "ended":
       return t("Ended");
     case "deactivated":
@@ -131,7 +131,11 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
               <li key={link.id}>
                 <div className="sharing__facts">
                   <Identity link={link} target={link.target} name={link.name} />
-                  {target && link.changed ? (
+                  {link.needsReview ? (
+                    <span className="sharing__change">
+                      {t("Review and publish again to reopen this link.")}
+                    </span>
+                  ) : target && link.changed ? (
                     <span className="sharing__change">
                       {t("Shows the version of {day}, changed since", {
                         day: day(link.publishedAt),

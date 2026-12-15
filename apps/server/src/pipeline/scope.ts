@@ -1,4 +1,4 @@
-import type { InstanceSettings } from "@novi/core";
+import type { InstanceSettings, RelationInfo } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
@@ -32,11 +32,18 @@ export class QueryScope {
     this.checker = checker;
   }
 
+  /** A private scope may narrow a table before the query library expands all fields. */
+  project(_id: string, relation: RelationInfo): RelationInfo {
+    return relation;
+  }
+
   /** The metadata loaded so far for a data source, with the subject's access to each table. */
   metadata(datasourceId: string): SourceMetadata {
     let metadata = this.#metadata.get(datasourceId);
     if (!metadata) {
-      metadata = new SourceMetadata(this.db, this.checker, datasourceId);
+      metadata = new SourceMetadata(this.db, this.checker, datasourceId, (id, relation) =>
+        this.project(id, relation),
+      );
       this.#metadata.set(datasourceId, metadata);
     }
     return metadata;

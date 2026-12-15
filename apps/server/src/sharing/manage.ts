@@ -28,6 +28,7 @@ import { hashToken } from "../platform/tokens.ts";
 import { audit } from "../services/audit.ts";
 import { bumpCounter } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
+import { type NativeOutputs, withOutputs } from "./outputs.ts";
 import { cannotPublish, publication, reviewQueries } from "./publication.ts";
 
 type Manager = Actor & { subject: UserSubject };
@@ -69,12 +70,24 @@ function readPublication<T>(services: Services, read: (snapshot: Services) => Pr
 }
 
 /** Share compares every address against one consistent reading. Admin needs no publication. */
-export async function listLinks(services: Services, subject: UserSubject, target?: HistoryTarget) {
+export async function listLinks(
+  services: Services,
+  subject: UserSubject,
+  signal: AbortSignal,
+  target?: HistoryTarget,
+) {
   if (!target) return readLinks(services, subject);
-  return readPublication(services, (snapshot) => readLinks(snapshot, subject, target));
+  return withOutputs(services, subject, signal, (native) =>
+    readPublication(services, (snapshot) => readLinks(snapshot, subject, target, native)),
+  );
 }
 
-async function readLinks(services: Services, subject: UserSubject, target?: HistoryTarget) {
+async function readLinks(
+  services: Services,
+  subject: UserSubject,
+  target?: HistoryTarget,
+  native?: NativeOutputs,
+) {
   const { db } = services;
   await requireLinks(db, subject, "list");
   const where = target
@@ -96,7 +109,7 @@ async function readLinks(services: Services, subject: UserSubject, target?: Hist
       return { links: [] };
     }
     try {
-      const { copy } = await publication(services, subject, target);
+      const { copy } = await publication(services, subject, target, undefined, native);
       // Compare in the database so a list never brings back N large copies.
       changed = sql<boolean>`${publicLinks.copy}->>'contentHash' <> ${copy.contentHash}`;
     } catch (error) {
@@ -116,6 +129,7 @@ async function readLinks(services: Services, subject: UserSubject, target?: Hist
       lifetime: publicLinks.lifetime,
       publishedAt: publicLinks.publishedAt,
       name: sql<string>`coalesce(${publicLinks.copy}->'dashboard'->>'name',${publicLinks.copy}->'questions'->0->'snapshot'->>'name','Unavailable')`,
+      needsReview: sql<boolean>`${publicLinks.copy}->>'version'='1'`,
       changed,
     })
     .from(publicLinks)
@@ -140,7 +154,10 @@ async function readLinks(services: Services, subject: UserSubject, target?: Hist
         publishedAt: row.publishedAt.toISOString(),
         lastUsed: row.lastUsed,
         state,
-        changed: row.changed,
+        ...(row.needsReview && state !== "stopped" && state !== "ended"
+          ? { needsReview: true }
+          : {}),
+        changed: row.changed || row.needsReview,
       }),
     );
   }
@@ -152,54 +169,57 @@ export function preview(
   services: Services,
   subject: UserSubject,
   target: HistoryTarget,
+  signal: AbortSignal,
   linkId?: string,
 ) {
-  return readPublication(services, async (snapshot) => {
-    const { db: tx } = snapshot;
-    await requireLinks(tx, subject, linkId ? "publish" : "make");
-    const [previous] = linkId
-      ? await tx
-          .select({
-            copy: publicLinks.copy,
-            id: publicLinks.id,
-            revision: publicLinks.revision,
-            label: publicLinks.label,
-            lifetime: publicLinks.lifetime,
-            ends: publicLinks.ends,
-            maker: users.name,
-            number: publicLinks.number,
-            publishedAt: publicLinks.publishedAt,
-          })
-          .from(publicLinks)
-          .innerJoin(users, eq(users.id, publicLinks.makerId))
-          .where(
-            and(
-              eq(publicLinks.id, linkId),
-              eq(publicLinks.kind, target.kind),
-              eq(publicLinks.targetId, target.id),
-              isNull(publicLinks.stoppedAt),
-            ),
-          )
-      : [];
-    if (linkId && !previous) throw new NoviError("not-found", "This link has been stopped.");
-    const { copy, preview } = await publication(snapshot, subject, target, previous);
-    return {
-      ...preview,
-      ...reviewQueries(previous?.copy, copy),
-      link: previous
-        ? {
-            id: previous.id,
-            revision: previous.revision,
-            label: previous.label,
-            reference: linkReference(previous.number),
-            lifetime: publicLinkSchema.shape.lifetime.parse(previous.lifetime),
-            ends: previous.ends,
-            maker: previous.maker,
-            publishedAt: previous.publishedAt.toISOString(),
-          }
-        : null,
-    };
-  });
+  return withOutputs(services, subject, signal, (native) =>
+    readPublication(services, async (snapshot) => {
+      const { db: tx } = snapshot;
+      await requireLinks(tx, subject, linkId ? "publish" : "make");
+      const [previous] = linkId
+        ? await tx
+            .select({
+              copy: publicLinks.copy,
+              id: publicLinks.id,
+              revision: publicLinks.revision,
+              label: publicLinks.label,
+              lifetime: publicLinks.lifetime,
+              ends: publicLinks.ends,
+              maker: users.name,
+              number: publicLinks.number,
+              publishedAt: publicLinks.publishedAt,
+            })
+            .from(publicLinks)
+            .innerJoin(users, eq(users.id, publicLinks.makerId))
+            .where(
+              and(
+                eq(publicLinks.id, linkId),
+                eq(publicLinks.kind, target.kind),
+                eq(publicLinks.targetId, target.id),
+                isNull(publicLinks.stoppedAt),
+              ),
+            )
+        : [];
+      if (linkId && !previous) throw new NoviError("not-found", "This link has been stopped.");
+      const { copy, preview } = await publication(snapshot, subject, target, previous, native);
+      return {
+        ...preview,
+        ...reviewQueries(previous?.copy, copy),
+        link: previous
+          ? {
+              id: previous.id,
+              revision: previous.revision,
+              label: previous.label,
+              reference: linkReference(previous.number),
+              lifetime: publicLinkSchema.shape.lifetime.parse(previous.lifetime),
+              ends: previous.ends,
+              maker: previous.maker,
+              publishedAt: previous.publishedAt.toISOString(),
+            }
+          : null,
+      };
+    }),
+  );
 }
 
 type Make = RouteRequest<typeof publicLinkRoutes.make>["body"];
@@ -209,117 +229,125 @@ type Change =
   | { action: "publish" | "take-over"; id: string; input: Publish };
 
 /** Publish only the reviewed content, with the metadata available at confirmation. */
-export async function publish(services: Services, actor: Manager, change: Change) {
+export async function publish(
+  services: Services,
+  actor: Manager,
+  signal: AbortSignal,
+  change: Change,
+) {
   const { input, action } = change;
   const { target } = input;
-  return transaction(
-    services.db,
-    async (tx) => {
-      await requireLinks(tx, actor.subject, action, true);
-      const { copy, preview } = await publication(
-        { ...services, db: tx },
-        actor.subject,
-        target,
-        change.action === "make"
-          ? undefined
-          : { id: change.id, revision: change.input.linkRevision },
-      );
-      if (input.seal !== preview.seal) throw conflict();
-      // A concurrent writer that committed after our snapshot makes PostgreSQL retry the reading.
-      if (target.kind === "dashboard")
+  return withOutputs(services, actor.subject, signal, (native) =>
+    transaction(
+      services.db,
+      async (tx) => {
+        await requireLinks(tx, actor.subject, action, true);
+        const { copy, preview } = await publication(
+          { ...services, db: tx },
+          actor.subject,
+          target,
+          change.action === "make"
+            ? undefined
+            : { id: change.id, revision: change.input.linkRevision },
+          native,
+        );
+        if (input.seal !== preview.seal) throw conflict();
+        // A concurrent writer that committed after our snapshot makes PostgreSQL retry the reading.
+        if (target.kind === "dashboard")
+          await tx
+            .select({ id: dashboards.id })
+            .from(dashboards)
+            .where(eq(dashboards.id, target.id))
+            .for("share");
         await tx
-          .select({ id: dashboards.id })
-          .from(dashboards)
-          .where(eq(dashboards.id, target.id))
-          .for("share");
-      await tx
-        .select({ id: questions.id })
-        .from(questions)
-        .where(
-          inIds(
-            questions.id,
-            copy.questions.map((q) => q.id),
-          ),
-        )
-        .orderBy(asc(questions.id))
-        .for("share");
-      const common = {
-        copy,
-        publicationId: newId(),
-        publishedAt: DB_NOW,
-        makerId: actor.subject.userId,
-      };
-      const id = change.action === "make" ? newId() : change.id;
-      let token: string | undefined;
-      let label: string;
-      let reference: string;
-      let tookOver = false;
-      if (change.action === "make") {
-        const { ends, lifetime } = change.input;
-        label = change.input.label;
-        const [day] = await tx
-          .select({ today })
-          .from(users)
-          .where(eq(users.id, actor.subject.userId));
-        if (ends && (!day || ends <= day.today))
-          throw new NoviError("invalid-request", "Choose a future day for the link to end.");
-        token = newPrefixedToken("novi_pub_");
-        const [created] = await tx
-          .insert(publicLinks)
-          .values({
-            ...common,
-            id,
-            label,
-            ends,
-            lifetime,
-            kind: target.kind,
-            targetId: target.id,
-            digest: hashToken(token),
-          })
-          .returning({ number: publicLinks.number });
-        if (!created) throw conflict();
-        reference = linkReference(created.number);
-      } else {
-        const [row] = await tx
-          .select({
-            number: publicLinks.number,
-            label: publicLinks.label,
-            maker: publicLinks.makerId,
-          })
-          .from(publicLinks)
+          .select({ id: questions.id })
+          .from(questions)
           .where(
-            and(
-              eq(publicLinks.id, id),
-              eq(publicLinks.kind, target.kind),
-              eq(publicLinks.targetId, target.id),
-              eq(publicLinks.revision, change.input.linkRevision),
-              isNull(publicLinks.stoppedAt),
+            inIds(
+              questions.id,
+              copy.questions.map((q) => q.id),
             ),
           )
-          .for("update");
-        if (!row) throw conflict();
-        label = row.label;
-        reference = linkReference(row.number);
-        tookOver = row.maker !== actor.subject.userId;
-        await tx
-          .update(publicLinks)
-          .set({ ...common, revision: change.input.linkRevision + 1 })
-          .where(eq(publicLinks.id, id));
-      }
-      await audit(services, tx, actor, {
-        action:
-          action === "make"
-            ? "public-link.create"
-            : tookOver || action === "take-over"
-              ? "public-link.take-over"
-              : "public-link.publish",
-        entityType: target.kind,
-        entityId: target.id,
-        details: { label, reference, linkId: id, publicationId: common.publicationId },
-      });
-      return { id, token, reference };
-    },
-    { isolationLevel: "repeatable read" },
+          .orderBy(asc(questions.id))
+          .for("share");
+        const common = {
+          copy,
+          publicationId: newId(),
+          publishedAt: DB_NOW,
+          makerId: actor.subject.userId,
+        };
+        const id = change.action === "make" ? newId() : change.id;
+        let token: string | undefined;
+        let label: string;
+        let reference: string;
+        let tookOver = false;
+        if (change.action === "make") {
+          const { ends, lifetime } = change.input;
+          label = change.input.label;
+          const [day] = await tx
+            .select({ today })
+            .from(users)
+            .where(eq(users.id, actor.subject.userId));
+          if (ends && (!day || ends <= day.today))
+            throw new NoviError("invalid-request", "Choose a future day for the link to end.");
+          token = newPrefixedToken("novi_pub_");
+          const [created] = await tx
+            .insert(publicLinks)
+            .values({
+              ...common,
+              id,
+              label,
+              ends,
+              lifetime,
+              kind: target.kind,
+              targetId: target.id,
+              digest: hashToken(token),
+            })
+            .returning({ number: publicLinks.number });
+          if (!created) throw conflict();
+          reference = linkReference(created.number);
+        } else {
+          const [row] = await tx
+            .select({
+              number: publicLinks.number,
+              label: publicLinks.label,
+              maker: publicLinks.makerId,
+            })
+            .from(publicLinks)
+            .where(
+              and(
+                eq(publicLinks.id, id),
+                eq(publicLinks.kind, target.kind),
+                eq(publicLinks.targetId, target.id),
+                eq(publicLinks.revision, change.input.linkRevision),
+                isNull(publicLinks.stoppedAt),
+              ),
+            )
+            .for("update");
+          if (!row) throw conflict();
+          label = row.label;
+          reference = linkReference(row.number);
+          tookOver = row.maker !== actor.subject.userId;
+          await tx
+            .update(publicLinks)
+            .set({ ...common, revision: change.input.linkRevision + 1 })
+            .where(eq(publicLinks.id, id));
+        }
+        await audit(services, tx, actor, {
+          action:
+            action === "make"
+              ? "public-link.create"
+              : tookOver || action === "take-over"
+                ? "public-link.take-over"
+                : "public-link.publish",
+          entityType: target.kind,
+          entityId: target.id,
+          details: { label, reference, linkId: id, publicationId: common.publicationId },
+        });
+        return { id, token, reference };
+      },
+      { isolationLevel: "repeatable read" },
+    ),
   );
 }
 
