@@ -156,7 +156,11 @@ for (const database of CLUSTER_DATABASES)
       "keeps the link's turn separate from the maker's",
       async () => {
         const page = await visitor(0).ok(visit.page, {}, link.options);
-        const held = server(0).stage.hold((text) => text.includes('from "data_sources"'));
+        // Hold the visitor's load. A rebalance also reads data_sources,
+        // but holding its transaction would block the maker on PGlite.
+        const held = server(0).stage.hold(
+          (text) => text.includes('from "data_sources"') && text.includes('"metadata_generation"'),
+        );
         const pending = answer(visitor(0), link, page.publicationId, page.cards[0]?.id ?? "");
         try {
           await held.reached;
