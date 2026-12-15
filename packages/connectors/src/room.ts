@@ -46,9 +46,10 @@ export interface RunRoom {
    * false where it cannot, and then nothing is held. A driver calls it
    * once it holds what its statement runs on (a connection, a thread) and
    * before it sends the engine anything; on false it gives that back and
-   * waits for the run's turn (`turn`).
+   * waits for the run's turn (`turn`). With `"dispatch"` the driver
+   * reports the start itself, after its last admission check.
    */
-  first(): boolean;
+  first(start?: "dispatch"): boolean;
   /** Free an offer or unused first grant before another wait. Keep the run's arrival. */
   defer?(): void;
   /**
