@@ -78,7 +78,15 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
   api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[3]]);
   const links = Array.isArray(existing) ? existing : existing ? [existing] : [];
   let sequence = Math.max(0, ...links.map((l) => Number.parseInt(l.reference.slice(1), 36)));
-  const state = { revision: 1, seal: preview.seal, allowed };
+  const state = { revision: 1, seal: preview.seal, allowed, required: false };
+  const reviewInputs = [
+    {
+      id: target.id,
+      name,
+      parameters: [{ name: "Region", id: "region", type: "text", slug: "region", required: true }],
+    },
+  ];
+  const reviewed = new Map<string, string>();
   const wire = new Wire(({ method, path, body, query }) => {
     if (admin && path === manage.settings.path)
       return ok({ version: 1, revision: 1, enabled: true, origins: [] });
@@ -96,10 +104,16 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     const seal = link ? `${link.id}.${link.revision}.${state.seal}`.slice(0, 64) : state.seal;
     if (path === manage.preview.path && body?.id === target.id && body.kind === target.kind) {
       if (body.linkId && !link) return refuse(404, "not-found", "This link has been stopped.");
+      const values = manage.preview.body?.parse(body).reviewValues;
+      if (state.required && !values?.[target.id]?.region)
+        return refuse(400, "invalid-request", "Choose values to review the SQL.", { reviewInputs });
+      const bound = values ? newId().replaceAll("-", "").repeat(2) : seal;
+      if (values) reviewed.set(bound, JSON.stringify(values));
       return ok({
         ...preview,
+        reviewValues: values,
         revision: state.revision,
-        seal,
+        seal: bound,
         link: link ? identity(link) : null,
         queries: preview.queries.map((q) => ({ ...q, before: link ? "select 1" : null })),
       });
@@ -111,7 +125,12 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       link.revision++;
       return ok({ ok: true });
     }
-    if (body?.seal !== seal || JSON.stringify(body.target) !== JSON.stringify(target))
+    const valid = state.required
+      ? typeof body?.seal === "string" &&
+        body.reviewValues &&
+        reviewed.get(body.seal) === JSON.stringify(body.reviewValues)
+      : body?.seal === seal && !body.reviewValues;
+    if (!valid || !body || JSON.stringify(body.target) !== JSON.stringify(target))
       return refuse(409, "conflict", "Review the changed question.");
     if (method === "POST" && path === manage.make.path && typeof body.label === "string") {
       if (typeof body.ends === "string" && body.ends <= new Date().toISOString().slice(0, 10))
@@ -169,6 +188,35 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
 }
 describe("public links in Share", () => {
   useBoxes(1200, 800);
+  it("stops an observation and binds the values of the completed review to creation", async () => {
+    const { wire, state } = await share();
+    state.required = true;
+    const start = async (place: string) => {
+      fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+      fireEvent.change(await screen.findByLabelText("Region"), { target: { value: place } });
+      click("Review SQL");
+    };
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    fireEvent.change(await screen.findByLabelText("Region"), { target: { value: "Old" } });
+    const held = wire.hold("POST", /preview$/);
+    click("Review SQL");
+    await waitFor(() => expect(held.count()).toBe(1));
+    click("Stop");
+    held.end();
+    await start(" East ");
+    await screen.findByText(/Region · .*East/);
+    expect(screen.queryByText(/Region · Old/)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Stores" } });
+    click("Make public link");
+    await screen.findByDisplayValue(/public#novi_pub_test$/);
+    const sent = wire.callsTo("POST", /public-links$/)[0]?.body;
+    expect(sent?.reviewValues).toEqual({ [target.id]: { region: " East " } });
+    const changed = await wire.fetch(manage.make.path, {
+      method: "POST",
+      body: JSON.stringify({ ...sent, reviewValues: { [target.id]: { region: "Other" } } }),
+    });
+    expect(changed.status).toBe(409);
+  });
   it("credits a creation to the acting administrator", async () => {
     const { wire } = await share(true, { ...example }, true);
     const made = await wire.fetch(manage.make.path, {

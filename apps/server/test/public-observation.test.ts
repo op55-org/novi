@@ -56,11 +56,23 @@ describe("SQL at publication", () => {
         body: { target, seal, revision, ends: null, label: "Blind", lifetime: 60 },
       }),
     ])
-      expect
-        .soft(reply.body)
-        .toMatchObject({
-          error: { code: "invalid-query", message: expect.stringMatching(/Weekly.*SQL/) },
-        });
+      expect.soft(reply.body).toMatchObject({
+        error: { code: "invalid-query", message: expect.stringMatching(/Weekly.*SQL/) },
+      });
+    expect((await admin.ok(links.list, { query: target })).links).toEqual([]);
+  });
+  it("refuses SQL that cannot run with any value", async () => {
+    const target = await save("select {{v}} as amount from missing_table", [
+      { name: "v", kind: "value", type: "text" },
+    ]);
+    const admin = world.clients.admin;
+    for (const v of ["Bath", "York"]) {
+      await admin.fails(
+        links.preview,
+        { body: { ...target, reviewValues: { [target.id]: { v } } } },
+        "invalid-query",
+      );
+    }
     expect((await admin.ok(links.list, { query: target })).links).toEqual([]);
   });
   it("propagates an interruption on confirmation and stores no address", async () => {
