@@ -405,16 +405,18 @@ async function checkedAddress(
   rules: OutboundRules,
   opened: boolean,
   signal?: AbortSignal | null,
+  alternatives = false,
 ) {
   const { caller } = rules;
   const onThisMachine = isLoopbackName(host);
-  let checked: { address: string; family: 4 | 6 };
+  let checked: Awaited<ReturnType<ConnectContext["resolveHost"]>>;
   const stopped = () => new OutboundError("stopped", host, "The request was stopped.");
   if (signal?.aborted) throw stopped();
   let stop = () => {};
   try {
     const resolving = rules.resolveHost(host, port, {
       privateAllowed: caller.privateByDefault || opened,
+      alternatives,
     });
     // System name lookups cannot be cancelled. Stop waiting and discard a late address.
     checked = signal
@@ -446,7 +448,11 @@ async function checkedAddress(
   } finally {
     signal?.removeEventListener("abort", stop);
   }
-  if (isLoopbackAddress(checked.address) !== onThisMachine) {
+  if (
+    [checked, ...(checked.alternatives ?? [])].some(
+      ({ address }) => isLoopbackAddress(address) !== onThisMachine,
+    )
+  ) {
     throw new OutboundError(
       "refused",
       host,
@@ -471,16 +477,26 @@ export async function outboundSocket(
   rules: Pick<OutboundRules, "caller" | "resolveHost">,
   signal: AbortSignal,
 ): Promise<Socket> {
-  const checked = await checkedAddress(host, port, { ...rules, loopbackHttp: [] }, false, signal);
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const socket = createConnection({
-      host: checked.address,
-      family: checked.family,
-      port,
-      signal,
-    });
-    socket.once("error", reject);
-    socket.once("connect", () => resolve(socket));
-  });
+  const checked = await checkedAddress(
+    host,
+    port,
+    { ...rules, loopbackHttp: [] },
+    false,
+    signal,
+    true,
+  );
+  let failure: unknown;
+  for (const { address, family } of [checked, ...(checked.alternatives ?? [])]) {
+    signal.throwIfAborted();
+    try {
+      return await new Promise<Socket>((resolve, reject) => {
+        const socket = createConnection({ host: address, family, port, signal });
+        socket.once("error", reject);
+        socket.once("connect", () => resolve(socket));
+      });
+    } catch (error) {
+      failure = error;
+    }
+  }
+  throw failure;
 }

@@ -199,3 +199,44 @@ it("requires a local address for plain delivery and pins all connections to the 
     relay.close();
   }
 });
+
+it("tries checked alternatives from one lookup of localhost", async () => {
+  const relay = await smtpServer();
+  let calls = 0;
+  try {
+    const channel = email({
+      allowedHosts: [],
+      lookup: async () => {
+        calls++;
+        return [
+          { address: "::1", family: 6 },
+          { address: "127.0.0.1", family: 4 },
+        ];
+      },
+    });
+    await channel.send(
+      { ...settings, host: "localhost", port: relay.port },
+      to,
+      message,
+      new AbortController().signal,
+    );
+    expect(calls).toBe(1);
+    expect(relay.messages).toHaveLength(1);
+  } finally {
+    relay.close();
+  }
+});
+it.each([
+  ["localhost", "192.0.2.1"],
+  ["relay.example.org", "127.0.0.1"],
+])("refuses a loopback mismatch for %s", async (host, address) => {
+  const channel = email({ allowedHosts: [], lookup: async () => [{ address, family: 4 }] });
+  await expect(
+    channel.send(
+      { ...settings, host, port: 3203, security: "tls" },
+      to,
+      message,
+      new AbortController().signal,
+    ),
+  ).rejects.toThrow(/blocked/);
+});

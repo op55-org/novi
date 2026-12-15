@@ -1515,7 +1515,8 @@ see [Locked out](#locked-out).
 ### Set up the relay
 
 1. Set `NOVI_SITE_URL` to the HTTPS address people use. Check that the
-   relay is reachable from every Novi server. If you set
+   relay allows outbound connections from every Novi server. Novi tries
+   the approved addresses from a single lookup in order. If you set
    `NOVI_ALLOWED_HOSTS`, include its host. A relay on the same machine
    must be named by a loopback address or `localhost`. In a container
    this means the container's own network namespace.
