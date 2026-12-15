@@ -5508,13 +5508,15 @@ invocations, public links and report subjects have no management rights.
 
 ### Reading a report
 
-Each sending expands the audience again, removing duplicates, inactive
-users, unverified addresses and opt-outs. The worker loads a fresh user
+Each sending expands the audience again. Identity records evidence of
+use of the current address separately from an administrator's verification
+for sign-in. Access checks it again before handoff. The worker loads a fresh user
 subject for each recipient. The report narrowing keeps their effective
 grants and row policies, caps them at view, removes administrator
 privileges and forbids composing queries and writing SQL. Only the named
 item may be opened. A run must begin with a saved question on that item
-and match its revision. Dependencies are resolved by the query scope as
+and match its revision and the captured filter values. A CSV requires
+an explicit file request on a question. Dependencies are resolved by the query scope as
 for an interactive read. A report adds nothing to recent items.
 
 A question the recipient cannot see contributes no title. If all the

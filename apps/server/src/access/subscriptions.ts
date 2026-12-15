@@ -1,7 +1,13 @@
-import { type ContentLevel, type HistoryTarget, NoviError } from "@novi/core";
+import {
+  type ContentLevel,
+  type HistoryTarget,
+  NoviError,
+  type SubscriptionSpec,
+} from "@novi/core";
 import { eq, or, sql } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
-import { deliveries, subscriptions } from "../db/schema.ts";
+import { deliveries, subscriptions, users } from "../db/schema.ts";
+import { deliveryAddress } from "../identity/delivery.ts";
 import { isAdministrator, type Subject, type UserSubject } from "../identity/subject.ts";
 import { hashToken } from "../platform/tokens.ts";
 
@@ -69,8 +75,35 @@ export function reportSubject(
   sending: string,
   item: HistoryTarget,
   questions: Iterable<readonly [string, number]> = [],
+  options: Pick<SubscriptionSpec, "parameters" | "csv"> = { parameters: {}, csv: false },
 ): UserSubject {
   if (!maySubscribe(person, "list"))
     throw new NoviError("forbidden", "A report needs an active recipient.");
-  return { ...person, sessionId: null, report: { sending, item, questions: new Map(questions) } };
+  return {
+    ...person,
+    sessionId: null,
+    report: {
+      sending,
+      item: { ...item },
+      parameters: structuredClone(options.parameters),
+      csv: options.csv && item.kind === "question",
+      questions: new Map(questions),
+    },
+  };
+}
+
+/** A fresh destination for a report or test. A changed address requires fresh evidence. */
+export async function deliveryPerson(db: Executor, person: UserSubject) {
+  if (!maySubscribe(person, "list")) return null;
+  const [row] = await db
+    .select({
+      active: users.active,
+      email: users.email,
+      emailVerified: users.emailVerified,
+      deliveryConfirmed: users.deliveryConfirmed,
+    })
+    .from(users)
+    .where(eq(users.id, person.userId));
+  if (!row || !row.active || row.email !== person.email) return null;
+  return { userId: person.userId, name: person.name, address: deliveryAddress(row) };
 }

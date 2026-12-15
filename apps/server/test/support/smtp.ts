@@ -12,9 +12,11 @@ export async function smtpServer(
   } = {},
 ) {
   const messages: string[] = [];
+  let connections = 0;
   const sockets = new Set<Socket>();
   const server = createServer((socket) => {
     sockets.add(socket);
+    connections++;
     socket.on("close", () => sockets.delete(socket));
     socket.on("error", () => {});
     if (options.fail === "stall") return;
@@ -84,6 +86,9 @@ export async function smtpServer(
   return {
     port: address.port,
     messages,
+    get connections() {
+      return connections;
+    },
     close() {
       for (const s of sockets) s.destroy();
       server.close();

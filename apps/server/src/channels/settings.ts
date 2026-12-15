@@ -8,7 +8,8 @@ import {
   subscriptionRoutes,
 } from "@novi/core";
 import { eq } from "drizzle-orm";
-import { channelConfigs, users } from "../db/schema.ts";
+import { deliveryPerson } from "../access/subscriptions.ts";
+import { channelConfigs } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { Router } from "../http/router.ts";
 import { takeAttempt } from "../identity/rate-limit.ts";
@@ -94,9 +95,8 @@ export function registerChannels(router: Router, services: Services) {
     const { id, revision } = body;
     const channel = services.channels.get(id);
     if (!channel) throw new NoviError("not-found", "Choose an available channel.");
-    const [user] = await db.select().from(users).where(eq(users.id, subject.userId));
-    if (!user?.emailVerified || !user.active)
-      throw new NoviError("forbidden", "Verify your address before sending a test.");
+    if (!(await deliveryPerson(db, subject))?.address)
+      throw new NoviError("forbidden", "Sign in with your current address before sending a test.");
     const [before] = await db.select().from(channelConfigs).where(eq(channelConfigs.id, id));
     const conflict = () =>
       new NoviError(
@@ -117,12 +117,19 @@ export function registerChannels(router: Router, services: Services) {
     }
     await messagePlace(services);
     const text = "Novi can send messages with these settings.";
-    await channel.send(
-      checked,
-      subject,
-      { id: newId(), subject: "Test from Novi", text, html: `<p>${text}</p>`, files: [] },
-      c.req.raw.signal,
-    );
+    try {
+      await channel.send(
+        checked,
+        subject,
+        { id: newId(), subject: "Test from Novi", text, html: `<p>${text}</p>`, files: [] },
+        c.req.raw.signal,
+      );
+    } catch (error) {
+      services.logger.warn("A delivery test failed.", {
+        kind: error instanceof NoviError ? (error.details?.kind ?? error.code) : "channel",
+      });
+      throw error;
+    }
     return transaction(db, async (tx) => {
       const [saved] = await tx
         .insert(channelConfigs)

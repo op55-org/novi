@@ -143,7 +143,7 @@ export async function reportMessage(
   const subject = reportSubject(person, sending, spec.item);
   const checker = accessFor(services, subject);
   const forQuestions = (revisions: readonly (readonly [string, number])[]): RunEnvironment => {
-    const reader = reportSubject(person, sending, spec.item, revisions);
+    const reader = reportSubject(person, sending, spec.item, revisions, spec);
     return {
       services,
       subject: reader,

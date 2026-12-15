@@ -916,7 +916,14 @@ async function load(context: RunContext): Promise<void> {
   const { services, scope } = context.env;
   const { spec } = context;
   const rootId = spec.source.type === "question" ? spec.source.questionId : undefined;
-  scope.checker.requireReportRun(spec.kind, spec.origin, rootId, spec.dashboardId);
+  scope.checker.requireReportRun(
+    spec.kind,
+    spec.origin,
+    rootId,
+    spec.dashboardId,
+    undefined,
+    spec.values,
+  );
   let query: Query;
   if (spec.source.type === "question") {
     const row = await scope.question(spec.source.questionId);
@@ -927,7 +934,14 @@ async function load(context: RunContext): Promise<void> {
       }
       throw unseen("question");
     }
-    scope.checker.requireReportRun(spec.kind, spec.origin, rootId, spec.dashboardId, row.revision);
+    scope.checker.requireReportRun(
+      spec.kind,
+      spec.origin,
+      rootId,
+      spec.dashboardId,
+      row.revision,
+      spec.values,
+    );
     context.question = row;
     query = row.query;
   } else {

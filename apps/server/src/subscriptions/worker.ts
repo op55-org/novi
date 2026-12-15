@@ -1,6 +1,7 @@
 import { NoviError, newId, REPORT_LIMITS } from "@novi/core";
 import { builtinVisualizations, createVisualizationRegistry } from "@novi/viz";
 import { and, eq, gt, sql } from "drizzle-orm";
+import { deliveryPerson } from "../access/subscriptions.ts";
 import type { Message } from "../channels/registry.ts";
 import { configured, messagePlace } from "../channels/settings.ts";
 import type { Executor } from "../db/database.ts";
@@ -86,7 +87,7 @@ export function registerReports(services: Services) {
             continue;
           }
           const subject = await loadUserSubject(db, person.id, null);
-          if (!subject) {
+          if (!subject || !(await deliveryPerson(db, subject))?.address) {
             counts.denied++;
             continue;
           }
@@ -141,14 +142,8 @@ export function registerReports(services: Services) {
               )
               .for("share");
             if (!active || (await pauseReason(tx, active))) return "cancel";
-            const [same] = await tx
-              .select({ email: users.email })
-              .from(users)
-              .where(
-                and(eq(users.id, person.id), eq(users.active, true), eq(users.emailVerified, true)),
-              );
             if (
-              same?.email !== subject.email ||
+              !(await deliveryPerson(tx, subject))?.address ||
               !(await recipients(tx, active.spec, id, person.id)).length
             )
               return "skip";

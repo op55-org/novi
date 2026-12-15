@@ -100,6 +100,8 @@ export const users = pgTable(
      * verified ones. An administrator setting the address verifies it.
      */
     emailVerified: boolean("email_verified").notNull().default(true),
+    /** Evidence for sending to this address, cleared on replacement. */
+    deliveryConfirmed: boolean("delivery_confirmed").notNull().default(false),
     name: text("name").notNull(),
     sortKey: sortKey(),
     /** Absent for people who have not set one yet or sign in only through a provider. */

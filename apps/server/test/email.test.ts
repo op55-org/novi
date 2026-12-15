@@ -113,6 +113,7 @@ it("only saves tested settings, binds secrets to the destination and never discl
         body: { ...body, revision: saved.revision, value: { ...body.value, port: refused.port } },
       });
       expect(result.status).toBe(503);
+      expect(JSON.stringify(server.logs.lines)).toContain("sign-in");
       expect(JSON.stringify([result.body, server.logs.lines])).not.toMatch(
         /secret123|do-not-repeat/,
       );

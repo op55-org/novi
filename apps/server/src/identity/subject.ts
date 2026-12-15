@@ -2,6 +2,7 @@ import {
   ADMIN_GROUP_ID,
   EVERYONE_GROUP_ID,
   type HistoryTarget,
+  type ParameterValues,
   type UserAttributes,
 } from "@novi/core";
 import { and, eq } from "drizzle-orm";
@@ -46,7 +47,13 @@ export interface UserSubject {
   invocation: Invocation | null;
   link?: LinkInvocation;
   /** The item and saved question revisions in one report, read as its recipient. */
-  report?: { sending: string; item: HistoryTarget; questions: ReadonlyMap<string, number> };
+  report?: {
+    sending: string;
+    item: HistoryTarget;
+    parameters: ParameterValues;
+    csv: boolean;
+    questions: ReadonlyMap<string, number>;
+  };
 }
 
 /** The server itself, running scheduled work. It passes every access check. */

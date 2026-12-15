@@ -1,4 +1,5 @@
 import {
+  authRoutes,
   groupRoutes,
   questionRoutes,
   ROOT_COLLECTION_ID,
@@ -10,6 +11,7 @@ import { expect, it } from "vitest";
 import { deliveries, jobs, subscriptions } from "../src/db/schema.ts";
 import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
 import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
+import { TestClient } from "./support/server.ts";
 import { smtpServer } from "./support/smtp.ts";
 
 function gate() {
@@ -151,13 +153,18 @@ it("runs once for forty equal grants and forty times for forty policy values", a
       if (!group) throw new Error();
       const people = [];
       for (let i = 0; i < 40; i++) {
-        const { user } = await admin.ok(userRoutes.create, {
+        const { user, invitation } = await admin.ok(userRoutes.create, {
           body: {
             name: `${name} Reader ${i}`,
             email: `${name}${i}@example.org`,
             groupIds: [group.id],
             attributes: { region: String(i) },
           },
+        });
+        const server = c.servers[0];
+        if (!server) throw new Error();
+        await new TestClient(server.novi).ok(authRoutes.completeLink, {
+          body: { token: invitation?.url.split("#token=")[1] ?? "", password: "a good password" },
         });
         people.push(user.id);
       }

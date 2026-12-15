@@ -1,5 +1,5 @@
 {
-  "id": "edc6140c-bcca-43fd-82e1-e669a84b05e1",
+  "id": "719f4bc2-9690-45e7-958d-7e964a66b56a",
   "prevId": "ac883938-70a5-4e67-a46d-0a2fdcb0cb94",
   "version": "7",
   "dialect": "postgresql",
@@ -5787,6 +5787,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": true
+        },
+        "delivery_confirmed": {
+          "name": "delivery_confirmed",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "name": {
           "name": "name",

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   AUDIENCE_NAMES,
   type CollectionAudience,
@@ -12,6 +13,7 @@ import {
   groupsThatCanSee,
   NoviError,
   nameSortKey,
+  type ParameterValues,
   resolveContentLevel,
   resolveSourceAccess,
   resolveTableAccess,
@@ -238,10 +240,13 @@ export class AccessChecker {
     questionId?: string,
     dashboardId?: string,
     revision?: number,
+    values: ParameterValues = {},
   ) {
     const report = this.report;
     if (!report) return;
     if (
+      !isDeepStrictEqual(report.parameters, values) ||
+      (kind === "subscription-csv" && !report.csv) ||
       (kind !== "subscription" && kind !== "subscription-csv") ||
       origin !== "saved" ||
       !questionId ||
