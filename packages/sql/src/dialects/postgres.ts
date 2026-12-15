@@ -420,6 +420,13 @@ export const postgres: Dialect = {
     };
     const b = numeric(right, key.baseType);
     if (!b) return;
+    // A conversion between integer and numeric can require a hash join.
+    // A single filter referencing both inputs checks just the matching
+    // candidates instead of every row of a large target.
+    if (field.baseType !== key.baseType) {
+      const a = numeric(left, field.baseType);
+      return a ? sql`CASE WHEN ${a} AND ${b} THEN TRUE ELSE FALSE END` : undefined;
+    }
     const ref = origin?.schema
       ? sql`(NULL::${ident(origin.schema)}.${ident(origin.table)}).${ident(origin.column)}`
       : left;

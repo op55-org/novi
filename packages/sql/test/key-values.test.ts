@@ -221,11 +221,11 @@ forEachEngine(
     it("leaves equal numeric sentinels unmatched and checks both bigint bounds before casting", async () => {
       for (const engine of engines) {
         const rows = [
+          "9223372036854775808",
+          "-9223372036854775809",
           "NaN",
           "Infinity",
           "-Infinity",
-          "9223372036854775808",
-          "-9223372036854775809",
           "0",
         ].map((x, i) => [i, x]);
         await engine.create(
@@ -247,11 +247,11 @@ forEachEngine(
         const same = lookup(engine, "decimal", "numeric");
         expect.soft(same.text).toContain("SCALE(");
         expect(await labels(engine, same)).toEqual([
-          [0, null],
-          [1, null],
+          [0, 0],
+          [1, 1],
           [2, null],
-          [3, 3],
-          [4, 4],
+          [3, null],
+          [4, null],
           [5, 5],
         ]);
         await engine.raw("DROP TABLE targets", []);

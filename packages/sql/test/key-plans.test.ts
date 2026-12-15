@@ -75,11 +75,17 @@ forEachEngine(
           const explain = async () =>
             (await engine.raw(`${plan.explain} ${request.text}`, request.params)).flat().join(" ");
           expect.soft(await explain(), request.text).toMatch(plan.read);
-          if (plan.merge && base === targetBase) {
+          if (plan.merge) {
             await insert(refs, 19999);
             const bulk = await explain();
-            expect.soft(bulk, request.text).toMatch(plan.read);
-            expect.soft(bulk, request.text).toContain("Merge");
+            if (base === targetBase) {
+              expect.soft(bulk, request.text).toMatch(plan.read);
+              expect.soft(bulk, request.text).toContain("Merge");
+            } else {
+              // With a conversion on one side, the guard should check
+              // matches, not run for every row of the larger input.
+              expect.soft(bulk, request.text).toMatch(/Join Filter: .*pg_typeof/);
+            }
           }
           await engine.raw(`DROP TABLE ${refs}`, []);
           await engine.raw(`DROP TABLE ${targets}`, []);

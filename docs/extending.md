@@ -1326,6 +1326,10 @@ integer read as true or false. Test an identity alias and repeated
 groupings through saved questions as well as a direct match.
 
 Use `keyGuard` to check live types where the engine can do so cheaply.
+Check its plan with both a single reference and a large join. For
+example, on PostgreSQL a target filter keeps a same-kind merge ordered.
+When conversion calls for hashing, a join filter can check the type
+of matching candidates without testing the entire target.
 Use `keyText` for exact text equality if the dialect's `textBytes` is
 unsuitable. A shared `storedRead.key` allows raw text equality when both
 columns already use the same exact order. Use `keyEquality` to avoid a
