@@ -4,6 +4,29 @@ import { engineText } from "./message.ts";
 
 export { redact } from "./message.ts";
 
+/** The engine stopped the work without a verdict on the statement or the data source. */
+export abstract class EngineFailure extends NoviError {
+  constructor(message: string) {
+    super("query-failed", message);
+  }
+}
+
+/** An interruption from outside the statement. */
+export class EngineInterrupted extends EngineFailure {
+  constructor() {
+    super("This query was stopped. Run the question again.");
+  }
+}
+
+/** An engine process ended, including while another statement was running beside this one. */
+export class EngineRestarted extends EngineFailure {
+  constructor() {
+    super(
+      "This data source’s engine was restarted. Run the question again. If it keeps happening, narrow the question or ask an administrator to check the engine’s memory limit.",
+    );
+  }
+}
+
 interface MessageOptions {
   code?: string | number | undefined;
   secrets?: readonly (string | undefined)[];

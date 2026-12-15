@@ -1530,6 +1530,10 @@ the signal and clock, and counts the stop until it is confirmed.
   Each input is loaded before the next. Closing drops the process and
   its entire database.
 - Exit fails all outstanding calls and releases the pool member.
+  A process exit or an outside interruption is a failure of the engine
+  itself (`EngineFailure`). Neither justifies a column check or says
+  anything about the columns of a saved SQL question. An execution
+  passes that failure to its waiters and keeps no result.
   Cursors never continue in a replacement. Only another request starts
   one. Cancelling the last caller during startup retires that start at
   once. The next caller waits for the process to exit before reusing

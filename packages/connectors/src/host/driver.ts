@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { type FormValue, NoviError } from "@novi/core/engine";
+import { EngineInterrupted } from "../errors.ts";
 import { ResourcePool } from "../pool.ts";
 import { CONFIRMED, RunControl, untilStopped } from "../run-control.ts";
 import type {
@@ -14,7 +15,7 @@ import { restarted } from "./channel.ts";
 import { type EngineHost, GRACE_MS, HostLauncher, IDLE_MS } from "./process.ts";
 import type { ServerCalls, Session, Source } from "./protocol.ts";
 import { runHosted, type StatementLease, stopStream } from "./run.ts";
-import { EngineInterrupted, HostGroup, type SharedPool, Slot, type Start } from "./slots.ts";
+import { HostGroup, type SharedPool, Slot, type Start } from "./slots.ts";
 
 /** One pool per data source. Exclusive hosts run a single operation at a time. */
 export interface Hosting {

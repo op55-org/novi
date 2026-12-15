@@ -105,13 +105,6 @@ export interface SharedPool {
   context: ConnectContext;
 }
 
-/** A stopped statement must not be diagnosed as a change to its columns. */
-export class EngineInterrupted extends NoviError {
-  constructor() {
-    super("query-failed", "This query was stopped. Run the question again.");
-  }
-}
-
 // Each extra process has the engine's full memory allowance.
 const MAX_APART = 2;
 const WAIT_MESSAGE =
