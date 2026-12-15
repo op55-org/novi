@@ -107,10 +107,10 @@ function Row({ row }: { row: SubscriptionRow }) {
             ) : null}
             <Button
               size="compact"
-              disabled={submit.busy}
-              onClick={() => change(row.paused ? "resume" : "pause")}
+              disabled={submit.busy || (!!row.paused && !row.canResume)}
+              onClick={() => change(row.canResume ? "resume" : "pause")}
             >
-              {row.paused ? t("Resume") : t("Pause")}
+              {row.canResume ? t("Resume") : t("Pause")}
             </Button>
             <Button
               size="compact"

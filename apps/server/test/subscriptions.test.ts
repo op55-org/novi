@@ -90,6 +90,10 @@ it("reads dashboard cards per recipient, deduplicates, records denials, stops an
     await services.jobs.runDue();
     const [row] = await admin.ok(routes.list, {});
     expect(row?.result).toContain("3 of 4 sent");
+    expect(await viewer.ok(routes.list, {})).toMatchObject([
+      { result: "Sent", spec: null, manage: false, recipients: 1 },
+    ]);
+    expect(await nobody.ok(routes.list, {})).toEqual([]);
     expect(relay.messages).toHaveLength(4);
     expect(relay.messages[1]).toMatch(/Content-Type: image\/png/i);
     const mail = relay.messages.find((m) => m.includes("List-Unsubscribe:"));
@@ -119,6 +123,10 @@ it("reads dashboard cards per recipient, deduplicates, records denials, stops an
     if (!reader) throw new Error();
     const narrowed = reportSubject(reader, id, spec.item, new Map());
     expect(isAdministrator(narrowed)).toBe(false);
+    expect(() =>
+      accessFor(services, narrowed).requireReportItem("question", ids.questions.byStatus),
+    ).toThrow();
+    expect(() => accessFor(services, narrowed).requireReportItem("dashboard", newId())).toThrow();
     expect(() => accessFor(services, narrowed).requireReportRun("ad-hoc", "composed")).toThrow();
     const runs = await services.db
       .select()

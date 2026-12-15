@@ -1,7 +1,7 @@
 import { type ContentLevel, type HistoryTarget, NoviError } from "@novi/core";
-import { eq } from "drizzle-orm";
+import { eq, or, sql } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
-import { deliveries } from "../db/schema.ts";
+import { deliveries, subscriptions } from "../db/schema.ts";
 import { isAdministrator, type Subject, type UserSubject } from "../identity/subject.ts";
 import { hashToken } from "../platform/tokens.ts";
 
@@ -32,6 +32,15 @@ export function maySubscribe(
     case "others":
       return facts.level === "edit";
   }
+}
+
+/** Restrict an account listing before reading definitions. The live audience also checks opt-outs. */
+export function ownOrAddressed(subject: UserSubject) {
+  return or(
+    eq(subscriptions.ownerId, subject.userId),
+    sql`${subscriptions.spec}->'people' ? ${subject.userId}`,
+    sql`${subscriptions.spec}->'groups' ?| ${sql.param([...subject.groupIds])}::text[]`,
+  );
 }
 
 /** A bearer can stop just this delivery's subscription for its original recipient. */

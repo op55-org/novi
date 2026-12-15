@@ -388,6 +388,7 @@ export async function getQuestion(
   /** `remember: false` reads it without adding it to the person's recent items (an agent's read). */
   options: { remember?: boolean } = {},
 ): Promise<Question> {
+  checker.requireReportItem("question", id);
   const row = await loadQuestion(services.db, checker, id);
   const level = await checker.questionContentLevel(row);
   if (!contentAllows(level, "view")) throw refusal(level, "view", "question");

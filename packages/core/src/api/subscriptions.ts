@@ -63,6 +63,7 @@ const row = z.strictObject({
   lastAt: instantSchema.nullable(),
   result: z.string().nullable(),
   paused: z.string().nullable(),
+  canResume: z.boolean(),
   running: z.boolean(),
   manage: z.boolean(),
   receiving: z.boolean(),

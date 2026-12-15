@@ -498,6 +498,7 @@ export async function getDashboard(
   /** `remember: false` reads it without adding it to the person's recent items (an agent's read). */
   options: { remember?: boolean } = {},
 ): Promise<Dashboard> {
+  checker.requireReportItem("dashboard", id);
   const row = await loadDashboard(services.db, checker, id);
   await requireLevel(checker, row, "view");
   if (options.remember !== false) {

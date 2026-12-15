@@ -225,6 +225,12 @@ export class AccessChecker {
     return this.subject.type === "user" ? this.subject.report : undefined;
   }
 
+  /** A report may open only its named item. The query scope follows dependencies separately. */
+  requireReportItem(kind: "dashboard" | "question", id: string) {
+    const target = this.report?.item;
+    if (target && (target.kind !== kind || target.id !== id)) throw unseen(kind);
+  }
+
   /** A scheduled run may only start from a saved question the recipient saw on the item. */
   requireReportRun(
     kind: string,

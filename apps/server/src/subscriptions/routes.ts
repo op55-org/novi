@@ -6,12 +6,19 @@ import {
   type SubscriptionRow,
   subscriptionRoutes,
 } from "@novi/core";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { deliveryAccess, maySubscribe } from "../access/subscriptions.ts";
+import { deliveryAccess, maySubscribe, ownOrAddressed } from "../access/subscriptions.ts";
 import type { Executor } from "../db/database.ts";
-import { channelConfigs, groups, subscriptionStops, subscriptions, users } from "../db/schema.ts";
+import {
+  channelConfigs,
+  deliveries,
+  groups,
+  subscriptionStops,
+  subscriptions,
+  users,
+} from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { AppEnv, Router } from "../http/router.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -112,17 +119,26 @@ async function list(services: Services, subject: UserSubject, all: boolean) {
     .select({ row: subscriptions, owner: { id: users.id, name: users.name } })
     .from(subscriptions)
     .innerJoin(users, eq(users.id, subscriptions.ownerId))
+    .where(all ? undefined : ownOrAddressed(subject))
     .orderBy(subscriptions.id);
   const output: SubscriptionRow[] = [];
   for (const { row, owner } of rows) {
     const { spec, id } = row;
     const manage = maySubscribe(subject, "manage", row) && (all || owner.id === subject.userId);
-    const audience = await recipients(db, spec, id);
+    const audience = await recipients(db, spec, id, manage ? undefined : subject.userId);
     const receiving = audience.some((person) => person.id === subject.userId);
     if (!manage && !receiving) continue;
     const facts = await itemFacts(db, subject, spec.item);
     const visible = facts && maySubscribe(subject, "self", facts);
     if (!visible && !manage) continue;
+    const [receipt] = manage
+      ? []
+      : await db
+          .select({ started: deliveries.startedAt, finished: deliveries.finishedAt })
+          .from(deliveries)
+          .where(and(eq(deliveries.subscriptionId, id), eq(deliveries.userId, subject.userId)))
+          .orderBy(desc(deliveries.startedAt))
+          .limit(1);
     output.push({
       id,
       revision: row.revision,
@@ -133,8 +149,16 @@ async function list(services: Services, subject: UserSubject, all: boolean) {
       receiving,
       schedule: spec.schedule,
       recipients: manage ? audience.length : 1,
-      lastAt: row.lastAt?.toISOString() ?? null,
-      result: manage ? row.result : null,
+      lastAt:
+        (manage ? row.lastAt : (receipt?.finished ?? receipt?.started))?.toISOString() ?? null,
+      result: manage
+        ? row.result
+        : receipt
+          ? receipt.finished
+            ? "Sent"
+            : "Delivery could not be confirmed."
+          : null,
+      canResume: row.paused,
       paused: await pauseReason(db, row),
       running: !!row.jobId,
       spec: manage && visible ? spec : null,
@@ -240,7 +264,7 @@ export function registerSubscriptions(router: Router, services: Services) {
         if (!row) throw missing();
         const personal = action === "leave" || action === "join";
         if (personal) {
-          const audience = await recipients(tx, row.spec);
+          const audience = await recipients(tx, row.spec, undefined, subject.userId);
           if (
             !maySubscribe(subject, "receive", {
               recipient: audience.some((p) => p.id === subject.userId),

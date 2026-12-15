@@ -7,7 +7,7 @@ import {
 } from "@novi/core";
 import { and, eq, notExists, or, sql } from "drizzle-orm";
 import { isTrashed } from "../access/actions.ts";
-import { accessFor, unseen } from "../access/checker.ts";
+import { accessFor, loadCollectionNodes, pathOf, unseen } from "../access/checker.ts";
 import { maySubscribe } from "../access/subscriptions.ts";
 import { dashboardTrash, ownerDashboards, questionTrash } from "../content/placement.ts";
 import { canSeeQuestion } from "../content/questions.ts";
@@ -63,7 +63,12 @@ export async function requireItem(db: Executor, subject: UserSubject, item: Hist
 }
 
 /** Group membership is live. Everyone has no explicit membership rows. */
-export async function recipients(db: Executor, spec: SubscriptionSpec, subscriptionId?: string) {
+export async function recipients(
+  db: Executor,
+  spec: SubscriptionSpec,
+  subscriptionId?: string,
+  onlyId?: string,
+) {
   const member = db
     .select({ id: memberships.userId })
     .from(memberships)
@@ -84,6 +89,7 @@ export async function recipients(db: Executor, spec: SubscriptionSpec, subscript
     .from(users)
     .where(
       and(
+        onlyId ? eq(users.id, onlyId) : undefined,
         eq(users.active, true),
         eq(users.emailVerified, true),
         spec.groups.includes(EVERYONE_GROUP_ID)
@@ -177,7 +183,6 @@ export async function pauseReason(db: Executor, row: Subscription) {
   if (!place) return "Paused because the item was removed.";
   if (place.archivedAt) return "Paused because the item is in the trash.";
   if (place.collectionId) {
-    const { loadCollectionNodes, pathOf } = await import("../access/checker.ts");
     if (
       pathOf(await loadCollectionNodes(db, [place.collectionId]), place.collectionId).some(
         (node) => node.archivedAt,

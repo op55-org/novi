@@ -147,8 +147,7 @@ export function registerReports(services: Services) {
                   eq(users.emailVerified, true),
                 ),
               );
-            if (!same || !(await recipients(tx, active.spec, id)).some((p) => p.id === person.id))
-              return false;
+            if (!same || !(await recipients(tx, active.spec, id, person.id)).length) return false;
             const receipt = { tokenHash: hashToken(token), startedAt: clock.now() };
             if (prior)
               await tx.update(deliveries).set(receipt).where(eq(deliveries.id, deliveryId));

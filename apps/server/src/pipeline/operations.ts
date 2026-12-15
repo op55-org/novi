@@ -139,6 +139,7 @@ export async function requireQuestionAt(
 
 /** A dashboard the subject may see, or the refusal. */
 export async function visibleDashboard(env: RunEnvironment, id: string) {
+  env.scope.checker.requireReportItem("dashboard", id);
   const [dashboard] = await env.services.db.select().from(dashboards).where(eq(dashboards.id, id));
   if (!dashboard) throw unseen("dashboard");
   const level = await env.scope.checker.collectionLevel(dashboard.collectionId);
