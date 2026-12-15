@@ -1565,7 +1565,9 @@ group. The link works signed out. Undo requires that recipient's session.
 
 ### Times, outages and limits
 
-Schedules follow the installation's report time zone. A skipped clock
+Schedules follow the installation's report time zone. Hourly runs every
+time the clock shows the chosen minute, twice in a repeated hour and
+never in a gap. For daily, weekly and monthly schedules a skipped clock
 time moves to the first real minute after the gap. A repeated time runs
 once. A day beyond the end of the month falls on its last day.
 

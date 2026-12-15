@@ -5540,7 +5540,8 @@ plain text, HTML, and bytes for inline pictures and any attachment.
 ### Scheduling and several servers
 
 `nextOccurrence` in core uses the report zone and the same clock rules
-as the rest of Novi. Each server checks due times every 30 seconds.
+as the rest of Novi for calendar schedules. Hourly matches actual minutes,
+including both copies of a repeated minute. Each server checks due times every 30 seconds.
 Changing the zone computes a fresh next time. A short transaction locks
 a due row with `SKIP LOCKED`, advances its cursor and enqueues a job
 deduplicated by subscription. A sending already in progress skips the

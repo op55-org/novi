@@ -26,11 +26,23 @@ export const scheduleSchema = z.discriminatedUnion("frequency", [
 export type Schedule = z.infer<typeof scheduleSchema>;
 
 /**
- * First occurrence strictly after an instant, in milliseconds. Walk the
- * calendar, not elapsed hours. clockStart gives the first copy of a repeated
+ * First occurrence strictly after an instant, in milliseconds. Hourly follows elapsed minutes. For calendar
+ * schedules, clockStart gives the first copy of a repeated
  * minute and the first real minute after a gap. Coincident times count once.
  */
 export function nextOccurrence(schedule: Schedule, zone: string, after: number): number {
+  if (schedule.frequency === "hourly") {
+    // A change of offset can split an hour or repeat only part of it.
+    const minute = 60_000;
+    for (
+      let at = (Math.floor(after / minute) + 1) * minute;
+      at <= after + 24 * 60 * minute;
+      at += minute
+    ) {
+      if (zonedParts(at, zone).minute === schedule.minute) return at;
+    }
+    throw new RangeError("Choose a valid minute and starting date.");
+  }
   const p = zonedParts(after, zone);
   const date = new Date(Date.UTC(p.year, p.month - 1, p.day));
   for (let offset = 0; offset <= 62; offset++, date.setUTCDate(date.getUTCDate() + 1)) {
@@ -42,12 +54,8 @@ export function nextOccurrence(schedule: Schedule, zone: string, after: number):
       const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
       if (day !== Math.min(last, schedule.day === "last" ? last : schedule.day)) continue;
     }
-    const hourly = schedule.frequency === "hourly";
-    for (let hour = hourly ? (offset === 0 ? p.hour : 0) : schedule.hour; hour < 24; hour++) {
-      const at = clockStart({ year, month, day, hour, minute: schedule.minute }, zone);
-      if (at > after) return at;
-      if (!hourly) break;
-    }
+    const at = clockStart({ year, month, day, hour: schedule.hour, minute: schedule.minute }, zone);
+    if (at > after) return at;
   }
   throw new RangeError("Choose a valid schedule and starting date.");
 }
