@@ -1114,6 +1114,16 @@ as saved, and once changed says which table and keeps what repairs it.
 
 ### The compiler
 
+A foreign-key lookup and an equality between two stored columns in a
+join use `keyMatch` in the resolver and again with the compiling dialect.
+Each uses the stored columns before display conversions or rounding to
+milliseconds. The dialect can keep a conversion on the referencing field
+(`keyEquality`) or specify exact text equality (`keyText`). Otherwise
+text uses the dialect's byte order and other pairs use equality with the
+dialect's test for missing values where needed. A direct comparison that
+has no exact form stops the question. Conversions in a custom column,
+filters and formulas use the expression rules (`compatible`).
+
 `@novi/sql` turns a resolved query into SQL and parameters for a dialect.
 
 - It writes generated aliases (`t0`, `c0`) for every table and output

@@ -31,6 +31,23 @@ export interface EngineDescriptor {
   instances: readonly EngineInstance[];
   /** The engine's database type for each kind of column the shared tests make. */
   types: ColumnTypes;
+  /** Independent expectations for stored-column joins, including the SQL for text. */
+  keys: {
+    doubles?: boolean;
+    /** A time column required on every row, named by the engine. */
+    requiredTime?: string;
+    decimalToInteger?: (left: string, right: string) => string;
+    text(left: string, right: string): string;
+    numbers: "exact" | "whole" | "signed" | "separate";
+    /** A column whose own collation ignores case. */
+    folded?: string;
+    /** SQL types available for the other families of values. */
+    other?: Partial<Record<"time" | "binary" | "unknown" | "json", string>>;
+    /** Names in textTypes which have an exact comparison besides a UUID's. */
+    strings?: string[];
+    /** Widths too large to promote alongside another whole number. */
+    separate?: string[];
+  };
   /** SQL that reads `value` (SQL: a number, or text holding one) as a double, exactly. */
   asDouble(value: string): string;
   /**

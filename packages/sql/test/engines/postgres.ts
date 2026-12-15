@@ -59,7 +59,7 @@ export async function createWith(
   // One statement for all rows: on a server, each is a round trip.
   const tuples = rows.map(
     (_, row) =>
-      `(${columns.map(([, t], index) => `CAST($${row * columns.length + index + 1} AS ${t})`).join(", ")})`,
+      `(${columns.map(([, t], index) => `CAST($${row * columns.length + index + 1}${t === "bytea" ? "::text" : ""} AS ${t})`).join(", ")})`,
   );
   await query(`INSERT INTO ${name} VALUES ${tuples.join(", ")}`, rows.flat());
 }
@@ -199,6 +199,14 @@ export const POSTGRES: EngineDescriptor = {
     { name: "postgres", open: openPglite },
     { name: "postgres (server)", open: openServer },
   ],
+  keys: {
+    doubles: true,
+    numbers: "exact",
+    text: (a, b) => `(${a} COLLATE "default" = ${b} AND ${a} COLLATE "C" = ${b})`,
+    decimalToInteger: (a, b) =>
+      `CASE WHEN ${a} BETWEEN -9223372036854775808 AND 9223372036854775807 AND TRUNC(${a}) = ${a} THEN CAST(${a} AS BIGINT) END = ${b}`,
+    other: { time: "time", binary: "bytea", unknown: "interval", json: "json" },
+  },
   types: {
     integer: "integer",
     bigint: "bigint",

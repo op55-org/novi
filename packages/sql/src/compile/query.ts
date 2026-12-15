@@ -1,6 +1,7 @@
 import type {
   ColumnInfo,
   Expr,
+  FieldOrigin,
   Join,
   NativeQuery,
   ParameterValues,
@@ -24,7 +25,7 @@ import type { Compiled, Dialect, StoredRead, TimeRep } from "../dialect.ts";
 import type { NativeSource } from "../native/columns.ts";
 import { nativeFragment } from "../native/render.ts";
 import { chunkSize, empty, ident, isEmpty, join, raw, type Sql, sql, word } from "../sql.ts";
-import { bounded, type ColumnReader, ExprCompiler, Statement } from "./expr.ts";
+import { bounded, type ColumnReader, ExprCompiler, Statement, storedColumn } from "./expr.ts";
 import { splitGroups } from "./groups.ts";
 import { intoQuestion, withFiltersMoved } from "./move.ts";
 import {
@@ -134,6 +135,8 @@ const MERGES: Readonly<Record<string, string>> = {
 
 /** What is known of each column a subquery returns, by position. */
 interface SubqueryColumn extends Carried {
+  /** A stored value carried beside its projection for an outer join. */
+  keyAlias?: string | undefined;
   /** Its generated alias in the subquery (`c3`). */
   alias: string;
   /**
@@ -275,7 +278,7 @@ const fromKey = (column: ScopeColumn): string =>
  * matter: the order only picks which rows.
  */
 function freeKey(value: Compiled): Sql {
-  return value.storedText?.column ?? value.storedRead?.column ?? value.stored?.column ?? value.sql;
+  return storedColumn(value);
 }
 
 /**
@@ -298,6 +301,10 @@ function freeColumns(stage: ResolvedStage, table: RelationInfo, dialect: Dialect
   }
   return columns;
 }
+
+/** A projected field can reach the outer question under a different output name. */
+const storedField = (field: FieldOrigin) =>
+  JSON.stringify([field.datasourceId, field.schema, field.table, field.column]);
 
 const columnKey = (column: ScopeColumn): string =>
   `${fromKey(column)}\u0001${column.read.type === "table" ? column.read.info.name : column.read.index}`;
@@ -337,6 +344,10 @@ export class QueryCompiler {
   private readonly merged = new Map<Sql, number>();
   private readonly mergedSizes = new WeakMap<Sql, number>();
   private tableReads = 0;
+  /** Projected keys may lose their type (UUID to text) or precision (time
+   * to milliseconds). Keep the stored column beside its displayed value
+   * only where a later stage or an outer question needs it for a join. */
+  private readonly projectedKeys = new Set<string>();
 
   constructor(statement: Statement, options: StatementOptions) {
     this.statement = statement;
@@ -356,6 +367,15 @@ export class QueryCompiler {
   ): CompiledSelect {
     const questions = this.options.questions ?? {};
     const stages = withFiltersMoved(resolved, extra, questions);
+    for (const stage of stages) {
+      const references = new Map<string, ScopeColumn>();
+      for (const join of stage.joins) columnsRead(join.on, references);
+      for (const via of stage.via) references.set(columnKey(via.key), via.key);
+      for (const column of references.values()) {
+        if (column.read.type === "position" && column.field)
+          this.projectedKeys.add(storedField(column.field));
+      }
+    }
     // Filters of the first stage that move into the saved question it reads.
     let intoSource: ResolvedExpr[] = [];
     const first = stages[0];
@@ -862,7 +882,9 @@ export class QueryCompiler {
       const found = item.columns?.[column.read.index];
       if (!found) return { sql: raw("NULL"), type: column.baseType };
       item.used?.add(column.read.index);
-      return this.subqueryColumn(sql`${raw(item.alias)}.${raw(found.alias)}`, found);
+      const value = this.subqueryColumn(sql`${raw(item.alias)}.${raw(found.alias)}`, found);
+      if (found.keyAlias) value.keyValue = sql`${raw(item.alias)}.${raw(found.keyAlias)}`;
+      return value;
     };
 
     const inputReader: ColumnReader = {
@@ -876,11 +898,15 @@ export class QueryCompiler {
       const item = this.table(via.table, via.relation, `stages[${stage.index}]`);
       items.set(`via:${via.path.join("\u0000")}`, item);
       const key = read(via.key);
-      const keyColumn =
-        key.stored?.column ?? key.storedText?.column ?? key.storedRead?.column ?? key.sql;
-      joins.push(
-        sql`LEFT JOIN ${item.sql} ON ${keyColumn} = ${raw(item.alias)}.${ident(via.target.name)}`,
+      const target = sql`${raw(item.alias)}.${ident(via.target.name)}`;
+      const on = this.statement.match(
+        via.field,
+        via.target,
+        key.keyValue ?? storedColumn(key),
+        target,
+        `stages[${stage.index}]`,
       );
+      joins.push(sql`LEFT JOIN ${item.sql} ON ${on}`);
     }
     for (const join of stage.joins) {
       if (!dialect.joinStrategies.has(join.strategy) || !Object.hasOwn(STRATEGY, join.strategy)) {
@@ -1121,6 +1147,27 @@ export class QueryCompiler {
     const select: Sql[] = [];
     /** The aliases of the select's columns besides its outputs, in order. */
     const extras: string[] = [];
+    const keyAliases = new Map<number, string>();
+    if (!final && this.projectedKeys.size) {
+      stage.outputs.forEach(({ column, expr }, i) => {
+        if (
+          !column.field ||
+          !this.projectedKeys.has(storedField(column.field)) ||
+          expr.kind !== "column"
+        )
+          return;
+        const value = compiled[i];
+        // A grouped value can carry only a representation with the same
+        // equality, such as a UUID behind its canonical text.
+        if (!value || (stage.grouped && !value.storedText?.key)) return;
+        const original = value.keyValue ?? storedColumn(value);
+        if (original === value.sql) return;
+        const alias = `k${i}`;
+        select.push(sql`${original} AS ${raw(alias)}`);
+        extras.push(alias);
+        keyAliases.set(i, alias);
+      });
+    }
     if (how.keepOrder) {
       keys.forEach((key, index) => {
         if (key.output !== undefined) {
@@ -1165,9 +1212,9 @@ export class QueryCompiler {
       .map((filter) => compiler.compile(filter.expr, "condition").sql);
     if (filters.length > 0) clauses.push(sql`WHERE ${join(filters, " AND ")}`);
     if (stage.breakouts.length > 0 && !distinct) {
-      clauses.push(
-        sql`GROUP BY ${raw(stage.breakouts.map((_, index) => String(index + 1)).join(", "))}`,
-      );
+      const positions = stage.breakouts.map((_, index) => index + 1);
+      for (let i = 0; i < keyAliases.size; i++) positions.push(compiled.length + i + 1);
+      clauses.push(sql`GROUP BY ${raw(positions.join(", "))}`);
     }
 
     // Order matters only where rows leave the statement or a limit picks them.
@@ -1269,6 +1316,7 @@ export class QueryCompiler {
       sql: written,
       columns: compiled.map((value, index) => ({
         alias: outputAliases[index] as string,
+        keyAlias: keyAliases.get(index),
         ...carried(value),
         type: stage.outputs[index]?.column.baseType ?? value.type,
       })),
@@ -1591,9 +1639,9 @@ export class QueryCompiler {
         if (!passesColumn(columnKey(column), level)) continue;
         const alias = columnAlias.get(columnKey(column)) as string;
         const value = reader.column(column);
-        const stored =
-          value.storedText?.column ?? value.storedRead?.column ?? value.stored?.column ?? value.sql;
+        const stored = storedColumn(value);
         select.push(sql`${stored} AS ${raw(alias)}`);
+        if (value.keyValue) select.push(sql`${value.keyValue} AS ${raw(`k${alias}`)}`);
       }
       for (const index of known.keys()) {
         if ((lastCustom.get(index) ?? -1) <= level) continue;
@@ -1651,6 +1699,7 @@ export class QueryCompiler {
             return this.storedText(reference, original.databaseType) ?? original;
           }
           const kept: Compiled = { sql: reference, ...carried(original) };
+          if (original.keyValue) kept.keyValue = sql`${raw(alias)}.${raw(`k${passed}`)}`;
           if (original.storedRead !== undefined) return this.storedRead(reference, kept) ?? kept;
           return kept;
         },

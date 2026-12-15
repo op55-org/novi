@@ -149,7 +149,9 @@ forEachEngine(({ engines, descriptor, it: each }) => {
       for (const engine of engines) {
         await createJoined(engine);
         const compiled = compile(
-          resolve(joinQuery(engine), metadataFrom(joinedRelations(engine))),
+          resolve(joinQuery(engine), metadataFrom(joinedRelations(engine)), {
+            keyTypes: engine.dialect.keyTypes,
+          }),
           engine.dialect,
           { reportTimeZone: "UTC", weekStart: 1 },
         );
