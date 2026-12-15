@@ -6527,7 +6527,11 @@ packages named in configuration is on the [roadmap](roadmap.md).
   held between a server's steps, and on a PostgreSQL server, each with
   pools of their own; `pnpm several-servers` runs real server processes on
   one PostgreSQL, stopped, killed, and suspended, and one with a 1 GB heap
-  under sixteen wide results at once.
+  under sixteen wide results at once. Its `engine-admission` check
+  suspends a DuckDB process through a client stop and admits the next
+  arrival on its replacement. With two servers and a continuous supply
+  of later readers, it checks the first usable release for a reader
+  waiting for a host apart and for one waiting for a pool turn.
   A question over several data sources is answered combined and as one
   source answers it, value for value: on SQLite with DuckDB, and on
   PostgreSQL with ClickHouse and with MariaDB servers the tests start
