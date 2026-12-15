@@ -6499,7 +6499,9 @@ startup.
   limit, run each statement once, and keep results for each other
   ([Several servers](#several-servers)).
 - **Scheduled work** is rows in a jobs table claimed by one server at a
-  time, so replicas do not repeat a sync. A claim counts an attempt and
+  time, so replicas do not repeat a sync. Kinds may declare their own
+  concurrency beside the default worker. Two workers per server handle
+  reports while the scheduler and other jobs continue independently. A claim counts an attempt and
   holds a lease its server renews while the job runs, written and judged
   on the database's clock (`now()`), so servers whose clocks differ agree
   on it; a job whose lease runs out (its server died or stalled) is

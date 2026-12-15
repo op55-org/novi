@@ -221,6 +221,6 @@ export function registerReports(services: Services) {
           });
       }
     },
-    { timeoutMs: REPORT_LIMITS.durationMs + 30000 },
+    { concurrency: 2, timeoutMs: REPORT_LIMITS.durationMs + 30000 },
   );
 }
