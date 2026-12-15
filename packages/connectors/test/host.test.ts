@@ -178,15 +178,16 @@ describe("a hosted driver", { timeout: 15000 }, () => {
       if (!pool) throw new Error("No pool.");
       const stale: number[] = [];
       // A warm host: walk each continuation until the request reaches the pipe.
-      let sent = false;
+      let sent = 0;
       const requests = channel("novi.engine.request");
       const notice = (event: unknown) => {
-        if ((event as { method: string }).method === "run") sent = true;
+        if ((event as { method: string }).method === "run") sent++;
       };
       requests.subscribe(notice);
       try {
-        for (let step = 0; step < 12 || !sent; step++) {
+        for (let step = 0; !sent; step++) {
           if (step >= 100) throw new Error("No request reached the host.");
+          const room = new RecordingRoom(BATCH_BYTES);
           const before = [pool.ordinary.runs.size, pool.ordinary.reports.size];
           const cancel = new AbortController();
           const stops: Promise<StopOutcome>[] = [];
@@ -195,16 +196,21 @@ describe("a hosted driver", { timeout: 15000 }, () => {
             {
               ...options(),
               runId: "second",
+              room,
               signal: cancel.signal,
               reportRead: () => {},
               lingering: (stop) => stops.push(stop),
             },
           );
           for (let n = 0; n < step; n++) await Promise.resolve();
+          const atStop = { requests: sent, grants: room.firsts };
           cancel.abort();
           await expect(pending).rejects.toMatchObject({ code: "query-cancelled" });
           await Promise.all(stops);
           await new Promise<void>((resolve) => setImmediate(resolve));
+          expect({ requests: sent, grants: room.firsts }, `stop at continuation ${step}`).toEqual(
+            atStop,
+          );
           if (
             pool.free !== 1 ||
             pool.ordinary.runs.size !== before[0] ||
