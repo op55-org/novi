@@ -130,8 +130,59 @@ it("only saves tested settings, binds secrets to the destination and never discl
         })
       ).revision,
     ).toBe(2);
+    const cleared = await admin.ok(routes.test, {
+      body: {
+        id: channel.id,
+        revision: 2,
+        value: {
+          host: settings.host,
+          port: relay.port,
+          security: "plain",
+          from: settings.from,
+          password: null,
+        },
+      },
+    });
+    expect(cleared.secrets).toEqual([]);
+    expect(cleared.value).not.toHaveProperty("user");
   } finally {
     relay.close();
     await server.stop();
+  }
+});
+
+it("requires a local address for plain delivery and pins all connections to the outbound rules", async () => {
+  const abort = new AbortController();
+  const relay = await smtpServer();
+  try {
+    const channel = email({ allowedHosts: ["other.example.org"] });
+    await expect(
+      channel.send({ ...settings, port: relay.port }, to, message, abort.signal),
+    ).rejects.toThrow(/blocked/);
+    await expect(
+      channel.send(
+        { ...settings, host: "other.example.org", port: relay.port },
+        to,
+        message,
+        abort.signal,
+      ),
+    ).rejects.toThrow(/unprotected/);
+    const badName = email({
+      allowedHosts: [],
+      lookup: async () => {
+        throw new Error("do-not-repeat");
+      },
+    });
+    await expect(
+      badName.send(
+        { ...settings, port: relay.port, host: "missing.example.org", security: "tls" },
+        to,
+        message,
+        abort.signal,
+      ),
+    ).rejects.toThrow(/resolve/);
+    expect(relay.messages).toHaveLength(0);
+  } finally {
+    relay.close();
   }
 });

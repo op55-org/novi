@@ -170,7 +170,7 @@ export function registerReports(services: Services) {
                 ? e.message
                 : "Delivery failed. Ask an administrator to test the channel.";
             services.logger.warn("A report could not be delivered.", {
-              kind: e instanceof NoviError ? e.code : "channel",
+              kind: e instanceof NoviError ? (e.details?.kind ?? e.code) : "channel",
               jobId: run.id,
             });
             continue;

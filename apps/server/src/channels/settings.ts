@@ -29,10 +29,18 @@ function describe(channel: Channel, row?: Config): ChannelSettings {
     secrets: Object.keys(row?.settings.secrets ?? {}),
   };
 }
-function open(services: Services, channel: Channel, row: Config, changes: FormValue = {}) {
-  const value = { ...row.settings.value, ...changes };
+function open(
+  services: Services,
+  channel: Channel,
+  row: Config,
+  changes: FormValue = row.settings.value,
+) {
+  const value = { ...changes };
   for (const [field, sealed] of Object.entries(row.settings.secrets)) {
-    if (Object.hasOwn(changes, field)) continue;
+    if (Object.hasOwn(changes, field)) {
+      if (changes[field] === null) delete value[field];
+      continue;
+    }
     if (channel.resetOn.some((key) => value[key] !== row.settings.value[key]))
       throw new NoviError(
         "invalid-request",

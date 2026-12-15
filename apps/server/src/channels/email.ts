@@ -6,7 +6,7 @@ import {
   OutboundError,
   outboundSocket,
 } from "@novi/connectors";
-import { NoviError } from "@novi/core";
+import { type FormValue, NoviError } from "@novi/core";
 import { createTransport } from "nodemailer";
 import { z } from "zod";
 import type { Channel } from "./registry.ts";
@@ -26,32 +26,59 @@ const settings = z.strictObject({
   reply: z.union([z.email(), z.literal("")]).optional(),
 });
 
+function check(value: FormValue) {
+  const parsed = settings.safeParse(value);
+  if (!parsed.success)
+    throw new NoviError("invalid-request", "Check the relay host, port and email addresses.");
+  const s = parsed.data;
+  if (s.security === "plain" && !isLoopbackName(s.host))
+    throw new NoviError(
+      "invalid-request",
+      "Only a relay on this machine can use an unprotected connection. Choose TLS or STARTTLS.",
+    );
+  if (Boolean(s.user) !== Boolean(s.password))
+    throw new NoviError(
+      "invalid-request",
+      "Enter both the user name and password, or leave both blank.",
+    );
+  return s;
+}
+
 function failure(error: unknown, timeout: boolean) {
   const code = error && typeof error === "object" && "code" in error ? error.code : "";
   const command = error && typeof error === "object" && "command" in error ? error.command : "";
-  let message =
+  const problem = (kind: string, message: string) =>
+    new NoviError("unavailable", message, { details: { kind } });
+  const connection =
     "Novi could not connect to the relay or the connection closed. Check the host, port and security.";
   if (timeout || code === "ETIMEDOUT")
-    message = "The relay took too long to answer. Check the port and try again.";
+    return problem("timeout", "The relay took too long to answer. Check the port and try again.");
   else if (error instanceof OutboundError)
-    message =
+    return problem(
+      error.problem === "refused" ? "blocked" : "dns",
       error.problem === "refused"
         ? "This host is blocked. Check NOVI_ALLOWED_HOSTS and use localhost for a local relay."
-        : "Novi could not resolve the host name. Check its spelling and DNS.";
+        : "Novi could not resolve the host name. Check its spelling and DNS.",
+    );
   else if (code === "EAUTH")
-    message = "The relay refused sign-in. Check the user name and password.";
+    return problem("sign-in", "The relay refused sign-in. Check the user name and password.");
   else if (command === "MAIL FROM")
-    message = "The relay refused the sender. Check the From address.";
+    return problem("sender", "The relay refused the sender. Check the From address.");
   else if (command === "RCPT TO")
-    message = "The relay refused the recipient. Check that it accepts mail for this address.";
+    return problem(
+      "recipient",
+      "The relay refused the recipient. Check that it accepts mail for this address.",
+    );
   else if (
     code === "ETLS" ||
     (error instanceof Error && /certificate|TLS setup/i.test(error.message)) ||
     /CERT|SELF_SIGNED|VERIFY_LEAF/.test(String(code))
   )
-    message =
-      "Novi could not establish TLS. Check the security choice and that the certificate is trusted and matches the host.";
-  return new NoviError("unavailable", message);
+    return problem(
+      "tls",
+      "Novi could not establish TLS. Check the security choice and that the certificate is trusted and matches the host.",
+    );
+  return problem("connection", connection);
 }
 
 /** SMTP through one checked connection, including any upgrade to TLS. */
@@ -101,25 +128,9 @@ export function email(options: {
         },
       ],
     },
-    check(value) {
-      const parsed = settings.safeParse(value);
-      if (!parsed.success)
-        throw new NoviError("invalid-request", "Check the relay host, port and email addresses.");
-      const s = parsed.data;
-      if (s.security === "plain" && !isLoopbackName(s.host))
-        throw new NoviError(
-          "invalid-request",
-          "Only a relay on this machine can use an unprotected connection. Choose TLS or STARTTLS.",
-        );
-      if (Boolean(s.user) !== Boolean(s.password))
-        throw new NoviError(
-          "invalid-request",
-          "Enter both the user name and password, or leave both blank.",
-        );
-      return s;
-    },
+    check,
     async send(value, to, message, signal) {
-      const s = settings.parse(value);
+      const s = check(value);
       if (!z.email().safeParse(to.email).success)
         throw new NoviError("invalid-request", "Check the recipient’s email address.");
       const ms = options.timeoutMs ?? 30000;
