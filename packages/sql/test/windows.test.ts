@@ -709,6 +709,38 @@ forEachEngine(({ engines, it: test }) => {
           })
           .sort((a, b) => compare(b[4] ?? null, a[4] ?? null));
         expect((await run({ ...list, keys: kept, limit: 4 })).rows).toEqual(sorted);
+
+        // Group on the values the answer shows, including both signs of
+        // zero, non-finite values shown as missing and submillisecond times.
+        pivot.maxKeys = 64;
+        pivot.sort = [];
+        pivot.across = { kind: "value", column: "flag" };
+        pivot.aggregates = [{ name: "n", of: { kind: "rows" } }];
+        const flags = [false, true, null];
+        for (const [column, index] of [
+          ["x", 2],
+          ["big", 3],
+          ["time", 4],
+          ["day", 6],
+        ] as const) {
+          pivot.by = [{ kind: "value", column }];
+          const distinct = [...new Set(rows.map((row) => row[index] ?? null))];
+          const body = await run({ ...list, keys: flags, limit: 64 });
+          expect(body.rows.length, column).toBe(distinct.length);
+          for (const key of distinct) {
+            const matching = rows.filter((row) => row[index] === key);
+            expect(body.rows.find((r) => r[0] === key)?.slice(1), column).toEqual([
+              ...flags.flatMap((flag) => {
+                const n = matching.filter((row) => row[7] === flag).length;
+                return [n, n];
+              }),
+              matching.length,
+            ]);
+          }
+          expect((await run({ part: "totals", keys: flags })).rows[0]?.slice(0, 2), column).toEqual(
+            [distinct.length, flags.length],
+          );
+        }
       }
     }, 120_000);
 
