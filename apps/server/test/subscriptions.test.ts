@@ -2,6 +2,7 @@ import {
   groupRoutes,
   newId,
   questionRoutes,
+  REPORT_LIMITS,
   subscriptionRoutes as routes,
   type SubscriptionSpec,
 } from "@novi/core";
@@ -10,6 +11,7 @@ import { expect, it } from "vitest";
 import { accessFor } from "../src/access/checker.ts";
 import { maySubscribe, reportSubject } from "../src/access/subscriptions.ts";
 import {
+  auditEvents,
   deliveries,
   memberships,
   queryExecutions,
@@ -300,6 +302,70 @@ it("expands groups at delivery, catches up once and distinguishes temporary paus
     expect(JSON.stringify(world.server.logs.lines)).not.toContain("do-not-repeat");
     await admin.ok(routes.change, { params: { id }, body: { action: "resume", revision: 2 } });
     expect((await row())?.paused).toBeNull();
+  } finally {
+    relay.close();
+    await world.stop();
+  }
+}, 60000);
+
+it("keeps ownership on an administrator's send, caps a person's schedules, and audits counts alone", async () => {
+  const world = await buildSampleWorld();
+  const relay = await smtpServer();
+  try {
+    const {
+      server: { services },
+      clients: { admin, viewer },
+      ids,
+    } = world;
+    const [channel] = await admin.ok(routes.channels, {});
+    if (!channel) throw new Error();
+    const { user } = await viewer.me();
+    const target = { kind: "question" as const, id: ids.questions.byStatus };
+    expect(await viewer.ok(routes.status, {})).toEqual({ ready: false, failed: [] });
+    expect((await viewer.ok(routes.options, { body: target })).people).toEqual([]);
+    const body = {
+      id: channel.id,
+      revision: 0,
+      value: { host: "127.0.0.1", port: relay.port, from: "novi@example.org", security: "plain" },
+    };
+    expect((await viewer.call(routes.test, { body })).status).toBe(403);
+    await admin.ok(routes.test, { body });
+    const spec: SubscriptionSpec = {
+      version: 1,
+      channel: channel.id,
+      item: target,
+      csv: false,
+      tabId: null,
+      schedule: { frequency: "weekly", days: [2], minute: 35, hour: 8 },
+      parameters: {},
+      people: [user.id],
+      groups: [],
+    };
+    const save = () => viewer.ok(routes.save, { body: { edit: null, spec } });
+    const { id } = await save();
+    for (let i = 1; i < REPORT_LIMITS.subscriptions; i++) await save();
+    const full = await viewer.call(routes.save, { body: { edit: null, spec } });
+    expect(full.status).toBe(400);
+    expect(JSON.stringify(full.body)).toContain("Stop one");
+    const owner = (await admin.ok(routes.all, {})).find((r) => r.id === id)?.owner;
+    expect(owner?.id).toBe(user.id);
+    await admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 1 } });
+    await services.jobs.runDue();
+    const [event] = await services.db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "subscription.send"));
+    expect(event).toMatchObject({
+      actorId: (await admin.me()).user.id,
+      entityId: target.id,
+      details: { recipients: 1, delivered: 1 },
+    });
+    expect(JSON.stringify([event, world.server.logs.lines])).not.toContain(user.email);
+    expect(relay.messages).toHaveLength(2);
+    await admin.ok(routes.change, { params: { id }, body: { action: "stop", revision: 1 } });
+    expect((await viewer.ok(routes.list, {})).some((row) => row.id === id)).toBe(false);
+    expect(await services.db.select().from(deliveries)).toHaveLength(0);
+    await save();
   } finally {
     relay.close();
     await world.stop();
