@@ -46,6 +46,7 @@ let server: TestServer;
 let a: TestClient;
 let b: TestClient;
 let c: TestClient;
+let d: TestClient;
 let source: string;
 let start: Date;
 let sources = 0;
@@ -84,6 +85,7 @@ beforeAll(async () => {
   a = await server.setupAdmin();
   b = await server.addUser(a, { name: "Bert", email: "bert@example.com" });
   c = await server.addUser(a, { name: "Cara", email: "cara@example.com" });
+  d = await server.addUser(a, { name: "Dan", email: "dan@example.com" });
 }, 60_000);
 beforeEach(async () => {
   source = await addSource();
@@ -190,34 +192,44 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
     },
   );
 
-  it("keeps a source place free for ordinary work while a third person waits for a host apart", async () => {
-    const params = { id: source };
-    const { revision } = await a.ok(datasourceRoutes.get, { params });
-    await a.ok(datasourceRoutes.update, { params, body: { statementLimit: 3, revision } });
-    const d = await server.addUser(a, { name: "Dan", email: "dan@example.com" });
-    await beside([b, c], async () => {
-      expect(await ask(a, "restart_marker")).toBe("restarted");
-    });
-    const { gate } = server.services.pipeline;
-    let pending: ReturnType<typeof ask> | undefined;
-    try {
-      await beside([a, b], async () => {
-        pending = ask(c, "waiting");
-        await inRounds(
-          () => waiting.size,
-          (n) => n === 1,
-          "No host wait",
-        );
-        expect(gate.running(`source:${source}`)).toBe(2);
-        expect(await ask(d, "ordinary")).toBeTypeOf("number");
-        expect(waiting.size).toBe(1);
+  it.each(["question", "download"])(
+    "keeps a source place free for ordinary work while a %s waits for a host apart",
+    async (kind) => {
+      const params = { id: source };
+      const { revision } = await a.ok(datasourceRoutes.get, { params });
+      await a.ok(datasourceRoutes.update, { params, body: { statementLimit: 3, revision } });
+      await beside([b, c], async () => {
+        expect(await ask(a, "restart_marker")).toBe("restarted");
       });
-    } finally {
-      await pending;
-    }
-    expect(waiting.size).toBe(0);
-    expect(gate.running(`source:${source}`)).toBe(0);
-  });
+      const { gate } = server.services.pipeline;
+      const waitingRun = async () => {
+        if (kind === "question") return ask(a, "waiting");
+        const response = await rawRequest(server, a, runRoutes.downloadAdHoc, {
+          body: { query: query("waiting"), format: "csv" },
+        });
+        return Number((await response.text()).trim().split("\n").at(-1));
+      };
+      let pending: ReturnType<typeof waitingRun> | undefined;
+      try {
+        await beside([b, c], async () => {
+          pending = waitingRun();
+          await inRounds(
+            () => waiting.size,
+            (n) => n === 1,
+            "No host wait",
+          );
+          expect(gate.running(`source:${source}`)).toBe(2);
+          expect(await ask(d, "ordinary")).toBeTypeOf("number");
+          expect(waiting.size).toBe(1);
+        });
+      } finally {
+        await pending;
+      }
+      expect(await pending).toBeGreaterThan(1);
+      expect(waiting.size).toBe(0);
+      expect(gate.running(`source:${source}`)).toBe(0);
+    },
+  );
 
   it.each(["cancel", "close", "admit"] as const)(
     "returns the source place while waiting for room and rechecks it after the offer (%s)",

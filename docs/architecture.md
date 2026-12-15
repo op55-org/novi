@@ -1533,8 +1533,9 @@ the signal and clock, and counts the stop until it is confirmed.
   Cursors never continue in a replacement. Only another request starts
   one. Cancelling the last caller during startup retires that start at
   once. The next caller waits for the process to exit before reusing
-  its folder. Closing a pool also ends waits for a first memory grant. Repeated startup failures of one data source back off from
-  250 ms to five seconds, and delay no other data source's start.
+  its folder. Closing a pool also ends waits for a first memory grant.
+  Repeated startup failures of one data source back off from 250 ms
+  to five seconds, and delay no other data source's start.
   A writer backs off by data source across sync passes, a sample
   database by destination file, a combining step by the question's
   execution key, and a version check on its own. Each reports an
@@ -1590,9 +1591,10 @@ attempt is made to identify which statement caused the exit.
   can use all three. The group checks the key and the pool again when
   the source queue admits the run. A wait for a first grant gives
   back the source place, pool turn and host. A failed binding releases
-  its unused grant before any diagnostic column check. Each queue remembers
-  the run's order while it waits there. Returning to the source queue
-  and waiting for room spend the same remaining time for a turn.
+  its unused grant before any diagnostic column check. Each queue
+  remembers the run's order while it waits there. Returning to the
+  source queue and waiting for room spend the same remaining time
+  for a turn.
 
 #### Files and access
 
