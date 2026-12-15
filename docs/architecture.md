@@ -1063,11 +1063,14 @@ even unused duplicates can prevent the engine from reading the rows.
   them safe.
 
 The server withholds the answer, including inputs to a question over
-several sources and downloads, until the checks
-pass. A person who can see the question gets its name, what changed
+several sources and downloads, until the checks pass. A person who can
+see the question gets its name, what changed
 and how to refresh it or ask its maintainer. A visitor gets only the
 ordinary refusal. A check that passes leaves an unrelated database
-failure to the usual error handling.
+failure to the usual error handling. Each request passes the run's
+source place to the engine so it can give it back while waiting for a
+host. An interruption at either check or during execution keeps the
+engine's message to run the question again.
 
 Only a run of the SQL question itself without tag values can teach
 Novi its columns. A sync reads metadata and a visit writes nothing.
@@ -1077,6 +1080,32 @@ person, a fresh run through the pipeline with the ordinary limits,
 an unchanged revision and remembered columns, and the same name
 reservation rules. Until then, run the saved SQL to refresh its types
 before retrying dependent dashboards.
+
+**Cost of checking one saved SQL question.** Warm median time in
+milliseconds on one machine, including driver calls and consuming every
+batch. The statement sums `orders` for two rows (120 and 180). The
+small source is `SELECT * FROM activity`. The wide one has eight nested
+inline views of 64 columns each. The innermost adds 63 expressions
+`orders + i`, and each outer view adds one to each expression, passing
+`orders` through. An engine can discard the 63 expressions in the sum
+but must determine the types of all of them for each description.
+
+| Engine | Small, statement alone | Small, both checks included | Wide, statement alone | Wide, both checks included |
+| --- | ---: | ---: | ---: | ---: |
+| SQLite | 0.256 | 0.619 | 1.053 | 3.173 |
+| DuckDB | 1.913 | 4.917 | 10.259 | 29.271 |
+| PGlite | 1.112 | 3.441 | 2.871 | 8.547 |
+| PostgreSQL | 0.843 | 2.609 | 1.909 | 5.876 |
+| MariaDB | 0.323 | 0.927 | 1.536 | 4.168 |
+| ClickHouse | 2.960 | 8.385 | 13.609 | 129.770 |
+| InfluxDB | 1.179 | 1.820 | 14.583 | 26.205 |
+
+The comparison replays the requests from a fresh builder run on its
+leased connection, with and without the two descriptions. Each pair
+alternates which runs first. After five warm-up pairs, 41 measured
+pairs all returned 300. Timings exclude HTTP, application database,
+admission and compilation in Novi. Remote round trips, source load
+and planning costs vary. Cache hits incur none of these source calls.
 
 ### Parameters
 
