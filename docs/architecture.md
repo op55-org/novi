@@ -5895,8 +5895,11 @@ keeps the secret after `#` and sends it only in `X-Novi-Link` to
 The token has 256 random bits, the `novi_pub_` prefix and a CRC-32
 checksum. Its [stored hash](#public-links) identifies the address.
 An invalid shape still does the digest, settings, publisher,
-group and placement lookups. All unusable links share a 404 response and
-an address budget. See [operating limits](running.md#public-links).
+group and placement lookups. All unusable links, including copies without
+approved outputs, share a 404 response and an address budget. A card that
+cannot return approved names unambiguously gives the same generic error
+as another failed card. Visitors see neither SQL diagnostics nor technical
+details of chart failures. See [operating limits](running.md#public-links).
 
 The API ignores cookies. A POST needs the site's origin and request header
 and takes at most 64 KiB. No CORS preflight is granted. A visitor can

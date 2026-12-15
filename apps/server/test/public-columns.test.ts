@@ -197,6 +197,12 @@ describe("a published dashboard built on saved SQL", () => {
     });
   });
 
+  it("refuses a different engine name even where SQL folds it onto the old one", async () => {
+    const { guest } = await publish();
+    view("SELECT 999 AS ORDERS, returns FROM daily");
+    expect(await guest()).toBe("This question cannot be shown.");
+  });
+
   it("keeps added SQL source outputs out of a builder even after a signed-in run", async () => {
     const { run, guest, changed } = await publish();
     view("SELECT orders, 'private' AS internal_note, returns FROM daily");
@@ -269,6 +275,10 @@ describe("a published dashboard built on saved SQL", () => {
     });
     const link = await makeLink(admin, { kind: "question", id });
     view("SELECT orders, returns, 5 AS units FROM daily");
+    const duplicate = await admin.ok(publicLinkRoutes.preview, {
+      body: { kind: "question", id, linkId: link.id },
+    });
+    expect(duplicate.changes.join(" ")).toMatch(/repeats.*units/);
     const visitor = world.server.client();
     const page = await visitor.ok(visitorRoutes.page, {}, link.options);
     expect(await answer(visitor, link, page.publicationId, page.publicationId)).toBe(

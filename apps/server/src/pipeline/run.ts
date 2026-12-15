@@ -2385,7 +2385,8 @@ const mayBeColumns = (error: unknown): boolean =>
 /**
  * One source place, lease, and deadline for the checks and the statement.
  * A driver binds the statement before returning its columns. Only if that
- * fails do we describe named reads, once per distinct question in the graph.
+ * fails do we normally describe named reads. Public answers must check
+ * exact reported names even on a successful case-insensitive binding.
  */
 async function runStatement(
   context: RunContext,
@@ -2416,6 +2417,20 @@ async function runStatement(
         );
       }
       changed = changedColumn(read, handle.columns, dialect);
+      if (changed === null && context.env.scope.checker.link) {
+        // A dialect may fold a new name onto an old one or bind a
+        // repeated name by position. Neither is an approval to show it.
+        const seen = new Map<string, number>();
+        for (const column of handle.columns)
+          seen.set(column.name, (seen.get(column.name) ?? 0) + 1);
+        for (const index of read.used) {
+          const column = read.columns[index];
+          if (column?.reportedName !== undefined && seen.get(column.reportedName) !== 1) {
+            changed = column;
+            break;
+          }
+        }
+      }
     } catch (error) {
       if (!mayBeColumns(error)) throw error;
       // The SQL itself failed. That proves no particular name went missing.
@@ -2444,7 +2459,7 @@ async function runStatement(
   try {
     return await connection.run(statement.request, { ...options, ...time() });
   } catch (error) {
-    if (mayBeColumns(error)) {
+    if (mayBeColumns(error) && !context.env.scope.checker.link) {
       for (const read of statement.native ?? []) if (!read.positional) await check(read);
     }
     throw error;

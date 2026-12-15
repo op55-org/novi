@@ -95,7 +95,10 @@ const questions = [sql, builder]
   .sort((a, b) => a.id.localeCompare(b.id));
 const box = { tabId: tabs[0]?.id ?? null, x: 0, y: 0, w: 8, h: 5 };
 const fixture: Publication = {
-  version: 1,
+  version: 2,
+  remembered: {},
+  inputs: {},
+  outputs: Object.fromEntries(questions.map((q) => [q.id, ["region", "n"]])),
   revision: 1,
   contentHash: "0".repeat(64),
   target: { kind: "dashboard", id: newId() },
@@ -226,6 +229,7 @@ describe("what the publication comparison covers", () => {
       "dashboard",
       "nativeSources",
       "omitted",
+      "outputs",
       "questions",
       "tables",
       "target",

@@ -115,9 +115,23 @@ export function reviewQueries(before: Publication | undefined, after: Publicatio
     if (after.version === 2) {
       const outputs = after.outputs[q.id] ?? [];
       const previous = before?.version === 2 ? before.outputs[q.id] : undefined;
-      const added = outputs.filter((name) => !previous?.includes(name));
-      const removed = previous?.filter((name) => !outputs.includes(name)) ?? [];
+      const now = new Set(outputs);
+      const then = new Set(previous);
+      const added = [...now].filter((name) => !then.has(name));
+      const removed = [...then].filter((name) => !now.has(name));
       const title = q.snapshot.name;
+      // Output lists are sorted. A repeated name can close a card even
+      // when the set of names seen by the administrator is unchanged.
+      if (now.size !== outputs.length) {
+        const repeated = new Set(
+          outputs.filter((name, index) => index > 0 && outputs[index - 1] === name),
+        );
+        changes.push(
+          `“${title}” cannot answer because its SQL repeats ${[...repeated].join(", ")}`,
+        );
+      } else if (previous && previous.length !== then.size) {
+        changes.push(`“${title}” returns distinct column names`);
+      }
       if (!outputs.length) changes.push(`“${title}” cannot show any columns`);
       else if (!previous) changes.push(`Shows ${title} · ${outputs.join(", ")}`);
       else if (added.length)
