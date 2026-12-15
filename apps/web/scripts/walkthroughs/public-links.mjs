@@ -87,7 +87,7 @@ async function walk(viewport) {
         nodes.flatMap((el) => {
           if (
             !el.closest(
-              ".public-page, .public-state, .sharing, .sharing__settings, .ui-dialog, .ui-select__content",
+              ".public-page, .public-state, .upload-confirm, .sharing, .sharing__settings, .ui-dialog, .ui-select__content",
             ) ||
             !el.checkVisibility({ visibilityProperty: true }) ||
             el.closest("[inert]")
@@ -513,6 +513,73 @@ async function walk(viewport) {
     },
   });
   await showQuestion(missing.id, "Returned items", "unavailable");
+  // The same address sees fresh rows and only the fields reviewed for it.
+  const tableName = `Dispatches${viewport.width}`;
+  const upload = async (text, action) => {
+    await page
+      .getByLabel("Delimited text file")
+      .setInputFiles({ name: tableName + ".csv", mimeType: "text/csv", buffer: Buffer.from(text) });
+    await page.locator(".upload-confirm").waitFor();
+    const words = await page.locator(".upload-page").textContent();
+    if (action === "Create table") assert.doesNotMatch(words, /public link/i);
+    else {
+      assert.match(words, /anyone with the public link/);
+      assert.doesNotMatch(words, /Only administrators/);
+      assert.ok(words.includes(uploadLink.reference));
+      await shot(page, "upload-review");
+    }
+    await button(page, action).click();
+    await page.locator(".viz-grid").waitFor({ timeout: 45000 });
+  };
+  await page.goto("/upload");
+  await upload("region,units\nNorth,10", "Create table");
+  const table = (await send("uploaded-tables")).tables.find((t) => t.name === tableName);
+  const source = (await send("permissions/uploads")).source;
+  const listing = await send("questions", {
+    name: tableName,
+    collectionId,
+    query: {
+      type: "structured",
+      version: 1,
+      datasourceId: source,
+      source: { type: "table", schema: null, table: tableName },
+      stages: [{}],
+    },
+  });
+  const item = { kind: "question", id: listing.id };
+  const approval = await send("public-links/preview", item);
+  const uploadLink = await send("public-links", {
+    target: item,
+    revision: approval.revision,
+    seal: approval.seal,
+    label: "Fulfilment",
+    ends: null,
+    lifetime: 60,
+  });
+  await page.goto(`/upload?table=${table.id}`);
+  await button(page, "Replace rows").click();
+  await upload("region,units,internal_note\nEast,23,private_value", "Replace rows");
+  const exposed = async (approved) => {
+    const response = view.waitForResponse((r) => r.url().endsWith("/public/run"));
+    if (approved) await view.reload();
+    else await view.goto(`/public#${uploadLink.token}`);
+    const body = await (await response).text();
+    assert.ok(body.includes("East"));
+    assert.equal(body.includes("internal_note"), approved);
+    assert.equal(body.includes("private_value"), approved);
+    await view.getByText("East", { exact: true }).first().waitFor();
+  };
+  await exposed(false);
+  await page.goto(`/question/${item.id}`);
+  await button(page, "Share").first().click();
+  await page.locator(".sharing__identity").filter({ hasText: uploadLink.reference }).waitFor();
+  await button(page, "Publish changes").click();
+  await review.getByText(/column added.*internal_note/).waitFor();
+  await shot(page, "column-review");
+  await button(review, "Publish changes").click();
+  await review.waitFor({ state: "hidden" });
+  await exposed(true);
+  await send(`public-links/${uploadLink.id}/stop`, { linkRevision: 2 });
   assert.deepEqual(small, []);
   await guest.close();
   await admin.close();
