@@ -142,6 +142,8 @@ export interface CombinedWorldOptions {
   numbers?: number;
   /** Statements run in Shop after its tables are made, so Shop copy has their tables too. */
   shopSql?: string;
+  /** Additional tables for a run on Ledger and its copy. */
+  ledgerSql?: string;
 }
 
 export async function buildCombinedWorld(
@@ -175,6 +177,7 @@ async function buildIn(dir: string, options: CombinedWorldOptions): Promise<Comb
   const instance = await DuckDBInstance.create(ledgerPath);
   const connection = await instance.connect();
   await connection.run(LEDGER);
+  if (options.ledgerSql) await connection.run(options.ledgerSql);
   connection.closeSync();
   instance.closeSync();
   const ledgerCopyPath = join(dir, "ledger-copy.duckdb");

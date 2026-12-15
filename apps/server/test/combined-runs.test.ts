@@ -24,8 +24,9 @@ import { runError, runResult } from "./support/sample-world.ts";
 let world: CombinedWorld;
 beforeAll(async () => {
   world = await buildCombinedWorld({
+    ledgerSql: "CREATE TABLE items (id BIGINT); INSERT INTO items VALUES (9007199254740993);",
     shopSql:
-      "CREATE TABLE readings(code REAL,label TEXT); INSERT INTO readings VALUES (9007199254740992,'Neighbour');",
+      "CREATE TABLE readings(code REAL,label TEXT, exact_code INTEGER); INSERT INTO readings VALUES (9007199254740992,'Neighbour',9007199254740992),(NULL,'Exact',9007199254740993);",
   });
 }, 120_000);
 afterAll(() => world?.stop());
@@ -60,7 +61,7 @@ describe("a question over several data sources", () => {
                 language: "sql",
                 version: 1,
                 datasourceId: world.ids.ledger,
-                text: "SELECT 9007199254740992::DOUBLE AS code, 'Neighbour' AS label",
+                text: "SELECT 9007199254740992::DOUBLE AS code, 'Neighbour' AS label,9007199254740992::BIGINT AS exact_code UNION ALL SELECT NULL,'Exact',9007199254740993",
                 tags: [],
               }
             : world.table("shop", "readings"),
@@ -70,21 +71,31 @@ describe("a question over several data sources", () => {
         params: { id: saved.id },
         body: {},
       });
-      expect(rowsOf(source)[0]?.[1]).toBe("Neighbour");
+      expect(rowsOf(source).some((row) => row[1] === "Neighbour")).toBe(true);
       let questionId = saved.id;
       for (let depth = 1; depth <= 3; depth++) {
         const join: Join = {
           alias: "r",
           source: { type: "question", questionId },
           strategy: "inner",
-          on: call("=", [col("big"), col("code", { join: "r" })]),
+          on: call("=", [col("id"), col("code", { join: "r" })]),
         };
         const query = {
-          ...world.table("ledger", "accounts"),
-          stages: [{ joins: [join], fields: [col("tier"), col("label", { join: "r" })] }],
+          ...world.table("ledger", "items"),
+          stages: [{ joins: [join], fields: [col("label", { join: "r" })] }],
         };
         const error = await runError(admin, runRoutes.adHoc, { body: { query } });
         expect(error.message).toMatch(/cannot be matched exactly.*custom column/);
+        const exact = { ...join, on: call("=", [col("id"), col("exact_code", { join: "r" })]) };
+        const matched = await runResult(admin, runRoutes.adHoc, {
+          body: {
+            query: {
+              ...query,
+              stages: [{ joins: [exact], fields: [col("label", { join: "r" })] }],
+            },
+          },
+        });
+        expect(rowsOf(matched)).toEqual([["Exact"]]);
         if (depth < 3)
           ({ id: questionId } = await admin.ok(questionRoutes.create, {
             body: {
@@ -93,7 +104,7 @@ describe("a question over several data sources", () => {
               query: {
                 ...world.table(base, "accounts"),
                 source: { type: "question", questionId },
-                stages: [{ fields: [col("code"), col("label")] }],
+                stages: [{ fields: [col("code"), col("label"), col("exact_code")] }],
               },
             },
           }));
