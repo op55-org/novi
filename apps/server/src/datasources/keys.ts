@@ -28,7 +28,8 @@ export async function sourceKeyTypes(
 }
 
 /** Both ends of every active reference from a page of tables, or touching
- * one uploaded table. Keep the reference even when its target is gone. */
+ * one uploaded table. For an upload include all fields of the table so
+ * removed fields and broken references are checked together. */
 export function storedKeys(
   db: Executor,
   source: string,
@@ -39,7 +40,6 @@ export function storedKeys(
   return db
     .select({
       field: fields,
-      owner: tables.name,
       displayName: tables.displayName,
       target: { id: target.id, schema: target.schema },
       column: { baseType: column.baseType, databaseType: column.databaseType },
@@ -67,9 +67,8 @@ export function storedKeys(
         eq(tables.datasourceId, source),
         eq(tables.active, true),
         eq(fields.active, true),
-        isNotNull(fields.foreignKey),
         "ids" in which
-          ? inIds(fields.tableId, which.ids)
+          ? and(isNotNull(fields.foreignKey), inIds(fields.tableId, which.ids))
           : or(eq(tables.name, which.table), sql`${fields.foreignKey}->>'table'=${which.table}`),
       ),
     )

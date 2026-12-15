@@ -164,6 +164,19 @@ describe("adding a data source", () => {
     ]);
   });
 
+  it("offers no key comparisons when the engine is unavailable", async () => {
+    const change = (engine: string) =>
+      server.services.db.update(dataSources).set({ engine }).where(eq(dataSources.id, sourceId));
+    await change("unavailable");
+    try {
+      const detail = await admin.ok(datasourceRoutes.get, { params: { id: sourceId } });
+      expect(detail.engineAvailable).toBe(false);
+      expect(detail.keyTypes).toEqual([]);
+    } finally {
+      await change("fake");
+    }
+  });
+
   it("refuses a second source with the same name, ignoring case", async () => {
     await admin.fails(
       datasourceRoutes.create,

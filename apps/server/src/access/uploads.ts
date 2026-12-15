@@ -7,7 +7,7 @@ import {
   type UploadImpact,
 } from "@novi/core";
 import { keyMatch, resolveTableExpression } from "@novi/query";
-import { and, eq, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, eq, isNull, lt, ne, sql } from "drizzle-orm";
 import { keyColumn, sourceKeyTypes, storedKeys } from "../datasources/keys.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
@@ -15,7 +15,6 @@ import {
   dashboardCards,
   dashboards,
   dataGrants,
-  fields,
   groups,
   questions,
   tables,
@@ -247,43 +246,23 @@ export async function uploadImpact(
     .from(tables)
     .where(and(eq(tables.datasourceId, source), eq(tables.name, table)));
   if (!owned) throw new NoviError("conflict", "This table is unavailable. Open it again.");
-  const remaining = new Set(proposed?.columns.map((c) => c.name));
-  const changed = new Set(current.columns.filter((c) => !remaining.has(c.name)).map((c) => c.name));
-  // Judge the actual pair on both schemas, including a self-reference
-  // where both ends can change together.
-  const types = await sourceKeyTypes(services, db, source);
   const next = new Map(proposed?.columns.map((c) => [c.name, c]));
-  const broken = new Set<string>();
-  for (const { field, owner, column } of await storedKeys(db, source, { table })) {
-    const key = field.foreignKey;
-    if (!key || !column) continue;
-    const left = keyColumn(field),
-      right = keyColumn(column);
-    if (!keyMatch(left, right, types)) continue;
-    const a = owner === table ? next.get(field.name) : left;
-    const b = key.table === table ? next.get(key.column) : right;
-    if (!a || !b || !keyMatch(a, b, types)) broken.add(field.id);
-  }
-  const saved = await db
-    .select({ field: fields, table: tables.displayName })
-    .from(fields)
-    .innerJoin(tables, eq(tables.id, fields.tableId))
-    .where(
-      and(
-        eq(tables.datasourceId, source),
-        eq(tables.active, true),
-        eq(fields.active, true),
-        or(eq(fields.tableId, owned.id), sql`${fields.foreignKey}->>'table'=${table}`),
-      ),
-    )
-    .orderBy(fields.id);
-
-  for (const { field: f, table: name } of saved) {
+  const changed = new Set(current.columns.filter((c) => !next.has(c.name)).map((c) => c.name));
+  const types = await sourceKeyTypes(services, db, source);
+  for (const { field: f, column, displayName: name } of await storedKeys(db, source, { table })) {
     const key = f.foreignKey;
-    if (
-      (f.tableId === owned.id && changed.has(f.name) && (f.edited.length || key || f.display)) ||
-      broken.has(f.id)
-    ) {
+    const own = f.tableId === owned.id;
+    // Judge the actual pair on both schemas, including a self-reference
+    // where both ends can change together.
+    let broken = false;
+    if (key && column) {
+      const left = keyColumn(f);
+      const right = keyColumn(column);
+      const a = own ? next.get(f.name) : left;
+      const b = key.table === table ? next.get(key.column) : right;
+      broken = !!keyMatch(left, right, types) && (!a || !b || !keyMatch(a, b, types));
+    }
+    if ((own && changed.has(f.name) && (f.edited.length || key || f.display)) || broken) {
       add(result.metadata, `${name} · ${f.displayName}`, checker.isAdmin, [
         "field",
         f.id,

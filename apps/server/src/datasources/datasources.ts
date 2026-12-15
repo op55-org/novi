@@ -187,10 +187,10 @@ async function summarize(
     },
     sync: syncState(row, checker.isAdmin),
     capabilities: driver?.capabilities ?? null,
+    keyTypes: engine?.dialect?.keyTypes ?? [],
     ...(engine?.dialect
       ? {
           functions: [...services.pipeline.supported(engine.dialect)].sort(),
-          keyTypes: engine.dialect.keyTypes,
           joinStrategies: JOIN_STRATEGIES.filter((strategy) =>
             engine.dialect?.joinStrategies.has(strategy),
           ),
