@@ -205,6 +205,9 @@ class HostedConnection implements Connection {
       place: shared ? options?.place : undefined,
       release,
       begin: () => {
+        // Exit can return the lease between opening and dispatch. A
+        // replacement may already be using this stream number.
+        if (released || !host.available) throw restarted();
         // A stop may arrive even between taking the first room and sending the request.
         if (slot.stops) return false;
         if (options) slot.runs.set(id, options.runId);
