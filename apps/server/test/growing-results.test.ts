@@ -629,13 +629,16 @@ for (const { kind, title } of ON) {
               ?.n ?? 0,
           );
         await waitFor(async () => (await waiters()) === 1);
-        // While it waits to grow its statement runs: its claim says so, and is not extended.
-        const [claim] = rowsOf(
-          await on.db.execute(
-            sql`select status from ${sharedExecutions} where finished_at is null`,
-          ),
-        );
-        expect(claim?.status).toBe("running");
+        // Growth queues the result, with the statement's own deadline still in force.
+        // Publishing that change can finish after the other server joins.
+        await waitFor(async () => {
+          const [claim] = rowsOf(
+            await on.db.execute(
+              sql`select status, isfinite(deadline_at) as timed from ${sharedExecutions} where finished_at is null`,
+            ),
+          );
+          return claim?.status === "waiting" && claim.timed === true;
+        });
         const [refused, takenOver] = await Promise.all([started, remote]);
         expect(refused.error).toMatchObject({
           code: "rate-limited",

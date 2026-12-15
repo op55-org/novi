@@ -61,13 +61,21 @@ export class WaitBudget {
     return this.#left;
   }
 
+  /** Begin a wait. The returned function ends and accounts for it once. */
+  start(): () => void {
+    const from = performance.now();
+    return () => {
+      this.#left = Math.max(0, this.#left - (performance.now() - from));
+    };
+  }
+
   /** Waits for `wait`, spending the time it took. */
   async spend<T>(wait: () => Promise<T>): Promise<T> {
-    const from = performance.now();
+    const end = this.start();
     try {
       return await wait();
     } finally {
-      this.#left = Math.max(0, this.#left - (performance.now() - from));
+      end();
     }
   }
 }
@@ -103,14 +111,6 @@ export interface ServerRoomOptions {
    * as its first ask.
    */
   arrival?: number | undefined;
-  /**
-   * When its waits for its turn end, as `performance.now()`, were it to
-   * wait from when the room is made: what is left until then is what its
-   * waits for its first grant may take together.
-   */
-  turnBy: number;
-  /** Shared with a run that can return its source place and wait for one again. */
-  turns?: WaitBudget;
   /** Stops its waiters' time for a wait for a turn; the function returned starts it again. */
   pause: () => () => void;
   /**
@@ -124,7 +124,7 @@ export interface ServerRoomOptions {
    * batch (`BATCH_BYTES`) unless given.
    */
   ahead?: number | undefined;
-  /** Told while it waits, holding nothing, for its whole limit; and once it has it, or not. */
+  /** Progress changes when room is missing and when the statement can run. */
   onWait?: (() => void) | undefined;
   onRun?: (() => void) | undefined;
 }
@@ -139,13 +139,9 @@ export class ServerRoom implements RunRoom {
   #growing: Promise<void> | null = null;
   #refusal: RoomRefusal | null = null;
   #released = false;
-  /** What its waits for its first grant may still take, spent as it waits for its turn. */
-  readonly #turns: WaitBudget;
-
   constructor(options: ServerRoomOptions) {
     this.#options = options;
     this.#hold = null;
-    this.#turns = options.turns ?? new WaitBudget(Math.max(0, options.turnBy - performance.now()));
   }
 
   get held(): number {
@@ -166,9 +162,10 @@ export class ServerRoom implements RunRoom {
     return this.#hold;
   }
 
-  first(): boolean {
+  first(start?: "dispatch"): boolean {
     if (this.#hold !== null || this.#released) return true;
     this.#hold = this.#placed().take();
+    if (this.#hold && !start) this.#options.onRun?.();
     return this.#hold !== null;
   }
 
@@ -193,14 +190,12 @@ export class ServerRoom implements RunRoom {
 
   async turn(): Promise<void> {
     if (this.#hold !== null || this.#released) return;
-    const { signal, pause, whole, budget } = this.#options;
-    const turns = this.#turns;
+    const { signal, pause, budget } = this.#options;
     const place = this.#placed();
-    if (whole) this.#options.onWait?.();
+    this.#options.onWait?.();
     const resume = pause();
     try {
-      if (whole) await budget.spend(() => place.turn(signal, performance.now() + budget.left));
-      else await turns.spend(() => place.turn(signal, performance.now() + turns.left));
+      await budget.spend(() => place.turn(signal, performance.now() + budget.left));
     } catch (error) {
       if (error instanceof MemoryRefusal) {
         this.#refusal = { again: false, started: false, error };
@@ -208,7 +203,6 @@ export class ServerRoom implements RunRoom {
       throw error;
     } finally {
       resume();
-      if (whole) this.#options.onRun?.();
     }
   }
 
@@ -264,7 +258,13 @@ export class ServerRoom implements RunRoom {
     const byDeadline = untilDeadline < budget.left;
     const limit = Math.max(0, Math.min(budget.left, untilDeadline));
     try {
-      await budget.spend(() => hold.grow(want, signal, performance.now() + limit));
+      await budget.spend(() => {
+        const growth = hold.grow(want, signal, performance.now() + limit);
+        // A growth can be granted in the call itself. Report a wait only if it queued.
+        if (hold.bytes < want) this.#options.onWait?.();
+        return growth;
+      });
+      this.#options.onRun?.();
     } catch (error) {
       if (!(error instanceof MemoryRefusal)) throw error;
       if (error.why === "waited" && byDeadline) throw stoppedError("timeout");

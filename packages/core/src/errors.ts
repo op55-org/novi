@@ -72,6 +72,13 @@ export const errorBodySchema = z.object({
 });
 export type ErrorBody = z.infer<typeof errorBodySchema>;
 
+/** Private to engine pipes and sealed claims. The public error body carries no engine tag. */
+export const executionFailureSchema = errorBodySchema.extend({
+  engine: z.enum(["interrupted", "restarted"]).optional(),
+});
+/** A statement's failure, with its engine outcome preserved across processes. */
+export type ExecutionFailure = z.infer<typeof executionFailureSchema>;
+
 /** An error with a code, thrown anywhere in Novi and written to responses as an `ErrorBody`. */
 export class NoviError extends Error {
   readonly code: ErrorCode;

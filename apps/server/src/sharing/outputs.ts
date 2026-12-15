@@ -1,4 +1,4 @@
-import { EngineInterrupted } from "@novi/connectors";
+import { EngineFailure } from "@novi/connectors";
 import {
   isNoviError,
   type NativeQuery,
@@ -102,7 +102,7 @@ async function observe(
     if (!columns.length) return { kind: "failed", reason: "The SQL returned no columns." };
     return { kind: "observed", columns };
   } catch (error) {
-    if (signal.aborted || error instanceof EngineInterrupted) return { kind: "interrupted", error };
+    if (signal.aborted || error instanceof EngineFailure) return { kind: "interrupted", error };
     if (
       isNoviError(error) &&
       ["invalid-query", "query-failed", "invalid-request"].includes(error.code)

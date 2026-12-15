@@ -6,6 +6,7 @@ import { servers, sourceShares } from "../src/db/schema.ts";
 import { DEFAULT_CLUSTER_TIMING, fencedAfterMs } from "../src/jobs/servers.ts";
 import { SHARES_LOCK_TIMEOUT_MS } from "../src/pipeline/shares.ts";
 import {
+  CLUSTER_DATABASES,
   type Cluster,
   type ClusterOptions,
   ON_POSTGRES,
@@ -68,6 +69,62 @@ async function shares(on: Cluster) {
     .from(sourceShares)
     .where(eq(sourceShares.workClass, "question"));
 }
+
+describe("a returned place across two servers", () => {
+  it.each(CLUSTER_DATABASES)(
+    "takes the first release ahead of later arrivals, even on the busier server (%s)",
+    { timeout: 60000 },
+    async (database) => {
+      cluster = await startCluster({
+        database,
+        servers: 2,
+        statementLimit: 3,
+        timing: { pollMs: 50, fastPollMs: 50 },
+        runLimits: { queueWaitMs: 30_000 },
+      });
+      const on = cluster;
+      const controller = new AbortController();
+      const { signal } = controller;
+      const releases = new Set<() => void>();
+      try {
+        for (const older of [0, 1]) {
+          const later = 1 - older;
+          const source = { id: on.datasourceId, limit: 3 };
+          const enter = async (index: number, userId: string) => {
+            const gate = on.servers[index]?.novi.services.pipeline.gate;
+            if (!gate) throw new Error("Missing gate");
+            const place = await gate.enter({ source, userId, workClass: "question" }, { signal });
+            releases.add(place);
+            return place;
+          };
+          const left = await enter(older, "left");
+          const right = await enter(older, "right");
+          const first = await enter(older, "first");
+          first.giveBack();
+          const borrowed = await enter(later, "borrowed");
+          const behind = enter(later, "later");
+          await waitFor(async () => (await wantedBy(on, later)) === 2);
+          const retake = Promise.resolve(first.take(signal));
+          await waitFor(async () => (await wantedBy(on, older)) === 3);
+          borrowed();
+          const winner = await Promise.race([
+            behind.then(() => "later"),
+            retake.then(() => "first"),
+          ]);
+          expect(winner).toBe("first");
+          first();
+          (await behind)();
+          left();
+          right();
+          await waitFor(async () => (await shares(on)).length === 0);
+        }
+      } finally {
+        controller.abort();
+        for (const release of releases) release();
+      }
+    },
+  );
+});
 
 describe("a server giving back a place", () => {
   it("starts nothing on it while the return is on its way", {

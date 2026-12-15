@@ -38,12 +38,30 @@ const APART_MS = 10 * 60_000;
 export class SourceHosts {
   readonly hosts = new HostGroup();
   readonly runs = new Map<string, EngineRun>();
+  readonly #owners = new Map<string, { token: symbol; leases: number }>();
   readonly #apart = new Map<string, { key: string; until: number }>();
   readonly #clock: Clock;
   #timer?: NodeJS.Timeout;
 
   constructor(clock: Clock) {
     this.#clock = clock;
+  }
+
+  /** Keep an opaque identity only while this person has leases, including outstanding stops. */
+  register(run: EngineRun): () => void {
+    const owner = this.#owners.get(run.person) ?? { token: Symbol(), leases: 0 };
+    owner.leases++;
+    this.#owners.set(run.person, owner);
+    this.runs.set(run.runId, run);
+    return () => {
+      this.runs.delete(run.runId);
+      if (--owner.leases === 0) this.#owners.delete(run.person);
+    };
+  }
+
+  owner(runId: string): symbol | undefined {
+    const run = this.runs.get(runId);
+    return run && this.#owners.get(run.person)?.token;
   }
 
   key(runId: string): string | undefined {

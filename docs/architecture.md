@@ -1569,6 +1569,13 @@ the signal and clock, and counts the stop until it is confirmed.
   Each input is loaded before the next. Closing drops the process and
   its entire database.
 - Exit fails all outstanding calls and releases the pool member.
+  A process exit or an outside interruption is a failure of the engine
+  itself (`EngineFailure`). Neither justifies a column check or says
+  anything about the columns of a saved SQL question. Reviewing a
+  public address then fails with the engine error. It cannot conclude
+  that any approved output was lost. The private engine pipe and
+  sealed claim carry the failure's kind so that waiters on another
+  server reach the same decision. The execution keeps no result.
   Cursors never continue in a replacement. Only another request starts
   one. Cancelling the last caller during startup retires that start at
   once. The next caller waits for the process to exit before reusing
@@ -1612,28 +1619,47 @@ attempt is made to identify which statement caused the exit.
   driver asks for the key at admission and checks it after opening,
   so a run queued before the exit also runs apart. Neither people nor
   keys go to a child.
-- The ten minutes can expire with a cursor still running apart.
-  If its host ends, or another pool's host ends, the group checks
-  open shared cursors as soon as the server assigns keys. It stops
-  each affected statement in a surviving shared host, including one
-  between pulls. The starter and anyone waiting on it see “This query
-  was stopped. Run the question again.”
+- One starter can be in at most one process of a shared engine on
+  this source and server at once. An opaque token follows overlapping
+  leases. The group counts reservations from before opening until the
+  last cursor and any outstanding stop have ended. A statement for
+  another generation (a settings change or a published copy) waits for
+  the last such reservation. So does a return to sharing when ten
+  minutes expire with a private cursor still open. A wait takes the
+  starter's own time and personal place, and uses neither extra host.
+  The driver rechecks the key before sending work.
+- Setting someone apart never stops work in another process. At most
+  once in ten minutes per source and server, a starter can cost other
+  people statements in one shared process. Only work already there
+  can fail with it, including the answers of runs joined to that work.
+  Signed-in readers see “This data source’s engine was restarted. Run
+  the question again.” with advice if it persists. Visitors see only
+  “This question cannot be shown.” A server restart clears the record.
+- A process with an unanswered stop accepts no more statements.
+  This includes a cursor closed early, a cancellation and a time limit.
+  Admission checks again after taking room, immediately before dispatch.
+  The watchdog allows two seconds per stop before killing the process.
+  Waiting for confirmation or exit spends the remaining turn allowance,
+  with both the driver's and execution's clocks paused. Other waits
+  for this engine use the run's own time.
 - A `HostGroup` belongs to one source on this server across changes
   of settings and published copies. It admits a run to the ordinary
   host or to a host for its key alone, within the pool's `atOnce`.
   At most two extra hosts exist, with at most one for a key. A run
   on another pool waits for that key's member to be idle. An idle
   member can change pools or keys once its process has exited.
-- A wait for a host uses the run's own time. It keeps its place in
+- A run waiting for a host keeps its place in
   the host queue and counts against its person's limit. It gives back
   its source place, pool turn and any offer of room, so ordinary work
   can use all three. The group checks the key and the pool again when
   the source queue admits the run. A wait for a first grant gives
   back the source place, pool turn and host. A failed binding releases
-  its unused grant before any diagnostic column check. Each queue
-  remembers the run's order while it waits there. Returning to the
-  source queue and waiting for room spend the same remaining time
-  for a turn.
+  its unused grant before any diagnostic column check. A run keeps
+  its original arrival order in its class at the source and in the
+  host group, including when it returns after waiting for room. The
+  oldest run that can take the free place goes first. Returning to
+  the source queue and waiting for room spend the same remaining
+  time for a turn.
 
 #### Files and access
 
@@ -2429,9 +2455,10 @@ then `result` or `error` for each card, keyed by card id, as each
 completes, and ends with `done`. A card the person may not see answers
 `forbidden` alone, without its title or query.
 
-- A heartbeat says what the run is doing: `waiting` for a place at its
-  data source (the app shows "Waiting for other questions to finish") or
-  `running`. In a dashboard's stream it lists the cards that wait.
+- A heartbeat says `waiting` while queued for a place, a host, a
+  pool turn or room, including on a return to any queue. A memory
+  offer alone does not mean the statement can run. A dashboard's
+  stream lists the cards that wait.
 - A large result is written in pieces of about 64 KB: its columns' values
   in `result-values` lines, then its `result` without values. No line, and
   no step of the server, holds the whole result; `ResultAssembler` in
@@ -2558,10 +2585,14 @@ each person's runs are.
   its source what it had asked, and the server that takes the statement
   over asks once more where the claim had learned, and as for a new
   statement where the server was lost before the write was done.
-- **Every wait has one budget.** A result's waits for room (to grow, and
-  for its whole limit before it runs again) have 15 seconds together
-  (`queueWaitMs`), beside its waits before its statement started; a wait
-  to grow ends sooner at the run's time limit, and the wait for its
+- **Every wait has one budget.** A run at a source has 15 seconds
+  (`queueWaitMs`) for its turns and room together. A download spends
+  the same allowance from preparation on. Returning a source place,
+  growing a result or asking for its whole limit before running again
+  cannot renew the allowance. Each input of a combined question is a
+  run at its source. The question keeps the time left after its own
+  preparation through those input runs, then spends it on the place
+  to combine and the answer's room. A wait to grow ends sooner at the run's time limit, and the wait for its
   whole limit is a wait for a turn. When the budget is
   spent the run is refused with `rate-limited` and `retryAfterSeconds`, in
   the words of what it last waited for: no room ("The server is busy
@@ -2693,7 +2724,7 @@ server; it is authorized as any run.
 | Time of a run, from when it starts: loading, resolving, compiling, executing, and reading rows (its waits for a turn do not count; they have their own limit) | 5 minutes (`NOVI_QUERY_TIMEOUT_SECONDS`) |
 | Runs at once | 4 per person on each server, so 4 × N with N servers; a data source's statement limit, all servers together (below) |
 | Runs preparing at once | 4 per person on each server: what a run does before it takes a place (below) |
-| Waiting for a turn | Up to 15 seconds for all of a run's own waits together (a place, its result's first grant, its server current), then `rate-limited` with the reason; a result's waits to grow, while its statement runs, have 15 seconds of their own ([Results held](#running-a-query)). Time it waits on another run's execution of its statement does not count, so a run that takes over a statement whose runner stopped has its own time to wait; nor does the time its driver takes to bring a connection, which is the run's own. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 of a source's 50 places in each server's queue. |
+| Waiting for a turn | Up to 15 seconds for all of a run's own waits together (a place, its result's first grant, its server current), then `rate-limited` with the reason; a result's waits to grow, while its statement runs, spend the same allowance ([Results held](#running-a-query)). Time it waits on another run's execution of its statement does not count, so a run that takes over a statement whose runner stopped has its own time to wait; nor does the time its driver takes to bring a connection, which is the run's own. A run waits only on the limit that is full: for its person's place in that person's queue (20), then for the source's place in the source's queue (50). A run in a source's queue holds its person's place, so one person holds at most 4 places in each server's queue. The source refuses new arrivals at 50. Runs already admitted may rejoin even a full queue, temporarily taking it over 50. |
 
 **Time stops while a run waits for a turn.** No run's time limit runs
 while it waits for a turn: its person's turn to prepare, its person's
@@ -2701,18 +2732,20 @@ place or its source's, its result's first grant, a place to combine, or a
 turn of one of its inputs. A result waiting to grow is not waiting for a
 turn: its statement runs (Results held, above).
 
-- The time stops when the wait begins, for every run waiting on that
-  execution (`ExecutionControl.pause` in `pipeline/executions.ts`), and
-  for a run on another server waiting on it while its runner waits (the
-  claim's status is `waiting`). A runner's claim follows its execution's
-  clock (`ExecutionControl.watchClock`): it says `waiting` at each stop
-  (for a place, a first grant, its whole limit) and `running`, with the
-  run's moved deadline, when time runs again, each written in the order
-  it happened and signalled, so a run waiting elsewhere stops and starts
-  its time when it hears, or at its next look where signals do not reach
-  it. When the wait ends, each run's time limit
-  is armed again with what it had left. A run that joins an execution
-  during a wait starts with its time stopped.
+- Progress begins at `waiting`. The execution tells its readers
+  `running` when the driver has its connection and room (for a
+  hosted statement, once the request has been sent), and `waiting` again when it queues for a place, a host or room.
+  An offer of room alone leaves it waiting.
+- The time stops when a turn wait begins, for every run waiting
+  on that execution (`ExecutionControl.pause` in
+  `pipeline/executions.ts`). The runner publishes progress and clock
+  changes together on the claim. A stopped clock has no deadline
+  until it resumes (`deadline_at` is PostgreSQL's `infinity`).
+  The claim still requires heartbeats. Waiting for a pool turn,
+  a host apart or more room for rows has a finite deadline.
+  A server waiting on the claim follows both changes when signalled
+  or at its next poll. A run joining during a pause starts stopped.
+  Each run resumes with the time it had left.
 - A statement that starts after a wait has the time left from when it
   began to run.
 - A question over several data sources stops while any of its inputs, or
@@ -2921,21 +2954,26 @@ the database's default) holding the source's advisory lock, after reading
 the others'. Waiting for the lock is limited to 2 seconds; a rebalance
 that waits longer is given up and tried again a poll interval later.
 
-- **The division.** The limit is divided among the servers that want
-  places, the same way by each: one place at a time to the server holding
-  fewest, and among equals to the one whose run has waited longest (as
-  whole milliseconds, the same number in every server's division), within
-  the class caps. A server takes only places no other server holds, and of
-  those only what a hand-out in the division's order gives it among the
-  servers holding fewer than their part, so a place a server lets go goes
-  to the server first owed it, and two servers owed more never both leave
-  it idle for the other.
-- **Giving back.** A server holds what its statements use and up to its
-  part. One holding more than its part gives the rest back at once, and
-  the rest of what it runs as each statement ends; one whose place falls
-  idle gives it back after 100 ms. While another server wants more than it
-  holds, each statement that ends here starts the division again before
-  anything starts on the place it left.
+- **The division.** Each server computes which classes have room
+  within their caps, assigning places one at a time to the server
+  holding fewest, then by longest wait. Within a class the oldest
+  eligible request goes first, even if its server already holds more
+  than an equal share. Only the first eligible request on each server
+  is published. Where several servers compete for a class, each round
+  settles one free place in that class and the next round compares
+  the updated heads. There can be an extra database round trip for
+  each contested place.
+- **Order.** On one server a counter orders arrivals. Across servers
+  the comparison uses the arrivals visible under the lock, translated
+  from each server's elapsed time to the database clock in whole
+  milliseconds. The server id breaks ties. A run waiting for a pool
+  turn, a host or a first grant of room gives up its place. Once it
+  can use one again it asks with its original arrival time. A grant
+  already made before the return was visible stands.
+- **Giving back.** A server keeps the places its statements use.
+  When another server wants more or a local run waits, a statement
+  ending starts a round before that place is reused. A place left
+  idle is given back after 100 ms.
 - **A row says what its server's runs want.** A server divides one source
   one round at a time. A run that arrives or leaves while a round is under
   way starts another as soon as that one commits, and a server stops
@@ -6575,7 +6613,11 @@ packages named in configuration is on the [roadmap](roadmap.md).
   held between a server's steps, and on a PostgreSQL server, each with
   pools of their own; `pnpm several-servers` runs real server processes on
   one PostgreSQL, stopped, killed, and suspended, and one with a 1 GB heap
-  under sixteen wide results at once.
+  under sixteen wide results at once. Its `engine-admission` check
+  suspends a DuckDB process through a client stop and admits the next
+  arrival on its replacement. With two servers and a continuous supply
+  of later readers, it checks the first usable release for a reader
+  waiting for a host apart and for one waiting for a pool turn.
   A question over several data sources is answered combined and as one
   source answers it, value for value: on SQLite with DuckDB, and on
   PostgreSQL with ClickHouse and with MariaDB servers the tests start
