@@ -137,6 +137,12 @@ export async function changeReportZone(services: Services, db: Executor, zone: s
 
 /** Reasons with no handoff. Delivery outcomes themselves come from the durable receipts. */
 export interface Unsent {
+  /** Each fault is counted once per recipient, including partial dashboard answers. */
+  definition: number;
+  query: number;
+  drawing: number;
+  /** Readings that failed altogether, so have no relay receipt. */
+  unread: number;
   denied: number;
   stopped: number;
   unconfirmed: number;
@@ -175,11 +181,22 @@ export async function finishSending(
     .from(deliveries)
     .where(eq(deliveries.jobId, jobId));
   const delivered = receipts.filter((r) => r.outcome === "sent").length;
-  const failed = receipts.filter((r) => r.outcome === "failed").length;
-  const unknown = receipts.length - delivered - failed;
-  const { denied, stopped, unconfirmed, problem } = unsent;
-  const total = Math.max(sending.recipients, receipts.length + denied + stopped + unconfirmed);
-  const left = total - receipts.length - denied - stopped - unconfirmed;
+  const refused = receipts.filter((r) => r.outcome === "failed").length;
+  const unknown = receipts.length - delivered - refused;
+  const { denied, stopped, unconfirmed, problem, definition, query, drawing, unread } = unsent;
+  const failed = refused + unread;
+  const remedies = [
+    definition
+      ? "The report no longer matches the item. Check its questions and edit the subscription."
+      : null,
+    query ? "A question could not run. Open it in Novi and check its data source." : null,
+    drawing ? "A chart could not be drawn. Check the chart in Novi." : null,
+  ];
+  const total = Math.max(
+    sending.recipients,
+    receipts.length + denied + stopped + unconfirmed + unread,
+  );
+  const left = total - receipts.length - denied - stopped - unconfirmed - unread;
   const empty = stopped + unconfirmed === total && !problem;
   const summary = unsent.late
     ? missed
@@ -188,8 +205,9 @@ export async function finishSending(
       : `${delivered} of ${total} sent.`;
   const ownerResult = [
     summary,
+    ...remedies,
     unknown ? "A message may have arrived without confirmation." : null,
-    !delivered && (failed || problem)
+    !delivered && (refused || problem)
       ? "Delivery failed. Ask an administrator to check delivery."
       : null,
     unsent.timeout ? "Sending ran out of time. Choose fewer recipients or questions." : null,
@@ -198,11 +216,12 @@ export async function finishSending(
     .join(" ");
   const result = [
     summary,
+    ...remedies,
     empty && !unsent.late ? "Nobody is left to receive this report." : null,
     denied ? `${denied} could not open the item.` : null,
     stopped ? `${stopped} stopped receiving.` : null,
     unconfirmed ? `${unconfirmed} have no confirmed destination.` : null,
-    failed ? `${failed} not reached.` : null,
+    refused ? `${refused} not reached.` : null,
     unknown ? `${unknown} not confirmed. A message may have arrived.` : null,
     unsent.timeout ? `${left} could not be sent in time.` : null,
     problem,
@@ -226,6 +245,10 @@ export async function finishSending(
       stopped,
       unconfirmed,
       failed,
+      definition,
+      query,
+      drawing,
+      refused,
       unknown,
       left,
     },
@@ -233,8 +256,13 @@ export async function finishSending(
   if (!row) return;
   const now = services.clock.now();
   await advance(services, db, row, now);
+  const fault = failed || unknown || problem || unsent.timeout;
   const failures =
-    ending !== "finished" || unsent.late ? row.failures : delivered || empty ? 0 : row.failures + 1;
+    ending !== "finished" || unsent.late
+      ? row.failures
+      : delivered || !fault
+        ? 0
+        : row.failures + 1;
   const pause = failures >= REPORT_LIMITS.failures && !row.paused && ending === "finished";
   await db
     .update(subscriptions)
@@ -267,6 +295,10 @@ export async function dueSubscriptions(services: Services) {
     await transaction(db, (tx) =>
       finishSending(services, tx, id, {
         denied: 0,
+        query: 0,
+        drawing: 0,
+        definition: 0,
+        unread: 0,
         stopped: 0,
         unconfirmed: 0,
         problem: "Sending stopped before it finished. Try again.",

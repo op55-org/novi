@@ -1659,12 +1659,15 @@ background work. A sending rotates the starting recipient and waits
 for room in the next minute, within its 15 minutes.
 
 An inactive owner or an item in the trash or gone pauses delivery until
-the cause ends. Five consecutive sendings that reach nobody pause the
-subscription until someone fixes the problem and chooses **Resume**.
+the cause ends. Five consecutive sendings that reach nobody because of
+a broken definition, a failed query or chart, a delivery fault or a
+timeout pause the subscription. Follow the advice beside the result and
+choose **Resume**. An unanswered handoff can count even if it arrived.
 
-When everyone has stopped receiving or has no confirmed destination,
-there is nobody to send to. This does not count as a failure. Owners
-see totals. Admin separates items people could not open, people who
+A stop, an unconfirmed destination or lack of access never counts as a
+failure. Owners see the same totals for all three. Totals count active
+people once, so they can reveal a group's size or how much two groups
+overlap. Only Admin separates items people could not open, people who
 stopped, unconfirmed destinations, refusals, unconfirmed handoffs
 and deliveries that ran out of time. Activity records counts for the
 original item and requester even if the subscription changed or ended.

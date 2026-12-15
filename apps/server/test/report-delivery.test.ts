@@ -2,6 +2,7 @@ import {
   authRoutes,
   groupRoutes,
   newId,
+  questionRoutes,
   REPORT_LIMITS,
   subscriptionRoutes as routes,
   type SubscriptionSpec,
@@ -9,16 +10,18 @@ import {
   userRoutes,
 } from "@novi/core";
 import { eq } from "drizzle-orm";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { accessFor } from "../src/access/checker.ts";
 import { reportSubject } from "../src/access/subscriptions.ts";
 import { emailMessage } from "../src/channels/email-message.ts";
 import {
   auditEvents,
   dashboardCards,
+  dashboards,
   dashboardTabs,
   deliveries,
   jobs as jobRows,
+  queryExecutions,
   questions,
   rateLimits,
 } from "../src/db/schema.ts";
@@ -443,7 +446,7 @@ test("dashboard text, label destinations and date ranges survive delivery", asyn
     });
   const { signal } = new AbortController();
   const pictures = new Pictures(signal);
-  const report = await reportMessage(
+  const { report } = await reportMessage(
     services,
     person,
     {
@@ -627,7 +630,7 @@ test("a failed drawing speaks for itself beside a successful answer", async ({
     }
   }
   const pictures = new MissingDrawing(signal);
-  const report = await reportMessage(
+  const { report } = await reportMessage(
     services,
     person,
     { ...spec, item: { kind: "dashboard", id: ids.dashboard } },
@@ -820,4 +823,118 @@ test("two zone changes between sweeps settle an overlap while delivery is in fli
     .from(auditEvents)
     .where(eq(auditEvents.action, "subscription.send"));
   expect(events.map((e) => e.details.result)).toContainEqual(expect.stringMatching(/Skipped/));
+});
+test("missing SQL tables count as statement failures and pause with a safe remedy", async ({
+  analyst,
+  admin,
+  save,
+  send,
+  db,
+  native,
+  ids,
+}) => {
+  const me = (await analyst.me()).user.id;
+  const q = await analyst.ok(questionRoutes.create, {
+    body: {
+      name: "History",
+      collectionId: ids.shared,
+      query: native("select n from old_quarter"),
+      visualization: { type: "table", settings: {} },
+    },
+  });
+  const item = { kind: "question" as const, id: q.id };
+  const id = await save({ people: [me], item }, analyst);
+  for (let i = 0; i < 5; i++) await send(id);
+  for (const list of [
+    await analyst.ok(routes.list, { query: {} }),
+    await admin.ok(routes.all, { query: {} }),
+  ]) {
+    const [row] = list.subscriptions;
+    expect(row?.result).toMatch(/could not run/i);
+    expect(row?.result).not.toMatch(/could not open|old_quarter/i);
+    expect(row?.paused).toMatch(/five/i);
+  }
+  expect((await analyst.ok(routes.options, { body: item })).failure).toMatch(/could not run/i);
+  const events = await db
+    .select()
+    .from(auditEvents)
+    .where(eq(auditEvents.action, "subscription.send"));
+  expect(events).toHaveLength(5);
+  for (const event of events)
+    expect(event.details).toMatchObject({ denied: 0, failed: 1, query: 1 });
+});
+
+test("a private recipient outcome never marks an item failed for its owner", async ({
+  admin,
+  save,
+  send,
+  spec,
+  clients,
+}) => {
+  const reader = (await clients.nobody.me()).user.id;
+  const id = await save({ people: [reader] });
+  for (let i = 0; i < 5; i++) await send(id);
+  expect((await admin.ok(routes.list, { query: {} })).subscriptions[0]).toMatchObject({
+    result: "0 of 1 sent.",
+    paused: null,
+  });
+  expect((await admin.ok(routes.status, {})).failed).toEqual([]);
+  expect((await admin.ok(routes.options, { body: spec.item })).failure).toBeNull();
+  expect((await admin.ok(routes.all, { query: {} })).subscriptions[0]?.result).toMatch(
+    /could not open/,
+  );
+});
+
+test("a removed filter is a definition fault before any rows are read", async ({
+  admin,
+  db,
+  save,
+  send,
+  owner,
+  ids,
+  relay,
+}) => {
+  const id = await save({
+    people: [owner],
+    item: { kind: "dashboard", id: ids.dashboard },
+    parameters: { status: "Paid" },
+  });
+  await db.update(dashboards).set({ parameters: [] }).where(eq(dashboards.id, ids.dashboard));
+  await send(id);
+  expect(relay.messages).toHaveLength(1);
+  expect((await admin.ok(routes.all, { query: {} })).subscriptions[0]?.result).toMatch(
+    /edit the subscription/i,
+  );
+  expect(
+    (await db.select().from(auditEvents).where(eq(auditEvents.action, "subscription.send")))[0]
+      ?.details,
+  ).toMatchObject({ denied: 0, definition: 1 });
+  expect(
+    await db.select().from(queryExecutions).where(eq(queryExecutions.context, "subscription")),
+  ).toHaveLength(0);
+});
+
+test("a drawing failure has its own safe count and remedy", async ({
+  admin,
+  db,
+  save,
+  send,
+  owner,
+}) => {
+  const drawing = vi
+    .spyOn(Pictures.prototype, "answer")
+    .mockRejectedValue(new Error("private error"));
+  try {
+    await send(await save({ people: [owner] }));
+  } finally {
+    drawing.mockRestore();
+  }
+  const [event] = await db
+    .select()
+    .from(auditEvents)
+    .where(eq(auditEvents.action, "subscription.send"));
+  expect(event?.details).toMatchObject({ denied: 0, failed: 1, drawing: 1 });
+  const [row] = (await admin.ok(routes.list, { query: {} })).subscriptions;
+  expect(row?.result).toMatch(/could not be drawn/i);
+  expect(row?.result).not.toContain("private error");
 });

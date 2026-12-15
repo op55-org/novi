@@ -1,6 +1,6 @@
 import { NoviError, newId, REPORT_LIMITS } from "@novi/core";
 import { and, eq, gt, sql } from "drizzle-orm";
-import { ReportAccess, sameReportAccess } from "../access/report.ts";
+import { sameReportAccess } from "../access/report.ts";
 import { deliveryPerson } from "../access/subscriptions.ts";
 import { configured, messagePlace } from "../channels/settings.ts";
 import type { Executor } from "../db/database.ts";
@@ -65,7 +65,15 @@ export function registerReports(services: Services) {
         run.signal,
         AbortSignal.timeout(Math.max(1, Math.min(remaining, REPORT_LIMITS.durationMs))),
       ]);
-      const unsent: Unsent = { denied: 0, stopped: 0, unconfirmed: 0 };
+      const unsent: Unsent = {
+        denied: 0,
+        stopped: 0,
+        unconfirmed: 0,
+        query: 0,
+        definition: 0,
+        drawing: 0,
+        unread: 0,
+      };
       async function deliver() {
         if (startedAt.getTime() - dueAt.getTime() >= REPORT_LIMITS.lateMs) {
           unsent.late = true;
@@ -144,32 +152,25 @@ export function registerReports(services: Services) {
                 if (!uncertain) unsent.unconfirmed++;
                 break;
               }
-              const access = new ReportAccess();
-              let report: Awaited<ReturnType<typeof reportMessage>> = null;
-              try {
-                report = await reportMessage(
-                  services,
-                  subject,
-                  row.spec,
-                  owner.name,
-                  run.id,
-                  startedAt.getTime(),
-                  signal,
-                  pictures,
-                  attachments,
-                  access,
-                );
-              } catch (error) {
-                signal.throwIfAborted();
-                services.logger.warn("A report was unavailable.", {
-                  kind: error instanceof NoviError ? error.code : "report",
-                  jobId: run.id,
-                });
-              }
-              if (!report) {
-                if (!uncertain) unsent.denied++;
+              const reading = await reportMessage(
+                services,
+                subject,
+                row.spec,
+                owner.name,
+                run.id,
+                startedAt.getTime(),
+                signal,
+                pictures,
+                attachments,
+              );
+              if (reading.kind !== "read") {
+                if (!uncertain) {
+                  unsent[reading.kind]++;
+                  if (reading.kind !== "denied") unsent.unread++;
+                }
                 break;
               }
+              const { report, access } = reading;
               const handoff = await transaction(
                 db,
                 async (tx) => {
@@ -244,6 +245,7 @@ export function registerReports(services: Services) {
                 if (outcome === "failed")
                   unsent.problem = error instanceof NoviError ? error.message : "Delivery failed.";
               }
+              for (const kind of reading.faults) unsent[kind]++;
               await transaction(db, async (tx) => {
                 await current(tx, run);
                 await tx
