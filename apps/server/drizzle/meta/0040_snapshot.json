@@ -1,5 +1,5 @@
 {
-  "id": "965369e3-4a44-4736-b09d-39b10e680838",
+  "id": "c3f18801-6bd0-4950-bb86-35fc287ef58b",
   "prevId": "ac883938-70a5-4e67-a46d-0a2fdcb0cb94",
   "version": "7",
   "dialect": "postgresql",
@@ -1773,6 +1773,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "retry_token_hash": {
+          "name": "retry_token_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "started_at": {
           "name": "started_at",
           "type": "timestamp with time zone",
@@ -1837,6 +1843,13 @@
           "nullsNotDistinct": false,
           "columns": [
             "token_hash"
+          ]
+        },
+        "deliveries_retry_token_hash_unique": {
+          "name": "deliveries_retry_token_hash_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "retry_token_hash"
           ]
         },
         "deliveries_once": {

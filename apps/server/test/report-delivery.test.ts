@@ -17,12 +17,14 @@ import {
   dashboardCards,
   dashboardTabs,
   deliveries,
+  jobs as jobRows,
   questions,
   rateLimits,
 } from "../src/db/schema.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
+import { createSecretBox } from "../src/platform/secret-box.ts";
 import { reportMessage } from "../src/subscriptions/message.ts";
-import { Pictures } from "../src/subscriptions/pictures.ts";
+import { type PictureRequest, Pictures } from "../src/subscriptions/pictures.ts";
 import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
 import { buildSampleWorld } from "./support/sample-world.ts";
 import { changePerson } from "./support/server.ts";
@@ -535,4 +537,131 @@ test("both signed-out stop endpoints share the address limit", async ({ server }
   );
   expect(response.status).toBe(429);
   await server.client().fails(routes.unsubscribe, { body: { token, undo: false } }, "rate-limited");
+});
+
+test("a second interrupted handoff stays unknown and both stop links work across key rotation", async ({
+  db,
+  admin,
+  save,
+  send,
+  owner,
+  options,
+  services,
+  relay,
+  jobs,
+}) => {
+  const id = await save({ people: [owner] });
+  options.received = async () => {
+    await db
+      .update(jobRows)
+      .set({ leaseExpiresAt: new Date(0) })
+      .where(eq(jobRows.kind, "subscription"));
+  };
+  await send(id);
+  const [receipt] = await db.select().from(deliveries);
+  if (!receipt) throw new Error();
+  const stop = () =>
+    Buffer.from(services.secrets.digest("unsubscribe", receipt.id), "hex").toString("base64url");
+  const first = stop();
+  services.secrets = createSecretBox([Buffer.alloc(32, 0x23)]);
+  const retry = stop();
+  for (let i = 0; i < 2; i++) {
+    await db
+      .update(jobRows)
+      .set({ runAt: new Date(0) })
+      .where(eq(jobRows.id, receipt.jobId));
+    await jobs.runNext();
+  }
+  expect(relay.messages).toHaveLength(3);
+  expect((await db.select().from(deliveries))[0]).toMatchObject({
+    outcome: "unknown",
+    finishedAt: expect.any(Date),
+  });
+  for (const token of [first, retry]) {
+    expect(relay.messages.some((m) => m.replaceAll("=\r\n", "").includes(token))).toBe(true);
+    expect(await admin.ok(routes.unsubscribe, { body: { token, undo: false } })).toEqual({
+      name: "question",
+      canUndo: true,
+    });
+  }
+});
+test("a failed drawing speaks for itself beside a successful answer", async ({
+  db,
+  owner,
+  services,
+  spec,
+  ids,
+}) => {
+  const person = await loadUserSubject(db, owner, null);
+  if (!person) throw new Error();
+  const { signal } = new AbortController();
+  class MissingDrawing extends Pictures {
+    first = true;
+    override answer(input: PictureRequest) {
+      if (this.first) {
+        this.first = false;
+        return Promise.reject(new Error("private path"));
+      }
+      return super.answer(input);
+    }
+  }
+  const pictures = new MissingDrawing(signal);
+  const report = await reportMessage(
+    services,
+    person,
+    { ...spec, item: { kind: "dashboard", id: ids.dashboard } },
+    "Owner",
+    newId(),
+    Date.now(),
+    signal,
+    pictures,
+  ).finally(() => pictures.close());
+  expect(report?.parts).toContainEqual({
+    kind: "text",
+    text: expect.stringMatching(/picture could not be drawn/i),
+  });
+  expect(JSON.stringify(report?.parts.filter((p) => p.kind === "text"))).not.toContain(
+    "private path",
+  );
+});
+
+test("prefix searches page only peers, group names follow the collection even on a personal item", async ({
+  admin,
+  analyst,
+  spec,
+  ids,
+  db,
+}) => {
+  const { groups } = await admin.ok(groupRoutes.list, {});
+  const team = groups.find((g) => g.name === "Analysts");
+  const builders = groups.find((g) => g.name === "Builders");
+  if (!team || !builders) throw new Error();
+  for (const name of ["Peer one", "Peer two", "Other Peer"]) {
+    await admin.ok(userRoutes.create, {
+      body: {
+        email: `${name.replaceAll(" ", "").toLowerCase()}@example.org`,
+        name,
+        groupIds: [team.id],
+      },
+    });
+  }
+  const find = (q: string, type: "people" | "groups", cursor?: string) =>
+    analyst.ok(routes.choices, { body: { item: spec.item, type, q, cursor, limit: 1 } });
+  const first = await find("pE", "people");
+  expect(first.items.map((p) => p.name)).toEqual(["Peer one"]);
+  const second = await find("pE", "people", first.nextCursor ?? "");
+  expect(second.items.map((p) => p.name)).toEqual(["Peer two"]);
+  expect(second.nextCursor).toBeNull();
+  expect((await find("%", "people")).items).toEqual([]);
+  expect((await find("Builder", "groups")).items).toContainEqual({
+    id: builders.id,
+    name: builders.name,
+  });
+  const me = await analyst.me();
+  await db
+    .update(questions)
+    .set({ collectionId: me.user.personalCollectionId })
+    .where(eq(questions.id, ids.questions.byStatus));
+  expect((await find("Builder", "groups")).items).toEqual([]);
+  expect((await find("Analyst", "groups")).items).toContainEqual({ id: team.id, name: team.name });
 });

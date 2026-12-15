@@ -122,6 +122,11 @@ export async function finishSending(
     : row.revision !== sending.revision || (await pauseReason(db, row))
       ? "changed"
       : "finished";
+  // An unfinished handoff may already be in the recipient's inbox.
+  await db
+    .update(deliveries)
+    .set({ outcome: "unknown", finishedAt: services.clock.now() })
+    .where(and(eq(deliveries.jobId, jobId), isNull(deliveries.finishedAt)));
   const receipts = await db
     .select({ outcome: deliveries.outcome })
     .from(deliveries)

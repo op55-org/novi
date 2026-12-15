@@ -5574,7 +5574,10 @@ clock under a shared lock before recording a handoff and again before
 recording its completion. It checks the subscription revision and current
 audience before sending. No database lock spans the relay exchange.
 The delivery is unique by job and user. A successor skips a finished
-delivery and retries an unfinished one with its original id. A sending
+delivery and retries an unfinished one with its original id. Writing the
+retry's token digest before that handoff prevents a third attempt even
+when the successor itself stops. Either stop link works if the key
+changes between the two attempts. A sending
 has its own row for the original requester, item, due time and first
 start. At completion the worker consumes that row and records Activity
 in one transaction, settling any crossed due time under the schedule

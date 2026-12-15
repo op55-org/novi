@@ -11,9 +11,11 @@ CREATE TABLE "deliveries" (
 	"outcome" text,
 	"user_id" uuid NOT NULL,
 	"token_hash" text NOT NULL,
+	"retry_token_hash" text,
 	"started_at" timestamp with time zone NOT NULL,
 	"finished_at" timestamp with time zone,
 	CONSTRAINT "deliveries_token_hash_unique" UNIQUE("token_hash"),
+	CONSTRAINT "deliveries_retry_token_hash_unique" UNIQUE("retry_token_hash"),
 	CONSTRAINT "deliveries_once" UNIQUE("job_id","user_id")
 );
 --> statement-breakpoint

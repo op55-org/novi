@@ -65,6 +65,11 @@ it.each(registry.list())(
       settings,
       context,
     );
+    const textSizes = Array.from(picture.svg.matchAll(/font-size="([\d.]+)"/g), (match) =>
+      Number(match[1]),
+    );
+    expect(textSizes.length).toBeGreaterThan(0);
+    expect((Math.min(...textSizes) * 320) / context.width).toBeGreaterThanOrEqual(11);
     const font = "Atkinson Hyperlegible Next";
     const fontFiles = ["latin", "latin-ext"].map((part) =>
       fileURLToPath(

@@ -123,15 +123,15 @@ export function registerReports(services: Services) {
           for (const person of [...audience.slice(first), ...audience.slice(0, first)]) {
             signal.throwIfAborted();
             const prior = receipts.get(person.id);
-            if (prior?.finishedAt) continue;
+            if (prior?.finishedAt || prior?.retryTokenHash) continue;
             if (stops.has(person.id)) {
-              unsent.stopped++;
+              if (!prior) unsent.stopped++;
               continue;
             }
             const subject = await loadUserSubject(db, person.id, null);
             const authorized = subject && (await deliveryPerson(db, subject));
             if (!subject || !authorized || !channel.destination(authorized)) {
-              unsent.unconfirmed++;
+              if (!prior) unsent.unconfirmed++;
               continue;
             }
             const deliveryId = prior?.id ?? newId();
@@ -160,7 +160,7 @@ export function registerReports(services: Services) {
               });
             }
             if (!report) {
-              unsent.denied++;
+              if (!prior) unsent.denied++;
               continue;
             }
             let uncertain = !!prior;
@@ -181,13 +181,13 @@ export function registerReports(services: Services) {
                   .for("share");
                 if (!active || (await pauseReason(tx, active))) return null;
                 if (!(await recipients(tx, active.spec, id, person.id)).length) {
-                  unsent.stopped++;
+                  if (!uncertain) unsent.stopped++;
                   return false;
                 }
                 const fresh = await deliveryPerson(tx, subject);
                 const target = fresh && channel.destination(fresh);
                 if (!target) {
-                  unsent.unconfirmed++;
+                  if (!uncertain) unsent.unconfirmed++;
                   return false;
                 }
                 if (!prior && attempt === 0)
@@ -199,6 +199,11 @@ export function registerReports(services: Services) {
                     subscriptionId: id,
                     userId: person.id,
                   });
+                else
+                  await tx
+                    .update(deliveries)
+                    .set({ retryTokenHash: hashToken(token) })
+                    .where(eq(deliveries.id, deliveryId));
                 return target;
               });
               if (destination === null) return;

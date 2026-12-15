@@ -89,10 +89,11 @@ export async function deliveryAccess(
   subject: UserSubject | null,
   undo: boolean,
 ) {
+  const hash = hashToken(token);
   const [row] = await db
     .select()
     .from(deliveries)
-    .where(eq(deliveries.tokenHash, hashToken(token)));
+    .where(or(eq(deliveries.tokenHash, hash), eq(deliveries.retryTokenHash, hash)));
   const canUndo = !!subject && subject.userId === row?.userId && maySubscribe(subject, "list");
   if (!row || (undo && !canUndo))
     throw new NoviError(

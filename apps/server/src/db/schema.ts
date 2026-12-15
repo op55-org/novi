@@ -1704,6 +1704,8 @@ export const deliveries = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull().unique(),
+    /** Written before the single retry. A replacement key may produce a different link. */
+    retryTokenHash: text("retry_token_hash").unique(),
     startedAt: at("started_at").notNull(),
     finishedAt: at("finished_at"),
   },

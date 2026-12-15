@@ -9,6 +9,7 @@ import {
 } from "@novi/core";
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { deliveryPerson } from "../src/access/subscriptions.ts";
 import { AGENT_TOKEN_PER_ADDRESS } from "../src/agents/mcp.ts";
 import {
   accessTokens,
@@ -19,6 +20,7 @@ import {
   users,
 } from "../src/db/schema.ts";
 import { recoveryLink } from "../src/identity/accounts.ts";
+import { loadUserSubject } from "../src/identity/subject.ts";
 import { initializeMessage, makeToken, rawMcp, turnOnAgents } from "./support/agents.ts";
 import { Browser } from "./support/browser.ts";
 import { startTestProvider } from "./support/oidc-provider.ts";
@@ -542,6 +544,10 @@ describe("addresses", () => {
       const who = person("later-1", { email: "eve@corp.example" });
       const first = await world.signIn(who);
       const id = (await first.browser.ok(meRoutes.get, {})).user.id;
+      const db = world.server.services.db;
+      const recipient = await loadUserSubject(db, id, null);
+      if (!recipient) throw new Error();
+      expect((await deliveryPerson(db, recipient))?.address).toBeNull();
       expect((await world.admin.ok(userRoutes.get, { params: { id } })).emailVerified).toBe(false);
       await world.change({
         admission: {
@@ -553,6 +559,7 @@ describe("addresses", () => {
         },
       });
       await world.signIn(who);
+      expect((await deliveryPerson(db, recipient))?.address).toBe("eve@corp.example");
       expect((await world.admin.ok(userRoutes.get, { params: { id } })).emailVerified).toBe(true);
     } finally {
       await world.stop();
