@@ -1645,8 +1645,9 @@ when another zone change or a sending in progress crosses it.
 | 20 cards per dashboard tab sent | Split the dashboard into tabs. |
 | 120 outgoing attempts per minute across all servers, including tests | Stagger times to suit this and the relay's own limit. |
 | 15 minutes per sending from its first start | Reduce the number of recipients or questions. |
+| 5 seconds per drawing | A slow drawing ends its worker. The other parts can still go with a notice. |
 | 10 displayed rows per table or pivot | Follow the link to see more. |
-| 10 MiB per encoded message | Parts that would exceed the budget are replaced with a note. Check the relay’s own message limit. |
+| 10 MiB per encoded message | The first part that will not fit ends collection. A note replaces the rest. Check the relay’s own message limit. |
 | 5 MiB per question CSV before transfer encoding | Narrow the filters. The installation's download limits also apply. |
 
 If no server runs at a due time, Novi catches up once when the most
@@ -1657,6 +1658,15 @@ server polled while the sending ran. Waiting for a worker uses the
 six-hour grace period. Two sendings can run on each server beside other
 background work. A sending rotates the starting recipient and waits
 for room in the next minute, within its 15 minutes.
+
+Allow for up to two drawing workers per server, each with a 192 MiB
+JavaScript old-generation limit, beside the server heap. Native drawing
+buffers, images, attachments and other heap regions use extra memory.
+Each distinct answer costs a statement at the source, even when the same
+dashboard goes to everyone. Different row policies can produce one per
+person. A CSV may need another statement. On a source with one statement
+slot, an interactive question can wait for a running report statement.
+Use more slots where the source can support them, or stagger reports.
 
 An inactive owner or an item in the trash or gone pauses delivery until
 the cause ends. Five consecutive sendings that reach nobody because of

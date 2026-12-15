@@ -8,7 +8,7 @@ import {
   drawVisualization,
 } from "@novi/viz";
 import { Resvg } from "@resvg/resvg-js";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import { emailMessage } from "../src/channels/email-message.ts";
 import { rasterize } from "../src/subscriptions/draw.ts";
 import { Pictures } from "../src/subscriptions/pictures.ts";
@@ -218,4 +218,30 @@ it.each([
   expect(message.html).toMatch(/<a style="[^"]*unicode-bidi:isolate/);
   expect(message.text).toContain(`${label}\n${href}`);
   expect(message.text).not.toContain(url);
+});
+
+it("terminates a slow drawing and starts another worker for the next part", async () => {
+  const example = await registry
+    .list()
+    .find((d) => d.id === "bar")
+    ?.example?.();
+  if (!example) throw new Error();
+  const slow = new Pictures(new AbortController().signal);
+  const input = {
+    title: "Sales",
+    locale: "en",
+    result: example.result,
+    choice: { type: "bar", settings: {} },
+  };
+  try {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const held = slow.answer(input);
+    vi.advanceTimersByTime(5000);
+    vi.useRealTimers();
+    await expect(held).rejects.toThrow(/drawing/i);
+    expect((await slow.answer(input)).kind).toBe("picture");
+  } finally {
+    vi.useRealTimers();
+    await slow.close();
+  }
 });

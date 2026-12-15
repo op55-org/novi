@@ -10,6 +10,7 @@ import { valueWords } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
 import { ReportAccess } from "../access/report.ts";
 import { reportSubject } from "../access/subscriptions.ts";
+import type { Sending } from "../channels/registry.ts";
 import { getDashboard } from "../content/dashboards.ts";
 import { getQuestion } from "../content/questions.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -70,6 +71,7 @@ export async function reportMessage(
   signal: AbortSignal,
   pictures: Pictures,
   attachments = new Map<string, Buffer>(),
+  budget?: Sending["budget"],
 ): Promise<Reading> {
   try {
     const access = new ReportAccess();
@@ -91,9 +93,20 @@ export async function reportMessage(
         signal,
       };
     };
+    const url = new URL(`/${spec.item.kind}/${spec.item.id}`, services.config.site.origin);
+    if (spec.tabId) url.searchParams.set("~tab", spec.tabId);
+    if (Object.keys(spec.parameters).length)
+      url.searchParams.set("~values", JSON.stringify(spec.parameters));
+    const fits = budget?.(url.href);
     const parts: Report["parts"] = [];
-    const say = (text: string) => parts.push({ kind: "text", text });
-    const title = (text: string) => parts.push({ kind: "heading", text });
+    let full = false;
+    const add = (part: Report["parts"][number]) => {
+      if (full) return;
+      full = part.kind === "omitted" || (!!fits && !fits(part));
+      parts.push(full ? { kind: "omitted" } : part);
+    };
+    const say = (text: string) => add({ kind: "text", text });
+    const title = (text: string) => add({ kind: "heading", text });
     const zone = (await readInstanceSettings(services.db)).reportTimeZone;
     let success = 0,
       attempts = 0;
@@ -118,7 +131,7 @@ export async function reportMessage(
             ? await pictures.answer({ title: name, result: held.result, choice, locale: "en" })
             : null;
           if (part?.kind !== "picture" && spec.item.kind === "dashboard") title(name);
-          if (part) parts.push(part);
+          if (part) add(part);
           else say("No rows match.");
           success++;
         } catch {
@@ -142,7 +155,7 @@ export async function reportMessage(
       }
     };
     let name: string, parameters: Parameter[];
-    const url = new URL(`/${spec.item.kind}/${spec.item.id}`, services.config.site.origin);
+
     if (spec.item.kind === "question") {
       const q = await getQuestion(services, checker, subject, spec.item.id, { remember: false });
       if (q.archived || spec.tabId !== null) return broken;
@@ -151,10 +164,10 @@ export async function reportMessage(
       if (missing(parameters)) return broken;
       const env = forQuestions([[q.id, q.revision]]);
       await answer(env, q.name, q.id, q.visualization);
-      if (success && spec.csv) {
+      if (success && spec.csv && !full) {
         try {
           const content = await subscriptionCsv(env, q.id, spec.parameters, attachments);
-          if (content) parts.push({ kind: "csv", content });
+          if (content) add({ kind: "csv", content });
           else say("The CSV exceeds 5 MB. Download the rows in Novi.");
         } catch {
           signal.throwIfAborted();
@@ -168,7 +181,7 @@ export async function reportMessage(
       const tab = d.tabs.find((t) => t.id === spec.tabId);
       if (d.tabs.length ? !tab : spec.tabId !== null) return broken;
       name = tab ? `${d.name} — ${tab.name}` : d.name;
-      if (tab) url.searchParams.set("~tab", tab.id);
+
       parameters = d.parameters;
       const byId = new Map(parameters.map((p) => [p.id, p]));
       const cards = d.cards
@@ -183,6 +196,7 @@ export async function reportMessage(
         ),
       );
       for (const c of cards) {
+        if (full) break;
         signal.throwIfAborted();
         if (c.kind === "question") {
           if (!c.question.available) {
@@ -199,7 +213,7 @@ export async function reportMessage(
             { dashboardId: d.id, wiring: wiringOf(c.wiring, byId) },
           );
         } else if (c.kind === "link") {
-          parts.push({ kind: "link", url: c.url, label: c.title ?? c.url });
+          add({ kind: "link", url: c.url, label: c.title ?? c.url });
         } else if (c.kind === "heading") title(c.text);
         else say(c.text);
       }
@@ -212,8 +226,7 @@ export async function reportMessage(
       const words = valueWords(p, v, zone);
       return words ? [`${p.name} ${words}`] : [];
     });
-    if (Object.keys(spec.parameters).length)
-      url.searchParams.set("~values", JSON.stringify(spec.parameters));
+
     const subjectLine = [name, ...filters].join(" · ").slice(0, 300);
     return {
       kind: "read",

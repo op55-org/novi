@@ -12,7 +12,7 @@ import MailComposer from "nodemailer/lib/mail-composer";
 import SMTPConnection from "nodemailer/lib/smtp-connection";
 import { z } from "zod";
 import { messageText } from "../subscriptions/text.ts";
-import { emailMessage, type Message } from "./email-message.ts";
+import { emailBudget, emailMessage, type Message } from "./email-message.ts";
 import type { Channel } from "./registry.ts";
 
 const line = z
@@ -141,6 +141,10 @@ export function email(options: RelayOptions) {
       const relay = openRelay(settings, options, signal);
       return {
         close: relay.close,
+        budget(open) {
+          const encode = emailBudget(open, settings.from);
+          return (part) => encode(part) !== null;
+        },
         send: (target, delivery) => relay.send(target, emailMessage(delivery, settings.from)),
       };
     },

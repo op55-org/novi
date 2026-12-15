@@ -44,15 +44,18 @@ export class Pictures {
       const stop = () => {
         cleanup();
         this.#worker = undefined;
-        void worker.terminate();
-        reject(new Error("Drawing failed."));
+        const failed = () => reject(new Error("Drawing failed."));
+        void worker.terminate().then(failed, failed);
       };
       const message = (value: Answer | null) => {
         cleanup();
         if (value) resolve(value);
         else reject(new Error("Drawing failed."));
       };
+      // Includes loading the registry and native rasterizer on a cold worker.
+      const deadline = setTimeout(stop, 5000);
       const cleanup = () => {
+        clearTimeout(deadline);
         worker.off("message", message);
         worker.off("error", stop);
         worker.off("exit", stop);
@@ -62,7 +65,11 @@ export class Pictures {
       worker.once("error", stop);
       worker.once("exit", stop);
       this.#signal.addEventListener("abort", stop, { once: true });
-      worker.postMessage(input);
+      try {
+        worker.postMessage(input);
+      } catch {
+        stop();
+      }
     });
     const bytes = serialize(part).length;
     if (this.#bytes + bytes <= REPORT_LIMITS.messageBytes) {

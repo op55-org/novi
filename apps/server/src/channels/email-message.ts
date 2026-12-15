@@ -17,37 +17,17 @@ const link = (url: string, text: string) =>
   `<a style="color:#0b5c66;unicode-bidi:isolate" href="${escapeText(url)}">${escapeText(text)}</a>`;
 const omitted = "This part did not fit in the message. Open it in Novi.";
 
-/** Budget encoded bytes for both alternatives and attachments, leaving room for MIME boundaries, headers and omission notices. */
-export function emailMessage(
-  {
-    id,
-    report: source,
-    token,
-    origin,
-  }: { id: string; report: Report; token: string; origin: string },
-  from: string,
-): Message {
-  const report = messageContent(source);
-  const { title, name, owner } = report;
+/** The collector and the final formatter charge the same encoded parts.
+ * A fresh counter belongs to one recipient and one attempt. */
+export function emailBudget(url: string, from: string) {
   const domain = from.slice(from.lastIndexOf("@") + 1);
-  const files: Message["files"] = [];
-  const text: string[] = [title],
-    html: string[] = [];
-  const stop = `${origin}/unsubscribe#${token}`;
-  const reason = `${owner} subscribed you to ${name}.`;
-  const open = report.open.length > 65536 ? (report.open.split("?")[0] ?? origin) : report.open;
+  const open = url.length > 65536 ? (url.split("?")[0] ?? url) : url;
   let room = REPORT_LIMITS.messageBytes - 65536 - 8 * Buffer.byteLength(open);
-  const say = (line: string) => {
-    text.push(line);
-    html.push(paragraph(line));
-  };
-  if (open !== report.open) say("The filter values did not fit in the link. Set them in Novi.");
-  for (const part of report.parts) {
+  return (part: Report["parts"][number]) => {
     let plain: string, rich: string, file: Message["files"][number] | undefined;
     switch (part.kind) {
       case "omitted":
-        say(omitted);
-        continue;
+        return null;
       case "heading":
       case "text":
         plain = part.text;
@@ -68,8 +48,7 @@ export function emailMessage(
       case "table": {
         plain = [...part.lines.map((l) => l.join(" | ")), ...part.notes].join("\n");
         if (Buffer.byteLength(plain) > room) {
-          say(omitted);
-          continue;
+          return null;
         }
         const cells = part.lines
           .map((line, i) => {
@@ -115,11 +94,44 @@ export function emailMessage(
     const size =
       3.2 * (Buffer.byteLength(plain) + Buffer.byteLength(rich)) +
       1.38 * (file?.content.length ?? 0);
-    if (size > room) {
+    if (size > room) return null;
+    room -= size;
+    return { plain, rich, file };
+  };
+}
+
+/** Budget encoded bytes for both alternatives and attachments, leaving room for MIME boundaries, headers and omission notices. */
+export function emailMessage(
+  {
+    id,
+    report: source,
+    token,
+    origin,
+  }: { id: string; report: Report; token: string; origin: string },
+  from: string,
+): Message {
+  const report = messageContent(source);
+  const { title, name, owner } = report;
+  const encode = emailBudget(report.open, from);
+  const files: Message["files"] = [];
+  const text: string[] = [title],
+    html: string[] = [];
+  const stop = `${origin}/unsubscribe#${token}`;
+  const reason = `${owner} subscribed you to ${name}.`;
+  const open = report.open.length > 65536 ? (report.open.split("?")[0] ?? origin) : report.open;
+
+  const say = (line: string) => {
+    text.push(line);
+    html.push(paragraph(line));
+  };
+  if (open !== report.open) say("The filter values did not fit in the link. Set them in Novi.");
+  for (const part of report.parts) {
+    const next = encode(part);
+    if (!next) {
       say(omitted);
       continue;
     }
-    room -= size;
+    const { plain, rich, file } = next;
     if (plain) text.push(plain);
     html.push(rich);
     if (file) files.push(file);

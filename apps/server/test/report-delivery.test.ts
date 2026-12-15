@@ -938,3 +938,32 @@ test("a drawing failure has its own safe count and remedy", async ({
   expect(row?.result).toMatch(/could not be drawn/i);
   expect(row?.result).not.toContain("private error");
 });
+
+test("an email that cannot fit stops reading and drawing the remaining cards", async ({
+  db,
+  owner,
+  save,
+  send,
+  ids,
+  relay,
+}) => {
+  const picture = vi
+    .spyOn(Pictures.prototype, "answer")
+    .mockResolvedValue({
+      kind: "picture",
+      title: "Report",
+      summary: "",
+      description: "",
+      content: Buffer.alloc(8 * 1024 * 1024),
+    });
+  try {
+    await send(await save({ people: [owner], item: { kind: "dashboard", id: ids.dashboard } }));
+    expect(picture).toHaveBeenCalledTimes(1);
+    expect(
+      await db.select().from(queryExecutions).where(eq(queryExecutions.context, "subscription")),
+    ).toHaveLength(1);
+    expect(relay.messages[1]).toMatch(/did not fit/);
+  } finally {
+    picture.mockRestore();
+  }
+});

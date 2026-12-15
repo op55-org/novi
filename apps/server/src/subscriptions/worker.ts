@@ -162,6 +162,7 @@ export function registerReports(services: Services) {
                 signal,
                 pictures,
                 attachments,
+                session.budget,
               );
               if (reading.kind !== "read") {
                 if (!uncertain) {
