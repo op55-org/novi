@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { EngineInterrupted } from "@novi/connectors";
+import { EngineInterrupted, EngineRestarted } from "@novi/connectors";
 import {
   call,
   col,
@@ -183,28 +183,34 @@ describe("a published dashboard built on saved SQL", () => {
     expect(await changed()).toBe(_ === "removing a column");
   });
 
-  it("asks to retry an interrupted review without reporting lost SQL outputs", async () => {
-    const { admin } = world.clients;
-    const { id } = await admin.ok(questionRoutes.create, {
-      body: {
-        name: "Activity",
-        collectionId: world.ids.shared,
-        query: world.native("SELECT 3 AS units"),
-      },
-    });
-    const lease = vi.spyOn(world.server.services.connections, "lease");
-    try {
-      lease.mockRejectedValueOnce(new EngineInterrupted());
-      const error = await admin.fails(
-        publicLinkRoutes.preview,
-        { body: { kind: "question", id } },
-        "query-failed",
-      );
-      expect(error.message).toBe("This query was stopped. Run the question again.");
-    } finally {
-      lease.mockRestore();
-    }
-  });
+  it.each([
+    ["interrupted", new EngineInterrupted()],
+    ["restarted", new EngineRestarted()],
+  ] as const)(
+    "asks to retry a review when the engine is %s without reporting lost SQL outputs",
+    async (_, failure) => {
+      const { admin } = world.clients;
+      const { id } = await admin.ok(questionRoutes.create, {
+        body: {
+          name: "Activity",
+          collectionId: world.ids.shared,
+          query: world.native("SELECT 3 AS units"),
+        },
+      });
+      const lease = vi.spyOn(world.server.services.connections, "lease");
+      try {
+        lease.mockRejectedValueOnce(failure);
+        const error = await admin.fails(
+          publicLinkRoutes.preview,
+          { body: { kind: "question", id } },
+          "query-failed",
+        );
+        expect(error.message).toBe(failure.message);
+      } finally {
+        lease.mockRestore();
+      }
+    },
+  );
 
   it("publishes new SQL source columns without needing a separate signed-in run", async () => {
     const { target } = await publish();

@@ -1,7 +1,7 @@
 import { copyFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { EngineInterrupted } from "@novi/connectors";
+import { EngineInterrupted, EngineRestarted } from "@novi/connectors";
 import {
   call,
   col,
@@ -508,43 +508,49 @@ describe("a view changed under saved SQL", () => {
     }
   });
 
-  it("keeps the same source place and the engine's interruption at either check or the statement", async () => {
-    replace(original);
-    const sql = await save(
-      "Repeated activity",
-      world.native("SELECT orders, orders FROM activity"),
-    );
-    const first = await run(sql);
-    const key = first.columns[1]?.name ?? "";
-    const id = await save("Orders", {
-      ...world.table("orders"),
-      source: on(sql),
-      stages: [{ fields: [col(key)] }],
-    });
-    const lease = await world.server.services.connections.lease(world.ids.source);
-    const real = lease.connection.run.bind(lease.connection);
-    const spy = vi.spyOn(lease.connection, "run");
-    try {
-      for (const step of [1, 2, 3]) {
-        spy.mockClear();
-        spy.mockImplementation(async (request, options) => {
-          if (spy.mock.calls.length === step) throw new EngineInterrupted();
-          return real(request, options);
-        });
-        expect(await runError(world.clients.viewer, runRoutes.question, ask(id))).toMatchObject({
-          code: "query-failed",
-          message: "This query was stopped. Run the question again.",
-        });
-        expect(spy).toHaveBeenCalledTimes(step);
-        const place = spy.mock.calls[0]?.[1].place;
-        expect(place).toBeDefined();
-        for (const [, options] of spy.mock.calls) expect(options.place).toBe(place);
+  it.each([
+    ["interruption", new EngineInterrupted()],
+    ["restart", new EngineRestarted()],
+  ] as const)(
+    "keeps the same source place and the engine's %s at either check or the statement",
+    async (_, failure) => {
+      replace(original);
+      const sql = await save(
+        "Repeated activity",
+        world.native("SELECT orders, orders FROM activity"),
+      );
+      const first = await run(sql);
+      const key = first.columns[1]?.name ?? "";
+      const id = await save("Orders", {
+        ...world.table("orders"),
+        source: on(sql),
+        stages: [{ fields: [col(key)] }],
+      });
+      const lease = await world.server.services.connections.lease(world.ids.source);
+      const real = lease.connection.run.bind(lease.connection);
+      const spy = vi.spyOn(lease.connection, "run");
+      try {
+        for (const step of [1, 2, 3]) {
+          spy.mockClear();
+          spy.mockImplementation(async (request, options) => {
+            if (spy.mock.calls.length === step) throw failure;
+            return real(request, options);
+          });
+          expect(await runError(world.clients.viewer, runRoutes.question, ask(id))).toMatchObject({
+            code: "query-failed",
+            message: failure.message,
+          });
+          expect(spy).toHaveBeenCalledTimes(step);
+          const place = spy.mock.calls[0]?.[1].place;
+          expect(place).toBeDefined();
+          for (const [, options] of spy.mock.calls) expect(options.place).toBe(place);
+        }
+      } finally {
+        spy.mockRestore();
+        lease.release();
       }
-    } finally {
-      spy.mockRestore();
-      lease.release();
-    }
-  });
+    },
+  );
 
   it("keeps the source error when a failing statement still has the requested names", async () => {
     replace(original);
