@@ -8,6 +8,8 @@
   press=Enter
   expect=role=combobox[name="Type of Region"]
   click=role=combobox[name="Type of units"]
+  expect=css=.ui-select__scroll
+  eval=(() => { for(const button of document.querySelectorAll(".ui-select__scroll")) if(button.getBoundingClientRect().height < 44) throw Error("A touch scroll arrow is too short."); })()
   click=role=option[name="Decimal"]
   expect=role=button[name="Create table"]
   targets=44::.upload-page, .ui-page-header

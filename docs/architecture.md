@@ -2087,8 +2087,10 @@ a part or finishing the file gives the draft an hour. Cancel and navigation
 within Novi release an unconfirmed draft, including while the first status
 is pending or when the reservation answers late. A reload resumes by id.
 A Web Lock keeps a tab with copied session storage from taking or discarding
-a live draft. Without locks a fresh navigation does not resume another
-tab's id. If the tab closes or a discard cannot reach the server, the minute
+a live draft. Without locks a matching browser history entry identifies
+the window's own draft on reload or Forward. A full document departure
+keeps the draft available until expiry. An uncertain owner can continue
+or leave the file in its other tab without deleting it. If the tab closes or a discard cannot reach the server, the minute
 job reclaims expired files under `NOVI_SYNC_DIR/uploads`.
 
 **Reading.** A disposable copy writer checks the encoding and uses

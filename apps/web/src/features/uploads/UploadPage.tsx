@@ -39,6 +39,8 @@ function keep(key: string, id?: string) {
   try {
     if (id) sessionStorage.setItem(key, id);
     else sessionStorage.removeItem(key);
+    // A new window inherits session storage, but not this navigation entry.
+    history.replaceState({ ...history.state, noviUpload: id ?? null }, "");
   } catch {
     /* Progress remains available in this tab. */
   }
@@ -136,14 +138,9 @@ function claimDraft(id: string, resuming: boolean) {
   const untilReleased = new Promise<void>((done) => {
     release = done;
   });
-  const mine = new Promise<boolean>((decide) => {
+  const mine = new Promise<boolean | "unknown">((decide) => {
     if (!navigator.locks) {
-      // Where locks are unavailable, don't inherit another tab's id
-      // on a fresh navigation. Only a reload may restore one.
-      const [entry] = performance.getEntriesByType?.("navigation") ?? [];
-      decide(
-        !resuming || (!window.opener && (!entry || ("type" in entry && entry.type === "reload"))),
-      );
+      decide(!resuming || history.state?.noviUpload === id ? true : "unknown");
       return;
     }
     void navigator.locks
@@ -151,7 +148,7 @@ function claimDraft(id: string, resuming: boolean) {
         decide(!!lock);
         if (lock) return untilReleased;
       })
-      .catch(() => decide(false));
+      .catch(() => decide("unknown"));
   });
   return { mine, release };
 }
@@ -178,6 +175,7 @@ function Work({
   const [row, setRow] = useState<UploadStatus | null>(null);
   const [resume, setResume] = useState(() => (fresh ? null : kept(storage)));
   const initial = useRef(resume);
+  const [ownership, setOwnership] = useState<"ask" | "continue">();
   const [saved, setSaved] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -189,13 +187,13 @@ function Work({
     unconfirmed.current = null;
     const claim = owner.current;
     owner.current = null;
-    keep(storage);
+    if (ownership !== "ask") keep(storage);
     if (!claim) return;
     void claim.mine.then(async (mine) => {
-      if (mine && id) await call(uploadRoutes.discard, { params: { id } }).catch(() => {});
+      if (mine === true && id) await call(uploadRoutes.discard, { params: { id } }).catch(() => {});
       claim.release();
     });
-  }, [storage]);
+  }, [storage, ownership]);
   const mode = draft?.mode ?? row?.target?.mode;
   const table = draft?.table ?? manage.data;
   const title = table?.name ?? (row?.target ? row.name : t("Upload a file"));
@@ -249,7 +247,13 @@ function Work({
     let timer: ReturnType<typeof setTimeout>;
     const next = async () => {
       try {
-        if (owner.current && !(await owner.current.mine)) {
+        const mine = await owner.current?.mine;
+        if (signal.aborted) return;
+        if (mine === "unknown" && ownership !== "continue") {
+          setOwnership("ask");
+          return;
+        }
+        if (mine === false) {
           if (signal.aborted) return;
           discard();
           setResume(null);
@@ -272,7 +276,7 @@ function Work({
       stop.abort();
       clearTimeout(timer);
     };
-  }, [poll, remember, retry, discard]);
+  }, [poll, remember, retry, discard, ownership]);
   useEffect(() => {
     if (row?.stage !== "done") return;
     keep(storage);
@@ -304,6 +308,8 @@ function Work({
   function cancel() {
     send.end();
     discard();
+    if (ownership === "ask") keep(storage);
+    setOwnership(undefined);
     setResume(null);
     if (row?.stage === "failed" && tableId) void manage.refetch();
     setRow(null);
@@ -468,7 +474,10 @@ function Work({
         title={title}
         description={row?.fileName || undefined}
         actions={
-          (draft || row || resume) && row?.stage !== "reading" && row?.stage !== "done" ? (
+          ownership !== "ask" &&
+          (draft || row || resume) &&
+          row?.stage !== "reading" &&
+          row?.stage !== "done" ? (
             <Button variant="quiet" onClick={cancel}>
               {t("Cancel")}
             </Button>
@@ -516,7 +525,15 @@ function Work({
             {errorMessage(send.error)}
           </Notice>
         ) : null}
-        {resume ? (
+        {resume && ownership === "ask" ? (
+          <div className="upload-controls">
+            <p>{t("This file may be open in another tab.")}</p>
+            <Button variant="primary" onClick={() => setOwnership("continue")}>
+              {t("Continue with this file")}
+            </Button>
+            <Button onClick={cancel}>{t("Leave in the other tab")}</Button>
+          </div>
+        ) : resume ? (
           <Loading>
             <SkeletonText />
           </Loading>

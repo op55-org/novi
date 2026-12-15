@@ -92,7 +92,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
     const own = await reserve("admin", 0);
     expect([own.status, message(own)]).toEqual([
       429,
-      "You have uploads that are not finished. Finish or cancel one where it is open, or try again later: an unfinished upload is cleared after an hour.",
+      "Finish or cancel an upload where it is open. An unused place clears after two minutes. A draft with data clears after an hour.",
     ]);
     const refused = await another.call(routes.begin, file);
     expect([refused.status, message(refused)]).toEqual([

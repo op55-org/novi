@@ -157,7 +157,7 @@ export function Preview({
   const [answer, setAnswer] = useState<{
     choices: FileChoices;
     review: UploadReview;
-    refused?: UploadImpact;
+    refused?: UploadImpact | null;
   }>();
   const [failure, setFailure] = useState<unknown>();
   const [retry, setRetry] = useState(0);
@@ -192,6 +192,7 @@ export function Preview({
     });
   };
   const revised = answer?.refused;
+  const stale = revised !== undefined;
   const fieldError =
     isNoviError(save.error) && save.error.details?.field === "name" ? save.error.message : null;
   const action =
@@ -201,7 +202,7 @@ export function Preview({
         ? t("Add rows")
         : t("Create table");
   const confirm = () => {
-    if (!review || !current || revised || review.problem || !name.trim()) return;
+    if (!review || !current || stale || review.problem || !name.trim()) return;
     const body = { name, token: review.token };
     void save.run(
       async ({ signal, current }) => {
@@ -209,7 +210,13 @@ export function Preview({
           return await call(uploadRoutes.confirm, { params: { id }, body }, { signal });
         } catch (error) {
           const refused = revisedImpact(error);
-          if (current() && refused) setAnswer({ choices, review, refused });
+          if (
+            current() &&
+            isNoviError(error) &&
+            error.code === "conflict" &&
+            error.details?.field !== "name"
+          )
+            setAnswer({ choices, review, refused: refused ?? null });
           throw error;
         }
       },
@@ -378,7 +385,7 @@ export function Preview({
                 </span>
                 <Button
                   variant="primary"
-                  disabled={!!revised || !!review.problem || !name.trim()}
+                  disabled={stale || !!review.problem || !name.trim()}
                   loading={save.busy}
                   onClick={confirm}
                 >
@@ -405,7 +412,9 @@ export function Preview({
                     );
                   }}
                 >
-                  {revised && !revisedImpact(save.error) ? t("Retry") : t("Check again")}
+                  {stale && !(isNoviError(save.error) && save.error.code === "conflict")
+                    ? t("Retry")
+                    : t("Check again")}
                 </Button>
               }
             >
