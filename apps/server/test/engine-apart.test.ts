@@ -1,12 +1,14 @@
 import { channel } from "node:diagnostics_channel";
-import { createConnectContext, hostedDriver, type RunOptions } from "@novi/connectors";
+import { createConnectContext, HostGroup, hostedDriver, type RunOptions } from "@novi/connectors";
 import {
   dashboardRoutes,
   datasourceRoutes,
   EVERYONE_GROUP_ID,
   permissionRoutes,
   type Query,
+  questionRoutes,
   ROOT_COLLECTION_ID,
+  runEventSchema,
   runRoutes,
   valueAt,
   visitorRoutes,
@@ -502,6 +504,78 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
         place();
         await stopping;
         await connection.close();
+      }
+    },
+  );
+
+  it.each(["signed in", "visitor"])(
+    "sends waiting while another statement's stop is unanswered (%s)",
+    { timeout: 60_000 },
+    async (reader) => {
+      const q = query("behind_stop");
+      const { id } = await a.ok(questionRoutes.create, {
+        body: { name: "A pending stop", collectionId: ROOT_COLLECTION_ID, query: q },
+      });
+      await sharing(a);
+      const link = await makeLink(a, { kind: "question", id });
+      const guest = server.client();
+      const { publicationId } = await guest.ok(visitorRoutes.page, {}, link.options);
+      const { gate, limits } = server.services.pipeline;
+      const lease = await server.services.connections.lease(source);
+      const first = new AbortController();
+      let stopped: Promise<unknown> | undefined;
+      await lease.connection.run(
+        { kind: "sql", text: "SELECT 1", params: [] },
+        {
+          signal: first.signal,
+          runId: "first",
+          timeoutMs: 30_000,
+          lingering: (stop) => {
+            stopped = stop;
+          },
+        },
+      );
+      const timers = vi.spyOn(globalThis, "setInterval");
+      const acquire = HostGroup.prototype.acquire;
+      const spy = vi.spyOn(HostGroup.prototype, "acquire").mockImplementation(function (
+        this: HostGroup,
+        ...args
+      ) {
+        // Start the stop in the same turn as admission. The child can
+        // answer only after the heartbeat has seen the reader queue.
+        first.abort();
+        const later = acquire.call(this, ...args);
+        if (args[0].ordinary.stops > 0 && !gate.running(`source:${source}`)) {
+          const beat = timers.mock.calls.find(([, ms]) => ms === limits.heartbeatMs)?.[0];
+          if (typeof beat === "function") beat();
+        }
+        return later;
+      });
+      try {
+        const response =
+          reader === "visitor"
+            ? await guest.call(
+                visitorRoutes.run,
+                {
+                  body: { publicationId, cardId: publicationId, parameters: {} },
+                },
+                link.options,
+              )
+            : await b.call(runRoutes.adHoc, { body: { query: q, fresh: true } });
+        const events = String(response.body)
+          .trim()
+          .split("\n")
+          .map((line) => runEventSchema.parse(JSON.parse(line)));
+        expect(events.filter((x) => x.type === "heartbeat")).toEqual([
+          { type: "heartbeat", state: "waiting" },
+        ]);
+        expect(events.some((x) => x.type === "result")).toBe(true);
+      } finally {
+        first.abort();
+        timers.mockRestore();
+        spy.mockRestore();
+        await stopped;
+        lease.release();
       }
     },
   );
