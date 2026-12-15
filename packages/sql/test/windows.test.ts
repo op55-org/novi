@@ -647,6 +647,60 @@ forEachEngine(({ engines, it: test }) => {
         null,
       );
 
+    test("pivots milliseconds before year one as the question reads them", async () => {
+      for (const engine of engines) {
+        const types = engine.descriptor.types;
+        const time = info("stamp", "datetime", types.bigint);
+        time.temporalStorage = "epoch-ms";
+        const relation = {
+          schema: schemaOf(engine.id),
+          name: "pivot_time",
+          displayName: "Times",
+          columns: [
+            info("id", "integer", types.integer, true),
+            info("label", "string", types.text),
+            time,
+          ],
+        };
+        const ancient = -62167219200000;
+        await engine.create(
+          relation.name,
+          [
+            ["id", types.integer],
+            ["label", types.text],
+            ["stamp", types.bigint],
+          ],
+          [
+            [1, "a", ancient],
+            [2, "a", -1],
+            [3, "a", null],
+          ],
+        );
+        const question = structured(questionOf(engine, relation));
+        const rows = await rowsOf(engine, question);
+        const run = pivotWindows(engine, question, {
+          by: [{ kind: "value", column: "id" }],
+          across: { kind: "value", column: "label" },
+          maxKeys: 1,
+          acrossOrder: "asc",
+          sort: [],
+          totals: { row: false, columns: false },
+          aggregates: [
+            { name: "stamp", of: { kind: "column", column: "stamp", function: "only" } },
+          ],
+        });
+        const answer = await run({ part: "pivot", keys: ["a"], after: null, skip: 0, limit: 3 });
+        // The test driver's Date parser cannot read PostgreSQL's "1 BC".
+        // Use the input millisecond as the oracle where the question has a
+        // timestamp. Engines outside their timestamp range give null.
+        expect(answer.rows).toEqual([
+          [1, 1, rows[0]?.[2] === null ? null : ancient],
+          [2, 1, -1],
+          [3, 1, null],
+        ]);
+      }
+    }, 120_000);
+
     test("pivots a looked-up column through the engine's exact text key", async () => {
       for (const engine of engines) {
         const relation = windowed(engine);
