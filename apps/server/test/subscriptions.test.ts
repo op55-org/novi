@@ -1,10 +1,16 @@
-import { newId, subscriptionRoutes as routes, type SubscriptionSpec } from "@novi/core";
+import {
+  newId,
+  questionRoutes,
+  subscriptionRoutes as routes,
+  type SubscriptionSpec,
+} from "@novi/core";
 import { eq } from "drizzle-orm";
 import { expect, it } from "vitest";
 import { accessFor } from "../src/access/checker.ts";
 import { maySubscribe, reportSubject } from "../src/access/subscriptions.ts";
 import { deliveries, queryExecutions, subscriptionStops, subscriptions } from "../src/db/schema.ts";
 import { isAdministrator, loadUserSubject, type UserSubject } from "../src/identity/subject.ts";
+import { reportMessage } from "../src/subscriptions/message.ts";
 import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
 import { buildSampleWorld } from "./support/sample-world.ts";
 import { smtpServer } from "./support/smtp.ts";
@@ -130,6 +136,67 @@ it("reads dashboard cards per recipient, deduplicates, records denials, stops an
     expect((await services.db.select().from(subscriptions))[0]?.paused).toBe(true);
   } finally {
     relay.close();
+    await world.stop();
+  }
+}, 60000);
+
+it("protects headers and markup, escapes formula cells, and never attaches a partial download", async () => {
+  const world = await buildSampleWorld();
+  try {
+    const {
+      server: { services },
+      ids,
+      clients: { admin },
+    } = world;
+    const [channel] = await admin.ok(routes.channels, {});
+    const person = await loadUserSubject(services.db, (await admin.me()).user.id, null);
+    if (!channel || !person) throw new Error();
+    const make = async (text: string) => {
+      const q = await admin.ok(questionRoutes.create, {
+        body: {
+          collectionId: ids.shared,
+          name: "Results <i>\r\nBcc: test",
+          query: world.native(text),
+          visualization: { type: "table", settings: {} },
+        },
+      });
+      const spec: SubscriptionSpec = {
+        version: 1,
+        item: { kind: "question", id: q.id },
+        channel: channel.id,
+        tabId: null,
+        parameters: {},
+        people: [person.userId],
+        groups: [],
+        csv: true,
+        schedule: { frequency: "daily", hour: 7, minute: 5 },
+      };
+      return reportMessage(
+        services,
+        person,
+        spec,
+        "<script>owner</script>",
+        newId(),
+        newId(),
+        "token",
+        Date.now(),
+        new AbortController().signal,
+      );
+    };
+    const message = await make(`SELECT '=1+1' AS "=formula", '<img src=x onerror=1>' AS "value"`);
+    expect(message?.subject).toContain("Results");
+    expect(message?.subject).not.toMatch(/[\r\n]/);
+    expect(message?.html).not.toMatch(/<script|<img|<i>/);
+    expect(message?.html).toContain("&lt;img");
+    expect(message?.files[0]?.content.toString()).toContain("'=1+1");
+    expect(message?.files[0]?.content.toString()).toContain("'=formula");
+    services.pipeline.limits.downloadMaxRows = 1;
+    const limited = await make("select 1 as number union all select 2");
+    expect(limited?.files).toHaveLength(0);
+    expect(limited?.text).toContain("could not be attached");
+    const empty = await make("select 1 as number where false");
+    expect(empty?.text).toContain("No rows match");
+  } finally {
     await world.stop();
   }
 }, 60000);

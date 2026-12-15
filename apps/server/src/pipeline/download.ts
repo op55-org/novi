@@ -4,6 +4,7 @@ import {
   NoviError,
   type ParameterValues,
   type Query,
+  REPORT_LIMITS,
   type ViewSort,
 } from "@novi/core";
 import type { ParameterWiring } from "@novi/query";
@@ -290,6 +291,11 @@ function fileResponse(
               }
             }
             if (full) {
+              if (env.scope.checker.report && !(next.done && next.value.complete))
+                throw new NoviError(
+                  "query-too-large",
+                  "The whole CSV exceeds a download limit. Choose fewer rows.",
+                );
               written = true;
               release(false);
             }
@@ -415,6 +421,42 @@ export async function downloadQuestion(
     format,
     name,
   );
+}
+
+/** Complete CSVs may be reused within one job. Together they hold at most one attachment budget. */
+export async function subscriptionCsv(
+  env: RunEnvironment,
+  questionId: string,
+  values: ParameterValues,
+  files: Map<string, Buffer>,
+) {
+  const open = await openDownload(
+    env,
+    { kind: "subscription-csv", origin: "saved", source: { type: "question", questionId }, values },
+    files,
+  );
+  if (Buffer.isBuffer(open)) return open;
+  const response = fileResponse(env, open, CSV, "answer");
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) {
+      const content = Buffer.concat(chunks);
+      const held = Array.from(files.values()).reduce((sum, f) => sum + f.length, 0);
+      if (open.attachmentKey && held + size <= REPORT_LIMITS.csvBytes)
+        files.set(open.attachmentKey, content);
+      return content;
+    }
+    size += value.length;
+    if (size > REPORT_LIMITS.csvBytes) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(Buffer.from(value));
+  }
 }
 
 /** Downloads a query the client composed, in the order `sorted` gives. */

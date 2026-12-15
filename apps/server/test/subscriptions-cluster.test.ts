@@ -168,6 +168,12 @@ it("runs once for forty equal grants and forty times for forty policy values", a
     });
     expect(await run(2)).toBe(40);
     expect(relay.messages).toHaveLength(81);
+    await admin.ok(routes.save, {
+      body: { edit: { id, revision: 2 }, spec: { ...spec, csv: true } },
+    });
+    // The interactive and full-download statements have different limits.
+    expect(await run(3)).toBe(2);
+    expect(relay.messages.slice(81).every((m) => m.includes("answer.csv"))).toBe(true);
   } finally {
     relay.close();
     await c.stop();

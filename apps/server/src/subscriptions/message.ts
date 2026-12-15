@@ -32,9 +32,9 @@ import type { Message } from "../channels/registry.ts";
 import { getDashboard } from "../content/dashboards.ts";
 import { getQuestion } from "../content/questions.ts";
 import type { UserSubject } from "../identity/subject.ts";
-import { downloadQuestion } from "../pipeline/download.ts";
+import { subscriptionCsv } from "../pipeline/download.ts";
 import { wiringOf } from "../pipeline/operations.ts";
-import { type RunEnvironment, type RunSpec, runHeld } from "../pipeline/run.ts";
+import { type RunSpec, runHeld } from "../pipeline/run.ts";
 import { QueryScope } from "../pipeline/scope.ts";
 import type { Services } from "../services.ts";
 import { tooManyCards } from "./items.ts";
@@ -123,24 +123,6 @@ export async function answerPart(
   }
 }
 
-async function attachment(env: RunEnvironment, spec: SubscriptionSpec, revision: number) {
-  const response = await downloadQuestion(env, spec.item.id, revision, spec.parameters, "csv");
-  const reader = response.body?.getReader();
-  if (!reader) return null;
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) return Buffer.concat(chunks);
-    size += value.length;
-    if (size > REPORT_LIMITS.csvBytes) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(Buffer.from(value));
-  }
-}
-
 /** One recipient, one query scope. An unavailable question contributes no title. */
 export async function reportMessage(
   services: Services,
@@ -153,6 +135,7 @@ export async function reportMessage(
   now: number,
   signal: AbortSignal,
   registry = createVisualizationRegistry(builtinVisualizations()),
+  attachments = new Map<string, Buffer>(),
 ): Promise<Message | null> {
   const questions = new Map<string, number>();
   const subject = reportSubject(person, sending, spec.item, questions);
@@ -217,7 +200,7 @@ export async function reportMessage(
     await answer(q.name, q.id, q.revision, q.visualization);
     if (success && spec.csv) {
       try {
-        const content = await attachment(env, spec, q.revision);
+        const content = await subscriptionCsv(env, q.id, spec.parameters, attachments);
         if (content) files.push({ filename: "answer.csv", contentType: "text/csv", content });
         else say("The CSV exceeds 5 MB. Download the rows in Novi.");
       } catch {
@@ -257,7 +240,7 @@ export async function reportMessage(
         const label = c.title ?? c.url;
         if (/^(https?:|mailto:)/i.test(c.url)) {
           text.push(`${label} ${c.url}`);
-          html.push(paragraph("").replace("</p>", `${link(c.url, label)}</p>`));
+          html.push(`<p>${link(c.url, label)}</p>`);
         } else say(label);
       } else if (c.kind === "heading") title(c.text);
       else say(c.text);

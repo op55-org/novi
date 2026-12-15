@@ -69,6 +69,7 @@ export function registerReports(services: Services) {
         counts.total = audience.length;
         if (audience.length > REPORT_LIMITS.recipients) throw tooManyRecipients();
         const { channel, value } = await configured(services, row.spec.channel);
+        const attachments = new Map<string, Buffer>();
         for (const person of audience) {
           if (signal.aborted || remaining <= 0) break;
           const [prior] = await db
@@ -102,6 +103,7 @@ export function registerReports(services: Services) {
               at,
               signal,
               registry,
+              attachments,
             );
           } catch (e) {
             if (e instanceof NoviError && (e.code === "not-found" || e.code === "forbidden"))

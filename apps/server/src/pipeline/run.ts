@@ -682,6 +682,8 @@ export interface DownloadColumn {
 
 /** A download under way: its statement is running, and its rows are read as they are written. */
 export interface OpenDownload {
+  /** Key after authorization and compilation, only for a sending's attachments. */
+  attachmentKey?: string;
   columns: DownloadColumn[];
   /** The most rows the file may hold. */
   maxRows: number;
@@ -717,11 +719,21 @@ export interface OpenDownload {
  * Starts a download: every phase up to `compile`, as `spec` says (its
  * authorization, row policies, and hooks to `afterCompile` included), then
  * a place at the data source and the statement, with the download's own
- * row limit (`prepare`), time limit, and byte budget. Nothing is cached or
- * collected: the caller reads the rows as it writes them, and must call
- * `finish`. A refusal before the statement starts is thrown, and recorded.
+ * row limit (`prepare`), time limit, and byte budget. The caller reads
+ * the rows as it writes them and must call `finish`. A report can reuse
+ * a complete attachment within this sending, after the same checks.
  */
-export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<OpenDownload> {
+export function openDownload(env: RunEnvironment, spec: RunSpec): Promise<OpenDownload>;
+export function openDownload(
+  env: RunEnvironment,
+  spec: RunSpec,
+  files: ReadonlyMap<string, Buffer>,
+): Promise<OpenDownload | Buffer>;
+export async function openDownload(
+  env: RunEnvironment,
+  spec: RunSpec,
+  files?: ReadonlyMap<string, Buffer>,
+): Promise<OpenDownload | Buffer> {
   const context = newContext(env, {
     ...spec,
     kind: env.scope.checker.report ? "subscription-csv" : "download",
@@ -756,6 +768,19 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
   };
   try {
     await prepared(context, "compile");
+    const attachmentKey =
+      files && env.scope.checker.report
+        ? JSON.stringify([
+            context.question?.revision,
+            context.combined ? combinedKey(context) : statementKey(context),
+          ])
+        : undefined;
+    const previous = attachmentKey && files?.get(attachmentKey);
+    if (previous) {
+      context.cacheHit = true;
+      await record(context);
+      return previous;
+    }
     const source = need(context.datasource, "load");
     let statement = need(context.statement, "compile");
     let handle: RunHandle;
@@ -807,6 +832,7 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
     let finished = false;
     return {
       columns,
+      ...(attachmentKey ? { attachmentKey } : {}),
       maxRows: statement.maxRows,
       asOf: (pool as PoolLease | null)?.asOf ?? null,
       timeZone: need(context.zones, "load").report,
