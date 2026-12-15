@@ -983,3 +983,31 @@ describe("tokens for agents", () => {
     }
   });
 });
+
+it("requires a verified assertion even when an administrator reserved the provider address", async () => {
+  const world = await ssoWorld({ admission: { newPeople: "anyone" } });
+  try {
+    const first = await world.signIn(
+      person("linked", { email: "old@corp.example", email_verified: true }),
+    );
+    const id = (await first.browser.ok(meRoutes.get, {})).user.id;
+    const email = "edited@corp.example";
+    await changePerson(world.admin, id, { email });
+    const db = world.server.services.db;
+    const subject = await loadUserSubject(db, id, null);
+    if (!subject) throw new Error();
+    for (const [asserted, verified, expected] of [
+      ["old@corp.example", true, null],
+      [email, false, null],
+      [email, true, email],
+    ] as const) {
+      const next = await world.signIn(
+        person("linked", { email: asserted, email_verified: verified }),
+      );
+      expect(next.failed).toBeNull();
+      expect((await deliveryPerson(db, subject))?.address).toBe(expected);
+    }
+  } finally {
+    await world.stop();
+  }
+});
