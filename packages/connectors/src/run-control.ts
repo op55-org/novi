@@ -39,6 +39,8 @@ export function stoppedError(reason: StopReason): NoviError {
  */
 export class RunControl {
   #reason: StopReason | null = null;
+  #failure?: NoviError;
+  #onDispose?: () => void;
   /** A more specific explanation when time runs out waiting for a resource. */
   timeoutMessage?: string;
   #timer: NodeJS.Timeout | undefined;
@@ -56,7 +58,8 @@ export class RunControl {
   /** The batch built last, with the bytes it was counted in the room as; until it is handed over. */
   #counted: { batch: DriverValue[][]; bytes: number } | null = null;
 
-  constructor(options: RunOptions) {
+  constructor(options: RunOptions, onDispose?: () => void) {
+    this.#onDispose = onDispose;
     this.#signal = options.signal;
     this.#deadline = Date.now() + options.timeoutMs;
     const room = options.room ?? unboundedRoom();
@@ -172,9 +175,10 @@ export class RunControl {
   }
 
   /** Stops the run for `reason`, unless it was already stopped. */
-  stop(reason: StopReason): void {
+  stop(reason: StopReason, failure?: NoviError): void {
     if (this.#reason !== null) return;
     this.#reason = reason;
+    this.#failure = failure;
     this.dispose();
     for (const listener of this.#listeners.splice(0)) {
       try {
@@ -187,7 +191,7 @@ export class RunControl {
 
   /** Throws the stop error if the run was stopped. */
   throwIfStopped(): void {
-    if (this.#reason !== null) throw stoppedError(this.#reason);
+    if (this.#reason !== null) throw this.#failure ?? stoppedError(this.#reason);
   }
 
   /**
@@ -195,6 +199,7 @@ export class RunControl {
    * (whatever the engine reported as it stopped), else `error` itself.
    */
   settle(error: unknown): unknown {
+    if (this.#failure) return this.#failure;
     if (this.#reason === "timeout" && this.timeoutMessage)
       return new NoviError("query-timeout", this.timeoutMessage);
     return this.#reason !== null ? stoppedError(this.#reason) : error;
@@ -219,6 +224,8 @@ export class RunControl {
 
   /** Stops watching. The run goes on to finish or fail by itself. */
   dispose(): void {
+    this.#onDispose?.();
+    this.#onDispose = undefined;
     this.#counted = null;
     clearTimeout(this.#timer);
     this.#timer = undefined;

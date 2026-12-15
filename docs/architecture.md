@@ -1531,7 +1531,9 @@ the signal and clock, and counts the stop until it is confirmed.
   its entire database.
 - Exit fails all outstanding calls and releases the pool member.
   Cursors never continue in a replacement. Only another request starts
-  one. Repeated startup failures of one data source back off from
+  one. Cancelling the last caller during startup retires that start at
+  once. The next caller waits for the process to exit before reusing
+  its folder. Closing a pool also ends waits for a first memory grant. Repeated startup failures of one data source back off from
   250 ms to five seconds, and delay no other data source's start.
   A writer backs off by data source across sync passes, a sample
   database by destination file, a combining step by the question's

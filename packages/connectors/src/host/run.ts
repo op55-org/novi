@@ -25,8 +25,8 @@ export async function runHosted(
   acquire: (control: RunControl) => Promise<StatementLease>,
   request: RunRequest,
   options: RunOptions,
+  control = new RunControl(options),
 ): Promise<RunHandle> {
-  const control = new RunControl(options);
   let lease: StatementLease | undefined;
   let stopping: Promise<void> | undefined;
   const release = async (ended: boolean) => {

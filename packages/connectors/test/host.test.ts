@@ -108,6 +108,167 @@ describe("a hosted driver", { timeout: 15000 }, () => {
     }
   });
 
+  it("forgets the run and its read callback at every stop during opening", async () => {
+    class Observed extends HostGroup {
+      pool?: Parameters<HostGroup["acquire"]>[0];
+      override acquire(...args: Parameters<HostGroup["acquire"]>) {
+        this.pool = args[0];
+        return super.acquire(...args);
+      }
+    }
+    const hosts = new Observed();
+    const driver = hostedDriver(sqliteDriver(), {
+      entry: new URL("./support/host-engine.ts", import.meta.url),
+      languages: [],
+      configure: () => ({ atOnce: 2 }),
+    });
+    const connection = await driver.connect({}, { ...context, hosts });
+    try {
+      const first = await connection.run({ kind: "ok" }, options());
+      const pool = hosts.pool;
+      if (!pool) throw new Error("No pool.");
+      const stale: number[] = [];
+      // A warm host: walk each continuation until the request reaches the pipe.
+      let sent = false;
+      const requests = channel("novi.engine.request");
+      const notice = (event: unknown) => {
+        if ((event as { method: string }).method === "run") sent = true;
+      };
+      requests.subscribe(notice);
+      try {
+        for (let step = 0; step < 12 || !sent; step++) {
+          if (step >= 100) throw new Error("No request reached the host.");
+          const before = [pool.ordinary.runs.size, pool.ordinary.reports.size];
+          const cancel = new AbortController();
+          const stops: Promise<StopOutcome>[] = [];
+          const pending = connection.run(
+            { kind: "ok" },
+            {
+              ...options(),
+              runId: "second",
+              signal: cancel.signal,
+              reportRead: () => {},
+              lingering: (stop) => stops.push(stop),
+            },
+          );
+          for (let n = 0; n < step; n++) await Promise.resolve();
+          cancel.abort();
+          await expect(pending).rejects.toMatchObject({ code: "query-cancelled" });
+          await Promise.all(stops);
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          if (
+            pool.free !== 1 ||
+            pool.ordinary.runs.size !== before[0] ||
+            pool.ordinary.reports.size !== before[1]
+          )
+            stale.push(step);
+        }
+      } finally {
+        requests.unsubscribe(notice);
+      }
+      await first.batches[Symbol.asyncIterator]().return?.();
+      expect(stale).toEqual([]);
+      expect(pool.free).toBe(2);
+      expect(pool.ordinary.busy).toBe(false);
+      expect(pool.ordinary.runs.size + pool.ordinary.reports.size).toBe(0);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("retires a cancelled start before the next caller starts in its folder", async () => {
+    const events = channel("novi.engine.host");
+    const pids: number[] = [];
+    const overlapping: number[] = [];
+    const started = (event: unknown) => {
+      overlapping.push(pids.filter(alive).length);
+      pids.push((event as { pid: number }).pid);
+    };
+    events.subscribe(started);
+    let signalStart = () => {};
+    const reached = new Promise<void>((resolve) => {
+      signalStart = resolve;
+    });
+    const connection = await registration().connect(
+      {},
+      {
+        ...context,
+        resolveFile: async (path) => {
+          if (pids.length === 1) {
+            signalStart();
+            return new Promise<string>(() => {});
+          }
+          return path;
+        },
+      },
+    );
+    try {
+      const cancel = new AbortController();
+      const original = connection.run({ kind: "ok" }, { ...options(), signal: cancel.signal });
+      await reached;
+      cancel.abort();
+      const next = connection.run({ kind: "ok" }, options());
+      await expect(original).rejects.toMatchObject({ code: "query-cancelled" });
+      await expect(next).resolves.toHaveProperty("engineId");
+      expect(overlapping).toEqual([0, 0]);
+    } finally {
+      events.unsubscribe(started);
+      await connection.close();
+    }
+  });
+
+  it("closes a run waiting for its first room without a memory wake", async () => {
+    const connection = await registration().connect({}, context);
+    const room = new RecordingRoom(16, { notYet: 1 });
+    let outcome: unknown;
+    const result = connection
+      .run({ kind: "ok" }, { ...options(), room })
+      .catch((error: unknown) => {
+        outcome = error;
+      });
+    try {
+      await room.turning();
+      await connection.close();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(outcome).toMatchObject({
+        code: "datasource-unavailable",
+        message: "This data source was closed.",
+      });
+    } finally {
+      room.offer();
+      await result;
+      await connection.close();
+    }
+  });
+
+  it("includes the client who cancelled when the engine cannot answer its stop", async () => {
+    const ends: SourceEngineEnd[] = [];
+    const connection = await registration().connect(
+      {},
+      { ...context, engineEnded: (end) => ends.push(end) },
+    );
+    const stopped: Promise<StopOutcome>[] = [];
+    const cancel = new AbortController();
+    try {
+      const run = connection.run(
+        { kind: "block" },
+        {
+          ...options(),
+          signal: cancel.signal,
+          reportRead: () => cancel.abort(),
+          lingering: (stop) => stopped.push(stop),
+        },
+      );
+      await expect(run).rejects.toMatchObject({ code: "query-cancelled" });
+      expect(await Promise.all(stopped)).toEqual([{ confirmed: true }]);
+      expect(ends).toEqual([
+        expect.objectContaining({ cause: "unresponsive", runIds: [TEST_RUN] }),
+      ]);
+    } finally {
+      await connection.close();
+    }
+  });
+
   it("reports just the runs in a host apart, even between pulls", async () => {
     const ends: SourceEngineEnd[] = [];
     const connection = await registration().connect(

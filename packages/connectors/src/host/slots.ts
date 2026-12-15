@@ -48,10 +48,13 @@ export class Slot {
       const current = this.#start(this, this.#opening.signal);
       this.#current = current;
       const forget = () => {
-        if (this.#current === current) this.#current = undefined;
+        if (this.#current === current) {
+          this.#current = undefined;
+          this.#opening = undefined;
+        }
       };
       current.then((host) => {
-        this.#opening = undefined;
+        if (this.#current === current) this.#opening = undefined;
         host.onExit(forget);
       }, forget);
     }
@@ -67,13 +70,16 @@ export class Slot {
   /** A cancelled opener owns no statement. Only a sole waiter may cancel the start. */
   cancelOpening(): boolean {
     if (this.#users > 1) return false;
-    this.#opening?.abort();
+    // Retire the start synchronously. The next caller waits for its exit,
+    // never for its answer, before using this member's folder.
+    if (this.#opening) void this.close();
     return true;
   }
 
   async close(permanent = false): Promise<void> {
     if (permanent) this.#closed = true;
     this.#opening?.abort();
+    this.#opening = undefined;
     clearTimeout(this.#idle);
     const current = this.#current;
     if (!current) return this.#closing;
