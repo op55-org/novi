@@ -1064,6 +1064,18 @@ export const influxdb: Dialect = {
     value.time === undefined ? value.sql : influxdb.time.output(value.sql, value.time),
   limit: limitClause,
   offset: offsetClause,
+  keyTypes: [
+    { baseType: "integer", pattern: "U?Int64", group: "same", identical: true },
+    { baseType: "string", pattern: "Utf8|Dictionary\\(Int32, Utf8\\)", group: "text", text: true },
+    { baseType: "boolean", pattern: "Boolean", group: "flag" },
+    { baseType: "date", pattern: "Utf8", group: "day" },
+    {
+      baseType: "datetime",
+      pattern: "Timestamp\\(ns(?:, [^)]*)?\\)",
+      group: "same",
+      identical: true,
+    },
+  ],
   textOrderTotal: true,
   // Strings compare by their bytes, and no column has a collation of its own.
   textBytes: "own",

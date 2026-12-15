@@ -185,16 +185,29 @@ export type TableWithFields = z.infer<typeof tableWithFieldsSchema>;
 // What the query library reads
 // ---------------------------------------------------------------------------
 
+/** A dialect's exhaustive groups of stored types with an exact equality.
+ * Patterns match a whole database type, ignoring case. For a group that
+ * requires identical parameters, the first capture identifies the type. */
+export const keyTypesSchema = z.array(
+  z.strictObject({
+    baseType: baseTypeSchema,
+    pattern: z.string(),
+    group: z.string(),
+    identical: z.boolean().optional(),
+    text: z.boolean().optional(),
+  }),
+);
+/** The comparison groups a source reports to the builder. */
+export type KeyTypes = z.infer<typeof keyTypesSchema>;
+
 /** What `@novi/query` and `@novi/sql` need to know of one column of a table. */
 export const columnInfoSchema = z.object({
   name: z.string(),
   displayName: z.string(),
   baseType: baseTypeSchema,
   /**
-   * The type as the database names it, for the dialect alone: a dialect may
-   * read it to keep a column's meaning the same as on other engines (an
-   * enum's order, padded text, a whole number's width). Shared code never
-   * reads it. Null where it is not known.
+   * The type as the database names it, interpreted by the dialect and its
+   * declared comparison groups. Null where it is not known.
    */
   databaseType: z.string().nullable(),
   semanticType: semanticTypeSchema.nullable(),
@@ -243,6 +256,8 @@ export type RelationInfo = z.infer<typeof relationInfoSchema>;
  * function of the library answers at once.
  */
 export interface MetadataProvider {
+  /** The query's own source. Without a declaration only the shared exact kinds match. */
+  keyTypes?: KeyTypes | undefined;
   /** A table of the query's data source; undefined when unknown or not visible to the user. */
   table(ref: { schema: string | null; table: string }): RelationInfo | undefined;
   /**

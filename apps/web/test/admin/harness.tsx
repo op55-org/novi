@@ -15,7 +15,7 @@ import {
   TABLE_EDITS,
   type TableMetadata,
 } from "@novi/core";
-import { compatible } from "@novi/query";
+import { keyMatch } from "@novi/query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
@@ -184,7 +184,25 @@ export class FakeNovi {
     if (call.method === "GET" && listed) {
       if (!this.sources.has(listed))
         return refuse(404, "not-found", "There is no such data source.");
-      return tableListAnswer(this.tables.get(listed) ?? [], call, { sizes: this.tableParts });
+      const tables = this.tables.get(listed) ?? [];
+      const types = this.sources.get(listed)?.keyTypes;
+      const items =
+        call.query?.get("checkKeys") !== "true"
+          ? tables
+          : tables.map((table) => {
+              const fields = table.fields
+                .filter((field) => {
+                  const key = field.foreignKey;
+                  if (!key) return false;
+                  const target = tables
+                    .find((t) => t.schema === key.schema && t.name === key.table)
+                    ?.fields.find((f) => f.name === key.column);
+                  return !target || !keyMatch(field, target, types);
+                })
+                .map((f) => f.id);
+              return fields.length ? { ...table, keyIssues: { fields, hidden: 0 } } : table;
+            });
+      return tableListAnswer(items, call, { sizes: this.tableParts });
     }
     if (call.method === "POST" && read) {
       if (!this.sources.has(read)) return refuse(404, "not-found", "There is no such data source.");
@@ -631,13 +649,17 @@ export class FakeNovi {
           const table = list.find((each) => each.schema === key.schema && each.name === key.table);
           const column = table?.fields.find((each) => each.name === key.column);
           if (!table || !column) {
-            return refuse(400, "invalid-request", "Choose a column this data source has.");
-          }
-          if (!compatible(current.baseType, column.baseType)) {
             return refuse(
               400,
               "invalid-request",
-              `${current.displayName} cannot refer to ${table.displayName} · ${column.displayName}: the two hold different kinds of value. Choose a column that holds the same kind.`,
+              `${current.displayName} cannot refer to ${key.table} → ${key.column}. Choose a column this data source has.`,
+            );
+          }
+          if (!keyMatch(current, column, this.sources.get(owner.datasourceId)?.keyTypes)) {
+            return refuse(
+              400,
+              "invalid-request",
+              `${current.displayName} cannot refer to ${table.displayName} · ${column.displayName}. Their stored values cannot be matched exactly. Choose another column.`,
             );
           }
         }
@@ -713,6 +735,7 @@ export function savedSource(
     description: null,
     engine: engine.id,
     engineName: engine.displayName,
+    keyTypes: engine.keyTypes,
     engineAvailable: true,
     access: { sourceLevel: "query", canQuery: true, canWriteNative: true },
     sync: { status: "ok", startedAt: NOW, lastSyncedAt: NOW, lastError: null, progress: null },

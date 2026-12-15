@@ -134,7 +134,18 @@ export function tablesToRead(
     for (const table of tables) want({ datasourceId, ...table });
   }
   if (query.type === "structured") {
-    const first = resolve(query, metadata, options).stages[0];
+    const { stages } = resolve(query, metadata, options);
+    // A joined question can return a stored column. The editor needs the
+    // source's type even when it has no foreign key to follow.
+    for (const stage of stages)
+      for (const join of stage.joins) {
+        if (join.source.type !== "question" || join.source.datasource) continue;
+        for (const { field } of join.columns) {
+          if (field && field.datasourceId === undefined)
+            want({ schema: field.schema, table: field.table });
+        }
+      }
+    const first = stages[0];
     for (const key of first ? followedKeys(first, metadata) : []) {
       if (key.origin) want(key.origin);
       if (key.target) want({ schema: key.target.schema, table: key.target.table });

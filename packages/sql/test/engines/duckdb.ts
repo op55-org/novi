@@ -42,7 +42,9 @@ async function open(): Promise<Engine> {
       await connection.run(
         `CREATE TABLE ${name} (${columns.map(([c, t]) => `${quote(c)} ${t}`).join(", ")})`,
       );
-      const values = columns.map(([, t], index) => `CAST($${index + 1} AS ${t})`).join(", ");
+      const values = columns
+        .map(([, t], index) => `CAST($${index + 1} AS ${t.split(" COLLATE ")[0]})`)
+        .join(", ");
       for (const row of rows) {
         const prepared = await connection.prepare(`INSERT INTO ${name} VALUES (${values})`);
         bind(prepared, row);
@@ -95,6 +97,14 @@ export const DUCKDB: EngineDescriptor = {
   languages: [duckdb],
   schema: "main",
   instances: [{ name: "duckdb", open }],
+  keys: {
+    doubles: true,
+    numbers: "whole",
+    separate: ["UHUGEINT"],
+    text: (a, b) => `encode(CAST(${a} AS VARCHAR)) = encode(CAST(${b} AS VARCHAR))`,
+    folded: "VARCHAR COLLATE NOCASE",
+    other: { time: "TIME", binary: "BLOB", unknown: "INTERVAL", json: "JSON" },
+  },
   types: {
     integer: "INTEGER",
     bigint: "BIGINT",

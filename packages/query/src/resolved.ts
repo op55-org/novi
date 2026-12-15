@@ -9,6 +9,7 @@ import type {
   FieldVisibility,
   Join,
   Json,
+  KeyTypes,
   OutputRef,
   QueryColumn,
   RelationInfo,
@@ -127,6 +128,8 @@ export type { Binning };
 export interface ResolvedCall extends Typed {
   kind: "call";
   fn: FunctionDef;
+  /** Equality of two stored columns inside a join. Filters retain expression semantics. */
+  keyPair?: [ColumnInfo, ColumnInfo];
   args: ResolvedExpr[];
   options: Record<string, Json>;
   /** Whether an aggregate call is inside (or is) this expression. */
@@ -188,6 +191,8 @@ export interface ViaJoin {
   path: readonly string[];
   /** The column holding the key, in the source or the table one step closer. */
   key: ScopeColumn;
+  /** Stored field behind the key, including a saved question's field. */
+  field: ColumnInfo;
   /** The table reached. */
   table: TableSource;
   relation: RelationInfo;
@@ -245,6 +250,9 @@ export interface ResolvedStage {
 }
 
 export interface ResolvedQuery {
+  keyTypes?: KeyTypes | undefined;
+  /** A diagnostic names these tables even though no join can run. Check access to them too. */
+  refusedTargets?: RelationInfo[];
   query: StructuredQuery;
   source: ResolvedRelation;
   stages: ResolvedStage[];

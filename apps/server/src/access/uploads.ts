@@ -6,15 +6,15 @@ import {
   resolveTableAccess,
   type UploadImpact,
 } from "@novi/core";
-import { compatible, resolveTableExpression } from "@novi/query";
-import { and, eq, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { keyMatch, resolveTableExpression } from "@novi/query";
+import { and, eq, isNull, lt, ne, sql } from "drizzle-orm";
+import { keyColumn, sourceKeyTypes, storedKeys } from "../datasources/keys.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import {
   dashboardCards,
   dashboards,
   dataGrants,
-  fields,
   groups,
   questions,
   tables,
@@ -277,7 +277,7 @@ export async function uploadImpact(
     const possible = result.possibleSql;
     if (
       (await checker.questionContentLevel(q)) !== "none" &&
-      canSeeData(await queryAccess({ db }, checker, q.query))
+      canSeeData(await queryAccess({ db, engines: services.engines }, checker, q.query))
     )
       possible.names.push(q.name);
     else possible.others++;
@@ -299,38 +299,23 @@ export async function uploadImpact(
   }
   if (!comparison || !current)
     throw new NoviError("conflict", "This table is unavailable. Open it again.");
-  const remaining = new Set(proposed?.columns.map((c) => c.name));
-  const changed = new Set(current.columns.filter((c) => !remaining.has(c.name)).map((c) => c.name));
-  // A column that stays under its name and holds another kind of value: a key to or from it joins nothing.
-  const retyped = new Set(
-    current.columns
-      .filter((c) => {
-        const next = proposed?.columns.find((n) => n.name === c.name);
-        return next && !compatible(c.baseType, next.baseType);
-      })
-      .map((c) => c.name),
-  );
-  const saved = await db
-    .select({ field: fields, table: tables.displayName })
-    .from(fields)
-    .innerJoin(tables, eq(tables.id, fields.tableId))
-    .where(
-      and(
-        eq(tables.datasourceId, source),
-        eq(tables.active, true),
-        eq(fields.active, true),
-        or(eq(fields.tableId, owned.id), sql`${fields.foreignKey}->>'table'=${table}`),
-      ),
-    )
-    .orderBy(fields.id);
-
-  for (const { field: f, table: name } of saved) {
+  const next = new Map(proposed?.columns.map((c) => [c.name, c]));
+  const changed = new Set(current.columns.filter((c) => !next.has(c.name)).map((c) => c.name));
+  const types = await sourceKeyTypes(services, db, source);
+  for (const { field: f, column, displayName: name } of await storedKeys(db, source, { table })) {
     const key = f.foreignKey;
-    if (
-      (f.tableId === owned.id && changed.has(f.name) && (f.edited.length || key || f.display)) ||
-      (f.tableId === owned.id && retyped.has(f.name) && key) ||
-      (key?.table === table && (changed.has(key.column) || retyped.has(key.column)))
-    ) {
+    const own = f.tableId === owned.id;
+    // Judge the actual pair on both schemas, including a self-reference
+    // where both ends can change together.
+    let broken = false;
+    if (key && column) {
+      const left = keyColumn(f);
+      const right = keyColumn(column);
+      const a = own ? next.get(f.name) : left;
+      const b = key.table === table ? next.get(key.column) : right;
+      broken = !!keyMatch(left, right, types) && (!a || !b || !keyMatch(a, b, types));
+    }
+    if ((own && changed.has(f.name) && (f.edited.length || key || f.display)) || broken) {
       add(result.metadata, `${name} · ${f.displayName}`, checker.isAdmin, [
         "field",
         f.id,
@@ -427,7 +412,7 @@ export async function uploadImpact(
       if (!affected && !showing.some((c) => c.card.wiring.length)) continue;
       const visible =
         (await checker.questionContentLevel(q)) !== "none" &&
-        canSeeData(await queryAccess({ db }, checker, q.query));
+        canSeeData(await queryAccess({ db, engines: services.engines }, checker, q.query));
       if (affected && q.collectionId)
         add(result.names, q.name, visible, ["question", q.id, q.revision]);
       for (const { card, name, collection, parameters, revision } of showing) {
