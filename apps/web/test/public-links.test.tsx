@@ -176,6 +176,9 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
       String(url).includes("/public-links") ? wire.fetch(url, init) : other.fetch(url, init),
     );
+    // Direct API assertions can finish before Admin's initial requests.
+    // Keep the fake installed until the list has been requested.
+    await waitFor(() => expect(wire.callsTo("GET", /public-links$/)).toHaveLength(1));
     return { wire, state };
   }
   openQuestion(api, `/question/${target.id}`);
