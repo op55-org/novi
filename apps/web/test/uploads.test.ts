@@ -21,6 +21,8 @@ afterEach(async () => {
   await Promise.resolve();
   vi.unstubAllGlobals();
   sessionStorage.clear();
+  history.replaceState(null, "");
+  vi.restoreAllMocks();
 });
 
 const root = "/api/v1/uploads";
@@ -38,7 +40,7 @@ const fileBytes = UPLOAD_PART_BYTES + 1;
 const conflict = () => refuse(409, "conflict", "Check the table again.");
 const invalid = () => refuse(400, "invalid-request", "Check the file.");
 
-/** A single reservation and a table, with independent upload and row permissions. */
+/** Reservations by id and a table, with independent upload and row permissions. */
 class Files {
   shell = new FakeNovi();
   allowed = true;
@@ -58,10 +60,23 @@ class Files {
     rows: 0,
     choices: {},
   };
-  exists = false;
+  drafts = new Map<string, UploadStatus>();
+  reviews = new Map<
+    string,
+    { token: string; blocked: boolean; impact: UploadImpact; canQuery: boolean }
+  >();
+  get exists() {
+    return this.drafts.has(this.status.id);
+  }
+  set exists(present: boolean) {
+    if (present) this.drafts.set(this.status.id, this.status);
+    else this.drafts.delete(this.status.id);
+  }
+  get token() {
+    return this.reviews.get(this.status.id)?.token;
+  }
   removed = false;
-  token = "";
-  blocked = false;
+
   late = false;
   wire = new Wire((call) => this.answer(call));
   fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -70,7 +85,9 @@ class Files {
       return this.shell.fetch(input, init);
     if (path.includes("/parts/")) {
       const index = Number(path.split("/").at(-1));
-      const expected = Math.min(UPLOAD_PART_BYTES, this.status.size - index * UPLOAD_PART_BYTES);
+      const row = this.drafts.get(path.split("/").at(-3) ?? "");
+      if (!row || this.peer) return this.wire.fetch(input, init);
+      const expected = Math.min(UPLOAD_PART_BYTES, row.size - index * UPLOAD_PART_BYTES);
       if (!(init?.body instanceof Blob) || init.body.size !== expected)
         return Response.json(invalid().body, { status: 400 });
     }
@@ -81,6 +98,8 @@ class Files {
   answer({ path, method, body }: Call) {
     if (path === root && method === "GET")
       return ok({ allowed: this.allowed, fileBytes, totalBytes: fileBytes, columns: 2000 });
+    if (path === "/api/v1/permissions/uploads" && method === "GET" && this.shell.isAdmin)
+      return ok({ revision: 1, source: null, groups: [], allowed: [] });
     if (path === "/api/v1/permissions/uploads")
       return refuse(403, "forbidden", "Only administrators may change permissions.");
     if (
@@ -118,33 +137,41 @@ class Files {
       this.table = { ...this.table, name: change.name, revision: change.revision + 1 };
       return ok({ ok: true });
     }
-    const row = this.status;
     if (path === root) {
       const sent = uploadRoutes.begin.body?.parse(body);
       if (!sent) return invalid();
       if (sent.target && (this.removed || sent.target.id !== this.table.id))
         return refuse(404, "not-found", "No table.");
       if (sent.target && sent.target.revision !== this.table.revision) return conflict();
-      if (fileProblem(sent.fileName, sent.size, fileBytes) || (this.exists && row.stage !== "done"))
-        return invalid();
-      Object.assign(row, {
+      if (fileProblem(sent.fileName, sent.size, fileBytes)) return invalid();
+      if (
+        [...this.drafts.values()].filter((d) => ["sending", "ready", "reading"].includes(d.stage))
+          .length >= 3
+      )
+        return refuse(429, "rate-limited", "Finish or cancel an upload.");
+      const row: UploadStatus = {
+        ...this.status,
         id: newId(),
         stage: "sending",
         received: 0,
         parts: [],
         target: null,
         choices: {},
+        name: sent.fileName.replace(/\.csv$/i, ""),
         rows: 0,
-      });
+        table: null,
+        error: null,
+      };
+      this.status = row;
       this.exists = true;
       Object.assign(row, sent);
       return ok({ ...row });
     }
-    const base = root + "/" + row.id;
-    if (!path.startsWith(base) || !this.exists || this.peer)
+    const row = this.drafts.get(path.slice(root.length + 1).split("/")[0] ?? "");
+    if (!row || this.peer)
       return method === "DELETE" ? ok({ ok: true }) : refuse(404, "not-found", "Expired.");
     if (method === "DELETE") {
-      if (row.stage !== "reading" && row.stage !== "done") this.exists = false;
+      if (row.stage !== "reading" && row.stage !== "done") this.drafts.delete(row.id);
       return ok({ ok: true });
     }
     if (method === "GET") return ok({ ...row });
@@ -164,8 +191,9 @@ class Files {
       }
       return ok({ ...row });
     }
+    const review = this.reviews.get(row.id);
     if (path.endsWith("/confirm") && (row.stage === "reading" || row.stage === "done"))
-      return body?.token === this.token && (row.target || row.name === body.name)
+      return review && body?.token === review.token && (row.target || row.name === body.name)
         ? ok({ ...row })
         : conflict();
     if (row.stage !== "ready" || (row.target && row.target.revision !== this.table.revision))
@@ -175,15 +203,21 @@ class Files {
       const edit = choices.columns?.[0];
       const type = edit?.type ?? "text";
       const count = type === "text" ? 0 : 1;
-      this.blocked = !!(edit?.omit || (count && !edit?.emptyInvalid));
-      this.token = newId();
+      const blocked = !!(edit?.omit || (count && !edit?.emptyInvalid));
+      const token = newId();
+      this.reviews.set(row.id, {
+        blocked,
+        token,
+        impact: row.target ? this.table.impact : impact,
+        canQuery: this.shell.isAdmin,
+      });
       return ok({
-        token: this.token,
+        token,
         timeZone: "UTC",
         canQuery: this.shell.isAdmin,
         groups: ["Planning"],
-        impact,
-        problem: this.blocked ? "Choose a type." : null,
+        impact: row.target ? this.table.impact : impact,
+        problem: blocked ? "Choose a type." : null,
         values: [[choices.header === false ? "City" : "<city>"]],
         problems: [{ count, examples: count ? ["<city>"] : [], ambiguous: false }],
         reading: {
@@ -203,7 +237,14 @@ class Files {
         },
       });
     }
-    if (path.endsWith("/confirm") && body?.token === this.token && !this.blocked) {
+    if (path.endsWith("/confirm") && review && body?.token === review.token && !review.blocked) {
+      if (
+        review.canQuery !== this.shell.isAdmin ||
+        (row.target &&
+          (!sameExpr(review.impact, this.table.impact) ||
+            row.target.revision !== this.table.revision))
+      )
+        return conflict();
       if (
         !row.target &&
         !this.removed &&
@@ -292,6 +333,7 @@ it("resumes a confirmed file from server progress without sending it again", asy
   api.exists = true;
   api.status.stage = "reading";
   api.status.rows = 1024;
+  history.replaceState({ noviUpload: api.status.id }, "");
   sessionStorage.setItem(`upload.${ADMIN_ID}.new`, api.status.id);
   const app = openApp("/upload", api);
   await screen.findByText(/1,024 rows read/);
@@ -470,6 +512,24 @@ it("starts over from New on the upload page and discards the outstanding draft",
   expect(api.wire.callsTo("DELETE", /uploads/)).toHaveLength(1);
 });
 
+it("retires a stale confirmation even when permissions changed without a revised impact", async () => {
+  const api = new Files();
+  openApp("/upload", api);
+  await choose();
+  api.wire.interrupt("POST", /confirm$/, conflict);
+  fireEvent.click(await button("Create table"));
+  await screen.findByText("Check the table again.");
+  api.wire.interrupt("GET", /uploads\//, () => refuse(503, "unavailable", "Try later."));
+  fireEvent.click(await button("Check again"));
+  await screen.findByText("Try later.");
+  const stale = await button("Create table");
+  expect(stale.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(stale);
+  expect(api.wire.callsTo("POST", /confirm$/)).toHaveLength(1);
+  fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(2));
+  expect((await button("Create table")).hasAttribute("disabled")).toBe(false);
+});
 it("shows changed uses instead of confirming a stale replacement again", async () => {
   const api = new Files(),
     user = userEvent.setup();
@@ -507,6 +567,7 @@ it.each(["leave", "cancel"])(
     api.exists = true;
     api.status.stage = "ready";
     const key = `upload.${ADMIN_ID}.new`;
+    history.replaceState({ noviUpload: api.status.id }, "");
     sessionStorage.setItem(key, api.status.id);
     const held = api.wire.hold("GET", /uploads\//);
     const app = openApp("/upload", api);
@@ -523,6 +584,7 @@ it.each(["leave", "cancel"])(
 it("does not resume or release the draft in another tab", async () => {
   const api = new Files();
   api.exists = true;
+  history.replaceState({ noviUpload: api.status.id }, "");
   sessionStorage.setItem(`upload.${ADMIN_ID}.new`, api.status.id);
   const lock = vi.fn(
     async (_name: string, _options: LockOptions, callback: LockGrantedCallback<void>) =>
@@ -551,6 +613,7 @@ it("matches the server's recorded requests including a taken name, retries, stal
   const actual = await runRequests(
     expected,
     (actor, path, init) => {
+      api.shell.isAdmin = actor === "admin";
       api.allowed = actor !== "revoked";
       api.peer = actor === "peer";
       return api.fetch(path, init);
@@ -559,3 +622,80 @@ it("matches the server's recorded requests including a taken name, retries, stal
   );
   expect(actual).toEqual(expected);
 });
+
+it.each(["reload", "back_forward"])(
+  "recovers a window's own file with an opener on %s without Web Locks",
+  async (type) => {
+    const api = new Files();
+    vi.stubGlobal("opener", {});
+    vi.spyOn(performance, "getEntriesByType").mockReturnValue([
+      { type } as PerformanceNavigationTiming,
+    ]);
+    const first = openApp("/upload", api);
+    await choose();
+    await button("Create table");
+    const id = api.status.id;
+    const state = history.state;
+    first.unmount();
+    await waitFor(() => expect(api.exists).toBe(false));
+    // A document navigation, unlike a React unmount, leaves the server reservation intact.
+    api.exists = true;
+    sessionStorage.setItem(`upload.${ADMIN_ID}.new`, id);
+    history.replaceState(state, "");
+    openApp("/upload", api);
+    await button("Create table");
+    fireEvent.click(await button("Cancel"));
+    await waitFor(() => expect(api.exists).toBe(false));
+  },
+);
+
+it("asks before recovering an inherited draft and never discards it in the other window", async () => {
+  vi.stubGlobal("opener", {});
+  const api = new Files();
+  api.status.stage = "ready";
+  api.exists = true;
+  sessionStorage.setItem(`upload.${ADMIN_ID}.new`, api.status.id);
+  openApp("/upload", api);
+  expect(await button("Continue with this file")).toBeTruthy();
+  fireEvent.click(await button("Leave in the other tab"));
+  expect(await screen.findByLabelText("Delimited text file")).toBeTruthy();
+  expect(api.exists).toBe(true);
+  expect(api.wire.callsTo("DELETE", /uploads/)).toHaveLength(0);
+});
+
+it.each([true, false])(
+  "names public access and limits references to link managers (admin %s)",
+  async (manager) => {
+    const api = new Files(),
+      user = userEvent.setup();
+    api.shell.isAdmin = manager;
+    const none = { count: 0, references: [] };
+    const names = Array.from({ length: 8 }, (_, i) => "SQL " + (i + 1));
+    api.table = {
+      ...api.table,
+      impact: {
+        ...impact,
+        links: {
+          count: 2,
+          references: manager ? ["L0000001", "L0000002"] : [],
+          broken: none,
+          filters: none,
+          uncertain: none,
+        },
+        possibleSql: manager ? { names, others: 0 } : { names: [], others: 8 },
+      },
+    };
+    openApp("/upload?table=" + api.table.id, api);
+    await user.click(await button("Replace rows"));
+    await choose();
+    await screen.findByText(/administrators, Planning, and anyone with one of 2 public links/);
+    const notice = await screen.findByText(/8 SQL questions may read this table/);
+    expect(notice.textContent?.includes("L0000001")).toBe(manager);
+    expect(notice.textContent?.includes("An administrator can tell you which")).toBe(!manager);
+    expect(notice.textContent).not.toContain("SQL 8");
+    if (manager) {
+      await user.click(await button("Show all"));
+      expect(notice.textContent).toContain("SQL 8");
+    }
+  },
+);

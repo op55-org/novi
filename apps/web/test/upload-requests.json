@@ -1,5 +1,86 @@
 [
   {
+    "actor": "admin",
+    "method": "GET",
+    "path": "/api/v1/permissions/uploads",
+    "reply": { "status": 200, "code": null, "empty": false }
+  },
+  {
+    "actor": "sender",
+    "method": "POST",
+    "path": "/api/v1/uploads",
+    "body": { "fileName": "Rows.csv", "size": 10 },
+    "capture": { "$a": "id" },
+    "reply": { "status": 200, "code": null, "empty": false, "stage": "sending" }
+  },
+  {
+    "actor": "sender",
+    "method": "POST",
+    "path": "/api/v1/uploads",
+    "body": { "fileName": "Rows.csv", "size": 10 },
+    "capture": { "$b": "id" },
+    "reply": { "status": 200, "code": null, "empty": false, "stage": "sending" }
+  },
+  {
+    "actor": "sender",
+    "method": "POST",
+    "path": "/api/v1/uploads",
+    "body": { "fileName": "Rows.csv", "size": 10 },
+    "capture": { "$c": "id" },
+    "reply": { "status": 200, "code": null, "empty": false, "stage": "sending" }
+  },
+  {
+    "actor": "sender",
+    "method": "POST",
+    "path": "/api/v1/uploads",
+    "body": { "fileName": "Rows.csv", "size": 10 },
+    "reply": { "status": 429, "code": "rate-limited", "empty": false }
+  },
+  {
+    "actor": "sender",
+    "method": "DELETE",
+    "path": "/api/v1/uploads/$b",
+    "reply": { "status": 200, "code": null, "empty": false }
+  },
+  {
+    "actor": "sender",
+    "method": "GET",
+    "path": "/api/v1/uploads/$a",
+    "reply": { "status": 200, "code": null, "empty": false, "stage": "sending" }
+  },
+  {
+    "actor": "sender",
+    "method": "GET",
+    "path": "/api/v1/uploads/$c",
+    "reply": { "status": 200, "code": null, "empty": false, "stage": "sending" }
+  },
+  {
+    "actor": "sender",
+    "method": "POST",
+    "path": "/api/v1/uploads",
+    "body": { "fileName": "Rows.csv", "size": 10 },
+    "capture": { "$draft": "id" },
+    "reply": { "status": 200, "code": null, "empty": false, "stage": "sending" }
+  },
+  {
+    "actor": "sender",
+    "method": "DELETE",
+    "path": "/api/v1/uploads/$draft",
+    "reply": { "status": 200, "code": null, "empty": false }
+  },
+  {
+    "actor": "sender",
+    "method": "DELETE",
+    "path": "/api/v1/uploads/$a",
+    "reply": { "status": 200, "code": null, "empty": false }
+  },
+  {
+    "actor": "sender",
+    "method": "DELETE",
+    "path": "/api/v1/uploads/$c",
+    "reply": { "status": 200, "code": null, "empty": false }
+  },
+  {
     "actor": "sender",
     "method": "GET",
     "path": "/api/v1/uploaded-tables/$table",

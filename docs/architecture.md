@@ -299,23 +299,37 @@ The application database holds:
 
 ### Public links
 
-A publication freezes the *instructions* for drawing the page. Rows come
+A publication freezes the instructions and approved outputs for drawing the page. Rows come
 from running those instructions. Each address has its own copy, even when
 two addresses share a dashboard. A copy holds the layout, tabs, filters
 and wires, and the questions reachable from the cards, including questions
 saved in collections and those used as sources. Each question carries its
 own revision. A question on its own is drawn as one card. Stored documents
-are versioned and parsed at the database boundary.
+are versioned and parsed at the database boundary. Version 2 records the
+names each question can return and the fields and visibility available to
+its builder. Version 1 lacks this evidence. Its addresses stay closed
+until an administrator reviews and publishes each one again.
 
 - **Address.** Store only the SHA-256 hash of the bearer token, which
   includes 256 random bits. As for sessions, rotating the installation
   key leaves addresses usable. The review seal is keyed separately.
+  A unique serial number gives each link a fixed reference, including
+  stopped links. Managers see it on creation, in lists, confirmations,
+  Activity and beside the target revision in History. It grants no access.
 - **Review.** At repeatable read, decide each question as a query the
   publisher composed, including unchanged SQL, and check every wire.
   Show the tables and the sources of native queries (SQL can read any
   table there). Name omitted cards. Compare a replacement with the prior
-  copy in history's words. Keep the builder sentences and SQL variable
+  copy in history's words. Show link destinations as text, including both
+  addresses when a destination changes. Keep the builder sentences and SQL variable
   descriptions drawn from the authorized queries for future comparisons.
+  List the approved output names, including each addition on replacement.
+  For Share, review and confirmation, discover SQL names with one fresh
+  single-row run per distinct SQL question through the pipeline, outside
+  the transaction. Use defaults and sample values for required variables.
+  Rebuild and authorize the graph in another snapshot. Match the exact SQL
+  and tags before using any observation. A query that cannot be measured
+  grants no outputs. The run does not edit the question.
   A variable shows its name, kind, field and alias when bound, type,
   operator, whether it takes multiple values, whether a value is required
   and its default. For each added
@@ -325,7 +339,7 @@ are versioned and parsed at the database boundary.
 - **Share.** Build one candidate publication as the reader and compare
   its content hash with each link's. The hash covers the item, names,
   descriptions, queries, charts, dashboard layout, wiring, filters, tabs,
-  omissions and ids of tables and SQL sources. Only a difference in those
+  omissions, output names and ids of tables and SQL sources. Only a difference in those
   choices marks the link as showing an older version. When no replacement
   can be built, the link can still be stopped. Admin skips the comparison.
 - **Confirm.** Rebuild the document at repeatable read. Check the keyed
@@ -342,11 +356,15 @@ are versioned and parsed at the database boundary.
   After republication a card or choice conflict cancels outstanding
   requests and triggers one fresh document read. Keep compatible choices
   by filter id. A failed read or another conflict waits for Reload.
-  Saved queries resolve only inside the copy. When the saved SQL and
-  tags still match, a visit takes the columns remembered by its latest
-  signed-in run, including for a source question in the trash. If the
-  question has changed or been deleted, the published SQL keeps its
-  own columns. A visit never updates a question. A missing table can
+  Saved queries resolve only inside the copy. Project live metadata onto
+  the approved fields before expanding builder queries, joins, filter
+  choices and inputs from other sources. SQL runs unchanged. Before
+  caching its answer, keep only the approved names as the engine reports
+  them. Refuse a repeated approved name or no matching names. These names
+  also distinguish cache entries. Check a SQL source's names before using
+  it as a derived table. A later signed-in reading of that same SQL and
+  tags may update the copy's knowledge of existing columns within this
+  limit. A visit never updates a question. A missing table can
   prevent one card from running while the others still answer.
 
 ## Queries
@@ -2104,8 +2122,10 @@ a part or finishing the file gives the draft an hour. Cancel and navigation
 within Novi release an unconfirmed draft, including while the first status
 is pending or when the reservation answers late. A reload resumes by id.
 A Web Lock keeps a tab with copied session storage from taking or discarding
-a live draft. Without locks a fresh navigation does not resume another
-tab's id. If the tab closes or a discard cannot reach the server, the minute
+a live draft. Without locks a matching browser history entry identifies
+the window's own draft on reload or Forward. A full document departure
+keeps the draft available until expiry. An uncertain owner can continue
+or leave the file in its other tab without deleting it. If the tab closes or a discard cannot reach the server, the minute
 job reclaims expired files under `NOVI_SYNC_DIR/uploads`.
 
 **Reading.** A disposable copy writer checks the encoding and uses
@@ -2165,13 +2185,18 @@ rows keeps the schema.
 - Each dashboard card's filters are checked separately, with their targets
   in the query and the type rules of the filter bar. The same wiring
   drives cross-filtering by click. For SQL, Novi checks declared field
-  filters. It does not parse a SQL question's text or run it during
-  review, so what the text needs of the table is not known: a SQL
-  question on the source whose text spells the table's name, in any
-  letter case, is named whenever the table's columns change or the table
-  is removed, as one that may stop working. One that spells the name
-  only in a comment is named without need; none that reads the table is
-  missed.
+  filters. A field filter declaring the table or text spelling its name,
+  in any letter case, identifies SQL that may break. A comment can match
+  and a computed name can escape detection. Every other SQL question on
+  the source is counted separately as a possible use on replacement and
+  removal. Novi neither parses nor runs SQL to discover these uses.
+- The audience includes active public addresses as well as administrators
+  and groups. For replacements, appends and removal, read each published
+  graph in its own scope, independent of edits to saved questions. Count
+  affected addresses and filter failures, including addresses whose SQL
+  might read the table. A new field alone cannot widen their projection.
+  Only link managers see references. File changes and link writes take
+  opposing locks on upload settings through commit.
 - Row policies are resolved on both schemas. The sender's own effective
   policies are also checked with their attributes for the preview, receipt
   and list of tables. Losing access to ask questions leaves management
@@ -2187,12 +2212,17 @@ rows keeps the schema.
   replacement.
 
 Confirmation and publication each check the revision, audience and uses
-again. A keyed digest includes the identities of hidden uses. A change
+again. A keyed digest includes hidden identities, SQL revisions and
+publication ids, even for a replacement at the same address. A change
 requires another look, even if the counts stayed the same. A refused
 preview stays disabled until another preview succeeds. A failed recheck
 keeps the revised impact and offers Retry. Publication
 holds the collection tree lock against concurrent content edits, even
-for a replacement that only adds columns.
+for a replacement that only adds columns. A failed upload keeps its
+decision with the revisions of the content, sources, access rules, people
+and addresses it depended on. A status request checks current management
+access and compares those revisions and the UTC day. It resolves the
+impact again only on a change, then stores that reading for other servers.
 Appends require matching names and types in any order, including the number
 of decimal places. A mismatch prevents adding rows and leaves the schema
 alone. Renaming keeps the physical identity for saved questions. Reusing
@@ -5887,8 +5917,11 @@ keeps the secret after `#` and sends it only in `X-Novi-Link` to
 The token has 256 random bits, the `novi_pub_` prefix and a CRC-32
 checksum. Its [stored hash](#public-links) identifies the address.
 An invalid shape still does the digest, settings, publisher,
-group and placement lookups. All unusable links share a 404 response and
-an address budget. See [operating limits](running.md#public-links).
+group and placement lookups. All unusable links, including copies without
+approved outputs, share a 404 response and an address budget. A card that
+cannot return approved names unambiguously gives the same generic error
+as another failed card. Visitors see neither SQL diagnostics nor technical
+details of chart failures. See [operating limits](running.md#public-links).
 
 The API ignores cookies. A POST needs the site's origin and request header
 and takes at most 64 KiB. No CORS preflight is granted. A visitor can
