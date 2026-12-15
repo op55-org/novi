@@ -399,6 +399,30 @@ async function runWindow(
   return { rows: kept.map((row) => shown.map((index) => row[index] ?? null)), more, next, built };
 }
 
+/** The three parts of a pivot, compiled over the same question. */
+function pivotWindows(engine: Engine, question: Question, pivot: NonNullable<TableView["pivot"]>) {
+  return async (window: ViewWindow, place: Place | null = null) => {
+    const built = windowQuery({
+      datasourceId: DATASOURCE,
+      columns: question.columns,
+      view: { ...NO_SORT, pivot },
+      order: { keys: [], unique: true },
+      window,
+      place,
+      engine: viewEngine(engine.dialect),
+    });
+    if (!built || isViewRefusal(built)) throw new Error("No pivot.");
+    return runWindow(
+      engine,
+      question,
+      built,
+      window.part === "totals" ? 1 : window.limit,
+      place,
+      0,
+    );
+  };
+}
+
 /** Every row of the reading at once. */
 const whole = async (subject: Reading): Promise<Value[][]> =>
   (await read(subject, null, 0, 1000)).rows;
@@ -641,26 +665,7 @@ forEachEngine(({ engines, it: test }) => {
             { name: "when", of: { kind: "column", column: "time", function: "only" } },
           ],
         };
-        const run = async (window: ViewWindow, place: Place | null = null) => {
-          const built = windowQuery({
-            datasourceId: DATASOURCE,
-            columns: question.columns,
-            view: { ...NO_SORT, pivot },
-            order: { keys: [], unique: true },
-            window,
-            place,
-            engine: viewEngine(engine.dialect),
-          });
-          if (!built || isViewRefusal(built)) throw new Error("No pivot.");
-          return runWindow(
-            engine,
-            question,
-            built,
-            window.part === "totals" ? 1 : window.limit,
-            place,
-            0,
-          );
-        };
+        const run = pivotWindows(engine, question, pivot);
         const page = { after: null, skip: 0, limit: 6 };
         expect((await run({ ...page, part: "across", keys: [] })).rows).toEqual(
           keys.map((key) => [key]),
@@ -1260,6 +1265,51 @@ forEachEngine(({ engines, it: test }) => {
       }
     }
   });
+
+  test("pivots loose text by its bytes and compares decimal endpoints in the database", async () => {
+    for (const engine of engines) {
+      for (const { relation, type } of made) {
+        const resolved = questionOf(engine, relation);
+        const question = structured(resolved);
+        const compiled = compile(resolved, engine.dialect, { ...SETTINGS, maxRows: 64 });
+        const { text, params, kinds } = compiled.request;
+        const rows = (await engine.raw(text, params, kinds)).map((row) =>
+          row.map((v, i) => exact(v, compiled.decoding[i] ?? { baseType: "unknown" })),
+        );
+        const run = pivotWindows(engine, question, {
+          by: [{ kind: "value", column: "n" }],
+          across: { kind: "value", column: "t" },
+          maxKeys: 64,
+          acrossOrder: "asc",
+          sort: [],
+          aggregates: [{ name: "d", of: { kind: "column", column: "d", function: "only" } }],
+          totals: { row: false, columns: false },
+        });
+        const page = { after: null, skip: 0, limit: 64 };
+        const keys = (await run({ ...page, part: "across", keys: [] })).rows.map(
+          (row) => row[0] ?? null,
+        );
+        expect(new Set(keys), type).toEqual(new Set(rows.map((row) => row[1])));
+        expect(keys.length, type).toBe(new Set(keys).size);
+        const counts = (await run({ part: "totals", keys })).rows;
+        expect(counts, type).toEqual([[3, keys.length]]);
+        const body = (await run({ ...page, part: "pivot", keys })).rows;
+        const expected = [1, 2, 3].map((n) => [
+          n,
+          ...keys.flatMap((key) => {
+            const cell = rows.filter((row) => row[0] === n && row[1] === key);
+            const values = new Set(cell.flatMap((row) => (row[3] == null ? [] : [Number(row[3])])));
+            return [cell.length, values.size === 1 ? [...values][0] : null];
+          }),
+        ]);
+        // These fixtures fit a double. Exact projections may include trailing zeros.
+        expect(
+          body.map((row) => row.map((value) => (value === null ? null : Number(value)))),
+          type,
+        ).toEqual(expected);
+      }
+    }
+  }, 120_000);
 
   test("read rows the database finds alike, which are not the same, every row once in windows of 1, 2, and 3, or refuse before the first", async () => {
     for (const engine of engines) {
