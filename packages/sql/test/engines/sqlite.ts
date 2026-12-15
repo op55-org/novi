@@ -75,6 +75,10 @@ export const SQLITE: EngineDescriptor = {
       ["binary", null, "BLOB"],
     ],
     changedGroups: ["DATETIME", "DATE"],
+    probes: [
+      ["date", "DATE", (n) => `date('2000-01-01',${n} || ' days')`],
+      ["datetime", "DATETIME", (n) => `datetime('2000-01-01',${n} || ' seconds')`],
+    ],
     index: { explain: "EXPLAIN QUERY PLAN", analyze: "ANALYZE", read: /SEARCH .*INDEX ix_key/ },
     doubles: true,
     numbers: "whole",

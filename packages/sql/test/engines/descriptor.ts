@@ -41,6 +41,8 @@ export interface EngineDescriptor {
     refused?: readonly string[];
     /** Where an ordinary index supports a join lookup, how to see it in the plan. */
     index?: { explain: string; analyze: string; read: RegExp; merge?: boolean };
+    /** Other high-cardinality key kinds, and distinct values for testing an index probe. */
+    probes?: [BaseType, string, (sequence: string) => string][];
     doubles?: boolean;
     /** A time column required on every row, named by the engine. */
     requiredTime?: string;

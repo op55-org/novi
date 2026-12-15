@@ -519,9 +519,11 @@ export const duckdb: Dialect = {
       );
     return sql`(typeof(${left}) = ${name(field.databaseType)} AND typeof(${right}) = ${name(key.databaseType)})`;
   },
+  // An isfinite filter on the target prevents an indexed time probe.
+  // Equal stored times are either both finite or both missing.
   keyEquality: (left, right, field) =>
     field === "datetime" || field === "date"
-      ? sql`((${left} = ${right}) AND ISFINITE(${right}))`
+      ? sql`((${left} = ${right}) AND ISFINITE(${left}))`
       : undefined,
   keyText: (left, right) => sql`${left} COLLATE "binary" = ${right} COLLATE "binary"`,
   textOrderTotal: true,

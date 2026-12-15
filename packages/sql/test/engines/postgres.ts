@@ -224,6 +224,18 @@ export const POSTGRES: EngineDescriptor = {
       ["json", null, "jsonb"],
       ["unknown", null, "money", "bit", "varbit"],
     ],
+    probes: [
+      ["date", "date", (n) => `DATE '2000-01-01' + CAST(${n} AS INTEGER)`],
+      ["time", "time", (n) => `TIME '00:00:00' + ${n} * INTERVAL '1 second'`],
+      ["datetime", "timestamp", (n) => `TIMESTAMP '2000-01-01' + ${n} * INTERVAL '1 second'`],
+      [
+        "datetime",
+        "timestamptz",
+        (n) => `TIMESTAMPTZ '2000-01-01 00:00:00+00' + ${n} * INTERVAL '1 second'`,
+      ],
+      ["string", "uuid", (n) => `CAST(MD5(CAST(${n} AS VARCHAR)) AS UUID)`],
+      ["binary", "bytea", (n) => `int4send(${n})`],
+    ],
     index: {
       explain: "EXPLAIN",
       analyze: "ANALYZE",

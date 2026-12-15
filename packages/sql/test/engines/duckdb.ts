@@ -107,6 +107,18 @@ export const DUCKDB: EngineDescriptor = {
       ["decimal", null, "DECIMAL"],
       ["string", null, "BIT", "ENUM"],
     ],
+    probes: [
+      ["date", "DATE", (n) => `DATE '2000-01-01' + CAST(${n} AS INTEGER)`],
+      ["time", "TIME", (n) => `TIME '00:00:00' + ${n} * INTERVAL '1 second'`],
+      ["datetime", "TIMESTAMP", (n) => `TIMESTAMP '2000-01-01' + ${n} * INTERVAL '1 second'`],
+      [
+        "datetime",
+        "TIMESTAMPTZ",
+        (n) => `TIMESTAMPTZ '2000-01-01 00:00:00+00' + ${n} * INTERVAL '1 second'`,
+      ],
+      ["string", "UUID", (n) => `CAST(MD5(CAST(${n} AS VARCHAR)) AS UUID)`],
+      ["binary", "BLOB", (n) => `encode(CAST(${n} AS VARCHAR))`],
+    ],
     index: { explain: "EXPLAIN ANALYZE", analyze: "ANALYZE", read: /Index Scan/ },
     doubles: true,
     numbers: "whole",

@@ -342,6 +342,13 @@ export const FAMILY_KEYS: EngineDescriptor["keys"] = {
     ["json", null, "longtext character set utf8mb4 collate utf8mb4_bin"],
   ],
   changedGroups: ["tinyint(1)"],
+  probes: [
+    ["date", "date", (n) => `DATE_ADD('2000-01-01', INTERVAL ${n} DAY)`],
+    ["time", "time", (n) => `SEC_TO_TIME(${n})`],
+    ["datetime", "datetime(3)", (n) => `DATE_ADD('2000-01-01', INTERVAL ${n} SECOND)`],
+    ["datetime", "timestamp(3)", (n) => `DATE_ADD('2000-01-01', INTERVAL ${n} SECOND)`],
+    ["binary", "varbinary(16)", (n) => `CAST(${n} AS BINARY)`],
+  ],
   index: { explain: "EXPLAIN", analyze: "ANALYZE TABLE", read: /[a-z_]*ref ix_key ix_key/i },
   numbers: "exact",
   text: (a, b, fieldType, keyType) => {

@@ -16,7 +16,7 @@ forEachEngine(
     it("uses the target index for an exact lookup and keeps an ordered bulk join", async () => {
       for (const engine of engines) {
         if (isLacking(d.sequence)) throw Error(d.sequence.lacking);
-        const cases: [BaseType, string, BaseType?, string?][] = [
+        const cases: [BaseType, string, BaseType?, string?, ((n: string) => string)?][] = [
           ["string", d.types.text],
           ["integer", d.types.bigint],
         ];
@@ -30,9 +30,12 @@ forEachEngine(
               ["integer", d.types.bigint, "decimal", decimal],
             );
         }
+        for (const [base, type, generate] of d.keys.probes ?? []) {
+          if (!d.keys.refused?.includes(base)) cases.push([base, type, base, type, generate]);
+        }
         const refs = nativeTable(engine, "refs"),
           targets = nativeTable(engine, "targets");
-        for (const [base, type, targetBase = base, targetType = type] of cases) {
+        for (const [base, type, targetBase = base, targetType = type, generate] of cases) {
           const column = { baseType: base, databaseType: type };
           expect(
             keyMatch(
@@ -61,21 +64,25 @@ forEachEngine(
           const insert = async (table: string, count: number) => {
             if (isLacking(d.sequence)) throw Error(d.sequence.lacking);
             const seq = d.sequence(1, count);
-            const code = base === "string" ? d.asText(`(${seq.n}+1000000)`) : seq.n;
+            const code = generate
+              ? generate(seq.n)
+              : base === "string"
+                ? d.asText(`(${seq.n}+1000000)`)
+                : seq.n;
             await engine.raw(
               `INSERT INTO ${table} ${seq.with ?? ""} SELECT ${seq.n},${code} FROM ${seq.from}`,
               [],
             );
             await engine.raw(`${plan.analyze} ${table}`, []);
           };
-          await insert(targets, plan.merge ? 200000 : 20000);
+          await insert(targets, plan.merge && !generate ? 200000 : 20000);
           await engine.raw(`CREATE UNIQUE INDEX ix_key ON ${targets} (code)`, []);
           await insert(refs, 1);
           const request = lookup(engine, base, type, false, { base: targetBase, type: targetType });
           const explain = async () =>
             (await engine.raw(`${plan.explain} ${request.text}`, request.params)).flat().join(" ");
           expect.soft(await explain(), request.text).toMatch(plan.read);
-          if (plan.merge) {
+          if (plan.merge && !generate) {
             await insert(refs, 19999);
             const bulk = await explain();
             if (base === targetBase) {

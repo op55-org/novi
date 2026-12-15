@@ -1164,8 +1164,9 @@ expression rules (`compatible`) even through another question.
 
 Missing values, including infinite PostgreSQL and DuckDB dates and
 timestamps and unreadable SQLite ISO dates and times, never match.
-Where equality makes one presence test enough, checking the target
-lets a left join filter it before merging. SQLite
+Where equality makes one presence test enough, PostgreSQL can
+filter the target before merging. DuckDB checks whether a time is
+finite on the reference so it can probe the target's index. SQLite
 compares the storage classes without affinity under BINARY. PostgreSQL
 overrides text collations with the deterministic database default.
 
