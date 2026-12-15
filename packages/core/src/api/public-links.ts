@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { idSchema } from "../ids.ts";
+import { heldAsName } from "../names.ts";
 import { parameterSchema, parameterValuesSchema } from "../query.ts";
 import { runEventSchema } from "../result.ts";
 import { defineRoute } from "../route.ts";
-import { entityNameSchema, idParamsSchema, instantSchema } from "./common.ts";
+import { idParamsSchema, instantSchema } from "./common.ts";
 import { cardInputSchema, dashboardSnapshotSchema, tabSchema } from "./dashboards.ts";
 import { historyEntrySchema, historyTargetSchema } from "./history.ts";
 import { questionSnapshotSchema, visualizationSchema } from "./questions.ts";
@@ -42,7 +43,7 @@ export const publicSettingsSchema = z.strictObject({
 export type PublicSettings = z.infer<typeof publicSettingsSchema>;
 
 /** Server only. The graph includes questions used as sources, even when no card shows them. */
-export const publicationSchema = z.strictObject({
+const originalPublication = z.strictObject({
   version: z.literal(1),
   target: historyTargetSchema,
   revision,
@@ -64,6 +65,16 @@ export const publicationSchema = z.strictObject({
   tables: z.array(z.strictObject({ id: idSchema, datasourceId: idSchema })),
   nativeSources: z.array(idSchema),
 });
+/** An address without a confirmed output list cannot grant access to live columns. */
+export const publicationSchema = z.discriminatedUnion("version", [
+  originalPublication,
+  originalPublication.extend({
+    version: z.literal(2),
+    remembered: z.record(idSchema, z.string()),
+    outputs: z.record(idSchema, z.array(z.string())),
+    inputs: z.record(idSchema, z.array(z.strictObject({ name: z.string(), visible: z.boolean() }))),
+  }),
+]);
 /** A complete copy, checked on both sides of storage. */
 export type Publication = z.infer<typeof publicationSchema>;
 
@@ -92,13 +103,25 @@ export const publicPageSchema = z.strictObject({
 /** Everything needed to draw the page before its answers arrive. */
 export type PublicPage = z.infer<typeof publicPageSchema>;
 
+/** A fixed-width mark for the unique positive integer assigned to an address. */
+export function linkReference(number: number) {
+  return `L${number.toString(36).toUpperCase().padStart(7, "0")}`;
+}
+const reference = z.string().regex(/^L[0-9A-Z]{7}$/);
 const linkOptions = z.strictObject({
-  label: entityNameSchema,
+  label: heldAsName(
+    z
+      .string()
+      .max(255)
+      .refine((label) => !!label.trim(), "A label is needed."),
+    "A label",
+  ),
   ends: z.iso.date().nullable(),
   lifetime,
 });
 /** A listing can never recover the address. */
 export const publicLinkSchema = linkOptions.extend({
+  reference,
   id: idSchema,
   revision,
   target: historyTargetSchema,
@@ -109,6 +132,7 @@ export const publicLinkSchema = linkOptions.extend({
   lastUsed: z.iso.date().nullable(),
   state: z.enum(["works", "stopped", "ended", "deactivated", "demoted", "trash", "unavailable"]),
   changed: z.boolean(),
+  needsReview: z.boolean().optional(),
 });
 /** A link as its managers see it. */
 export type PublicLink = z.infer<typeof publicLinkSchema>;
@@ -128,6 +152,7 @@ const preview = confirmation.extend({
       id: true,
       revision: true,
       label: true,
+      reference: true,
       maker: true,
       publishedAt: true,
       ends: true,
@@ -194,7 +219,7 @@ export const publicLinkRoutes = {
     path,
     access: "admin",
     body: confirmation.extend(linkOptions.shape),
-    response: z.strictObject({ id: idSchema, token: z.string() }),
+    response: z.strictObject({ id: idSchema, reference, token: z.string() }),
   }),
   publish: defineRoute({
     summary: "Replace the published copy at this address with the reviewed version.",

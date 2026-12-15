@@ -143,6 +143,11 @@ function List({
                     {entry.revision === current ? t("Current") : null}
                   </span>
                   <span>{revisionWords(entry).join(" · ")}</span>
+                  {entry.links?.length ? (
+                    <span>
+                      {t("Public links")} · {entry.links.join(", ")}
+                    </span>
+                  ) : null}
                 </button>
                 {entry.query ? <QueryDifference query={entry.query} /> : null}
               </li>

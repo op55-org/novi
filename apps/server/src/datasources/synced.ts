@@ -1190,7 +1190,7 @@ async function fail(run: Run, rows: number, requests: number, failure: Failure):
         .from(jobs)
         .where(eq(jobs.id, run.jobId));
       if (failure.discard || !job || job.attempt >= job.limit)
-        await failFiles(tx, datasourceId, message);
+        await failFiles(tx, datasourceId, message, error);
     }
     await tx
       .update(syncedCopies)

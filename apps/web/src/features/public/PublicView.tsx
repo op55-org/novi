@@ -323,6 +323,7 @@ function Answer({
           </div>
         ) : (
           <Visualization
+            visitor
             {...card.visualization}
             label={card.title}
             run={query.data ? { status: "done", result: query.data } : { status: "waiting" }}

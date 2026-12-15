@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { EngineInterrupted } from "@novi/connectors";
 import {
   call,
   col,
@@ -9,8 +10,9 @@ import {
   runRoutes,
   visitorRoutes,
 } from "@novi/core";
-import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { eq, sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { syncDatasource } from "../src/datasources/sync.ts";
 import { publicLinks, questions } from "../src/db/schema.ts";
 import { documentOf } from "./support/dashboards.ts";
 import { answer, makeLink, sharing } from "./support/public-links.ts";
@@ -87,6 +89,7 @@ describe("a published dashboard built on saved SQL", () => {
     const visitor = world.server.client();
     const { publicationId } = await visitor.ok(visitorRoutes.page, {}, link.options);
     return {
+      target,
       linkId: link.id,
       params,
       run,
@@ -165,7 +168,6 @@ describe("a published dashboard built on saved SQL", () => {
   });
 
   it.each([
-    ["adding a column", "SELECT orders, returns, 3 AS units FROM daily"],
     ["removing a column", "SELECT orders FROM daily"],
     ["changing a type", "SELECT orders, cast(returns AS TEXT) AS returns FROM daily"],
   ])("uses the same current columns as a signed-in reader after %s", async (_, select) => {
@@ -177,7 +179,321 @@ describe("a published dashboard built on saved SQL", () => {
       columns: expected.columns.map(({ name, baseType }) => ({ name, baseType })),
       data: expected.data,
     });
-    expect(await changed()).toBe(false);
+    expect(await changed()).toBe(_ === "removing a column");
+  });
+
+  it("asks to retry an interrupted review without reporting lost SQL outputs", async () => {
+    const { admin } = world.clients;
+    const { id } = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "Activity",
+        collectionId: world.ids.shared,
+        query: world.native("SELECT 3 AS units"),
+      },
+    });
+    const lease = vi.spyOn(world.server.services.connections, "lease");
+    try {
+      lease.mockRejectedValueOnce(new EngineInterrupted());
+      const error = await admin.fails(
+        publicLinkRoutes.preview,
+        { body: { kind: "question", id } },
+        "query-failed",
+      );
+      expect(error.message).toBe("This query was stopped. Run the question again.");
+    } finally {
+      lease.mockRestore();
+    }
+  });
+
+  it("publishes new SQL source columns without needing a separate signed-in run", async () => {
+    const { target } = await publish();
+    view("SELECT orders, returns, 'extra' AS internal_note FROM daily");
+    const link = await makeLink(world.clients.admin, target);
+    expect(link.preview.changes.join(" ")).toContain("internal_note");
+    const visitor = world.server.client();
+    const page = await visitor.ok(visitorRoutes.page, {}, link.options);
+    expect(await answer(visitor, link, page.publicationId, page.cards[0]?.id ?? "")).toMatchObject({
+      data: [
+        [120, 180],
+        [8, 12],
+        ["extra", "extra"],
+      ],
+    });
+  });
+
+  it("refuses a different engine name even where SQL folds it onto the old one", async () => {
+    const { guest } = await publish();
+    view("SELECT 999 AS ORDERS, returns FROM daily");
+    expect(await guest()).toBe("This question cannot be shown.");
+  });
+
+  it("keeps added SQL source outputs out of a builder even after a signed-in run", async () => {
+    const { run, guest, changed } = await publish();
+    view("SELECT orders, 'private' AS internal_note, returns FROM daily");
+    await run();
+    expect(await guest()).toMatchObject({
+      data: [
+        [120, 180],
+        [8, 12],
+      ],
+    });
+    expect(await changed()).toBe(true);
+  });
+
+  it.each([
+    ["first", "'private' AS internal_note,orders,returns"],
+    ["middle", "orders,'private' AS internal_note,returns"],
+    ["last", "orders,returns,'private' AS internal_note"],
+    ["missing", "returns,'private' AS internal_note"],
+  ])(
+    "limits SQL to reported names before caching with an extra column %s",
+    async (where, select) => {
+      const { admin } = world.clients;
+      view("SELECT orders, returns FROM daily");
+      world.server.clock.advance(61_000);
+      const query = world.native("select * from activity");
+      const { id } = await admin.ok(questionRoutes.create, {
+        body: { name: "Activity", collectionId: world.ids.shared, query },
+      });
+      const target = { kind: "question" as const, id };
+      const link = await makeLink(admin, target);
+      view(`SELECT ${select} FROM daily`);
+      const visitor = world.server.client();
+      const page = await visitor.ok(visitorRoutes.page, {}, link.options);
+      const read = () => answer(visitor, link, page.publicationId, page.publicationId);
+      const expected =
+        where === "missing"
+          ? [[8, 12]]
+          : [
+              [120, 180],
+              [8, 12],
+            ];
+      expect(await read()).toMatchObject({ data: expected });
+      expect(await read()).toMatchObject({ fromCache: true, data: expected });
+      expect((await admin.ok(publicLinkRoutes.list, { query: target })).links[0]?.changed).toBe(
+        true,
+      );
+      const review = await admin.ok(publicLinkRoutes.preview, {
+        body: { ...target, linkId: link.id },
+      });
+      expect(review.changes.join(" ")).toContain("internal_note");
+      const other = await makeLink(admin, target);
+      const next = await visitor.ok(visitorRoutes.page, {}, other.options);
+      expect(
+        JSON.stringify(await answer(visitor, other, next.publicationId, next.publicationId)),
+      ).toContain("private");
+      expect(await read()).toMatchObject({ data: expected });
+    },
+  );
+
+  it("refuses a confirmed name repeated by the engine", async () => {
+    const { admin } = world.clients;
+    view("SELECT orders, returns FROM daily");
+    world.server.clock.advance(61_000);
+    const { id } = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "Activity",
+        collectionId: world.ids.shared,
+        query: world.native("select *, 4 as units from activity"),
+      },
+    });
+    const link = await makeLink(admin, { kind: "question", id });
+    view("SELECT orders, returns, 5 AS units FROM daily");
+    const duplicate = await admin.ok(publicLinkRoutes.preview, {
+      body: { kind: "question", id, linkId: link.id },
+    });
+    expect(duplicate.changes.join(" ")).toMatch(/repeats.*units/);
+    const visitor = world.server.client();
+    const page = await visitor.ok(visitorRoutes.page, {}, link.options);
+    expect(await answer(visitor, link, page.publicationId, page.publicationId)).toBe(
+      "This question cannot be shown.",
+    );
+  });
+
+  it("does not request gained fields through a table, saved question, join or filter until reviewed", async () => {
+    const { admin } = world.clients;
+    const { services } = world.server;
+    const sync = () => syncDatasource(services, world.ids.source);
+    database.exec(
+      "CREATE TABLE summary (region TEXT,units INTEGER);INSERT INTO summary VALUES ('North',2)",
+    );
+    await sync();
+    const base = { ...world.table("summary"), stages: [{}] };
+    const create = async (name: string, query: typeof base) =>
+      (
+        await admin.ok(questionRoutes.create, {
+          body: { name, query, collectionId: world.ids.shared },
+        })
+      ).id;
+    const id = await create("Orders", base);
+    const sources = [
+      id,
+      await create("Explicit", { ...base, stages: [{ fields: [col("region"), col("units")] }] }),
+      await create("Nested", { ...base, source: { type: "question", questionId: id } }),
+      await create("Joined", {
+        ...base,
+        stages: [
+          {
+            joins: [
+              {
+                alias: "second",
+                source: base.source,
+                strategy: "left",
+                on: call("=", [col("region"), col("region", { join: "second" })]),
+              },
+            ],
+          },
+        ],
+      }),
+    ];
+    const links = await Promise.all(sources.map((id) => makeLink(admin, { kind: "question", id })));
+    const board = await admin.ok(dashboardRoutes.create, {
+      body: { name: "Filtered", collectionId: world.ids.shared },
+    });
+    const params = { id: board.id };
+    const doc = documentOf(await admin.ok(dashboardRoutes.get, { params }));
+    const cardId = newId();
+    await admin.ok(dashboardRoutes.save, {
+      params,
+      body: {
+        ...doc,
+        parameters: [
+          {
+            id: "region",
+            name: "Region",
+            slug: "region",
+            type: "text",
+            values: { source: "targets" },
+          },
+        ],
+        cards: [
+          {
+            id: cardId,
+            kind: "question",
+            questionId: id,
+            tabId: null,
+            x: 0,
+            y: 0,
+            w: 10,
+            h: 5,
+            wiring: [
+              {
+                parameterId: "region",
+                target: { type: "column", stage: 0, column: col("region") },
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const dashboard = await makeLink(admin, { kind: "dashboard", id: board.id });
+    const stale = await admin.ok(publicLinkRoutes.preview, { body: { kind: "question", id } });
+    database.exec(
+      "ALTER TABLE summary ADD internal_note TEXT; UPDATE summary SET internal_note='private', region='East'",
+    );
+    await sync();
+    const compiled: string[] = [];
+    services.pipeline.hooks.add("afterCompile", (view) => {
+      compiled.push(view.statement.text);
+    });
+    const visitor = world.server.client();
+    const page = await visitor.ok(visitorRoutes.page, {}, dashboard.options);
+    const values = await visitor.ok(
+      visitorRoutes.values,
+      { body: { publicationId: page.publicationId, filterId: "region", parameters: {} } },
+      dashboard.options,
+    );
+    expect(values.values).toEqual([{ value: "East" }]);
+    expect(
+      await answer(visitor, dashboard, page.publicationId, cardId, { region: "East" }),
+    ).toMatchObject({ data: [["East"], [2]] });
+    for (const [i, link] of links.entries()) {
+      const { publicationId } = await visitor.ok(visitorRoutes.page, {}, link.options);
+      expect(await answer(visitor, link, publicationId, publicationId)).toMatchObject({
+        data: i === 3 ? [["East"], [2], ["East"], [2]] : [["East"], [2]],
+      });
+      expect(
+        (await admin.ok(publicLinkRoutes.list, { query: link.preview.target })).links[0]?.changed,
+      ).toBe(i !== 1);
+    }
+    expect(compiled.join(" ")).not.toContain("internal_note");
+    const target = { kind: "question" as const, id };
+    await admin.fails(
+      publicLinkRoutes.make,
+      {
+        body: {
+          target,
+          seal: stale.seal,
+          revision: stale.revision,
+          label: "Other",
+          lifetime: 60,
+          ends: null,
+        },
+      },
+      "conflict",
+    );
+    const link = links[0];
+    if (!link) throw Error();
+    const review = await admin.ok(publicLinkRoutes.preview, {
+      body: { ...target, linkId: link.id },
+    });
+    expect(review.changes.join(" ")).toMatch(/Orders.*internal_note/);
+    await admin.ok(publicLinkRoutes.publish, {
+      params: { id: link.id },
+      body: { target, seal: review.seal, revision: review.revision, linkRevision: 1 },
+    });
+    const next = await visitor.ok(visitorRoutes.page, {}, link.options);
+    expect(await answer(visitor, link, next.publicationId, next.publicationId)).toMatchObject({
+      data: [["East"], [2], ["private"]],
+    });
+    database.exec("ALTER TABLE summary DROP COLUMN units");
+    await sync();
+    expect(await answer(visitor, link, next.publicationId, next.publicationId)).toMatchObject({
+      data: [["East"], ["private"]],
+    });
+    const named = links[1];
+    if (!named) throw Error();
+    const direct = await visitor.ok(visitorRoutes.page, {}, named.options);
+    expect(await answer(visitor, named, direct.publicationId, direct.publicationId)).toBe(
+      "This question cannot be shown.",
+    );
+  });
+
+  it("asks for review of an address with no confirmed outputs in both lists and reopens only after publication", async () => {
+    const { admin } = world.clients;
+    const query = world.native("select orders from daily");
+    const { id } = await admin.ok(questionRoutes.create, {
+      body: { collectionId: world.ids.shared, name: "Legacy", query },
+    });
+    const target = { kind: "question" as const, id };
+    const link = await makeLink(admin, target);
+    await world.server.services.db
+      .update(publicLinks)
+      .set({
+        copy: sql`jsonb_set(${publicLinks.copy}-'inputs'-'outputs'-'remembered','{version}','1')`,
+      })
+      .where(eq(publicLinks.id, link.id));
+    const visitor = world.server.client();
+    await visitor.fails(visitorRoutes.page, {}, "not-found", link.options);
+    for (const query of [target, {}]) {
+      const list = await admin.ok(publicLinkRoutes.list, { query });
+      expect(list.links.find((item) => item.id === link.id)).toMatchObject({
+        needsReview: true,
+        changed: true,
+      });
+    }
+    const review = await admin.ok(publicLinkRoutes.preview, {
+      body: { ...target, linkId: link.id },
+    });
+    expect(review.changes.join(" ")).toContain("orders");
+    await admin.ok(publicLinkRoutes.publish, {
+      params: { id: link.id },
+      body: { target, seal: review.seal, revision: review.revision, linkRevision: 1 },
+    });
+    const page = await visitor.ok(visitorRoutes.page, {}, link.options);
+    expect(await answer(visitor, link, page.publicationId, page.publicationId)).toMatchObject({
+      data: [[120, 180]],
+    });
   });
 
   it("never writes columns from a visitor's run back to the saved question", async () => {

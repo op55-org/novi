@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import {
   call,
   col,
@@ -15,11 +16,14 @@ import {
   type RunEvent,
   runRoutes,
   type StructuredQuery,
+  visitorRoutes,
 } from "@novi/core";
 import { asc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { syncDatasource } from "../src/datasources/sync.ts";
 import { queryExecutionInputs } from "../src/db/schema.ts";
 import { buildCombinedWorld, type CombinedWorld, rowsOf } from "./support/combined-world.ts";
+import { makeLink, sharing, answer as visitorAnswer } from "./support/public-links.ts";
 import { runEvents } from "./support/sample-world.ts";
 import { makeGroup, type TestClient } from "./support/server.ts";
 import { tablesWithFields } from "./support/tables.ts";
@@ -632,4 +636,46 @@ describe("wiring a filter to a card over several data sources", () => {
     );
     expect(accepted.saved.status).toBe(200);
   });
+});
+
+it("freezes the inputs of a public question over two sources", async () => {
+  const { admin } = world.clients;
+  await sharing(admin);
+  const db = new DatabaseSync(world.shopPath);
+  try {
+    const { services } = world.server;
+    const sync = () => syncDatasource(services, world.ids.shop);
+    db.exec("CREATE TABLE offices (id INTEGER, city TEXT);INSERT INTO offices VALUES(1,'York')");
+    await sync();
+    const query: StructuredQuery = {
+      ...world.table("copy", "orders"),
+      stages: [
+        {
+          joins: [
+            {
+              alias: "o",
+              strategy: "left",
+              source: world.joined("shop", "offices"),
+              on: call("=", [col("customer_id"), col("id", { join: "o" })]),
+            },
+          ],
+        },
+      ],
+    };
+    const { id } = await admin.ok(questionRoutes.create, {
+      body: { collectionId: world.ids.shared, name: "By office", query },
+    });
+    const link = await makeLink(admin, { kind: "question", id });
+    db.exec(
+      "ALTER TABLE offices ADD internal_note TEXT;UPDATE offices SET internal_note='private',city='Leeds'",
+    );
+    await sync();
+    const visitor = world.server.client();
+    const { publicationId } = await visitor.ok(visitorRoutes.page, {}, link.options);
+    const result = JSON.stringify(await visitorAnswer(visitor, link, publicationId, publicationId));
+    expect(result).toContain("Leeds");
+    expect(result).not.toMatch(/internal_note|private/);
+  } finally {
+    db.close();
+  }
 });

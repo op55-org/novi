@@ -1,4 +1,10 @@
-import { type ActivityEvent, type AuditAction, type Json, NoviError } from "@novi/core";
+import {
+  type ActivityEvent,
+  type AuditAction,
+  type Json,
+  linkReference,
+  NoviError,
+} from "@novi/core";
 import { and, eq, or, type SQL, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import { inIds } from "../db/arrays.ts";
@@ -12,6 +18,7 @@ import {
   dataSources,
   fields,
   groups,
+  publicLinks,
   questions,
   signInProviders,
   tables,
@@ -180,6 +187,26 @@ export async function listActivity(
   const named = (kind: string, id: string | null, gone: string | null = null) =>
     id === null ? null : { id, name: names.get(kind)?.get(id) ?? gone };
 
+  // Resolve audit records that identify an address solely by its private
+  // id. Never edit a historical event or fetch the publication or secret.
+  const missing = part.flatMap((row) => {
+    const id = text(row.details, "linkId");
+    return row.action.startsWith("public-link.") && !row.details.reference && id && UUID.test(id)
+      ? [id]
+      : [];
+  });
+  if (missing.length) {
+    const links = await services.db
+      .select({ id: publicLinks.id, number: publicLinks.number })
+      .from(publicLinks)
+      .where(inIds(publicLinks.id, missing));
+    const references = new Map(links.map((link) => [link.id, linkReference(link.number)]));
+    for (const row of part) {
+      const ref = references.get(text(row.details, "linkId") ?? "");
+      if (ref && row.action.startsWith("public-link.") && !row.details.reference)
+        row.details = { ...row.details, reference: ref };
+    }
+  }
   const last = read[limit - 1];
   return {
     events: part.map((row) => ({

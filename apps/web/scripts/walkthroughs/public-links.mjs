@@ -87,7 +87,7 @@ async function walk(viewport) {
         nodes.flatMap((el) => {
           if (
             !el.closest(
-              ".public-page, .public-state, .sharing, .sharing__settings, .ui-dialog, .ui-select__content",
+              ".public-page, .public-state, .upload-confirm, .sharing, .sharing__settings, .ui-dialog, .ui-select__content",
             ) ||
             !el.checkVisibility({ visibilityProperty: true }) ||
             el.closest("[inert]")
@@ -300,6 +300,10 @@ async function walk(viewport) {
     1,
     "Only the address dialog is visible",
   );
+  const reference = (await page.locator(".ui-dialog:visible").textContent()).match(
+    /L[A-Z0-9]{7}/,
+  )?.[0];
+  assert.ok(reference);
   await shot(page, "address");
   await button(page, "Copy").click();
   await button(page, "Copied").waitFor();
@@ -308,6 +312,7 @@ async function walk(viewport) {
   await button(page, "Done").click();
   await page.getByText("Board pack", { exact: true }).waitFor();
   assert.ok(!(await page.locator("body").textContent()).includes("novi_pub_"));
+  await page.locator(".sharing__identity").filter({ hasText: reference }).waitFor();
   await shot(page, "list");
   const guest = await browser.newContext(options);
   const view = await open(guest, true);
@@ -455,10 +460,12 @@ async function walk(viewport) {
     .filter({ hasText: /Weekly orders · Board pack/ })
     .first();
   await button(entry, "Make it mine").waitFor();
+  assert.ok((await entry.textContent()).includes(reference));
   await shot(page, "admin");
   await button(entry, "Make it mine").click();
   const takeover = page.getByRole("dialog", { name: "Make it mine" });
   await takeover.getByText(/Published by Kim Lane/).waitFor();
+  assert.ok((await takeover.textContent()).includes(reference));
   await replace();
   await conflict(takeover, "Make it mine");
   await entry.getByText(`Published by ${maker} on`).waitFor();
@@ -506,6 +513,73 @@ async function walk(viewport) {
     },
   });
   await showQuestion(missing.id, "Returned items", "unavailable");
+  // The same address sees fresh rows and only the fields reviewed for it.
+  const tableName = `Dispatches${viewport.width}`;
+  const upload = async (text, action) => {
+    await page
+      .getByLabel("Delimited text file")
+      .setInputFiles({ name: tableName + ".csv", mimeType: "text/csv", buffer: Buffer.from(text) });
+    await page.locator(".upload-confirm").waitFor();
+    const words = await page.locator(".upload-page").textContent();
+    if (action === "Create table") assert.doesNotMatch(words, /public link/i);
+    else {
+      assert.match(words, /anyone with the public link/);
+      assert.doesNotMatch(words, /Only administrators/);
+      assert.ok(words.includes(uploadLink.reference));
+      await shot(page, "upload-review");
+    }
+    await button(page, action).click();
+    await page.locator(".viz-grid").waitFor({ timeout: 45000 });
+  };
+  await page.goto("/upload");
+  await upload("region,units\nNorth,10", "Create table");
+  const table = (await send("uploaded-tables")).tables.find((t) => t.name === tableName);
+  const source = (await send("permissions/uploads")).source;
+  const listing = await send("questions", {
+    name: tableName,
+    collectionId,
+    query: {
+      type: "structured",
+      version: 1,
+      datasourceId: source,
+      source: { type: "table", schema: null, table: tableName },
+      stages: [{}],
+    },
+  });
+  const item = { kind: "question", id: listing.id };
+  const approval = await send("public-links/preview", item);
+  const uploadLink = await send("public-links", {
+    target: item,
+    revision: approval.revision,
+    seal: approval.seal,
+    label: "Fulfilment",
+    ends: null,
+    lifetime: 60,
+  });
+  await page.goto(`/upload?table=${table.id}`);
+  await button(page, "Replace rows").click();
+  await upload("region,units,internal_note\nEast,23,private_value", "Replace rows");
+  const exposed = async (approved) => {
+    const response = view.waitForResponse((r) => r.url().endsWith("/public/run"));
+    if (approved) await view.reload();
+    else await view.goto(`/public#${uploadLink.token}`);
+    const body = await (await response).text();
+    assert.ok(body.includes("East"));
+    assert.equal(body.includes("internal_note"), approved);
+    assert.equal(body.includes("private_value"), approved);
+    await view.getByText("East", { exact: true }).first().waitFor();
+  };
+  await exposed(false);
+  await page.goto(`/question/${item.id}`);
+  await button(page, "Share").first().click();
+  await page.locator(".sharing__identity").filter({ hasText: uploadLink.reference }).waitFor();
+  await button(page, "Publish changes").click();
+  await review.getByText(/column added.*internal_note/).waitFor();
+  await shot(page, "column-review");
+  await button(review, "Publish changes").click();
+  await review.waitFor({ state: "hidden" });
+  await exposed(true);
+  await send(`public-links/${uploadLink.id}/stop`, { linkRevision: 2 });
   assert.deepEqual(small, []);
   await guest.close();
   await admin.close();

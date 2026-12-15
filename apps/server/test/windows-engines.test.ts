@@ -3,23 +3,30 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  call,
+  col,
   datasourceRoutes,
   type NativeQuery,
   type Query,
+  questionRoutes,
   type ResultSet,
+  ROOT_COLLECTION_ID,
   type RunEvent,
   resultRows,
   runRoutes,
   SQL_LANGUAGE,
   type StructuredQuery,
   type TableView,
+  visitorRoutes,
 } from "@novi/core";
 import mysql2 from "mysql2/promise";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { syncDatasource } from "../src/datasources/sync.ts";
 import { builtinEngines } from "../src/engines.ts";
 import { type FreshDatabase, freshDatabase, hasPostgres } from "./support/postgres.ts";
-import { runEvents } from "./support/sample-world.ts";
+import { answer, makeLink, sharing } from "./support/public-links.ts";
+import { runEvents, runResult } from "./support/sample-world.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
 /**
@@ -617,3 +624,176 @@ describe("a table read on over values its driver hands over as another", () => {
     expect(found.faults).toEqual([]);
   });
 });
+
+// The same owned databases can change shape between requests. Recreate
+// the table so the added field can occupy any position on every engine.
+async function replaceReadings(engine: string, columns: string[], numbers: (number | string)[]) {
+  if (engine === "duckdb") {
+    // The CSV is a temporary view bound when DuckDB opens a connection.
+    const file = join(mkdtempSync(join(dir, "next-")), "one.csv");
+    writeFileSync(file, `${columns.join(",")}\n${numbers.join(",")}\n`);
+    const params = { id: sources[engine] ?? "" };
+    const { revision, settingsVersion } = await admin.ok(datasourceRoutes.get, { params });
+    await admin.ok(datasourceRoutes.update, {
+      params,
+      body: { revision, settingsVersion, settings: { dataFiles: file } },
+    });
+    return;
+  }
+  const name = ["clickhouse", "mariadb"].includes(engine) ? `${DATABASE}.readings` : "readings";
+  const type = engine === "clickhouse" ? "Int32" : "INTEGER";
+  const text = engine === "clickhouse" ? "String" : "VARCHAR(16)";
+  const statements = [
+    `DROP TABLE IF EXISTS ${name}`,
+    `CREATE TABLE ${name} (${columns.map((c, i) => `${c} ${typeof numbers[i] === "string" ? text : type}`).join(", ")})${engine === "clickhouse" ? " ENGINE = Memory" : ""}`,
+    `INSERT INTO ${name} VALUES (${numbers.map((n) => (n === "five" ? "'five'" : n)).join(",")})`,
+  ];
+  if (engine === "postgres" && database) {
+    const client = new pg.Client({ connectionString: database.url });
+    await client.connect();
+    try {
+      for (const sql of statements) await client.query(sql);
+    } finally {
+      await client.end();
+    }
+  } else if (engine === "mariadb") {
+    const client = await mariaConnection();
+    try {
+      for (const sql of statements) await client.query(sql);
+    } finally {
+      await client.end();
+    }
+  } else if (engine === "clickhouse") {
+    for (const sql of statements) await chQuery(sql);
+  } else {
+    const db = new DatabaseSync(join(dir, "windows.sqlite"));
+    try {
+      for (const sql of statements) db.exec(sql);
+    } finally {
+      db.close();
+    }
+  }
+}
+
+for (const [engine, available] of [
+  ["postgres", hasPostgres],
+  ["mariadb", !!mariadb.server],
+  ["clickhouse", !!clickhouse.url],
+  ["sqlite", true],
+  ["duckdb", true],
+] as const) {
+  it.skipIf(!available)(
+    `holds public outputs across table changes on ${engine}`,
+    async () => {
+      await sharing(admin);
+      const guest = server.client();
+      const name = engine === "duckdb" ? "one" : "readings";
+      if (engine === "duckdb") schemas[engine] = "main";
+      const base = table(engine, name);
+      const set = async (columns: string[], values: (number | string)[]) => {
+        await replaceReadings(engine, columns, values);
+        await syncDatasource(server.services, base.datasourceId);
+        server.clock.advance(61_000);
+      };
+      await set(["units", "cost"], [2, 3]);
+      const save = async (query: Query) =>
+        (
+          await admin.ok(questionRoutes.create, {
+            body: { name: `${engine} readings`, collectionId: ROOT_COLLECTION_ID, query },
+          })
+        ).id;
+      const star = await save(native(engine, `SELECT * FROM ${name}`));
+      await runResult(admin, runRoutes.question, { params: { id: star }, body: {} });
+      const all = await save(base);
+      const ids = {
+        all,
+        star,
+        named: await save({ ...base, stages: [{ fields: [col("units"), col("cost")] }] }),
+        nested: await save({ ...base, source: { type: "question", questionId: all } }),
+        sqlSource: await save({ ...base, source: { type: "question", questionId: star } }),
+        join: await save({
+          ...base,
+          stages: [
+            {
+              joins: [
+                {
+                  alias: "other",
+                  source: base.source,
+                  strategy: "left",
+                  on: call("=", [col("units"), col("units", { join: "other" })]),
+                },
+              ],
+            },
+          ],
+        }),
+        repeated: await save(native(engine, `SELECT *, 8 AS internal_note FROM ${name}`)),
+      };
+      const readers = new Map<string, () => Promise<ResultSet | string>>();
+      for (const [kind, id] of Object.entries(ids)) {
+        const link = await makeLink(admin, { kind: "question", id });
+        const { publicationId } = await guest.ok(visitorRoutes.page, {}, link.options);
+        readers.set(kind, () => answer(guest, link, publicationId, publicationId));
+      }
+      for (const { fields, values, expected } of [
+        { fields: ["internal_note", "units", "cost"], values: [987654, 4, 5], expected: [4, 5] },
+        { fields: ["units", "internal_note", "cost"], values: [4, 987654, 5], expected: [4, 5] },
+        { fields: ["units", "cost", "internal_note"], values: [4, 5, 987654], expected: [4, 5] },
+        { fields: ["units", "internal_note"], values: [4, 987654], expected: [4] },
+        {
+          fields: ["units", "cost", "internal_note"],
+          values: [4, "five", 987654],
+          expected: [4, "five"],
+        },
+      ]) {
+        await set(fields, values);
+        const lost = expected.length === 1;
+        const retyped = expected.includes("five");
+        for (const [kind, read] of readers) {
+          const result = await read(),
+            label = `${engine}, ${kind}, ${fields}`;
+          if (kind === "repeated" && engine === "clickhouse") {
+            // ClickHouse qualifies the field from * on a collision. Only
+            // the literal retains the approved name.
+            const raw = await runResult(admin, runRoutes.question, {
+              params: { id: ids.repeated },
+              body: { fresh: true },
+            });
+            expect(raw.columns.filter((c) => c.reportedName === "internal_note")).toHaveLength(1);
+            expect(raw.columns.some((c) => c.reportedName?.endsWith(".internal_note"))).toBe(true);
+            if (typeof result === "string") throw Error(label);
+            expect(Number(resultRows(result)[0]?.internal_note)).toBe(8);
+            expect(Object.values(resultRows(result)[0] ?? {}).map(Number)).not.toContain(987654);
+            continue;
+          }
+          if (kind === "repeated" || (lost && kind === "named")) {
+            expect(result, label).toBe("This question cannot be shown.");
+            continue;
+          }
+          if ((lost || retyped) && kind === "sqlSource" && typeof result === "string") {
+            expect(result, label).toBe("This question cannot be shown.");
+            continue;
+          }
+          if (typeof result === "string") throw Error(`${label}: ${result}`);
+          expect(
+            result.columns.map((c) => c.name),
+            label,
+          ).not.toContain("internal_note");
+          const row = Object.values(resultRows(result)[0] ?? {});
+          // SQL sources can still hold the signed-in run's type. Their
+          // value conversion is independent of the name approval.
+          if (retyped && kind === "sqlSource") {
+            expect(row.length, label).toBe(2);
+            expect(Number(row[0]), label).toBe(4);
+            expect(row.map(Number), label).not.toContain(987654);
+            continue;
+          }
+          expect(
+            row.map((v) => (v === "five" ? v : Number(v))),
+            label,
+          ).toEqual(kind === "join" ? [...expected, ...expected] : expected);
+        }
+      }
+    },
+    90000,
+  );
+}
