@@ -112,7 +112,7 @@ export function registerChannels(router: Router, services: Services) {
     await channel.send(
       checked,
       subject,
-      { id: newId(), subject: "Test from Novi", text, html: "<p>" + text + "</p>", files: [] },
+      { id: newId(), subject: "Test from Novi", text, html: `<p>${text}</p>`, files: [] },
       c.req.raw.signal,
     );
     return transaction(db, async (tx) => {

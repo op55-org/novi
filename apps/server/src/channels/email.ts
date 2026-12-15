@@ -44,7 +44,11 @@ function failure(error: unknown, timeout: boolean) {
     message = "The relay refused the sender. Check the From address.";
   else if (command === "RCPT TO")
     message = "The relay refused the recipient. Check that it accepts mail for this address.";
-  else if (code === "ETLS" || /CERT|SELF_SIGNED|VERIFY_LEAF/.test(String(code)))
+  else if (
+    code === "ETLS" ||
+    (error instanceof Error && /certificate|TLS setup/i.test(error.message)) ||
+    /CERT|SELF_SIGNED|VERIFY_LEAF/.test(String(code))
+  )
     message =
       "Novi could not establish TLS. Check the security choice and that the certificate is trusted and matches the host.";
   return new NoviError("unavailable", message);
@@ -161,14 +165,14 @@ export function email(options: {
             to: { address: to.email, name: "" },
             replyTo: s.reply || undefined,
             subject: message.subject.replace(/[\r\n]+/g, " "),
-            messageId: "<" + message.id + "@novi.invalid>",
+            messageId: `<${message.id}@novi.invalid>`,
             text: message.text,
             html: message.html,
             attachments: message.files,
             ...(message.unsubscribe
               ? {
                   headers: {
-                    "List-Unsubscribe": "<" + message.unsubscribe + ">",
+                    "List-Unsubscribe": `<${message.unsubscribe}>`,
                     "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
                   },
                 }

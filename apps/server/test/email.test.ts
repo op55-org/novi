@@ -1,0 +1,137 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { newId, subscriptionRoutes as routes } from "@novi/core";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { email } from "../src/channels/email.ts";
+import { channelConfigs } from "../src/db/schema.ts";
+import { createTestServer } from "./support/server.ts";
+import { smtpServer } from "./support/smtp.ts";
+
+const folder = mkdtempSync(join(tmpdir(), "novi-cert-"));
+const key = join(folder, "key"),
+  cert = join(folder, "cert");
+beforeAll(() => {
+  execFileSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-subj",
+      "/CN=localhost",
+      "-addext",
+      "subjectAltName=IP:127.0.0.1",
+      "-keyout",
+      key,
+      "-out",
+      cert,
+      "-days",
+      "1",
+    ],
+    { stdio: "ignore" },
+  );
+});
+afterAll(() => rmSync(folder, { recursive: true, force: true }));
+const to = { name: "Reader", userId: newId(), email: "reader@example.org" };
+const message = {
+  id: newId(),
+  subject: "Hello\r\nBcc: nobody@example.org",
+  text: "test",
+  html: "test",
+  files: [],
+};
+const settings = {
+  host: "127.0.0.1",
+  user: "relay",
+  password: "secret123",
+  from: "novi@example.org",
+  security: "plain",
+};
+it.each(["tls", "starttls"] as const)("checks the relay certificate over %s", async (tls) => {
+  const ca = readFileSync(cert, "utf8");
+  const server = await smtpServer({ tls, key: readFileSync(key, "utf8"), cert: ca });
+  try {
+    const channel = email({ allowedHosts: [], ca });
+    const value = channel.check({ ...settings, port: server.port, security: tls });
+    await channel.send(value, to, message, new AbortController().signal);
+    expect(server.messages).toHaveLength(1);
+    expect(server.messages[0]).not.toMatch(/^Bcc:/im);
+    await expect(
+      email({ allowedHosts: [] }).send(value, to, message, new AbortController().signal),
+    ).rejects.toThrow(/certificate/);
+  } finally {
+    server.close();
+  }
+});
+it.each([
+  ["auth", /sign-in/],
+  ["sender", /sender/],
+  ["stall", /too long/],
+  ["disconnect", /closed/],
+] as const)("explains %s without relay text", async (fail, words) => {
+  const server = await smtpServer({ fail });
+  try {
+    const channel = email({ allowedHosts: [], timeoutMs: fail === "stall" ? 150 : 3000 });
+    const result = channel.send(
+      channel.check({ ...settings, port: server.port }),
+      to,
+      message,
+      new AbortController().signal,
+    );
+    await expect(result).rejects.toThrow(words);
+    await expect(result).rejects.not.toThrow(/do-not-repeat/);
+  } finally {
+    server.close();
+  }
+});
+it("only saves tested settings, binds secrets to the destination and never discloses them", async () => {
+  const server = await createTestServer(),
+    relay = await smtpServer();
+  try {
+    const admin = await server.setupAdmin();
+    const [channel] = await admin.ok(routes.channels, {});
+    if (!channel) throw new Error();
+    const body = { id: channel.id, revision: 0, value: { ...settings, port: relay.port } };
+    expect(channel.ready).toBe(false);
+    const saved = await admin.ok(routes.test, { body });
+    expect(saved.ready).toBe(true);
+    expect(relay.messages).toHaveLength(1);
+    expect(
+      JSON.stringify([
+        saved,
+        await server.services.db.select().from(channelConfigs),
+        server.logs.lines,
+      ]),
+    ).not.toContain(settings.password);
+    expect((await admin.call(routes.test, { body })).status).toBe(409);
+    for (const change of [{ host: "localhost" }, { port: 123 }]) {
+      expect(
+        JSON.stringify(
+          (
+            await admin.call(routes.test, {
+              body: {
+                id: channel.id,
+                revision: saved.revision,
+                value: { ...saved.value, ...change },
+              },
+            })
+          ).body,
+        ),
+      ).toContain("password again");
+    }
+    expect(
+      (
+        await admin.ok(routes.test, {
+          body: { id: channel.id, revision: saved.revision, value: saved.value },
+        })
+      ).revision,
+    ).toBe(2);
+  } finally {
+    relay.close();
+    await server.stop();
+  }
+});
