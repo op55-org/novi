@@ -10,6 +10,7 @@ import { publicSettings } from "./access/public-links.ts";
 import { builtinTools } from "./agents/builtin.ts";
 import { mountMcp } from "./agents/mcp.ts";
 import { createToolRegistry, type ToolRegistry } from "./agents/registry.ts";
+import { builtinChannels, type ChannelRegistry } from "./channels/registry.ts";
 import type { Config } from "./config.ts";
 import { type ConnectContextFactory, createConnectionManager } from "./datasources/connections.ts";
 import { SYNC_JOB_TIMEOUT_MS } from "./datasources/sync.ts";
@@ -62,6 +63,7 @@ export interface AppDependencies {
   clock?: Clock;
   passwords?: PasswordHasher;
   signIn?: SignInRegistry;
+  channels?: ChannelRegistry;
   /** The tools agents may call; Novi's own (`builtinTools()`) when absent. */
   tools?: ToolRegistry;
   /** The built web app to serve; nothing is served when null or missing. */
@@ -192,6 +194,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     }),
     jobs: createJobQueue({ db: deps.db, clock, logger: deps.logger, ready: deps.ready }),
     signIn,
+    channels: deps.channels ?? builtinChannels(deps.config.allowedHosts),
     tools: deps.tools ?? createToolRegistry(builtinTools()),
     membership,
     ready: async () =>

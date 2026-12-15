@@ -1,6 +1,6 @@
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
-import type { LookupFunction } from "node:net";
+import { createConnection, type LookupFunction, type Socket } from "node:net";
 import { createGunzip } from "node:zlib";
 import { isNoviError } from "@novi/core";
 import { formatAddress, parseAddress, unwrapAddress } from "./addresses.ts";
@@ -218,53 +218,7 @@ export async function prepareOutbound(
       rules.loopbackHttp.some(
         (place) => place.port === port && placeHost(place.host) === placeHost(host),
       ));
-  let checked: { address: string; family: 4 | 6 };
-  const stopped = () => new OutboundError("stopped", host, "The request was stopped.");
-  if (signal?.aborted) throw stopped();
-  let stop = () => {};
-  try {
-    const resolving = rules.resolveHost(host, port, {
-      privateAllowed: caller.privateByDefault || opened,
-    });
-    // System name lookups cannot be cancelled. Stop waiting and discard a late address.
-    checked = signal
-      ? await new Promise((resolve, reject) => {
-          stop = () => reject(stopped());
-          signal.addEventListener("abort", stop, { once: true });
-          if (signal.aborted) stop();
-          resolving.then(resolve, reject);
-        })
-      : await resolving;
-  } catch (error) {
-    if (signal?.aborted) throw stopped();
-    if (isNoviError(error) && error.code === "forbidden") {
-      throw new OutboundError(
-        "refused",
-        host,
-        caller.privateByDefault
-          ? `This server's operator does not let Novi reach ${host}. They can add it to NOVI_ALLOWED_HOSTS.`
-          : error.message,
-      );
-    }
-    throw new OutboundError(
-      "unreachable",
-      host,
-      isNoviError(error)
-        ? error.message
-        : `Novi could not find the host ${host}. Check the address, and that Novi's server can look it up.`,
-    );
-  } finally {
-    signal?.removeEventListener("abort", stop);
-  }
-  if (isLoopbackAddress(checked.address) !== onThisMachine) {
-    throw new OutboundError(
-      "refused",
-      host,
-      onThisMachine
-        ? `${host} does not lead to this machine, so Novi does not reach it as a service on this machine.`
-        : `${host} leads to this machine, which Novi reaches only by a loopback address or localhost.`,
-    );
-  }
+  const checked = await checkedAddress(host, port, rules, opened, signal);
   if (url.protocol === "http:" && !opened) {
     throw new OutboundError(
       "insecure",
@@ -441,5 +395,92 @@ export function sendOutbound(
     });
     if (body !== null) outgoing.write(body);
     outgoing.end();
+  });
+}
+
+/** Resolve exactly once for HTTP and socket clients alike. */
+async function checkedAddress(
+  host: string,
+  port: number,
+  rules: OutboundRules,
+  opened: boolean,
+  signal?: AbortSignal | null,
+) {
+  const { caller } = rules;
+  const onThisMachine = isLoopbackName(host);
+  let checked: { address: string; family: 4 | 6 };
+  const stopped = () => new OutboundError("stopped", host, "The request was stopped.");
+  if (signal?.aborted) throw stopped();
+  let stop = () => {};
+  try {
+    const resolving = rules.resolveHost(host, port, {
+      privateAllowed: caller.privateByDefault || opened,
+    });
+    // System name lookups cannot be cancelled. Stop waiting and discard a late address.
+    checked = signal
+      ? await new Promise((resolve, reject) => {
+          stop = () => reject(stopped());
+          signal.addEventListener("abort", stop, { once: true });
+          if (signal.aborted) stop();
+          resolving.then(resolve, reject);
+        })
+      : await resolving;
+  } catch (error) {
+    if (signal?.aborted) throw stopped();
+    if (isNoviError(error) && error.code === "forbidden") {
+      throw new OutboundError(
+        "refused",
+        host,
+        caller.privateByDefault
+          ? `This server's operator does not let Novi reach ${host}. They can add it to NOVI_ALLOWED_HOSTS.`
+          : error.message,
+      );
+    }
+    throw new OutboundError(
+      "unreachable",
+      host,
+      isNoviError(error)
+        ? error.message
+        : `Novi could not find the host ${host}. Check the address, and that Novi's server can look it up.`,
+    );
+  } finally {
+    signal?.removeEventListener("abort", stop);
+  }
+  if (isLoopbackAddress(checked.address) !== onThisMachine) {
+    throw new OutboundError(
+      "refused",
+      host,
+      onThisMachine
+        ? `${host} does not lead to this machine, so Novi does not reach it as a service on this machine.`
+        : `${host} leads to this machine, which Novi reaches only by a loopback address or localhost.`,
+    );
+  }
+
+  return checked;
+}
+
+/**
+ * Connect a protocol client to the checked address. The caller owns the
+ * socket and supplies a deadline signal covering DNS through the last byte.
+ * TLS clients must check the original host, even for a connection upgraded
+ * after the protocol greeting.
+ */
+export async function outboundSocket(
+  host: string,
+  port: number,
+  rules: Pick<OutboundRules, "caller" | "resolveHost">,
+  signal: AbortSignal,
+): Promise<Socket> {
+  const checked = await checkedAddress(host, port, { ...rules, loopbackHttp: [] }, false, signal);
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const socket = createConnection({
+      host: checked.address,
+      family: checked.family,
+      port,
+      signal,
+    });
+    socket.once("error", reject);
+    socket.once("connect", () => resolve(socket));
   });
 }

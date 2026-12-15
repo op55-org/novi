@@ -1,5 +1,6 @@
 import type { SyncedKindRegistry } from "@novi/connectors";
 import type { ToolRegistry } from "./agents/registry.ts";
+import type { ChannelRegistry } from "./channels/registry.ts";
 import type { Config } from "./config.ts";
 import type { ConnectionManager } from "./datasources/connections.ts";
 import type { Database, Readiness } from "./db/database.ts";
@@ -38,6 +39,7 @@ export interface Services {
   /** This server among the others on its database; null for a server alone (embedded mode). */
   membership: Membership | null;
   signIn: SignInRegistry;
+  channels: ChannelRegistry;
   /** The tools agents may call (`agents/registry.ts`): `builtinTools()`, and any a build adds. */
   tools: ToolRegistry;
   /** Whether the database answers and has this release's schema. */
