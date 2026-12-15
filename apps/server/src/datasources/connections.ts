@@ -222,6 +222,7 @@ export function createConnectionManager(deps: {
         languages: languageSyntax(engine),
       }),
       hosts: source?.hosts,
+      engineOwner: (runId) => source?.owner(runId),
       engineKey: (runId) => source?.key(runId),
       waitingForEngine: (runId, message) => source?.runs.get(runId)?.waiting(message),
       // Who ran what then is in the record of runs; a statement is never written here.
@@ -406,12 +407,12 @@ export function createConnectionManager(deps: {
       const leased = pool;
       leased.leases++;
       const sourceHosts = hosts.get(id);
-      if (run) sourceHosts?.runs.set(run.runId, run);
+      const unregister = run && sourceHosts?.register(run);
       let released = false;
       const release = () => {
         if (released) return;
         released = true;
-        if (run) sourceHosts?.runs.delete(run.runId);
+        unregister?.();
         leased.leases--;
         if (leased.retired && leased.leases === 0) void close(leased);
       };

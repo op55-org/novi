@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { type Admission, RunGate } from "../src/pipeline/limits.ts";
 import {
   allocate,
@@ -56,6 +56,53 @@ async function settled(promise: Promise<unknown>): Promise<boolean> {
 }
 
 describe("the run gate", () => {
+  it.each(["question", "download", "maintenance"] as const)(
+    "spends its wait just once across two source queues (%s)",
+    async (workClass) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      try {
+        const gate = gateOf({ queueWaitMs: 1000 });
+        const take = (who: string) =>
+          gate.enter(run(who, workClass === "question" ? 1 : 2, workClass), { signal: signal() });
+        const first = await take("first");
+        const pending = take("reader");
+        await vi.advanceTimersByTimeAsync(800);
+        first();
+        const reader = await pending;
+        reader.giveBack();
+        const second = await take("second");
+        const retry = expect(reader.take(signal())).rejects.toMatchObject({ code: "rate-limited" });
+        await vi.advanceTimersByTimeAsync(800);
+        second();
+        await retry;
+        reader();
+        expect(gate.running("source:shop") + gate.waiting("source:shop")).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("keeps the original order when a full source queue meets a returning reader", async () => {
+    const gate = gateOf({ queueLength: 1 });
+    const enter = (id: string) => gate.enter(run(id, 1), { signal: signal() });
+    const first = await enter("first");
+    first.giveBack();
+    const borrowed = await enter("borrowed");
+    const later = enter("later");
+    const returned = Promise.resolve(first.take(signal()));
+    borrowed();
+    try {
+      expect(await Promise.race([returned.then(() => "first"), later.then(() => "later")])).toBe(
+        "first",
+      );
+    } finally {
+      first();
+      (await later)();
+    }
+    expect(gate.running("source:shop") + gate.waiting("source:shop")).toBe(0);
+  });
+
   it("lets someone else in while one person's runs wait for that person's place", async () => {
     const gate = gateOf();
     const first = await gate.enter(run("ana"), { signal: signal() });
@@ -241,6 +288,15 @@ describe("dividing a source's limit", () => {
     expect(settle(5, caps, demands, given, [0, 4], "me").question).toBe(1);
     // Statements running are held whatever the others hold.
     expect(settle(5, caps, demands, given, [2, 4], "me").question).toBe(2);
+  });
+
+  it("hands the next contested place to the oldest run even above its server's share", () => {
+    const caps = classCaps(3, 1);
+    const demands = [demand("busy", 3, 1_000), demand("other", 2, 2_000)];
+    const given = allocate(3, caps, demands);
+    expect(given).toEqual([2, 1]);
+    expect(settle(3, caps, demands, given, [2, 0], "busy").question).toBe(3);
+    expect(settle(3, caps, demands, given, [2, 0], "other").question).toBe(0);
   });
 
   it("hands a place nobody holds to the server the division serves first", () => {

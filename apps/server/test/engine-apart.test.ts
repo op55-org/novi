@@ -12,9 +12,13 @@ import {
   visitorRoutes,
 } from "@novi/core";
 import { postgres } from "@novi/sql";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { accessFor } from "../src/access/checker.ts";
+import { loadUserSubject } from "../src/identity/subject.ts";
 import { ResultMemory } from "../src/pipeline/memory.ts";
 import { ServerRoom, WaitBudget } from "../src/pipeline/room.ts";
+import { runQuery } from "../src/pipeline/run.ts";
+import { scopeFor } from "../src/pipeline/scope.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { countingState, createCountingDriver } from "./support/counting-driver.ts";
 import { addOwnedQuestion } from "./support/dashboards.ts";
@@ -142,17 +146,19 @@ async function beside(people: TestClient[], work: () => Promise<void>) {
 
 describe("a shared engine that ends", { timeout: 30_000 }, () => {
   it.each(["settings change", "expiry"] as const)(
-    "stops a starter's shared cursor and its joiner after a second end across %s",
+    "waits for the starter’s last cursor across %s without stopping a bystander",
     async (change) => {
       if (change === "expiry") expect(await ask(a, "restart_marker")).toBe("restarted");
       const old = holds.hold({ at: "rows", text: /restart_marker/ });
       const ending = ask(a, "restart_marker");
       await old.reached;
-      const current = holds.hold({ at: "rows", text: /still_here/ });
-      const answers: ReturnType<typeof runEvents>[] = [];
-      const run = (client: TestClient) =>
-        runEvents(client, runRoutes.adHoc, { body: { query: query("still_here"), fresh: true } });
-      let ordinary: number | "restarted";
+      const answers: ReturnType<typeof ask>[] = [];
+      const bystander = holds.hold({ at: "rows", text: /neighbour/ });
+      const next = holds.hold({ at: "rows", text: /still_here/ });
+      let entered = false;
+      void next.reached.then(() => {
+        entered = true;
+      });
       try {
         if (change === "expiry") server.clock.advance(10 * 60_000);
         else {
@@ -163,32 +169,37 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
             body: { settings: { host: "changed" }, settingsVersion },
           });
         }
-        ordinary = await ask(c, "before");
-        answers.push(run(a));
-        await current.reached;
-        answers.push(run(b));
+        answers.push(ask(c, "neighbour"));
+        await bystander.reached;
+        answers.push(ask(a, "still_here"));
+        await inRounds(() => entered || waiting.size === 1, Boolean, "No admission decision");
+        expect(entered).toBe(false);
+        answers.push(ask(b, "still_here"));
         await inRounds(
           () => server.services.pipeline.executions.waiters,
-          (n) => n === 3,
+          (n) => n === 4,
           "No joiner",
         );
-        expect(server.services.pipeline.executions.size).toBe(2);
+        expect(server.services.pipeline.executions.size).toBe(3);
+        const ordinary = await ask(d, "before");
         old.release();
         expect(await ending).toBe("restarted");
+        await next.reached;
+        next.release();
+        bystander.release();
+        const [beside, starter, joined] = await Promise.all(answers);
+        expect(beside).toBe(ordinary);
+        expect(starter).toBeTypeOf("number");
+        expect(starter).not.toBe(ordinary);
+        expect(joined).toBe(starter);
+        expect(await ask(b, "waiter")).toBe(ordinary);
         expect(await ask(c, "after")).toBe(ordinary);
       } finally {
         old.release();
-        current.release();
-        await Promise.all([ending, ...answers]);
+        bystander.release();
+        next.release();
+        await Promise.allSettled([ending, ...answers]);
       }
-      for (const events of await Promise.all(answers)) {
-        expect(events.find((event) => event.type === "error")?.error).toEqual({
-          code: "query-failed",
-          message: "This query was stopped. Run the question again.",
-        });
-      }
-      expect(await ask(b, "waiter")).toBe(ordinary);
-      expect(await ask(a, "starter")).not.toBe(ordinary);
     },
   );
 
@@ -249,7 +260,6 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
         signal,
         budget: new WaitBudget(60_000),
         deadline: () => Infinity,
-        turnBy: performance.now() + 60_000,
         pause: () => () => {},
       });
       const connection = await driver.connect(
@@ -318,7 +328,6 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
       signal,
       budget: new WaitBudget(60_000),
       deadline: () => Infinity,
-      turnBy: performance.now() + 60_000,
       pause: () => () => {},
     });
     const connection = await driver.connect(
@@ -375,7 +384,6 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
       signal,
       budget: new WaitBudget(60_000),
       deadline: () => Infinity,
-      turnBy: performance.now() + 60_000,
       pause: () => () => {},
     });
     try {
@@ -392,12 +400,87 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
     }
   });
 
+  it.each(["answer", "budget", "cancel"])(
+    "charges a pending stop to waiting and pauses both run clocks (%s)",
+    async (end) => {
+      const { gate, limits } = server.services.pipeline;
+      const signal = new AbortController();
+      const connection = await driver.connect({}, createConnectContext());
+      const first = new AbortController();
+      let stopping: Promise<unknown> | undefined;
+      const held = await connection.run(
+        { kind: "sql", text: "select 1", params: [] },
+        {
+          signal: first.signal,
+          runId: "first",
+          timeoutMs: 30_000,
+          lingering: (stop) => {
+            stopping = stop;
+          },
+        },
+      );
+      const states: string[] = [];
+      let paused = 0;
+      vi.useFakeTimers({ toFake: ["performance", "Date", "setTimeout", "clearTimeout"] });
+      const place = await gate.enter(
+        { userId: "later", source: { id: source, limit: 2 }, workClass: "question" },
+        {
+          signal: signal.signal,
+          onWait: () => states.push("waiting"),
+          onRun: () => states.push("running"),
+          pause: () => {
+            const start = Date.now();
+            return () => {
+              paused += Date.now() - start;
+            };
+          },
+          waitUntil: performance.now() + Math.min(1000, limits.queueWaitMs),
+        },
+      );
+      try {
+        first.abort();
+        const later = connection.run(
+          { kind: "ok" },
+          { signal: signal.signal, runId: "later", timeoutMs: 100, place },
+        );
+        for (let step = 0; step < 50 && !states.length; step++) await Promise.resolve();
+        expect(states.at(-1)).toBe("waiting");
+        expect(gate.running(`source:${source}`)).toBe(0);
+        vi.advanceTimersByTime(800);
+        if (end === "answer") {
+          await stopping;
+          const handle = await later;
+          expect(handle.engineId).toBe(held.engineId);
+          expect(place.turns.left).toBe(200);
+          expect(states.at(-1)).toBe("running");
+          await handle.batches[Symbol.asyncIterator]().return?.();
+        } else {
+          if (end === "budget") vi.advanceTimersByTime(200);
+          else signal.abort();
+          await expect(later).rejects.toMatchObject({
+            code: end === "budget" ? "rate-limited" : "query-cancelled",
+          });
+        }
+        expect(paused).toBe(end === "budget" ? 1000 : 800);
+      } finally {
+        vi.useRealTimers();
+        signal.abort();
+        place();
+        await stopping;
+        await connection.close();
+      }
+    },
+  );
+
   it("sets the cancelling client apart when the engine never answers the stop", async () => {
     const requests = channel("novi.engine.request");
     let pulling = false;
+    let stopping = false;
     const notice = (event: unknown) => {
       const { method, entry } = event as { method: string; entry: string };
-      if (entry.endsWith("ending-engine.ts") && method === "next") pulling = true;
+      if (!entry.endsWith("ending-engine.ts")) return;
+      if (method === "next") pulling = true;
+      if (method === "stop") stopping = true;
     };
     requests.subscribe(notice);
     try {
@@ -412,6 +495,8 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
       } finally {
         await reader.cancel();
       }
+      await inRounds(() => stopping, Boolean, "No stop sent");
+      const arrival = ask(b, "during_grace");
       const warning = await inRounds(
         () =>
           server.logs.lines.find(
@@ -420,6 +505,7 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
         Boolean,
         "The host never reported the unanswered stop",
       );
+      expect(await arrival).toBe(await ask(c, "replacement"));
       expect(warning).toMatchObject({ people: 1, apart: false });
       expect(await ask(a, "again")).not.toBe(await ask(b, "ordinary"));
     } finally {
@@ -513,7 +599,9 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
     const first = await publish("First", ["first_before", "first_after"]);
     const second = await publish("Second", ["second_after"]);
     // Review runs the SQL as the publisher. Only the visitor's run ends the host.
-    expect(await killOn("support/ending-engine.ts", 1, () => first(0))).toBeTypeOf("string");
+    expect(await killOn("support/ending-engine.ts", 1, () => first(0))).toBe(
+      "This question cannot be shown.",
+    );
     const shared = await ask(a, "publisher");
     expect(shared).toBeTypeOf("number");
     const apart = await first(1);
@@ -552,4 +640,244 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
     await beside([a, b], () => expectEngineWait(server, c, query("waiting")));
     expect(await ask(c, "again")).toBeTypeOf("number");
   });
+});
+async function limit(statementLimit: number) {
+  const params = { id: source };
+  const { revision } = await a.ok(datasourceRoutes.get, { params });
+  await a.ok(datasourceRoutes.update, { params, body: { statementLimit, revision } });
+}
+
+describe("a run’s wait budget", { timeout: 60_000 }, () => {
+  it.each(["question", "download", "card", "field-values", "parameter-values", "public"] as const)(
+    "keeps only unspent waiting time for a %s",
+    async (kind) => {
+      await limit(1);
+      const { services } = server;
+      const { gate, limits } = services.pipeline;
+      const signal = new AbortController().signal;
+      const uid = (await a.me()).user.id;
+      const subject = await loadUserSubject(services.db, uid, null);
+      if (!subject) throw new Error("Missing person");
+      const q = query("budget");
+      const { id } = await a.ok(dashboardRoutes.create, {
+        body: { name: "Budget", collectionId: ROOT_COLLECTION_ID },
+      });
+      const { cardId } = await addOwnedQuestion(a, id, { name: "Budget", query: q });
+      await sharing(a);
+      const link = await makeLink(a, { kind: "dashboard", id });
+      const guest = server.client();
+      const { publicationId } = await guest.ok(visitorRoutes.page, {}, link.options);
+      const run = async () => {
+        if (kind === "public") return answer(guest, link, publicationId, cardId);
+        if (kind === "download") {
+          const file = await rawRequest(server, a, runRoutes.downloadAdHoc, {
+            body: { query: q, format: "csv" },
+          });
+          expect(file.status).toBe(200);
+          return file.text();
+        }
+        if (kind === "card")
+          return runEvents(a, runRoutes.dashboard, { params: { id }, body: { cardIds: [cardId] } });
+        return runQuery(
+          {
+            services,
+            subject,
+            scope: scopeFor(services, accessFor(services, subject)),
+            signal,
+            now: server.clock.now().getTime(),
+          },
+          { kind, origin: "composed", source: { type: "query", query: q } },
+        );
+      };
+      const first = await gate.enter(
+        { userId: "first", source: { id: source, limit: 1 }, workClass: "question" },
+        { signal },
+      );
+      const enter = gate.enter.bind(gate);
+      const left: number[] = [];
+      const spy = vi.spyOn(gate, "enter").mockImplementation(async (admission, opts) => {
+        // Spend part of the turn before the source queue sees the run.
+        vi.advanceTimersByTime(250);
+        const place = await enter(admission, opts);
+        left.push(place.turns.left);
+        return place;
+      });
+      vi.useFakeTimers({ toFake: ["performance"] });
+      try {
+        const work = run();
+        await inRounds(
+          () => gate.waiting(`source:${source}`),
+          (n) => n === 1,
+          "No first wait",
+        );
+        vi.advanceTimersByTime(limits.queueWaitMs - 1250);
+        first();
+        await work;
+        expect(left).toEqual([1000]);
+      } finally {
+        first();
+        spy.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
+});
+
+async function observedQuery(signal: AbortSignal, states: string[]) {
+  const { services } = server;
+  const uid = (await a.me()).user.id;
+  const subject = await loadUserSubject(services.db, uid, null);
+  if (!subject) throw new Error("Missing person");
+  return runQuery(
+    {
+      services,
+      subject,
+      scope: scopeFor(services, accessFor(services, subject)),
+      signal,
+      now: server.clock.now().getTime(),
+      progress: (x) => states.push(x),
+    },
+    {
+      kind: "ad-hoc",
+      origin: "composed",
+      source: { type: "query", query: query("wait_after_room") },
+    },
+  );
+}
+
+it("reports waiting again while a running statement needs more room", async () => {
+  const { memory, limits } = server.services.pipeline;
+  const signal = new AbortController().signal;
+  // A first grant smaller than the one row, with all other room already taken.
+  const earlier = await memory.reserve("earlier", limits.heldResultBytes - 1, signal);
+  const grant = vi
+    .spyOn(memory, "firstPlace")
+    .mockImplementation((person, _, arrival) => memory.place(person, 1, arrival));
+  const states: string[] = [];
+  const pending = observedQuery(signal, states);
+  try {
+    await inRounds(
+      () => memory.growing,
+      (n) => n === 1,
+      "No growth wait",
+    );
+    expect(states).toEqual(["waiting", "running", "waiting"]);
+  } finally {
+    earlier.release();
+    grant.mockRestore();
+    await pending;
+  }
+  expect(states).toEqual(["waiting", "running", "waiting", "running"]);
+});
+
+it("reports waiting for room and again at the source until the engine starts", async () => {
+  await limit(1);
+  const { memory, gate, limits } = server.services.pipeline;
+  const signal = new AbortController().signal;
+  const all = await memory.reserve("earlier", limits.heldResultBytes, signal);
+  const states: string[] = [];
+  const requests = channel("novi.engine.request");
+  const notice = (event: unknown) => {
+    if ((event as { method: string }).method === "run") states.push("sent");
+  };
+  requests.subscribe(notice);
+  const pending = observedQuery(signal, states);
+  let second: (() => void) | undefined;
+  try {
+    await inRounds(
+      () => memory.waiting,
+      (n) => n === 1,
+      "No first room wait",
+    );
+    expect.soft(states).toEqual(["waiting"]);
+    second = await gate.enter(
+      { source: { id: source, limit: 1 }, userId: "other", workClass: "question" },
+      { signal },
+    );
+    all.release();
+    await inRounds(
+      () => gate.waiting(`source:${source}`),
+      (n) => n === 1,
+      "No place wait",
+    );
+    expect(states).toEqual(["waiting"]);
+  } finally {
+    all.release();
+    second?.();
+    await pending.finally(() => requests.unsubscribe(notice));
+  }
+  expect(states).toEqual(["waiting", "sent", "running"]);
+});
+
+function held(client: TestClient, marker: string) {
+  const hold = holds.hold({ at: "rows", text: new RegExp(marker) });
+  return { ...hold, result: ask(client, marker) };
+}
+
+describe("taking a source place again", { timeout: 60_000 }, () => {
+  it.each(["ordinary", "apart", "pool"] as const)(
+    "admits the oldest eligible reader on the first release with later %s arrivals",
+    async (kind) => {
+      const pool = kind === "pool";
+      await limit(pool ? 5 : 3);
+      if (!pool)
+        await beside([b, c], async () => {
+          expect(await ask(a, "restart_marker")).toBe("restarted");
+        });
+      else expect(await ask(a, "restart_marker")).toBe("restarted");
+      const later =
+        kind === "ordinary"
+          ? d
+          : pool
+            ? a
+            : await server.addUser(a, { name: "Elsa", email: "elsa@example.com" });
+      if (kind === "apart") expect(await ask(later, "restart_marker")).toBe("restarted");
+      const { gate } = server.services.pipeline;
+      const key = `source:${source}`;
+      const all: ReturnType<typeof held>[] = [];
+      const hold = (client: TestClient, id: string) => {
+        const item = held(client, id);
+        all.push(item);
+        return item;
+      };
+      const first = hold(pool ? a : b, "first_reader");
+      hold(c, "second_reader");
+      if (pool) {
+        hold(b, "third_reader");
+        hold(b, "fourth_reader");
+      }
+      try {
+        await Promise.all(all.map((h) => h.reached));
+        const who = pool ? d : a;
+        const id = (await who.me()).user.id;
+        const old = hold(who, "oldest");
+        await inRounds(
+          () => gate.running(`user:${id}`) === 1 && gate.running(key) === (pool ? 4 : 2),
+          Boolean,
+          "No returned place",
+        );
+        if (pool) await limit(4);
+        else await hold(d, "spare_place").reached;
+        const next = hold(later, "newcomer");
+        await inRounds(
+          () => gate.waiting(key),
+          (n) => n === 1,
+          "No later arrival",
+        );
+        first.release();
+        await first.result;
+        expect(
+          await Promise.race([
+            old.reached.then(() => "oldest"),
+            next.reached.then(() => "newcomer"),
+          ]),
+        ).toBe("oldest");
+        expect(gate.waiting(key)).toBe(1);
+      } finally {
+        for (const h of all) h.release();
+        await Promise.all(all.map((h) => h.result));
+      }
+      expect(gate.running(key) + gate.waiting(key)).toBe(0);
+    },
+  );
 });

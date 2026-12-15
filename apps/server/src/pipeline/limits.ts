@@ -197,8 +197,9 @@ export interface Admission {
 export interface EnterOptions {
   /** Aborted while waiting: give up with `query-cancelled`. */
   signal: AbortSignal;
-  /** Called once if the run has to wait for a place, before it waits. */
+  /** Called when the run queues, including when it returns a place. */
   onWait?: (() => void) | undefined;
+  onRun?: (() => void) | undefined;
   /**
    * When the run's wait for its turn ends, as `performance.now()`, if
    * sooner than `queueWaitMs` from now: a run that already waited (on
@@ -215,6 +216,12 @@ export interface GateLease extends StatementPlace {
   readonly turns: WaitBudget;
 }
 
+interface Arrival {
+  /** The monotonic clock orders servers via their database timestamps. The count breaks local ties. */
+  since: number;
+  order: number;
+}
+
 interface Waiter {
   user: string | null;
   source: string;
@@ -225,8 +232,7 @@ interface Waiter {
   workClass: WorkClass;
   /** Whether it holds its person's place (it then waits, if at all, for the source's). */
   holdsUser: boolean;
-  /** `performance.now()` when it began to wait for the source's place. */
-  since: number;
+  arrival: Arrival;
   options: EnterOptions;
   resolve(release: GateLease): void;
   reject(error: unknown): void;
@@ -266,6 +272,7 @@ interface SourceState {
  * saying which limit it met. Runs of the system take no person's place.
  */
 export class RunGate {
+  #next = 0;
   readonly #limits: GateLimits;
   readonly #places: Places;
   /** The places of sources whose limit holds on each server: divided with no other server. */
@@ -304,8 +311,21 @@ export class RunGate {
    * Waits for a place for a run, and returns the function that gives it
    * back. Aborting the signal while waiting gives up with `query-cancelled`.
    */
-  async enter(admission: Admission, options: EnterOptions): Promise<GateLease> {
+  enter(admission: Admission, options: EnterOptions): Promise<GateLease> {
+    return this.#enter(admission, options);
+  }
+
+  async #enter(
+    admission: Admission,
+    options: EnterOptions,
+    returning?: Arrival,
+  ): Promise<GateLease> {
     const { signal } = options;
+    // A caller with no earlier wait starts its budget here, before either queue.
+    const now = performance.now();
+    const arrival = returning ?? { since: now, order: ++this.#next };
+    const waitUntil = Math.min(options.waitUntil ?? Infinity, now + this.#limits.queueWaitMs);
+    options = { ...options, waitUntil };
     if (signal.aborted) throw cancelled();
     const { workClass } = admission;
     if (
@@ -333,19 +353,18 @@ export class RunGate {
       }
     }
     if (holdsUser || user === null) {
-      if (this.#sourceFree(source, workClass)) {
+      if (this.#sourceFree(source, workClass, arrival)) {
         this.#take(source, workClass);
-        return this.#releaser(user, source, workClass, options);
+        return this.#releaser(user, source, workClass, options, arrival);
       }
-      if (source.queue.length >= this.#limits.queueLength) {
+      // A run already admitted still holds its personal place. Later arrivals
+      // filling the queue cannot refuse its return.
+      if (!returning && source.queue.length >= this.#limits.queueLength) {
         if (holdsUser && user !== null) this.#giveUser(user);
         throw this.#refusal("source");
       }
     }
-    const waitMs = Math.min(
-      this.#limits.queueWaitMs,
-      (options.waitUntil ?? Number.POSITIVE_INFINITY) - performance.now(),
-    );
+    const waitMs = waitUntil - performance.now();
     if (waitMs <= 0) {
       // Its time to wait for a turn is spent: refused for the limit it would wait on.
       if (holdsUser && user !== null) this.#giveUser(user);
@@ -361,7 +380,7 @@ export class RunGate {
         perServer: admission.source.perServer === true,
         workClass,
         holdsUser,
-        since: performance.now(),
+        arrival,
         signal,
         resolve,
         reject,
@@ -379,11 +398,17 @@ export class RunGate {
       waiter.timer.unref?.();
       signal.addEventListener("abort", waiter.onAbort, { once: true });
       if (holdsUser || user === null) {
-        source.queue.push(waiter);
+        this.#enqueue(source, waiter);
         // Asks for places now that one more run wants them.
         this.#held(source);
       } else queueOf(this.#userQueues, user as string).push(waiter);
     });
+  }
+
+  #enqueue(source: SourceState, waiter: Waiter): void {
+    const later = source.queue.findIndex((other) => other.arrival.order > waiter.arrival.order);
+    if (later < 0) source.queue.push(waiter);
+    else source.queue.splice(later, 0, waiter);
   }
 
   #source(id: string, limit: number, perServer: boolean): SourceState {
@@ -412,7 +437,7 @@ export class RunGate {
     };
     for (const waiter of source.queue) {
       waiting[waiter.workClass]++;
-      waitingSince[waiter.workClass] ??= waiter.since;
+      waitingSince[waiter.workClass] ??= waiter.arrival.since;
     }
     return {
       id: source.id,
@@ -435,13 +460,18 @@ export class RunGate {
     );
   }
 
-  /** Whether a newcomer of a class may run at once: nobody of its class waits, and its class has room. */
-  #sourceFree(source: SourceState, workClass: WorkClass): boolean {
-    if (source.queue.some((waiter) => waiter.workClass === workClass)) return false;
+  /** Whether this run is first in its class and a place is free. */
+  #sourceFree(source: SourceState, workClass: WorkClass, arrival: Arrival): boolean {
+    if (
+      source.queue.some(
+        (waiter) => waiter.workClass === workClass && waiter.arrival.order < arrival.order,
+      )
+    )
+      return false;
     // Counted as waiting while it asks, so the places follow it.
     const demand = this.#demand(source);
     demand.waiting[workClass]++;
-    demand.waitingSince[workClass] ??= performance.now();
+    demand.waitingSince[workClass] = arrival.since;
     return source.running[workClass] < this.#placesOf(source).held(demand)[workClass];
   }
 
@@ -463,6 +493,7 @@ export class RunGate {
     source: SourceState,
     workClass: WorkClass,
     options: EnterOptions,
+    arrival: Arrival,
   ): GateLease {
     const { id, limit, perServer } = source;
     const turns = new WaitBudget(
@@ -481,6 +512,7 @@ export class RunGate {
     const giveBack = () => {
       const back = held;
       held = undefined;
+      if (back && !released) options.onWait?.();
       back?.();
     };
     const release = () => {
@@ -494,7 +526,7 @@ export class RunGate {
       if (released || signal.aborted) return Promise.reject(cancelled());
       if (held) return;
       const current = this.#sources.get(id) ?? this.#source(id, limit, perServer);
-      if (this.#sourceFree(current, workClass)) {
+      if (this.#sourceFree(current, workClass, arrival)) {
         this.#take(current, workClass);
         held = give;
         return;
@@ -502,16 +534,35 @@ export class RunGate {
       const resume = options.pause?.();
       return turns
         .spend(async () => {
-          const back = await this.enter(
+          const back = await this.#enter(
             { userId: null, source: current, workClass },
             { signal, waitUntil: performance.now() + turns.left },
+            arrival,
           );
           if (released || signal.aborted) back();
           else held = back;
         })
         .finally(resume);
     };
-    return Object.assign(release, { giveBack, take, turns });
+    const waitForStop = (expired: (error: unknown) => void) => {
+      const resume = options.pause?.();
+      const end = turns.start();
+      const timer = setTimeout(() => expired(this.#refusal("source")), turns.left);
+      timer.unref?.();
+      return () => {
+        clearTimeout(timer);
+        end();
+        resume?.();
+      };
+    };
+    return Object.assign(release, {
+      giveBack,
+      order: arrival.order,
+      take,
+      turns,
+      waitForStop,
+      started: () => options.onRun?.(),
+    });
   }
 
   /** Moves a person's waiting runs, oldest first, to their source while the person has places. */
@@ -522,7 +573,7 @@ export class RunGate {
       this.#users.set(user, (this.#users.get(user) ?? 0) + 1);
       waiter.holdsUser = true;
       const source = this.#source(waiter.source, waiter.limit, waiter.perServer);
-      if (this.#sourceFree(source, waiter.workClass)) {
+      if (this.#sourceFree(source, waiter.workClass, waiter.arrival)) {
         this.#take(source, waiter.workClass);
         this.#admit(waiter, source);
       } else if (source.queue.length >= this.#limits.queueLength) {
@@ -530,8 +581,7 @@ export class RunGate {
         this.#giveUser(user);
         waiter.reject(this.#refusal("source"));
       } else {
-        waiter.since = performance.now();
-        source.queue.push(waiter);
+        this.#enqueue(source, waiter);
         this.#held(source);
       }
     }
@@ -563,7 +613,9 @@ export class RunGate {
 
   #admit(waiter: Waiter, source: SourceState): void {
     this.#settle(waiter);
-    waiter.resolve(this.#releaser(waiter.user, source, waiter.workClass, waiter.options));
+    waiter.resolve(
+      this.#releaser(waiter.user, source, waiter.workClass, waiter.options, waiter.arrival),
+    );
   }
 
   #settle(waiter: Waiter): void {

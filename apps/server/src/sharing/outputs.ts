@@ -1,4 +1,4 @@
-import { EngineInterrupted } from "@novi/connectors";
+import { EngineFailure } from "@novi/connectors";
 import {
   isNoviError,
   type NativeQuery,
@@ -103,7 +103,7 @@ async function observe(
     );
     return result.columns.map(({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column);
   } catch (error) {
-    if (error instanceof EngineInterrupted) throw error;
+    if (error instanceof EngineFailure) throw error;
     if (
       isNoviError(error) &&
       ["invalid-query", "query-failed", "invalid-request"].includes(error.code)

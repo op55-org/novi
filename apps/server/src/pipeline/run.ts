@@ -6,7 +6,7 @@ import {
   collect,
   type Driver,
   type DriverValue,
-  EngineInterrupted,
+  EngineFailure,
   isExhausted,
   type Kept,
   keep as keepValues,
@@ -161,7 +161,7 @@ import {
   windowOrder,
   writtenStatement,
 } from "./readings.ts";
-import { type Attempt, readied, WaitBudget, withRoom } from "./room.ts";
+import { type Attempt, readied, withRoom } from "./room.ts";
 import type { QueryScope } from "./scope.ts";
 import { DEFAULT_STATEMENT_LIMIT, type WorkClass } from "./shares.ts";
 import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
@@ -779,6 +779,7 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
       const waitStarted = Date.now();
       const place = await gate.enter(admission(context), {
         signal,
+        waitUntil: context.turnBy,
         pause: () => {
           const from = Date.now();
           return () => {
@@ -1926,9 +1927,9 @@ async function obtain(
       .wait(key, {
         signal: control.signal,
         deadline: context.deadline,
-        onState: (state) => {
+        onState: (state, paused) => {
           control.setState(state);
-          if (state === "waiting") stop.resume ??= control.pause();
+          if (paused) stop.resume ??= control.pause();
           else {
             stop.resume?.();
             stop.resume = null;
@@ -2047,7 +2048,7 @@ async function runClaimed(
   // go on with them: for its place at the source, its result's first room, its whole limit.
   control.watchClock({
     stopped: () => void claim.waiting(),
-    restarted: () => void claim.running(context.deadline),
+    timed: (state) => void claim.running(context.deadline, state),
   });
   // What was learned is the execution's on whichever server it runs: each takes the other's.
   if (claim.reserved) control.learned.reserved = true;
@@ -2264,25 +2265,28 @@ async function executeStatement(
   const person = personOf(context.env, context.spec.kind);
   // Waiting for a place, and for the result's first grant, has its own limit, so neither wait
   // counts against the time of any run waiting on the execution, this one's included.
+  const progress = {
+    onWait: () => control.setState("waiting"),
+    onRun: () => control.setState("running"),
+  };
   const release = await waitingForTurn(
     control.pause,
     own(
       gate.enter(admission(context), {
         signal,
         pause: control.pause,
-        onWait: () => control.setState("waiting"),
+        ...progress,
         waitUntil: context.turnBy,
       }),
     ),
   );
-  control.setState("running");
   // Work a stopped statement leaves running in the engine; the run keeps its place until it ends.
   const lingering: Promise<unknown>[] = [];
   // The pool the statement runs on; it stays open for the run even if the source's settings change.
   let pool: PoolLease | undefined;
   try {
     // The claim's deadline moves with the run's, past its waits for a turn.
-    await claim?.running(context.deadline);
+    await claim?.running(context.deadline, "waiting");
     const started = performance.now();
     const linger = (stopped: Parameters<NonNullable<RunOptions["lingering"]>>[0]) =>
       lingering.push(
@@ -2295,15 +2299,12 @@ async function executeStatement(
           person,
           cap: resultRoomCap(limits),
           signal,
-          budget: new WaitBudget(limits.queueWaitMs),
+          budget: release.turns,
           deadline: () => context.deadline,
-          turnBy: context.turnBy,
-          turns: release.turns,
           pause: control.pause,
           learned: control.learned,
           onLearned: () => claim?.learn(),
-          onWait: () => control.setState("waiting"),
-          onRun: () => control.setState("running"),
+          ...progress,
         },
         async (room): Promise<Attempt<Read>> => {
           const handle = await reach(async () => {
@@ -2432,7 +2433,7 @@ const kindWords: Record<BaseType, string> = {
 
 /** A binding failure can be diagnosed by the columns the SQL returns, independently of the engine's wording. */
 const mayBeColumns = (error: unknown): boolean =>
-  !(error instanceof EngineInterrupted) &&
+  !(error instanceof EngineFailure) &&
   isNoviError(error) &&
   (error.code === "query-failed" || error.code === "invalid-query");
 

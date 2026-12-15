@@ -54,7 +54,7 @@ async function runWindow(
   target: string,
   request: WindowRequest,
 ): Promise<void> {
-  stream.state("", "running");
+  stream.state("", "waiting");
   try {
     const subject = env.subject;
     if (subject.type !== "user") {

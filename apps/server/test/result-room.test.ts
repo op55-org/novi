@@ -24,7 +24,6 @@ const makings = (
   signal: never,
   budget: more.budget ?? new WaitBudget(600_000),
   deadline: more.deadline ?? FAR,
-  turnBy: performance.now() + 600_000,
   pause: () => () => {},
 });
 
@@ -212,7 +211,7 @@ describe("a run's first room", () => {
   it("is refused, its run not to run again, where its turn does not come in time", async () => {
     const memory = new ResultMemory(100, 600_000, 10);
     const others = await memory.reserve(null, 95, never);
-    const room = new ServerRoom({ ...makings(memory, "ada"), turnBy: performance.now() });
+    const room = new ServerRoom({ ...makings(memory, "ada"), budget: new WaitBudget(0) });
     expect(room.first()).toBe(false);
     const refused = await room.turn().catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(MemoryRefusal);
@@ -221,12 +220,38 @@ describe("a run's first room", () => {
     others.release();
   });
 
+  it("spends one allowance on the first grant and on growing the result", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"] });
+    const memory = new ResultMemory(100, 600_000, 10);
+    const earlier = await memory.reserve(null, 95, never);
+    const room = new ServerRoom(makings(memory, "ada", { budget: new WaitBudget(1000) }));
+    try {
+      expect(room.first()).toBe(false);
+      const turn = room.turn();
+      await vi.advanceTimersByTimeAsync(800);
+      earlier.shrink(90);
+      await turn;
+      expect(room.first()).toBe(true);
+      const growth = room.ask(20).then(
+        () => "granted",
+        (error: MemoryRefusal) => error.why,
+      );
+      await vi.advanceTimersByTimeAsync(800);
+      earlier.release();
+      expect(await growth).toBe("waited");
+    } finally {
+      earlier.release();
+      room.release();
+      vi.useRealTimers();
+    }
+  });
+
   it("has its turn's whole time once its driver brings a connection, however long that took", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"] });
     try {
       const memory = new ResultMemory(100, 600_000, 10);
       const others = await memory.reserve(null, 95, never);
-      const room = new ServerRoom({ ...makings(memory, "ada"), turnBy: performance.now() + 1000 });
+      const room = new ServerRoom({ ...makings(memory, "ada"), budget: new WaitBudget(1000) });
       // Its driver waits for a connection for longer than its turn may take: no wait for room.
       vi.advanceTimersByTime(5000);
       expect(room.first()).toBe(false);
@@ -243,7 +268,7 @@ describe("a run's first room", () => {
       room.release();
       // Another's turn does not come within its time: it waited that long itself, and no longer.
       const again = await memory.reserve(null, 95, never);
-      const late = new ServerRoom({ ...makings(memory, "bo"), turnBy: performance.now() + 1000 });
+      const late = new ServerRoom({ ...makings(memory, "bo"), budget: new WaitBudget(1000) });
       vi.advanceTimersByTime(5000);
       expect(late.first()).toBe(false);
       const refused = late.turn().then(

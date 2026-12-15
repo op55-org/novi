@@ -166,7 +166,6 @@ async function trial(setup: Trial, seen: Seen): Promise<void> {
           signal: run.abort.signal,
           budget: new WaitBudget(NEVER_MS),
           deadline: () => Date.now() + NEVER_MS,
-          turnBy: performance.now() + NEVER_MS,
           pause: () => () => undefined,
           learned: { reserved: false },
           ahead: BATCH,
