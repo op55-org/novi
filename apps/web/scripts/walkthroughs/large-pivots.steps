@@ -1,0 +1,29 @@
+# Twelve thousand tickets pivoted by position and subject. Each row has one
+# amount, its position. The first order is ticket 5, the last ticket 12,000.
+/question/${LARGE_PIVOT}
+  expect=css=.viz-reading .hg-body [role=row]:not([data-state])
+  expect=css=.viz-reading .hg-totals
+  expect=text=/Opened/
+  eval=(() => { const scroller = document.querySelector(".viz-reading .hg-scroller"); scroller.scrollTop = scroller.scrollHeight; })()
+  expect=css=.viz-reading .hg-body [role=row][aria-rowindex="12001"]:not([data-state])
+  shot=01-last
+  click=css=.viz-reading [role=columnheader][aria-colindex="2"]
+  expect=css=.viz-reading [role=columnheader][aria-colindex="2"][aria-sort="ascending"]
+  eval=(() => { document.querySelector(".viz-reading .hg-scroller").scrollTop = 0; })()
+  expect=css=.viz-reading .hg-body [aria-rowindex="2"] [aria-colindex="1"]:text-is("5")
+  shot=02-sorted
+
+/dashboard/${PIVOT_BOARD}
+  expect=css=[data-card-id] .viz-reading .hg-totals
+  eval=(() => { const scroller = document.querySelector("[data-card-id] .viz-reading .hg-scroller"); scroller.scrollTop = scroller.scrollHeight; })()
+  expect=css=.viz-reading .hg-body [role=row][aria-rowindex="12001"]:not([data-state])
+  shot=03-card-last
+  click=css=.viz-reading [role=columnheader][aria-colindex="2"]
+  expect=css=.viz-reading [role=columnheader][aria-colindex="2"][aria-sort="ascending"]
+  expect-none=css=.viz-reading .hg-body [aria-busy="true"]
+  click=role=button[name="Options for Tickets by subject"]
+  click=role=menuitem[name="Expand"]
+  expect=role=dialog >> css=.viz-reading [role=columnheader][aria-colindex="2"][aria-sort="ascending"]
+  expect=role=dialog >> css=.viz-reading .hg-body [aria-rowindex="2"] [aria-colindex="1"]:text-is("5")
+  expect=role=dialog >> css=.viz-reading .hg-totals
+  shot=04-expanded

@@ -6,10 +6,12 @@ import {
   type ResultSet,
   TABLE_VIEW_VERSION,
   type TableView,
+  VIEW_PIVOT_KEYS,
   VIEW_WINDOW_MAX_ROWS,
   type ViewAggregate,
   type ViewGroupSort,
   type ViewGroupValue,
+  type ViewPivot,
   type ViewReading,
   type ViewWindow,
   type ViewWindowAnswer,
@@ -23,6 +25,8 @@ import {
   type GridFieldKind,
   type GridGroupBy,
   type GridMessages,
+  type GridNamedAggregate,
+  type GridPivotSort,
   type GridQuery,
   type GridSchema,
   type GridSource,
@@ -31,17 +35,20 @@ import {
   type GroupPath,
   type RemoteGridModelOptions,
   type RemoteGridRow,
+  type RemotePivotModelOptions,
   type RemoteTotal,
   type RowsRequest,
   type RowsWindow,
   type TotalsAnswer,
   type TotalsRequest,
+  validateGridQuery,
   type WindowColumn,
 } from "herceg/grid/remote";
 import type { RowClick } from "./click.ts";
-import type { GridDrawing } from "./contracts.ts";
-import { carriedAsDigits, digitsOf } from "./exact.ts";
+import type { GridDrawing, PivotDrawing } from "./contracts.ts";
+import { carriedAsDigits, clickedNumber, digitsOf } from "./exact.ts";
 import { type GridCellAt, QUIET_GROUPS } from "./grid.ts";
+import { openPivot, type PivotReading, pivotPage } from "./remote-pivot.ts";
 import { FALSE_LABEL, TRUE_LABEL } from "./table.ts";
 
 /**
@@ -104,6 +111,10 @@ export interface TableSourceOptions {
   /** The answer's columns, as the result the row limit cut describes them. */
   columns: readonly ResultColumn[];
   read: WindowReader;
+  /** Named sole-value aggregates, one for each measure whose values cannot be added. */
+  only?: readonly GridNamedAggregate[] | undefined;
+  /** Exact keys are labels even where the first few numbers fit a double. */
+  pivotKeys?: readonly string[] | undefined;
   /** The source's name in Herceg's queries; field rules naming a table match it. */
   name?: string | undefined;
   /** How the answer's database finds texts equal (`ResultSet.textEquality`). */
@@ -145,6 +156,8 @@ export interface TableSource extends GridSource {
    * that handed a reading to the page (`restart`) reads again.
    */
   freshen(): void;
+  /** Whether a loaded pivot cell stands for just one record, for a drill. */
+  single?(row: number, across: string | number | null): boolean | undefined;
   /**
    * How many rows the answer holds by the engine's statistics, as the
    * latest reading's windows say; null where none is known. What the table
@@ -190,7 +203,7 @@ const CATEGORY_SETTINGS = [
  */
 export function remoteFieldRules(
   rules: readonly FieldRule[],
-  kinds: Readonly<Record<string, GridFieldKind>>,
+  kinds: GridSchema["fields"],
 ): FieldRule[] {
   return rules.map((rule) => {
     if (typeof rule.match !== "string" || kinds[rule.match] !== "category") return rule;
@@ -217,18 +230,24 @@ export function remoteFieldRules(
  * equal as the answer says its database finds texts equal
  * (`ResultSet.textEquality`; the database's own where it does not say). It
  * holds no infinities: the server sends a double's as missing values. The
- * columns `grouped` key groups (`remoteFieldKind`).
+ * columns `grouped` key groups (`remoteFieldKind`). A pivot's axes can
+ * bring keys with more digits than the first page predicted.
  */
 export function tableSchema(
   columns: readonly Pick<ResultColumn, "name" | "baseType" | "encoding">[],
   name = "answer",
   textEquality: ResultSet["textEquality"] = "source",
   grouped: readonly string[] = [],
+  pivotKeys: readonly string[] = [],
 ): GridSchema {
   const keys = new Set(grouped);
-  const fields: Record<string, GridFieldKind> = {};
+  const fields: Record<string, GridFieldKind> = Object.create(null);
   for (const column of columns)
-    fields[column.name] = remoteFieldKind(column, keys.has(column.name));
+    fields[column.name] =
+      pivotKeys.includes(column.name) &&
+      (column.baseType === "integer" || column.baseType === "decimal")
+        ? "category"
+        : remoteFieldKind(column, keys.has(column.name));
   return {
     source: name,
     version: columns.map((column) => `${column.name}:${fields[column.name]}`).join("\u0000"),
@@ -247,7 +266,11 @@ const refuse = (code: GridSourceErrorCode, message: string) => new GridSourceErr
  * The view a query of Herceg's asks for, in Novi's contract. A filter is
  * refused: a table is filtered by the page's filters, not in its headers.
  */
-export function viewOfQuery(query: GridQuery, totals?: readonly GridAggregate[]): TableView {
+export function viewOfQuery(
+  query: GridQuery,
+  totals?: readonly GridAggregate[],
+  columns?: ReadonlyMap<string, ResultColumn>,
+): TableView {
   if (query.filter !== undefined) {
     throw refuse("unsupported-query", "This table is filtered by the page's filters.");
   }
@@ -256,6 +279,41 @@ export function viewOfQuery(query: GridQuery, totals?: readonly GridAggregate[])
     direction: direction(key),
   }));
   const view: TableView = { version: TABLE_VIEW_VERSION, sort };
+  if (query.pivot) {
+    const { by, across, aggregate, totals, sort, acrossOrder, maxKeys } = query.pivot;
+    if (by.length !== 1 || typeof across !== "string" || typeof by[0] !== "string")
+      throw refuse("unsupported-query", "Choose one column down and one across.");
+    const both = totals === true;
+    const pivot: ViewPivot = {
+      by: [{ kind: "value", column: by[0] }],
+      across: { kind: "value", column: across },
+      aggregates: aggregate.map((each, i) =>
+        each.aggregate === undefined
+          ? { ...viewAggregate(each), name: `m${i}` }
+          : { name: `m${i}`, of: { kind: "column", column: each.aggregate, function: "only" } },
+      ),
+      totals: {
+        row: both || (typeof totals === "object" && totals.row === true),
+        columns: both || (typeof totals === "object" && totals.columns === true),
+      },
+      acrossOrder: acrossOrder === "descending" ? "desc" : "asc",
+      maxKeys: maxKeys ?? VIEW_PIVOT_KEYS,
+      sort: (sort ?? []).map((key) => {
+        const direction = key.order === "descending" ? "desc" : "asc";
+        if ("field" in key) return { by: { kind: "grouping", column: key.field }, direction };
+        const alias = "total" in key ? key.total : key.aggregate;
+        const name = `m${aggregate.findIndex((a) => (a.as ?? a.aggregate) === alias)}`;
+        return {
+          direction,
+          by:
+            "total" in key
+              ? { kind: "total", name }
+              : { kind: "cell", name, across: groupValue(key.across, columns?.get(across)) },
+        };
+      }),
+    };
+    return { ...view, pivot };
+  }
   const group = query.group;
   if (group !== undefined) {
     const named = new Set(group.aggregate.map((aggregate) => aggregate.as));
@@ -328,6 +386,7 @@ interface Reading {
   estimate: number | null;
   /** The most rows a window may skip past a place. Skip nothing until the first window says. */
   maxSkip: number;
+  pivot?: PivotReading;
 }
 
 /**
@@ -418,7 +477,16 @@ function stopped(signal: AbortSignal): Promise<never> {
  * `read` asks the server for. See the module's description.
  */
 export function tableSource(options: TableSourceOptions): TableSource {
-  const schema = tableSchema(options.columns, options.name, options.textEquality, options.grouped);
+  const schema: GridSchema = {
+    ...tableSchema(
+      options.columns,
+      options.name,
+      options.textEquality,
+      options.grouped,
+      options.pivotKeys,
+    ),
+    ...(options.only?.length ? { aggregates: options.only } : {}),
+  };
   const byName = new Map(options.columns.map((column) => [column.name, column]));
   const readings = new Map<string, Reading>();
   let made = 0;
@@ -497,13 +565,15 @@ export function tableSource(options: TableSourceOptions): TableSource {
       // An expired reading is noted where the source passes the refusal on (`ending`).
       throw sourceError(error);
     }
+    if (signal.aborted) throw signal.reason;
     reading.token = answer.reading.token;
     reading.estimate = answer.reading.estimate;
     reading.maxSkip = answer.reading.maxSkip;
-    options.onReading?.({
-      reading: answer.reading,
-      ...(answer.stop === undefined ? {} : { stop: answer.stop }),
-    });
+    if (reading === latest)
+      options.onReading?.({
+        reading: answer.reading,
+        ...(answer.stop === undefined ? {} : { stop: answer.stop }),
+      });
     return answer;
   };
 
@@ -549,8 +619,123 @@ export function tableSource(options: TableSourceOptions): TableSource {
     }
   };
 
+  /** The same bounded jumps, cancellations and short windows for every list. */
+  const page = async (
+    reading: Reading,
+    view: TableView,
+    list: List,
+    request: { offset: number; limit: number },
+    what:
+      | { part: "rows" | "groups"; parent: ViewGroupValue[] }
+      | { part: "pivot"; keys: ViewGroupValue[] },
+    signal: AbortSignal,
+  ) => {
+    // From the nearest place at or before the offset asked, skipping the rows between.
+    let from = 0;
+    for (const at of list.places.keys()) if (at <= request.offset && at > from) from = at;
+    let after = from === 0 ? null : (list.places.get(from) ?? null);
+    const results: ResultSet[] = [];
+    const groups: { rows: number[]; children: number[] } = { rows: [], children: [] };
+    let got = 0;
+    let total = list.total;
+    // Past an end already read, there is nothing to ask.
+    while (got < request.limit && !(total !== null && request.offset >= total)) {
+      // Refresh holds the view but the new reading has no places there yet. Read
+      // toward it in bounded jumps, keeping only the places until we arrive.
+      const distance = request.offset + got - from;
+      const approaching = distance > reading.maxSkip;
+      const limit = approaching ? Math.min(request.limit, distance) : request.limit - got;
+      let skip = approaching ? Math.min(reading.maxSkip, distance - limit) : distance;
+      let answer = await ask(reading, view, { ...what, after, skip, limit }, signal);
+      if (approaching && skip > 0 && answer.more && !answer.stop && answer.next === null) {
+        // A window that ties with rows skipped gives no place. Read from the place itself.
+        skip = 0;
+        answer = await ask(reading, view, { ...what, after, skip, limit }, signal);
+      }
+      const count = answer.result.rowCount;
+      if (!approaching) {
+        results.push(answer.result);
+        groups.rows.push(...(answer.groups?.rows ?? []));
+        groups.children.push(...(answer.groups?.children ?? []));
+        got += count;
+      }
+      const end = from + skip + count;
+      if (!answer.more || answer.stop !== undefined) {
+        // The list ends here, or cannot be read past here, which the page says. A window that
+        // skipped past the end found none: where the list ends is read on from the last place,
+        // as scrolling there would read it.
+        if (what.part === "pivot") {
+          if (answer.stop && end < (list.total ?? 0)) throw refuse("window-refused", answer.stop);
+          break;
+        }
+        total =
+          count === 0 && skip > 0 && answer.stop === undefined
+            ? await endOf(reading, view, { ...what, list, from, after }, signal)
+            : end;
+        break;
+      }
+      if (answer.next !== null) {
+        list.places.set(end, answer.next);
+        from = end;
+        after = answer.next;
+      } else if (approaching) {
+        throw refuse("invalid-response", "The server gave no place to read on from.");
+      }
+      if (count === 0) {
+        throw refuse("invalid-response", "The server answered a window with no rows and more.");
+      }
+    }
+    if (total !== null && list.total === null) list.total = total;
+
+    return { results, groups, got, total };
+  };
+
   return {
     schema,
+    single: (row, across) => latest?.pivot?.single(row, across),
+    async pivot(request, signal) {
+      let started: string | undefined;
+      try {
+        if (
+          !Number.isSafeInteger(request.offset) ||
+          request.offset < 0 ||
+          !Number.isSafeInteger(request.limit) ||
+          request.limit <= 0
+        )
+          throw refuse("invalid-query", "Choose a valid window of rows.");
+        let query: typeof request.query;
+        try {
+          query = validateGridQuery(request.query, schema);
+        } catch {
+          throw refuse("invalid-query", "This pivot cannot be read with these settings.");
+        }
+        const [snapshot, reading] = opened(request.snapshot);
+        if (request.snapshot === null) started = snapshot;
+        const view = viewOfQuery(query, undefined, byName);
+        if (!view.pivot) throw refuse("invalid-query", "Choose a pivot.");
+        reading.pivot ??= await openPivot(view.pivot, schema, (window) =>
+          ask(reading, view, window, signal),
+        );
+        const held = reading.pivot;
+        const limit = Math.min(request.limit, Math.max(0, held.list.total - request.offset));
+        const { results, got } = await page(
+          reading,
+          view,
+          held.list,
+          { offset: request.offset, limit },
+          { part: "pivot", keys: held.keys },
+          signal,
+        );
+        if (got !== limit)
+          throw refuse("snapshot-expired", "The rows of this pivot changed. Refresh the table.");
+        return pivotPage(request, snapshot, held, results);
+      } catch (error) {
+        // The grid can only release a snapshot it received.
+        if (started !== undefined) readings.delete(started);
+        if (signal.aborted) throw signal.reason;
+        throw ending(error);
+      }
+    },
     freshen() {
       freshen = true;
       ended = false;
@@ -573,58 +758,14 @@ export function tableSource(options: TableSourceOptions): TableSource {
           reading.lists.set(key, list);
         }
 
-        // From the nearest place at or before the offset asked, skipping the rows between.
-        let from = 0;
-        for (const at of list.places.keys()) if (at <= request.offset && at > from) from = at;
-        let after = from === 0 ? null : (list.places.get(from) ?? null);
-        const results: ResultSet[] = [];
-        const groups: { rows: number[]; children: number[] } = { rows: [], children: [] };
-        let got = 0;
-        let total = list.total;
-        // Past an end already read, there is nothing to ask.
-        while (got < request.limit && !(total !== null && request.offset >= total)) {
-          // Refresh holds the view but the new reading has no places there yet. Read
-          // toward it in bounded jumps, keeping only the places until we arrive.
-          const distance = request.offset + got - from;
-          const approaching = distance > reading.maxSkip;
-          const limit = approaching ? Math.min(request.limit, distance) : request.limit - got;
-          let skip = approaching ? Math.min(reading.maxSkip, distance - limit) : distance;
-          let answer = await ask(reading, view, { part, parent, after, skip, limit }, signal);
-          if (approaching && skip > 0 && answer.more && !answer.stop && answer.next === null) {
-            // A window that ties with rows skipped gives no place. Read from the place itself.
-            skip = 0;
-            answer = await ask(reading, view, { part, parent, after, skip, limit }, signal);
-          }
-          const count = answer.result.rowCount;
-          if (!approaching) {
-            results.push(answer.result);
-            groups.rows.push(...(answer.groups?.rows ?? []));
-            groups.children.push(...(answer.groups?.children ?? []));
-            got += count;
-          }
-          const end = from + skip + count;
-          if (!answer.more || answer.stop !== undefined) {
-            // The list ends here, or cannot be read past here, which the page says. A window that
-            // skipped past the end found none: where the list ends is read on from the last place,
-            // as scrolling there would read it.
-            total =
-              count === 0 && skip > 0 && answer.stop === undefined
-                ? await endOf(reading, view, { part, parent, list, from, after }, signal)
-                : end;
-            break;
-          }
-          if (answer.next !== null) {
-            list.places.set(end, answer.next);
-            from = end;
-            after = answer.next;
-          } else if (approaching) {
-            throw refuse("invalid-response", "The server gave no place to read on from.");
-          }
-          if (count === 0) {
-            throw refuse("invalid-response", "The server answered a window with no rows and more.");
-          }
-        }
-        if (total !== null && list.total === null) list.total = total;
+        const { results, groups, got, total } = await page(
+          reading,
+          view,
+          list,
+          request,
+          { part, parent },
+          signal,
+        );
         const base = {
           revision: request.revision,
           snapshot,
@@ -982,16 +1123,6 @@ export function remoteGridModelOptions(
   };
 }
 
-/**
- * A number as a click stands for it: the double where it is the number
- * itself, else the digits the window gave (a decimal no double holds, or a
- * whole number past 2^53).
- */
-function clickedNumber(value: number, digits: string | null | undefined): number | string {
-  if (typeof digits !== "string") return value;
-  return Math.abs(value) > Number.MAX_SAFE_INTEGER || digitsOf(value) !== digits ? digits : value;
-}
-
 /** What a click reads of a remote grid's model. */
 interface ClickedGrid {
   readonly rowCount: number;
@@ -1048,4 +1179,45 @@ export function remoteCellClick(
     return undefined;
   }
   return { kind: "row", values, column: at.column };
+}
+
+/** The same groupings, measures, labels, widths and formats as the bounded drawing. */
+export function remotePivotModelOptions(
+  drawing: PivotDrawing,
+  source: TableSource,
+  options: {
+    sort?: readonly GridPivotSort[] | undefined;
+    messages?: GridMessages | undefined;
+  } = {},
+): RemotePivotModelOptions {
+  const apart = new Set(drawing.apart?.map((each) => each.column));
+  return {
+    source,
+    query: {
+      pivot: {
+        by: [drawing.rows],
+        across: drawing.pivot,
+        maxKeys: VIEW_PIVOT_KEYS,
+        aggregate: drawing.measures.map(({ column }) =>
+          apart.has(column) ? { aggregate: column } : { op: "sum", field: column, as: column },
+        ),
+        totals: drawing.totals && !apart.size,
+        ...(options.sort?.length ? { sort: options.sort } : {}),
+      },
+    },
+    fields: remoteFieldRules(drawing.sourceFields ?? drawing.fields, source.schema.fields),
+    rowColumns: {
+      [drawing.rows]: drawing.rowsWidth === undefined ? {} : { width: drawing.rowsWidth },
+    },
+    aggregates: Object.fromEntries(
+      drawing.measures.map(({ column, title, width }) => [
+        column,
+        { title, ...(width ? { width } : {}) },
+      ]),
+    ),
+    timeZone: drawing.timeZone,
+    locale: drawing.locale,
+    blockSize: 512,
+    messages: options.messages,
+  };
 }

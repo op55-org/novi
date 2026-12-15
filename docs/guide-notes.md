@@ -68,8 +68,17 @@ the screen they belong to.
   nested list): to put a variable in a nested list, leave a blank between
   its brackets, `[ [{{a}}, 2] ]`. The editor marks the brackets it reads as
   such a clause.
-- A result is cut short at a limit ("Showing the first 2,000 rows"). To see
-  less, add a filter or a summary to narrow the question.
+- A result can be cut short at a limit ("Showing the first 2,000 rows").
+  Where a table or pivot reads on, scroll for the rest. Click a heading
+  to sort every row. Refresh picks up changes, including new columns
+  across a pivot. The line under it says when it was opened.
+- A pivot that reads on shows up to 64 values across in database order.
+  Totals include all values, even those left out. They appear only when
+  every measure adds up. For other measures a cell with several values
+  stays blank. Use a filter to see a smaller set. Text or yes and no in
+  the cells keeps the pivot to the rows the question returned.
+- Download gives the rows of the question. To copy one pivot cell, focus
+  it and press Ctrl+C (Command+C on a Mac).
 - Joins, custom columns, and filters written as expressions are read in the
   sentence but cannot yet be changed in it; they can be removed.
 - Stopping a run leaves no answer, or keeps the answer from before the last

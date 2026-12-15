@@ -329,7 +329,14 @@ function resultValue(
   value: string | number | null,
 ): string | number | boolean | null {
   if (value === null) return null;
-  if (typeof value === "string" && carriedAsDigits(column)) return canonicalDigits(value) ?? value;
+  if (
+    typeof value === "string" &&
+    isNumber(column) &&
+    (carriedAsDigits(column) ||
+      Math.abs(Number(value)) > Number.MAX_SAFE_INTEGER ||
+      column.baseType === "decimal")
+  )
+    return canonicalDigits(value) ?? value;
   // A number or time a chart drew as names (`withNames`) is keyed by its digits.
   if (typeof value === "string" && (isNumber(column) || isTemporal(column))) {
     const number = Number(value);

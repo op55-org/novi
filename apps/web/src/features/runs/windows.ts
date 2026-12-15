@@ -13,7 +13,7 @@ import { runStream } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import type { TableReads } from "../visualization/contracts.ts";
 import type { KeptView } from "../visualization/keptView.ts";
-import { runError } from "./events.ts";
+import { type RunPhase, runError, runPhaseAfter } from "./events.ts";
 
 /**
  * Reading a table a window at a time ("Large tables" in the architecture):
@@ -74,8 +74,8 @@ export function tableReads(
 ): TableReads {
   return {
     key: JSON.stringify([target, answerKey]),
-    read: (ask, signal) =>
-      readWindow(target, ask, signal).catch((error: unknown) => {
+    read: (ask, signal, onPhase) =>
+      readWindow(target, ask, signal, onPhase).catch((error: unknown) => {
         if (!signal.aborted) onFailure?.(error);
         throw error;
       }),
@@ -94,6 +94,7 @@ export async function readWindow(
   target: WindowTarget,
   ask: WindowAsk,
   signal: AbortSignal,
+  onPhase?: (phase: RunPhase | null) => void,
 ): Promise<ViewWindowAnswer> {
   const shape = {
     view: ask.view,
@@ -130,9 +131,15 @@ export async function readWindow(
   }
   // What the stream said, filled in by its events.
   const got: { result?: ResultSet; answer?: ViewWindowAnswer; failure?: NoviError } = {};
+  let phase: RunPhase | null = null;
   await runStream(url, body, {
     signal,
     onEvent: (event) => {
+      const next = runPhaseAfter(event, phase);
+      if (next !== phase && !signal.aborted) {
+        phase = next;
+        onPhase?.(phase);
+      }
       if (event.type === "result" && event.key === undefined) got.result = event.result;
       else if (event.type === "error" && event.key === undefined) got.failure = runError(event);
       else if (event.type === "window" && got.result !== undefined) {

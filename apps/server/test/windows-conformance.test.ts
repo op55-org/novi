@@ -43,7 +43,7 @@ import { createTestServer, type TestClient, type TestServer } from "./support/se
  * | The check of a source's own text order and equality (`labels`) | It filters by each group's key (`==`), which the source refuses. |
  * | Every step grouping by a time's calendar bucket or a number's bin, or naming the zone or week start that shape them | The database groups a table by its columns' values only; buckets and bins are not read in it yet (architecture, "Large tables"). |
  * | Every `insert` step | A database queried where it is keeps no snapshot: a reading of it is at most its cache lifetime, and a window not yet read reads the rows as they are then (architecture, "Large tables"). |
- * | Pivot steps | Herceg skips them: the source reads no pivot. |
+ * | Pivots by several keys down | Only one grouping down is offered. |
  */
 
 /** A fixture without the steps left out (above). */
@@ -53,6 +53,12 @@ function applying(fixture: SourceFixture): SourceFixture {
     steps: fixture.steps.filter((step) => {
       if ("insert" in step || "labels" in step) return false;
       const query = step.query;
+      if (
+        "pivot" in query &&
+        query.pivot &&
+        (typeof query.pivot.across !== "string" || query.pivot.by.length > 1)
+      )
+        return false;
       if (query.filter !== undefined) return false;
       if (query.timeZone !== undefined || query.weekStart !== undefined) return false;
       return !("group" in query && (query.group?.by ?? []).some((by) => typeof by !== "string"));
@@ -110,6 +116,10 @@ beforeAll(async () => {
       );
     }
   });
+  db.exec("CREATE TABLE orders (customer INTEGER, product TEXT, amount INTEGER)");
+  const order = db.prepare("INSERT INTO orders VALUES (?, ?, ?)");
+  order.run(1, "A", 2);
+  order.run(2, "B", 3);
   db.close();
   server = await createTestServer({ engines: [{ driver: sqliteDriver(), dialect: sqlite }] });
   admin = await server.setupAdmin();
@@ -182,9 +192,73 @@ describe("Herceg's conformance fixtures against a table that reads on", () => {
       FIXTURES,
     );
     expect(report.failures).toEqual([]);
-    expect(report.checked).toBeGreaterThan(0);
+    expect(report.checked).toBe(32);
     console.info(
       `Herceg's conformance: ${report.checked} checked, ${report.notApplicable} not applying, ${report.skipped} skipped.`,
     );
   });
+});
+
+it("one pivot reading keeps its keys and totals across a live insert", async () => {
+  const query: StructuredQuery = {
+    type: "structured",
+    version: 1,
+    datasourceId,
+    source: { type: "table", schema: null, table: "orders" },
+    stages: [{}],
+  };
+  const whole = await runEvents(admin, runRoutes.adHoc, { body: { query } });
+  const result = whole.find((event) => event.type === "result");
+  if (result?.type !== "result") throw new Error("No orders");
+  const parts: string[] = [];
+  const source = tableSource({
+    columns: result.result.columns,
+    read: async (ask) => {
+      parts.push(ask.window.part);
+      return answered(
+        await runEvents(admin, runRoutes.queryWindow, { body: { query, ...ask, fresh: true } }),
+      );
+    },
+  });
+  if (!source.pivot) throw new Error("No pivot");
+  const read = (snapshot: string | null, offset: number) =>
+    source.pivot?.(
+      {
+        query: {
+          version: 1,
+          source: "answer",
+          pivot: {
+            by: ["customer"],
+            across: "product",
+            aggregate: [{ field: "amount", op: "sum", as: "amount" }],
+            totals: true,
+          },
+        },
+        schemaVersion: source.schema.version,
+        revision: 1,
+        snapshot,
+        limit: 1,
+        offset,
+      },
+      new AbortController().signal,
+    );
+  const first = await read(null, 0);
+  if (!first) throw new Error("No pivot");
+  expect(first.across).toEqual(["A", "B"]);
+  expect(first.grandTotal).toEqual([5]);
+  const db = new DatabaseSync(join(dir, "fixtures.sqlite"));
+  try {
+    db.prepare("INSERT INTO orders VALUES (?, ?, ?)").run(2, "C", 10);
+  } finally {
+    db.close();
+  }
+  const second = await read(first.snapshot, 1);
+  expect(second?.across).toEqual(first.across);
+  expect(second?.columnTotals).toEqual(first.columnTotals);
+  expect(second?.grandTotal).toEqual(first.grandTotal);
+  expect(second?.rows[0]?.rowTotals).toEqual([13]);
+  expect(parts).toEqual(["across", "totals", "pivot", "pivot"]);
+  const fresh = await read(null, 0);
+  expect(fresh?.across).toEqual(["A", "B", "C"]);
+  expect(fresh?.grandTotal).toEqual([15]);
 });

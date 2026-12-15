@@ -3615,10 +3615,9 @@ before it answers (`apps/server/src/db/sort-keys.ts`).
 - The limits in [Running a query](#running-a-query) cap what any one
   answer may hold. Larger answers are not a larger limit: a table the
   limit cut reads on a window at a time, each window a run
-  ([Large tables](#large-tables)); a pivot has a limit on cells and
-  groups the bounded result in the browser (grouping it in the database
-  is planned, as is bucketing a long series to its chart); all rows are a
-  download.
+  ([Large tables](#large-tables)). A pivot groups in the database too,
+  bounding the number of columns across. Downloads list the answer's
+  rows. Bucketing a long series to its chart is planned.
   A binary encoding of result columns comes with the first of these that
   needs it.
 - More people are served by more servers on one application database;
@@ -3715,6 +3714,37 @@ it ran (`readsOnOf`, from the query library's `readingOrder`).
 | A dashboard's card being edited, or out of date with its question | From the answer. |
 | Of a public link or a future signed embed | From the answer: neither has a window route. |
 
+**Which pivots read on**
+
+A complete answer uses the local pivot without another statement. On
+the question page, a dashboard card and the card opened large, the
+same decision that opens a table's reading uses the drawing's
+`reading.allowed`. The pivot takes the answer's refusal for `limited`,
+`language` and `several-sources` in the same words. It can read on for
+`no-order` and `unsortable` because its own groups have an order, provided
+the chosen axes and measures can be read. Text and yes-or-no measures
+keep the pivot local, with an explanation beside the cut. Editing a
+card, a card out of date, a public link and a mailed report all use the
+bounded answer. A window is unavailable through an agent's tools.
+
+The remote grid (`createRemotePivotModel`, `createRemotePivotGrid`)
+shows keys in database order, with missing last, instead of first
+appearance. Whole numbers and exact decimals on the axes use their
+digits as labels so neighbouring keys stay distinct. Named aggregates
+can give a number or a time. A cell holding several different values
+of a non-additive measure is blank where the local pivot says "Several
+values". The pivot says what differs once. The grid says how many
+keys across are shown when it leaves any out and, with total columns,
+that totals include them all.
+
+The page keeps the pivot's sort with its axes and measures as it keeps
+a table's view. A heading sorts the groups in the database. A row label
+or a cell in a total column stands for the key down. A shared cell stands
+for both keys. A cell of one record stands for its measure with its
+groupings in a summary. An absent cell or totals row offers no drill.
+The grid can copy a loaded cell. Novi offers no separate pivot export.
+Downloading still gives the question's rows in the question's order.
+
 An engine says what it can do in its own files: it writes an offset
 (`Dialect.offset`), it reads a table in its key's order at no cost
 (`Dialect.freeOrder`), its order of text is total
@@ -3726,8 +3756,8 @@ The contract is `core`'s `view.ts` and `reading.ts`.
 
 | Part | Holds |
 | --- | --- |
-| View (`TableView`, `version` 1) | `sort`: columns of the result, each ascending or descending, missing values last. `groups`: levels (`by`), each a grouping with a kind (`value`, a column's values as shown; a time's `bucket` and a number's `bin` are to come, in the words of `time.ts` and `bins.ts`), aggregates by name, and the groups' order. `totals`: aggregates by name. An aggregate is how many rows, or `count`, `sum`, `avg`, `min`, or `max` of a column; an aggregation of the question's own by its name (an average, a distinct count, recomputed from the rows it was made of) is to come. |
-| Window (`ViewWindow`) | `rows` or `groups`, of the whole answer or of an open group (`parent`, its groupings' values), from the top or `after` a place the server gave, skipping `skip`, at most `limit` (10,000, and the run's own limits); or `totals`. |
+| View (`TableView`, `version` 1) | `sort`: columns of the result, each ascending or descending, missing values last. `groups`: levels (`by`), each a grouping with a kind (`value`, a column's values as shown; a time's `bucket` and a number's `bin` are to come, in the words of `time.ts` and `bins.ts`), aggregates by name, and the groups' order. `totals`: aggregates by name. A `pivot` has its own groupings, aggregates (including `only`), totals, sort and column bound. An aggregate is how many rows, or `count`, `sum`, `avg`, `min`, or `max` of a column; an aggregation of the question's own by its name (an average, a distinct count, recomputed from the rows it was made of) is to come. |
+| Window (`ViewWindow`) | `rows` or `groups`, of the whole answer or of an open group (`parent`, its groupings' values), from the top or `after` a place the server gave, skipping `skip`, at most `limit` (10,000, and the run's own limits); or `totals`. A pivot reads `across`, `totals` and `pivot`, carrying the ordered keys across. |
 | Reading (`ViewReading`) | The windows of one answer, read one after another: a token the server seals, when the reading began, when a synced source's copy was taken, the engine's estimate of the rows, and the most rows a window may skip past a place (`maxSkip`, the server's `NOVI_TABLE_MAX_SKIP_ROWS`). |
 | Answer | The window's rows as a result set (for groups, the grouping and the aggregates; for totals, one row), then where it leaves its list (`ViewWindowEnd`): whether more follow (`more`), the place the next window starts after (`next`), why the list cannot be read on past it (`stop`), and for groups each group's rows and how many rows or groups opening it lists. |
 
@@ -4151,6 +4181,51 @@ server to the rows they select.
 - Every value, a place's included, is a bound parameter; every identifier
   is quoted by the dialect.
 
+**A pivot's statements**
+
+A view can describe a pivot in place of the table's groups, sort and
+totals. It names one grouping down, one across, up to six aggregates and
+the totals to show, the order and bound across (up to 64 values), and
+an order by keys down, cells at specific keys across, or totals. Version
+1 remains unambiguous. A reader without this option rejects the extra
+field in the strict view, and a view without it keeps its meaning.
+
+Each part is a structured query over the question (`windowQuery`). The
+question itself can be in SQL. It runs with the same access, policies,
+turns, limits, cache, cancellation and logging as a window of rows.
+For both tables and pivots, the footer shows a wait or a running
+statement when the server reports one. A wait stays visible until
+every window waiting either gets its turn or ends. A restarted engine
+gives the server's message and Retry, as for other failed queries.
+
+- `across` groups by the across key and takes the first keys in order.
+  Missing is a key of its own on either axis and sorts last.
+- `totals` counts distinct keys on each axis, including missing. For a
+  totals row it computes the measures for each key across. The grand
+  total includes every key, even those past the bound.
+- `pivot` groups by the down key. Each cell counts its records and
+  aggregates the values matching its bound key. Zero records means an
+  absent cell. A total column aggregates all records of the row. The
+  requested sort is followed by the key down to settle ties. A place
+  holds those values and skips the equal row as for a table.
+
+The inputs are the values of the answer. Text groups by its exact bytes,
+times by epoch millisecond, exact decimals by value before projecting
+their digits. A sum adds the non-missing values. The named aggregate
+`only` compares the minimum and maximum of the non-missing values and
+gives their common value if they agree, otherwise nothing. No totals are
+asked when a measure does not add up.
+
+The source holds the keys across and the totals and counts once per
+reading. The server seals a digest of the pivot and ordered keys into
+the reading. If a limit cuts a page of keys before the bound, the digest
+also binds the next place. Every later window must present those same
+keys. The page retains counts of zero, one or several records per cell
+for clicks, bounded to 32 blocks. A live insert cannot add a heading or
+change a totals row already read. Rows read later can include that record
+in their own total. A changed result that no longer fits the reading
+asks for Refresh. Refresh starts over, including the headings and totals.
+
 **Herceg's conformance**
 
 The table's source declares what the database does otherwise than
@@ -4164,24 +4239,25 @@ limit cut carries (`ResultSet.textEquality`); and no infinities
 `apps/server/test/windows-conformance.test.ts` runs Herceg's fixtures for
 a remote source (`herceg/grid/conformance`) against that source, reading
 through the query window route of a test server on SQLite. Of their 107
-steps, 24 are checked, and pass; 8 do not apply, since they assume UTF-16
-order or infinities; 21 are pivot steps, which Herceg skips; and 54 are
-left out:
+steps, 32 pass, 8 assume UTF-16 order or infinities and do not apply,
+and 67 are left out. The 26 pivot requests account for 8 passes (two
+sets of cells and six invalid requests), one UTF-16 order assumption
+and 17 omissions (11 bucket requests, five with several keys down,
+one with a header filter).
 
 | Left out | Why |
 | --- | --- |
 | Steps that filter | A table is filtered by the page's filters; the source refuses a filter of the grid's (`unsupported-query`). |
 | The check of a source's own text order and equality | It filters by each group's key, which the source refuses: Herceg's fixtures do not check the order and equality the source declares. |
 | Steps grouping by a time's bucket or a number's bin, or naming the zone or week start that shape them | The database groups a table by its columns' values only (below); the source refuses buckets and bins. |
+| Pivots with several keys down | The view has one grouping down. |
 | Steps that insert rows | They expect a snapshot to hide rows added after it; a reading of a live database claims no such thing (What a snapshot is, above). |
 
 **Not in this piece**
 
-- Pivots, and groups by a time's bucket or a number's bin, in the
-  database. The view leaves room for both (grouping kinds, aggregates by
-  name, a version), and the build of Herceg Novi vendors has both
-  (`createRemotePivotModel`, buckets and bins in a remote grid's groups);
-  the table's source refuses them until they are taken up.
+- Groups by a time's bucket or a number's bin, including a pivot's axes.
+- Several keys down, and a pivot computing a question's own measures
+  again from their input rows, such as averages and distinct counts.
 - A combined question over several data sources, public links, and signed
   embeds: their tables stay bounded.
 - Filtering in a table's headers, beyond the page's filters and drills.
@@ -4212,6 +4288,34 @@ ClickHouse's rows read by its own account.
 | Totals: count, sum, average, earliest, latest | 1.2 s | 27 ms | | 193 ms |
 | Count alone | 551 ms | 0.5 ms | | 1.6 ms (from its parts' counts) |
 | A stage over the question, by the key: first / after a place 1 million deep / offset 1 million | 0.5 / 0.6 / 66 ms | 2.4 / 3.5 / 7.1 ms | | 1.8 / 1.9 / 22 ms |
+
+Pivot statements on 50 million rows, in milliseconds. Each number is
+the median of three runs after one warm-up, including the result read,
+without the application cache. The question sums the double by a key
+and the UTC month of the time (12 months). The key is the text column
+(100 values) or the whole number (id modulo 1,000,000). The pivot sums
+the answer by that key down and month across. Both totals are on.
+DuckDB used four threads in id order. ClickHouse used a MergeTree in
+id order. PostgreSQL used its primary key index and default work memory.
+
+| Key and window | PostgreSQL 17 | DuckDB | ClickHouse |
+| --- | ---: | ---: | ---: |
+| Text, keys across | 2,847 | 97 | 182 |
+| First 32 | 2,833 | 115 | 205 |
+| After g70 | 1,607 | 87 | 148 |
+| By January descending | 3,141 | 128 | 226 |
+| Counts and totals | 2,795 | 119 | 214 |
+| Whole number, keys across | 15,778 | 976 | 342 |
+| First 128 | 7,459 | 1,484 | 1,030 |
+| After 899,999 | 928 | 175 | 113 |
+| By January descending | 85,616 | 1,489 | 967 |
+| Counts and totals | 33,206 | 1,605 | 652 |
+
+A place on the grouping key can narrow the input before grouping. A
+sort by a cell or a total can cost the whole grouping on every window.
+The same time and memory limits apply. A window the data source cannot
+reach is refused in the table's words, with the same advice to scroll
+from the rows above, sort the other way, or filter.
 
 A window of 2,000 rows by the column no index serves took 1.1 s on
 PostgreSQL and 321 ms on ClickHouse, against 1.6 s and 185 ms for 128:
@@ -4694,7 +4798,7 @@ worse than no chart.
 | A missing measure | Never zero (below). |
 | A number that cannot be drawn: infinite; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
 | Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
-| Rows sharing a pivot's cell, of a measure that does not add up | The cell says "Several values" and is counted ("2 rows share a cell, and values of Average cannot be combined"). |
+| Rows sharing a pivot's cell, of a measure that does not add up | In a local pivot the cell says "Several values" and is counted ("2 rows share a cell, and values of Average cannot be combined"). |
 | A latitude or a longitude that no place has (beyond 90° or 180°) | Not drawn, and counted ("1 row has a Latitude that no place has and is not shown"). |
 | A place near a pole | Drawn. Beyond 80° from the equator the map uses Equal Earth with country outlines. A regional view without tiles also needs room for its whole margin inside that band to use Mercator. The view fits the points drawn and never collapses. |
 | Rows past an end a person set for a value axis (a chart's, a scatter's), or for a dial | Drawn to the edge and cut off, or not drawn where a mark has no length (a point), and counted in the same words everywhere ("go past the ends set for the axis"; a dial's ends are its own: "set for the dial"). An end left open comes from what is drawn: the stacks' extents for a stack, the values above zero on a logarithmic axis. An end the scale cannot have (zero or below on a logarithmic axis, ends that do not rise) is not used, and the chart says so beside it. |
@@ -6458,7 +6562,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
   is out of date a header does nothing. A table's grid model sorts nothing
   by itself (Herceg's `sortMode: "manual"`): a header click asks, and the
   page or the table answers, so one model serves both through a change of
-  who decides, keeping its scroll. A pivot's headers sort its rows.
+  who decides, keeping its scroll. A pivot's headers sort its rows, in the database where it reads on.
 - Development builds have galleries at `/dev/ui` (every component in every
   state) and `/dev/visualizations` (every visualization at card and page
   size, awkward results, every state, and timings of large results).

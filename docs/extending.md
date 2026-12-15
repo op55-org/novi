@@ -304,6 +304,14 @@ the input:
 | `tile` | A number, a trend, or a progress bar | Novi |
 | `element` | Anything else: the visualization draws itself | Its renderer (below) |
 
+A grid or pivot drawing may supply `reading` for an answer the row
+limit cut. Set `allowed` from `result.readsOn` and the requirements of
+the drawing, and `notice` to what differs while reading. The page
+decides whether it has a window route and a current answer. Keep the
+bounded drawing usable without a route. The source, refusals and
+translation of a grid query to a view live in `packages/viz`. See
+[Large tables](architecture.md#large-tables).
+
 ### What a click stands for
 
 Every kind reports clicks through the page's one callback as values of the

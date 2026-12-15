@@ -10,6 +10,7 @@ import {
   runRoutes,
   SQL_LANGUAGE,
   type TableView,
+  type ViewWindow,
   type ViewWindowEnd,
 } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -157,4 +158,69 @@ describe("a table sorted by exact decimals", { timeout: 120_000 }, () => {
       expect(read.rows.some((row) => row.n === 3)).toBe(true);
     }
   });
+});
+
+it("pivots exact decimal keys and only values through sealed SQL windows", async () => {
+  const a = "0.10000000000000000001";
+  const b = "0.10000000000000000002";
+  const query = decimals([
+    [1, a],
+    [2, b],
+    [3, a],
+    [4, a],
+    [4, b],
+  ]);
+  query.text = `SELECT n, d, n % 2 AS flag, TIMESTAMP '0000-01-01 00:00:00' AS ancient FROM (${query.text}) q`;
+  const run = await runResult(admin, runRoutes.adHoc, { body: { query } });
+  const pivot: NonNullable<TableView["pivot"]> = {
+    by: [{ kind: "value", column: "n" }],
+    across: { kind: "value", column: "flag" },
+    aggregates: ["d", "ancient"].map((column) => ({
+      name: column,
+      of: { kind: "column", function: "only", column },
+    })),
+    totals: { columns: false, row: false },
+    acrossOrder: "asc",
+    maxKeys: 8,
+    sort: [{ by: { kind: "cell", name: "d", across: 0 }, direction: "asc" }],
+  };
+  const window = async (part: ViewWindow, reading: string | null) => {
+    const events = await runEvents(admin, runRoutes.queryWindow, {
+      body: {
+        query,
+        columns: run.sealedColumns,
+        view: { version: 1, sort: [], pivot },
+        window: part,
+        reading,
+      },
+    });
+    const result = events.find((e) => e.type === "result");
+    const end = events.find((e) => e.type === "window");
+    if (!result || !end) throw new Error(JSON.stringify(events));
+    return { rows: resultRows(result.result), end };
+  };
+  const axis = { part: "across" as const, after: null, keys: [], limit: 8, skip: 0 };
+  const first = await window(axis, null);
+  const page = { part: "pivot" as const, keys: [0, 1], limit: 1, skip: 0, after: null };
+  let answer = await window(page, first.end.reading.token);
+  expect(answer.rows[0]).toMatchObject({ __key: 2, __c0_0: b, __c0_1: -62167219200000 });
+  const rows = [...answer.rows];
+  while (answer.end.more && rows.length < 5) {
+    expect(answer.end.next).toBeTruthy();
+    answer = await window({ ...page, after: answer.end.next }, answer.end.reading.token);
+    rows.push(...answer.rows);
+  }
+  expect(rows.map((row) => row.__key)).toEqual([2, 1, 3, 4]);
+  expect(rows[3]?.__c0_0).toBeNull();
+  pivot.across = { kind: "value", column: "d" };
+  pivot.by = [{ kind: "value", column: "flag" }];
+  pivot.aggregates = [{ name: "n", of: { kind: "column", column: "n", function: "sum" } }];
+  pivot.sort = [];
+  const keys = await window(axis, null);
+  expect(keys.rows.map((r) => r.__key)).toEqual([a, b]);
+  const sums = await window({ ...page, keys: [a, b], limit: 3 }, keys.end.reading.token);
+  expect(sums.rows).toMatchObject([
+    { __key: 0, __c0_0: 4, __c1_0: 6 },
+    { __key: 1, __c0_0: 4, __c1_0: null },
+  ]);
 });

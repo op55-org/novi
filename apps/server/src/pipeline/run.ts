@@ -131,10 +131,12 @@ import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parame
 import type { HookPoint } from "./pipeline.ts";
 import { holdsNumber, tablePolicy } from "./policies.ts";
 import {
+  checkPivotReading,
   type DownloadOrder,
   digestOf,
   expired,
   INDISTINCT,
+  keepPivotKeys,
   listOf,
   NOT_SQL,
   openColumns,
@@ -1529,6 +1531,7 @@ function compileWindow(
   };
   const reading = context.reading;
   const window = run.window;
+  checkPivotReading(reading, run);
   const list = listOf(run.view, window, order);
   let place: Place | null = null;
   if (window.part !== "totals") {
@@ -2734,6 +2737,7 @@ function answerWindow(context: RunContext, asOf: number | null): void {
     },
     need(context.result, "normalize"),
   );
+  keepPivotKeys(reading, run, answered.result, answered.end);
   context.result = answered.result;
   context.windowEnd = {
     ...answered.end,
