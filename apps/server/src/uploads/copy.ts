@@ -8,6 +8,7 @@ import { COLLECTION_TREE_LOCK } from "../db/transactions.ts";
 import { loadUserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { changed, checkSpace, expires, filePath, holdUploads, type Upload } from "./files.ts";
+import { ImpactChanged } from "./receipt.ts";
 import { checkReview } from "./review.ts";
 
 /** The ordered input of a round. Only a publish holding the claim may commit the pending change. */
@@ -173,10 +174,22 @@ export async function finishPublishedFiles(tx: Executor, source: string, failed 
 }
 
 /** End an unrecoverable request with its copy's claim. Never let a later sync apply it. */
-export async function failFiles(tx: Executor, source: string, message: string) {
+export async function failFiles(tx: Executor, source: string, message: string, error?: unknown) {
+  const receipt = error instanceof ImpactChanged ? error.receipt : undefined;
   await finishPublishedFiles(tx, source, true);
   await tx
     .update(uploads)
-    .set({ stage: "failed", error: message, expiresAt: expires })
-    .where(and(eq(uploads.source, source), eq(uploads.stage, "reading")));
+    .set({
+      stage: "failed",
+      error: message,
+      expiresAt: expires,
+      ...(receipt ? { plan: receipt.plan } : {}),
+    })
+    .where(
+      and(
+        eq(uploads.source, source),
+        eq(uploads.stage, "reading"),
+        receipt ? eq(uploads.id, receipt.id) : undefined,
+      ),
+    );
 }

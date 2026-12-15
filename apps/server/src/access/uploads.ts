@@ -27,7 +27,8 @@ import { policyProblems } from "../pipeline/policies.ts";
 import type { Services } from "../services.ts";
 import { accessFor, toDataGrant } from "./checker.ts";
 import { canSeeData, queryAccess } from "./query-access.ts";
-import { uploadUses } from "./upload-uses.ts";
+import { uploadLinks } from "./upload-links.ts";
+import { mentionsTable, uploadUses } from "./upload-uses.ts";
 
 /**
  * An agent gets no upload authority, even when acting for an administrator,
@@ -217,7 +218,8 @@ export async function uploadImpact(
   source: string,
   table: string,
   columns: string[],
-  proposed?: RelationInfo | null,
+  proposed: RelationInfo | null | undefined,
+  mode: "create" | "replace" | "append" | "remove" = "remove",
 ): Promise<UploadImpact> {
   const result: UploadImpact = {
     names: [],
@@ -228,11 +230,7 @@ export async function uploadImpact(
     columns,
     signature: "",
   };
-  if (proposed === undefined) return result;
-
-  const comparison = await uploadUses(services, db, source, table, proposed);
-  const current = comparison.current;
-  if (!current) throw new NoviError("conflict", "This table is unavailable. Open it again.");
+  if (mode === "create") return result;
   const checker = accessFor({ db }, subject);
 
   const uses: unknown[] = [];
@@ -246,6 +244,61 @@ export async function uploadImpact(
     .from(tables)
     .where(and(eq(tables.datasourceId, source), eq(tables.name, table)));
   if (!owned) throw new NoviError("conflict", "This table is unavailable. Open it again.");
+  const finish = () => {
+    result.signature = services.secrets.digest("upload-impact", JSON.stringify([owned.id, uses]));
+    return result;
+  };
+  const comparison =
+    proposed === undefined ? undefined : await uploadUses(services, db, source, table, proposed);
+  const current = comparison?.current;
+  // Only the physical table can tell a removal from a pure addition.
+  // A publication using SQL alone need not declare any of its fields.
+  const additionsOnly =
+    proposed && current && columns.every((name) => !current.columns.some((c) => c.name === name));
+  const links = await uploadLinks(
+    services,
+    db,
+    subject,
+    owned,
+    additionsOnly ? undefined : proposed,
+  );
+  if (links) {
+    result.links = links.summary;
+    uses.push(...links.identities);
+  }
+  if (mode === "append") return finish();
+  // Include every SQL revision on the source, even for same-schema
+  // replacements. A tag or a computed identifier can pick a table at run time.
+  const includeSql = async (q: typeof questions.$inferSelect) => {
+    if (q.query.type !== "native" || q.datasourceId !== source) return;
+    uses.push(["sql", q.id, q.revision]);
+    if (mentionsTable(q.query, table)) return;
+    result.possibleSql ??= { names: [], others: 0 };
+    const possible = result.possibleSql;
+    if (
+      (await checker.questionContentLevel(q)) !== "none" &&
+      canSeeData(await queryAccess({ db, engines: services.engines }, checker, q.query))
+    )
+      possible.names.push(q.name);
+    else possible.others++;
+  };
+  if (proposed === undefined) {
+    const statements = await db
+      .select()
+      .from(questions)
+      .where(
+        and(
+          isNull(questions.archivedAt),
+          eq(questions.datasourceId, source),
+          eq(questions.queryType, "native"),
+        ),
+      )
+      .orderBy(questions.id);
+    for (const q of statements) await includeSql(q);
+    return finish();
+  }
+  if (!comparison || !current)
+    throw new NoviError("conflict", "This table is unavailable. Open it again.");
   const next = new Map(proposed?.columns.map((c) => [c.name, c]));
   const changed = new Set(current.columns.filter((c) => !next.has(c.name)).map((c) => c.name));
   const types = await sourceKeyTypes(services, db, source);
@@ -349,6 +402,7 @@ export async function uploadImpact(
     }
     const ids: string[] = [];
     for (const q of level) {
+      await includeSql(q);
       const showing = byQuestion.get(q.id) ?? [];
       // Even a still-valid listing can now return a column that collides
       // with one added two questions further down the graph.
@@ -391,6 +445,5 @@ export async function uploadImpact(
         .orderBy(questions.id)
     ).filter((q) => !seen.has(q.id));
   }
-  result.signature = services.secrets.digest("upload-impact", JSON.stringify([owned.id, uses]));
-  return result;
+  return finish();
 }

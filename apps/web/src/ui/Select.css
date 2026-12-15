@@ -15,3 +15,9 @@
   color: var(--ink-2);
   cursor: default;
 }
+
+@media (pointer: coarse) {
+  .ui-select__scroll {
+    height: 44px;
+  }
+}

@@ -289,7 +289,9 @@ const KINDS: Record<AuditAction, Kind> = {
     sentence: (e) =>
       t("{who} made the public link “{label}”", {
         who: who(e),
-        label: String(e.details.label ?? ""),
+        label:
+          shownName(String(e.details.label ?? "")) +
+          (e.details.reference ? ` · ${e.details.reference}` : ""),
       }),
   },
   "public-link.publish": {
@@ -297,7 +299,9 @@ const KINDS: Record<AuditAction, Kind> = {
     sentence: (e) =>
       t("{who} published changes to the public link “{label}”", {
         who: who(e),
-        label: String(e.details.label ?? ""),
+        label:
+          shownName(String(e.details.label ?? "")) +
+          (e.details.reference ? ` · ${e.details.reference}` : ""),
       }),
   },
   "public-link.take-over": {
@@ -305,7 +309,9 @@ const KINDS: Record<AuditAction, Kind> = {
     sentence: (e) =>
       t("{who} took over the public link “{label}”", {
         who: who(e),
-        label: String(e.details.label ?? ""),
+        label:
+          shownName(String(e.details.label ?? "")) +
+          (e.details.reference ? ` · ${e.details.reference}` : ""),
       }),
   },
   "public-link.stop": {
@@ -313,7 +319,9 @@ const KINDS: Record<AuditAction, Kind> = {
     sentence: (e) =>
       t("{who} stopped sharing the public link “{label}”", {
         who: who(e),
-        label: String(e.details.label ?? ""),
+        label:
+          shownName(String(e.details.label ?? "")) +
+          (e.details.reference ? ` · ${e.details.reference}` : ""),
       }),
   },
   "public-link.settings": {

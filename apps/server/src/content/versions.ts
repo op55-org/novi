@@ -13,10 +13,11 @@ import {
   questionSnapshotSchema,
   type RestoreVersion,
 } from "@novi/core";
-import { compareVersions, type HistoryNames } from "@novi/query";
+import { compareVersions, type HistoryNames, linkDestinations } from "@novi/query";
 import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { actionsOf, requireAction } from "../access/actions.ts";
 import { type AccessChecker, unseen } from "../access/checker.ts";
+import { publishedVersions } from "../access/public-links.ts";
 import { canSeeData, queryAccess } from "../access/query-access.ts";
 import { cursorSeal, decodeCursor, encodeCursor } from "../db/pages.ts";
 import { revisions, users } from "../db/schema.ts";
@@ -199,12 +200,23 @@ export async function listHistory(
     },
     sentence: (q) => sentences.get(q) ?? null,
   };
+  const links = await publishedVersions(services.db, checker.subject, target);
   const entries = rows.slice(0, limit).map((row, i): HistoryEntry => {
     const pair = pairs[i];
+    const snapshot = snapshots[i];
     return {
       ...stamp(row),
       available: !!snapshots[i],
-      ...(pair ? compareVersions(pair.before, pair.after, names) : { changes: [], query: null }),
+      ...(snapshots[i] && links.has(row.revision) ? { links: links.get(row.revision) } : {}),
+      ...(pair
+        ? compareVersions(pair.before, pair.after, names)
+        : {
+            changes:
+              row.revision === 1 && snapshot && "cards" in snapshot
+                ? linkDestinations(snapshot.cards)
+                : [],
+            query: null,
+          }),
     };
   });
   const last = entries.at(-1);

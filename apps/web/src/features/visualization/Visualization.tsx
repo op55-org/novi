@@ -54,6 +54,8 @@ import { VisualizationSkeleton } from "./Skeleton.tsx";
 import { drawnType as drawnTypeOf, visualizationState } from "./state.ts";
 
 export interface VisualizationProps {
+  /** Keep technical errors out of public pages, including closed disclosures. */
+  visitor?: boolean;
   /** The state of the query's run, as the page knows it. The visualization never fetches. */
   run: VisualizationRun;
   /** The stored visualization: a registered id, or "auto" to choose from the result. */
@@ -146,6 +148,7 @@ export interface VisualizationProps {
  * does not draw again.
  */
 export const Visualization = memo(function Visualization({
+  visitor,
   run,
   type,
   settings,
@@ -481,7 +484,9 @@ export const Visualization = memo(function Visualization({
               size={errorSize}
               align={small ? "center" : undefined}
               title={small ? t("Could not load") : t("Novi could not load this visualization")}
-              error={failed.error}
+              description={t("Try loading the chart again.")}
+              hideDetails={visitor}
+              error={visitor ? undefined : failed.error}
               onRetry={failed.retry}
             />
           </div>
@@ -535,7 +540,9 @@ export const Visualization = memo(function Visualization({
               size={errorSize}
               align={small ? "center" : undefined}
               title={small ? t("Could not draw") : t("Novi could not draw this visualization")}
-              error={outcome.error}
+              description={t("Try refreshing the page.")}
+              hideDetails={visitor}
+              error={visitor ? undefined : outcome.error}
             />
           </div>
         );

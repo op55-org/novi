@@ -8,11 +8,14 @@ import {
   type PublicLink,
   type PublicPreview,
   publicationSchema,
+  type QueryColumn,
   tagParameter,
 } from "@novi/core";
 import {
   compareVersions,
   type HistoryNames,
+  linkDestinations,
+  outputColumns,
   queryWords,
   sameExpr,
   templateTags,
@@ -30,22 +33,23 @@ import { digestOf } from "../pipeline/readings.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import { graphTable, type SourceGraph } from "../pipeline/sources.ts";
 import type { Services } from "../services.ts";
+import { type NativeOutputs, requestOutputs } from "./outputs.ts";
+
+type Candidate = Extract<Publication, { version: 2 }>;
+type Document =
+  | Omit<Candidate, "contentHash">
+  | Omit<Extract<Publication, { version: 1 }>, "contentHash">;
 
 /**
  * The same choices determine whether Share offers a replacement and whether
  * confirmation still matches the review. The order of discovering questions
  * and sources is incidental. Card layout, filter order and tab order are not.
  */
-export function publicationChoices({
-  target,
-  dashboard,
-  questions,
-  omitted,
-  tables,
-  nativeSources,
-}: Omit<Publication, "contentHash">) {
+export function publicationChoices(document: Document) {
+  const { target, dashboard, questions, omitted, tables, nativeSources } = document;
   return {
     target,
+    ...(document.version === 2 ? { outputs: document.outputs } : {}),
     dashboard: dashboard && {
       name: dashboard.name,
       description: dashboard.description,
@@ -70,7 +74,8 @@ export function publicationChoices({
 
 /** Compare questions once each, including those reached only through another question. */
 export function reviewQueries(before: Publication | undefined, after: Publication) {
-  if (before?.contentHash === after.contentHash) return { changes: [], queries: [] };
+  if (before?.version === after.version && before.contentHash === after.contentHash)
+    return { changes: [], queries: [] };
   const prior = new Map(before?.questions.map((q) => [q.id, q]));
   const current = new Map(after.questions.map((q) => [q.id, q]));
   const sentences = new Map(
@@ -95,7 +100,7 @@ export function reviewQueries(before: Publication | undefined, after: Publicatio
           },
           names,
         ).changes
-      : [];
+      : linkDestinations(after.dashboard?.cards ?? []);
   if (before && !sameExpr(before.omitted, after.omitted))
     changes.push("Changed which cards are left out");
   if (
@@ -107,6 +112,34 @@ export function reviewQueries(before: Publication | undefined, after: Publicatio
   const text = (q: Publication["questions"][number]) => queryWords(q.snapshot, names);
   for (const q of after.questions) {
     const old = prior.get(q.id);
+    if (after.version === 2) {
+      const outputs = after.outputs[q.id] ?? [];
+      const previous = before?.version === 2 ? before.outputs[q.id] : undefined;
+      const now = new Set(outputs);
+      const then = new Set(previous);
+      const added = [...now].filter((name) => !then.has(name));
+      const removed = [...then].filter((name) => !now.has(name));
+      const title = q.snapshot.name;
+      // Output lists are sorted. A repeated name can close a card even
+      // when the set of names seen by the administrator is unchanged.
+      if (now.size !== outputs.length) {
+        const repeated = new Set(
+          outputs.filter((name, index) => index > 0 && outputs[index - 1] === name),
+        );
+        changes.push(
+          `“${title}” cannot answer because its SQL repeats ${[...repeated].join(", ")}`,
+        );
+      } else if (previous && previous.length !== then.size) {
+        changes.push(`“${title}” returns distinct column names`);
+      }
+      if (!outputs.length) changes.push(`“${title}” cannot show any columns`);
+      else if (!previous) changes.push(`Shows ${title} · ${outputs.join(", ")}`);
+      else if (added.length)
+        changes.push(
+          `Shows ${added.length === 1 ? "a column" : "columns"} added to ${title} · ${added.join(", ")}`,
+        );
+      if (removed.length) changes.push(`Stops showing columns of ${title} · ${removed.join(", ")}`);
+    }
     const difference = old && compareVersions(old.snapshot, q.snapshot, names);
     for (const word of difference?.changes ?? [])
       changes.push(
@@ -151,6 +184,7 @@ export async function publication(
   subject: UserSubject,
   target: HistoryTarget,
   link?: Pick<PublicLink, "id" | "revision">,
+  native?: NativeOutputs,
 ) {
   const { name, revision } = await publishable(services.db, subject, target);
   const checker = accessFor(services, subject);
@@ -159,6 +193,9 @@ export async function publication(
     target.kind === "dashboard" ? await dashboardSnapshot(services.db, target.id) : null;
   if (board?.version === 1)
     throw new NoviError("unsupported", "Update Novi to publish this dashboard.");
+  const remembered: Candidate["remembered"] = {};
+  const inputs: Candidate["inputs"] = {};
+  const outputs: Candidate["outputs"] = {};
   const questions = new Map<string, Publication["questions"][number]>();
   const tables = new Map<string, { datasourceId: string; name: string }>();
   const nativeSources = new Map<string, string>();
@@ -169,28 +206,35 @@ export async function publication(
     graph: SourceGraph,
     resolved: SourceGraph["root"]["resolved"],
   ) => {
-    if (!questions.has(q.id))
-      questions.set(q.id, {
-        id: q.id,
-        revision: q.revision,
-        // PublishedScope needs the remembered columns for questions built on SQL.
-        // The saved question's placement is checked live and never published.
-        snapshot: { ...questionSnapshot(q), collectionId: null, dashboardId: null },
-        sentence: querySentence(services, graph, q.query, resolved),
-      });
+    if (questions.has(q.id)) return;
+    const columns: QueryColumn[] = resolved ? outputColumns(resolved) : q.resultColumns;
+    outputs[q.id] = columns.map((c) => c.reportedName ?? c.name).sort();
+    questions.set(q.id, {
+      id: q.id,
+      revision: q.revision,
+      // PublishedScope needs the remembered columns for questions built on SQL.
+      // The saved question's placement is checked live and never published.
+      snapshot: { ...questionSnapshot(q), collectionId: null, dashboardId: null },
+      sentence: querySentence(services, graph, q.query, resolved),
+    });
   };
   const inspect = (graph: SourceGraph) => {
     for (const { row, resolved } of graph.questions.values()) remember(row, graph, resolved);
     for (const node of [graph.root, ...graph.questions.values()]) {
       for (const ref of node.reads.tables) {
         const table = graphTable(graph, ref);
-        if (table)
+        if (table) {
+          inputs[table.id] ??= table.relation.columns.map((c) => ({
+            name: c.name,
+            visible: c.visibility === "visible",
+          }));
           tables.set(table.id, {
             datasourceId: table.datasourceId,
             name: [graph.sources.get(table.datasourceId)?.name, table.schema, table.name]
               .filter(Boolean)
               .join(" · "),
           });
+        }
       }
       const query = "query" in node ? node.query : node.row.query;
       if (query.type === "native") {
@@ -199,15 +243,30 @@ export async function publication(
         nativeSources.set(source.id, source.name);
         for (const tag of query.tags) {
           const table = tag.field && source.metadata.get(tag.field);
-          if (table)
+          if (table) {
+            inputs[table.id] ??= table.relation.columns.map((c) => ({
+              name: c.name,
+              visible: c.visibility === "visible",
+            }));
             tables.set(table.id, {
               datasourceId: table.datasourceId,
               name: [source.name, table.schema, table.name].filter(Boolean).join(" · "),
             });
+          }
         }
       }
     }
   };
+  // The graph is resolved a second time with the observed SQL names. Never
+  // carry an observation to another statement or another revision of its tags.
+  if (native)
+    for (const [id, observed] of native) {
+      const stored = await scope.stored(id);
+      if (stored && sameExpr(stored.row.query, observed.query)) {
+        remembered[id] = digestOf(stored.row.resultColumns);
+        stored.row.resultColumns = observed.columns;
+      }
+    }
   const authorized = new Map<string, SourceGraph>();
   const include = async (id: string, card?: Extract<CardInput, { kind: "question" }>) => {
     let label =
@@ -259,10 +318,14 @@ export async function publication(
       questionParameters.push(parameter);
     }
   }
+  requestOutputs(questions, native);
   const document = {
     questionParameters,
     omitted,
-    version: 1,
+    version: 2,
+    inputs,
+    outputs,
+    remembered,
     target: { kind: target.kind, id: target.id },
     revision,
     dashboard: board
@@ -273,7 +336,7 @@ export async function publication(
       .map(([id, { datasourceId }]) => ({ id, datasourceId }))
       .sort((a, b) => a.id.localeCompare(b.id)),
     nativeSources: [...nativeSources.keys()].sort(),
-  } satisfies Omit<Publication, "contentHash">;
+  } satisfies Omit<Candidate, "contentHash">;
   const copy = publicationSchema.parse({
     ...document,
     contentHash: digestOf(publicationChoices(document)),

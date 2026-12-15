@@ -982,6 +982,18 @@ use **Who can upload files** on the data permissions page. Set who can
 build questions separately on **Uploaded files**. See
 [how a file becomes a table](architecture.md#uploaded-files).
 
+Check who can see the rows before replacing or appending. Anyone with
+a listed public link may see new rows. New columns need a separate review
+in **Share**. Link managers see address references. Other senders see
+counts and can ask an administrator to identify the links. Check affected
+public questions and filters before removing a table, too.
+
+Review SQL on **Uploaded files** when replacing or removing a table.
+Novi flags questions that spell its name or declare it in a field filter.
+Other SQL may build the name or take it from a variable. Novi lists these
+possibilities separately without running the SQL. A changed review needs
+a fresh preview before you can confirm.
+
 Give each record as many fields as the heading. Novi accepts one
 extra unquoted empty field at the end of a row, as in `1,North,` below
 `id,city`. A quoted empty field counts. Blank lines are skipped but count
@@ -1009,10 +1021,10 @@ It holds company data in plain files. The `uploads` subfolder holds both
 parts and original inputs needed to rebuild tables, under generated ids.
 An unused reservation lasts two minutes. Each received part and final
 assembly give a draft an hour. At most three uploads per
-person and twelve in all can be active. Leaving the upload page gives a
-draft back at once; closing its tab leaves it for the hour, and a person
-whose three places are all held by such drafts is told that their own
-uploads are unfinished and when they are cleared. Each server also limits concurrent
+person and twelve in all can be active. Cancel releases the draft.
+A reload or returning with Forward can recover a draft in its own tab.
+When ownership is uncertain, continue in this tab or leave it in the other
+one. Closing the tab leaves unused places and drafts until they expire. Each server also limits concurrent
 receivers to three per person and twelve in all, preview writers to two
 per person and four in all. A preview or file read uses a private DuckDB
 reader with a 384 MB memory setting in addition to the copy writer when
@@ -1538,10 +1550,12 @@ and messages.
    shown. If it is lost, revoke it and make another.
 3. Edits stay private until **Publish changes**. Share marks a link as
    changed when the review would show a difference, including when a
-   card can be included again or must be left out. Refreshing a question's
-   result columns or renaming a data source does not require publishing
-   again. A question built on SQL uses the columns from its latest
-   signed-in run while the saved SQL and its tags still match the copy.
+   card can be included again or must be left out. New rows can appear
+   immediately. A new column stays private even for “all fields” or
+   `SELECT *`. Review the names added to every question before publishing
+   again. Share, review and confirmation run SQL for up to one row to
+   check its outputs. Variables use defaults or sample values where needed.
+   A missing or ambiguous output may keep a card from answering.
    Run the SQL question again after a change to its output types.
    The published queries still read live sources. A cached answer can be reused for 1 minute
    (default), 5 minutes, 15 minutes or 1 hour. The selection applies even
@@ -1554,11 +1568,17 @@ and messages.
    **Make it mine** publishes the current version as you at the same
    address. Review what your access lets visitors see before confirming.
    Check the item, label, publisher, publication time, end date and
-   reuse period before taking over or stopping an address. Repeated
-   labels on the same item carry a short link reference in both the
-   list and confirmation. It cannot open the page. If someone else
+   reuse period before taking over or stopping an address. Match the
+   reference beside the label with the one shown when the address was
+   made. It stays the same through replacements and also appears in
+   Activity and History. It cannot open the page. If someone else
    changes the link, Novi refreshes the details and waits for you to
    confirm again.
+
+**Upgrading an installation with public links.** Addresses without a
+record of approved outputs close until reviewed. Find them in **Admin →
+Public links**, open each item in **Share**, check the columns and publish
+again. The address and reference stay the same.
 
 **Sites that can frame public pages** starts blank, blocking all framing.
 Enter one exact origin per line, such as `https://reports.example.org`

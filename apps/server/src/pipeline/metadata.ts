@@ -9,7 +9,7 @@ import { toRelationInfo } from "@novi/core";
 import { type ResolvedQuery, type ResolveOptions, resolve } from "@novi/query";
 import { and, asc, eq, isNull, or } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
-import { describeField } from "../datasources/metadata.ts";
+import { describeField } from "../datasources/field.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { fields, tables } from "../db/schema.ts";
@@ -174,7 +174,15 @@ export class SourceMetadata {
   /** By key; null when looked up and not found among the source's active tables. */
   readonly #loaded = new Map<string, LoadedTable | null>();
 
-  constructor(db: Executor, checker: AccessChecker, datasourceId: string) {
+  readonly #project: (id: string, relation: RelationInfo) => RelationInfo;
+
+  constructor(
+    db: Executor,
+    checker: AccessChecker,
+    datasourceId: string,
+    project: (id: string, relation: RelationInfo) => RelationInfo = (_, relation) => relation,
+  ) {
+    this.#project = project;
     this.#db = db;
     this.#checker = checker;
     this.datasourceId = datasourceId;
@@ -190,7 +198,11 @@ export class SourceMetadata {
   async preview(ref: TableRef, relation: RelationInfo | null) {
     await this.load([ref]);
     const current = this.get(ref);
-    if (current) this.#loaded.set(tableKey(ref), relation ? { ...current, relation } : null);
+    if (current)
+      this.#loaded.set(
+        tableKey(ref),
+        relation ? { ...current, relation: this.#project(current.id, relation) } : null,
+      );
   }
 
   /** Loads the active tables among `refs` that were not looked up before, with their fields. */
@@ -244,7 +256,7 @@ export class SourceMetadata {
         // Profiles are made from all rows: someone whose rows are limited is
         // not given them, so automatic bins are made without them too.
         const limited = access.rows !== "all";
-        const relation = relationOf(row, fieldRows, limited);
+        const relation = this.#project(row.id, relationOf(row, fieldRows, limited));
         this.#loaded.set(tableKey({ schema: row.schema, table: row.name }), {
           id: row.id,
           datasourceId: this.datasourceId,

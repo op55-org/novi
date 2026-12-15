@@ -4,17 +4,24 @@ import { join } from "node:path";
 import { uploadedFiles } from "@novi/connectors";
 import {
   authRoutes,
+  col,
   EVERYONE_GROUP_ID,
+  publicLinkRoutes,
+  questionRoutes,
+  ROOT_COLLECTION_ID,
   uploadRoutes as routes,
   runRoutes,
+  type StructuredQuery,
   type UploadStatus,
   userRoutes,
+  visitorRoutes,
 } from "@novi/core";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { jobs as queue } from "../src/db/schema.ts";
 import { syncedEngine } from "../src/engines.ts";
 import { CLUSTER_DATABASES, type Cluster, type Person, startCluster } from "./support/cluster.ts";
+import { answer, makeLink, sharing } from "./support/public-links.ts";
 import { runResult } from "./support/sample-world.ts";
 import { ORIGIN, TestClient } from "./support/server.ts";
 
@@ -92,7 +99,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
     const own = await reserve("admin", 0);
     expect([own.status, message(own)]).toEqual([
       429,
-      "You have uploads that are not finished. Finish or cancel one where it is open, or try again later: an unfinished upload is cleared after an hour.",
+      "Finish or cancel an upload where it is open. An unused place clears after two minutes. A draft with data clears after an hour.",
     ]);
     const refused = await another.call(routes.begin, file);
     expect([refused.status, message(refused)]).toEqual([
@@ -140,6 +147,145 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
         c.client(index, person).call(routes.confirm, { params, body: { name, token } }),
     };
   }
+  it("binds the sender to the copies reviewed, including appends, even when the saved question changes", async () => {
+    const admin = c.client(0, "admin"),
+      sender = c.client(1, "analyst");
+    await sharing(admin);
+    const name = "Consignments";
+    const made = await prepare(42, null, "analyst");
+    expect((await made.confirm(1, name)).status).toBe(200);
+    await jobs();
+    const table = (await sender.ok(routes.mine, { query: {} })).tables.find((t) => t.name === name);
+    const { source } = await admin.ok(routes.permissions, {});
+    if (!table || !source) throw Error("Missing upload");
+    expect(table.canQuery).toBe(false);
+    const query: StructuredQuery = {
+      type: "structured",
+      version: 1,
+      datasourceId: source,
+      source: { type: "table", schema: null, table: name },
+      stages: [{}],
+    };
+    const save = (label: string, query: StructuredQuery) =>
+      admin.ok(questionRoutes.create, {
+        body: { name: label, collectionId: ROOT_COLLECTION_ID, query },
+      });
+    const all = await save("Every column", query);
+    const named = await save("A private title", {
+      ...query,
+      stages: [{ fields: [col("region")] }],
+    });
+    const target = { kind: "question" as const, id: all.id };
+    const draft = await prepare(20, { id: table.id, mode: "append", revision: 1 }, "analyst");
+    const full = await makeLink(admin, target);
+    expect((await draft.confirm(1, name)).status).toBe(409);
+    const append = () =>
+      sender.ok(routes.preview, { params: { id: draft.id }, body: { header: true } });
+    const first = await append();
+    expect(first.impact.links).toMatchObject({ count: 1, references: [] });
+    const approve = (token: string) =>
+      sender.call(routes.confirm, { params: { id: draft.id }, body: { name, token } });
+    const renewal = await admin.ok(publicLinkRoutes.preview, {
+      body: { ...target, linkId: full.id },
+    });
+    await admin.ok(publicLinkRoutes.publish, {
+      params: { id: full.id },
+      body: { target, seal: renewal.seal, revision: renewal.revision, linkRevision: 1 },
+    });
+    expect((await approve(first.token)).status).toBe(409);
+    const second = await append();
+    expect((await approve(second.token)).status).toBe(200);
+    await admin.ok(publicLinkRoutes.stop, { params: { id: full.id }, body: { linkRevision: 2 } });
+    await jobs();
+    expect(await progress(draft.id, 0, "analyst")).toMatchObject({ stage: "failed" });
+    const live = await makeLink(admin, target);
+    const explicit = await makeLink(admin, { kind: "question", id: named.id });
+    await admin.ok(questionRoutes.update, {
+      params: { id: named.id },
+      body: {
+        revision: named.revision,
+        query: {
+          type: "native",
+          version: 1,
+          language: "sql",
+          text: "select 1 as n",
+          datasourceId: source,
+          tags: [],
+        },
+      },
+    });
+    const preview = async (person: Person, body: string) => {
+      const client = c.client(1, person);
+      const params = await client.ok(routes.begin, {
+        body: {
+          fileName: "data.csv",
+          size: body.length,
+          target: { mode: "replace", id: table.id, revision: 1 },
+        },
+      });
+      expect((await sendPart(1, params.id, body, person))?.status).toBe(200);
+      await client.ok(routes.finish, { params });
+      const check = await client.ok(routes.preview, { params, body: { header: true } });
+      return { params, ...check };
+    };
+    for (const who of ["admin", "analyst"] as const) {
+      const canName = who === "admin";
+      const changed = await preview(who, "n\n7");
+      const links = changed.impact.links;
+      expect(links).toMatchObject({
+        count: 2,
+        references: canName ? [live.reference, explicit.reference] : [],
+        broken: { count: 1, references: canName ? [explicit.reference] : [] },
+      });
+      if (!canName) {
+        expect(JSON.stringify(changed.impact)).not.toContain("A private title");
+        expect(changed.impact.possibleSql).toEqual({ names: [], others: 1 });
+      }
+      const client = c.client(1, who);
+      await client.ok(routes.discard, { params: changed.params });
+      const remove = await client.ok(routes.manage, { params: { id: table.id } });
+      expect(remove?.impact.links?.broken).toEqual({
+        count: 2,
+        references: canName ? [live.reference, explicit.reference] : [],
+      });
+    }
+    const directSql = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "Consignment SQL",
+        collectionId: ROOT_COLLECTION_ID,
+        query: {
+          type: "native",
+          version: 1,
+          language: "sql",
+          datasourceId: source,
+          text: "SELECT region FROM Consignments",
+          tags: [],
+        },
+      },
+    });
+    const sqlLink = await makeLink(admin, { kind: "question", id: directSql.id });
+    const possible = await makeLink(admin, { kind: "question", id: named.id });
+    const check = await preview("admin", "n\n7");
+    expect(check.impact.links?.broken.references).toEqual([explicit.reference, sqlLink.reference]);
+    expect(check.impact.links?.uncertain.references).toEqual([possible.reference]);
+    await admin.ok(routes.discard, { params: check.params });
+    const gain = await preview("analyst", "region,n,internal_note\nSouth,4,secret");
+    expect(gain.impact.links).toMatchObject({
+      count: 4,
+      broken: { count: 0 },
+      uncertain: { count: 1, references: [] },
+    });
+    await sender.ok(routes.confirm, { params: gain.params, body: { name, token: gain.token } });
+    await jobs();
+    expect((await progress(gain.params.id, 0, "analyst")).stage).toBe("done");
+    const host = c.servers[0];
+    if (!host) throw Error("Missing server");
+    const guest = new TestClient(host.novi);
+    const { publicationId } = await guest.ok(visitorRoutes.page, {}, live.options);
+    expect(await answer(guest, live, publicationId, publicationId)).toMatchObject({
+      data: [["South"], [4]],
+    });
+  }, 60000);
   it("keeps a successful file and a failed file independent across a later publication", async () => {
     const a = await prepare(10);
     expect((await a.confirm(0, "First")).status).toBe(200);
