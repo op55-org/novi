@@ -647,6 +647,76 @@ forEachEngine(({ engines, it: test }) => {
         null,
       );
 
+    test("pivots a looked-up column through the engine's exact text key", async () => {
+      for (const engine of engines) {
+        const relation = windowed(engine);
+        const rows = await rowsOf(engine, structured(questionOf(engine, relation)));
+        const d = engine.descriptor;
+        const labels = ["a", "A", "a ", "b", "B", "é"];
+        const lookup = {
+          name: "pivot_labels",
+          schema: relation.schema,
+          displayName: "Labels",
+          columns: [
+            info("code", "string", d.types.text, true),
+            info("label", "integer", d.types.integer),
+          ],
+        };
+        await engine.create(
+          lookup.name,
+          [
+            ["code", d.keys.folded ?? d.types.text],
+            ["label", d.types.integer],
+          ],
+          labels.map((label, i) => [label, i]),
+        );
+        const field = relation.columns.find((column) => column.name === "grp");
+        if (!field) throw new Error("Missing group.");
+        field.foreignKey = { schema: lookup.schema, table: lookup.name, column: "code" };
+        const resolved = resolve(
+          {
+            type: "structured",
+            version: 1,
+            datasourceId: DATASOURCE,
+            source: { type: "table", schema: relation.schema, table: relation.name },
+            stages: [{ fields: [col("label", { via: ["grp"] }), col("flag")] }],
+          },
+          { ...metadataFrom([relation, lookup]), keyTypes: engine.dialect.keyTypes },
+        );
+        expect(resolved.diagnostics).toEqual([]);
+        const question = structured(resolved);
+        const column = question.columns[0]?.name;
+        if (!column) throw new Error("Missing label.");
+        const run = pivotWindows(engine, question, {
+          by: [{ kind: "value", column }],
+          across: { kind: "value", column: "flag" },
+          maxKeys: 3,
+          acrossOrder: "asc",
+          sort: [],
+          aggregates: [{ name: "amount", of: { kind: "rows" } }],
+          totals: { row: true, columns: true },
+        });
+        const flags = [false, true, null];
+        const read = await run({ part: "pivot", keys: flags, limit: 10, after: null, skip: 0 });
+        const expected = [...labels, null].flatMap((label, i) => {
+          const group = rows.filter((row) => row[1] === label);
+          return group.length
+            ? [
+                [
+                  label === null ? null : i,
+                  ...flags.flatMap((flag) => {
+                    const count = group.filter((row) => row[7] === flag).length;
+                    return [count, count];
+                  }),
+                  group.length,
+                ],
+              ]
+            : [];
+        });
+        expect(read.rows).toEqual(expected);
+      }
+    }, 120_000);
+
     test("pivots the whole answer, with a missing key in both directions, exact single values and bound labels", async () => {
       for (const engine of engines) {
         const question = structured(questionOf(engine, windowed(engine)));
