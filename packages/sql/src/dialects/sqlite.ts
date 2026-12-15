@@ -338,7 +338,9 @@ export const sqlite: Dialect = {
     { baseType: "integer", pattern: ".*INT.*", group: "whole" },
     { baseType: "string", pattern: ".*(?:CHAR|TEXT|CLOB).*", group: "text", text: true },
     { baseType: "boolean", pattern: "BOOLEAN|BOOL|INTEGER", group: "flag" },
-    { baseType: "date", pattern: "DATE|TEXT", group: "day" },
+    { baseType: "date", pattern: "TEXT", group: "day" },
+    // ISO text can contain a time after its date. A day groups all of those readings.
+    { baseType: "date", pattern: "DATE", group: "day", losesKeyOnGrouping: true },
     {
       baseType: "datetime",
       pattern: "DATETIME|TIMESTAMP",
@@ -347,8 +349,12 @@ export const sqlite: Dialect = {
     },
   ],
   keyText: storedEquality,
-  keyEquality: (field, key, base) => {
+  keyEquality: (field, key, base, _target, sourceZone) => {
     const equal = storedEquality(field, key);
+    // Two identical invalid ISO strings are both displayed as missing.
+    if (base === "date") return sql`(${equal} AND NOVI_ISO_DAY(${key}) IS NOT NULL)`;
+    if (base === "datetime")
+      return sql`(${equal} AND NOVI_ISO_INSTANT(${key}, ${param(sourceZone, "zone")}) IS NOT NULL)`;
     return base === "float" ? sql`(${equal} AND (${key} > -9e999 AND ${key} < 9e999))` : equal;
   },
   textOrderTotal: true,

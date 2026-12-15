@@ -525,7 +525,13 @@ export interface Dialect extends RenderTarget {
     origin?: FieldOrigin,
   ) => Sql | undefined;
   /** An exact comparison that keeps an implicit conversion off the target key. */
-  keyEquality?: (left: Sql, right: Sql, field: BaseType, key: BaseType) => Sql | undefined;
+  keyEquality?: (
+    left: Sql,
+    right: Sql,
+    field: BaseType,
+    key: BaseType,
+    sourceZone: string,
+  ) => Sql | undefined;
   /** Exact equality where the order by bytes is unnecessary or unavailable. */
   keyText?: (field: Sql, key: Sql, fieldType: string, keyType: string) => Sql;
   /** Its id, as drivers name it (`postgres`, `sqlite`). */

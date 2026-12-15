@@ -74,7 +74,13 @@ export class Statement {
     });
     // One presence check rules out both missing sentinels when the stored values are equal.
     if (form === "equal") {
-      const exact = this.dialect.keyEquality?.(left, right, field.baseType, key.baseType);
+      const exact = this.dialect.keyEquality?.(
+        left,
+        right,
+        field.baseType,
+        key.baseType,
+        this.settings.sourceTimeZone,
+      );
       if (exact) return exact;
       // On a left join the target alone can be filtered before a merge join.
       const present = b?.present ?? a?.present;

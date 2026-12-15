@@ -12,6 +12,45 @@ async function labels(engine: Engine, request: ReturnType<typeof lookup>) {
 
 forEachEngine(
   ({ engines, it }) => {
+    it("leaves unreadable ISO dates and times unmatched", async () => {
+      for (const engine of engines) {
+        for (const type of ["DATE", "DATETIME"]) {
+          const rows = [
+            [1, "not a date"],
+            [2, "2026-02-30"],
+            [3, "2026-01-01"],
+          ];
+          await engine.create(
+            "refs",
+            [
+              ["id", "INTEGER"],
+              ["ref", type],
+            ],
+            rows,
+          );
+          await engine.create(
+            "targets",
+            [
+              ["label", "INTEGER"],
+              ["code", type],
+            ],
+            rows,
+          );
+          for (const explicit of [false, true]) {
+            const request = lookup(engine, type === "DATE" ? "date" : "datetime", type, explicit);
+            expect.soft(await labels(engine, request)).toEqual([
+              [1, null],
+              [2, null],
+              [3, 3],
+            ]);
+            expect.soft(request.text).toContain("NOVI_ISO_");
+          }
+          await engine.raw("DROP TABLE refs", []);
+          await engine.raw("DROP TABLE targets", []);
+        }
+      }
+    });
+
     it("compares integer and real storage without rounding past 2^53", async () => {
       for (const engine of engines) {
         // A source changes affinity after introspection. The comparison
@@ -141,6 +180,44 @@ forEachEngine(
 
 forEachEngine(
   ({ engines, it }) => {
+    it("overrides a nondeterministic ICU order on both text columns", async (context) => {
+      for (const engine of engines) {
+        if (
+          !(await engine.raw("SELECT 1 FROM pg_collation WHERE collprovider='i' LIMIT 1", []))
+            .length
+        )
+          return context.skip("PostgreSQL was built without ICU collations");
+        await engine.raw(
+          "CREATE COLLATION folded (provider=icu, locale='und-u-ks-level1', deterministic=false)",
+          [],
+        );
+        await engine.raw("CREATE TABLE refs (id integer, ref text COLLATE folded)", []);
+        await engine.raw("CREATE TABLE targets (label integer, code text COLLATE folded)", []);
+        await engine.raw("INSERT INTO refs VALUES (1, $1), (2, $2), (3, $3), (4, $4)", [
+          "A",
+          "á",
+          "a",
+          "a ",
+        ]);
+        await engine.raw("INSERT INTO targets VALUES (3, $1)", ["a"]);
+        // PGlite accepts the ICU declaration but may use binary ordering.
+        const ordinary = await engine.raw("SELECT id FROM refs JOIN targets ON ref = code", []);
+        if (!engine.inProcess) expect(ordinary.length).toBeGreaterThan(1);
+        for (const explicit of [false, true]) {
+          const request = lookup(engine, "string", "text", explicit);
+          expect(request.text).toContain('COLLATE "pg_catalog"."default"');
+          expect(await labels(engine, request)).toEqual([
+            [1, null],
+            [2, null],
+            [3, 3],
+            [4, null],
+          ]);
+        }
+        await engine.raw("DROP TABLE refs, targets", []);
+        await engine.raw("DROP COLLATION folded", []);
+      }
+    });
+
     it("leaves equal numeric sentinels unmatched and checks both bigint bounds before casting", async () => {
       for (const engine of engines) {
         const rows = [
@@ -168,7 +245,7 @@ forEachEngine(
           rows,
         );
         const same = lookup(engine, "decimal", "numeric");
-        expect(same.text).toContain("SCALE(");
+        expect.soft(same.text).toContain("SCALE(");
         expect(await labels(engine, same)).toEqual([
           [0, null],
           [1, null],
@@ -190,7 +267,7 @@ forEachEngine(
           base: "integer",
           type: "bigint",
         });
-        expect(integer.text).toContain("BETWEEN");
+        expect.soft(integer.text).toContain("BETWEEN");
         expect(await labels(engine, integer)).toEqual([
           [0, null],
           [1, null],

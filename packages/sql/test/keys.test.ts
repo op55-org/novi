@@ -124,10 +124,13 @@ function cases(d: EngineDescriptor) {
       add(fine.type, "datetime", fine.type, [midnight, value]);
     }
   }
-  const values = { time: "12:00:00", binary: "a", unknown: "1 day", json: "{}" };
+  const values = { date: day, time: "12:00:00", binary: "a", unknown: "1 day", json: "{}" };
   for (const base of Object.keys(values) as (keyof typeof values)[]) {
     const type = d.keys.other?.[base];
-    if (type) add(type, base, base === "time" || base === "binary" ? base : null, [values[base]]);
+    if (type)
+      add(type, base, base === "time" || base === "binary" || base === "date" ? base : null, [
+        values[base],
+      ]);
   }
   for (const row of rows)
     if (d.keys.none || d.keys.refused?.includes(row.base) || d.keys.refused?.includes(row.type))
@@ -235,7 +238,12 @@ forEachEngine(({ engines, descriptor: d, it }) => {
       schema: d.schema,
       columns: [
         info("label", "integer", d.types.integer),
-        ...casesOf.map((r, i) => info(r.name ?? `k${i}`, r.base, r.type)),
+        ...casesOf.map((r, i) => {
+          const field = info(r.name ?? `k${i}`, r.base, r.type);
+          if (r.base === "date" && r.type === d.keys.other?.date)
+            field.temporalStorage = "iso-text";
+          return field;
+        }),
       ],
     }));
     const [left, right] = tables;
@@ -330,7 +338,8 @@ forEachEngine(({ engines, descriptor: d, it }) => {
 
           const on = comparison(request.text);
           if (a.base === "float") expect.soft(on, name).toContain(`) AND (${r} >`);
-          if (d.keys.binaryStorage && a.base === "float") expect.soft(on, name).toContain(sql);
+          if (d.keys.binaryStorage && ["float", "date", "datetime"].includes(a.base))
+            expect.soft(on, name).toContain(sql);
           else if (on?.startsWith("((") && a.group !== "text" && !d.keys.binaryStorage) {
             expect.soft(on.startsWith(`((${sql}) AND `), name).toBe(true);
           } else expect.soft(on, name).toBe(sql);

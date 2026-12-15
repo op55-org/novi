@@ -1146,12 +1146,15 @@ questions. A grouping keeps a link only if grouping preserves the key.
 The compiler carries the original value alongside its display value
 through these steps and omits it from the final result. Unit changes,
 bins and groupings that merge distinct stored keys lose the link.
+For example, SQLite can read distinct ISO timestamps in a DATE
+column as one calendar day.
 A calculated output is marked so an explicit conversion can use the
 expression rules (`compatible`) even through another question.
 
 Missing values, including infinite PostgreSQL and DuckDB dates and
-timestamps, never match. Where equality makes one presence test enough,
-checking the target lets a left join filter it before merging. SQLite
+timestamps and unreadable SQLite ISO dates and times, never match.
+Where equality makes one presence test enough, checking the target
+lets a left join filter it before merging. SQLite
 compares the storage classes without affinity under BINARY. PostgreSQL
 overrides text collations with the deterministic database default.
 
@@ -1834,8 +1837,8 @@ can see stored references even to tables that are gone. A target named by
 a failed lookup still counts among the reads checked for access.
 When a target table or column disappears, only administrators can see
 the saved reference. Other readers get the same request to have an
-administrator check the data model as for a hidden target. A table read by id carries
-its own link issues, independent of any list. The agents' `describe_table`
+administrator check the data model as for a hidden target. A table read
+by id carries its own link issues, independent of any list. The agents' `describe_table`
 marks each visible link with `usable`.
 
 A field PATCH includes `expected`, the identity, stored type, editable

@@ -409,7 +409,8 @@
       { "baseType": "integer", "pattern": ".*INT.*", "group": "whole" },
       { "baseType": "string", "pattern": ".*(?:CHAR|TEXT|CLOB).*", "group": "text", "text": true },
       { "baseType": "boolean", "pattern": "BOOLEAN|BOOL|INTEGER", "group": "flag" },
-      { "baseType": "date", "pattern": "DATE|TEXT", "group": "day" },
+      { "baseType": "date", "pattern": "TEXT", "group": "day" },
+      { "baseType": "date", "pattern": "DATE", "group": "day", "losesKeyOnGrouping": true },
       {
         "baseType": "datetime",
         "pattern": "DATETIME|TIMESTAMP",
