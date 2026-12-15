@@ -154,7 +154,7 @@ import {
   windowOrder,
   writtenStatement,
 } from "./readings.ts";
-import { type Attempt, readied, WaitBudget, withRoom } from "./room.ts";
+import { type Attempt, readied, withRoom } from "./room.ts";
 import type { QueryScope } from "./scope.ts";
 import { DEFAULT_STATEMENT_LIMIT, type WorkClass } from "./shares.ts";
 import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
@@ -768,6 +768,7 @@ export async function openDownload(env: RunEnvironment, spec: RunSpec): Promise<
       const waitStarted = Date.now();
       const place = await gate.enter(admission(context), {
         signal,
+        waitUntil: context.turnBy,
         pause: () => {
           const from = Date.now();
           return () => {
@@ -2262,7 +2263,7 @@ async function executeStatement(
           person,
           cap: resultRoomCap(limits),
           signal,
-          budget: new WaitBudget(limits.queueWaitMs),
+          budget: release.turns,
           deadline: () => context.deadline,
           turnBy: context.turnBy,
           turns: release.turns,

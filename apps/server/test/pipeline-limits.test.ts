@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { type Admission, RunGate } from "../src/pipeline/limits.ts";
 import {
   allocate,
@@ -56,6 +56,33 @@ async function settled(promise: Promise<unknown>): Promise<boolean> {
 }
 
 describe("the run gate", () => {
+  it.each(["question", "download", "maintenance"] as const)(
+    "spends its wait just once across two source queues (%s)",
+    async (workClass) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      try {
+        const gate = gateOf({ queueWaitMs: 1000 });
+        const take = (who: string) =>
+          gate.enter(run(who, workClass === "question" ? 1 : 2, workClass), { signal: signal() });
+        const first = await take("first");
+        const pending = take("reader");
+        await vi.advanceTimersByTimeAsync(800);
+        first();
+        const reader = await pending;
+        reader.giveBack();
+        const second = await take("second");
+        const retry = expect(reader.take(signal())).rejects.toMatchObject({ code: "rate-limited" });
+        await vi.advanceTimersByTimeAsync(800);
+        second();
+        await retry;
+        reader();
+        expect(gate.running("source:shop") + gate.waiting("source:shop")).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("lets someone else in while one person's runs wait for that person's place", async () => {
     const gate = gateOf();
     const first = await gate.enter(run("ana"), { signal: signal() });

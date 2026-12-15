@@ -12,9 +12,13 @@ import {
   visitorRoutes,
 } from "@novi/core";
 import { postgres } from "@novi/sql";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { accessFor } from "../src/access/checker.ts";
+import { loadUserSubject } from "../src/identity/subject.ts";
 import { ResultMemory } from "../src/pipeline/memory.ts";
 import { ServerRoom, WaitBudget } from "../src/pipeline/room.ts";
+import { runQuery } from "../src/pipeline/run.ts";
+import { scopeFor } from "../src/pipeline/scope.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { countingState, createCountingDriver } from "./support/counting-driver.ts";
 import { addOwnedQuestion } from "./support/dashboards.ts";
@@ -551,4 +555,85 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
     await beside([a, b], () => expectEngineWait(server, c, query("waiting")));
     expect(await ask(c, "again")).toBeTypeOf("number");
   });
+});
+async function limit(statementLimit: number) {
+  const params = { id: source };
+  const { revision } = await a.ok(datasourceRoutes.get, { params });
+  await a.ok(datasourceRoutes.update, { params, body: { statementLimit, revision } });
+}
+
+describe("a run’s wait budget", { timeout: 60_000 }, () => {
+  it.each(["question", "download", "card", "field-values", "parameter-values", "public"] as const)(
+    "keeps only unspent waiting time for a %s",
+    async (kind) => {
+      await limit(1);
+      const { services } = server;
+      const { gate, limits } = services.pipeline;
+      const signal = new AbortController().signal;
+      const uid = (await a.me()).user.id;
+      const subject = await loadUserSubject(services.db, uid, null);
+      if (!subject) throw new Error("Missing person");
+      const q = query("budget");
+      const { id } = await a.ok(dashboardRoutes.create, {
+        body: { name: "Budget", collectionId: ROOT_COLLECTION_ID },
+      });
+      const { cardId } = await addOwnedQuestion(a, id, { name: "Budget", query: q });
+      await sharing(a);
+      const link = await makeLink(a, { kind: "dashboard", id });
+      const guest = server.client();
+      const { publicationId } = await guest.ok(visitorRoutes.page, {}, link.options);
+      const run = async () => {
+        if (kind === "public") return answer(guest, link, publicationId, cardId);
+        if (kind === "download") {
+          const file = await rawRequest(server, a, runRoutes.downloadAdHoc, {
+            body: { query: q, format: "csv" },
+          });
+          expect(file.status).toBe(200);
+          return file.text();
+        }
+        if (kind === "card")
+          return runEvents(a, runRoutes.dashboard, { params: { id }, body: { cardIds: [cardId] } });
+        return runQuery(
+          {
+            services,
+            subject,
+            scope: scopeFor(services, accessFor(services, subject)),
+            signal,
+            now: server.clock.now().getTime(),
+          },
+          { kind, origin: "composed", source: { type: "query", query: q } },
+        );
+      };
+      const first = await gate.enter(
+        { userId: "first", source: { id: source, limit: 1 }, workClass: "question" },
+        { signal },
+      );
+      const enter = gate.enter.bind(gate);
+      const left: number[] = [];
+      const spy = vi.spyOn(gate, "enter").mockImplementation(async (admission, opts) => {
+        // Spend part of the turn before the source queue sees the run.
+        vi.advanceTimersByTime(250);
+        const place = await enter(admission, opts);
+        left.push(place.turns.left);
+        return place;
+      });
+      vi.useFakeTimers({ toFake: ["performance"] });
+      try {
+        const work = run();
+        await inRounds(
+          () => gate.waiting("source:" + source),
+          (n) => n === 1,
+          "No first wait",
+        );
+        vi.advanceTimersByTime(limits.queueWaitMs - 1250);
+        first();
+        await work;
+        expect(left).toEqual([1000]);
+      } finally {
+        first();
+        spy.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
 });

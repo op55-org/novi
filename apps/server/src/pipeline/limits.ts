@@ -306,6 +306,10 @@ export class RunGate {
    */
   async enter(admission: Admission, options: EnterOptions): Promise<GateLease> {
     const { signal } = options;
+    // A caller with no earlier wait starts its budget here, before either queue.
+    const now = performance.now();
+    const waitUntil = Math.min(options.waitUntil ?? Infinity, now + this.#limits.queueWaitMs);
+    options = { ...options, waitUntil };
     if (signal.aborted) throw cancelled();
     const { workClass } = admission;
     if (
@@ -342,10 +346,7 @@ export class RunGate {
         throw this.#refusal("source");
       }
     }
-    const waitMs = Math.min(
-      this.#limits.queueWaitMs,
-      (options.waitUntil ?? Number.POSITIVE_INFINITY) - performance.now(),
-    );
+    const waitMs = waitUntil - performance.now();
     if (waitMs <= 0) {
       // Its time to wait for a turn is spent: refused for the limit it would wait on.
       if (holdsUser && user !== null) this.#giveUser(user);
