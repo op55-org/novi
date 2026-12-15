@@ -14,6 +14,7 @@ export * from "./query.ts";
 export * from "./reading.ts";
 export * from "./result.ts";
 export * from "./route.ts";
+export * from "./schedule.ts";
 export * from "./sort-key.ts";
 export * from "./sqlite-functions.ts";
 export * from "./statements.ts";

@@ -1,0 +1,148 @@
+import { z } from "zod";
+import { formSpecSchema, formValueSchema } from "../form.ts";
+import { idSchema } from "../ids.ts";
+import { parameterValuesSchema } from "../query.ts";
+import { defineRoute } from "../route.ts";
+import { scheduleSchema } from "../schedule.ts";
+import { idParamsSchema, instantSchema, okSchema } from "./common.ts";
+import { historyTargetSchema } from "./history.ts";
+
+/** Installation limits, shared by the editor, scheduler and delivery worker. */
+export const REPORT_LIMITS = {
+  recipients: 100,
+  subscriptions: 25,
+  cards: 20,
+  perMinute: 120,
+  durationMs: 15 * 60_000,
+  lateMs: 6 * 60 * 60_000,
+  tableRows: 10,
+  csvBytes: 5 * 1024 * 1024,
+  failures: 5,
+} as const;
+const revision = z.int().nonnegative();
+const channel = z.string().min(1).max(64);
+const label = z.strictObject({ id: z.string(), name: z.string() });
+const channelSettings = label.extend({
+  form: formSpecSchema,
+  revision,
+  value: formValueSchema,
+  secrets: z.array(z.string()),
+  resetOn: z.array(z.string()),
+  ready: z.boolean(),
+});
+/** Public settings and names alone of secrets that have been set. */
+export type ChannelSettings = z.infer<typeof channelSettings>;
+/** Stored settings hold only encrypted secret values. */
+export const channelDocument = z.strictObject({
+  version: z.literal(1),
+  value: formValueSchema,
+  secrets: z.record(z.string(), z.string()),
+});
+/** The item is always read live. Groups are expanded for each sending. */
+export const subscriptionSpec = z.strictObject({
+  version: z.literal(1),
+  channel,
+  item: historyTargetSchema,
+  tabId: idSchema.nullable(),
+  parameters: parameterValuesSchema,
+  schedule: scheduleSchema,
+  people: z.array(idSchema).max(REPORT_LIMITS.recipients),
+  groups: z.array(idSchema).max(REPORT_LIMITS.recipients),
+  csv: z.boolean(),
+});
+/** A subscription as chosen by its owner. */
+export type SubscriptionSpec = z.infer<typeof subscriptionSpec>;
+const row = z.strictObject({
+  id: idSchema,
+  revision,
+  item: historyTargetSchema,
+  name: z.string(),
+  owner: label,
+  schedule: scheduleSchema,
+  recipients: z.int(),
+  lastAt: instantSchema.nullable(),
+  result: z.string().nullable(),
+  paused: z.string().nullable(),
+  running: z.boolean(),
+  manage: z.boolean(),
+  receiving: z.boolean(),
+  spec: subscriptionSpec.nullable(),
+  ready: z.boolean(),
+});
+/** An account or administration row. Only managers can receive the definition. */
+export type SubscriptionRow = z.infer<typeof row>;
+const options = z.strictObject({
+  channels: z.array(label),
+  people: z.array(label),
+  groups: z.array(label),
+  zone: z.string(),
+  failure: z.string().nullable(),
+});
+/** Choices offered when subscribing to one item. */
+export type SubscriptionOptions = z.infer<typeof options>;
+/** Commands act on exactly one revision. */
+export const subscriptionCommand = z.enum(["send", "pause", "resume", "stop", "leave", "join"]);
+/** Operations on channels, schedules and individual recipients. */
+export const subscriptionRoutes = {
+  channels: defineRoute({
+    method: "GET",
+    path: "/api/v1/channels",
+    access: "admin",
+    response: z.array(channelSettings),
+    summary: "Delivery settings, without their secrets.",
+  }),
+  test: defineRoute({
+    method: "POST",
+    path: "/api/v1/channels/test",
+    access: "admin",
+    body: z.strictObject({ id: channel, revision, value: formValueSchema }),
+    response: channelSettings,
+    summary: "Send a test to yourself and save the settings if it passes.",
+  }),
+  options: defineRoute({
+    method: "POST",
+    path: "/api/v1/subscriptions/options",
+    body: historyTargetSchema,
+    response: options,
+    summary: "Choices for a subscription to this item.",
+  }),
+  save: defineRoute({
+    method: "POST",
+    path: "/api/v1/subscriptions",
+    body: z.strictObject({
+      edit: idParamsSchema.extend({ revision }).nullable(),
+      spec: subscriptionSpec,
+    }),
+    response: idParamsSchema,
+    summary: "Create or edit a subscription.",
+  }),
+  list: defineRoute({
+    method: "GET",
+    path: "/api/v1/subscriptions",
+    response: z.array(row),
+    summary: "Subscriptions you own or receive.",
+  }),
+  all: defineRoute({
+    method: "GET",
+    path: "/api/v1/subscriptions/all",
+    access: "admin",
+    response: z.array(row),
+    summary: "All subscriptions.",
+  }),
+  change: defineRoute({
+    method: "POST",
+    path: "/api/v1/subscriptions/:id/change",
+    params: idParamsSchema,
+    body: z.strictObject({ revision, action: subscriptionCommand }),
+    response: okSchema,
+    summary: "Manage one subscription or your own receiving.",
+  }),
+  unsubscribe: defineRoute({
+    method: "POST",
+    path: "/api/v1/unsubscribe",
+    access: "public",
+    body: z.strictObject({ token: z.string().length(43), undo: z.boolean() }),
+    response: z.strictObject({ name: z.string(), canUndo: z.boolean() }),
+    summary: "Stop one recipient by a secret link. Undo requires their session.",
+  }),
+};
