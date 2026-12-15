@@ -107,6 +107,19 @@ it("only saves tested settings, binds secrets to the destination and never discl
         server.logs.lines,
       ]),
     ).not.toContain(settings.password);
+    const refused = await smtpServer({ fail: "auth" });
+    try {
+      const result = await admin.call(routes.test, {
+        body: { ...body, revision: saved.revision, value: { ...body.value, port: refused.port } },
+      });
+      expect(result.status).toBe(503);
+      expect(JSON.stringify([result.body, server.logs.lines])).not.toMatch(
+        /secret123|do-not-repeat/,
+      );
+      expect(await admin.ok(routes.channels, {})).toEqual([saved]);
+    } finally {
+      refused.close();
+    }
     expect((await admin.call(routes.test, { body })).status).toBe(409);
     for (const change of [{ host: "localhost" }, { port: 123 }]) {
       expect(

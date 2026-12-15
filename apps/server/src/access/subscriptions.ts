@@ -68,9 +68,9 @@ export function reportSubject(
   person: UserSubject,
   sending: string,
   item: HistoryTarget,
-  questions: ReadonlyMap<string, number>,
+  questions: Iterable<readonly [string, number]> = [],
 ): UserSubject {
   if (!maySubscribe(person, "list"))
     throw new NoviError("forbidden", "A report needs an active recipient.");
-  return { ...person, sessionId: null, report: { sending, item, questions } };
+  return { ...person, sessionId: null, report: { sending, item, questions: new Map(questions) } };
 }

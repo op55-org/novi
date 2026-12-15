@@ -142,17 +142,16 @@ export function registerReports(services: Services) {
               .for("share");
             if (!active || (await pauseReason(tx, active))) return "cancel";
             const [same] = await tx
-              .select({ id: users.id })
+              .select({ email: users.email })
               .from(users)
               .where(
-                and(
-                  eq(users.id, person.id),
-                  eq(users.email, subject.email),
-                  eq(users.active, true),
-                  eq(users.emailVerified, true),
-                ),
+                and(eq(users.id, person.id), eq(users.active, true), eq(users.emailVerified, true)),
               );
-            if (!same || !(await recipients(tx, active.spec, id, person.id)).length) return "skip";
+            if (
+              same?.email !== subject.email ||
+              !(await recipients(tx, active.spec, id, person.id)).length
+            )
+              return "skip";
             const receipt = { tokenHash: hashToken(token), startedAt: clock.now() };
             if (prior)
               await tx.update(deliveries).set(receipt).where(eq(deliveries.id, deliveryId));

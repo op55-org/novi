@@ -132,7 +132,19 @@ it("reads dashboard cards per recipient, deduplicates, records denials, stops an
     expect(await services.db.select().from(subscriptionStops)).toHaveLength(1);
     const reader = await loadUserSubject(services.db, (await admin.me()).user.id, null);
     if (!reader) throw new Error();
-    const narrowed = reportSubject(reader, id, spec.item, new Map());
+    const revisions = new Map([[ids.questions.byStatus, 1]]);
+    const narrowed = reportSubject(reader, id, spec.item, revisions);
+    revisions.set(ids.questions.finance, 1);
+    const check = accessFor(services, narrowed);
+    expect(() =>
+      check.requireReportRun("subscription", "saved", ids.questions.byStatus, ids.dashboard, 1),
+    ).not.toThrow();
+    expect(() =>
+      check.requireReportRun("subscription", "saved", ids.questions.byStatus, ids.dashboard, 2),
+    ).toThrow();
+    expect(() =>
+      check.requireReportRun("subscription", "saved", ids.questions.finance, ids.dashboard, 1),
+    ).toThrow();
     expect(isAdministrator(narrowed)).toBe(false);
     expect(() =>
       accessFor(services, narrowed).requireReportItem("question", ids.questions.byStatus),

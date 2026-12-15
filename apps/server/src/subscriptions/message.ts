@@ -34,7 +34,7 @@ import { getQuestion } from "../content/questions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { subscriptionCsv } from "../pipeline/download.ts";
 import { wiringOf } from "../pipeline/operations.ts";
-import { type RunSpec, runHeld } from "../pipeline/run.ts";
+import { type RunEnvironment, type RunSpec, runHeld } from "../pipeline/run.ts";
 import { QueryScope } from "../pipeline/scope.ts";
 import type { Services } from "../services.ts";
 import { tooManyCards } from "./items.ts";
@@ -139,10 +139,19 @@ export async function reportMessage(
   registry = createVisualizationRegistry(builtinVisualizations()),
   attachments = new Map<string, Buffer>(),
 ): Promise<Message | null> {
-  const questions = new Map<string, number>();
-  const subject = reportSubject(person, sending, spec.item, questions);
+  // Opening the item alone grants no runs. Freeze the revisions from its visible cards before reading any rows.
+  const subject = reportSubject(person, sending, spec.item);
   const checker = accessFor(services, subject);
-  const env = { services, subject, scope: new QueryScope(services.db, checker), now, signal };
+  const forQuestions = (revisions: readonly (readonly [string, number])[]): RunEnvironment => {
+    const reader = reportSubject(person, sending, spec.item, revisions);
+    return {
+      services,
+      subject: reader,
+      scope: new QueryScope(services.db, accessFor(services, reader)),
+      now,
+      signal,
+    };
+  };
   const files: Message["files"] = [];
   const text: string[] = [],
     html: string[] = [];
@@ -157,14 +166,13 @@ export async function reportMessage(
   let success = 0,
     attempts = 0;
   const answer = async (
+    env: RunEnvironment,
     name: string,
     q: string,
-    revision: number,
     choice: Visualization,
     extra: Partial<Pick<RunSpec, "wiring" | "dashboardId">> = {},
   ) => {
     attempts++;
-    questions.set(q, revision);
     try {
       const held = await runHeld(env, {
         kind: "subscription",
@@ -201,7 +209,8 @@ export async function reportMessage(
     if (q.archived) return null;
     name = q.name;
     parameters = q.query.type === "native" ? q.query.tags.map((tag) => tagParameter(tag)) : [];
-    await answer(q.name, q.id, q.revision, q.visualization);
+    const env = forQuestions([[q.id, q.revision]]);
+    await answer(env, q.name, q.id, q.visualization);
     if (success && spec.csv) {
       try {
         const content = await subscriptionCsv(env, q.id, spec.parameters, attachments);
@@ -225,6 +234,13 @@ export async function reportMessage(
       .filter((c) => c.tabId === spec.tabId)
       .sort((a, b) => a.y - b.y || a.x - b.x);
     if (cards.length > REPORT_LIMITS.cards) throw tooManyCards();
+    const env = forQuestions(
+      cards.flatMap((c) =>
+        c.kind === "question" && c.question.available
+          ? [[c.questionId, c.question.revision] as const]
+          : [],
+      ),
+    );
     for (const c of cards) {
       signal.throwIfAborted();
       if (c.kind === "question") {
@@ -234,9 +250,9 @@ export async function reportMessage(
           continue;
         }
         await answer(
+          env,
           c.overrides.title ?? c.question.name,
           c.questionId,
-          c.question.revision,
           c.overrides.visualization ?? c.question.visualization,
           { dashboardId: d.id, wiring: wiringOf(c.wiring, byId) },
         );
