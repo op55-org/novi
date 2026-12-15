@@ -201,15 +201,27 @@ it.each(endings.flatMap((ending) => [false, true].map((exit) => ({ ending, exit 
           expect(other.rowCount).toBe(1);
           expect.soft(sent).toBe(2);
           expect.soft(gate.running(key)).toBe(1);
+          expect.soft(slot.busy).toBe(true);
+          expect.soft(pool.context.engineOwner?.(run)).toBe(owner);
         }
         process.kill(pid, exit ? "SIGKILL" : "SIGCONT");
         pid = undefined;
         requests.unsubscribe(watch);
         await closing;
-        if (later) expect((await later).rowCount).toBe(1);
+        if (later) {
+          expect((await later).rowCount).toBe(1);
+          const next = await acquire.mock.results[1]?.value;
+          expect(next).toBeDefined();
+          expect(next?.key !== undefined).toBe(exit);
+        }
         await until(() => slot.stops === 0 && stops.open === 0 && gate.running(key) === 0);
         expect(pool.context.engineOwner?.(run)).toBeUndefined();
-        expect([slot.stops, slot.runs.size, gate.running(`user:${person}`)]).toEqual([0, 0, 0]);
+        expect([slot.stops, slot.runs.size, slot.busy, gate.running(`user:${person}`)]).toEqual([
+          0,
+          0,
+          false,
+          0,
+        ]);
         const warnings = server.logs.lines.filter((line) => line.datasourceId === id && line.cause);
         if (exit) expect(warnings).toMatchObject([{ people: 1, apart: false, signal: "SIGKILL" }]);
         else expect(warnings).toHaveLength(0);
