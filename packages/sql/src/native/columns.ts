@@ -134,14 +134,16 @@ export function changedColumn(
   read: NativeRead,
   found: readonly DescribedColumn[],
   dialect: Dialect,
-  // A published name cannot authorize one of several outputs by position.
-  requireUnique = false,
+  confirmed?: readonly string[],
 ): QueryColumn | ChangedKind | "shape" | null {
   const { columns, positional, used } = read;
   const rules = dialect.nativeColumns;
   const before = columns.map((c) => c.reportedName ?? c.displayName);
   const names = found.map((c) => c.name);
-  const qualified = changedQualifications(before, names, dialect);
+  // A signed-in refresh can update kinds and drop missing columns. Only
+  // the review remembers which side of a join kept the unqualified name.
+  const allowed = confirmed && new Set(confirmed);
+  const qualified = changedQualifications(confirmed ?? before, names, dialect);
   const byName = new Map<string, DescribedColumn | null>();
   for (const column of found) {
     const key = rules.key(column.name);
@@ -160,7 +162,8 @@ export function changedColumn(
     if (
       named === undefined ||
       qualified.has(name) ||
-      ((!positional || requireUnique) && named?.name !== name)
+      (allowed && !allowed.has(name)) ||
+      ((!positional || allowed) && named?.name !== name)
     )
       return column;
     if (!same) continue;

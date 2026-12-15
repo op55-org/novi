@@ -36,6 +36,9 @@ export class PublishedScope extends QueryScope {
       });
     }
   }
+  override confirmed(id: string): readonly string[] {
+    return this.#copy.version === 2 ? (this.#copy.outputs[id] ?? []) : [];
+  }
   override project(id: string, relation: RelationInfo): RelationInfo {
     const fields = new Map(relation.columns.map((c) => [c.name, c]));
     const approved = this.#copy.version === 2 ? this.#copy.inputs[id] : undefined;
@@ -68,7 +71,7 @@ export class PublishedScope extends QueryScope {
         row.resultColumns = publishedColumns(
           row.resultColumns,
           live.row.resultColumns,
-          this.#copy.outputs[id] ?? [],
+          this.confirmed(id),
         );
       }
     }

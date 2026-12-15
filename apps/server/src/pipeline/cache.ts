@@ -55,7 +55,15 @@ export interface CacheKeyParts {
   /** Direct SQL is projected before caching. Different approvals cannot share it. */
   confirmed?: readonly string[];
   /** SQL questions and the names, kinds and used places checked on a miss. */
-  native?: { id: string; columns: string[][]; used: number[]; positional: boolean }[] | undefined;
+  native?:
+    | {
+        id: string;
+        columns: string[][];
+        used: number[];
+        positional: boolean;
+        confirmed?: readonly string[] | undefined;
+      }[]
+    | undefined;
   /**
    * `combining` for an input of a question over several data sources,
    * whose values are kept exactly rather than collected; absent otherwise,

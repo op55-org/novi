@@ -363,7 +363,9 @@ until an administrator reviews and publishes each one again.
   outputs by exact reported name. Refuse an ambiguous match or no
   matching names. On ClickHouse, adding or losing a qualified sibling
   can move a name between joined tables, so the match is ambiguous
-  even if the name occurs once. Approved names also distinguish cache entries.
+  even if the name occurs once. For every SQL input, compare against
+  the names from review even after a refresh. Those names also
+  distinguish cache entries.
   A builder on SQL starts with the columns observed at review. A later
   signed-in run of the exact SQL and tags, even for a source in the
   trash, can refresh kinds within those names. A shared builder key

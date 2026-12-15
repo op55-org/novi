@@ -1646,6 +1646,7 @@ export function statementKey(context: RunContext, combined?: Json): string {
     native: statement.native?.map(({ id, columns, used, positional }) => ({
       id,
       positional,
+      confirmed: context.env.scope.confirmed(id),
       used: [...used],
       columns: columns.map(({ reportedName, displayName, baseType, databaseType }) => [
         reportedName ?? displayName,
@@ -2509,7 +2510,7 @@ async function runStatement(
   };
   for (const read of statement.native) {
     const found = await describe(read);
-    const changed = changedColumn(read, found, dialect, !!context.env.scope.checker.link);
+    const changed = changedColumn(read, found, dialect, context.env.scope.confirmed(read.id));
     if (changed) {
       if (read.id === VIEW_SOURCE) throw expired();
       throw columnRefusal(context.graph?.questions.get(read.id)?.row, changed);

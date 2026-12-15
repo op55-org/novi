@@ -142,12 +142,12 @@ const sum = (name: string): Stage => ({
 const result = (events: RunEvent[]) => events.find((e) => e.type === "result")?.result;
 const failure = (events: RunEvent[]) => events.find((e) => e.type === "error")?.error;
 
-async function published(id: string) {
+async function published(id: string, expire = true) {
   const link = await makeLink(world.admin, { kind: "question", id });
   const guest = world.server.client();
   const page = await guest.ok(visitorRoutes.page, {}, link.options);
   return () => {
-    world.server.clock.advance(61_000);
+    if (expire) world.server.clock.advance(61_000);
     return answer(guest, link, page.publicationId, page.cards[0]?.id ?? "");
   };
 }
@@ -238,7 +238,7 @@ it("withholds a confirmed SQL output when ClickHouse gives its name to an added 
   if (!source) return ctx.skip("No ClickHouse server");
   const { id, replace } = source;
   await replace(single);
-  const sql = await save("Shared orders", native(id, repeated));
+  const sql = await save("Shared orders", native(id, `${repeated} ORDER BY a.rid`));
   const refresh = () => runResult(world.admin, runRoutes.question, ask(sql));
   await refresh();
   const guest = await published(sql);
@@ -255,6 +255,32 @@ it("withholds a confirmed SQL output when ClickHouse gives its name to an added 
   expect(values("orders")).toEqual(returns);
   expect(values("b.orders")).toEqual([150, 150]);
   expect(await guest()).toBe("This question cannot be shown.");
+}, 60_000);
+
+it("keeps the ClickHouse names seen at review across a refresh and a shared answer", async (ctx) => {
+  const source = world.sources.get("clickhouse");
+  if (!source) return ctx.skip("No ClickHouse server");
+  const { id, replace } = source;
+  await replace(single);
+  const sql = await save("Both sides", native(id, repeated));
+  const refresh = () => runResult(world.admin, runRoutes.question, ask(sql));
+  await refresh();
+  const builder = await save("Shared sum", built(id, sql, sum("orders")));
+
+  // The review sees a.orders and b.orders. Neither signed-in run does.
+  await replace({ ...single, orders: returns });
+  const reviewed = await published(builder, false);
+  expect(await reviewed()).toMatchObject({ data: [[20]] });
+
+  await replace({ returns, rid });
+  const current = await refresh();
+  expect(current.columns.map((c) => c.reportedName)).toEqual(["returns", "rid", "orders"]);
+  world.server.clock.advance(61_000);
+  expect.soft(await reviewed()).toBe("This question cannot be shown.");
+  const later = await published(builder, false);
+  expect(await later()).toMatchObject({ data: [[300]] });
+  expect(await later()).toMatchObject({ data: [[300]], fromCache: true });
+  expect(await reviewed()).toBe("This question cannot be shown.");
 }, 60_000);
 
 it("keeps a replaced upload's amount as text at all three published addresses", async () => {
