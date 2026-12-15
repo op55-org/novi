@@ -14,6 +14,7 @@ import {
 import {
   compareVersions,
   type HistoryNames,
+  hasValue,
   linkDestinations,
   outputColumns,
   queryWords,
@@ -207,7 +208,8 @@ export async function publication(
   subject: UserSubject,
   target: HistoryTarget,
   link?: Pick<PublicLink, "id" | "revision">,
-  native?: NativeOutputs,
+  native?: NativeOutputs | "list",
+  reviewValues?: PublicPreview["reviewValues"],
 ) {
   const { name, revision } = await publishable(services.db, subject, target);
   const checker = accessFor(services, subject);
@@ -216,6 +218,8 @@ export async function publication(
     target.kind === "dashboard" ? await dashboardSnapshot(services.db, target.id) : null;
   if (board?.version === 1)
     throw new NoviError("unsupported", "Update Novi to publish this dashboard.");
+  const questionParameters: Publication["questionParameters"] = [];
+  const required = new Map<string, Publication["questionParameters"]>();
   const remembered: Candidate["remembered"] = {};
   const inputs: Candidate["inputs"] = {};
   const outputs: Candidate["outputs"] = {};
@@ -231,6 +235,25 @@ export async function publication(
   ) => {
     if (questions.has(q.id)) return;
     const columns: QueryColumn[] = resolved ? outputColumns(resolved) : q.resultColumns;
+    if (q.query.type === "native" && native !== "list") {
+      const query = q.query;
+      const source = graph.sources.get(query.datasourceId);
+      const engine = source && services.engines.get(source.engine);
+      const language = engine && queryLanguage(engine, query.language);
+      if (!language)
+        throw new NoviError("unsupported", "This question's language isn't available.");
+      const needed = neededTags(query.tags, templateTags(query.text, language.syntax).uses);
+      const parameters = query.tags.map((tag) => {
+        const parameter = tagParameter(tag, needed.has(tag.name));
+        if (!board && q.id === target.id) {
+          if (tag.kind === "field-filter" && tag.field) parameter.values = { source: "targets" };
+          questionParameters.push(parameter);
+        }
+        return parameter;
+      });
+      const missing = parameters.filter((p) => p.required && !hasValue(p.default));
+      if (missing.length) required.set(q.id, missing);
+    }
     outputs[q.id] = columns.map((c) => c.reportedName ?? c.name).sort();
     questions.set(q.id, {
       id: q.id,
@@ -282,7 +305,7 @@ export async function publication(
   };
   // The graph is resolved a second time with the observed SQL names. Never
   // carry an observation to another statement or another revision of its tags.
-  if (native)
+  if (native && native !== "list")
     for (const [id, observed] of native) {
       const stored = await scope.stored(id);
       if (stored && sameExpr(stored.row.query, observed.query)) {
@@ -326,22 +349,27 @@ export async function publication(
       else cards.push(card);
     }
   } else await include(target.id);
-  const questionParameters: Publication["questionParameters"] = [];
-  const standalone = authorized.get(target.id);
-  if (!board && standalone?.root.query.type === "native") {
-    const query = standalone.root.query;
-    const source = standalone.sources.get(query.datasourceId);
-    const engine = source && services.engines.get(source.engine);
-    const language = engine && queryLanguage(engine, query.language);
-    if (!language) throw new NoviError("unsupported", "This question's language isn't available.");
-    const needed = neededTags(query.tags, templateTags(query.text, language.syntax).uses);
-    for (const tag of query.tags) {
-      const parameter = tagParameter(tag, needed.has(tag.name));
-      if (tag.kind === "field-filter" && tag.field) parameter.values = { source: "targets" };
-      questionParameters.push(parameter);
+  if (native !== "list") {
+    for (const [id, parameters] of required) {
+      const direct = cards.filter((c) => c.kind === "question" && c.questionId === id);
+      if (
+        id !== target.id &&
+        (!direct.length ||
+          direct.some(
+            (c) =>
+              c.kind === "question" &&
+              parameters.some(
+                (p) => !c.wiring?.some((w) => w.target.type === "tag" && w.target.name === p.id),
+              ),
+          ))
+      )
+        throw new NoviError(
+          "invalid-query",
+          "Give each required SQL variable a default or connect it to a dashboard filter before publishing.",
+        );
     }
+    requestOutputs(questions, required, reviewValues, native);
   }
-  requestOutputs(questions, native);
   const document = {
     questionParameters,
     omitted,
@@ -371,6 +399,7 @@ export async function publication(
       "This copy is too large to share. Try a dashboard with fewer questions.",
     );
   const preview = {
+    reviewValues,
     target: copy.target,
     name,
     revision,
@@ -382,7 +411,13 @@ export async function publication(
     ],
     seal: services.secrets.digest(
       "publication",
-      JSON.stringify([subject.userId, copy.contentHash, link?.id, link?.revision]),
+      JSON.stringify([
+        subject.userId,
+        copy.contentHash,
+        link?.id,
+        link?.revision,
+        digestOf(reviewValues ?? {}),
+      ]),
     ),
   };
   return { copy, preview };

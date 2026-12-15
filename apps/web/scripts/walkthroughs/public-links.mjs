@@ -21,6 +21,7 @@ async function open(context, visitor = false) {
   page.on("pageerror", (error) => errors.push(safe(error.message)));
   page.on("console", (entry) => {
     if (!["warning", "error"].includes(entry.type())) return;
+    if (entry.location().url.endsWith("/public-links/preview") && entry.text().includes("400")) return;
     if (entry.location().url.endsWith("/public/page") && entry.text().includes("404")) return;
     if (
       entry.text().includes("409") &&
@@ -287,10 +288,11 @@ async function walk(viewport) {
   await measure(page, "refresh choices");
   await page.keyboard.press("Escape");
   const queries = page.locator(".sharing__summary details");
-  assert.equal(await queries.count(), 5);
+  assert.equal(await queries.count(), 1);
   assert.equal(await page.locator(".sharing__summary details[open]").count(), 0);
   await queries.first().locator("summary").click();
-  assert.match(await queries.first().locator("div").first().textContent(), /orders/i);
+  assert.equal(await queries.locator("strong").count(),5);
+  assert.match(await queries.innerText(), /orders/i);
   await shot(page, "review");
   await button(page, "Make public link").click();
   await button(page, "Copy").waitFor();
@@ -499,14 +501,12 @@ async function walk(viewport) {
     await view.goto(`/public#${made.token}`);
     await heading(title);
     await view.waitForLoadState("networkidle");
-    if (shotName === "unavailable")
-      await view.getByText("This question cannot be shown.").waitFor();
     await shot(view, shotName);
     await send(`public-links/${made.id}/stop`, { linkRevision: 1 });
   }
   await showQuestion(cards[3].questionId, "Orders by month", "question");
-  // The query is allowed, but the table it expects does not exist.
-  const missing = await send("questions", {
+  // A required value belongs to the review, never to the public address.
+  const required = await send("questions", {
     name: "Returned items",
     collectionId,
     query: {
@@ -514,11 +514,23 @@ async function walk(viewport) {
       version: 1,
       datasourceId,
       language: "sql",
-      tags: [],
-      text: "select * from missing_returns",
+      tags: [{name:"place",displayName:"Region",kind:"value",type:"text"}],
+      text: "select {{place}} as region",
     },
   });
-  await showQuestion(missing.id, "Returned items", "unavailable");
+  await page.goto(`/question/${required.id}`);
+  if (phone) await button(page.getByRole("dialog",{name:"Region"}),"Close").click();
+  await button(page, "Share").first().click();
+  await button(page, "Make a link").click();
+  const sqlReview = page.getByRole("dialog", {name:"Make public link"});
+  await sqlReview.getByLabel("Region",{exact:true}).fill("East");
+  await button(sqlReview,"Review SQL").click();
+  await sqlReview.getByText(/Region · East/).waitFor();
+  await sqlReview.getByText("What this link shows").click();
+  assert.match(await sqlReview.innerText(), /select \{\{place\}\} as region/);
+  await measure(page,"review-sql");
+  await shot(page,"review-sql");
+  await button(sqlReview,"Cancel").click();
   // The same address sees fresh rows and only the fields reviewed for it.
   const tableName = `Dispatches${viewport.width}`;
   const upload = async (text, action) => {

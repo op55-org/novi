@@ -111,6 +111,7 @@ import {
   overCap,
   planCombined,
 } from "./combine.ts";
+import { confirmedColumns } from "./confirmed.ts";
 import { type Executed, type ExecutionControl, OwnRefusal } from "./executions.ts";
 import {
   type AuthorizedView,
@@ -2311,17 +2312,7 @@ async function executeStatement(
           });
           // Cut short of the row limit: it may have been cut where its room was refused.
           if (statement.columns === null && context.spec.confirmed) {
-            const approved = new Set(context.spec.confirmed);
-            const seen = new Set<string>();
-            collected.columns = collected.columns.filter(({ name }) => {
-              if (!approved.has(name)) return false;
-              if (seen.has(name))
-                throw new NoviError("invalid-query", "The SQL returned a column more than once.");
-              seen.add(name);
-              return true;
-            });
-            if (!seen.size)
-              throw new NoviError("invalid-query", "The SQL returned no confirmed columns.");
+            collected.columns = confirmedColumns(collected.columns, context.spec.confirmed);
           }
           const cut = collected.truncated && collected.rowCount < statement.maxRows;
           return { value: { kind: "collected", collected }, cut };

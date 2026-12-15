@@ -3,9 +3,11 @@ import {
   formatDay,
   type HistoryTarget,
   isNoviError,
+  type ParameterValues,
   PUBLIC_LIFETIMES,
   type PublicLink,
   type PublicPreview,
+  publicReviewInputsSchema,
   publicLinkRoutes as routes,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -27,6 +29,10 @@ import {
   TextArea,
   TextField,
 } from "../../ui/index.ts";
+import { FilterBar } from "../dashboards/filterbar/FilterBar.tsx";
+import { valueWords } from "../dashboards/filterbar/words.ts";
+import { needsValue } from "../dashboards/filters.ts";
+import { useReportZone } from "../filters/index.ts";
 import { QueryDifference } from "../history/QueryDifference.tsx";
 
 type Action =
@@ -155,9 +161,9 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
                       <Button size="compact" onClick={() => setAction({ kind: "publish", link })}>
                         {t("Review and publish again")}
                       </Button>
-                    ) : target && link.changed ? (
+                    ) : target && (link.changed || link.hasSql) ? (
                       <Button size="compact" onClick={() => setAction({ kind: "publish", link })}>
-                        {t("Publish changes")}
+                        {link.changed ? t("Publish changes") : t("Review SQL columns")}
                       </Button>
                     ) : null}
                     {!target &&
@@ -224,8 +230,21 @@ function Review({
         ? t("Publish changes")
         : t("Make it mine");
   const [round, setRound] = useState(0);
+  const [review, setReview] = useState<{
+    values?: PublicPreview["reviewValues"];
+    inputs?: ReviewInputs;
+    attempt: number;
+  }>({ attempt: 0 });
   const result = useQuery({
-    queryKey: ["review-public-link", action.kind, target, link?.id, link?.revision, round],
+    queryKey: [
+      "review-public-link",
+      action.kind,
+      target,
+      link?.id,
+      link?.revision,
+      round,
+      review.attempt,
+    ],
     queryFn: async ({ signal }) => {
       // Revocation is possible even if the target can no longer be published.
       if (action.kind === "stop") {
@@ -235,7 +254,7 @@ function Review({
       }
       const preview = await call(
         routes.preview,
-        { body: { ...target, linkId: link?.id } },
+        { body: { ...target, linkId: link?.id, reviewValues: review.values } },
         { signal },
       );
       if (link && preview.link?.id !== link.id) return null;
@@ -246,6 +265,11 @@ function Review({
     retry: false,
   });
   const reading = result.data;
+  const prompts = isNoviError(result.error)
+    ? publicReviewInputsSchema.safeParse(result.error.details?.reviewInputs).data
+    : undefined;
+  const inputs = prompts ?? review.inputs;
+  const choosing = !!inputs && result.isError && !result.isFetching;
   const unavailable =
     reading === null || (isNoviError(result.error) && result.error.code === "not-found");
   const send = () => {
@@ -271,11 +295,11 @@ function Review({
         return null;
       }
       if (!preview) return null;
-      const { revision, seal } = preview;
+      const { revision, seal, reviewValues } = preview;
       if (action.kind === "make") {
         const made = await call(
           routes.make,
-          { body: { target, revision, seal, label, ends, lifetime } },
+          { body: { target, revision, seal, label, ends, lifetime, reviewValues } },
           { signal },
         );
         return {
@@ -288,7 +312,7 @@ function Review({
           action.kind === "publish" ? routes.publish : routes.takeOver,
           {
             params: { id: reviewed.id },
-            body: { target, revision, seal, linkRevision: reviewed.revision },
+            body: { target, revision, seal, linkRevision: reviewed.revision, reviewValues },
           },
           { signal },
         );
@@ -307,6 +331,7 @@ function Review({
         done: (outcome) => {
           if ("conflict" in outcome) {
             if (!stop) void client.invalidateQueries({ queryKey: apiKey(routes.list) });
+            setReview({ attempt: 0 });
             setRound((r) => r + 1);
             return;
           }
@@ -383,7 +408,16 @@ function Review({
               )}
             </p>
           ) : null}
-          {result.isError ? (
+          {choosing ? (
+            <>
+              {!prompts ? <DialogError error={result.error} /> : null}
+              <ReviewFields
+                inputs={inputs}
+                initial={review.values}
+                run={(values) => setReview({ inputs, values, attempt: review.attempt + 1 })}
+              />
+            </>
+          ) : result.isError ? (
             <div>
               <DialogError error={result.error} />
               <Button onClick={() => void result.refetch()} loading={result.isFetching}>
@@ -396,6 +430,9 @@ function Review({
                 <div className="sharing__facts">
                   <Identity link={reading.link} target={target} name={reading.name} />
                 </div>
+              ) : null}
+              {review.inputs && reading.preview?.reviewValues ? (
+                <ReviewFields inputs={review.inputs} initial={reading.preview.reviewValues} />
               ) : null}
               {reading.preview ? <Summary preview={reading.preview} /> : null}
               {stop ? (
@@ -413,7 +450,7 @@ function Review({
               <SkeletonText lines={3} />
             </Loading>
           )}
-          {action.kind === "make" ? (
+          {action.kind === "make" && !choosing ? (
             <>
               <Field label={t("Label")}>
                 <TextField
@@ -454,21 +491,106 @@ function Review({
           ) : null}
           <DialogError error={submit.error} />
           <DialogFooter>
-            <Button disabled={submit.busy} onClick={close}>
-              {t("Cancel")}
-            </Button>
-            <Button
-              variant={stop ? "danger" : "primary"}
-              loading={submit.busy}
-              disabled={!reading || result.isError || (!link && !label.trim())}
-              onClick={send}
-            >
-              {verb}
-            </Button>
+            {submit.busy && !stop ? (
+              <Button
+                onClick={() => {
+                  submit.end();
+                  void client.invalidateQueries({ queryKey: apiKey(routes.list) });
+                  close();
+                }}
+              >
+                {t("Stop")}
+              </Button>
+            ) : (
+              <Button disabled={submit.busy} onClick={close}>
+                {result.isFetching && !stop ? t("Stop") : t("Cancel")}
+              </Button>
+            )}
+            {!choosing ? (
+              <Button
+                variant={stop ? "danger" : "primary"}
+                loading={submit.busy}
+                disabled={!reading || result.isError || (!link && !label.trim())}
+                onClick={send}
+              >
+                {verb}
+              </Button>
+            ) : null}
           </DialogFooter>
         </div>
       )}
     </Dialog>
+  );
+}
+
+type ReviewInputs = ReturnType<typeof publicReviewInputsSchema.parse>;
+
+function ReviewFields({
+  inputs,
+  initial,
+  run,
+}: {
+  inputs: ReviewInputs;
+  initial: PublicPreview["reviewValues"];
+  run?: (values: Record<string, ParameterValues>) => void;
+}) {
+  const timeZone = useReportZone(undefined);
+  const [values, setValues] = useState(initial ?? {});
+  const missing = inputs.some(({ id, parameters }) =>
+    parameters.some((p) => needsValue(p, values[id] ?? {})),
+  );
+  return (
+    <>
+      <p>
+        {run
+          ? t("Choose values to review the SQL. Visitors can choose their own values.")
+          : t("Values used for this review")}
+      </p>
+      {inputs.map(({ id, name, parameters }) => {
+        const chosen = values[id] ?? {};
+        const change = (next: ParameterValues) => setValues({ ...values, [id]: next });
+        if (!run)
+          return (
+            <div key={id} className="sharing__label">
+              {name} ·{" "}
+              {parameters
+                .map((p) => `${p.name} · ${valueWords(p, chosen[p.id] ?? null, timeZone)}`)
+                .join(", ")}
+            </div>
+          );
+        const typed = parameters.filter((p) => p.type === "text" && !p.multiple);
+        return (
+          <div key={id} className="sharing__summary">
+            <strong>{name}</strong>
+            {typed.map((p) => (
+              <Field label={p.name} key={p.id}>
+                <TextField
+                  value={String(chosen[p.id] ?? "")}
+                  onChange={(e) => change({ ...chosen, [p.id]: e.currentTarget.value })}
+                />
+              </Field>
+            ))}
+            <FilterBar
+              parameters={parameters.filter((p) => !typed.includes(p))}
+              values={chosen}
+              opened={null}
+              editing={false}
+              sourceFor={() => null}
+              timeZone={timeZone}
+              onChange={(p, v) => change({ ...chosen, [p.id]: v ?? null })}
+              onReset={() =>
+                change(Object.fromEntries(typed.map((p) => [p.id, chosen[p.id] ?? null])))
+              }
+            />
+          </div>
+        );
+      })}
+      {run ? (
+        <Button disabled={missing} variant="primary" onClick={() => run(values)}>
+          {t("Review SQL")}
+        </Button>
+      ) : null}
+    </>
   );
 }
 

@@ -327,26 +327,33 @@ until an administrator reviews and publishes each one again.
   above it covers changes alone. Keep the builder sentences and SQL variable
   descriptions drawn from the authorized queries for future comparisons.
   List the approved output names, including each addition on replacement.
-  For Share, review and confirmation, discover SQL names with one fresh
+  Review and confirmation each discover SQL names with one fresh
   single-row run per distinct SQL question through the pipeline, outside
-  the transaction. Use defaults and sample values for required variables.
+  the transaction. Before running anything, ask for required variables
+  without defaults, grouped by question. A dashboard must wire them to
+  filters. Review values are shown to the administrator and bound into
+  the seal. They are neither saved nor used as visitor defaults.
   Rebuild and authorize the graph in another snapshot. Match the exact SQL
-  and tags before using any observation. A query that cannot be measured
-  grants no outputs. The run does not edit the question.
+  and tags before using any observation. An interruption requires a retry.
+  SQL that fails or yields no columns prevents publication. An observation
+  never edits the question or substitutes remembered columns for a failure.
   A variable shows its name, kind, field and alias when bound, type,
   operator, whether it takes multiple values, whether a value is required
   and its default. For each added
   or changed question, including sources of other questions, the same
   response shows its sentence or SQL and the prior one when changed.
   It identifies the link and its revision at this reading.
-- **Share.** Build one candidate publication as the reader and compare
-  its content hash with each link's. The hash covers the item, names,
+- **Share.** Compare saved content and known columns in one snapshot.
+  When SQL has no remembered columns, compare the rest of the saved
+  content against each address, leaving its approved names in place.
+  Offer explicit review for SQL even when no edit is known. Share,
+  Admin and file previews run no data source statements. The hash covers the item, names,
   descriptions, queries, charts, dashboard layout, wiring, filters, tabs,
   omissions, output names and ids of tables and SQL sources. Only a difference in those
   choices marks the link as showing an older version. When no replacement
   can be built, the link can still be stopped. Admin skips the comparison.
 - **Confirm.** Rebuild the document at repeatable read. Check the keyed
-  seal of the publisher and the same content hash. A replacement seal also
+  seal of the publisher, review values and the same content hash. A replacement seal also
   covers the address id and its revision. Item revision counters,
   derived sentences, source display names and columns remembered by a
   run cannot invalidate the review. Store the columns at confirmation

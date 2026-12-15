@@ -4,7 +4,9 @@ import {
   NoviError,
   newId,
   type PublicLink,
+  type PublicPreview,
   type PublicSettings,
+  publicationSchema,
   type publicLinkRoutes,
   publicLinkSchema,
   type RouteRequest,
@@ -32,12 +34,14 @@ import {
 import { transaction } from "../db/transactions.ts";
 import { newPrefixedToken } from "../identity/access-tokens.ts";
 import type { UserSubject } from "../identity/subject.ts";
+import { confirmedColumns } from "../pipeline/confirmed.ts";
+import { digestOf } from "../pipeline/readings.ts";
 import { hashToken } from "../platform/tokens.ts";
 import { audit } from "../services/audit.ts";
 import { bumpCounter } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
-import { type NativeOutputs, withOutputs } from "./outputs.ts";
-import { cannotPublish, publication, reviewQueries } from "./publication.ts";
+import { withOutputs } from "./outputs.ts";
+import { cannotPublish, publication, publicationChoices, reviewQueries } from "./publication.ts";
 
 type Manager = Actor & { subject: UserSubject };
 const conflict = () =>
@@ -85,24 +89,12 @@ function readPublication<T>(services: Services, read: (snapshot: Services) => Pr
 }
 
 /** Share compares every address against one consistent reading. Admin needs no publication. */
-export async function listLinks(
-  services: Services,
-  subject: UserSubject,
-  signal: AbortSignal,
-  target?: HistoryTarget,
-) {
+export async function listLinks(services: Services, subject: UserSubject, target?: HistoryTarget) {
   if (!target) return readLinks(services, subject);
-  return withOutputs(services, subject, signal, (native) =>
-    readPublication(services, (snapshot) => readLinks(snapshot, subject, target, native)),
-  );
+  return readPublication(services, (snapshot) => readLinks(snapshot, subject, target));
 }
 
-async function readLinks(
-  services: Services,
-  subject: UserSubject,
-  target?: HistoryTarget,
-  native?: NativeOutputs,
-) {
+async function readLinks(services: Services, subject: UserSubject, target?: HistoryTarget) {
   const { db } = services;
   await requireLinks(db, subject, "list");
   const where = target
@@ -113,6 +105,7 @@ async function readLinks(
       )
     : undefined;
   let changed = sql<boolean>`false`;
+  let compare: ((outputs: unknown, hash: string) => boolean) | undefined;
   if (target) {
     const [existing] = await db
       .select({ id: publicLinks.id })
@@ -124,9 +117,25 @@ async function readLinks(
       return { links: [] };
     }
     try {
-      const { copy } = await publication(services, subject, target, undefined, native);
-      // Compare in the database so a list never brings back N large copies.
-      changed = sql<boolean>`${publicLinks.copy}->>'contentHash' <> ${copy.contentHash}`;
+      const { copy } = await publication(services, subject, target, undefined, "list");
+      // A SQL question may never have run signed in. Missing evidence is
+      // neither a changed column nor permission to publish without a review.
+      const unknown =
+        copy.version === 2
+          ? copy.questions.filter(
+              (q) => q.snapshot.query.type === "native" && !q.snapshot.resultColumns.length,
+            )
+          : [];
+      if (copy.version === 2 && unknown.length) {
+        const choices = publicationChoices(copy);
+        compare = (prior, hash) => {
+          const saved = publicationSchema.options[1].shape.outputs.safeParse(prior);
+          if (!saved.success) return true;
+          const outputs = { ...copy.outputs };
+          for (const { id } of unknown) outputs[id] = saved.data[id] ?? [];
+          return digestOf({ ...choices, outputs }) !== hash;
+        };
+      } else changed = sql<boolean>`${publicLinks.copy}->>'contentHash' <> ${copy.contentHash}`;
     } catch (error) {
       if (!cannotPublish(error)) throw error;
       // Still require access to the item. If its query cannot be published,
@@ -144,6 +153,9 @@ async function readLinks(
       lifetime: publicLinks.lifetime,
       publishedAt: publicLinks.publishedAt,
       name: sql<string>`coalesce(${publicLinks.copy}->'dashboard'->>'name',${publicLinks.copy}->'questions'->0->'snapshot'->>'name','Unavailable')`,
+      outputs: compare ? sql<unknown>`${publicLinks.copy}->'outputs'` : sql`null`,
+      hash: sql<string>`${publicLinks.copy}->>'contentHash'`,
+      hasSql: sql<boolean>`jsonb_array_length(${publicLinks.copy}->'nativeSources') > 0`,
       needsReview: sql<boolean>`${publicLinks.copy}->>'version'='1'`,
       changed,
     })
@@ -172,7 +184,8 @@ async function readLinks(
         ...(row.needsReview && state !== "stopped" && state !== "ended"
           ? { needsReview: true }
           : {}),
-        changed: row.changed || row.needsReview,
+        ...(row.hasSql ? { hasSql: true } : {}),
+        changed: row.changed || row.needsReview || !!compare?.(row.outputs, row.hash),
       }),
     );
   }
@@ -186,8 +199,9 @@ export function preview(
   target: HistoryTarget,
   signal: AbortSignal,
   linkId?: string,
+  reviewValues?: PublicPreview["reviewValues"],
 ) {
-  return withOutputs(services, subject, signal, (native) =>
+  return withOutputs(services, subject, signal, reviewValues, (native) =>
     readPublication(services, async (snapshot) => {
       const { db: tx } = snapshot;
       await requireLinks(tx, subject, linkId ? "publish" : "make");
@@ -216,7 +230,14 @@ export function preview(
             )
         : [];
       if (linkId && !previous) throw new NoviError("not-found", "This link has been stopped.");
-      const { copy, preview } = await publication(snapshot, subject, target, previous, native);
+      const { copy, preview } = await publication(
+        snapshot,
+        subject,
+        target,
+        previous,
+        native,
+        reviewValues,
+      );
       return {
         ...preview,
         ...reviewQueries(previous?.copy, copy),
@@ -252,7 +273,7 @@ export async function publish(
 ) {
   const { input, action } = change;
   const { target } = input;
-  return withOutputs(services, actor.subject, signal, (native) =>
+  return withOutputs(services, actor.subject, signal, input.reviewValues, (native) =>
     transaction(
       services.db,
       async (tx) => {
@@ -266,8 +287,19 @@ export async function publish(
             ? undefined
             : { id: change.id, revision: change.input.linkRevision },
           native,
+          input.reviewValues,
         );
+        signal.throwIfAborted();
         if (input.seal !== preview.seal) throw conflict();
+        if (copy.version === 2)
+          for (const { id, snapshot } of copy.questions) {
+            if (snapshot.query.type !== "native") continue;
+            const names = copy.outputs[id] ?? [];
+            confirmedColumns(
+              names.map((name) => ({ name })),
+              names,
+            );
+          }
         // A concurrent writer that committed after our snapshot makes PostgreSQL retry the reading.
         if (target.kind === "dashboard")
           await tx

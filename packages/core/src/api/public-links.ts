@@ -133,10 +133,21 @@ export const publicLinkSchema = linkOptions.extend({
   state: z.enum(["works", "stopped", "ended", "deactivated", "demoted", "trash", "unavailable"]),
   changed: z.boolean(),
   needsReview: z.boolean().optional(),
+  hasSql: z.boolean().optional(),
 });
 /** A link as its managers see it. */
 export type PublicLink = z.infer<typeof publicLinkSchema>;
+/** Values an administrator must choose before SQL can be reviewed, by question. */
+export const publicReviewInputsSchema = z.array(
+  z.strictObject({
+    id: idSchema,
+    name: z.string(),
+    parameters: z.array(parameterSchema),
+  }),
+);
+const reviewValues = z.record(idSchema, parameterValuesSchema).optional();
 const confirmation = z.strictObject({
+  reviewValues,
   target: historyTargetSchema,
   revision,
   seal: z.string().length(64),
@@ -222,7 +233,7 @@ export const publicLinkRoutes = {
     method: "POST",
     path: `${path}/preview`,
     access: "admin",
-    body: historyTargetSchema.extend({ linkId: idSchema.optional() }),
+    body: historyTargetSchema.extend({ linkId: idSchema.optional(), reviewValues }),
     response: preview,
   }),
   make: defineRoute({

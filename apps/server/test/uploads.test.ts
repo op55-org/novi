@@ -13,6 +13,7 @@ import {
   metadataRoutes,
   newId,
   permissionRoutes,
+  publicLinkRoutes,
   type Query,
   questionRoutes,
   ROOT_COLLECTION_ID,
@@ -22,6 +23,7 @@ import {
   type StructuredQuery,
   UPLOAD_PART_BYTES,
   type UploadStatus,
+  visitorRoutes,
 } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -31,7 +33,7 @@ import { syncedEngine } from "../src/engines.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
 import { filePath, tidyUploads } from "../src/uploads/files.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
-import { makeLink, sharing } from "./support/public-links.ts";
+import { answer, makeLink, sharing } from "./support/public-links.ts";
 import { rawRequest, runResult } from "./support/sample-world.ts";
 import { createTestServer, ORIGIN, type TestClient, type TestServer } from "./support/server.ts";
 
@@ -1050,6 +1052,41 @@ it("counts possible SQL uses including constructed names and tag defaults, and b
   await admin.ok(routes.discard, { params });
 }, 60000);
 
+it("requires a real table name for SQL review and restricts a visitor's different choice", async () => {
+  const { table } = await save(await ready("region,qty\nNorth,95"), "Regions");
+  if (!table) throw Error("Missing table");
+  await save(await ready("region,qty,internal_note\nEast,8,secret"), "Routes");
+  await sharing(admin);
+  const { id } = await admin.ok(questionRoutes.create, {
+    body: {
+      name: "Pick a table",
+      collectionId: ROOT_COLLECTION_ID,
+      query: {
+        type: "native",
+        version: 1,
+        language: "sql",
+        datasourceId: table.source,
+        text: "select * from query_table({{which}})",
+        tags: [{ name: "which", type: "text", kind: "value" }],
+      },
+    },
+  });
+  const target = { kind: "question" as const, id };
+  const reviewValues = { [id]: { which: "Regions" } };
+  await admin.fails(publicLinkRoutes.preview, { body: target }, "invalid-request");
+  await admin.fails(
+    publicLinkRoutes.preview,
+    { body: { ...target, reviewValues: { [id]: { which: "Unknown" } } } },
+    "invalid-query",
+  );
+  const link = await makeLink(admin, target, reviewValues);
+  const visitor = server.client();
+  const { publicationId } = await visitor.ok(visitorRoutes.page, {}, link.options);
+  expect(
+    await answer(visitor, link, publicationId, publicationId, { which: "Routes" }),
+  ).toMatchObject({ data: [["East"], [8]] });
+}, 60000);
+
 it("warns when replacing either end of a whole number key by a decimal", async () => {
   const ids: string[] = [];
   for (const name of ["Payments", "Accounts"]) {
@@ -1070,5 +1107,6 @@ it("warns when replacing either end of a whole number key by a decimal", async (
     const params = { id: await ready("code\n1.05\n2.02", { id, revision: 1, mode: "replace" }) };
     const preview = await admin.ok(routes.preview, { params, body: { header: true } });
     expect(preview.impact.metadata).toEqual(["Payments · code"]);
+    await admin.ok(routes.discard, { params });
   }
 }, 30000);

@@ -1554,9 +1554,15 @@ and messages.
    card can be included again or must be left out. New rows can appear
    immediately. A new column stays private even for “all fields” or
    `SELECT *`. Review the names added to every question before publishing
-   again. Share, review and confirmation run SQL for up to one row to
-   check its outputs. Variables use defaults or sample values where needed.
-   A missing or ambiguous output may keep a card from answering.
+   again. Opening Share does not run SQL. Choose **Review SQL columns**
+   to check for changes at a source even when nobody edited the question.
+   Review and publication each run SQL for up to one row. A summary
+   may still read the whole table. Supply required values without defaults
+   when asked. Check the values shown before publishing. Visitors choose
+   their own values and see only results with approved names. A failed
+   review leaves the address unchanged. Check the SQL and variables or
+   retry an interrupted review. A missing or ambiguous output may keep
+   a question from answering.
    Run the SQL question again after a change to its output types.
    The published queries still read live sources. A cached answer can be reused for 1 minute
    (default), 5 minutes, 15 minutes or 1 hour. The selection applies even
