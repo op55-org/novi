@@ -7,14 +7,19 @@ import { duckdbDriver, HostGroup } from "@novi/connectors";
 import {
   datasourceRoutes,
   EVERYONE_GROUP_ID,
+  newId,
   permissionRoutes,
   type Query,
+  questionRoutes,
+  ROOT_COLLECTION_ID,
   runRoutes,
 } from "@novi/core";
 import { duckdb } from "@novi/sql";
 import { expect, it, vi } from "vitest";
 import { accessFor } from "../src/access/checker.ts";
+import { reportSubject } from "../src/access/subscriptions.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
+import { subscriptionCsv } from "../src/pipeline/download.ts";
 import { openDownload } from "../src/pipeline/run.ts";
 import { scopeFor } from "../src/pipeline/scope.ts";
 import { rawRequest, runResult } from "./support/sample-world.ts";
@@ -32,6 +37,7 @@ async function until(ready: () => boolean) {
 
 const endings = [
   "oversize value",
+  "report CSV",
   "row limit",
   "byte limit",
   "reader return",
@@ -52,7 +58,8 @@ it.each(endings.flatMap((ending) => [false, true].map((exit) => ({ ending, exit 
     const server = await createTestServer({
       engines: [{ driver: duckdbDriver(), dialect: duckdb }],
       runLimits: {
-        downloadMaxRowBytes: ending === "oversize value" ? 16 : 1024 * 1024,
+        downloadMaxRowBytes:
+          ending === "oversize value" || ending === "report CSV" ? 16 : 1024 * 1024,
         downloadMaxBytes: ending === "byte limit" ? 8 : 1024 * 1024,
         downloadMaxRows: ending === "row limit" ? 1 : 10,
         stallMs: ending === "stall" ? 1000 : 60_000,
@@ -99,6 +106,16 @@ it.each(endings.flatMap((ending) => [false, true].map((exit) => ({ ending, exit 
         tags: [],
         text,
       });
+      const saved =
+        ending === "report CSV"
+          ? await admin.ok(questionRoutes.create, {
+              body: {
+                collectionId: ROOT_COLLECTION_ID,
+                name: "Report",
+                query: query("SELECT repeat('x',32) AS n"),
+              },
+            })
+          : null;
       const again = () =>
         runResult(admin, runRoutes.adHoc, { body: { query: query("SELECT 2 AS n"), fresh: true } });
       const key = `source:${id}`;
@@ -124,7 +141,33 @@ it.each(endings.flatMap((ending) => [false, true].map((exit) => ({ ending, exit 
       const timers = vi.spyOn(globalThis, "setTimeout");
       requests.subscribe(watch);
       try {
-        if (ending === "reader return" || ending === "person stops" || ending === "server stops") {
+        if (saved) {
+          const reader = reportSubject(
+            subject,
+            newId(),
+            { kind: "question", id: saved.id },
+            [[saved.id, saved.revision]],
+            { csv: true, parameters: {} },
+          );
+          closing = expect(
+            subscriptionCsv(
+              {
+                services,
+                subject: reader,
+                scope: scopeFor(services, accessFor(services, reader)),
+                now: server.clock.now().getTime(),
+                signal: new AbortController().signal,
+              },
+              saved.id,
+              {},
+              new Map(),
+            ),
+          ).rejects.toMatchObject({ code: "query-too-large" });
+        } else if (
+          ending === "reader return" ||
+          ending === "person stops" ||
+          ending === "server stops"
+        ) {
           const open = await openDownload(
             {
               services,
