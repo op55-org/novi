@@ -33,6 +33,36 @@ const preview = {
   cards: 1,
   contents: {
     cards: [],
+    controls: [
+      {
+        parameter: {
+          id: "area",
+          name: "Area",
+          slug: "area",
+          type: "text",
+          default: "North",
+          values: { source: "targets" },
+        },
+        cards: [name],
+        fields: ["orders.region"],
+      },
+      {
+        parameter: {
+          id: "status",
+          name: "Status",
+          slug: "status",
+          type: "text",
+          multiple: true,
+          default: ["Held", "Sent"],
+          values: {
+            source: "list",
+            options: [{ value: "Held" }, { value: "Sent", label: "On its way" }],
+          },
+        },
+        cards: [],
+        fields: [],
+      },
+    ],
     questions: [{ id: target.id, name, text: "select 2", native: true, outputs: ["2"] }],
   },
   tables: ["Shop · Orders"],
@@ -78,12 +108,30 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
   api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[3]]);
   const links = Array.isArray(existing) ? existing : existing ? [existing] : [];
   let sequence = Math.max(0, ...links.map((l) => Number.parseInt(l.reference.slice(1), 36)));
-  const state = { revision: 1, seal: preview.seal, allowed, required: false };
+  const state = {
+    actor: me().user.id,
+    revision: 1,
+    seal: preview.seal,
+    allowed,
+    multiple: false,
+    required: false,
+  };
   const reviewInputs = [
     {
       id: target.id,
       name,
-      parameters: [{ name: "Region", id: "region", type: "text", slug: "region", required: true }],
+      parameters: [
+        {
+          name: "Region",
+          id: "region",
+          type: "text",
+          slug: "region",
+          required: true,
+          get multiple() {
+            return state.multiple;
+          },
+        },
+      ],
     },
   ];
   const reviewed = new Map<string, string>();
@@ -102,13 +150,15 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       (l) => l.state !== "stopped" && (l.id === body?.linkId || path.includes(l.id)),
     );
     const seal = link ? `${link.id}.${link.revision}.${state.seal}`.slice(0, 64) : state.seal;
+    const binding = (values: unknown) =>
+      JSON.stringify([state.actor, target, state.seal, link?.id, link?.revision, values]);
     if (path === manage.preview.path && body?.id === target.id && body.kind === target.kind) {
       if (body.linkId && !link) return refuse(404, "not-found", "This link has been stopped.");
       const values = manage.preview.body?.parse(body).reviewValues;
       if (state.required && !values?.[target.id]?.region)
         return refuse(400, "invalid-request", "Choose values to review the SQL.", { reviewInputs });
       const bound = values ? newId().replaceAll("-", "").repeat(2) : seal;
-      if (values) reviewed.set(bound, JSON.stringify(values));
+      if (values) reviewed.set(bound, binding(values));
       return ok({
         ...preview,
         reviewValues: values,
@@ -128,7 +178,7 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     const valid = state.required
       ? typeof body?.seal === "string" &&
         body.reviewValues &&
-        reviewed.get(body.seal) === JSON.stringify(body.reviewValues)
+        reviewed.get(body.seal) === binding(body.reviewValues)
       : body?.seal === seal && !body.reviewValues;
     if (!valid || !body || JSON.stringify(body.target) !== JSON.stringify(target))
       return refuse(409, "conflict", "Review the changed question.");
@@ -220,6 +270,79 @@ describe("public links in Share", () => {
     });
     expect(changed.status).toBe(409);
   });
+  it("shows filter defaults, targets, fields and fixed choices in the contents", async () => {
+    await share();
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    const summary = await screen.findByText("What this link shows");
+    fireEvent.click(summary);
+    const contents = summary.closest("details");
+    if (!contents) throw Error("Missing contents");
+    expect(contents.textContent).toMatch(
+      /Area · Category or text.*Default · North.*Filters Monthly orders.*Choices from orders.region/,
+    );
+    expect(contents.textContent).toContain("On its way · Sent");
+    const list = within(contents).getByRole("list", { name: "Default for Status" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Held", "Sent"]);
+  });
+  it("names every value used to review a multiple SQL variable", async () => {
+    const { state, wire } = await share();
+    const user = userEvent.setup();
+    state.required = true;
+    state.multiple = true;
+    await user.click(await screen.findByRole("button", { name: "Make a link" }));
+    await user.click(await screen.findByRole("button", { name: /Region/ }));
+    const editor = within(await screen.findByRole("dialog", { name: "Region" }));
+    const input = editor.getByRole("combobox", { name: "Type a value, then Enter" });
+    const values = ["East", "North", "West"];
+    for (const value of values) await user.type(input, `${value}{Enter}`);
+    await user.click(editor.getByRole("button", { name: "Apply" }));
+    await user.click(await screen.findByRole("button", { name: "Review SQL" }));
+    await screen.findByText("Values used for this review");
+    expect(wire.callsTo("POST", /preview$/).at(-1)?.body?.reviewValues).toEqual({
+      [target.id]: { region: values },
+    });
+    const review = screen.getByRole("dialog", { name: "Make public link" });
+    expect(review.textContent).not.toContain("and 2 more");
+    const list = within(review).getByRole("list", { name: "Monthly orders · Region" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(values);
+  });
+
+  it.each(["content", "address", "publisher"])(
+    "expires a required-value review after a change of %s",
+    async (change) => {
+      const link = { ...example };
+      const { wire, state } = await share(true, link, true);
+      state.required = true;
+      const post = (path: string, body: unknown) =>
+        wire.fetch(path, { method: "POST", body: JSON.stringify(body) });
+      const reviewValues = { [target.id]: { region: "North" } };
+      const reviewed = await post(manage.preview.path, {
+        ...target,
+        linkId: link.id,
+        reviewValues,
+      });
+      const { seal, revision } = manage.preview.response.parse(await reviewed.json());
+      if (change === "content") state.seal = "b".repeat(64);
+      if (change === "address") link.revision++;
+      if (change === "publisher") state.actor = newId();
+      const publish = await post(manage.takeOver.path.replace(":id", link.id), {
+        target,
+        reviewValues,
+        seal,
+        revision,
+        linkRevision: link.revision,
+      });
+      expect(publish.status).toBe(409);
+    },
+  );
   it("credits a creation to the acting administrator", async () => {
     const { wire } = await share(true, { ...example }, true);
     const made = await wire.fetch(manage.make.path, {
@@ -249,7 +372,9 @@ describe("public links in Share", () => {
       ],
       true,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Review and publish again" }));
+    const reopen = await screen.findByRole("button", { name: "Review and publish again" });
+    expect(screen.queryByText(/again to reopen/)).toBeNull();
+    fireEvent.click(reopen);
     await screen.findByText("Reads Shop · Orders");
     expect(wire.callsTo("POST", /preview$/)[0]?.body).toMatchObject({
       ...target,

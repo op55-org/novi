@@ -324,16 +324,20 @@ until an administrator reviews and publishes each one again.
   copy in history's words. Show link destinations as text, including both
   addresses when a destination changes. Every review, including a
   takeover without edits, has one disclosure for all included cards,
-  destinations, output names, queries and sources. The comparison
-  above it covers changes alone. Keep the builder sentences and SQL variable
-  descriptions drawn from the authorized queries for future comparisons.
+  destinations, output names, queries, sources and visitor controls.
+  Derive the controls from the visitor layout. Show their kinds, defaults,
+  affected cards and either the fixed choices or the fields that supply
+  them. The comparison above the disclosure covers changes alone. Keep the
+  builder sentences and SQL variable descriptions drawn from the
+  authorized queries for future comparisons.
   List the approved output names, including each addition on replacement.
   Review and confirmation each discover SQL names with one fresh
   single-row run per distinct SQL question through the pipeline, outside
   the transaction. Before running anything, ask for required variables
   without defaults, grouped by question. A dashboard must wire them to
-  filters. Review values are shown to the administrator and bound into
-  the seal. They are neither saved nor used as visitor defaults.
+  filters. Show the administrator every review value, including each item
+  of a multiple selection, and bind them into the seal. They are neither
+  saved nor used as visitor defaults.
   Rebuild and authorize the graph in another snapshot. Match the exact SQL
   and tags before using any observation. An interruption requires a retry.
   SQL that fails or yields no columns prevents publication. An observation
@@ -2347,8 +2351,8 @@ rows keeps the schema.
   in the query and the type rules of the filter bar. The same wiring
   drives cross-filtering by click. For SQL, Novi checks declared field
   filters. Replacements, appends and removal list questions and cards
-  that read this table, including SQL that names it in a field filter or
-  as a complete identifier. The source's lexer recognizes quoted names,
+  that read or name this table, including SQL that names it in a field
+  filter or as a complete identifier. The source's lexer recognizes quoted names,
   ignores strings and comments and allows a schema before the name.
   Uploaded files use case-insensitive identifiers. This is a name check,
   not SQL dependency analysis. A column or alias can have the same name.
@@ -2365,17 +2369,23 @@ rows keeps the schema.
 - For a schema change use the visitor's saved query, projection and
   compiler with the proposed metadata. Report questions that cannot
   answer, including an empty projection, questions that lose outputs,
-  and filters that stop applying. Show link managers the references and
-  lost outputs per address. Everyone sees counts and the file's own
-  column names. Report names that links will show again, names that
-  stay private until publication, and names that disappear. Renaming
-  another field onto an approved name can show its values immediately.
-  The person replacing the rows confirms that choice.
+  and filters that stop applying. Trace each approved output's expression
+  through joins, stages and saved questions to the fields it reads.
+  Trace a filter's choices through the same target as the visitor's list,
+  even when the field does not appear in the answer. A fixed list reads
+  no field. Link managers see references, output names and losses per
+  address. Other senders see counts and the file's own column names.
+  Returning or reusing a name can show its values immediately under
+  another name or in a filter. The person replacing the rows confirms
+  that choice. If another missing field prevents tracing a question or
+  choice list, count returning inputs of that copy as possible exposures.
 - Check stored SQL names with the same rule that rejects a repeated
   approved name on a visit. A preview runs no source statement. It
   cannot predict expansion of a star, an alias or a computed table.
-  Flag possible exposure and loss separately. Warn that SQL can fail
-  when an added name matches a confirmed output or an input changes.
+  Count possible exposure and loss separately, including fields SQL can
+  return under a different name. Warn that even SQL computing a table
+  name may stop answering when an input goes or changes type, or when
+  an added name matches a confirmed output.
   File changes and link writes take opposing locks on upload settings
   through commit.
 - Row policies are resolved on both schemas. The sender's own effective

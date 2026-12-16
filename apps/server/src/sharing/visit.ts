@@ -24,10 +24,14 @@ type Card = Extract<CardInput, { kind: "question" }>;
 const invalid = () =>
   new NoviError("invalid-request", "Choose a question and filter values from this page.");
 
-function layout({
+/** The controls and wiring used for visits, publication review and upload impact. */
+export function publishedLayout({
   copy,
   publicationId,
-}: Visit): Pick<NonNullable<Publication["dashboard"]>, "name" | "cards" | "parameters" | "tabs"> {
+}: {
+  copy: Publication;
+  publicationId: string;
+}): Pick<NonNullable<Publication["dashboard"]>, "name" | "cards" | "parameters" | "tabs"> {
   const { dashboard, target } = copy;
   if (dashboard) return dashboard;
   const q = copy.questions.find((q) => q.id === target.id)?.snapshot;
@@ -50,7 +54,7 @@ function layout({
 /** Build the visitor document by inclusion. Question ids, tag targets and source metadata stay on the server. */
 export async function publicPage(services: Services, visit: Visit): Promise<PublicPage> {
   const { copy, publicationId } = visit;
-  const { name, parameters, tabs, cards } = layout(visit);
+  const { name, parameters, tabs, cards } = publishedLayout(visit);
   const { reportTimeZone } = await readInstanceSettings(services.db);
   const questions = new Map(copy.questions.map((q) => [q.id, q.snapshot]));
   return publicPageSchema.parse({
@@ -79,7 +83,7 @@ export async function publicPage(services: Services, visit: Visit): Promise<Publ
 function inputs(visit: Visit, input: { publicationId: string; parameters: ParameterValues }) {
   if (visit.publicationId !== input.publicationId)
     throw new NoviError("conflict", "This page changed. Reload it to see the published version.");
-  const { parameters, cards } = layout(visit);
+  const { parameters, cards } = publishedLayout(visit);
   const known = new Map(parameters.map((p) => [p.id, p]));
   for (const [id, value] of Object.entries(input.parameters)) {
     const p = known.get(id);

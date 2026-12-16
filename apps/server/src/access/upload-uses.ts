@@ -10,7 +10,7 @@ import {
   type Query,
   type RelationInfo,
 } from "@novi/core";
-import { filterTargets, lex, outputColumns, parameterFits, withFilterTargets } from "@novi/query";
+import { filterTargets, lex, parameterFits, withFilterTargets } from "@novi/query";
 import { eq } from "drizzle-orm";
 import { describeField } from "../datasources/field.ts";
 import { humanize, inferSemanticType } from "../datasources/naming.ts";
@@ -25,8 +25,9 @@ import { checkOnly } from "../pipeline/run.ts";
 import { QueryScope } from "../pipeline/scope.ts";
 import { graphColumns, graphErrors, resolveSources } from "../pipeline/sources.ts";
 import type { Services } from "../services.ts";
+import { publishedFields } from "../sharing/fields.ts";
 import { PublishedScope } from "../sharing/scope.ts";
-import { publishedNames, publishedRun } from "../sharing/visit.ts";
+import { publishedRun } from "../sharing/visit.ts";
 import { accessFor } from "./checker.ts";
 
 /** A correction can put a different field under an existing approved name. */
@@ -114,7 +115,13 @@ export function namesTable(engine: EngineDefinition | undefined, table: string) 
 }
 
 type Wire = { type: ParameterType; target: ParameterTarget };
-type Use = { direct: boolean; possible: boolean; sql: boolean; valid: boolean; columns: string[] };
+type Use = {
+  direct: boolean;
+  possible: boolean;
+  sql: boolean;
+  valid: boolean;
+  outputs: ReturnType<typeof publishedFields>;
+};
 
 /** Compare two private readings of the same graph. A target can be the
  * only path from a card to this table. No data source statement runs. */
@@ -143,7 +150,7 @@ export async function uploadUses(
   const now = services.clock.now().getTime();
 
   async function inspect(scope: QueryScope, query: Query, wire?: Wire, id?: string): Promise<Use> {
-    const use: Use = { direct: false, possible: false, sql: false, valid: false, columns: [] };
+    const use: Use = { direct: false, possible: false, sql: false, valid: false, outputs: [] };
     const target = wire?.target;
     const bound =
       target && query.type === "structured" ? withFilterTargets(query, [target]) : query;
@@ -185,9 +192,9 @@ export async function uploadUses(
           if (!column || !parameterFits(tag.type, column.baseType)) return use;
         }
       }
+      if (copy && wire) use.outputs = publishedFields(graph, { target: wire.target });
       if (!wire) {
-        if (copy && id && graph.root.resolved)
-          use.columns = publishedNames(outputColumns(graph.root.resolved), copy.outputs[id] ?? []);
+        if (copy && id) use.outputs = publishedFields(graph, { outputs: copy.outputs[id] ?? [] });
         use.valid = true;
       } else if (wire.target.type === "tag") {
         const name = wire.target.name;

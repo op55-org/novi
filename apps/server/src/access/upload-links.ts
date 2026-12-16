@@ -1,9 +1,11 @@
 import { linkReference, type RelationInfo, type UploadImpact } from "@novi/core";
+import { type InputField, listsTargets } from "@novi/query";
 import { and, gt, isNull, or, sql } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { publicLinks, type tables } from "../db/schema.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
+import { publishedLayout } from "../sharing/visit.ts";
 import { linkFacts, linkStates, mayManageLinks, publicSettings, today } from "./public-links.ts";
 import { type namesTable, uploadUses } from "./upload-uses.ts";
 
@@ -56,6 +58,7 @@ export async function uploadLinks(
     fewer: group(),
     atRisk: group(),
   };
+  const exposures: NonNullable<Summary["exposures"]> = [];
   const losses: NonNullable<Summary["losses"]> = [];
   const identities: unknown[] = [];
   const states = await linkStates(db, rows);
@@ -64,10 +67,13 @@ export async function uploadLinks(
   const added = [...next].filter((name) => !prior.has(name));
   const lost = [...prior].filter((name) => !next.has(name));
   const shown = new Set<string>(),
+    choices = new Set<string>(),
     possible = new Set<string>(),
     possibleGone = new Set<string>(),
     gone = new Set<string>();
   const candidates = new Set([...added, ...renamed]);
+  const fromFile = (field: InputField) =>
+    field.datasourceId === source && field.schema === table.schema && field.table === table.name;
   for (const row of rows) {
     if (states.get(row.id)?.state !== "works" || row.copy.version !== 2) continue;
     const { copy } = row;
@@ -78,58 +84,83 @@ export async function uploadLinks(
     add(summary);
     const sqlNames = new Set<string>();
     let direct = copy.tables.some((t) => t.id === table.id);
-    let namedSql = false;
+    const hasSql = copy.nativeSources.includes(source);
     for (const {
       id,
       snapshot: { query },
     } of copy.questions) {
       if (query.type !== "native" || query.datasourceId !== source) continue;
-      if (names(query)) {
-        namedSql = true;
-        direct = true;
-      }
+      if (names(query)) direct = true;
       for (const name of copy.outputs[id] ?? []) sqlNames.add(name);
     }
     add(direct ? summary.direct : summary.uncertain);
     // A star can expand into an approved alias. The engine alone knows
     // whether the statement now returns the name twice or omits it.
     const collision = added.some((name) => sqlNames.has(name));
-    const risk =
-      collision || (namedSql && (proposed === null || changed.some((c) => prior.has(c))));
+    const risk = collision || (hasSql && (proposed === null || changed.some((c) => prior.has(c))));
     if (risk) add(summary.atRisk);
-    for (const name of candidates) if (sqlNames.has(name)) possible.add(name);
-    for (const name of lost) if (sqlNames.has(name)) possibleGone.add(name);
+    // SQL can return a field under an unrelated alias or name its table dynamically.
+    if (hasSql) {
+      for (const name of candidates) possible.add(name);
+      for (const name of lost) possibleGone.add(name);
+    }
     const missing = new Set<string>();
-    const inputs = new Set(copy.inputs[table.id]?.map((c) => c.name));
+    const visible = new Map<string, Set<string>>();
     let broken = false,
       filters = false;
     if (direct && (proposed !== undefined || renamed.length)) {
       const comparison = await uploadUses(services, db, source, table.name, proposed, names, copy);
       const questions = new Map(copy.questions.map((q) => [q.id, q.snapshot.query]));
-      const cards = copy.dashboard?.cards ?? [
-        { kind: "question" as const, questionId: copy.target.id, wiring: [] },
-      ];
+      const { cards, parameters } = publishedLayout(row);
+      let unresolved = false;
       for (const card of cards) {
         if (card.kind !== "question") continue;
         const query = questions.get(card.questionId);
         if (!query) continue;
-        const reading = await comparison.read(query, undefined, card.questionId);
-        broken ||= reading.broken;
-        const future = new Set(reading.future.columns);
-        if (reading.prior.direct && reading.prior.valid && reading.future.valid)
-          for (const name of reading.prior.columns) if (!future.has(name)) missing.add(name);
-        if (reading.future.direct)
-          for (const name of candidates) if (inputs.has(name) && future.has(name)) shown.add(name);
-        if (reading.prior.direct)
-          for (const name of lost)
-            if (inputs.has(name) && reading.prior.columns.includes(name) && !future.has(name))
-              gone.add(name);
+        const {
+          prior,
+          future,
+          broken: failed,
+        } = await comparison.read(query, undefined, card.questionId);
+        broken ||= failed;
+        unresolved ||= !future.valid;
+        const kept = new Set(future.outputs.map((output) => output.name));
+        for (const { name, fields } of prior.outputs) {
+          if (name !== null && future.valid && !kept.has(name)) missing.add(name);
+          for (const field of fields)
+            if (fromFile(field) && !next.has(field.column)) gone.add(field.column);
+        }
+        for (const { name, fields } of future.outputs) {
+          if (name === null) continue;
+          for (const field of fields) {
+            if (!fromFile(field) || !candidates.has(field.column)) continue;
+            shown.add(field.column);
+            if (identify) {
+              const outputs = visible.get(field.column) ?? new Set<string>();
+              outputs.add(name);
+              visible.set(field.column, outputs);
+            }
+          }
+        }
         for (const { parameterId, target } of card.wiring ?? []) {
-          const parameter = copy.dashboard?.parameters.find((p) => p.id === parameterId);
-          if (parameter)
-            filters ||= (await comparison.read(query, { type: parameter.type, target })).broken;
+          const parameter = parameters.find((p) => p.id === parameterId);
+          if (!parameter) continue;
+          const wire = await comparison.read(query, { type: parameter.type, target });
+          filters ||= wire.broken;
+          if (!listsTargets(parameter)) continue;
+          unresolved ||= !wire.future.valid;
+          for (const { fields } of wire.future.outputs)
+            for (const field of fields)
+              if (fromFile(field) && candidates.has(field.column)) choices.add(field.column);
         }
       }
+      // A second missing field can prevent tracing this one until a later
+      // upload. The same publication can then answer without a fresh review.
+      if (unresolved && candidates.size)
+        for (const { name } of copy.inputs[table.id] ?? [])
+          if (candidates.has(name)) possible.add(name);
+      for (const [field, outputs] of visible)
+        exposures.push({ reference: linkReference(row.number), field, outputs: [...outputs] });
       if (broken) add(summary.broken);
       if (filters) add(summary.filters);
       if (missing.size) {
@@ -152,10 +183,13 @@ export async function uploadLinks(
   if (!summary.count) return;
   const columns = {
     shown: [...candidates].filter((name) => shown.has(name)),
-    possible: [...candidates].filter((name) => !shown.has(name) && possible.has(name)),
-    private: added.filter((name) => !shown.has(name) && !possible.has(name)),
+    choices: [...candidates].filter((name) => choices.has(name)),
+    possible: [...candidates].filter(
+      (name) => !shown.has(name) && !choices.has(name) && possible.has(name),
+    ),
+    private: added.filter((name) => !shown.has(name) && !choices.has(name) && !possible.has(name)),
     gone: lost.filter((name) => gone.has(name)),
     possibleGone: lost.filter((name) => !gone.has(name) && possibleGone.has(name)),
   };
-  return { summary: { ...summary, columns, losses }, identities };
+  return { summary: { ...summary, columns, losses, exposures }, identities };
 }

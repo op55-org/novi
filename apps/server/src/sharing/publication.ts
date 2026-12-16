@@ -4,6 +4,8 @@ import {
   isNoviError,
   NoviError,
   neededTags,
+  type Parameter,
+  type ParameterTarget,
   type Publication,
   type PublicLink,
   type PublicPreview,
@@ -16,6 +18,7 @@ import {
   type HistoryNames,
   hasValue,
   linkDestinations,
+  listsTargets,
   outputColumns,
   queryWords,
   sameExpr,
@@ -34,7 +37,9 @@ import { digestOf } from "../pipeline/readings.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import { graphTable, type SourceGraph } from "../pipeline/sources.ts";
 import type { Services } from "../services.ts";
+import { publishedFields } from "./fields.ts";
 import { type NativeOutputs, requestOutputs } from "./outputs.ts";
+import { publishedLayout } from "./visit.ts";
 
 type Candidate = Extract<Publication, { version: 2 }>;
 type Document =
@@ -74,7 +79,11 @@ export function publicationChoices(document: Document) {
 }
 
 /** Compare questions once each, including those reached only through another question. */
-export function reviewQueries(before: Publication | undefined, after: Publication) {
+export function reviewQueries(
+  before: Publication | undefined,
+  after: Publication,
+  choices: ReadonlyMap<string, Set<string>> = new Map(),
+) {
   const prior = new Map(before?.questions.map((q) => [q.id, q]));
   const current = new Map(after.questions.map((q) => [q.id, q]));
   const sentences = new Map(
@@ -87,15 +96,29 @@ export function reviewQueries(before: Publication | undefined, after: Publicatio
       card.overrides?.title ??
       (board === before?.dashboard ? prior : current).get(card.questionId)?.snapshot.name,
   };
+  const layout = publishedLayout({ copy: after, publicationId: after.target.id });
+  const title = (card: Extract<CardInput, { kind: "question" }>) =>
+    card.overrides?.title ?? current.get(card.questionId)?.snapshot.name ?? "";
   const contents: PublicPreview["contents"] = {
+    controls: layout.parameters.map((parameter) => ({
+      parameter,
+      cards: layout.cards.flatMap((card) =>
+        card.kind === "question" && card.wiring?.some((w) => w.parameterId === parameter.id)
+          ? [title(card)]
+          : [],
+      ),
+      fields: [...(choices.get(parameter.id) ?? [])],
+    })),
     cards:
       after.dashboard?.cards.map((card) => {
         if (card.kind === "question")
           return {
-            title: card.overrides?.title ?? current.get(card.questionId)?.snapshot.name ?? "",
+            title: title(card),
             questionId: card.questionId,
           };
-        return { title: card.kind === "link" ? `${card.title} · ${card.url}` : card.text };
+        if (card.kind === "link")
+          return { title: card.title ? `${card.title} · ${card.url}` : card.url };
+        return { title: card.text };
       }) ?? [],
     questions: after.questions.map(({ id, snapshot }) => {
       const text = queryWords(snapshot, names);
@@ -228,6 +251,19 @@ export async function publication(
   const nativeSources = new Map<string, string>();
   const omitted: string[] = [];
   const cards: CardInput[] = [];
+  const choices = new Map<string, Set<string>>();
+  // Use only the graphs of included cards. A later wire can still cause
+  // the whole card to be omitted.
+  function recordChoices(parameter: Parameter, target: ParameterTarget, graph: SourceGraph) {
+    if (native === "list" || !listsTargets(parameter)) return;
+    const names = choices.get(parameter.id) ?? new Set<string>();
+    for (const { fields } of publishedFields(graph, { target })) {
+      for (const { schema, table, column } of fields)
+        names.add([schema, table, column].filter(Boolean).join("."));
+      if (!fields.length && target.type === "column") names.add(target.column.name);
+    }
+    choices.set(parameter.id, names);
+  }
   const remember = (
     q: QuestionRow,
     graph: SourceGraph,
@@ -248,6 +284,7 @@ export async function publication(
         if (!board && q.id === target.id) {
           if (tag.kind === "field-filter" && tag.field) parameter.values = { source: "targets" };
           questionParameters.push(parameter);
+          recordChoices(parameter, { type: "tag", name: parameter.id }, graph);
         }
         return parameter;
       });
@@ -328,15 +365,22 @@ export async function publication(
       const graph =
         authorized.get(id) ?? (await authorizeQueryChange(services, checker, q.query, q.id)).graph;
       authorized.set(id, graph);
-      const wires: SourceGraph[] = [];
+      const wires: { parameter: Parameter; target: ParameterTarget; graph: SourceGraph }[] = [];
       for (const wire of card?.wiring ?? []) {
         const parameter = board?.parameters.find((p) => p.id === wire.parameterId);
         if (!parameter) throw new NoviError("invalid-query", "This filter is unavailable.");
-        wires.push(await authorizeWire(services, checker, q.query, parameter, wire.target));
+        wires.push({
+          parameter,
+          target: wire.target,
+          graph: await authorizeWire(services, checker, q.query, parameter, wire.target),
+        });
       }
       remember(q, graph, graph.root.resolved);
       inspect(graph);
-      for (const wired of wires) inspect(wired);
+      for (const wire of wires) {
+        inspect(wire.graph);
+        recordChoices(wire.parameter, wire.target, wire.graph);
+      }
       if (card) cards.push(card);
     } catch (error) {
       if (!card || !cannotPublish(error)) throw error;
@@ -420,5 +464,5 @@ export async function publication(
       ]),
     ),
   };
-  return { copy, preview };
+  return { copy, preview, choices };
 }

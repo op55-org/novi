@@ -20,6 +20,7 @@ export {
   UNIT_WORDS,
 } from "./functions/time.ts";
 export * from "./history.ts";
+export * from "./inputs.ts";
 export * from "./joins.ts";
 export * from "./keys.ts";
 export * from "./listing.ts";

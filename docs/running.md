@@ -1037,9 +1037,12 @@ a file. Approval follows the name.
 
 - A returning name can show its values immediately. If you rename
   `branch` to the approved name `city`, visitors can see the branches
-  under `city`. Keep a different name if those values must stay private.
-- Names no link has approved stay private until you publish again in
-  **Share**.
+  under `city`. A join can show them as `routes__city`, a calculation can
+  use them under a different name, and a filter can offer them as choices
+  even on a page that shows only IDs. If the question still needs
+  another missing column, the values can appear when it returns.
+- Check possible SQL uses too. A file preview can only promise privacy
+  when no approved output or filter can show those values.
 - Removing columns can leave a link with fewer columns or prevent a
   question from answering at all. Check the affected questions and
   filters before removing a table, too.
@@ -1047,9 +1050,11 @@ a file. Approval follows the name.
 Link managers see address references. Other senders see counts and the
 file's column names. Ask an administrator to identify the links.
 
-Check questions, cards and links that read the table, including SQL
-that names it. Other SQL might build the name or take it from a
-variable. Use **Show all** for the names you can see. File previews
+Check questions, cards and links that read or name the table. SQL can
+use the same name for something else. Other SQL might build the name
+or take it from a variable. Even these possible readers may stop
+answering when you remove a column or change its type. Use **Show all**
+for the names you can see. File previews
 do not run SQL. A new column can repeat the name of an approved SQL
 output, for example when `SELECT *` expands alongside an alias. The
 question can stop answering. Check the SQL in **Share**. If a reader
@@ -1760,9 +1765,11 @@ and messages.
 1. In **Share → Public links**, review the tables and omitted cards.
    Open **What this link shows** to check every destination, column and
    question, including the SQL and questions used as sources. Check this
-   even when taking over a link without changes. For SQL, check each variable’s field, type, comparison,
-   required value and default along with the text. On replacement,
-   compare the old and proposed queries.
+   even when taking over a link without changes. Check each filter’s kind,
+   default, the cards it affects and its fixed choices or the fields that
+   supply them. For SQL, check the text and each variable’s field, type,
+   comparison and default. Check every value used for the review before
+   confirming. On replacement, compare the old and proposed queries.
    Anyone with the address can see answers as the publisher and change
    every filter. A filter or its default is never an access rule. Check
    text, links and SQL carefully. SQL may read any table at its source.

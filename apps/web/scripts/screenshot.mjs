@@ -48,6 +48,7 @@
 //          fill=<selector>::<text> (replaces what a field holds; \n is a new line),
 //          targets=<minimum pixels>::<containers> (check visible controls),
 //          eval=<javascript> (runs in the page, awaited),
+//          hold=<selector>::<ms> (press and release by touch or mouse),
 //          drag-start=<selector> (scrolls it into view, presses the mouse in it,
 //            halfway across and near its top, and holds), drag-by=<dx>,<dy> (moves the held mouse by that many
 //            pixels, in steps, so a shot can show a drag under way),
@@ -437,7 +438,26 @@ async function runSteps(page, steps, { base, shoot, tree, expected, out }) {
         if (!count) throw new Error("No visible controls to measure.");
       }, Number(minimum));
     } else if (name === "eval") await page.evaluate(value);
-    else if (name === "drag-start") {
+    else if (name === "hold") {
+      const [selector, ms] = pair(value, name);
+      const box = await page.locator(selector).boundingBox();
+      if (!box) throw Error(`${selector} is not on the page.`);
+      const x = box.x + box.width / 2,
+        y = box.y + box.height / 2;
+      if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) {
+        const client = await page.context().newCDPSession(page);
+        try {
+          await client.send("Input.dispatchTouchEvent", {
+            type: "touchStart",
+            touchPoints: [{ x, y }],
+          });
+          await page.waitForTimeout(Number(ms));
+          await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        } finally {
+          await client.detach();
+        }
+      } else await page.mouse.click(x, y, { delay: Number(ms) });
+    } else if (name === "drag-start") {
       // In view first: a press outside the window reaches nothing, and nothing is dragged.
       const target = page.locator(value).first();
       await target.scrollIntoViewIfNeeded();

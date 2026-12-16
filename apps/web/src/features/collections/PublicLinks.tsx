@@ -3,6 +3,8 @@ import {
   formatDay,
   type HistoryTarget,
   isNoviError,
+  type Parameter,
+  type ParameterValue,
   type ParameterValues,
   PUBLIC_LIFETIMES,
   type PublicLink,
@@ -10,6 +12,7 @@ import {
   publicReviewInputsSchema,
   publicLinkRoutes as routes,
 } from "@novi/core";
+import { hasValue, markBlanks } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
@@ -31,7 +34,7 @@ import {
 } from "../../ui/index.ts";
 import { FilterBar } from "../dashboards/filterbar/FilterBar.tsx";
 import { valueWords } from "../dashboards/filterbar/words.ts";
-import { needsValue } from "../dashboards/filters.ts";
+import { kindName, needsValue } from "../dashboards/filters.ts";
 import { useReportZone } from "../filters/index.ts";
 import { QueryDifference } from "../history/QueryDifference.tsx";
 
@@ -137,11 +140,7 @@ export function PublicLinks({ target }: { target?: HistoryTarget }) {
               <li key={link.id}>
                 <div className="sharing__facts">
                   <Identity link={link} target={link.target} name={link.name} />
-                  {link.needsReview ? (
-                    <span className="sharing__change">
-                      {t("Review and publish again to reopen this link.")}
-                    </span>
-                  ) : target && link.changed ? (
+                  {target && link.changed && !link.needsReview ? (
                     <span className="sharing__change">
                       {t("Shows the version of {day}, changed since", {
                         day: day(link.publishedAt),
@@ -525,6 +524,39 @@ function Review({
 
 type ReviewInputs = ReturnType<typeof publicReviewInputsSchema.parse>;
 
+function reviewText(value: string | number) {
+  return typeof value === "string" ? markBlanks(value) : String(value);
+}
+
+function ReviewValue({
+  parameter,
+  value,
+  label,
+  timeZone,
+}: {
+  parameter: Parameter;
+  value: ParameterValue;
+  label: string;
+  timeZone: string;
+}) {
+  if (Array.isArray(value) && parameter.operator !== "between")
+    return (
+      <>
+        {label}
+        <ul aria-label={label}>
+          {value.map((item, i) => (
+            <li key={i}>{reviewText(item)}</li>
+          ))}
+        </ul>
+      </>
+    );
+  return (
+    <>
+      {label} · {valueWords(parameter, value, timeZone)}
+    </>
+  );
+}
+
 function ReviewFields({
   inputs,
   initial,
@@ -551,11 +583,17 @@ function ReviewFields({
         const change = (next: ParameterValues) => setValues({ ...values, [id]: next });
         if (!run)
           return (
-            <div key={id} className="sharing__label">
-              {name} ·{" "}
-              {parameters
-                .map((p) => `${p.name} · ${valueWords(p, chosen[p.id] ?? null, timeZone)}`)
-                .join(", ")}
+            <div key={id} className="sharing__summary">
+              {parameters.map((p) => (
+                <div key={p.id} className="sharing__label">
+                  <ReviewValue
+                    parameter={p}
+                    value={chosen[p.id] ?? null}
+                    label={`${name} · ${p.name}`}
+                    timeZone={timeZone}
+                  />
+                </div>
+              ))}
             </div>
           );
         const typed = parameters.filter((p) => p.type === "text" && !p.multiple);
@@ -594,6 +632,56 @@ function ReviewFields({
   );
 }
 
+function Controls({ controls }: { controls: PublicPreview["contents"]["controls"] }) {
+  const timeZone = useReportZone(undefined);
+  return controls.map(({ parameter, cards, fields }) => {
+    const { name, values } = parameter;
+    return (
+      <div className="sharing__label" key={parameter.id}>
+        <b>
+          {name} · {kindName(parameter.type)}
+        </b>
+        {parameter.default !== undefined && hasValue(parameter.default) ? (
+          <div>
+            <ReviewValue
+              parameter={parameter}
+              value={parameter.default}
+              label={
+                Array.isArray(parameter.default) ? t("Default for {name}", { name }) : t("Default")
+              }
+              timeZone={timeZone}
+            />
+          </div>
+        ) : (
+          <p>{t("No default")}</p>
+        )}
+        <p>
+          {cards.length ? t("Filters {cards}", { cards: cards.join(", ") }) : t("Filters no cards")}
+        </p>
+        {values?.source === "list" ? (
+          <>
+            <p>{t("Fixed choices")}</p>
+            <ul aria-label={t("Choices for {name}", { name })}>
+              {values.options.map(({ label, value }, i) => (
+                <li key={i}>
+                  {label ? `${label} · ` : ""}
+                  {reviewText(value)}
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <p>
+            {fields.length
+              ? t("Choices from {fields}", { fields: fields.join(", ") })
+              : t("No list of choices")}
+          </p>
+        )}
+      </div>
+    );
+  });
+}
+
 function Summary({ preview }: { preview: PublicPreview }) {
   return (
     <div className="sharing__summary">
@@ -625,6 +713,7 @@ function Summary({ preview }: { preview: PublicPreview }) {
         {preview.tables.length ? (
           <p>{t("Reads {tables}", { tables: preview.tables.join(", ") })}</p>
         ) : null}
+        <Controls controls={preview.contents.controls} />
         {preview.contents.cards
           .filter((card) => !card.questionId)
           .map(({ title }, i) => (
