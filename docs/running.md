@@ -1600,7 +1600,10 @@ and recovery. Reports and test messages also require use of that address
 at setup, invitation acceptance or password sign-in, or a matching
 address from sign-in through a provider that Novi trusts. A provider's
 unverified address alone is insufficient. A replacement address waits
-for fresh evidence. People upgrading with an existing account should
+for fresh evidence. Saving a changed address ends an outstanding
+invitation. Choose **New invitation link** on that person's page to
+issue one for the new address. A password reset or recovery link alone
+does not confirm a replacement address. People upgrading with an existing account should
 sign in again. This establishes account use. It does not prove who
 controls the mailbox.
 

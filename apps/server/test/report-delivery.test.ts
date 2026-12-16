@@ -25,6 +25,7 @@ import {
   questions,
   rateLimits,
 } from "../src/db/schema.ts";
+import { recoveryLink } from "../src/identity/accounts.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
 import { createSecretBox } from "../src/platform/secret-box.ts";
 import { reportMessage } from "../src/subscriptions/message.ts";
@@ -947,15 +948,13 @@ test("an email that cannot fit stops reading and drawing the remaining cards", a
   ids,
   relay,
 }) => {
-  const picture = vi
-    .spyOn(Pictures.prototype, "answer")
-    .mockResolvedValue({
-      kind: "picture",
-      title: "Report",
-      summary: "",
-      description: "",
-      content: Buffer.alloc(8 * 1024 * 1024),
-    });
+  const picture = vi.spyOn(Pictures.prototype, "answer").mockResolvedValue({
+    kind: "picture",
+    title: "Report",
+    summary: "",
+    description: "",
+    content: Buffer.alloc(8 * 1024 * 1024),
+  });
   try {
     await send(await save({ people: [owner], item: { kind: "dashboard", id: ids.dashboard } }));
     expect(picture).toHaveBeenCalledTimes(1);
@@ -967,3 +966,55 @@ test("an email that cannot fit stops reading and drawing the remaining cards", a
     picture.mockRestore();
   }
 });
+for (const proof of ["invitation", "replacement invitation", "password reset", "recovery"] as const)
+  test(`an edited address needs its own evidence after ${proof}`, async ({
+    admin,
+    server,
+    services,
+    save,
+    send,
+    relay,
+  }) => {
+    const { groups } = await admin.ok(groupRoutes.list, {});
+    const group = groups.find((g) => g.name === "Viewers");
+    if (!group) throw new Error();
+    const { user, invitation } = await admin.ok(userRoutes.create, {
+      body: { name: "Invited", email: "original@example.org", groupIds: [group.id] },
+    });
+    const email = "replacement@example.org";
+    await changePerson(admin, user.id, { email });
+    const params = { id: user.id };
+    const link =
+      proof === "invitation"
+        ? invitation
+        : proof === "replacement invitation"
+          ? await admin.ok(userRoutes.invite, { params })
+          : proof === "password reset"
+            ? await admin.ok(userRoutes.passwordReset, { params })
+            : await recoveryLink(services, email);
+    const password = "a good password";
+    if (proof === "invitation") {
+      expect(
+        (
+          await server
+            .client()
+            .call(authRoutes.completeLink, {
+              body: { token: link?.url.split("#token=")[1] ?? "", password },
+            })
+        ).status,
+      ).toBe(404);
+      const id = await save({ people: [user.id] });
+      await send(id);
+      expect(relay.messages).toHaveLength(1);
+      return;
+    }
+    await server.client().ok(authRoutes.completeLink, {
+      body: { token: link?.url.split("#token=")[1] ?? "", password },
+    });
+    const id = await save({ people: [user.id] });
+    await send(id);
+    expect(relay.messages).toHaveLength(proof === "replacement invitation" ? 2 : 1);
+    await server.client().ok(authRoutes.signIn, { body: { email, password } });
+    await send(id);
+    expect(relay.messages).toHaveLength(proof === "replacement invitation" ? 3 : 2);
+  });
