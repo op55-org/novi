@@ -1032,7 +1032,8 @@ saved question with no values for its tags stores them, for the revision of
 the query it ran, when they differ from those stored. Each keeps the exact
 name the driver reported (`reportedName`), even a blank or a duplicate,
 beside its unique name in Novi. A single nonblank name can keep its spelling
-while it stays single. Novi cannot detect another expression taking
+while it stays single. The spelling must match exactly and be unique
+under the database's identifier rules. Novi cannot detect another expression taking
 over a name that stays single through every observation. A blank or a
 repeated name gets a key for its position. A saved pair such as `id`
 and `id_2` for two outputs called `id` can keep those keys while the

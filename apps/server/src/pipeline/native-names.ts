@@ -13,10 +13,16 @@ import {
 } from "../db/result-columns.ts";
 import { digestOf } from "./readings.ts";
 
-function counts(list: readonly string[]) {
+// Count all possible owners under the dialect's identifier rules, but
+// require the exact spelling to survive. A case change alone is a loss.
+function counts(list: readonly string[], key?: (name: string) => string) {
   const map = new Map<string, number>();
-  for (const name of list) map.set(name, (map.get(name) ?? 0) + 1);
-  return map;
+  for (const name of list) {
+    const folded = key ? key(name) : name;
+    map.set(folded, (map.get(folded) ?? 0) + 1);
+  }
+  if (!key) return map;
+  return new Map(list.map((name) => [name, map.get(key(name)) ?? 0]));
 }
 
 function sameLayout(before: string[], after: string[]) {
@@ -103,8 +109,8 @@ export function nativeNames(
   const previous = previousColumns(stored);
   const before = previous.map(label);
   const same = knownColumns(stored).length > 0 && sameLayout(before, names);
-  const prior = counts(before);
-  const current = counts(names);
+  const prior = counts(before, dialect?.nativeColumns.key);
+  const current = counts(names, dialect?.nativeColumns.key);
   const changed = dialect && changedQualifications(before, names, dialect);
   const keep = new Map<string, string>();
   const book = history(id, stored);
