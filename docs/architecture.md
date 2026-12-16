@@ -1996,8 +1996,10 @@ marks each visible link with `usable`.
 
 A field PATCH includes `expected`, the identity, stored type, editable
 values and edit marks the administrator saw. Under the source lock the
-server compares that snapshot with the current field. A difference
-returns a conflict with the current values. The draft keeps its snapshot
+server compares that snapshot with the current field. Object member
+order is immaterial, including in nested display settings. Array order,
+types and text must match. A difference returns a 409 with the current
+values in `details.current`. The draft keeps its snapshot
 through a background read. A successful save advances other edits in the
 same queue only when based on that same snapshot. Undo uses the field
 returned by the save.

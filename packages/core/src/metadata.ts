@@ -169,11 +169,27 @@ export const fieldStateSchema = fieldSchema.pick({
 /** A snapshot for a field edit or the answer to a conflicting edit. */
 export type FieldState = z.infer<typeof fieldStateSchema>;
 
-/** Compare schema-ordered values including which properties sync owns. */
-export function sameFieldState(left: FieldState, right: FieldState): boolean {
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) || Array.isArray(b))
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((value: unknown, i: number) => sameValue(value, b[i]))
+    );
+  const entries = Object.entries(a);
   return (
-    JSON.stringify(fieldStateSchema.parse(left)) === JSON.stringify(fieldStateSchema.parse(right))
+    entries.length === Object.keys(b).length &&
+    entries.every(([key, value]) => Object.hasOwn(b, key) && sameValue(value, Reflect.get(b, key)))
   );
+}
+
+/** Compare parsed field values, including which properties sync owns.
+ * Object order can change when settings travel through JSON storage. */
+export function sameFieldState(left: FieldState, right: FieldState): boolean {
+  return sameValue(fieldStateSchema.parse(left), fieldStateSchema.parse(right));
 }
 
 export const tableSchema = z.object({
