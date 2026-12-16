@@ -588,6 +588,9 @@ export interface RunColumn {
   name: string;
   databaseType: string;
   baseType: BaseType;
+  /** No declaration. Infer from all retained values unless the compiler supplies a decoding.
+   * Integers arrive as bigint or safe numbers. Text is always text, including digits. */
+  inferFromValues?: true;
 }
 
 /**

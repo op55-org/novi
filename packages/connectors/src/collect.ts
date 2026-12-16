@@ -6,10 +6,11 @@ import {
   type ColumnEncoding,
   clockStart,
   NoviError,
+  valueKind,
   zonedParts,
   zonedToEpoch,
 } from "@novi/core";
-import { binaryText, valueBytes } from "./batch-bytes.ts";
+import { binaryText, isOversize, valueBytes } from "./batch-bytes.ts";
 import type { RunRoom } from "./room.ts";
 import { stoppedError } from "./run-control.ts";
 import type { DriverValue, RunColumn, RunHandle } from "./types.ts";
@@ -193,9 +194,6 @@ export async function collect(handle: RunHandle, options: CollectOptions): Promi
   };
 }
 
-const isOversize = (value: DriverValue): boolean =>
-  typeof value === "object" && value !== null && "oversize" in value;
-
 interface Zones {
   report: string;
   source: string;
@@ -214,6 +212,7 @@ function makeBuilder(
 ): Builder {
   const baseType = decoding?.baseType ?? column.baseType;
   const head = { name: column.name, databaseType: column.databaseType, baseType };
+  if (column.inferFromValues && !decoding) return new InferredBuilder(head, maxRows);
   const time = decoding?.time;
   if (time !== undefined) return new TimeBuilder(head, time, zones);
   switch (baseType) {
@@ -249,6 +248,68 @@ function flags(lossy: boolean, nonFinite: boolean): Pick<CollectedColumn, "lossy
 /** 2^53: integers up to this size are held exactly by a double. */
 const EXACT_LIMIT = 2 ** 53;
 const EXACT_LIMIT_BIG = 2n ** 53n;
+
+// Start with the result's own number array. A column can switch to
+// text only once. In particular, no earlier digit string is ever parsed
+// as a number, even if every later value is numeric.
+class InferredBuilder implements Builder {
+  #head: Head;
+  #maxRows: number;
+  #kind: BaseType | null = null;
+  #numbers: (number | null)[] = [];
+  #text: TextBuilder | undefined;
+  #nonFinite = false;
+
+  constructor(head: Head, maxRows: number) {
+    this.#head = head;
+    this.#maxRows = maxRows;
+  }
+
+  add(value: DriverValue): void {
+    if (value === null) {
+      if (this.#text) this.#text.add(null);
+      else this.#numbers.push(null);
+      return;
+    }
+    const wide = typeof value === "bigint" && (value > EXACT_LIMIT_BIG || value < -EXACT_LIMIT_BIG);
+    const kind = valueKind(value);
+    if (this.#kind === null) this.#kind = kind;
+    else if (this.#kind !== kind) {
+      const numeric =
+        (this.#kind === "integer" && kind === "float") ||
+        (this.#kind === "float" && kind === "integer");
+      // A wide integer and a fraction have no common exact numeric encoding.
+      this.#kind = numeric && !this.#text && !wide ? "float" : "unknown";
+    }
+    if (!this.#text && (wide || (this.#kind !== "integer" && this.#kind !== "float"))) {
+      this.#text = new TextBuilder(this.#head, wide ? 0 : this.#maxRows);
+      for (const prior of this.#numbers) this.#text.add(prior);
+      this.#numbers = [];
+    }
+    if (this.#text) this.#text.add(value);
+    else {
+      const number = Number(value);
+      if (!Number.isFinite(number)) this.#nonFinite = true;
+      this.#numbers.push(number);
+    }
+  }
+
+  finish(rowCount: number): CollectedColumn {
+    this.#head.baseType = this.#kind ?? "unknown";
+    if (this.#text) return this.#text.finish(rowCount);
+    if (this.#nonFinite) {
+      for (const [index, n] of this.#numbers.entries())
+        if (!Number.isFinite(n)) this.#numbers[index] = null;
+    }
+    return {
+      ...this.#head,
+      encoding: this.#kind ? "f64" : "string",
+      data: this.#numbers,
+      ...flags(false, this.#nonFinite),
+    };
+  }
+}
+
 /**
  * Text longer than this is not read as a number at all: no engine writes a
  * number that long, and reading one would cost time in proportion to its

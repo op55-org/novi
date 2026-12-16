@@ -14,7 +14,7 @@ import type {
 } from "../../types.ts";
 import { readSettings } from "./driver.ts";
 import { checkSqliteStatement, wholeText } from "./statement.ts";
-import { inferredType, sqliteColumnType } from "./types.ts";
+import { sqliteColumnType } from "./types.ts";
 
 const BATCH_SIZE = 2000;
 const BUSY_TIMEOUT_MS = 5000;
@@ -311,7 +311,7 @@ function open(path: string, context: ConnectContext): Connection {
               "conflict",
               "The SQLite file’s tables changed. Run the question again.",
             );
-          columns = resultColumns(metadata, first);
+          columns = resultColumns(metadata);
           checkNumbers(columns, first);
         } catch (error) {
           cursor.return?.();
@@ -347,14 +347,15 @@ function open(path: string, context: ConnectContext): Connection {
 // A compound SELECT can even return text under a declared integer
 // name. Check the same values before either collector or file writer sees them.
 function checkNumbers(columns: RunColumn[], rows: DriverValue[][]) {
+  // A byte cut can leave actual values in the other cells of the last
+  // row. None of that row is part of the answer.
+  const end = rows.length - (rows.at(-1)?.some(isOversize) ? 1 : 0);
   for (const [index, column] of columns.entries()) {
     const type = column.baseType;
     if (type !== "integer" && type !== "float" && type !== "decimal") continue;
     const expected = type === "decimal" ? "float" : type;
-    for (const row of rows) {
-      const value = row[index] ?? null;
-      // A row the run had no room for arrives as its size alone, and the rows end on it.
-      if (isOversize(value)) continue;
+    for (let i = 0; i < end; i++) {
+      const value = rows[i]?.[index] ?? null;
       if (SQLITE_FUNCTIONS.mismatch(value, expected) !== null)
         throw new NoviError(
           "invalid-query",
@@ -364,15 +365,14 @@ function checkNumbers(columns: RunColumn[], rows: DriverValue[][]) {
   }
 }
 
-// Keep the callbacks that capture the first rows out of the cursor's closure.
-function resultColumns(metadata: StatementColumnMetadata[], first: DriverValue[][]): RunColumn[] {
-  return metadata.map((column, index) => ({
+// The first batch can end anywhere. Only a declaration is a promise
+// that a later batch must keep.
+function resultColumns(metadata: StatementColumnMetadata[]): RunColumn[] {
+  return metadata.map((column) => ({
     name: column.name,
     databaseType: column.type ?? "",
-    baseType:
-      column.type === null
-        ? inferredType(first.map((row) => row[index] ?? null))
-        : sqliteColumnType(column.type).baseType,
+    baseType: sqliteColumnType(column.type).baseType,
+    ...(column.type === null ? { inferFromValues: true as const } : {}),
   }));
 }
 
