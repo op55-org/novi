@@ -1,6 +1,6 @@
 import { call, col, custom, lit } from "@novi/core";
 import { expect, it } from "vitest";
-import { BUILTIN_FUNCTIONS, createFunctionRegistry, define, param, choiceFields, outputFields, resolve, rowFields, withFilterTargets } from "../src/index.ts";
+import { BUILTIN_FUNCTIONS, createFunctionRegistry, define, param, choiceFields, outputFields, resolve, rowFields, withFilterTargets, filterDestination, fieldPath } from "../src/index.ts";
 import { DATASOURCE, metadata, ordersQuery, QUESTION } from "./fixtures.ts";
 
 const field = (table: string, column: string, role: "value" | "used" = "value") => ({
@@ -9,6 +9,19 @@ const field = (table: string, column: string, role: "value" | "used" = "value") 
   schema: "public",
   table,
   column,
+});
+
+it("names the step, saved output, SQL variable and segments of a filter path", () => {
+  const query = {...ordersQuery({},{}),source:{type:"question" as const,questionId:QUESTION}};
+  const destination=(stage:number)=>{
+    const target = {type:"column" as const,column:col("sum_total"),stage};
+    return filterDestination(target,resolve(withFilterTargets(query,[target]),metadata));
+  };
+  expect(destination(0).label).toBe("Step 1 · Revenue by category → Sum of Total");
+  expect(destination(1).label).toBe("Step 2 · Sum of Total");
+  expect(filterDestination({type:"tag",name:"city"}).label).toBe("{{city}}");
+  expect(fieldPath({schema:null,table:"public.orders",column:"region"})).toBe('"public.orders".region');
+  expect(fieldPath({schema:"public",table:"orders",column:"region"})).toBe("public.orders.region");
 });
 
 it("traces renamed outputs through joins, multiple inputs, custom columns and stages", () => {

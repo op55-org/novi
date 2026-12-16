@@ -327,9 +327,12 @@ until an administrator reviews and publishes each one again.
   destinations, output names, queries, sources and visitor controls.
   Derive controls from the visitor layout. Show the kind, comparison in
   the filter bar’s words, required and multiple settings, all defaults,
-  affected cards and either the fixed choices or the fields that supply
-  them. Keep distinct fields by source, schema, table and column. Qualify
-  matching paths with the data source and, if needed, the card title.
+  and each card with the column, step, join path, saved output or SQL
+  variable it filters. Number cards with matching titles by position.
+  Show fixed choices or their sources separately. Keep distinct fields by
+  source, schema, table, column and role. Quote dotted path segments and
+  identify calculated lists by their expression. Qualify matching paths
+  with the data source and, if needed, the card.
   The comparison above the disclosure covers changes alone. Keep the
   builder sentences and SQL variable descriptions drawn from the
   authorized queries for future comparisons.

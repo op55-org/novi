@@ -1,8 +1,10 @@
 import {
   ADMIN_GROUP_ID,
+  call,
   dashboardRoutes as boards,
   CLOSED_LINK,
   col,
+  custom,
   datasourceRoutes,
   EVERYONE_GROUP_ID,
   historyRoutes,
@@ -190,7 +192,7 @@ describe("a published copy", () => {
             id: newId(),
             kind: "question" as const,
             questionId,
-            overrides: questionId === dotted.id ? { title: "Outlet" } : {},
+            overrides: { title: "Stock" },
             tabId: null,
             x: 0,
             y: i * 6,
@@ -214,13 +216,79 @@ describe("a published copy", () => {
         .soft(review.contents.controls[0]?.fields)
         .toEqual([
           "Shop · public.orders.region",
-          "Warehouse · public.orders.region · Stock",
-          "Warehouse · public.orders.region · Outlet",
+          "Warehouse · public.orders.region",
+          '"public.orders".region',
         ]);
+      expect(review.contents.controls[0]?.cards).toEqual([
+        "Stock (card 1) · Region", "Stock (card 2) · Region",
+        "Stock (card 3) · Region", "Stock (card 4) · Region",
+      ]);
     }
     expect(same.changes).toEqual([]);
     const page = await server.client().ok(visit.page, {}, link.options);
     expect(JSON.stringify(page)).not.toMatch(/Warehouse|public.orders.region/);
+  });
+
+  it("keeps two calculated lists and two paths to the same field apart", async () => {
+    const {admin,ids}=w;
+    const {id:questionId}=await admin.ok(questionRoutes.create,{body:{
+      name:"Regions and buyers",collectionId:ids.shared,query:{
+        ...w.orders(),stages:[{
+          joins:[{alias:"buyer",source:{type:"table",schema:"public",table:"customers"},strategy:"left",on:call("=",[col("customer_id"),col("id",{join:"buyer"})])}],
+          fields:[col("id")],
+          custom:["lower","upper"].map(fn=>({name:fn,expr:call(fn,[col("region")])})),
+        }],
+      }
+    }});
+    const {id}=await admin.ok(boards.create,{body:{name:"Kinds of choices",collectionId:ids.shared}});
+    const params={id};
+    const doc=documentOf(await admin.ok(boards.get,{params}));
+    await admin.ok(boards.save,{params,body:{...doc,
+      parameters:[{id:"area",name:"Area",slug:"area",type:"text",values:{source:"targets"}}],
+      cards:[custom("lower"),custom("upper"),col("name",{via:["customer_id"]}),col("name",{join:"buyer"}),custom("lower")].map((column,i)=>({
+        id:newId(),kind:"question" as const,questionId,tabId:null,x:0,y:i*6,w:8,h:6,
+        wiring:[{parameterId:"area",target:{type:"column" as const,stage:0,column}}],
+      }))
+    }});
+    const review=await admin.ok(manage.preview,{body:{kind:"dashboard",id}});
+    const area=review.contents.controls[0];
+    expect(area?.fields).toEqual([
+      "public.orders.region · Lower (lowercase Region)",
+      "public.orders.region · Upper (uppercase Region)",
+      "public.customers.name · via customer_id → Name",
+      "public.customers.name · buyer → Name",
+    ]);
+    expect(area?.cards).toHaveLength(5);
+    expect(area?.cards[1]).toContain("Upper (uppercase Region)");
+  });
+
+  it("keeps identically named outputs of two saved SQL questions apart", async () => {
+    const {admin,ids}=w;
+    const wrappers=[];
+    for (const [name,text] of [["Dispatches","select region from public.orders"],["Deliveries","select upper(region) as region from public.orders"]] as const) {
+      const {id}=await admin.ok(questionRoutes.create,{body:{name,collectionId:ids.shared,query:w.native(text)}});
+      await runResult(admin,runRoutes.question,{params:{id},body:{}});
+      const wrapper=await admin.ok(questionRoutes.create,{body:{
+        name:`By region · ${name}`,collectionId:ids.shared,query:{...w.orders(),source:{type:"question",questionId:id}},
+      }});
+      wrappers.push(wrapper.id);
+    }
+    const {id}=await admin.ok(boards.create,{body:{name:"Places",collectionId:ids.shared}});
+    const params={id};
+    const doc=documentOf(await admin.ok(boards.get,{params}));
+    await admin.ok(boards.save,{params,body:{...doc,
+      parameters:[{id:"area",name:"Area",slug:"area",type:"text",values:{source:"targets"}}],
+      cards:wrappers.map((questionId,i)=>({
+        id:newId(),kind:"question" as const,questionId,tabId:null,x:0,y:i*6,w:8,h:6,
+        wiring:[{parameterId:"area",target:{type:"column" as const,stage:0,column:col("region")}}],
+      }))
+    }});
+    const review=await admin.ok(manage.preview,{body:{kind:"dashboard",id}});
+    expect(review.omitted).toEqual([]);
+    expect(review.contents.controls[0]?.fields).toEqual([
+      expect.stringMatching(/Dispatches → region/i),
+      expect.stringMatching(/Deliveries → region/i),
+    ]);
   });
 
   it("reviews every visitor control and refuses changes to its name, kind, default, cards or choices", async () => {
@@ -280,12 +348,14 @@ describe("a published copy", () => {
     for (const { contents } of [same, link.preview]) {
       expect.soft(contents.cards.map((c) => c.title)).toEqual(["Dispatches", url]);
       expect.soft(contents.controls).toEqual([
-        { parameter: page.parameters[0], cards: ["Dispatches"], fields: ["public.orders.region"] },
+        { parameter: page.parameters[0], cards: ["Dispatches · Region"], fields: ["public.orders.region"] },
         { parameter: page.parameters[1], cards: [], fields: [] },
       ]);
     }
     for (const change of [
       "name",
+      "required",
+      "multiple",
       "default",
       "comparison",
       "options",
@@ -301,6 +371,8 @@ describe("a published copy", () => {
         card = next.cards[0];
       if (!region || !service || card?.kind !== "question") throw Error("Missing control");
       if (change === "name") region.name = "Area";
+      if (change === "required") region.required=true;
+      if (change === "multiple") region.multiple=true;
       if (change === "default") region.default = "APAC";
       if (change === "comparison") region.operator = "not-equals";
       if (change === "options")
@@ -446,10 +518,10 @@ describe("a published copy", () => {
     expect(link.preview.contents.controls).toEqual([
       {
         parameter: page.parameters[0],
-        cards: ["Regional orders"],
+        cards: ["Regional orders · {{region}}"],
         fields: ["public.orders.region"],
       },
-      { parameter: page.parameters[1], cards: ["Regional orders"], fields: [] },
+      { parameter: page.parameters[1], cards: ["Regional orders · {{minimum}}"], fields: [] },
     ]);
     expect(page.parameters).toMatchObject([
       { id: "region", values: { source: "targets" } },

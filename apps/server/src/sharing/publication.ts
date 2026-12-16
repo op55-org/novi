@@ -15,6 +15,8 @@ import {
 } from "@novi/core";
 import {
   compareVersions,
+  fieldPath,
+  filterDestination,
   type HistoryNames,
   hasValue,
   linkDestinations,
@@ -34,6 +36,7 @@ import { dashboardSnapshot, questionSnapshot } from "../content/revisions.ts";
 import { knownColumns, type StoredColumns } from "../db/result-columns.ts";
 import { queryLanguage } from "../engines.ts";
 import type { UserSubject } from "../identity/subject.ts";
+import { targetKey } from "../pipeline/parameters.ts";
 import { digestOf } from "../pipeline/readings.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import { graphTable, type SourceGraph } from "../pipeline/sources.ts";
@@ -79,12 +82,15 @@ export function publicationChoices(document: Document) {
   };
 }
 
-type ChoiceField = { path: string; source: string; card: string };
-type ChoiceFields = Map<string, ChoiceField>;
+type ChoiceField = { path: string; source: string };
+type ChoiceFields = Map<string, ChoiceField & {card:string}>;
+type WireReview = { label:string; fields: Map<string,ChoiceField> };
 
-// A dot in a field or table name can leave even two qualified paths alike.
-function choiceNames(fields?: ChoiceFields) {
-  if (!fields) return [];
+const wireKey = (cardId:string, parameterId:string, target:ParameterTarget) =>
+  JSON.stringify([cardId, parameterId, targetKey(target)]);
+
+// Different sources may themselves have the same name.
+function choiceNames(fields: ChoiceFields) {
   const items = [...fields.values()];
   const paths = new Map<string, number>();
   for (const { path } of items) paths.set(path, (paths.get(path) ?? 0) + 1);
@@ -104,7 +110,7 @@ function choiceNames(fields?: ChoiceFields) {
 export function reviewQueries(
   before: Publication | undefined,
   after: Publication,
-  choices: ReadonlyMap<string, ChoiceFields> = new Map(),
+  choices: ReadonlyMap<string, WireReview> = new Map(),
 ) {
   const prior = new Map(before?.questions.map((q) => [q.id, q]));
   const current = new Map(after.questions.map((q) => [q.id, q]));
@@ -119,23 +125,42 @@ export function reviewQueries(
       (board === before?.dashboard ? prior : current).get(card.questionId)?.snapshot.name,
   };
   const layout = publishedLayout({ copy: after, publicationId: after.target.id });
-  const title = (card: Extract<CardInput, { kind: "question" }>) =>
-    card.overrides?.title ?? current.get(card.questionId)?.snapshot.name ?? "";
+  const titles = new Map<string,string>();
+  const counts=new Map<string,number>();
+  for (const card of layout.cards) {
+    if (card.kind!=="question") continue;
+    const title=card.overrides?.title ?? current.get(card.questionId)?.snapshot.name ?? "";
+    titles.set(card.id,title);
+    counts.set(title,(counts.get(title)??0)+1);
+  }
+  for (const [i,card] of layout.cards.entries()) {
+    const title=titles.get(card.id);
+    if(title!==undefined && counts.get(title)!==1) titles.set(card.id,`${title} (card ${i+1})`);
+  }
+  const controls = layout.parameters.map(parameter=>({
+    parameter,cards:[] as string[], fields:new Map<string,ChoiceField & {card:string}>(),
+  }));
+  const byId=new Map(controls.map(control=>[control.parameter.id,control]));
+  for(const card of layout.cards) {
+    if(card.kind!=="question") continue;
+    const title=titles.get(card.id)??"";
+    for(const {parameterId,target} of card.wiring??[]) {
+      const control=byId.get(parameterId);
+      if(!control) continue;
+      const info=choices.get(wireKey(card.id,parameterId,target));
+      control.cards.push(`${title} · ${info?.label??filterDestination(target).label}`);
+      for (const [id,field] of info?.fields??[]) {
+        if (!control.fields.has(id)) control.fields.set(id,{...field,card:title});
+      }
+    }
+  }
   const contents: PublicPreview["contents"] = {
-    controls: layout.parameters.map((parameter) => ({
-      parameter,
-      cards: layout.cards.flatMap((card) =>
-        card.kind === "question" && card.wiring?.some((w) => w.parameterId === parameter.id)
-          ? [title(card)]
-          : [],
-      ),
-      fields: choiceNames(choices.get(parameter.id)),
-    })),
+    controls: controls.map(({parameter,cards,fields})=>({parameter,cards,fields:choiceNames(fields)})),
     cards:
       after.dashboard?.cards.map((card) => {
         if (card.kind === "question")
           return {
-            title: title(card),
+            title: titles.get(card.id)??"",
             questionId: card.questionId,
           };
         if (card.kind === "link")
@@ -274,33 +299,36 @@ export async function publication(
   const nativeSources = new Map<string, string>();
   const omitted: string[] = [];
   const cards: CardInput[] = [];
-  const choices = new Map<string, ChoiceFields>();
+  const choices = new Map<string, WireReview>();
   // Use only the graphs of included cards. A later wire can still cause
   // the whole card to be omitted.
-  function recordChoices(
+  function recordWire(
     parameter: Parameter,
     target: ParameterTarget,
     graph: SourceGraph,
-    card: string,
+    cardId: string,
+    questionId: string,
   ) {
-    if (native === "list" || !listsTargets(parameter)) return;
-    const names = choices.get(parameter.id) ?? new Map<string, ChoiceField>();
-    const record = (id: string, ...parts: (string | null)[]) => {
-      const key = JSON.stringify([id, ...parts]);
-      if (!names.has(key))
-        names.set(key, {
-          path: parts.filter(Boolean).join("."),
-          source: graph.sources.get(id)?.name ?? "",
-          card,
-        });
-    };
+    if (native === "list") return;
+    const {label,direct}=filterDestination(target,graph.root.resolved);
+    const names=new Map<string,ChoiceField>();
+    choices.set(wireKey(cardId,parameter.id,target),{label,fields:names});
+    if (!listsTargets(parameter)) return;
+    const role=direct?null:[questionId,targetKey(target)];
     for (const { fields } of publishedFields(graph, { target })) {
-      for (const { datasourceId, schema, table, column } of fields)
-        record(datasourceId, schema, table, column);
-      if (!fields.length && target.type === "column")
-        record(graph.root.query.datasourceId, target.column.name);
+      for (const field of fields) {
+        const {datasourceId,schema,table,column}=field;
+        names.set(JSON.stringify([datasourceId,schema,table,column,role]),{
+          path:direct?fieldPath(field):`${fieldPath(field)} · ${label}`,
+          source:graph.sources.get(datasourceId)?.name??"",
+        });
+      }
+      if (!fields.length && target.type === "column") {
+        // A saved SQL output has a name and an identity even without a known input field.
+        const id=graph.root.query.datasourceId;
+        names.set(JSON.stringify([id,role]),{path:label,source:graph.sources.get(id)?.name??""});
+      }
     }
-    choices.set(parameter.id, names);
   }
   const remember = (
     q: QuestionRow,
@@ -325,7 +353,7 @@ export async function publication(
         if (!board && q.id === target.id) {
           if (tag.kind === "field-filter" && tag.field) parameter.values = { source: "targets" };
           questionParameters.push(parameter);
-          recordChoices(parameter, { type: "tag", name: parameter.id }, graph, q.name);
+          recordWire(parameter, { type: "tag", name: parameter.id }, graph, q.id,q.id);
         }
         return parameter;
       });
@@ -420,7 +448,7 @@ export async function publication(
       inspect(graph);
       for (const wire of wires) {
         inspect(wire.graph);
-        recordChoices(wire.parameter, wire.target, wire.graph, label);
+        recordWire(wire.parameter, wire.target, wire.graph, card?.id??id,id);
       }
       if (card) cards.push(card);
     } catch (error) {

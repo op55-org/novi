@@ -45,7 +45,7 @@ const preview = {
           default: "North",
           values: { source: "targets" },
         },
-        cards: [name],
+        cards: [`${name} · Region`],
         fields: ["orders.region"],
       },
       {
@@ -367,7 +367,7 @@ describe("public links in Share", () => {
     const contents = summary.closest("details");
     if (!contents) throw Error("Missing contents");
     expect(contents.textContent).toMatch(
-      /Area · Category or text.*Default · North.*Filters Monthly orders.*Choices from orders.region/,
+      /Area · Category or text.*Default · North.*Filters Monthly orders · Region.*Choices from orders.region/,
     );
     expect(contents.textContent).toContain("On its way · Sent");
     const list = within(contents).getByRole("list", { name: "Default for Status" });

@@ -1284,6 +1284,39 @@ it("requires a real table name for SQL review and restricts a visitor's differen
   ).toMatchObject({ data: [["East"], [8]] });
 }, 60000);
 
+it("names the field each fixed or typed filter reaches and shows the rows that wire selects", async () => {
+  const {table}=await save(await ready("id,origin,destination\n1,York,Bath\n2,Bath,York"),"Trips");
+  if(!table) throw Error("Missing Trips");
+  await sharing(admin);
+  const {id:questionId}=await admin.ok(questionRoutes.create,{body:{
+    name:"Trip numbers",collectionId:ROOT_COLLECTION_ID,query:{
+      type:"structured",version:1,datasourceId:table.source,source:{type:"table",schema:null,table:"Trips"},
+      stages:[{fields:[col("id")]}],
+    }
+  }});
+  const {id}=await admin.ok(dashboardRoutes.create,{body:{name:"Trips by area",collectionId:ROOT_COLLECTION_ID}});
+  const params={id};
+  const guest=server.client();
+  const cardId=newId();
+  for(const values of [{source:"list" as const,options:[{value:"York"},{value:"Bath"}]},undefined]){
+    for(const [column,label,expected] of [["origin","Origin",1],["destination","Destination",2]] as const){
+      const doc=documentOf(await admin.ok(dashboardRoutes.get,{params}));
+      await admin.ok(dashboardRoutes.save,{params,body:{...doc,
+        parameters:[{id:"area",slug:"area",name:"Area",type:"text",default:"York",values}],
+        cards:[{kind:"question",questionId,id:cardId,x:0,y:0,w:8,h:6,tabId:null,
+          wiring:[{parameterId:"area",target:{type:"column",stage:0,column:col(column)}}]}],
+      }});
+      const link=await makeLink(admin,{kind:"dashboard",id});
+      expect.soft(link.preview.contents.controls[0]).toMatchObject({cards:[`Trip numbers · ${label}`],fields:[]});
+      const page=await guest.ok(visitorRoutes.page,{},link.options);
+      expect(JSON.stringify(page)).not.toMatch(/origin|destination/i);
+      const result=await answer(guest,link,page.publicationId,cardId);
+      if(typeof result==="string") throw Error(result);
+      expect(resultRows(result)).toEqual([{id:expected}]);
+    }
+  }
+},120000);
+
 it("warns when replacing either end of a whole number key by a decimal", async () => {
   const ids: string[] = [];
   for (const name of ["Payments", "Accounts"]) {

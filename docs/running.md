@@ -1827,10 +1827,11 @@ and messages.
    Open **What this link shows** to check every destination, column and
    question, including the SQL and questions used as sources. Check this
    even when taking over a link without changes. Check each filter’s kind,
-   comparison, defaults and affected cards. Check whether a value is
+   comparison, defaults and where it applies on each card. A SQL field
+   filter needs the same comparison as the dashboard filter. Check whether a value is
    required or several are allowed, and read the fixed choices or the
-   fields that supply them. Matching field names include the source and,
-   if needed, the card. For SQL, check the text and each variable’s field, type,
+   fields that supply them. Look for the calculation or join path beside a
+   field and the source or card when names match. For SQL, check the text and each variable’s field, type,
    comparison and default. Check every value used for the review before
    confirming. On replacement, compare the old and proposed queries.
    Anyone with the address can see answers as the publisher and change
