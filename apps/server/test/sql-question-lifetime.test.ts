@@ -18,6 +18,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { questions } from "../src/db/schema.ts";
 import { builtinEngines } from "../src/engines.ts";
+import { digestOf } from "../src/pipeline/readings.ts";
 import { type FreshDatabase, freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { answer, makeLink, sharing } from "./support/public-links.ts";
 import {
@@ -356,6 +357,31 @@ for (const engine of ["sqlite", "postgres"]) {
       });
       expect(saved.status).toBe(422);
       await check(report, null);
+    });
+
+    it("never offers or reads a reserved name still present in a saved column array", async () => {
+      const sql = await save("Sales", native("SELECT orders AS amount FROM daily"));
+      await refresh(sql);
+      const builder = await save("All sales", built(sql, {}));
+      for (const id of [builder, sql]) {
+        const report = await total(id, "amount");
+        await check(report, 300);
+        const resultColumns = (await get(id)).resultColumns.map((c) => ({
+          ...c,
+          retiredNames: [digestOf(c.name)],
+        }));
+        await world.server.services.db
+          .update(questions)
+          .set({ resultColumns })
+          .where(eq(questions.id, id));
+        expect.soft((await get(id)).resultColumns).toEqual([]);
+        await check(report, null);
+      }
+      const repaired = await refresh(sql);
+      const replacement = repaired.columns[0]?.name;
+      if (!replacement) throw Error("Missing sales");
+      expect(replacement).not.toBe("amount");
+      await check(await total(sql, replacement), 300);
     });
 
     it("keeps every reservation when a lost name exceeds the ordinary key budget", async () => {
