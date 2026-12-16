@@ -19,6 +19,7 @@ import {
   buildSampleWorld,
   rawRequest,
   runError,
+  runEvents,
   runResult,
   type SampleWorld,
 } from "./support/sample-world.ts";
@@ -472,6 +473,96 @@ describe("a view changed under saved SQL", () => {
     expect((await get(sql)).resultColumns[0]?.baseType).toBe("integer");
     await runResult(world.clients.analyst, runRoutes.question, ask(sql));
     expect((await get(sql)).resultColumns[0]?.baseType).toBe("string");
+  });
+
+  describe("whole numbers on screen and in both file formats", () => {
+    const read = async (id: string) => {
+      const events = await runEvents(world.clients.viewer, runRoutes.question, ask(id));
+      const result = events.find((event) => event.type === "result")?.result;
+      const error = events.find((event) => event.type === "error")?.error;
+      const file = async (format: "csv" | "jsonl") => {
+        const response = await rawRequest(
+          world.server,
+          world.clients.viewer,
+          runRoutes.downloadQuestion,
+          {
+            params: { id },
+            body: { revision: 1, format },
+          },
+        );
+        return [response.status, await response.text()];
+      };
+      return {
+        rows: result && resultRows(result),
+        error,
+        csv: await file("csv"),
+        jsonl: await file("jsonl"),
+      };
+    };
+    const build = async () => {
+      const id = await save("Charges", world.native("SELECT orders FROM activity"));
+      await runResult(world.clients.viewer, runRoutes.question, ask(id));
+      const line = await save("Line", {
+        ...world.table("orders"),
+        source: on(id),
+        stages: [{ fields: [col("orders")] }],
+      });
+      return { id, line, sum: await total(id) };
+    };
+    const refuse = async (id: string, code = "invalid-query") => {
+      const actual = await read(id);
+      expect.soft(actual.rows).toBeUndefined();
+      expect.soft(actual.error?.code).toBe(code);
+      for (const response of [actual.csv, actual.jsonl]) {
+        expect.soft(response[0]).toBe(422);
+        expect.soft(response[1]).toContain(`"code":"${code}"`);
+      }
+    };
+
+    it("keeps the largest signed integer exact and refuses an overflowing sum", async () => {
+      const max = "9223372036854775807";
+      replace(`SELECT ${max} AS orders`);
+      const { id, line, sum } = await build();
+      for (const question of [id, line, sum]) {
+        const label = question === sum ? "Total orders" : "orders";
+        expect(await read(question)).toEqual({
+          rows: [{ [question === sum ? "total" : "orders"]: max }],
+          error: undefined,
+          csv: [200, `${label}\r\n${max}\r\n`],
+          jsonl: [200, `{"${label}":${max}}\n`],
+        });
+      }
+      replace(`SELECT 120 AS orders UNION ALL SELECT ${max}`);
+      await refuse(sum, "query-failed");
+    });
+
+    it.each(["9223372036854775808", "'0008'", "'180 units'"])(
+      "refuses %s in a whole-number column before reading or adding it",
+      async (value) => {
+        const db = new DatabaseSync(world.samplePath);
+        try {
+          db.exec(
+            "CREATE TABLE charges (rid INTEGER, orders INTEGER); INSERT INTO charges VALUES (1,120),(2,180)",
+          );
+          replace("SELECT orders FROM charges");
+          const { id, line, sum } = await build();
+          expect((await read(sum)).rows).toEqual([{ total: 300 }]);
+          if (value.startsWith("'")) {
+            // A compound SELECT retains the first column's declared type.
+            replace(`SELECT orders FROM charges WHERE rid=1 UNION ALL SELECT ${value} AS orders`);
+          } else {
+            db.exec(`UPDATE charges SET orders=${value} WHERE rid=2`);
+            expect(
+              db.prepare("SELECT typeof(orders) AS kind FROM charges WHERE rid=2").get()?.kind,
+            ).toBe("real");
+          }
+          for (const question of [id, line, sum]) await refuse(question);
+        } finally {
+          db.exec("DROP VIEW IF EXISTS activity; DROP TABLE IF EXISTS charges");
+          db.close();
+        }
+      },
+    );
   });
 
   it("refuses text in a declared numeric SQL column before a sum can count its leading digits", async () => {
