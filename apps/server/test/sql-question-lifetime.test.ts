@@ -13,6 +13,7 @@ import {
   visitorRoutes,
 } from "@novi/core";
 import { replacePart, scope, sentence, suggestName } from "@novi/query";
+import { builtinVisualizations, createVisualizationRegistry, drawVisualization } from "@novi/viz";
 import { eq } from "drizzle-orm";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -535,6 +536,76 @@ it("keeps a single name on moving between sources with the same identifier rules
   expect(key).not.toBe("amount");
   await edit(id, { ...query, datasourceId });
   expect((await refresh(id)).columns[0]?.name).toBe(key);
+});
+
+const charts = createVisualizationRegistry(builtinVisualizations());
+
+async function chart(id: string) {
+  const result = await refresh(id);
+  return (await drawVisualization(charts, result, (await get(id)).visualization, {
+    mode: "static", theme: "light", locale: "en-US", timeZone: "UTC", width: 640, height: 360,
+  })).drawing;
+}
+
+async function saveNumber(query: Query, value: string) {
+  return (await world.clients.admin.ok(questionRoutes.create, {
+    body: {
+      name: "Sales", collectionId: world.ids.shared, query,
+      visualization: { type: "number", settings: { value } },
+    },
+  })).id;
+}
+
+it("draws the second amount after saving a draft and copying an edited question", async () => {
+  const query = world.native("SELECT 20 AS amount, 300 AS amount");
+  const draft = await runResult(world.clients.admin, runRoutes.adHoc, { body: { query } });
+  const choice = draft.columns[1]?.name;
+  if (!choice) throw Error("Expected two amounts");
+  const original = await saveNumber(query, choice);
+  for (const id of [original, await saveNumber(query, choice)]) {
+    expect(await chart(id)).toMatchObject({ kind: "tile", tile: { value: 300 } });
+    expect((await refresh(id)).columns[1]?.name).toBe(choice);
+  }
+
+  await edit(original, world.native("SELECT 10 AS amount, 30 AS amount"));
+  await expect(chart(original)).rejects.toMatchObject({ code: "unsupported" });
+  await edit(original, query);
+  await expect(chart(original)).rejects.toMatchObject({ code: "unsupported" });
+  const replacement = (await refresh(original)).columns[1]?.name;
+  if (!replacement || replacement === choice) throw Error("Expected a fresh choice");
+  await world.clients.admin.ok(questionRoutes.update, {
+    params: { id: original },
+    body: {
+      revision: (await get(original)).revision,
+      visualization: { type: "number", settings: { value: replacement } },
+    },
+  });
+  const saved = await get(original);
+  const copy = await saveNumber(saved.query, String(saved.visualization.settings.value));
+  expect(await chart(copy)).toMatchObject({ kind: "tile", tile: { value: 300 } });
+  expect((await refresh(copy)).columns[1]?.name).toBe(replacement);
+});
+
+it("asks again when the SQL, place or layout behind a draft chart choice does not match", async () => {
+  const draft = async (query: Query) => {
+    const result = await runResult(world.clients.admin, runRoutes.adHoc, { body: { query } });
+    const key = result.columns[1]?.name;
+    if (!key) throw Error("Missing second amount");
+    return key;
+  };
+  const sql = world.native("SELECT 20 AS amount, 300 AS amount");
+  const key = await draft(sql);
+  const swapped = world.native("SELECT 300 AS amount, 20 AS amount");
+  await expect(chart(await saveNumber(swapped, key))).rejects.toMatchObject({ code: "unsupported" });
+  await expect(chart(await saveNumber(sql, key.replace("p1_", "p0_")))).rejects.toMatchObject({
+    code: "unsupported",
+  });
+
+  sqlite.exec("CREATE VIEW changing_sales AS SELECT 1 AS id");
+  const star = world.native("SELECT 20 AS amount, 300 AS amount, * FROM changing_sales");
+  const selected = await draft(star);
+  sqlite.exec("DROP VIEW changing_sales; CREATE VIEW changing_sales AS SELECT 1 AS id, 2 AS extra");
+  await expect(chart(await saveNumber(star, selected))).rejects.toMatchObject({ code: "unsupported" });
 });
 
 it("bounds the remembered state across repeated positional edits and a restore", async () => {
