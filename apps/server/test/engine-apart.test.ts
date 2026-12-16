@@ -1,12 +1,14 @@
 import { channel } from "node:diagnostics_channel";
-import { createConnectContext, hostedDriver, type RunOptions } from "@novi/connectors";
+import { createConnectContext, HostGroup, hostedDriver, type RunOptions } from "@novi/connectors";
 import {
   dashboardRoutes,
   datasourceRoutes,
   EVERYONE_GROUP_ID,
   permissionRoutes,
   type Query,
+  questionRoutes,
   ROOT_COLLECTION_ID,
+  runEventSchema,
   runRoutes,
   valueAt,
   visitorRoutes,
@@ -145,6 +147,40 @@ async function beside(people: TestClient[], work: () => Promise<void>) {
 }
 
 describe("a shared engine that ends", { timeout: 30_000 }, () => {
+  it("keeps the pin after the first of two cursors closes across a settings change", async () => {
+    const one = held(a, "first_cursor");
+    const two = held(a, "second_cursor");
+    let newer: ReturnType<typeof held> | undefined;
+    try {
+      await Promise.all([one.reached, two.reached]);
+      const params = { id: source };
+      const { settingsVersion } = await a.ok(datasourceRoutes.get, { params });
+      await a.ok(datasourceRoutes.update, {
+        params,
+        body: { settings: { host: "different" }, settingsVersion },
+      });
+      one.release();
+      const old = await one.result;
+      newer = held(a, "next_cursor");
+      let entered = false;
+      void newer.reached.then(() => {
+        entered = true;
+      });
+      await inRounds(() => entered || waiting.size === 1, Boolean, "No admission decision");
+      expect(entered).toBe(false);
+      two.release();
+      expect(await two.result).toBe(old);
+      await newer.reached;
+      newer.release();
+      expect(await newer.result).not.toBe(old);
+    } finally {
+      one.release();
+      two.release();
+      newer?.release();
+      await Promise.allSettled([one.result, two.result, newer?.result]);
+    }
+  });
+
   it.each(["settings change", "expiry"] as const)(
     "waits for the starter’s last cursor across %s without stopping a bystander",
     async (change) => {
@@ -472,6 +508,78 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
     },
   );
 
+  it.each(["signed in", "visitor"])(
+    "sends waiting while another statement's stop is unanswered (%s)",
+    { timeout: 60_000 },
+    async (reader) => {
+      const q = query("behind_stop");
+      const { id } = await a.ok(questionRoutes.create, {
+        body: { name: "A pending stop", collectionId: ROOT_COLLECTION_ID, query: q },
+      });
+      await sharing(a);
+      const link = await makeLink(a, { kind: "question", id });
+      const guest = server.client();
+      const { publicationId } = await guest.ok(visitorRoutes.page, {}, link.options);
+      const { gate, limits } = server.services.pipeline;
+      const lease = await server.services.connections.lease(source);
+      const first = new AbortController();
+      let stopped: Promise<unknown> | undefined;
+      await lease.connection.run(
+        { kind: "sql", text: "SELECT 1", params: [] },
+        {
+          signal: first.signal,
+          runId: "first",
+          timeoutMs: 30_000,
+          lingering: (stop) => {
+            stopped = stop;
+          },
+        },
+      );
+      const timers = vi.spyOn(globalThis, "setInterval");
+      const acquire = HostGroup.prototype.acquire;
+      const spy = vi.spyOn(HostGroup.prototype, "acquire").mockImplementation(function (
+        this: HostGroup,
+        ...args
+      ) {
+        // Start the stop in the same turn as admission. The child can
+        // answer only after the heartbeat has seen the reader queue.
+        first.abort();
+        const later = acquire.call(this, ...args);
+        if (args[0].ordinary.stops > 0 && !gate.running(`source:${source}`)) {
+          const beat = timers.mock.calls.find(([, ms]) => ms === limits.heartbeatMs)?.[0];
+          if (typeof beat === "function") beat();
+        }
+        return later;
+      });
+      try {
+        const response =
+          reader === "visitor"
+            ? await guest.call(
+                visitorRoutes.run,
+                {
+                  body: { publicationId, cardId: publicationId, parameters: {} },
+                },
+                link.options,
+              )
+            : await b.call(runRoutes.adHoc, { body: { query: q, fresh: true } });
+        const events = String(response.body)
+          .trim()
+          .split("\n")
+          .map((line) => runEventSchema.parse(JSON.parse(line)));
+        expect(events.filter((x) => x.type === "heartbeat")).toEqual([
+          { type: "heartbeat", state: "waiting" },
+        ]);
+        expect(events.some((x) => x.type === "result")).toBe(true);
+      } finally {
+        first.abort();
+        timers.mockRestore();
+        spy.mockRestore();
+        await stopped;
+        lease.release();
+      }
+    },
+  );
+
   it("sets the cancelling client apart when the engine never answers the stop", async () => {
     const requests = channel("novi.engine.request");
     let pulling = false;
@@ -767,7 +875,7 @@ it("reports waiting again while a running statement needs more room", async () =
     grant.mockRestore();
     await pending;
   }
-  expect(states).toEqual(["waiting", "running", "waiting", "running"]);
+  expect(states).toEqual(["waiting", "running", "waiting", "running", "waiting"]);
 });
 
 it("reports waiting for room and again at the source until the engine starts", async () => {
@@ -806,7 +914,7 @@ it("reports waiting for room and again at the source until the engine starts", a
     second?.();
     await pending.finally(() => requests.unsubscribe(notice));
   }
-  expect(states).toEqual(["waiting", "sent", "running"]);
+  expect(states).toEqual(["waiting", "sent", "running", "waiting"]);
 });
 
 function held(client: TestClient, marker: string) {
@@ -815,6 +923,75 @@ function held(client: TestClient, marker: string) {
 }
 
 describe("taking a source place again", { timeout: 60_000 }, () => {
+  it("rechecks an outstanding grant before dispatch when a lower limit is saved", async () => {
+    await limit(3);
+    const { gate } = server.services.pipeline;
+    const key = `source:${source}`;
+    const blocker = held(b, "still_running");
+    const delayed = holds.hold({ at: "statement", text: /not_yet_sent/ });
+    const before = holds.seen.started;
+    const notSent = held(c, "not_yet_sent");
+    try {
+      await Promise.all([blocker.reached, delayed.reached]);
+      expect(gate.running(key)).toBe(2);
+      await limit(1);
+      delayed.release();
+      await inRounds(
+        () => gate.waiting(key) === 1 || holds.seen.started === before + 2,
+        Boolean,
+        "No dispatch decision",
+      );
+      expect(holds.seen.started - before).toBe(1);
+      expect(gate.waiting(key)).toBe(1);
+      blocker.release();
+      await notSent.reached;
+    } finally {
+      delayed.release();
+      blocker.release();
+      notSent.release();
+      await Promise.all([blocker.result, notSent.result]);
+    }
+  });
+
+  it("applies a lowered limit to both readers returning from room and wakes on a raise", async () => {
+    const { gate, limits, memory } = server.services.pipeline;
+    const key = `source:${source}`;
+    await limit(3);
+    const block = await memory.reserve(null, limits.heldResultBytes, new AbortController().signal);
+    const readers = [held(b, "before_one"), held(c, "before_two")];
+    let started = 0;
+    const both = Promise.all(
+      readers.map(async (item) => {
+        await item.reached;
+        started++;
+      }),
+    );
+    try {
+      await inRounds(
+        () => memory.waiting,
+        (n) => n === 2,
+        "Both should wait for room",
+      );
+      expect(gate.running(key)).toBe(0);
+      await limit(1);
+      block.release();
+      await inRounds(
+        () => started + gate.waiting(key),
+        (n) => n === 2,
+        "No admission decision",
+      );
+      expect([started, gate.running(key), gate.waiting(key)]).toEqual([1, 1, 1]);
+      await limit(2);
+      await both;
+      expect(gate.running(key)).toBe(2);
+    } finally {
+      block.release();
+      for (const reader of readers) reader.release();
+      await Promise.all(readers.map((reader) => reader.result));
+    }
+    expect(gate.running(key) + gate.waiting(key)).toBe(0);
+  });
+
   it.each(["ordinary", "apart", "pool"] as const)(
     "admits the oldest eligible reader on the first release with later %s arrivals",
     async (kind) => {

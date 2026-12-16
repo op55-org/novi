@@ -18,6 +18,7 @@ import { and, asc, count, eq, sql } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
 import { writeInitialGrant } from "../access/grants.ts";
 import { inIds } from "../db/arrays.ts";
+import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import { dataSources, storedResults, tables } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
@@ -414,7 +415,7 @@ export async function updateDatasource(
   const { settingsVersion: basedOn, revision: readAt, ...fields } = changes;
   const changesProperties = PROPERTIES.some((key) => fields[key] !== undefined);
   let lifetimeChanged = false;
-  const connectionChanged = await transaction(services.db, async (tx) => {
+  const update = async (tx: Executor) => {
     // The source first (`holdSource`'s order); no key of it changes, so runs recording
     // executions on it do not wait. A change that sets the cache lifetime holds it `for
     // update`, which a write of a result holds `for key share` (`pipeline/store.ts`): the
@@ -528,8 +529,22 @@ export async function updateDatasource(
       entityId: id,
       details: { changed: Object.keys(fields), secretsChanged },
     });
-    return changesConnection;
-  });
+    const saved =
+      fields.statementLimit === undefined
+        ? null
+        : {
+            limit:
+              fields.statementLimit ??
+              services.engines.get(current.engine)?.driver.defaultStatementLimit ??
+              DEFAULT_STATEMENT_LIMIT,
+            revision: current.revision + 1,
+          };
+    return { connectionChanged: changesConnection, saved };
+  };
+  const { connectionChanged } =
+    fields.statementLimit === undefined
+      ? await transaction(services.db, update)
+      : await services.pipeline.limitChanges.save(services.db, id, update);
   if (connectionChanged) await services.connections.invalidate(id);
   // This server's copies go too; other servers' are served only while the shared entry is there.
   if (lifetimeChanged) await services.pipeline.cache.forget(id);
@@ -553,6 +568,7 @@ export async function deleteDatasource(
       details: { name: current.name, engine: current.engine },
     });
   });
+  services.pipeline.gate.forget(id);
   await services.connections.forget(id);
   // Its kept results went with it in the database; this server's copies go too.
   await services.pipeline.cache.forget(id);

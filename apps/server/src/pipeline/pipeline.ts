@@ -6,11 +6,13 @@ import type { Membership } from "../jobs/servers.ts";
 import type { Clock } from "../platform/clock.ts";
 import type { Logger } from "../platform/logger.ts";
 import type { SecretBox } from "../platform/secret-box.ts";
+import type { StopStep } from "../platform/stopping.ts";
 import { MemoryResultStore, type ResultStore } from "./cache.ts";
 import { Claims } from "./claims.ts";
 import { CombiningPlaces } from "./combining-places.ts";
 import { Executions } from "./executions.ts";
 import type { HookResults, HookViews } from "./hooks.ts";
+import { LimitChanges } from "./limit-changes.ts";
 import { RunGate, type RunLimits, resolveRunLimits } from "./limits.ts";
 import { ResultMemory } from "./memory.ts";
 import { LocalPlaces, type Places, SharedPlaces } from "./shares.ts";
@@ -67,6 +69,8 @@ export interface Pipeline {
   /** Each person's turns to prepare runs, before they take a place (`turns.ts`). */
   turns: PrepareTurns;
   gate: RunGate;
+  /** Coordinates edits of a source's statement limit before the save commits. */
+  limitChanges: LimitChanges;
   /** Statements executing on this server, which identical ones join. */
   executions: Executions;
   /** Statements claimed across servers; null for a server alone. */
@@ -100,7 +104,7 @@ export interface Pipeline {
    * others: its claims, then its places once its statements have ended (at
    * most `STOP_DRAIN_MS`).
    */
-  stop(): Promise<void>;
+  stop(step?: StopStep): Promise<void>;
 }
 
 /** What a server needs to share runs with the other servers on its database. */
@@ -151,6 +155,8 @@ export function createPipeline(
       }),
     );
   }
+  const gate = new RunGate(resolved, places, shared ? () => shared.membership.current : undefined);
+  const limitChanges = new LimitChanges(gate, shared);
   const executions = new Executions(resolved.maxWaiters);
   const cancel = () => {
     lifetime.abort();
@@ -159,7 +165,8 @@ export function createPipeline(
   return {
     limits: resolved,
     turns: new PrepareTurns(resolved, lifetime.signal),
-    gate: new RunGate(resolved, places),
+    gate,
+    limitChanges,
     executions,
     claims,
     stops: new Stops(),
@@ -193,11 +200,16 @@ export function createPipeline(
       return set;
     },
     cancel,
-    async stop() {
+    async stop(step) {
       cancel();
       // Its statements are cancelled; their places are given back once they have ended.
+      step?.("source limit changes");
+      await limitChanges.stop();
+      step?.("shared statement claims");
       await claims?.stop();
+      step?.("source places");
       await places.stop(STOP_DRAIN_MS);
+      step?.("result cache");
       await cache.stop();
     },
   };

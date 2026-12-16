@@ -10,6 +10,7 @@ import {
 } from "@novi/core";
 import { momentaryFailure } from "../db/errors.ts";
 import type { Logger } from "../platform/logger.ts";
+import { together, WAITING } from "./progress.ts";
 
 /**
  * Runs answer with a stream of `RunEvent`s as JSON lines
@@ -63,8 +64,8 @@ export interface RunStream {
    * `revision` is that of the saved question that ran, if one did.
    */
   result(result: ResultSet, key?: string, revision?: number): Promise<void>;
-  /** Says what the run of `key` is doing, for heartbeats; null once it has finished. */
-  state(key: string, state: RunState | null): void;
+  /** Says what the run of `key` is doing, for heartbeats until its result or error. */
+  state(key: string, state: RunState): void;
 }
 
 /**
@@ -152,6 +153,8 @@ export function eventStream(
 
   const emit = (event: RunEvent): Promise<void> => {
     if (options.validate) runEventSchema.parse(event);
+    if (event.type === "started") states.set(event.key ?? "", WAITING);
+    if (event.type === "error") states.delete(event.key ?? "");
     const next = writing.then(() => write(eventLine(event)));
     writing = next.catch(() => undefined);
     return next;
@@ -160,6 +163,7 @@ export function eventStream(
   const stream: RunStream = {
     emit,
     async result(result, key, revision) {
+      states.delete(key ?? "");
       for (const piece of pieces(result, key, revision)) {
         if (!open) return;
         await emit(piece);
@@ -171,8 +175,7 @@ export function eventStream(
       await waitFor(taken);
     },
     state(key, state) {
-      if (state === null) states.delete(key);
-      else states.set(key, state);
+      states.set(key, state);
     },
   };
 
@@ -180,8 +183,7 @@ export function eventStream(
     // A client that has not read the last lines needs no more; nor does the queue.
     if (!open || full()) return;
     const waiting = [...states].filter(([, state]) => state === "waiting").map(([key]) => key);
-    const event: RunEvent = { type: "heartbeat" };
-    if (states.size > 0) event.state = waiting.length === states.size ? "waiting" : "running";
+    const event: RunEvent = { type: "heartbeat", state: together(states.values()) };
     if (waiting.some((key) => key !== "")) event.waiting = waiting.filter((key) => key !== "");
     void emit(event);
   };

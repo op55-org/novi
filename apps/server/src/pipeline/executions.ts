@@ -2,6 +2,7 @@ import { stoppedError } from "@novi/connectors";
 import { NoviError, type RunState } from "@novi/core";
 import type { CachedResult } from "./cache.ts";
 import type { MemoryHold, MemoryPerson } from "./memory.ts";
+import { RunProgress } from "./progress.ts";
 
 /**
  * Statements running on this server, by cache key, so that identical ones
@@ -93,7 +94,7 @@ export interface ExecutionControl {
   /** Aborted when its last waiter has left (or when `whenIdle`'s handler cancels it). */
   signal: AbortSignal;
   /** Tells the waiters what it is doing, for their heartbeats. */
-  setState(state: RunState): void;
+  progress: RunProgress;
   /**
    * Replaces cancelling at once when the last waiter leaves: `handler` is
    * called then instead, and cancels when it decides to. `rejoined` aborts
@@ -190,7 +191,7 @@ export interface Waiter {
 
 interface Entry {
   controller: AbortController;
-  state: RunState;
+  progress: RunProgress;
   /** Every run waiting on it, the one whose start is running among them while it is here. */
   waiters: Set<Registered>;
   /** Its waiters' time, stopped while it waits for a turn. */
@@ -345,7 +346,7 @@ export class Executions {
       current.waiters.add(registered);
       current.rejoin?.abort();
       current.rejoin = undefined;
-      waiter.onState?.(current.state);
+      waiter.onState?.(current.progress.state);
       if (starts) this.#run(key, current, registered);
     });
   }
@@ -354,7 +355,10 @@ export class Executions {
     const waiters = new Set<Registered>();
     const entry: Entry = {
       controller: new AbortController(),
-      state: "waiting",
+      progress: new RunProgress((state) => {
+        if (entry.clock.since === null) entry.watch?.timed(state);
+        for (const waiter of entry.waiters) waiter.onState?.(state);
+      }),
       waiters,
       clock: new TurnClock(
         () => {
@@ -363,7 +367,7 @@ export class Executions {
         },
         (from, to) => {
           for (const waiter of [...waiters]) waiter.restart(to - Math.max(from, waiter.joinedAt));
-          entry.watch?.timed(entry.state);
+          entry.watch?.timed(entry.progress.state);
         },
       ),
       starter: null,
@@ -381,12 +385,7 @@ export class Executions {
     entry.watch = undefined;
     const control: ExecutionControl = {
       signal: entry.controller.signal,
-      setState: (state) => {
-        if (entry.state === state) return;
-        entry.state = state;
-        if (entry.clock.since === null) entry.watch?.timed(state);
-        for (const waiter of entry.waiters) waiter.onState?.(state);
-      },
+      progress: entry.progress,
       whenIdle: (handler) => {
         entry.idle = handler;
       },
@@ -398,7 +397,7 @@ export class Executions {
       },
       learned: entry.learned,
     };
-    control.setState("waiting");
+    control.progress.onWait();
     const forget = () => {
       if (this.#entries.get(key) === entry) this.#entries.delete(key);
     };

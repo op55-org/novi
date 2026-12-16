@@ -2,6 +2,7 @@ import type { Config } from "./config.ts";
 import { type DatabaseHandle, openEmbeddedDatabase, openPostgresDatabase } from "./db/database.ts";
 import { openDataDirectory } from "./platform/data-dir.ts";
 import type { Logger } from "./platform/logger.ts";
+import type { StopStep } from "./platform/stopping.ts";
 import { fileFailure, ownWords, startStep } from "./starting.ts";
 
 /**
@@ -17,7 +18,7 @@ export interface Runtime {
   /** The application database, as messages name it: "the database at db:5432/novi" (never a password). */
   where: string;
   /** Closes the database and gives up the data directory. */
-  close(): Promise<void>;
+  close(step?: StopStep): Promise<void>;
 }
 
 /** Where a PostgreSQL URL points, without its credentials. */
@@ -38,7 +39,7 @@ export async function openRuntime(config: Config, logger: Logger): Promise<Runti
       secretKeys: config.secretKeys,
       description: `PostgreSQL mode: the application database is at ${describePostgres(config.databaseUrl)}. Any number of servers may share it.`,
       where: `the database at ${describePostgres(config.databaseUrl)}`,
-      close: () => database.close(),
+      close: (step) => database.close(step),
     };
   }
   const directory = await startStep(
@@ -63,8 +64,10 @@ export async function openRuntime(config: Config, logger: Logger): Promise<Runti
       secretKeys: directory.secretKeys,
       description: `Embedded mode: the application database is PGlite in ${directory.path}, which this process holds alone. Use PostgreSQL (NOVI_DATABASE_URL) for production.`,
       where: `the embedded database in ${directory.databasePath}`,
-      async close() {
+      async close(step) {
+        step?.("embedded database");
         await database.close();
+        step?.("data directory");
         await directory.release();
       },
     };
