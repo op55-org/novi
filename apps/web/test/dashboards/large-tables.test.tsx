@@ -208,6 +208,62 @@ async function readTo(grid: HTMLElement, rows: number): Promise<void> {
 describe("a dashboard card's table the row limit cut", () => {
   useBoxes(1200, 800);
 
+  it("expands the card's loaded pivot and refreshes both views once", async () => {
+    const { api } = shop();
+    const saved = {
+      ...everyOrder,
+      visualization: {
+        type: "pivot",
+        settings: { rows: "id", pivot: "status", measures: ["amount"], totals: true },
+      },
+    };
+    api.questions.set(saved.id, saved);
+    api.board = dashboard({
+      cards: [
+        questionCard(
+          shownOf(saved),
+          { x: 0, y: 0, w: 24, h: 8 },
+          { id: CARD, questionId: saved.id },
+        ),
+      ],
+    });
+    const columns = [
+      ...COLUMNS,
+      { ...column("amount", "Amount", "aggregation", "integer"), additive: true },
+    ];
+    const rows = ROWS.slice(0, 3000).map((row) => ({ ...row, amount: 1 }));
+    const windows = new WindowsFixture({ columns, rows });
+    api.windows.set(CARD, windows);
+    api.answer = () => ({
+      ...resultOf(
+        columns,
+        rows.slice(0, 2000).map((row) => [row.id, row.status ?? "", row.amount]),
+      ),
+      truncated: true,
+      readsOn: true,
+    });
+    const { router } = openDashboard(api);
+    const region = await card();
+    await waitFor(() =>
+      expect(windows.asked.filter((a) => a.window.part === "pivot")).toHaveLength(2),
+    );
+    await within(region).findByText(/3,000 rows/);
+    const before = windows.asked.length;
+    windows.rows.push({ id: 3001, status: "Paid", amount: 10 });
+    const dialog = await expandCard(userEvent.setup());
+    await within(dialog).findByText(/Opened/);
+    expect(windows.asked).toHaveLength(before);
+    expect(dialog.textContent).toContain("3,000 rows");
+    expect(dialog.querySelector("[role=gridcell]")?.textContent).toBe("1");
+    fireEvent.click(within(cardGrid(dialog)).getByRole("button", { name: "Refresh" }));
+    await within(dialog).findByText(/3,001 rows/);
+    await act(() => router.history.back());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Every order" })).toBeNull());
+    await within(region).findByText(/3,001 rows/);
+    expect(cardGrid(region).querySelector("[role=gridcell]")?.textContent).toBe("1");
+    expect(windows.asked.slice(before).filter((a) => a.window.part === "totals")).toHaveLength(1);
+  });
+
   it("reads on through the card's window route, at the revisions the page read", async () => {
     const { api, windows } = shop();
     openDashboard(api);

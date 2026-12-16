@@ -136,7 +136,12 @@ export function gridMessages({
           ),
         );
       }
-      if (copy) said.push(t("Control C copies the selected rows, or the focused cell."));
+      if (copy)
+        said.push(
+          kind === "pivot" || kind === "remote pivot"
+            ? t("Control C copies the focused cell.")
+            : t("Control C copies the selected rows, or the focused cell."),
+        );
       return said.join(" ");
     },
     total: t("Total"),

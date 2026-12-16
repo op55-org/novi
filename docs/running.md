@@ -537,10 +537,17 @@ used for matching.
 | File on the server that runs Novi | | The full path of the file on Novi's server, such as `/data/files/shop.db`. It must be in a folder [the operator allows](#what-data-sources-may-reach), which the form lists under it; a file on someone's own computer must be copied there, or mounted into Novi's container. |
 | Queries at once (advanced) | 2 | How many queries may read the file at the same time. Each uses a process of its own. |
 
-Novi opens the file read-only, with extensions off. A key comparison
-uses BINARY even on numeric columns, which can hold text. A NOCASE or
-RTRIM index cannot serve that comparison. Integer and real values match
-only when numerically equal. Text and numbers are distinct.
+Novi opens the file read-only, with extensions off. Text in a query
+result keeps embedded NUL characters. Tables show them as ␀ and escape
+a literal ␀ or ␛ with ␛. The driver prepares the original statement for
+its column descriptions and runs one streaming projection. It checks
+each value's storage type and quotes and decodes text as JSON strings
+so the SQLite client can read past a NUL.
+
+A key comparison uses BINARY even on numeric columns, which can hold
+text. A NOCASE or RTRIM index cannot serve that comparison. Integer and
+real values match only when numerically equal. Text and numbers are
+distinct.
 
 ### DuckDB
 

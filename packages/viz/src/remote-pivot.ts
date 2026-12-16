@@ -1,5 +1,6 @@
 import {
   pivotColumns as names,
+  pivotGroupsAll,
   type ResultSet,
   type ViewGroupValue,
   type ViewPivot,
@@ -14,14 +15,15 @@ import {
   type PivotRequest,
   type PivotRow,
   type PivotWindow,
-  type RemotePivotModel,
+  RemotePivotModel,
+  type RemotePivotModelOptions,
 } from "herceg/grid/remote";
 import type { RowClick } from "./click.ts";
 import type { PivotDrawing } from "./contracts.ts";
 import { clickedNumber, digitsOf } from "./exact.ts";
 import type { GridCellAt } from "./grid.ts";
 import type { TableSource } from "./remote.ts";
-import { FALSE_LABEL, TRUE_LABEL } from "./table.ts";
+import { FALSE_LABEL, rawKey, TRUE_LABEL, visibleKey } from "./table.ts";
 
 type Key = string | number | null;
 
@@ -33,9 +35,17 @@ export interface PivotReading {
   across: Key[];
   list: { total: number; places: Map<number, string> };
   totals: ResultSet;
-  /** The grid holds the values. Keep only the distinction a click needs. */
+  /** Low two bits are membership capped at two. One bit per measure marks disagreement. */
   counts: Map<number, Uint8Array>;
-  single(row: number, key: Key): boolean | undefined;
+  count: number;
+  records: bigint;
+}
+
+/** The headings overlap or leave records unaccounted for. */
+export class PivotHeadingMismatch extends GridSourceError {
+  constructor() {
+    super("snapshot-expired", "The headings of this pivot changed. Refresh the table.");
+  }
 }
 
 function changed(): never {
@@ -50,11 +60,17 @@ function readRow(result: ResultSet) {
   return (row: number, name: string) => valueAt(data.get(name) ?? changed(), row);
 }
 
+function count(value: ViewGroupValue): bigint {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return BigInt(value);
+  if (typeof value === "string" && /^\d+$/.test(value)) return BigInt(value);
+  return changed();
+}
+
 /** Labels identify exact numbers. No double is substituted for an identifier. */
 function keyOf(schema: GridSchema, field: string, value: ViewGroupValue): Key {
   if (value === null) return null;
   if (typeof value === "boolean") return value ? TRUE_LABEL : FALSE_LABEL;
-  if (schema.fields[field] === "category") return String(value);
+  if (schema.fields[field] === "category") return visibleKey(String(value));
   if (typeof value === "string" && digitsOf(Number(value)) !== digitsOf(value))
     throw new GridSourceError(
       "unsupported-query",
@@ -91,10 +107,14 @@ export async function openPivot(
       );
     after = answer.next;
   } while (more);
+  // Two keys can collapse to one label even when their counts would
+  // happen to add up. Never use that label twice as a cell parameter.
+  const across = keys.map((key) => keyOf(schema, pivot.across.column, key));
+  if (new Set(across).size !== keys.length) throw new PivotHeadingMismatch();
   const totals = (await ask({ part: "totals", keys })).result;
   const read = readRow(totals);
-  const total = Number(read(0, names.rows));
-  const acrossCount = Number(read(0, names.across));
+  const total = Number(count(read(0, names.rows)));
+  const acrossCount = Number(count(read(0, names.across)));
   const truncated = acrossCount > keys.length;
   if (
     !Number.isSafeInteger(total) ||
@@ -103,26 +123,57 @@ export async function openPivot(
     keys.length > acrossCount
   )
     changed();
-  const across = keys.map((key) => keyOf(schema, pivot.across.column, key));
-  const counts = new Map<number, Uint8Array>();
   return {
     pivot,
     schema,
     keys,
     across,
-    list: { total, places: new Map() },
     totals,
-    counts,
-    single(row, key) {
-      const index = across.indexOf(key);
-      if (index < 0) return undefined;
-      for (const [offset, page] of counts) {
-        const at = (row - offset) * keys.length + index;
-        if (at >= 0 && at < page.length) return page[at] === 1;
-      }
-      return undefined;
-    },
+    list: { total, places: new Map() },
+    counts: new Map(),
+    count: total,
+    records: count(read(0, names.records)),
   };
+}
+
+/** Verify each window, including those crossed in a jump and those past the counted end. */
+export function checkPivotPage(
+  held: PivotReading,
+  answer: ViewWindowAnswer,
+  start: number,
+  continued: boolean,
+) {
+  const { result, more } = answer;
+  const end = start + result.rowCount;
+  const expectedMore = end < held.count;
+  if ((result.rowCount > 0 && end > held.count) || more !== expectedMore) changed();
+  const read = readRow(result);
+  if (
+    result.rowCount &&
+    pivotGroupsAll(held.pivot, continued) &&
+    (count(read(0, names.rows)) !== BigInt(held.count) ||
+      count(read(0, names.records)) !== held.records)
+  )
+    changed();
+  const all = Number(readRow(held.totals)(0, names.across)) === held.keys.length;
+  for (let row = 0; row < result.rowCount; row++) {
+    const members = count(read(row, names.members));
+    let shown = 0n;
+    for (let i = 0; i < held.keys.length; i++) shown += count(read(row, names.count(i)));
+    if (!members) changed();
+    if (shown > members || (all && shown !== members)) throw new PivotHeadingMismatch();
+  }
+}
+
+/** The flags for a loaded cell. An evicted block cannot establish a single record. */
+export function pivotFlags(held: PivotReading | undefined, row: number, key: Key) {
+  if (!held) return;
+  const index = held.across.indexOf(key);
+  if (index < 0) return;
+  for (const [offset, page] of held.counts) {
+    const at = (row - offset) * held.keys.length + index;
+    if (at >= 0 && at < page.length) return page[at];
+  }
 }
 
 /** A page for Herceg. An absent combination and a present row without a value are different. */
@@ -157,10 +208,18 @@ export function pivotPage(
       const key = keyOf(schema, down, read(row, names.key));
       const cells = across.map((_, i) => {
         const n = Number(read(row, names.count(i)));
-        counts[rows.length * across.length + i] = Math.min(2, n);
+        let flags = Math.min(2, n);
+        for (const [j, { of }] of pivot.aggregates.entries()) {
+          if (
+            of.kind === "column" &&
+            of.function === "only" &&
+            read(row, names.several(i, j)) === true
+          )
+            flags |= 1 << (j + 2);
+        }
+        counts[rows.length * across.length + i] = flags;
         return n ? vector(read, row, i) : null;
       });
-      if (cells.every((cell) => !cell) && across.length === acrossCount) changed();
       const total = pivot.totals.columns ? vector(read, row) : undefined;
       rows.push({
         key: [key],
@@ -232,15 +291,10 @@ export function remotePivotClick(
   if (at.rowIndex < 0 || at.rowIndex >= model.rowCount) return undefined;
   const row = model.row(at.rowIndex);
   if (row.kind !== "row") return undefined;
-  const values: Record<string, Key> = { [drawing.rows]: row.key[0] ?? null };
+  const values: Record<string, Key> = { [drawing.rows]: rawKey(row.key[0] ?? null) };
   if (!at.column.startsWith("[")) return { kind: "row", values };
-  let id: unknown;
-  try {
-    id = JSON.parse(at.column);
-  } catch {
-    return undefined;
-  }
-  if (!Array.isArray(id)) return undefined;
+  const id = targetOf(at.column);
+  if (!id) return undefined;
   if (id[0] === "by" || id[0] === "total") return { kind: "row", values };
   const across: unknown = id[2];
   const measure: unknown = id.at(-1);
@@ -252,11 +306,105 @@ export function remotePivotClick(
     return undefined;
   const cell = model.cellAt(at.rowIndex, model.columnIndex(at.column));
   if (cell.value === undefined) return undefined;
-  const keys = { ...values, [drawing.pivot]: across };
+  const keys = { ...values, [drawing.pivot]: rawKey(across) };
   const single = source.single?.(at.rowIndex, across);
   if (single === undefined) return undefined;
   if (!single) return { kind: "row", values: keys };
   const value =
     typeof cell.value === "number" ? clickedNumber(cell.value, cell.digits) : cell.value;
   return { kind: "row", values: { ...keys, [measure]: value }, column: measure };
+}
+
+function targetOf(column: string) {
+  try {
+    const target: unknown = JSON.parse(column);
+    if (Array.isArray(target)) return target as unknown[];
+  } catch {
+    // A field name need not be a generated column id.
+  }
+}
+
+/** The vendored grid accepts only numbers and nulls. Keep disagreement out of missing text. */
+export class ReadingPivotModel extends RemotePivotModel {
+  readonly #table: TableSource;
+  #waiting = 0;
+  constructor(options: RemotePivotModelOptions & { source: TableSource }) {
+    const table = options.source;
+    super({
+      ...options,
+      source: {
+        ...table,
+        pivot: async (request, signal) => {
+          const first = request.query.pivot.sort?.[0];
+          if (request.snapshot !== null && first && !("field" in first))
+            await this.#inView(request, signal);
+          if (!table.pivot)
+            throw new GridSourceError("unsupported-query", "This table cannot read a pivot.");
+          const block = await table.pivot(request, signal);
+          // A grid revision has one fixed length. The source retains the
+          // terminal block through this handoff, including a short block.
+          if (
+            !signal.aborted &&
+            request.snapshot !== null &&
+            block.total < (this.status.total ?? 0)
+          )
+            this.refresh();
+          return block;
+        },
+      },
+    });
+    this.#table = table;
+  }
+
+  override get status() {
+    const status = super.status;
+    return { ...status, loading: Math.max(0, status.loading - this.#waiting) };
+  }
+
+  override cellAt(row: number, column: number) {
+    const cell = super.cellAt(row, column);
+    if (cell.value !== null || !cell.text) return cell;
+    const id = targetOf(this.columnLayout[column]?.id ?? "");
+    if (id?.[0] !== "across") return cell;
+    const key = id[2];
+    if (key !== null && typeof key !== "number" && typeof key !== "string") return cell;
+    const measure = this.query.pivot.aggregate.findIndex((a) => a.aggregate === id.at(-1));
+    if (measure < 0) return cell;
+    const flags = this.#table.flags?.(row, key);
+    return flags === undefined || (flags & (1 << (measure + 2))) !== 0
+      ? { ...cell, text: "" }
+      : cell;
+  }
+
+  // The grid asks one block ahead. Wait to regroup the whole input until
+  // that block is visible or focused. A jump or a new query drops the wait.
+  #inView({ offset, limit }: PivotRequest, signal: AbortSignal) {
+    return new Promise<void>((resolve, reject) => {
+      this.#waiting++;
+      const finish = () => {
+        this.#waiting--;
+        unsubscribe();
+        signal.removeEventListener("abort", check);
+      };
+      const check = () => {
+        if (signal.aborted) {
+          finish();
+          reject(signal.reason);
+          return;
+        }
+        const { rowStart, rowEnd } = this.visibleRange({ rows: 0, columns: 0 });
+        const focus = this.focus?.rowIndex ?? -1;
+        if (
+          (rowStart < offset + limit && rowEnd > offset) ||
+          (focus >= offset && focus < offset + limit)
+        ) {
+          finish();
+          resolve();
+        }
+      };
+      const unsubscribe = this.subscribe(check);
+      signal.addEventListener("abort", check);
+      check();
+    });
+  }
 }

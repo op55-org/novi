@@ -23,8 +23,10 @@ import {
   type SourceFixture,
 } from "herceg/grid/conformance";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { runEvents } from "./support/sample-world.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
+import { ServerStage } from "./support/stage.ts";
 
 /**
  * Herceg's conformance fixtures against the source the web app hands its
@@ -120,6 +122,10 @@ beforeAll(async () => {
   const order = db.prepare("INSERT INTO orders VALUES (?, ?, ?)");
   order.run(1, "A", 2);
   order.run(2, "B", 3);
+  db.exec("CREATE TABLE widths (label TEXT, heading TEXT, amount INTEGER, position INTEGER)");
+  const widths = db.prepare("INSERT INTO widths VALUES (?, ?, ?, ?)");
+  for (let n = 1; n <= 65; n++)
+    widths.run(String(n).padStart(4000, "0"), String(n).padStart(2000, "0"), n, n);
   db.close();
   server = await createTestServer({ engines: [{ driver: sqliteDriver(), dialect: sqlite }] });
   admin = await server.setupAdmin();
@@ -199,66 +205,154 @@ describe("Herceg's conformance fixtures against a table that reads on", () => {
   });
 });
 
-it("one pivot reading keeps its keys and totals across a live insert", async () => {
-  const query: StructuredQuery = {
-    type: "structured",
-    version: 1,
-    datasourceId,
-    source: { type: "table", schema: null, table: "orders" },
-    stages: [{}],
-  };
-  const whole = await runEvents(admin, runRoutes.adHoc, { body: { query } });
-  const result = whole.find((event) => event.type === "result");
-  if (result?.type !== "result") throw new Error("No orders");
-  const parts: string[] = [];
-  const source = tableSource({
-    columns: result.result.columns,
-    read: async (ask) => {
-      parts.push(ask.window.part);
-      return answered(
-        await runEvents(admin, runRoutes.queryWindow, { body: { query, ...ask, fresh: true } }),
-      );
+for (const database of ["PGlite", "PostgreSQL"] as const) {
+  it.skipIf(database === "PostgreSQL" && !hasPostgres)(
+    `one pivot reading keeps its keys and totals across a live insert or ends on ${database}`,
+    async () => {
+      const pg = database === "PostgreSQL" ? await freshDatabase() : null;
+      const secondServer = pg
+        ? await createTestServer({
+            database: await pg.open(),
+            engines: [{ driver: sqliteDriver(), dialect: sqlite }],
+          })
+        : null;
+      const reader = secondServer ? await secondServer.setupAdmin() : admin;
+      const path = join(dir, "fixtures.sqlite");
+      const db = new DatabaseSync(path);
+      try {
+        const id = secondServer
+          ? (
+              await reader.ok(datasourceRoutes.create, {
+                body: { name: "Pivot", engine: "sqlite", settings: { path }, access: "none" },
+              })
+            ).id
+          : datasourceId;
+        if (secondServer) await secondServer.services.jobs.runDue();
+        const stage = new ServerStage();
+        const query: StructuredQuery = {
+          type: "structured",
+          version: 1,
+          datasourceId: id,
+          source: { type: "table", schema: null, table: "orders" },
+          stages: [{}],
+        };
+        const whole = await runEvents(reader, runRoutes.adHoc, { body: { query } });
+        const result = whole.find((event) => event.type === "result");
+        if (result?.type !== "result") throw new Error("No orders");
+        const parts: string[] = [];
+        const source = tableSource({
+          columns: result.result.columns,
+          read: async (ask) => {
+            parts.push(ask.window.part);
+            await stage.before(ask.window.part, () => "");
+            return answered(
+              await runEvents(reader, runRoutes.queryWindow, {
+                body: { query, ...ask, fresh: true },
+              }),
+            );
+          },
+        });
+        if (!source.pivot) throw new Error("No pivot");
+        const read = (snapshot: string | null, offset: number) =>
+          source.pivot?.(
+            {
+              query: {
+                version: 1,
+                source: "answer",
+                pivot: {
+                  by: ["customer"],
+                  across: "product",
+                  aggregate: [{ field: "amount", op: "sum", as: "amount" }],
+                  totals: true,
+                },
+              },
+              schemaVersion: source.schema.version,
+              revision: 1,
+              snapshot,
+              limit: 1,
+              offset,
+            },
+            new AbortController().signal,
+          );
+        const first = await read(null, 0);
+        if (!first) throw new Error("No pivot");
+        expect(first.across).toEqual(["A", "B"]);
+        expect(first.grandTotal).toEqual([5]);
+        const gate = stage.hold((part) => part === "pivot");
+        const later = read(first.snapshot, 1);
+        await gate.reached;
+        try {
+          db.prepare("INSERT INTO orders VALUES (?, ?, ?)").run(2, "C", 10);
+        } finally {
+          gate.release();
+        }
+        await expect(later).rejects.toMatchObject({ code: "snapshot-expired" });
+        expect(parts).toEqual(["across", "totals", "pivot", "pivot"]);
+        const fresh = await read(null, 0);
+        expect(fresh?.across).toEqual(["A", "B", "C"]);
+        expect(fresh?.grandTotal).toEqual([15]);
+      } finally {
+        db.exec("DELETE FROM orders WHERE product='C'");
+        db.close();
+        await secondServer?.close();
+        await pg?.drop();
+      }
     },
-  });
-  if (!source.pivot) throw new Error("No pivot");
-  const read = (snapshot: string | null, offset: number) =>
-    source.pivot?.(
+  );
+}
+
+it.each([true, false])(
+  "keeps the rows at a long place and all 64 long headings (long key down %s)",
+  async (longDown) => {
+    const query: StructuredQuery = {
+      type: "structured",
+      version: 1,
+      datasourceId,
+      source: { type: "table", schema: null, table: "widths" },
+      stages: [{}],
+    };
+    const whole = await runEvents(admin, runRoutes.adHoc, { body: { query } });
+    const result = whole.find((event) => event.type === "result");
+    if (!result) throw new Error("No rows");
+    const stops: string[] = [];
+    const source = tableSource({
+      columns: result.result.columns,
+      read: async (ask) =>
+        answered(
+          await runEvents(admin, runRoutes.queryWindow, { body: { query, ...ask, fresh: true } }),
+        ),
+      onReading: (state) => {
+        if (state.stop) stops.push(state.stop);
+      },
+    });
+    if (!source.pivot) throw new Error("No pivot");
+    const first = await source.pivot(
       {
+        schemaVersion: source.schema.version,
+        revision: 1,
+        snapshot: null,
+        offset: 0,
+        limit: 2,
         query: {
           version: 1,
           source: "answer",
           pivot: {
-            by: ["customer"],
-            across: "product",
-            aggregate: [{ field: "amount", op: "sum", as: "amount" }],
+            by: [longDown ? "label" : "position"],
+            across: longDown ? "heading" : "label",
+            aggregate: [{ op: "sum", field: "amount", as: "amount" }],
             totals: true,
           },
         },
-        schemaVersion: source.schema.version,
-        revision: 1,
-        snapshot,
-        limit: 1,
-        offset,
       },
       new AbortController().signal,
     );
-  const first = await read(null, 0);
-  if (!first) throw new Error("No pivot");
-  expect(first.across).toEqual(["A", "B"]);
-  expect(first.grandTotal).toEqual([5]);
-  const db = new DatabaseSync(join(dir, "fixtures.sqlite"));
-  try {
-    db.prepare("INSERT INTO orders VALUES (?, ?, ?)").run(2, "C", 10);
-  } finally {
-    db.close();
-  }
-  const second = await read(first.snapshot, 1);
-  expect(second?.across).toEqual(first.across);
-  expect(second?.columnTotals).toEqual(first.columnTotals);
-  expect(second?.grandTotal).toEqual(first.grandTotal);
-  expect(second?.rows[0]?.rowTotals).toEqual([13]);
-  expect(parts).toEqual(["across", "totals", "pivot", "pivot"]);
-  const fresh = await read(null, 0);
-  expect(fresh?.across).toEqual(["A", "B", "C"]);
-  expect(fresh?.grandTotal).toEqual([15]);
-});
+    expect(first.across).toHaveLength(64);
+    expect(first.across[0]).toBe("1".padStart(longDown ? 2000 : 4000, "0"));
+    expect(first.rows[0]?.cells[0]).toEqual([1]);
+    expect(first.rows[1]?.cells[1]).toEqual([2]);
+    expect(first.grandTotal).toEqual([2145]);
+    expect(first.total).toBe(longDown ? 2 : 65);
+    expect(stops).toHaveLength(longDown ? 1 : 0);
+    if (longDown) expect(stops[0]).toMatch(/too long.*filter/i);
+  },
+);

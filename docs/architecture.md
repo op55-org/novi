@@ -3986,13 +3986,14 @@ keep the pivot local, with an explanation beside the cut. Editing a
 card, a card out of date, a public link and a mailed report all use the
 bounded answer. A window is unavailable through an agent's tools.
 
-The remote grid (`createRemotePivotModel`, `createRemotePivotGrid`)
+The remote grid (`ReadingPivotModel`, `createRemotePivotGrid`)
 shows keys in database order, with missing last, instead of first
 appearance. Whole numbers and exact decimals on the axes use their
 digits as labels so neighbouring keys stay distinct. Named aggregates
 can give a number or a time. A cell holding several different values
 of a non-additive measure is blank where the local pivot says "Several
-values". The pivot says what differs once. The grid says how many
+values". Only a present cell without a value uses the measure’s missing
+text. The pivot says what differs once. The grid says how many
 keys across are shown when it leaves any out and, with total columns,
 that totals include them all.
 
@@ -4286,6 +4287,23 @@ drawn as missing values. Its rows take no clicks, and a menu a click
 opened on them closes. A draft with unsaved changes keeps the revision
 it was started from through all of this.
 
+A live pivot holds its headings, counts and totals. Before drawing
+a page it checks that the groups end where counted, that no group
+lies beyond that end and, whenever the statement groups the whole
+answer, that group and record counts still match the opening. With
+all headings present the cell counts must add up to each group’s
+record count. With omitted headings the sum may be smaller. A
+contradiction ends the reading and asks for Refresh. An update that
+preserves these counts can still change a measure, exchange keys or
+move a group in the sort between windows. A continuation narrowed by
+the key down cannot see changes outside its range. Novi holds no
+transaction or grouped copy across live windows.
+
+If records still fall under no heading on a fresh answer with every
+heading shown, the page draws the bounded pivot from that answer’s
+first rows and names the field it could not read exactly. The card and
+Expand share this decision for the same answer, axes and measures.
+
 Why a reading ended is decided before anything else about its window,
 as soon as the window is authorized (`openWindowReading`): its source's
 settings or metadata, the row policies, its age, and the revisions the
@@ -4460,31 +4478,44 @@ gives the server's message and Retry, as for other failed queries.
 
 - `across` groups by the across key and takes the first keys in order.
   Missing is a key of its own on either axis and sorts last.
-- `totals` counts distinct keys on each axis, including missing. For a
+- `totals` counts records and distinct keys on each axis, including missing. For a
   totals row it computes the measures for each key across. The grand
   total includes every key, even those past the bound.
-- `pivot` groups by the down key. Each cell counts its records and
-  aggregates the values matching its bound key. Zero records means an
-  absent cell. A total column aggregates all records of the row. The
-  requested sort is followed by the key down to settle ties. A place
-  holds those values and skips the equal row as for a table.
+- `pivot` counts the records of each group down and those under each
+  heading, and aggregates the values matching each bound key. The row
+  total includes every record in the group. Where the statement groups
+  the whole input, it also counts all groups and sums their counts with
+  window functions before selecting the page. A place on the key down
+  can narrow the input, so a continuation in that order omits both
+  whole counts.
 
 The inputs are the values of the answer. Text groups by its exact bytes,
 times by epoch millisecond, exact decimals by value before projecting
 their digits. A sum adds the non-missing values. The named aggregate
-`only` compares the minimum and maximum of the non-missing values and
-gives their common value if they agree, otherwise nothing. No totals are
-asked when a measure does not add up.
+`only` projects the conditional input once, groups its minimum and
+maximum and compares them in their own type. It returns the common value
+where they agree and a separate flag where they differ. No totals are
+asked when a measure does not add up. A cell sort puts values in the
+chosen order, then several values, then missing, then absent (zero
+records). The place holds the rank and value of each such sort and the
+key down that settles ties.
 
-The source holds the keys across and the totals and counts once per
-reading. The server seals a digest of the pivot and ordered keys into
-the reading. If a limit cuts a page of keys before the bound, the digest
-also binds the next place. Every later window must present those same
-keys. The page retains counts of zero, one or several records per cell
-for clicks, bounded to 32 blocks. A live insert cannot add a heading or
-change a totals row already read. Rows read later can include that record
-in their own total. A changed result that no longer fits the reading
-asks for Refresh. Refresh starts over, including the headings and totals.
+The server seals the axes, measures, totals options, heading order,
+bound and exact ordered keys into the reading. If a limit cuts the list
+before the bound it also seals the place to continue from. A row sort
+keeps this reading and its totals. Each place still binds the full
+order, so changing the order discards places and loaded blocks. Only
+a sort by the key down reads a block ahead. A cell or total sort waits
+for a block to come into view or receive focus. Refresh starts over
+with the headings and totals.
+
+The page keeps one byte per cell in up to 32 blocks. Two bits hold
+membership capped at two for clicks. Six flag disagreements, one per
+measure. The grid holds the values. If a place is too long the grid
+shows the rows through that place and the footer gives the reason.
+A grid revision has a fixed length. If a later block reaches a stop,
+the source keeps that block while the grid takes the shorter length
+on the same reading. Totals still cover the whole answer.
 
 **Herceg's conformance**
 
@@ -4549,27 +4580,14 @@ ClickHouse's rows read by its own account.
 | Count alone | 551 ms | 0.5 ms | | 1.6 ms (from its parts' counts) |
 | A stage over the question, by the key: first / after a place 1 million deep / offset 1 million | 0.5 / 0.6 / 66 ms | 2.4 / 3.5 / 7.1 ms | | 1.8 / 1.9 / 22 ms |
 
-Pivot statements on 50 million rows, in milliseconds. Each number is
-the median of three runs after one warm-up, including the result read,
-without the application cache. The question sums the double by a key
-and the UTC month of the time (12 months). The key is the text column
-(100 values) or the whole number (id modulo 1,000,000). The pivot sums
-the answer by that key down and month across. Both totals are on.
-DuckDB used four threads in id order. ClickHouse used a MergeTree in
-id order. PostgreSQL used its primary key index and default work memory.
-
-| Key and window | PostgreSQL 17 | DuckDB | ClickHouse |
-| --- | ---: | ---: | ---: |
-| Text, keys across | 2,847 | 97 | 182 |
-| First 32 | 2,833 | 115 | 205 |
-| After g70 | 1,607 | 87 | 148 |
-| By January descending | 3,141 | 128 | 226 |
-| Counts and totals | 2,795 | 119 | 214 |
-| Whole number, keys across | 15,778 | 976 | 342 |
-| First 128 | 7,459 | 1,484 | 1,030 |
-| After 899,999 | 928 | 175 | 113 |
-| By January descending | 85,616 | 1,489 | 967 |
-| Counts and totals | 33,206 | 1,605 | 652 |
+The pivot measurement uses the same 50 million rows, with one warm-up
+and three runs including the result read, without the application cache.
+The question sums the double by key and UTC month (12 months). The
+pivot sums by key down and month across with both totals. For text
+(100 keys) read 32 groups and continue after g70. For numbers (id
+modulo 1,000,000) read 128 and continue after 899,999. Also read the
+headings, totals and a page sorted by January descending. There are
+no timings here for statements with the whole counts and cell ranks.
 
 A place on the grouping key can narrow the input before grouping. A
 sort by a cell or a total can cost the whole grouping on every window.

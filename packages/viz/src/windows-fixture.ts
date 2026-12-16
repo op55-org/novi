@@ -1,6 +1,8 @@
 import {
   NoviError,
   pivotColumns,
+  pivotGroupsAll,
+  pivotShape,
   RESULT_VERSION,
   type ResultColumn,
   type ResultSet,
@@ -10,6 +12,7 @@ import {
   type ViewAggregate,
   type ViewGroupValue,
   type ViewWindowAnswer,
+  viewColumnProblem,
   viewWindowSchema,
 } from "@novi/core";
 import { compareDigits, digitsOf, sumDigits } from "./exact.ts";
@@ -238,6 +241,7 @@ export class WindowsFixture {
       !pivot ||
       !("keys" in window) ||
       !window.keys ||
+      window.keys.length > pivot.maxKeys ||
       !tableViewSchema.safeParse(view).success ||
       !viewWindowSchema.safeParse(window).success
     )
@@ -247,24 +251,15 @@ export class WindowsFixture {
       (window.skip !== 0 || window.limit + window.keys.length !== pivot.maxKeys)
     )
       throw bad();
-    if (
-      (pivot.totals.row || pivot.totals.columns) &&
-      pivot.aggregates.some((a) => a.of.kind === "column" && a.of.function === "only")
-    )
-      throw bad();
+    const problem = viewColumnProblem(view, this.columns);
+    if (problem !== null) throw new NoviError("invalid-request", problem);
     const keys = window.keys;
     const down = pivot.by[0]?.column ?? "";
     const across = pivot.across.column;
     const columns = new Map(this.columns.map((c) => [c.name, c]));
-    if (
-      !columns.has(down) ||
-      !columns.has(across) ||
-      pivot.aggregates.some((a) => a.of.kind === "column" && !columns.has(a.of.column))
-    )
-      throw bad();
     const held = this.#pivots.get(readingId);
     const signature = JSON.stringify([
-      pivot,
+      pivotShape(pivot),
       keys,
       window.part === "across" ? window.after : null,
       window.part === "across",
@@ -300,21 +295,49 @@ export class WindowsFixture {
     this.asked.push({ ...ask, readingId, placeAt });
     const start = placeAt + (summary ? 0 : window.skip);
     const limit = summary ? 1 : Math.min(window.limit, this.cut ?? window.limit);
+    const whole = window.part === "pivot" && pivotGroupsAll(pivot, window.after !== null);
     const names: ResultColumn[] = summary
-      ? [this.#number(pivotColumns.rows), this.#number(pivotColumns.across)]
+      ? [
+          this.#number(pivotColumns.rows),
+          this.#number(pivotColumns.across),
+          this.#number(pivotColumns.records),
+        ]
       : [{ ...keyColumn, name: pivotColumns.key }];
+    if (window.part === "pivot") names.push(this.#number(pivotColumns.members));
+    if (whole) names.push(this.#number(pivotColumns.rows), this.#number(pivotColumns.records));
     const indexes =
       heading || (summary && !pivot.totals.row)
         ? []
         : [...keys.keys(), ...(pivot.totals.columns ? [-1] : [])];
     for (const i of indexes) {
       if (i >= 0 && !summary) names.push(this.#number(pivotColumns.count(i)));
-      for (const [j, each] of pivot.aggregates.entries())
+      for (const [j, each] of pivot.aggregates.entries()) {
         names.push({
           ...this.#aggregated(each),
           name: i < 0 ? pivotColumns.total(j) : pivotColumns.cell(i, j),
         });
+        if (i >= 0 && each.of.kind === "column" && each.of.function === "only")
+          names.push({
+            ...this.#number(pivotColumns.several(i, j)),
+            baseType: "boolean",
+            encoding: "bool",
+          });
+      }
     }
+    const cell = (each: ViewAggregate, group: FixtureRow[]) => {
+      const value = aggregate(each, group);
+      const of = each.of;
+      const several =
+        of.kind === "column" &&
+        of.function === "only" &&
+        value === null &&
+        group.some((row) => row[of.column] != null);
+      return {
+        value,
+        several,
+        rank: group.length === 0 ? 3 : value !== null ? 0 : several ? 1 : 2,
+      };
+    };
     const sorted = () =>
       [...grouped].sort(([a, left], [b, right]) => {
         for (const { by, direction } of pivot.sort) {
@@ -322,19 +345,28 @@ export class WindowsFixture {
           const measure = pivot.aggregates.find((m) => m.name === by.name);
           if (!measure) throw bad();
           const value = (rows: FixtureRow[]) =>
-            aggregate(measure, by.kind === "total" ? rows : cells(rows, by.across));
-          const order = compare(value(left), value(right), direction, this.#aggregated(measure));
+            cell(measure, by.kind === "total" ? rows : cells(rows, by.across));
+          const x = value(left),
+            y = value(right);
+          const order =
+            x.rank - y.rank || compare(x.value, y.value, direction, this.#aggregated(measure));
           if (order) return order;
         }
         return compare(a, b, "asc", columns.get(down));
       });
-    const draw = (key: Value, rows: FixtureRow[]) => [
-      ...(summary ? [grouped.size, labels.length] : [key]),
+    const draw = (key: Value, groupRows: FixtureRow[]) => [
+      ...(summary ? [grouped.size, labels.length, rows.length] : [key, groupRows.length]),
+      ...(whole ? [grouped.size, rows.length] : []),
       ...indexes.flatMap((i) => {
-        const group = members(rows, i);
+        const group = members(groupRows, i);
         return [
           ...(i >= 0 && !summary ? [group.length] : []),
-          ...pivot.aggregates.map((each) => aggregate(each, group)),
+          ...pivot.aggregates.flatMap((each) => {
+            const { value, several } = cell(each, group);
+            return i >= 0 && each.of.kind === "column" && each.of.function === "only"
+              ? [value, several]
+              : [value];
+          }),
         ];
       }),
     ];
@@ -352,7 +384,7 @@ export class WindowsFixture {
       const continues = more && read.length < pivot.maxKeys;
       this.#pivots.set(
         readingId,
-        JSON.stringify([pivot, read, continues ? next : null, continues]),
+        JSON.stringify([pivotShape(pivot), read, continues ? next : null, continues]),
       );
     }
     return { reading, result: this.#result(names, kept, more), next, more };

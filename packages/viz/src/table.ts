@@ -66,21 +66,39 @@ export const keyText = (key: string): string =>
 export const isEmptyKey = (value: unknown): boolean =>
   typeof value === "string" && value.startsWith(EMPTY);
 
+/** Show embedded NULs even in a DOM label. Escape literal control pictures distinctly. */
+export function visibleKey(text: string): string {
+  return text.replace(/[␀␛]/g, "␛$&").replaceAll("\0", "␀");
+}
+
+/** Undo the remote grid's label for a sort, a group path or a click. */
+export function rawKey<T>(value: T): T | string {
+  return typeof value === "string"
+    ? value.replace(/␛[␛␀]|␀/g, (part) => (part === "␀" ? "\0" : part.slice(1)))
+    : value;
+}
+
 /**
  * The rules that write each text a chart's table holds as another key
  * (`chartKey`) as the text itself: a value mapping per such key, after the
  * column's own mappings (a later rule's mappings replace earlier ones
  * whole). The chart's missing rule has translated the authored mappings.
  */
-export function keyRules(result: ResultSet, rules: readonly FieldRule[]): FieldRule[] {
+export function keyRules(
+  result: ResultSet,
+  rules: readonly FieldRule[],
+  grid = false,
+): FieldRule[] {
   const out: FieldRule[] = [];
   result.columns.forEach((column, index) => {
     if (column.encoding !== "string" && column.encoding !== "dict") return;
     const data = result.data[index];
+    const key = grid ? (value: string) => value : chartKey;
     const texts = new Set<string>();
     const each = Array.isArray(data) ? data : (data?.dictionary ?? []);
     for (const value of each) {
-      if (typeof value === "string" && chartKey(value) !== value) texts.add(value);
+      if (typeof value === "string" && (key(value) !== value || /[\0␀␛]/.test(value)))
+        texts.add(value);
     }
     if (texts.size === 0) return;
     let own: readonly ValueMapping[] = [];
@@ -88,7 +106,9 @@ export function keyRules(result: ResultSet, rules: readonly FieldRule[]): FieldR
       if (rule.match !== column.name || rule.mappings === undefined) continue;
       own = rule.mappings === false ? [] : rule.mappings;
     }
-    const keyed = [...texts].map((text): ValueMapping => ({ value: chartKey(text), text }));
+    const keyed = [...texts].map(
+      (text): ValueMapping => ({ value: key(text), text: visibleKey(text) }),
+    );
     out.push({ match: column.name, mappings: [...own, ...keyed] });
   });
   return out;

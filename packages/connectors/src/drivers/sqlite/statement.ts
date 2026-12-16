@@ -33,8 +33,9 @@ const READS = new Set(["SELECT", "VALUES"]);
  * temporary tables, and settings. `syntax` is SQLite's SQL as its dialect
  * declares it (`ConnectContext.syntax`).
  */
-export function checkSqliteStatement(text: string, syntax: NativeSyntax): void {
-  checkStatement(text, { syntax, reads: READS, other: readsOtherwise });
+export function checkSqliteStatement(text: string, syntax: NativeSyntax): string | null {
+  const statement = checkStatement(text, { syntax, reads: READS, other: readsOtherwise });
+  return READS.has(leadingKeyword(statement) ?? "") ? statement.text : null;
 }
 
 function readsOtherwise(statement: Statement): boolean {
@@ -42,7 +43,7 @@ function readsOtherwise(statement: Statement): boolean {
   if (first?.kind !== "word") return false;
   if (first.text === "EXPLAIN") {
     const plan = statement.tokens[1]?.text === "QUERY" && statement.tokens[2]?.text === "PLAN";
-    const inner = { tokens: statement.tokens.slice(plan ? 3 : 1) };
+    const inner = { ...statement, tokens: statement.tokens.slice(plan ? 3 : 1) };
     const keyword = leadingKeyword(inner);
     return (keyword !== null && READS.has(keyword)) || readsOtherwise(inner);
   }
@@ -63,4 +64,25 @@ function pragmaReads(tokens: Statement["tokens"]): boolean {
       after[1]?.kind !== "punctuation" &&
       after[2]?.text === ")")
   );
+}
+
+/**
+ * node:sqlite reads TEXT up to its first NUL. Let SQLite quote the text
+ * as a JSON string before it crosses that boundary. The offset keeps the
+ * flattener from evaluating a computed value twice for typeof and output.
+ * Positional names keep repeated or blank labels distinct. Only the
+ * checked statement goes inside, with its parameters still bound.
+ */
+export function wholeText(select: string, width: number): string {
+  let name = "__novi_rows";
+  const lower = select.toLowerCase();
+  while (lower.includes(name)) name += "_";
+  const columns = Array.from({ length: width }, (_, i) => `"c${i}"`);
+  const outputs = columns.map(
+    (c) => `CASE typeof(${c}) WHEN 'text' THEN json_quote(${c}) ELSE ${c} END`,
+  );
+  return `WITH "${name}"(${columns.join(",")}) AS (SELECT * FROM (
+${select}
+) LIMIT -1 OFFSET 0)
+    SELECT ${outputs.join(",")} FROM "${name}"`;
 }
