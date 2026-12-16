@@ -10,7 +10,7 @@ export const DUCKDB_KEY_TYPES: KeyTypes = [
   },
   { baseType: "integer", pattern: "UHUGEINT", group: "unsigned128" },
   { baseType: "decimal", pattern: "DECIMAL\\(\\d+,\\s*\\d+\\)", group: "same", identical: true },
-  { baseType: "string", pattern: "VARCHAR", group: "text", text: true },
+  { baseType: "string", pattern: "VARCHAR", group: "text", text: true, losesKeyOnGrouping: true },
   { baseType: "string", pattern: "UUID", group: "uuid" },
   { baseType: "binary", pattern: "BLOB", group: "bytes" },
   { baseType: "time", pattern: "TIME", group: "time" },

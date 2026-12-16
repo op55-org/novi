@@ -74,7 +74,7 @@ export const SQLITE: EngineDescriptor = {
       ["decimal", null, "NUMERIC", "DECIMAL(8,2)"],
       ["binary", null, "BLOB"],
     ],
-    changedGroups: ["DATETIME", "DATE"],
+    changedGroups: ["DATETIME", "DATE", "TEXT", "BOOLEAN", "BOOL", "boolean:INTEGER"],
     probes: [
       ["date", "DATE", (n) => `date('2000-01-01',${n} || ' days')`],
       ["datetime", "DATETIME", (n) => `datetime('2000-01-01',${n} || ' seconds')`],

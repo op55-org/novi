@@ -1358,8 +1358,14 @@ app's tests use the engine's declarations.
 
 Declare `losesKeyOnGrouping` for a type whose displayed value can
 merge distinct keys, such as nanoseconds read as milliseconds or an
-integer read as true or false. Test an identity alias and repeated
-groupings through saved questions as well as a direct match.
+integer read as true or false. This includes DISTINCT. For text, prove
+that grouping uses exact equality from the declared collation or from
+the dialect's grouping expression. If the driver cannot tell whether
+the collation folds, declare the loss. Test A, a and B with three labels
+under a folding collation. Group by the code alone with a count, then
+repeat the grouping through a saved question. Check the counts and
+that no lookup, join suggestion or drill attributes a merged count to
+one label. Test an identity alias and a direct match as controls.
 
 Use `keyPresent` for values the result reader shows as missing. Reuse
 `time.read` with the field's storage and zone, and the limits and parsers

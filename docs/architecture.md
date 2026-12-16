@@ -1278,7 +1278,10 @@ The compiler carries the original value alongside its display value
 through these steps and omits it from the final result. Unit changes,
 bins and groupings that merge distinct stored keys lose the link.
 For example, SQLite can read distinct ISO timestamps in a DATE
-column as one calendar day.
+column as one calendar day. A grouping or DISTINCT on ordinary text in
+SQLite, DuckDB or PostgreSQL can put A and a into one group. The count
+uses the database's collation. Without proof that this collation keeps
+keys apart, a grouped value cannot identify one of those labels.
 A calculated output is marked so an explicit conversion can use the
 expression rules (`compatible`) even through another question.
 

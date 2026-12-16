@@ -97,7 +97,8 @@
         "baseType": "string",
         "pattern": "text|(?:character varying|varchar)(?:\\(\\d+\\))?",
         "group": "text",
-        "text": true
+        "text": true,
+        "losesKeyOnGrouping": true
       },
       { "baseType": "string", "pattern": "uuid", "group": "uuid" },
       { "baseType": "binary", "pattern": "bytea", "group": "bytes" },
@@ -407,9 +408,20 @@
     "keyTypes": [
       { "baseType": "float", "pattern": "REAL|DOUBLE|DOUBLE PRECISION|FLOAT", "group": "double" },
       { "baseType": "integer", "pattern": ".*INT.*", "group": "whole" },
-      { "baseType": "string", "pattern": ".*(?:CHAR|TEXT|CLOB).*", "group": "text", "text": true },
-      { "baseType": "boolean", "pattern": "BOOLEAN|BOOL|INTEGER", "group": "flag" },
-      { "baseType": "date", "pattern": "TEXT", "group": "day" },
+      {
+        "baseType": "string",
+        "pattern": ".*(?:CHAR|TEXT|CLOB).*",
+        "group": "text",
+        "text": true,
+        "losesKeyOnGrouping": true
+      },
+      {
+        "baseType": "boolean",
+        "pattern": "BOOLEAN|BOOL|INTEGER",
+        "group": "flag",
+        "losesKeyOnGrouping": true
+      },
+      { "baseType": "date", "pattern": "TEXT", "group": "day", "losesKeyOnGrouping": true },
       { "baseType": "date", "pattern": "DATE", "group": "day", "losesKeyOnGrouping": true },
       {
         "baseType": "datetime",
@@ -511,7 +523,13 @@
         "group": "same",
         "identical": true
       },
-      { "baseType": "string", "pattern": "VARCHAR", "group": "text", "text": true },
+      {
+        "baseType": "string",
+        "pattern": "VARCHAR",
+        "group": "text",
+        "text": true,
+        "losesKeyOnGrouping": true
+      },
       { "baseType": "string", "pattern": "UUID", "group": "uuid" },
       { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
       { "baseType": "time", "pattern": "TIME", "group": "time" },
@@ -1048,7 +1066,13 @@
         "group": "same",
         "identical": true
       },
-      { "baseType": "string", "pattern": "VARCHAR", "group": "text", "text": true },
+      {
+        "baseType": "string",
+        "pattern": "VARCHAR",
+        "group": "text",
+        "text": true,
+        "losesKeyOnGrouping": true
+      },
       { "baseType": "string", "pattern": "UUID", "group": "uuid" },
       { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
       { "baseType": "time", "pattern": "TIME", "group": "time" },
@@ -1204,7 +1228,13 @@
         "group": "same",
         "identical": true
       },
-      { "baseType": "string", "pattern": "VARCHAR", "group": "text", "text": true },
+      {
+        "baseType": "string",
+        "pattern": "VARCHAR",
+        "group": "text",
+        "text": true,
+        "losesKeyOnGrouping": true
+      },
       { "baseType": "string", "pattern": "UUID", "group": "uuid" },
       { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
       { "baseType": "time", "pattern": "TIME", "group": "time" },
@@ -1255,7 +1285,13 @@
         "group": "same",
         "identical": true
       },
-      { "baseType": "string", "pattern": "VARCHAR", "group": "text", "text": true },
+      {
+        "baseType": "string",
+        "pattern": "VARCHAR",
+        "group": "text",
+        "text": true,
+        "losesKeyOnGrouping": true
+      },
       { "baseType": "string", "pattern": "UUID", "group": "uuid" },
       { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
       { "baseType": "time", "pattern": "TIME", "group": "time" },

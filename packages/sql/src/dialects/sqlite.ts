@@ -341,9 +341,20 @@ export const sqlite: Dialect = {
   keyTypes: [
     { baseType: "float", pattern: "REAL|DOUBLE|DOUBLE PRECISION|FLOAT", group: "double" },
     { baseType: "integer", pattern: ".*INT.*", group: "whole" },
-    { baseType: "string", pattern: ".*(?:CHAR|TEXT|CLOB).*", group: "text", text: true },
-    { baseType: "boolean", pattern: "BOOLEAN|BOOL|INTEGER", group: "flag" },
-    { baseType: "date", pattern: "TEXT", group: "day" },
+    {
+      baseType: "string",
+      pattern: ".*(?:CHAR|TEXT|CLOB).*",
+      group: "text",
+      text: true,
+      losesKeyOnGrouping: true,
+    },
+    {
+      baseType: "boolean",
+      pattern: "BOOLEAN|BOOL|INTEGER",
+      group: "flag",
+      losesKeyOnGrouping: true,
+    },
+    { baseType: "date", pattern: "TEXT", group: "day", losesKeyOnGrouping: true },
     // ISO text can contain a time after its date. A day groups all of those readings.
     { baseType: "date", pattern: "DATE", group: "day", losesKeyOnGrouping: true },
     {
