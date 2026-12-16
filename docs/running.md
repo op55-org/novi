@@ -2055,6 +2055,9 @@ includes neither the job's contents nor a statement or its values.
 
 ## New versions
 
+After upgrading, sync each data source to restore links through grouped
+text fields that need evidence of the column’s collation.
+
 **Check links after upgrading.** The stored links and questions stay as
 saved. Novi checks each link when it is read. In **Administration → Data
 model**, open each source, clear the search and schema filter, and go
