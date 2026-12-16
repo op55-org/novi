@@ -4366,21 +4366,27 @@ gives the server's message and Retry, as for other failed queries.
 
 - `across` groups by the across key and takes the first keys in order.
   Missing is a key of its own on either axis and sorts last.
-- `totals` counts distinct keys on each axis, including missing. For a
+- `totals` counts records and distinct keys on each axis, including missing. For a
   totals row it computes the measures for each key across. The grand
   total includes every key, even those past the bound.
-- `pivot` groups by the down key. Each cell counts its records and
-  aggregates the values matching its bound key. Zero records means an
-  absent cell. A total column aggregates all records of the row. The
-  requested sort is followed by the key down to settle ties. A place
-  holds those values and skips the equal row as for a table.
+- `pivot` counts the records of each group down and those under each
+  heading, and aggregates the values matching each bound key. The row
+  total includes every record in the group. Where the statement groups
+  the whole input, it also counts all groups and sums their counts with
+  window functions before selecting the page. A place on the key down
+  can narrow the input, so a continuation in that order omits both
+  whole counts.
 
 The inputs are the values of the answer. Text groups by its exact bytes,
 times by epoch millisecond, exact decimals by value before projecting
 their digits. A sum adds the non-missing values. The named aggregate
-`only` compares the minimum and maximum of the non-missing values and
-gives their common value if they agree, otherwise nothing. No totals are
-asked when a measure does not add up.
+`only` projects the conditional input once, groups its minimum and
+maximum and compares them in their own type. It returns the common value
+where they agree and a separate flag where they differ. No totals are
+asked when a measure does not add up. A cell sort puts values in the
+chosen order, then several values, then missing, then absent (zero
+records). The place holds the rank and value of each such sort and the
+key down that settles ties.
 
 The source holds the keys across and the totals and counts once per
 reading. The server seals a digest of the pivot and ordered keys into
@@ -4455,27 +4461,14 @@ ClickHouse's rows read by its own account.
 | Count alone | 551 ms | 0.5 ms | | 1.6 ms (from its parts' counts) |
 | A stage over the question, by the key: first / after a place 1 million deep / offset 1 million | 0.5 / 0.6 / 66 ms | 2.4 / 3.5 / 7.1 ms | | 1.8 / 1.9 / 22 ms |
 
-Pivot statements on 50 million rows, in milliseconds. Each number is
-the median of three runs after one warm-up, including the result read,
-without the application cache. The question sums the double by a key
-and the UTC month of the time (12 months). The key is the text column
-(100 values) or the whole number (id modulo 1,000,000). The pivot sums
-the answer by that key down and month across. Both totals are on.
-DuckDB used four threads in id order. ClickHouse used a MergeTree in
-id order. PostgreSQL used its primary key index and default work memory.
-
-| Key and window | PostgreSQL 17 | DuckDB | ClickHouse |
-| --- | ---: | ---: | ---: |
-| Text, keys across | 2,847 | 97 | 182 |
-| First 32 | 2,833 | 115 | 205 |
-| After g70 | 1,607 | 87 | 148 |
-| By January descending | 3,141 | 128 | 226 |
-| Counts and totals | 2,795 | 119 | 214 |
-| Whole number, keys across | 15,778 | 976 | 342 |
-| First 128 | 7,459 | 1,484 | 1,030 |
-| After 899,999 | 928 | 175 | 113 |
-| By January descending | 85,616 | 1,489 | 967 |
-| Counts and totals | 33,206 | 1,605 | 652 |
+The pivot measurement uses the same 50 million rows, with one warm-up
+and three runs including the result read, without the application cache.
+The question sums the double by key and UTC month (12 months). The
+pivot sums by key down and month across with both totals. For text
+(100 keys) read 32 groups and continue after g70. For numbers (id
+modulo 1,000,000) read 128 and continue after 899,999. Also read the
+headings, totals and a page sorted by January descending. There are
+no timings here for statements with the whole counts and cell ranks.
 
 A place on the grouping key can narrow the input before grouping. A
 sort by a cell or a total can cost the whole grouping on every window.

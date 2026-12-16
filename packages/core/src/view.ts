@@ -179,6 +179,16 @@ export const viewPivotSchema = z.strictObject({
 });
 export type ViewPivot = z.infer<typeof viewPivotSchema>;
 
+/** A reading holds the same headings and totals in every row order. Places still bind the order. */
+export function pivotShape({ sort: _sort, ...shape }: ViewPivot) {
+  return shape;
+}
+
+/** A place ordered by the down key can narrow the input before grouping. */
+export function pivotGroupsAll(pivot: ViewPivot, continued: boolean): boolean {
+  return !continued || (pivot.sort.length > 0 && pivot.sort[0]?.by.kind !== "grouping");
+}
+
 /**
  * How a person looks at a question's answer. `sort` orders the rows (and a
  * group's rows), each key a column of the result; the server makes the
@@ -245,6 +255,11 @@ export const pivotColumns = {
   key: "__key",
   rows: "__rows",
   across: "__across",
+  /** Records in the answer, and members of this group down. */
+  records: "__records",
+  members: "__members",
+  /** Whether the non-missing inputs disagree. */
+  several: (key: number, measure: number) => `__s${key}_${measure}`,
   count: (key: number) => `__n${key}`,
   cell: (key: number, measure: number) => `__c${key}_${measure}`,
   total: (measure: number) => `__t${measure}`,

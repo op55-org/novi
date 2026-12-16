@@ -5,6 +5,7 @@ import {
   hasErrors,
   isCombined,
   outputColumns,
+  PIVOT_COUNT,
   type PlanQuestion,
   type ResolvedQuery,
 } from "@novi/query";
@@ -75,6 +76,15 @@ function refuseCombined(resolved: ResolvedQuery, options: CompileOptions): void 
   }
 }
 
+function sizeMessage(resolved: ResolvedQuery, fallback: string): string {
+  const pivot = resolved.stages.some((stage) =>
+    stage.aggregations.some(({ expr }) => expr.kind === "call" && expr.fn.name === PIVOT_COUNT),
+  );
+  return pivot
+    ? "This pivot is too large for the database. Choose fewer values or filter the column across to show fewer headings."
+    : fallback;
+}
+
 /**
  * A resolved structured query as SQL for a dialect. Problems (a query with
  * errors, a function the dialect cannot run, too many values, a statement
@@ -101,7 +111,12 @@ export function tryCompile(
     return {
       ok: false,
       diagnostics: [
-        { path: "", code: "too-large", message: STATEMENT_TOO_LARGE, severity: "error" },
+        {
+          path: "",
+          code: "too-large",
+          message: sizeMessage(resolved, STATEMENT_TOO_LARGE),
+          severity: "error",
+        },
       ],
     };
   }
@@ -158,7 +173,10 @@ function compileStatement(
         {
           path: "",
           code: "invalid-clause",
-          message: `This question's query is longer than ${dialect.displayName} accepts (${Math.floor(bytes / 1024)} KiB). Use fewer custom columns, filters, or steps.`,
+          message: sizeMessage(
+            resolved,
+            `This question's query is longer than ${dialect.displayName} accepts (${Math.floor(bytes / 1024)} KiB). Use fewer custom columns, filters, or steps.`,
+          ),
           severity: "error",
         },
       ],
@@ -181,7 +199,7 @@ function compileStatement(
               dialect,
             );
             if (bytes !== null && new TextEncoder().encode(text).length > bytes)
-              throw new NoviError("invalid-query", STATEMENT_TOO_LARGE);
+              throw new NoviError("invalid-query", sizeMessage(resolved, STATEMENT_TOO_LARGE));
             return { kind: "sql" as const, text, params, kinds };
           },
         }

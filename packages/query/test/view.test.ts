@@ -885,6 +885,7 @@ describe("the queries of a pivot", () => {
       expect(totals.query.stages[0]?.aggregations?.map((a) => a.name)).toEqual([
         "__rows",
         "__across",
+        "__records",
         "__c0_0",
         "__c1_0",
         "__t0",
@@ -896,6 +897,7 @@ describe("the queries of a pivot", () => {
       ];
       const body = read({ ...page, part: "pivot", keys });
       expect(body.keys.map((k) => [k.column, k.direction])).toEqual([
+        ["__rank0", "asc"],
         ["__c1_0", "desc"],
         ["__t0", "asc"],
         ["__key", "desc"],
@@ -907,8 +909,11 @@ describe("the queries of a pivot", () => {
       expect(viewProblem(view({ pivot }), columns)?.code).toBe("invalid");
       pivot.totals = { row: false, columns: false };
       pivot.sort = [];
-      expect(read({ part: "totals", keys }).query.stages[0]?.aggregations).toHaveLength(2);
-      expect(read({ ...page, part: "pivot", keys }).query.stages[0]?.aggregations).toHaveLength(14);
+      expect(read({ part: "totals", keys }).query.stages[0]?.aggregations).toHaveLength(3);
+      expect(
+        read({ ...page, part: "pivot", keys }).query.stages.find((s) => s.aggregations)
+          ?.aggregations,
+      ).toHaveLength(19);
     });
   }
   it("keeps the question's limit refusal, orders its groups even without a row order and refuses an unknown axis", () => {
