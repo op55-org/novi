@@ -3604,6 +3604,8 @@ it needs, including through saved questions. Other columns need no check.
 
 Each input runs its checks as it reads the rows. Where decoding could
 lose information the same statement supplies evidence before that loss.
+DuckDB reads VARCHAR bytes with a decoder that keeps a leading U+FEFF,
+including when reading from the combining database.
 SQLite checks text against the original bytes, flags for 0 or 1, days
 for a date alone and integers for whole numbers. Counts of seconds and
 milliseconds must be whole. A DATE column set to read those counts
