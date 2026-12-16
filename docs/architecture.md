@@ -331,8 +331,9 @@ until an administrator reviews and publishes each one again.
   variable it filters. Number cards with matching titles by position.
   Show fixed choices or their sources separately. Keep distinct fields by
   source, schema, table, column and role. Quote dotted path segments and
-  identify calculated lists by their expression. Qualify matching paths
-  with the data source and, if needed, the card.
+  identify calculated lists by their expression. Name a field as a source
+  of choices only if the expression can return its values. Qualify matching
+  paths with the data source and, if needed, the card.
   The comparison above the disclosure covers changes alone. Keep the
   builder sentences and SQL variable descriptions drawn from the
   authorized queries for future comparisons.

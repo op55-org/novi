@@ -8,6 +8,7 @@ import {
   datasourceRoutes,
   EVERYONE_GROUP_ID,
   historyRoutes,
+  lit,
   publicLinkRoutes as manage,
   newId,
   permissionRoutes,
@@ -236,7 +237,10 @@ describe("a published copy", () => {
         ...w.orders(),stages:[{
           joins:[{alias:"buyer",source:{type:"table",schema:"public",table:"customers"},strategy:"left",on:call("=",[col("customer_id"),col("id",{join:"buyer"})])}],
           fields:[col("id")],
-          custom:["lower","upper"].map(fn=>({name:fn,expr:call(fn,[col("region")])})),
+          custom:[
+            ...["lower","upper"].map(fn=>({name:fn,expr:call(fn,[col("region")])})),
+            {name:"constant",expr:call("coalesce",[lit("fixed"),col("region")])},
+          ],
         }],
       }
     }});
@@ -245,7 +249,7 @@ describe("a published copy", () => {
     const doc=documentOf(await admin.ok(boards.get,{params}));
     await admin.ok(boards.save,{params,body:{...doc,
       parameters:[{id:"area",name:"Area",slug:"area",type:"text",values:{source:"targets"}}],
-      cards:[custom("lower"),custom("upper"),col("name",{via:["customer_id"]}),col("name",{join:"buyer"}),custom("lower")].map((column,i)=>({
+      cards:[custom("lower"),custom("upper"),col("name",{via:["customer_id"]}),col("name",{join:"buyer"}),custom("lower"),custom("constant")].map((column,i)=>({
         id:newId(),kind:"question" as const,questionId,tabId:null,x:0,y:i*6,w:8,h:6,
         wiring:[{parameterId:"area",target:{type:"column" as const,stage:0,column}}],
       }))
@@ -257,8 +261,9 @@ describe("a published copy", () => {
       "public.orders.region · Upper (uppercase Region)",
       "public.customers.name · via customer_id → Name",
       "public.customers.name · buyer → Name",
+      'Constant ("fixed", else Region)',
     ]);
-    expect(area?.cards).toHaveLength(5);
+    expect(area?.cards).toHaveLength(6);
     expect(area?.cards[1]).toContain("Upper (uppercase Region)");
   });
 

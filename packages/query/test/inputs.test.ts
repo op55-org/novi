@@ -163,6 +163,7 @@ it.each([
   [call("case",[lit(true),lit("first"),lit(true),word,word]), "used"],
   [call("case",[lit(false),lit("first"),word]), "value"],
   [call("coalesce",[lit("fixed"),word]), "used"],
+  [call("coalesce",[lit(""),word]), "used"],
   [call("coalesce",[lit(null),word]), "value"],
 ] as const)("traces %j as a possible value or only a dependency in both results and choices", (expr, role)=>{
   const query=ordersQuery({custom:[{name:"label",expr}],fields:[custom("label")]});
@@ -173,6 +174,14 @@ it.each([
   const fields=outputFields(result)[0]?.fields;
   expect(fields?.map(f=>f.role)).toEqual([role]);
   expect(choiceFields(wired,target)).toEqual(fields);
+});
+
+it.each([false,true])("keeps the input of a conditional sum with a literal %s test", (take) => {
+  const resolved=resolve(ordersQuery({
+    aggregations:[{name:"amount",expr:call("sum-if",[amount,lit(take)])}],
+  }),metadata);
+  expect(resolved.diagnostics).toEqual([]);
+  expect(outputFields(resolved)[0]?.fields).toEqual([field("orders","quantity",take?"value":"used")]);
 });
 
 it("carries possible aggregate values through a later stage, excluding counts and conditions", () => {

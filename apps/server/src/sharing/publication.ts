@@ -317,14 +317,16 @@ export async function publication(
     const role=direct?null:[questionId,targetKey(target)];
     for (const { fields } of publishedFields(graph, { target })) {
       for (const field of fields) {
+        if(field.role!=="value") continue;
         const {datasourceId,schema,table,column}=field;
         names.set(JSON.stringify([datasourceId,schema,table,column,role]),{
           path:direct?fieldPath(field):`${fieldPath(field)} · ${label}`,
           source:graph.sources.get(datasourceId)?.name??"",
         });
       }
-      if (!fields.length && target.type === "column") {
-        // A saved SQL output has a name and an identity even without a known input field.
+      if (!names.size && target.type === "column") {
+        // A constant, a count or a saved SQL output can supply choices
+        // without a known field whose values the list can show.
         const id=graph.root.query.datasourceId;
         names.set(JSON.stringify([id,role]),{path:label,source:graph.sources.get(id)?.name??""});
       }
