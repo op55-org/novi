@@ -105,13 +105,32 @@ const hostile = [
   "? $1 :tag @x {{name}}",
 ];
 
-function reference(dialect: Dialect, name: string, index?: number) {
+function reference(dialect: Dialect, name: string, index?: number, prefix = "") {
   const quoted = dialect.quoteIdentifier(name);
   if (dialect.nativeColumns.reference === "unqualified") return quoted;
-  return `d0.${quoted}${index === undefined ? "" : ` AS c${index}`}`;
+  return `${prefix}d0.${quoted}${index === undefined ? "" : ` AS ${prefix}c${index}`}`;
 }
 
 forEachDialect(({ dialect }) => {
+  it("keeps generated names out of the embedded text and its description", () => {
+    const text =
+      "WITH n3 AS (SELECT 300 AS c0) SELECT t0.c0 AS orders FROM n3 AS t0 /* N1 d0 nv0_n1 nv1_n1 u0 */";
+    const compiled = built(dialect, text, original);
+    expect(built(dialect, text, original).request.text).toBe(compiled.request.text);
+    const read = reading(compiled.native);
+    for (const statement of [
+      compiled.request,
+      describeNative(read, dialect),
+      compiled.aliases?.(new Map([["activity", ["unused", "orders"]]])),
+    ]) {
+      if (!statement) continue;
+      const outer = statement.text.replace(text, "");
+      for (const [name] of outer.matchAll(/\b[a-z][a-z0-9_]*\d+\b/gi)) {
+        expect(text.toLowerCase(), statement.text).not.toContain(name.toLowerCase());
+      }
+    }
+  });
+
   it("quotes every reported name and refuses NUL", () => {
     for (const name of hostile) {
       const { request } = built(dialect, "SELECT 1", [name]);
@@ -191,7 +210,7 @@ forEachEngine(({ engines, descriptor, it }) => {
     it(`identifies the missing column with a used name ${change}`, async () => {
       for (const engine of engines) {
         const { request, native } = built(dialect, `SELECT ${select}`, original);
-        expect(request.text).toContain(reference(dialect, "orders"));
+        expect(request.text).toContain(dialect.quoteIdentifier("orders"));
         await expect(engine.raw(request.text, request.params)).rejects.toThrow();
         const read = reading(native);
         expect(await check(engine, read)).toMatchObject({ displayName: "orders" });
@@ -215,6 +234,15 @@ forEachEngine(({ engines, descriptor, it }) => {
           10, 11, 12, 13, 14, 15,
         ]);
       }
+    }
+  });
+  it("keeps a question’s own WITH, table aliases and column aliases local", async () => {
+    for (const engine of engines) {
+      const text = "WITH n3 AS (SELECT 300 AS c0) SELECT t0.c0 AS orders FROM n3 AS t0";
+      const { request, native } = built(dialect, text, ["orders"]);
+      expect(request.text).toContain(text);
+      expect(await check(engine, reading(native))).toBeNull();
+      expect((await engine.raw(request.text, request.params))[0]?.map(Number)).toEqual([300]);
     }
   });
   it("counts rows without naming a column", async () => {
@@ -320,7 +348,7 @@ forEachEngine(({ engines, descriptor, it }) => {
         const { request, native } = built(dialect, text, names);
         const read = reading(native);
         if (read.positional) expect(await check(engine, read)).toBeNull();
-        else expect(request.text).toContain(reference(dialect, names[0] ?? "", 0));
+        else expect(request.text).toContain(reference(dialect, names[0] ?? "", 0, read.prefix));
         expect(
           (await engine.raw(request.text, request.params, request.kinds))[0]?.map(Number),
         ).toEqual([300]);

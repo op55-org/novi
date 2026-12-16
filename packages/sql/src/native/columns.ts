@@ -1,11 +1,12 @@
 import { type BaseType, NoviError, type QueryColumn } from "@novi/core";
 import type { Dialect } from "../dialect.ts";
-import { ident, join, raw, type Sql, sql } from "../sql.ts";
+import { ident, join, raw, render, type Sql, sql } from "../sql.ts";
 
 /** A reference to a SQL question, with the places used by the compiled select. */
 export interface NativeSource {
   id: string;
   cte: string;
+  prefix: string;
   text: Sql;
   columns: readonly QueryColumn[];
   used: Set<number>;
@@ -20,6 +21,32 @@ export interface NativeRead extends Omit<NativeSource, "cte"> {
 }
 
 /**
+ * All aliases visible to embedded SQL are a letter and a number. Reserve
+ * a short prefix absent even inside quoted identifiers. Folding case also
+ * covers unquoted references to the compiler's lower-case names. Collect
+ * every candidate in one scan so a long list cannot force repeated scans.
+ */
+export function nativePrefix(
+  sources: readonly NativeSource[],
+  tables: ReadonlySet<string>,
+  dialect: Dialect,
+): string {
+  let clash = false;
+  const taken = new Set<string>();
+  const reserve = (sql: string) => {
+    const text = dialect.nativeColumns.key(sql).toLowerCase();
+    if (/[a-z]\d/.test(text)) clash = true;
+    for (const [prefix] of text.matchAll(/nv\d+_/g)) taken.add(prefix);
+  };
+  for (const table of tables) reserve(table);
+  for (const source of sources) reserve(render(source.text, dialect).text);
+  if (!clash) return "";
+  let i = 0;
+  while (taken.has(`nv${i}_`)) i++;
+  return `nv${i}_`;
+}
+
+/**
  * A column list renames every output by place. Use one only when a name
  * cannot identify a single output. With unqualified names, introduce the
  * aliases outside the SELECT so they cannot shadow its other inputs.
@@ -31,7 +58,9 @@ export function bindNative(
 ): { ctes: Sql[]; reads: NativeRead[] } {
   const rules = dialect.nativeColumns;
   const reads = new Map<string, NativeRead>();
-  const ctes = sources.map(({ id, cte, text, columns, used }, source) => {
+  const ctes = sources.map(({ id, cte, text, columns, used, prefix }, source) => {
+    const table = raw(`${prefix}d0`);
+    const column = (i: number) => raw(`${prefix}c${i}`);
     const seen = new Set<string>();
     const repeated = new Set<string>();
     for (const { reportedName } of columns) {
@@ -52,7 +81,7 @@ export function bindNative(
       }
       if (!name || repeated.has(rules.key(name))) positional = true;
       else if (rules.reference === "unqualified") select.push(ident(name));
-      else select.push(sql`d0.${ident(name)} AS ${raw(`c${index}`)}`);
+      else select.push(sql`${table}.${ident(name)} AS ${column(index)}`);
     }
     if (used.size > 0 || rules.uniqueRequired) {
       const prior = reads.get(id);
@@ -61,10 +90,18 @@ export function bindNative(
         prior.sources.push(source);
         for (const index of used) prior.used.add(index);
       } else
-        reads.set(id, { id, columns, used: new Set(used), text, positional, sources: [source] });
+        reads.set(id, {
+          id,
+          prefix,
+          columns,
+          used: new Set(used),
+          text,
+          positional,
+          sources: [source],
+        });
     }
     if (positional) {
-      const names = columns.map((_, index) => raw(`c${index}`));
+      const names = columns.map((_, index) => column(index));
       return sql`${raw(cte)} (${join(names, ", ")}) AS (\n${text}\n)`;
     }
     // Some engines refuse even unused repeats, or invent names that
@@ -75,24 +112,28 @@ export function bindNative(
       const wanted = new Map([...used].map((i) => [columns[i]?.reportedName, i]));
       const aliases = (layout ?? columns.map((c) => c.reportedName)).map((name, i) => {
         const index = wanted.get(name);
-        return raw(index === undefined ? `u${i}` : `c${index}`);
+        return index === undefined ? raw(`${prefix}u${i}`) : column(index);
       });
       return sql`${raw(cte)} (${join(aliases, ", ")}) AS (\n${text}\n)`;
     }
     if (select.length && rules.reference === "unqualified") {
-      const names = [...used].map((index) => raw(`c${index}`));
-      return sql`${raw(cte)} (${join(names, ", ")}) AS (SELECT ${join(select, ", ")} FROM (\n${text}\n) AS d0)`;
+      const names = [...used].map(column);
+      return sql`${raw(cte)} (${join(names, ", ")}) AS (SELECT ${join(select, ", ")} FROM (\n${text}\n) AS ${table})`;
     }
     // COUNT(*) needs the rows alone.
-    if (!select.length) select.push(raw("1 AS c0"));
-    return sql`${raw(cte)} AS (SELECT ${join(select, ", ")} FROM (\n${text}\n) AS d0)`;
+    if (!select.length) select.push(sql`1 AS ${column(0)}`);
+    return sql`${raw(cte)} AS (SELECT ${join(select, ", ")} FROM (\n${text}\n) AS ${table})`;
   });
   return { ctes, reads: [...reads.values()] };
 }
 
 /** The very same rendered SQL and tags, numbered from the start of this question. */
 export function describeNative(read: NativeRead, dialect: Dialect) {
-  const { text, params, kinds, describeOnly } = dialect.nativeColumns.describe(read.text, dialect);
+  const { text, params, kinds, describeOnly } = dialect.nativeColumns.describe(
+    read.text,
+    dialect,
+    raw(`${read.prefix}d0`),
+  );
   return { kind: "sql" as const, text, params, kinds, ...(describeOnly ? { describeOnly } : {}) };
 }
 

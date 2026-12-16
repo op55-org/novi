@@ -341,6 +341,8 @@ export class QueryCompiler {
   private readonly options: StatementOptions;
   /** The select determines which names each native question must supply. */
   readonly native: NativeSource[] = [];
+  /** A CTE also takes precedence over an unqualified table read by the outer query. */
+  readonly tables = new Set<string>();
   private questionReads = 0;
   /** What each part computed once in a select of its own stands for, copied out, in characters. */
   private readonly merged = new Map<Sql, number>();
@@ -434,6 +436,7 @@ export class QueryCompiler {
 
   /** A table, or its rows the row policy allows: `(SELECT * FROM table WHERE policy)`. */
   private table(table: TableSource, relation: RelationInfo, path: string): FromItem {
+    if (table.schema === null) this.tables.add(table.table);
     this.tableReads += 1;
     if (this.tableReads === MAX_TABLE_READS + 1) {
       this.statement.report(
@@ -554,7 +557,7 @@ export class QueryCompiler {
       nested: true,
     });
     const nativeIndex = this.native.length;
-    this.native.push({ id, cte, text, columns, used });
+    this.native.push({ id, cte, text, columns, used, prefix: this.statement.prefix });
     // What the driver said of each column travels with it, so the dialect
     // treats it as it treats a table's column of that type.
     return {
@@ -563,7 +566,7 @@ export class QueryCompiler {
       used,
       nativeIndex,
       columns: columns.map((column, index) => ({
-        alias: `c${index}`,
+        alias: this.statement.name("c", index),
         type: column.baseType,
         ...nativeTime(column, this.statement.dialect),
         databaseType: column.databaseType,
@@ -1045,7 +1048,7 @@ export class QueryCompiler {
       carrier = layers.alias;
     }
 
-    const outputAliases = stage.outputs.map((_, index) => `c${index}`);
+    const outputAliases = stage.outputs.map((_, index) => this.statement.name("c", index));
     const compiled: Compiled[] = [];
     /**
      * An output as the order refers to it: its alias, or its expression
@@ -1174,7 +1177,7 @@ export class QueryCompiler {
         if (!value || (stage.grouped && !value.storedText?.key)) return;
         const original = value.keyValue ?? storedColumn(value);
         if (original === value.sql) return;
-        const alias = `k${i}`;
+        const alias = this.statement.name("k", i);
         select.push(sql`${original} AS ${raw(alias)}`);
         extras.push(alias);
         keyAliases.set(i, alias);
@@ -1185,7 +1188,7 @@ export class QueryCompiler {
         if (key.output !== undefined) {
           order.push({ alias: outputAliases[key.output] as string, direction: key.direction });
         } else if (!stage.grouped || key.derived) {
-          const alias = `s${index}`;
+          const alias = this.statement.name("s", index);
           select.push(sql`${key.value} AS ${raw(alias)}`);
           extras.push(alias);
           order.push({ alias, direction: key.direction });
@@ -1271,7 +1274,7 @@ export class QueryCompiler {
         const sorted = complete.map((key, index) => {
           let name = key.output === undefined ? undefined : outputAliases[key.output];
           if (name === undefined) {
-            name = `o${index}`;
+            name = this.statement.name("o", index);
             select.push(sql`${key.value} AS ${raw(name)}`);
           }
           const value = sql`${raw(alias)}.${raw(name)}`;
@@ -1371,13 +1374,13 @@ export class QueryCompiler {
     const inner = values.map((value, index) => {
       const written =
         index < groupings && stored(value) ? (value.stored?.column as Sql) : value.sql;
-      return sql`${written} AS ${raw(`k${index}`)}`;
+      return sql`${written} AS ${raw(this.statement.name("k", index))}`;
     });
     const where = filters.map((filter) => compiler.compile(filter.expr, "condition").sql);
     const body = [sql`SELECT ${join(inner, ", ")}`, sql`FROM ${from}`];
     if (where.length > 0) body.push(sql`WHERE ${join(where, " AND ")}`);
     body.push(sql`GROUP BY ${raw(keys.map((_, index) => String(index + 1)).join(", "))}`);
-    const reference = (index: number) => sql`${raw(alias)}.${raw(`k${index}`)}`;
+    const reference = (index: number) => sql`${raw(alias)}.${raw(this.statement.name("k", index))}`;
     const outer = values.map((value, index): Compiled => {
       if (index >= groupings) {
         return {
@@ -1601,8 +1604,10 @@ export class QueryCompiler {
     ];
     for (const expr of exprs) columnsUsed(expr, used);
     const columns = [...used.values()];
-    const columnAlias = new Map(columns.map((column, index) => [columnKey(column), `a${index}`]));
-    const customAlias = (index: number) => `k${index}`;
+    const columnAlias = new Map(
+      columns.map((column, index) => [columnKey(column), this.statement.name("a", index)]),
+    );
+    const customAlias = (index: number) => this.statement.name("k", index);
 
     // The last select that reads each column and custom column; the stage's
     // own select, after the layers, is `own`.

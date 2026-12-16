@@ -818,7 +818,7 @@ export interface NativeColumns {
   /** Whether a column list can safely rename these outputs by position. */
   canPosition?: (names: string[]) => boolean;
   /** One statement giving the original names in order without reading any rows. */
-  describe(text: Sql, dialect: Dialect): RenderedSql & { describeOnly?: true };
+  describe(text: Sql, dialect: Dialect, alias: Sql): RenderedSql & { describeOnly?: true };
 }
 
 /** How the values of one kind of date-and-time type a driver reports read (`Dialect.nativeTimes`). */

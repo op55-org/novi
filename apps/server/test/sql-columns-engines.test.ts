@@ -21,9 +21,9 @@ import {
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { questions } from "../src/db/schema.ts";
-import { type Activity, activityWorld } from "./support/activity.ts";
+import { type Activity, activityWorld, aliasTables } from "./support/activity.ts";
 import { answer, makeLink, refuseRepeatedLink } from "./support/public-links.ts";
-import { runEvents, runResult } from "./support/sample-world.ts";
+import { rawRequest, runEvents, runResult } from "./support/sample-world.ts";
 import { smtpServer } from "./support/smtp.ts";
 
 let relay: Awaited<ReturnType<typeof smtpServer>> | undefined;
@@ -464,12 +464,12 @@ const pivot: TableView = {
   },
 };
 
-async function pivotFor(id: string) {
+async function pivotFor(id: string, view = pivot) {
   const { revision } = await world.admin.ok(questionRoutes.get, { params: { id } });
   const part = (window: ViewWindow, reading: string | null) =>
     runEvents(world.admin, runRoutes.questionWindow, {
       params: { id },
-      body: { revision, view: pivot, window, reading },
+      body: { revision, view, window, reading },
     });
   const first = await part({ part: "across", keys: [], limit: 8, skip: 0, after: null }, null);
   const token = first.find((e) => e.type === "window")?.reading.token;
@@ -483,6 +483,16 @@ async function pivotFor(id: string) {
   };
 }
 
+async function download(id: string, format: "csv" | "jsonl" = "csv") {
+  const params = { id };
+  const { revision } = await world.admin.ok(questionRoutes.get, { params });
+  const response = await rawRequest(world.server, world.admin, runRoutes.downloadQuestion, {
+    params,
+    body: { revision, format },
+  });
+  return response.text();
+}
+
 for (const engine of [
   "sqlite",
   "duckdb",
@@ -494,6 +504,87 @@ for (const engine of [
   "upload",
 ]) {
   describe(engine, () => {
+    it("keeps real tables distinct from generated names in every SQL input", async (ctx) => {
+      const source = world.sources.get(engine);
+      if (!source) return ctx.skip();
+      const { id } = source;
+      const left = await save(
+        "Returns",
+        native(id, "SELECT 1 AS rid, 8 AS returns UNION ALL SELECT 2 AS rid, 12 AS returns"),
+      );
+      await runResult(world.admin, runRoutes.question, ask(left));
+      const inputs = aliasTables.map((table) => `SELECT c0, c1 FROM ${table}`).join(" UNION ALL ");
+      const text = `SELECT c0 AS rid, MIN(c1) AS orders FROM (${inputs}) AS amounts GROUP BY c0`;
+      const right = await save("Orders", native(id, text));
+      const own = await runResult(world.admin, runRoutes.question, ask(right));
+      expect(
+        resultRows(own)
+          .map((row) => Number(row.orders))
+          .sort((a, b) => a - b),
+      ).toEqual(orders);
+      const join = (source: JoinSource): Stage => ({
+        joins: [
+          {
+            alias: "j",
+            source,
+            strategy: "inner",
+            on: call("=", [col("rid"), col("rid", { join: "j" })]),
+          },
+        ],
+        orderBy: [{ by: col("rid"), direction: "asc" }],
+      });
+      const joined = await save(
+        "Joined",
+        built(id, left, {
+          ...join(on(right)),
+          fields: [col("rid"), col("returns"), col("orders", { join: "j" })],
+        }),
+      );
+      const read = async (id: string) => {
+        const events = await run(id);
+        return result(events)?.data ?? failure(events);
+      };
+      expect.soft(await read(joined)).toEqual([rid, returns, orders]);
+      const both = await save(
+        "Both",
+        built(id, right, {
+          ...join(on(right)),
+          fields: [col("orders"), col("orders", { join: "j" })],
+        }),
+      );
+      expect.soft(await read(both)).toEqual([orders, orders]);
+      const nested = await save("Nested", built(id, joined, sum("j__orders")));
+      expect.soft(await read(nested)).toEqual([[300]]);
+      const combined = await save(
+        "Combined",
+        built(id, right, {
+          ...join({ type: "table", table: "reference", schema: null, datasourceId: world.peer }),
+          fields: [col("orders"), col("quantity", { join: "j" })],
+        }),
+      );
+      expect.soft(await read(combined)).toEqual([orders, [50, 60]]);
+      const file = await download(joined);
+      expect.soft(file.trim().split("\r\n").slice(1)).toEqual(["1,8,120", "2,12,180"]);
+      const guest = await published(joined);
+      expect.soft(await guest()).toMatchObject({ data: [rid, returns, orders] });
+      if (!pivot.pivot) throw Error("Missing pivot");
+      const parts = await pivotFor(joined, {
+        ...pivot,
+        pivot: {
+          ...pivot.pivot,
+          aggregates: [
+            { name: "orders", of: { kind: "column", function: "sum", column: "j__orders" } },
+          ],
+        },
+      });
+      const rows = result(await parts.rows()),
+        totals = result(await parts.totals());
+      expect(rows && resultRows(rows).map((row) => Number(row[pivotColumns.total(0)]))).toEqual(
+        orders,
+      );
+      expect(totals && Number(resultRows(totals)[0]?.[pivotColumns.total(0)])).toBe(300);
+    }, 60_000);
+
     it("checks a builder at public review, in a mailed CSV and in each pivot part", async (ctx) => {
       const source = world.sources.get(engine);
       if (!source) return ctx.skip(`No ${engine} server`);

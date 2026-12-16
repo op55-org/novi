@@ -9,7 +9,7 @@ import {
   type ResolvedQuery,
 } from "@novi/query";
 import type { Dialect } from "../dialect.ts";
-import { bindNative, type NativeRead } from "../native/columns.ts";
+import { bindNative, type NativeRead, nativePrefix } from "../native/columns.ts";
 import {
   isNumberOutOfRange,
   isStatementTooLarge,
@@ -111,6 +111,7 @@ function compileStatement(
   resolved: ResolvedQuery,
   dialect: Dialect,
   options: CompileOptions,
+  prefix = "",
 ): CompileResult {
   if (hasErrors(resolved.diagnostics)) {
     return { ok: false, diagnostics: resolved.diagnostics.filter((d) => d.severity === "error") };
@@ -123,6 +124,7 @@ function compileStatement(
       weekStart: options.weekStart,
     },
     resolved.functions,
+    prefix,
   );
   const compiler = new QueryCompiler(statement, options);
   const maxRows = options.maxRows;
@@ -133,6 +135,13 @@ function compileStatement(
   if (statement.diagnostics.length > 0) return { ok: false, diagnostics: statement.diagnostics };
 
   const sources = compiler.native;
+  // Optional clauses can join pieces of an identifier. Inspect exactly the
+  // fragments that will run, including every side of a nested join. Only a
+  // clash needs another compiler pass, never another trip to the source.
+  if (!prefix && sources.length) {
+    const safe = nativePrefix(sources, compiler.tables, dialect);
+    if (safe) return compileStatement(resolved, dialect, options, safe);
+  }
   const { ctes, reads } = bindNative(sources, dialect);
   const body = ctes.length > 0 ? sql`WITH ${join(ctes, ",\n")}\n${select.sql}` : select.sql;
   const rendered = render(body, dialect);

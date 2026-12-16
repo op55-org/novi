@@ -188,7 +188,8 @@ export function singleKeyOrder(table: RelationInfo): string[] {
 export const namedColumns: Dialect["nativeColumns"] = {
   reference: "qualified",
   key: (name) => name,
-  describe: (text, dialect) => render(sql`SELECT * FROM (\n${text}\n) AS d0 LIMIT 0`, dialect),
+  describe: (text, dialect, alias) =>
+    render(sql`SELECT * FROM (\n${text}\n) AS ${alias} LIMIT 0`, dialect),
 };
 
 /**
@@ -198,7 +199,7 @@ export const namedColumns: Dialect["nativeColumns"] = {
  * bindings: ? in order, ?N numbered in order of first use. A VALUES
  * statement takes no LIMIT on SQLite and has distinct generated names.
  */
-export const describeSelect: Dialect["nativeColumns"]["describe"] = (fragment, dialect) => {
+export const describeSelect: Dialect["nativeColumns"]["describe"] = (fragment, dialect, alias) => {
   const { text, params, kinds } = render(fragment, dialect);
   let start = 0;
   let depth = 0;
@@ -218,7 +219,7 @@ export const describeSelect: Dialect["nativeColumns"]["describe"] = (fragment, d
     start = to;
   });
   scan(text.length);
-  if (values) return render(sql`SELECT * FROM (\n${fragment}\n) AS d0 LIMIT 0`, dialect);
+  if (values) return render(sql`SELECT * FROM (\n${fragment}\n) AS ${alias} LIMIT 0`, dialect);
   let retained = 0;
   for (const token of tokens) {
     if (token.kind !== "placeholder" || token.start >= end) continue;
