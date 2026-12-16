@@ -1709,7 +1709,10 @@ Each distinct answer costs a statement at the source, even when the same
 dashboard goes to everyone. Different row policies can produce one per
 person. A CSV may need another statement. On a source with one statement
 slot, an interactive question can wait for a running report statement.
-Use more slots where the source can support them, or stagger reports.
+If the question spends its 15-second wait allowance before getting a
+turn, Novi asks the person to try again. Preparation and other waits
+share that allowance. Use more slots where the source can support them,
+or stagger reports.
 
 An inactive owner or an item in the trash or gone pauses delivery until
 the cause ends. Five consecutive sendings that reach nobody because of
