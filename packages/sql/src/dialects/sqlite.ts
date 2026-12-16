@@ -342,7 +342,12 @@ export const sqlite: Dialect = {
   offset: offsetClause,
   keyTypes: [
     { baseType: "float", pattern: "REAL|DOUBLE|DOUBLE PRECISION|FLOAT", group: "double" },
-    { baseType: "integer", keepsKeyOnTransfer: true, pattern: ".*INT.*", group: "whole" },
+    {
+      baseType: "integer",
+      keepsKeyOnTransfer: "whole-numbers",
+      pattern: ".*INT.*",
+      group: "whole",
+    },
     {
       baseType: "string",
       pattern: ".*(?:CHAR|TEXT|CLOB).*",

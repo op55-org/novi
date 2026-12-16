@@ -3555,8 +3555,10 @@ dates, each with its own kind. Before the loaded type can identify a key,
 the source must declare that its reader keeps equal and unequal values
 apart. The editor and resolver check local fields as soon as their
 source is known. Each input, including saved SQL, is checked again
-with its own source's declarations. SQLite integers qualify. An undeclared integer from a SQL question
-is checked on every row. SQLite flags can turn 1 and 2 into true, days
+with its own source's declarations. A SQLite integer qualifies when
+every non-null value arrives as a whole number. A numeric string can
+compare differently at the source, and a fractional value can be lost.
+An undeclared integer from a SQL question is checked on every row. SQLite flags can turn 1 and 2 into true, days
 can lose a time and text can hold blobs of the same length. These
 declarations cannot supply a key across sources. Join at the source or
 choose a column whose values survive loading.

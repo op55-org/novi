@@ -415,7 +415,13 @@ export async function compileCombined(context: RunContext): Promise<void> {
           ];
   }
   const zones = need(context.zones, "load");
-  context.statement = compileRest(context, combined, zones.source, guessedTypes(combined));
+  context.statement = compileRest(
+    context,
+    combined,
+    zones.source,
+    guessedTypes(combined),
+    "estimate",
+  );
 }
 
 /** The questions an input's statement may read: those of its own source, none combined. */
@@ -475,6 +481,7 @@ function compileRest(
   combined: CombinedRun,
   sourceZone: string,
   loaded: readonly (readonly InputColumn[])[],
+  kept: readonly Kept[] | "estimate",
 ): CompiledStatement {
   const prepared = need(context.prepared, "prepare");
   const zones = need(context.zones, "load");
@@ -488,6 +495,7 @@ function compileRest(
       columns: loadedColumns(input.columns, physical, {
         keyTypes: input.dialect.keyTypes,
         checkedTransfer: input.dialect.nativeColumns.checkedTransfer,
+        kept: kept === "estimate" ? "estimate" : kept[input.index - 1]?.columns,
         table: (ref) =>
           context.graph?.sources.get(input.planned.datasourceId)?.metadata.get(ref)?.relation,
       }),
@@ -963,7 +971,7 @@ async function startCombining(
       );
     }
     read.release();
-    const statement = compileRest(context, combined, times.sourceZone, loaded);
+    const statement = compileRest(context, combined, times.sourceZone, loaded, read.kept);
     return {
       statement,
       sourceZone: times.sourceZone,

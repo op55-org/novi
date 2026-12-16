@@ -34,6 +34,9 @@ INSERT INTO dates VALUES (1,'300000-01-01','290000-01-01','290000-01-01 00:00:00
 CREATE TABLE refs(id INTEGER PRIMARY KEY,flag BOOLEAN,d DATE,t TEXT,n INTEGER);
 CREATE TABLE dest(id INTEGER PRIMARY KEY,flag BOOLEAN,d DATE,t TEXT,n INTEGER,label TEXT);
 INSERT INTO refs VALUES(1,2,'2026-01-01 12:00:01',x'4142',9007199254740993),(2,0,'2025-02-02','match',2);
+CREATE VIEW mixed_keys AS SELECT id,n FROM refs;
+CREATE TABLE fractional_keys(id INTEGER,n INTEGER);
+INSERT INTO fractional_keys VALUES(1,2.5),(2,2);
 INSERT INTO dest VALUES(1,1,'2026-01-01 19:00:00',x'6162',9007199254740992,'Wrong'),(2,0,'2025-02-02','match',2,'Exact');`,
   });
 }, 120_000);
@@ -602,5 +605,46 @@ it("leaves finite DuckDB dates outside the result calendar unmatched", async () 
       [null, expect.any(Number), null],
       [null, 2, null],
     ]);
+  }
+});
+
+it("checks the storage of an integer key before a transfer can turn text into a number or drop a fraction", async () => {
+  const { admin } = world.clients;
+  const writer = new DatabaseSync(world.shopPath);
+  try {
+    writer.exec(
+      "DROP VIEW mixed_keys; CREATE VIEW mixed_keys AS SELECT id,n FROM refs UNION ALL SELECT 3,'2'",
+    );
+  } finally {
+    writer.close();
+  }
+  for (const [table, target, expected] of [
+    ["mixed_keys", "dest", [null, 2, null]],
+    ["fractional_keys", "fractional_keys", [1, 2]],
+  ] as const) {
+    const query: StructuredQuery = {
+      ...world.table("shop", table),
+      stages: [
+        {
+          fields: [col("n"), col("id", { join: "m" })],
+          joins: [
+            {
+              alias: "m",
+              strategy: "left",
+              source: world.joined("copy", target),
+              on: call("=", [col("n"), col("n", { join: "m" })]),
+            },
+          ],
+          orderBy: [{ by: col("id"), direction: "asc" }],
+        },
+      ],
+    };
+    const own = await runResult(admin, runRoutes.adHoc, { body: { query: ownSource(query) } });
+    expect.soft(own.data.at(-1), table).toEqual(expected);
+    const events = await runEvents(admin, runRoutes.adHoc, { body: { query } });
+    expect.soft(events.find((e) => e.type === "result")?.result.data.at(-1), table).toBeUndefined();
+    expect
+      .soft(events.find((e) => e.type === "error")?.error.message ?? "", table)
+      .toMatch(/cannot be matched exactly/);
   }
 });

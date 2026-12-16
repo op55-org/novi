@@ -320,6 +320,8 @@ export function loadedColumns(
   loaded: readonly { databaseType: string }[],
   source: Pick<MetadataProvider, "keyTypes" | "table"> & {
     checkedTransfer?: readonly BaseType[] | undefined;
+    /** A statement estimate runs before the input. A real load requires evidence. */
+    kept?: readonly { wholeNumbers?: true }[] | "estimate" | undefined;
   },
 ): QueryColumn[] {
   return columns.map((column, i) => {
@@ -333,6 +335,9 @@ export function loadedColumns(
     const rule = keyClassification(stored, source.keyTypes);
     const exact = rule
       ? rule.keepsKeyOnTransfer &&
+        (rule.keepsKeyOnTransfer !== "whole-numbers" ||
+          source.kept === "estimate" ||
+          source.kept?.[i]?.wholeNumbers) &&
         stored.baseType === column.baseType &&
         !(rule.losesKeyOnGrouping && column.kind === "breakout")
       : !origin &&

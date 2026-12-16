@@ -238,8 +238,9 @@ export const keyTypesSchema = z.array(
     identical: z.boolean().optional(),
     /** Grouping the displayed value can collapse different stored keys. */
     losesKeyOnGrouping: z.boolean().optional(),
-    /** The source can supply an injective value to the combining engine. */
-    keepsKeyOnTransfer: z.boolean().optional(),
+    /** Whether loading preserves equality, unconditionally or after
+     * checking that every non-null value was a whole number at the source. */
+    keepsKeyOnTransfer: z.union([z.boolean(), z.literal("whole-numbers")]).optional(),
     text: z.boolean().optional(),
   }),
 );

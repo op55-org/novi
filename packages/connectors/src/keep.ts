@@ -60,6 +60,9 @@ export interface KeptColumn {
   finer: boolean;
   /** Whether some value could not be read as the column's type, and is missing. */
   lossy: boolean;
+  /** Every present value arrived as a whole number. Text that parses
+   * as digits can still be a different key at a dynamically typed source. */
+  wholeNumbers?: true;
 }
 
 /**
@@ -424,6 +427,7 @@ class Keeper implements ColumnReader {
   readonly #values: KeptValue[] = [];
   #finer = false;
   #lossy = false;
+  #integerText = false;
 
   constructor(
     name: string,
@@ -472,6 +476,7 @@ class Keeper implements ColumnReader {
         if (typeof value === "number") {
           return Number.isInteger(value) ? BigInt(value).toString() : undefined;
         }
+        this.#integerText = true;
         const text = typeof value === "string" ? value.trim() : "";
         return INTEGER.test(text) && text.length <= MAX_VALUE_TEXT
           ? text.replace(/^\+/, "")
@@ -593,6 +598,9 @@ class Keeper implements ColumnReader {
       values: this.#values,
       finer: this.#finer,
       lossy: this.#lossy,
+      ...(this.#baseType === "integer" && !this.#integerText && !this.#lossy
+        ? { wholeNumbers: true as const }
+        : {}),
     };
   }
 }

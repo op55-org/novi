@@ -1368,7 +1368,10 @@ that no lookup, join suggestion or drill attributes a merged count to
 one label. Test an identity alias and a direct match as controls.
 
 Set `keepsKeyOnTransfer` only when reading and loading a stored column
-preserves equality. Test values that display alike and differ in storage,
+preserves equality. Use `"whole-numbers"` where this holds only when
+the driver hands over every non-null value as a whole number. The input
+reader records that fact during the same pass over the rows.
+Test values that display alike and differ in storage,
 including two byte strings of equal length in a text column. An undeclared
 SQL output needs a per-value check at the source (`nativeColumns.checkValue`
 and `checkedTransfer`). A combining engine supplies `Combiner.inputType`
