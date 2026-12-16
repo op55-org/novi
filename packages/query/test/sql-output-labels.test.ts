@@ -56,6 +56,14 @@ it("offers the single surviving label in words, without selecting it", () => {
     expect.soft(part?.text).toBe("Sum of amount (missing)");
     expect.soft(part?.diagnostics[0]?.message).toMatch(/amount.*missing.*choose.*“amount”/i);
     expect(part?.severity).toBe("error");
+    const columns = formulaColumns(
+      measure(name),
+      { stage: 0, clause: "aggregations" },
+      { metadata: info },
+    );
+    const written = printFormula(col(name), columns);
+    expect.soft(written).toMatch(/missing/i);
+    expect.soft(parseFormula(written, columns).expr).toBeUndefined();
   }
 });
 

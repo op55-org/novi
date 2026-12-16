@@ -393,6 +393,11 @@ it("names both choices and lets someone replace a missing measure deliberately",
     await edit(id, sql(fields));
     await refresh(id);
     await check(report, null);
+    const failure = (await runEvents(world.clients.admin, runRoutes.question, ask(report))).find(
+      (e) => e.type === "error",
+    );
+    expect.soft(failure?.error.message).toMatch(/amount.*missing.*choose/i);
+    expect.soft(failure?.error.message).not.toContain("__novi");
     const { measure, entries, ref, metadata } = await choices();
     expect.soft(measure.text).toBe("Sum of amount (missing)");
     expect.soft(measure.diagnostics[0]?.message).toMatch(/amount.*missing.*choose/i);

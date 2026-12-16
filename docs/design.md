@@ -472,7 +472,10 @@ from before the refusal is out of date and cannot be used.
 
 When a saved question supplies columns for another, a failed read says
 why and offers Retry in the editor or the affected card’s menu. Other
-cards keep their own choices.
+cards keep their own choices. A lost column reads as missing with its
+label when known. If two choices share a label, the editor includes
+their positions in the source (“amount, 1st” and “amount, 2nd”). Even
+a single matching choice needs the person to select it.
 
 A list read a part at a time is never drawn as empty because a part
 failed: a first part that failed is the Error state, and a later one says

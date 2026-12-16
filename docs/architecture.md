@@ -1049,6 +1049,13 @@ its reservations across edits, restores and changes between SQL and
 the builder. Builders must give a conflicting output another name.
 Public copies respect the live question's reservations too.
 
+The editor distinguishes matching labels by output position (for
+example, “amount, 2nd”). A generated key can carry a short hint for
+the missing label. A key without one reads as “Missing column”.
+Even when exactly one matching label remains, the person chooses
+whether to use that output. Printing and reopening a formula cannot
+make that choice. Files keep their own [column labels](#results).
+
 The version 2 `result_columns` document keeps one generation number
 for all keys issued in this question's namespace. A run issuing keys
 advances it once. Ordinary names and keys outside that namespace cost

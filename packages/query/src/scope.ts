@@ -183,7 +183,7 @@ function entry(column: ScopeColumn, metadata?: MetadataProvider, combined = fals
       ref: column.ref,
       ...(metadata ? { stored: joinColumn(column, metadata, combined) } : {}),
       name: column.name,
-      displayName: column.displayName,
+      displayName: column.choiceLabel ?? column.displayName,
       label: columnLabel(column),
       baseType: column.baseType,
       semanticType: column.semanticType,

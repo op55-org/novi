@@ -48,7 +48,6 @@ import {
   type WeekStart,
 } from "@novi/core";
 import {
-  generatedName,
   isViewRefusal,
   type Listing,
   listingQuery,
@@ -1215,13 +1214,15 @@ function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
   if (!errors) return null;
   const filter = errors.questionId === null ? filterOf(bound, errors.diagnostics) : null;
   if (filter) return staleWire(filter);
-  const missing = errors.diagnostics.find((d) => d.missingColumn)?.missingColumn;
-  if (missing) {
-    const node = graph.questions.get(missing.questionId);
+  const missing = errors.diagnostics.find((d) => d.missingColumn);
+  if (missing?.missingColumn) {
+    const { questionId } = missing.missingColumn;
+    const node = graph.questions.get(questionId);
     if (node?.row.query.type === "native")
-      return columnRefusal(
-        node.row,
-        generatedName(missing.name) ? "shape" : { displayName: missing.name },
+      return new NoviError(
+        "invalid-query",
+        `“${node.row.name}” has changed. ${missing.message} Run this question again after your edit.`,
+        { details: { questionId } },
       );
   }
   if (errors.questionId !== null) {
