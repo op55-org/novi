@@ -178,6 +178,24 @@ describe("the same pivot of the whole answer in the page and in windows", () => 
 // Each permitted difference has its own example. The remaining text and
 // counts, including totals over keys left out, must agree without exceptions.
 describe("what a remote pivot can show", () => {
+  it("shows NUL on both axes and keeps it in the drill", async () => {
+    const key = "a\0b";
+    const pair = await models(
+      ["a", key, "a␀b"].map((value) => ({ down: value, across: value, amount: 1 })),
+      [amount],
+    );
+    try {
+      for (const grid of [pair.local, pair.remote]) {
+        expect(grid.rows[1]?.[0]).toBe("a␀b");
+        expect(grid.titles[2]).toBe("a␀b");
+        expect(grid.titles[3]).not.toBe("a␀b");
+      }
+      for (const clicked of pair.clicks(1, 2))
+        expect(clicked?.map((v) => ("value" in v ? v.value : null))).toEqual([key, key, 1]);
+    } finally {
+      pair.close();
+    }
+  });
   it("orders both axes by key instead of first appearance", async () => {
     const pair = await models(
       [

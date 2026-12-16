@@ -21,7 +21,7 @@ import type { PivotDrawing } from "./contracts.ts";
 import { clickedNumber, digitsOf } from "./exact.ts";
 import type { GridCellAt } from "./grid.ts";
 import type { TableSource } from "./remote.ts";
-import { FALSE_LABEL, TRUE_LABEL } from "./table.ts";
+import { FALSE_LABEL, rawKey, TRUE_LABEL, visibleKey } from "./table.ts";
 
 type Key = string | number | null;
 
@@ -54,7 +54,7 @@ function readRow(result: ResultSet) {
 function keyOf(schema: GridSchema, field: string, value: ViewGroupValue): Key {
   if (value === null) return null;
   if (typeof value === "boolean") return value ? TRUE_LABEL : FALSE_LABEL;
-  if (schema.fields[field] === "category") return String(value);
+  if (schema.fields[field] === "category") return visibleKey(String(value));
   if (typeof value === "string" && digitsOf(Number(value)) !== digitsOf(value))
     throw new GridSourceError(
       "unsupported-query",
@@ -232,7 +232,7 @@ export function remotePivotClick(
   if (at.rowIndex < 0 || at.rowIndex >= model.rowCount) return undefined;
   const row = model.row(at.rowIndex);
   if (row.kind !== "row") return undefined;
-  const values: Record<string, Key> = { [drawing.rows]: row.key[0] ?? null };
+  const values: Record<string, Key> = { [drawing.rows]: rawKey(row.key[0] ?? null) };
   if (!at.column.startsWith("[")) return { kind: "row", values };
   let id: unknown;
   try {
@@ -252,7 +252,7 @@ export function remotePivotClick(
     return undefined;
   const cell = model.cellAt(at.rowIndex, model.columnIndex(at.column));
   if (cell.value === undefined) return undefined;
-  const keys = { ...values, [drawing.pivot]: across };
+  const keys = { ...values, [drawing.pivot]: rawKey(across) };
   const single = source.single?.(at.rowIndex, across);
   if (single === undefined) return undefined;
   if (!single) return { kind: "row", values: keys };

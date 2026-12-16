@@ -49,7 +49,7 @@ import type { GridDrawing, PivotDrawing } from "./contracts.ts";
 import { carriedAsDigits, clickedNumber, digitsOf } from "./exact.ts";
 import { type GridCellAt, QUIET_GROUPS } from "./grid.ts";
 import { openPivot, type PivotReading, pivotPage } from "./remote-pivot.ts";
-import { FALSE_LABEL, TRUE_LABEL } from "./table.ts";
+import { FALSE_LABEL, rawKey, TRUE_LABEL, visibleKey } from "./table.ts";
 
 /**
  * A table that reads on from the database ("Large tables" in the
@@ -215,9 +215,13 @@ export function remoteFieldRules(
     if (mappings === false) fitted.mappings = false;
     else if (mappings !== undefined) {
       // A category maps text by value or by pattern, not a number nor a range of them.
-      fitted.mappings = mappings.filter(
-        (mapping) => typeof mapping.value === "string" || typeof mapping.regex === "string",
-      );
+      fitted.mappings = mappings
+        .filter((mapping) => typeof mapping.value === "string" || typeof mapping.regex === "string")
+        .map((mapping) =>
+          typeof mapping.value === "string"
+            ? { ...mapping, value: visibleKey(mapping.value) }
+            : mapping,
+        );
     }
     return fitted as FieldRule;
   });
@@ -838,7 +842,7 @@ function groupValue(
     if (value === TRUE_LABEL) return true;
     if (value === FALSE_LABEL) return false;
   }
-  return value;
+  return rawKey(value);
 }
 
 /**
@@ -917,7 +921,7 @@ function textColumn(
           ? null
           : digits
             ? (digitsOf(value) ?? String(value))
-            : String(value);
+            : visibleKey(String(value));
     if (label === null) return -1;
     let code = index.get(label);
     if (code === undefined) {
@@ -1172,7 +1176,7 @@ export function remoteCellClick(
     for (const column of needed) {
       const value = read(column.name);
       values[column.name] =
-        typeof value === "number" ? clickedNumber(value, exact(column.name)) : value;
+        typeof value === "number" ? clickedNumber(value, exact(column.name)) : rawKey(value);
     }
   } catch {
     // The rows hold no such field: the click cannot say what it stands for.
