@@ -15,6 +15,7 @@ import type { Compiled, Dialect, FunctionWriter, StoredText, TextMatch } from ".
 import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import { type CharTable, foldTable, lowerTable, upperTable } from "./case.ts";
 import {
+  calendarPresent,
   dateTrunc,
   doubleDivide,
   doubleQuotient,
@@ -585,6 +586,7 @@ export const redshift: Dialect = {
       : plainOutput(redshift, value),
   limit: limitClause,
   offset: offsetClause,
+  keyPresent: calendarPresent,
   keyTypes: [
     {
       baseType: "integer",

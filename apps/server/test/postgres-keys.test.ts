@@ -12,10 +12,90 @@ import {
 import pg from "pg";
 import { expect, it } from "vitest";
 import { builtinEngines } from "../src/engines.ts";
-import { freshDatabase, hasPostgres } from "./support/postgres.ts";
+import { addPostgres, freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { runError, runResult } from "./support/sample-world.ts";
 import { createTestServer, type TestClient } from "./support/server.ts";
 import { readField, tablesWithFields } from "./support/tables.ts";
+
+it.runIf(hasPostgres)(
+  "matches the last displayed instant of a decimal count by its original value",
+  async () => {
+    const database = await freshDatabase();
+    const server = await createTestServer({ engines: builtinEngines() });
+    try {
+      const client = new pg.Client({ connectionString: database.url });
+      await client.connect();
+      try {
+        await client.query("CREATE TABLE edges (id integer, seconds numeric, ms numeric)");
+        for (const row of [
+          [1, "8640000000000", "8640000000000000"],
+          [2, "8640000000000.0000001", "8640000000000000.0000001"],
+          [3, "1704067200", "1704067200000"],
+          [4, "8640000000001", "8640000000000001"],
+        ])
+          await client.query("INSERT INTO edges VALUES ($1,$2,$3)", row);
+      } finally {
+        await client.end();
+      }
+      const admin = await server.setupAdmin();
+      const datasourceId = await addPostgres(admin, database.url, "Time");
+      await server.services.jobs.runDue();
+      const table = (await tablesWithFields(admin, datasourceId)).find((t) => t.name === "edges");
+      if (!table) throw Error("Missing edges");
+      const source = { type: "table", schema: "public", table: "edges" } as const;
+      for (const expected of table.fields) {
+        const name = expected.name;
+        if (name === "id") continue;
+        await admin.ok(metadataRoutes.updateField, {
+          params: { id: expected.id },
+          body: {
+            expected,
+            temporalStorage: name === "seconds" ? "epoch-seconds" : "epoch-ms",
+            foreignKey: { schema: "public", table: "edges", column: name },
+          },
+        });
+        for (const explicit of [false, true]) {
+          const query: StructuredQuery = {
+            type: "structured",
+            version: 1,
+            datasourceId,
+            source,
+            options: { timeZone: "UTC" },
+            stages: [
+              {
+                fields: [
+                  col("id"),
+                  col(name),
+                  col("id", explicit ? { join: "m" } : { via: [name] }),
+                ],
+                joins: explicit
+                  ? [
+                      {
+                        strategy: "left",
+                        alias: "m",
+                        source,
+                        on: call("=", [col(name), col(name, { join: "m" })]),
+                      },
+                    ]
+                  : [],
+                orderBy: [{ by: col("id"), direction: "asc" }],
+              },
+            ],
+          };
+          const result = await runResult(admin, runRoutes.adHoc, { body: { query } });
+          expect
+            .soft(result.data[1])
+            .toEqual([8640000000000000, 8640000000000000, 1704067200000, null]);
+          expect.soft(result.data[2]).toEqual([1, 2, 3, null]);
+        }
+      }
+    } finally {
+      await server.stop();
+      await database.drop();
+    }
+  },
+  60000,
+);
 
 it.skipIf(!hasPostgres)(
   "tries all 144 PostgreSQL key pairs and runs every saved lookup",

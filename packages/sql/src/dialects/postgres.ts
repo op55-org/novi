@@ -1,4 +1,4 @@
-import { RESULT_READERS, readableCalendar } from "@novi/core";
+import { RESULT_READERS } from "@novi/core";
 import {
   binWriter,
   quantileOf,
@@ -10,6 +10,7 @@ import {
 import type { Compiled, Dialect, FunctionWriter, StoredRead, StoredText } from "../dialect.ts";
 import { ident, join, param, raw, type Sql, sql } from "../sql.ts";
 import {
+  calendarPresent,
   dateTrunc,
   doubleDivide,
   doubleQuotient,
@@ -410,12 +411,19 @@ export const postgres: Dialect = {
     { baseType: "date", keepsKeyOnTransfer: true, pattern: "date", group: "day" },
     { baseType: "boolean", keepsKeyOnTransfer: true, pattern: "bool|boolean", group: "flag" },
   ],
-  keyPresent(value, field, settings) {
+  keyPresent(value, field, settings, side) {
     const base = field.baseType;
     const storage = field.temporalStorage;
     if (storage === "iso-text")
       return sql`${postgres.time.read(value, storage, { type: base === "date" ? "date" : "datetime", sourceZone: settings.sourceTimeZone }).sql} IS NOT NULL`;
     if (storage === "epoch-ms" || storage === "epoch-seconds") {
+      // TO_TIMESTAMP takes double precision seconds. A decimal just
+      // beyond the last millisecond can round to that very instant.
+      if (base === "decimal") {
+        const seconds = storage === "epoch-ms" ? sql`${value} / 1000.0` : value;
+        const end = param(RESULT_READERS.EPOCH_LIMIT / 1000, "number");
+        return sql`(CAST(${seconds} AS double precision) BETWEEN -${end} AND ${end})`;
+      }
       const limit = param(
         RESULT_READERS.EPOCH_LIMIT / (storage === "epoch-ms" ? 1 : 1000),
         "number",
@@ -438,23 +446,7 @@ export const postgres: Dialect = {
       const overflow = param(String(BigInt(Number.MAX_VALUE) + (1n << 970n)), "text");
       return sql`(LENGTH(CAST(${value} AS text)) <= ${param(RESULT_READERS.MAX_NUMBER_TEXT, "integer")} AND ABS(${value}) < CAST(${overflow} AS numeric))`;
     }
-    if (base !== "date" && base !== "datetime") return;
-    // PostgreSQL's earliest day fits. Casting an arbitrary DATE to
-    // timestamp can overflow, so compare in the column's own type.
-    const local =
-      storage === "local" ||
-      (!storage && !/timestamptz|with time zone/i.test(field.databaseType ?? ""));
-    const clock =
-      base === "date" ? settings.reportTimeZone : local ? settings.sourceTimeZone : "UTC";
-    const [, end] = readableCalendar(clock);
-    const last = new Date(end).toISOString().slice(1);
-    if (base === "date")
-      return sql`${value} <= CAST(${param(last.slice(0, last.indexOf("T")), "text")} AS date)`;
-    const bound = local
-      ? sql`CAST(${param(last.slice(0, -1), "text")} AS timestamp)`
-      : sql`CAST(${param(last, "text")} AS timestamptz)`;
-    // The result reader drops the digits past the millisecond.
-    return sql`${value} < (${bound} + CAST(${param("1 millisecond", "text")} AS INTERVAL))`;
+    return calendarPresent(value, field, settings, side);
   },
   // Check numeric promotions against the bound types. The table's row
   // type gives the referencing column's type without reading a row. The
