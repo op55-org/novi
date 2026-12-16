@@ -1291,6 +1291,9 @@ where the reader can reject a value. PostgreSQL checks the clock range,
 the magnitude of a number and the length of its digits, including trailing
 zeroes. SQLite checks the actual storage class, number and flag grammar
 and configured time reader. Epoch storage accepts numeric values only.
+For raw calendar days and dates and times from SQL questions, the
+SQLite comparison calls the result reader with the report zone for
+days and the source zone for local times.
 Where equality makes one presence test enough, PostgreSQL can
 filter the target before merging. DuckDB checks whether a time is
 finite on the reference so it can probe the target's index. SQLite

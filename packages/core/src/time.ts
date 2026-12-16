@@ -65,21 +65,7 @@ function wallMs(reading: WallClockReading): number {
  * A bucket starts here (R3): its first moment.
  */
 export function clockStart(reading: WallClockReading, timeZone: string): number {
-  const at = zonedToEpoch(reading, timeZone);
-  if (timeZone === "UTC" || !Number.isFinite(at)) return at;
-  const wall = wallMs(reading);
-  if (at + zoneOffset(at, timeZone) === wall) return at;
-  // Skipped: read with the offset before the change, `at` is past it, and
-  // a day earlier the clock read less. The change is the first instant
-  // between whose reading is not below.
-  let low = at - DAY;
-  let high = at;
-  while (high - low > 1) {
-    const middle = Math.floor((low + high) / 2);
-    if (middle + zoneOffset(middle, timeZone) >= wall) high = middle;
-    else low = middle;
-  }
-  return high;
+  return clock.clockStart(reading, timeZone);
 }
 
 /** A change of a zone's clock: from `at` on, it is `after` ahead of UTC instead of `before` (milliseconds). */

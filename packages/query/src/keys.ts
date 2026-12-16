@@ -32,6 +32,7 @@ export function keyField(column: ScopeColumn, metadata: MetadataProvider): Colum
 /** A join needs only the comparison type and a name for a diagnostic. */
 export type JoinColumn = KeyColumn & {
   displayName: string;
+  /** Undefined for a query output without a stored field, null for a field using its default. */
   temporalStorage?: TemporalStorage | null;
   /** A known source reader can rule out a match before materialization. */
   transferable?: boolean;

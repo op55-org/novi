@@ -4,6 +4,7 @@ import {
   col,
   datasourceRoutes,
   metadataRoutes,
+  questionRoutes,
   runRoutes,
   type StructuredQuery,
 } from "@novi/core";
@@ -191,6 +192,83 @@ it("reads ISO text in each SQLite declaration and never labels a bad date", asyn
             [Date.UTC(2025, 1, 3), null],
             [1, null],
           ]);
+    }
+  } finally {
+    await world.stop();
+  }
+}, 30000);
+
+it("checks a SQLite calendar day as a day and a SQL output as the driver reads it", async () => {
+  const world = await buildSampleWorld();
+  try {
+    const { admin } = world.clients;
+    const tables = await prepare(world, (db) =>
+      db.exec(`
+ CREATE TABLE refs (id INTEGER, d DATE,dt DATETIME);
+ CREATE TABLE targets (id INTEGER,d DATE,dt DATETIME);
+ INSERT INTO refs VALUES (1,'bad','bad'),(2,'2025-02-03','2025-02-03'),(3,1704067200000,1704067200000);
+ INSERT INTO targets SELECT * FROM refs;`),
+    );
+    const expected = [
+      [null, Date.UTC(2025, 1, 3), 1704067200000],
+      [null, 2, 3],
+    ];
+    for (const [table, target] of directions) {
+      const field = tables.find((t) => t.name === table)?.fields.find((f) => f.name === "d");
+      if (!field) throw Error(table);
+      await admin.ok(metadataRoutes.updateField, {
+        params: { id: field.id },
+        body: {
+          expected: field,
+          temporalStorage: "date",
+          foreignKey: { schema: null, table: target, column: "d" },
+        },
+      });
+    }
+    for (const [table, target] of directions)
+      for (const data of await answers(world, table, target, "d"))
+        expect.soft(data, table).toEqual(expected);
+    const sql = async (text: string) => {
+      const { id } = await admin.ok(questionRoutes.create, {
+        body: {
+          name: text,
+          collectionId: world.ids.shared,
+          query: {
+            version: 1,
+            type: "native",
+            language: "sql",
+            datasourceId: world.ids.source,
+            text,
+            tags: [],
+          },
+        },
+      });
+      await runResult(admin, runRoutes.question, { params: { id }, body: {} });
+      return { type: "question" as const, questionId: id };
+    };
+    const source = await sql("SELECT id,d,dt FROM refs");
+    const target = await sql("SELECT id,d,dt FROM targets");
+    for (const name of ["d", "dt"]) {
+      const query: StructuredQuery = {
+        ...world.table("refs"),
+        source,
+        stages: [
+          {
+            fields: [col(name), col("id", { join: "m" })],
+            joins: [
+              {
+                source: target,
+                alias: "m",
+                strategy: "left",
+                on: call("=", [col(name), col(name, { join: "m" })]),
+              },
+            ],
+            orderBy: [{ by: col("id"), direction: "asc" }],
+          },
+        ],
+      };
+      const answer = await runResult(admin, runRoutes.adHoc, { body: { query } });
+      expect.soft(answer.data, name).toEqual(expected);
     }
   } finally {
     await world.stop();

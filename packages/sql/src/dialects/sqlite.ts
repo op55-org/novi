@@ -367,11 +367,16 @@ export const sqlite: Dialect = {
     },
   ],
   keyText: storedEquality,
-  keyPresent: (value, field, { sourceTimeZone: sourceZone }) => {
+  keyPresent: (value, field, { sourceTimeZone: sourceZone, reportTimeZone: reportZone }) => {
     const base = field.baseType;
+    // Native outputs have no field storage. The driver hands them and
+    // unconverted calendar days directly to the result reader.
+    const day =
+      field.temporalStorage === "date" || (base === "date" && field.temporalStorage == null);
+    if (day || (base === "datetime" && field.temporalStorage === undefined))
+      return sql`NOVI_READ_TIME(${value}, ${param(day ? "date" : "source-local", "text")}, ${param(day ? reportZone : sourceZone, "zone")}) IS NOT NULL`;
     const storage =
-      field.temporalStorage ??
-      (base === "date" || base === "datetime" ? sqlite.defaultTemporalStorage : null);
+      field.temporalStorage ?? (base === "datetime" ? sqlite.defaultTemporalStorage : null);
     if (storage) {
       const read = sqlite.time.read(value, storage, {
         type: base === "date" ? "date" : "datetime",

@@ -37,13 +37,29 @@ forEachEngine(
             rows,
           );
           for (const explicit of [false, true]) {
-            const request = lookup(engine, type === "DATE" ? "date" : "datetime", type, explicit);
+            const request = lookup(
+              engine,
+              type === "DATE" ? "date" : "datetime",
+              type,
+              explicit,
+              undefined,
+              "iso-text",
+            );
             expect.soft(await labels(engine, request)).toEqual([
               [1, null],
               [2, null],
               [3, 3],
             ]);
             expect.soft(request.text).toContain("NOVI_ISO_");
+            if (type === "DATE") {
+              const day = lookup(engine, "date", type, explicit);
+              expect.soft(day.text).toContain("NOVI_READ_TIME");
+              expect.soft(await labels(engine, day)).toEqual([
+                [1, null],
+                [2, 2],
+                [3, 3],
+              ]);
+            }
           }
           await engine.raw("DROP TABLE refs", []);
           await engine.raw("DROP TABLE targets", []);
