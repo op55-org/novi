@@ -337,13 +337,20 @@ export const dashboardRoutes = {
   create: defineRoute({
     method: "POST",
     path: "/api/v1/dashboards",
-    body: z.strictObject({
-      name: entityNameSchema,
-      description: descriptionSchema.optional(),
-      collectionId: idSchema,
-    }),
+    body: z.union([
+      z.strictObject({
+        name: entityNameSchema,
+        description: descriptionSchema.optional(),
+        collectionId: idSchema,
+      }),
+      dashboardDocumentSchema.omit({ revision: true }).extend({
+        collectionId: idSchema,
+        draftId: idSchema.optional(),
+      }),
+    ]),
     response: dashboardSchema,
-    summary: "Makes an empty dashboard in a collection the person may edit.",
+    summary:
+      "Makes a dashboard in a collection the person may edit. Its first revision holds the whole document when given. A draftId finishes the person's draft as for a save.",
   }),
   get: defineRoute({
     method: "GET",

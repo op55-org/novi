@@ -5137,6 +5137,14 @@ too, for scheduled reports, and titles a chart's items the same way.
   stored in Novi's own layout schema. A card is a question, text
   (Markdown), a heading, or a link. A card may override its question's
   title and visualization settings.
+- **The first save from an agent's draft.** Opening the editor, choosing
+  a name and collection, and leaving write nothing to the collection.
+  Save sends the whole document and its draft id to `POST /api/v1/dashboards`.
+  It locks and decides the draft before writing anything, then makes
+  revision one, its cards, tabs and own questions, and finishes the draft
+  in one transaction. A second create gets the
+  [saved-draft refusal](#drafts-and-publishing), even if it uses the same
+  card ids. No empty dashboard is left behind.
 - **The dashboard's own questions.** A question made on a dashboard
   belongs to it, travels in its document (`questions`), and is made,
   changed, and put in the trash only by the dashboard's save, in the save's
@@ -5274,8 +5282,11 @@ too, for scheduled reports, and titles a chart's items the same way.
   each card's question, or the draft's query of a question of the
   dashboard's own that it made or changed, with the card's wiring), so a
   filter added or rewired, or a card added or changed, filters before the
-  save. Such a run needs what the save needs (`edit` on the dashboard),
-  and its draft is held whole to the bounds the save holds a document to
+  save. Such a run needs what the save needs, `edit` on the dashboard
+  or, before its first save, a collection the person may write to.
+  The latter runs at `POST /api/v1/collections/:id/dashboard-run` and
+  has no stored cards, filters or wires to rely on. In either case the
+  draft is held whole to the bounds the save holds a document to
   before anything of it is judged: its size (`MAX_DASHBOARD_BYTES` for
   its cards and filters, each query of it held to a question's bound),
   its cards' ids, its filters, its wires to filters it has, and no
@@ -6137,11 +6148,11 @@ may hold rows and the person may write SQL) under `data`.
   the agent's name when saved; one written in SQL, which needs a token
   with `data:sql` and a person who may write SQL there, opens in the SQL
   editor; a saved SQL question is not replaced by a draft yet), a
-  dashboard's in its editor (a new
-  dashboard is made first, named as the draft says). The person saves it
-  as they save anything, and the save names the draft (`draftId` of the
-  question's create or change, or of the dashboard's save), so it
-  finishes the draft in its own transaction. A draft of a dashboard that
+  dashboard's in its editor. Opening a draft writes nothing to the
+  collection. The editor for a new dashboard stays at the draft's
+  address until its [first save](#dashboards). The person's save names
+  the draft (`draftId` on create or update) and finishes it in its
+  own transaction. A draft of a dashboard that
   changed since it was made does not open over the change.
 - A draft is done once a save finishes it, whoever saved it: its token's
   `publish_draft`, or its person's save from its link
@@ -6161,7 +6172,9 @@ may hold rows and the person may write SQL) under `data`.
     refused with `conflict`, in words that say it was saved already:
     `details.draftSaved`, and `details.savedAs` naming what it was saved
     as where the person may see it. It saves nothing; the dashboard page
-    shows it with a link to that dashboard. Saving the same item again
+    offers a link to that dashboard where allowed. The editor keeps
+    the person's changes on screen to copy before leaving and disables
+    Save. There is no revision to merge with. Saving the same item again
     still checks its revision. If a successful update's answer was lost,
     the identical retry with the old revision meets the ordinary conflict.
     With the current revision it is taken as another edit. A second

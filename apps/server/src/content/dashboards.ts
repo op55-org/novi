@@ -917,35 +917,38 @@ export interface DraftRunJudge {
   card(card: DraftRunCard): Promise<CardWiring[]>;
 }
 
+/** A dashboard being edited, or the collection where the editor would make it. */
+export type DashboardTarget = { id: string } | { collectionId: string };
+
 /**
- * Begins a run of a dashboard's draft (`runRoutes.dashboard` with
- * `draft`): the person must be able to save the dashboard (`edit` on it,
- * refused as the save refuses), the draft is held whole to the bounds the
- * save holds a document to (`checkDraft`), and each card is then judged by
- * the rules the save holds it to, read against the dashboard as it is
- * stored now, each wire once in the run.
- * A dashboard that does not exist, or that the person may not see, is one
- * that does not exist, as for the save: a draft of a dashboard not saved
- * yet has none of its own to run against.
+ * A draft run needs what saving it needs. Only an existing dashboard
+ * supplies stored filters and wires. A new one has no stored grants on
+ * wires, even when a card or question id matches one elsewhere.
  */
 export async function draftRunJudge(
   services: Services,
   checker: AccessChecker,
-  id: string,
+  target: DashboardTarget,
   draft: DashboardDraftRun,
 ): Promise<DraftRunJudge> {
-  const current = await loadDashboard(services.db, checker, id);
-  await requireCurrent(checker, current, null, "edit");
+  let current: DashboardRow | null = null;
+  if ("id" in target) {
+    current = await loadDashboard(services.db, checker, target.id);
+    await requireCurrent(checker, current, null, "edit");
+  } else await requireWritableCollection(checker, target.collectionId);
   checkDraft(draft);
-  const storedCards = await services.db
-    .select()
-    .from(dashboardCards)
-    .where(eq(dashboardCards.dashboardId, id));
+  const storedCards = current
+    ? await services.db
+        .select()
+        .from(dashboardCards)
+        .where(eq(dashboardCards.dashboardId, current.id))
+    : [];
   const storedById = new Map(storedCards.map((card) => [card.id, card]));
   const shown = new Set(storedCards.flatMap((card) => (card.questionId ? [card.questionId] : [])));
-  requireStoredFilters(current.parameters, draft.parameters, {
-    seesEveryCard: seesEveryCard(storedCards, await cardQuestions(services, checker, [...shown])),
-  });
+  if (current)
+    requireStoredFilters(current.parameters, draft.parameters, {
+      seesEveryCard: seesEveryCard(storedCards, await cardQuestions(services, checker, [...shown])),
+    });
   const filters = wiredFilters(current, draft.parameters);
   const judged: Judged = new Map();
   return {
@@ -1327,7 +1330,7 @@ async function requireUnseenCardsKept(
 export async function checkDashboardSave(
   services: Services,
   checker: AccessChecker,
-  target: { id: string } | { collectionId: string },
+  target: DashboardTarget,
   document: Omit<DashboardDocument, "revision">,
 ): Promise<void> {
   if ("id" in target) {

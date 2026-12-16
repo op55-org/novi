@@ -5,6 +5,7 @@ import type { Client } from "@modelcontextprotocol/client";
 import { createSampleDatabase, sqliteDriver } from "@novi/connectors";
 import {
   type AgentScope,
+  AUTO_VISUALIZATION,
   call,
   collectionRoutes,
   dashboardRoutes,
@@ -13,6 +14,7 @@ import {
   newId,
   questionRoutes,
   ROOT_COLLECTION_ID,
+  runRoutes,
   type StructuredQuery,
 } from "@novi/core";
 import { sqlite } from "@novi/sql";
@@ -27,6 +29,7 @@ import {
   testSession,
   watch,
 } from "./support/postgres.ts";
+import { runEvents } from "./support/sample-world.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
 /**
@@ -142,7 +145,7 @@ for (const kind of hasPostgres ? (["pglite", "postgres"] as const) : (["pglite"]
       return id;
     }
 
-    /** The person's page: makes a dashboard, then saves it with the draft's card, naming the draft. */
+    /** A page that already made a dashboard, saving into it with the draft's card and id. */
     async function onThePage(name: string, draftId: string, collectionId = personal) {
       const made = await ana.ok(dashboardRoutes.create, { body: { name, collectionId } });
       return { id: made.id, saved: await savedOnThePage(made, name, draftId) };
@@ -192,6 +195,158 @@ for (const kind of hasPostgres ? (["pglite", "postgres"] as const) : (["pglite"]
       const [row] = await server.services.db.select().from(drafts).where(eq(drafts.id, draftId));
       return row?.publishedId ?? null;
     }
+
+    it("opening twice and previewing a new dashboard make nothing, then Save makes one whole first revision", async () => {
+      const name = "New from the page";
+      const draftId = await draftDashboard(agent, name);
+      await ana.ok(draftRoutes.get, { params: { id: draftId } });
+      const named = () =>
+        server.services.db
+          .select({ id: dashboards.id })
+          .from(dashboards)
+          .where(eq(dashboards.name, name));
+      expect(await named()).toEqual([]);
+      const query = counted();
+      const questionId = newId();
+      const tabId = newId();
+      const card = {
+        id: newId(),
+        questionId,
+        tabId,
+        kind: "question" as const,
+        x: 0,
+        y: 1,
+        w: 12,
+        h: 6,
+      };
+      const body = {
+        collectionId: personal,
+        name,
+        description: null,
+        draftId,
+        parameters: [],
+        tabs: [{ id: tabId, name: "Orders" }],
+        cards: [
+          {
+            id: headings.get(draftId) ?? "",
+            tabId,
+            kind: "heading" as const,
+            text: name,
+            x: 0,
+            y: 0,
+            w: 12,
+            h: 1,
+          },
+          card,
+        ],
+        questions: [
+          {
+            id: questionId,
+            name: "Orders",
+            description: null,
+            query,
+            visualization: AUTO_VISUALIZATION,
+          },
+        ],
+      };
+      const preview = (id: string) =>
+        runEvents(ana, runRoutes.newDashboard, {
+          params: { id },
+          body: {
+            cardIds: [card.id],
+            draft: { parameters: [], cards: [{ id: card.id, questionId, query, wiring: [] }] },
+          },
+        });
+      expect(await preview(personal)).toContainEqual(
+        expect.objectContaining({ type: "result", key: card.id }),
+      );
+      expect(await preview(newId())).toContainEqual(expect.objectContaining({ type: "error" }));
+      expect(await named()).toEqual([]);
+      expect(await finishedAs(draftId)).toBeNull();
+      const saved = await ana.ok(dashboardRoutes.create, { body });
+      expect(saved).toMatchObject({
+        revision: 1,
+        tabs: body.tabs,
+        cards: [{ id: headings.get(draftId) }, { id: card.id }],
+        questions: [{ id: questionId, revision: 1 }],
+      });
+      expect(await finishedAs(draftId)).toBe(saved.id);
+      const replay = await ana.call(dashboardRoutes.create, { body });
+      expect(replay).toMatchObject({
+        status: 409,
+        body: {
+          error: { details: { draftSaved: true, savedAs: { kind: "dashboard", id: saved.id } } },
+        },
+      });
+      expect(await named()).toEqual([{ id: saved.id }]);
+      expect(await stored(saved.id)).toEqual({ revision: 1, cards: 2 });
+
+      // An open draft can still meet an id in use while writing its cards. Roll back the
+      // whole first revision and leave that draft open for a corrected save.
+      const another = await draftDashboard(agent, name);
+      const conflict = await ana.call(dashboardRoutes.create, {
+        body: { ...body, draftId: another, questions: [], cards: body.cards.slice(0, 1) },
+      });
+      expect(conflict).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
+      expect(conflict.body).not.toHaveProperty("error.details.draftSaved");
+      expect(await named()).toEqual([{ id: saved.id }]);
+      expect(await finishedAs(another)).toBeNull();
+    });
+
+    it.each(["page", "agent"])(
+      "two creates, the page and the %s, leave one dashboard and one heading",
+      async (other) => {
+        const name = `Only one, ${other}`;
+        const draftId = await draftDashboard(agent, name);
+        const save = () =>
+          ana.call(dashboardRoutes.create, {
+            body: {
+              collectionId: personal,
+              name,
+              description: null,
+              parameters: [],
+              tabs: [],
+              draftId,
+              cards: [
+                {
+                  id: headings.get(draftId) ?? "",
+                  kind: "heading",
+                  text: name,
+                  tabId: null,
+                  x: 0,
+                  y: 0,
+                  w: 12,
+                  h: 1,
+                },
+              ],
+            },
+          });
+        const [first, second] = await Promise.all([
+          save(),
+          other === "page" ? save() : tool(agent, "publish_draft", { draftId, change: "Create" }),
+        ]);
+        const id = await finishedAs(draftId);
+        expect(
+          await server.services.db
+            .select({ id: dashboards.id })
+            .from(dashboards)
+            .where(eq(dashboards.name, name)),
+        ).toEqual([{ id }]);
+        expect(await stored(id ?? "")).toEqual({ revision: 1, cards: 1 });
+        const lost = {
+          status: 409,
+          body: { error: { details: { draftSaved: true, savedAs: { kind: "dashboard", id } } } },
+        };
+        if ("status" in second) {
+          expect([first.status, second.status].sort()).toEqual([200, 409]);
+          expect(first.status === 409 ? first : second).toMatchObject(lost);
+        } else {
+          expect(second).toMatchObject({ ok: true, value: { published: { id } } });
+          expect(first).toMatchObject(first.status === 200 ? { body: { id } } : lost);
+        }
+        expect(await save()).toMatchObject(lost);
+      },
+    );
 
     it("agent first: the page's save is refused, saying so and naming what it was saved as, and saves nothing", async () => {
       const draftId = await draftDashboard(agent, "Agent first");

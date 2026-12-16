@@ -59,7 +59,7 @@ export function registerPipeline(router: Router, services: Services): void {
         ? runDashboardDraft(
             environment(subject, signal),
             writer,
-            params.id,
+            { id: params.id },
             body.draft,
             body.cardIds,
             body.parameters ?? {},
@@ -73,6 +73,19 @@ export function registerPipeline(router: Router, services: Services): void {
             body.parameters ?? {},
             { fresh: body.fresh },
           ),
+    ),
+  );
+  router.streamRoute(runRoutes.newDashboard, async ({ subject, params, body, c }) =>
+    stream(c.req.raw.signal, (writer, signal) =>
+      runDashboardDraft(
+        environment(subject, signal),
+        writer,
+        { collectionId: params.id },
+        body.draft,
+        body.cardIds,
+        body.parameters ?? {},
+        { fresh: body.fresh },
+      ),
     ),
   );
   router.streamRoute(runRoutes.adHoc, async ({ subject, body, c }) =>
