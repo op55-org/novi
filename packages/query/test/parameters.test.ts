@@ -7,6 +7,7 @@ import {
   filterTargets,
   listsTargets,
   parameterFilter,
+  reviewValuesError,
   resolve,
   resolveRelativeTimes,
   valueWords,
@@ -18,6 +19,14 @@ const parameter = (extra: Partial<Parameter> & Pick<Parameter, "type">): Paramet
   name: "Filter",
   slug: "filter",
   ...extra,
+});
+
+it("requires a supplied value even for a SQL variable named constructor", () => {
+  const inputs=[{id:"question",name:"Records",parameters:[
+    parameter({id:"constructor",type:"text",required:true}),
+  ]}];
+  expect(reviewValuesError(inputs,{question:{}})?.code).toBe("invalid-request");
+  expect(reviewValuesError(inputs,{question:{constructor:"Ada"}})).toBeNull();
 });
 
 it("identifies both occurrences of an absolute range boundary in a repeated hour", () => {
@@ -325,7 +334,8 @@ describe("applyParameters", () => {
       operator:"not-equals" as const, field:{schema:"public", table:"orders",column:"status"},
     }]};
     const target = {type:"tag" as const, name:"status"};
-    for (const values of [{}, {p1:"Paid"}]) {
+    const attempts:ParameterValues[]=[{}, {p1:"Paid"}];
+    for (const values of attempts) {
       const result=applyParameters(query,[{parameter:parameter({type:"text"}),target}],values);
       expect(result.diagnostics.map(d=>d.code)).toEqual(["invalid-parameter"]);
       expect(result.tagValues).toEqual({});
