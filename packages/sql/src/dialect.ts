@@ -805,8 +805,14 @@ export interface NativeColumns {
   reference: "qualified" | "unqualified";
   /** Database type changes known to preserve how this dialect computes and decodes this kind. */
   compatible?: (type: BaseType, before: string, after: string) => boolean;
-  /** Validate a dynamically typed output at each read when a description cannot give its kind. */
-  checkValue?: (value: Sql, type: BaseType, source: number, index: number) => Sql;
+  /** Validate a dynamic output at each read where its declaration cannot guarantee its kind. */
+  checkValue?: (
+    value: Sql,
+    type: BaseType,
+    source: number,
+    index: number,
+    databaseType?: string,
+  ) => Sql;
   /** Names with the same key cannot be told apart, even quoted. */
   key(name: string): string;
   /** Names the engine might invent while making a subquery's names unique. */

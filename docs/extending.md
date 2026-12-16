@@ -1151,9 +1151,10 @@ covers. What most often needs care:
   edited. They stay reserved for the life of the question. Drivers return
   the source labels exactly, regardless of reserved keys.
   Declare `compatible` only for database types
-  of one base type that compute and decode alike. If expressions have
-  no declared type, provide `checkValue` to check the value at its first
-  use in SQL. Bind the expected kind and identify the source and column
+  of one base type that compute and decode alike. If a type is unknown
+  or unenforced, provide `checkValue` to check the value at its first
+  use in SQL. It receives the database type too, so it can pass through
+  values that need no check. Bind the expected kind and identify the source and column
   by compiler indices. Check the engine's own `names` in the compiler
   tests and exercise changed names and kinds in the server's table of
   paths (`sql-columns-engines.test.ts`).

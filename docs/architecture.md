@@ -1109,10 +1109,11 @@ even unused duplicates can prevent the engine from reading the rows.
   The SQLite driver steps a prepared zero-row read of `sqlite_schema`
   before each statement. This refreshes even a view that reads no table
   and can otherwise keep its cached definition. SQLite expressions
-  without a declared type give no kind at zero rows. A scalar checks
-  each value the outer query uses before the engine can coerce it.
-  Missing values pass and a whole number can be read as a floating-point
-  number.
+  without a declared type give no kind at zero rows, and even columns
+  declared numeric can hold text. For both, a scalar checks each value
+  the outer query uses before the engine can coerce it. Missing values
+  pass. Whole numbers can stand for floating-point numbers, and a
+  decimal column may store whole or floating-point numbers.
 - The two descriptions must match in full, including unused outputs.
   None of the connection interfaces promises one database snapshot
   across these requests. A change made and undone between checks can

@@ -890,12 +890,13 @@ export class QueryCompiler {
       if (!found) return { sql: raw("NULL"), type: column.baseType };
       item.used?.add(column.read.index);
       let reference = sql`${raw(item.alias)}.${raw(found.alias)}`;
-      if (item.nativeIndex !== undefined && !found.databaseType && dialect.nativeColumns.checkValue)
+      if (item.nativeIndex !== undefined && dialect.nativeColumns.checkValue)
         reference = dialect.nativeColumns.checkValue(
           reference,
           found.type,
           item.nativeIndex,
           column.read.index,
+          found.databaseType,
         );
       const value = this.subqueryColumn(reference, found);
       if (found.keyAlias) value.keyValue = sql`${raw(item.alias)}.${raw(found.keyAlias)}`;
