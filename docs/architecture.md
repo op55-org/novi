@@ -1287,6 +1287,9 @@ timestamps and unreadable SQLite ISO dates and times, never match.
 Where equality makes one presence test enough, PostgreSQL can
 filter the target before merging. DuckDB checks whether a time is
 finite on the reference so it can probe the target's index. SQLite
+uses each field's time storage when checking a key. For example, a
+DATETIME field set to epoch milliseconds reads 1704067200000 as the
+start of 2024 in UTC. The comparison uses the stored number. SQLite
 compares the storage classes without affinity under BINARY. PostgreSQL
 overrides text collations with the deterministic database default.
 

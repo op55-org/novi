@@ -58,7 +58,14 @@ export class Statement {
     path: string,
     origin?: FieldOrigin,
   ): Sql {
-    const equal = this.equality(field, key, left, right, path);
+    let equal = this.equality(field, key, left, right, path);
+    const present = this.dialect.keyPresent;
+    if (present) {
+      const zone = this.settings.sourceTimeZone;
+      for (const check of [present(left, field, zone), present(right, key, zone)]) {
+        if (check) equal = sql`(${equal} AND ${check})`;
+      }
+    }
     const guard = this.dialect.keyGuard?.(left, right, field, key, origin);
     return guard ? sql`(${equal} AND ${guard})` : equal;
   }
@@ -76,13 +83,7 @@ export class Statement {
     });
     // One presence check rules out both missing sentinels when the stored values are equal.
     if (form === "equal") {
-      const exact = this.dialect.keyEquality?.(
-        left,
-        right,
-        field.baseType,
-        key.baseType,
-        this.settings.sourceTimeZone,
-      );
+      const exact = this.dialect.keyEquality?.(left, right, field.baseType, key.baseType);
       if (exact) return exact;
       // On a left join the target alone can be filtered before a merge join.
       const present = b?.present ?? a?.present;
