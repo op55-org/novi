@@ -440,7 +440,15 @@ describe("a view changed under saved SQL", () => {
     });
     replace("SELECT returns, orders FROM counts");
     expect(resultRows(await run(joined))).toEqual([{ orders: 200, lookup__returns: 12 }]);
-    replace("SELECT 200 AS orders");
+    // A literal loses its declared key type. Keep that failure separate
+    // from dropping the other question's selected column.
+    replace("SELECT 200 AS orders, 12 AS returns");
+    expect(await runError(world.clients.viewer, runRoutes.question, ask(joined))).toMatchObject({
+      code: "invalid-query",
+      message: expect.stringMatching(/Sales.*orders.*unknown type/),
+      details: { questionId: left },
+    });
+    replace("SELECT orders FROM counts WHERE orders = 200");
     expect(await runError(world.clients.viewer, runRoutes.question, ask(joined))).toMatchObject({
       code: "invalid-query",
       message: expect.stringMatching(/Lookup.*returns/),
