@@ -326,6 +326,8 @@ it.each(
       "ArrowDown",
       "second touch",
       "second cancel",
+      "second release before click",
+      "no click",
       "mouse",
       "keyboard",
       "cancel",
@@ -365,7 +367,11 @@ it.each(
     fireEvent.scroll(viewport);
     const arrow = list.querySelector(".ui-select__scroll");
     if (!arrow) throw Error("Missing arrow");
-    const touch = { pointerId: 3, pointerType: gesture === "mouse" ? "mouse" : "touch" };
+    const touch = {
+      pointerId: 3,
+      isPrimary: true,
+      pointerType: gesture === "mouse" ? "mouse" : "touch",
+    };
     fireEvent.pointerDown(arrow, touch);
     await waitFor(() =>
       expect(down ? viewport.scrollTop >= 88 : viewport.scrollTop <= 0).toBe(true),
@@ -373,11 +379,11 @@ it.each(
     fireEvent.scroll(viewport);
     expect(arrow.isConnected).toBe(false);
     if (gesture === "Shift" || gesture === "ArrowDown") fireEvent.keyDown(list, { key: gesture });
+    const other = { pointerId: 5, pointerType: "touch", isPrimary: false };
     if (gesture.startsWith("second")) {
-      const other = { pointerId: 5, pointerType: "touch", isPrimary: false };
       fireEvent.pointerDown(list, other);
       if (gesture === "second cancel") fireEvent.pointerCancel(list, other);
-      else fireEvent.pointerUp(list, other);
+      else if (gesture === "second touch") fireEvent.pointerUp(list, other);
     }
     if (gesture === "mouse") {
       fireEvent.pointerMove(option, touch);
@@ -386,7 +392,8 @@ it.each(
     if (gesture === "cancel") fireEvent.pointerCancel(list, touch);
     else {
       fireEvent.pointerUp(option, touch);
-      if (gesture !== "keyboard") fireEvent.click(option, { detail: 1 });
+      if (gesture === "second release before click") fireEvent.pointerUp(list, other);
+      if (gesture !== "keyboard" && gesture !== "no click") fireEvent.click(option, { detail: 1 });
     }
     expect.soft(select.textContent).toBe(down ? "Text" : "Whole number");
     expect.soft(api.wire.callsTo("POST", /preview$/)).toHaveLength(count);

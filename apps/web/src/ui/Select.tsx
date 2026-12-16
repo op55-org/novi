@@ -111,8 +111,10 @@ export function Select({
           onPointerDownCapture={forget}
           onPointerCancelCapture={forget}
           onPointerUpCapture={(event) => {
-            released.current = event.pointerId;
-            if (scrolling.current.has(event.pointerId)) event.stopPropagation();
+            const held = scrolling.current.has(event.pointerId);
+            // Another finger can lift before the primary touch's compatibility click.
+            if (event.isPrimary || held) released.current = event.pointerId;
+            if (held) event.stopPropagation();
           }}
           onClickCapture={(event) => {
             if (!event.detail) return;
