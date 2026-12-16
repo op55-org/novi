@@ -256,17 +256,7 @@ export async function uploadImpact(
   const comparison = await uploadUses(services, db, source, table, proposed, names);
   const current = comparison.current;
   if (!current) throw new NoviError("conflict", "This table is unavailable. Open it again.");
-  const links = await uploadLinks(
-    services,
-    db,
-    subject,
-    owned,
-    current,
-    proposed,
-    columns,
-    renamed,
-    names,
-  );
+  const links = await uploadLinks(services, db, subject, owned, current, proposed, renamed, names);
   if (links) {
     result.links = links.summary;
     uses.push(...links.identities);
@@ -400,6 +390,12 @@ export async function uploadImpact(
       seen.add(q.id);
       ids.push(q.id);
       const { prior, broken } = await comparison.read(q.query);
+      if (
+        proposed !== undefined &&
+        (prior.sql || prior.possible) &&
+        (q.collectionId || showing.length)
+      )
+        result.sqlAtRisk = true;
       const affected = broken || (proposed !== undefined && prior.sql && prior.valid);
       if (
         !prior.direct &&

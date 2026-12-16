@@ -1093,24 +1093,31 @@ a file. Approval follows the name.
   use them under a different name, and a filter can offer them as choices
   even on a page that shows only IDs. If the question still needs
   another missing column, the values can appear when it returns.
+- A minimum, maximum, branch or fallback can show a field’s values.
+  A count, condition, match or sort can use a field without showing it.
+  For example, counting trips by city can show the city and use the
+  trip number only for the count.
 - Check possible SQL uses too. A file preview can only promise privacy
   when no approved output or filter can show those values.
 - Removing columns can leave a link with fewer columns or prevent a
   question from answering at all. Check the affected questions and
   filters before removing a table, too.
 
-Link managers see address references. Other senders see counts and the
-file's column names. Ask an administrator to identify the links.
+Link managers see address references and output names. Other senders
+see counts and the file’s column names. The audience notice tells them
+an administrator can identify the links.
 
 Check questions, cards and links that read or name the table. SQL can
 use the same name for something else. Other SQL might build the name
-or take it from a variable. Even these possible readers may stop
-answering when you remove a column or change its type. Use **Show all**
-for the names you can see. File previews
-do not run SQL. A new column can repeat the name of an approved SQL
-output, for example when `SELECT *` expands alongside an alias. The
-question can stop answering. Check the SQL in **Share**. If a reader
-changes, preview the file again before confirming.
+or take it from a variable. When only a name suggests a link reads
+the file, its audience is a possibility. Any column change can stop SQL
+from answering. Even an added column can make a name ambiguous in a
+join, change one side of a union, or repeat an approved name when
+`SELECT *` expands alongside an alias. File previews flag matching and
+removed names without running SQL. Use **Show all** to check the names you
+can see. For long lists, use **Next** and **Previous** to read 20 at a
+time. Check the SQL in **Share**. If a reader changes, preview the file
+again before confirming.
 
 Give each record as many fields as the heading. Novi accepts one
 extra unquoted empty field at the end of a row, as in `1,North,` below
@@ -1818,8 +1825,10 @@ and messages.
    Open **What this link shows** to check every destination, column and
    question, including the SQL and questions used as sources. Check this
    even when taking over a link without changes. Check each filter’s kind,
-   default, the cards it affects and its fixed choices or the fields that
-   supply them. For SQL, check the text and each variable’s field, type,
+   comparison, defaults and affected cards. Check whether a value is
+   required or several are allowed, and read the fixed choices or the
+   fields that supply them. Matching field names include the source and,
+   if needed, the card. For SQL, check the text and each variable’s field, type,
    comparison and default. Check every value used for the review before
    confirming. On replacement, compare the old and proposed queries.
    Anyone with the address can see answers as the publisher and change

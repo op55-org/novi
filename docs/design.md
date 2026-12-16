@@ -503,6 +503,8 @@ more, a count ("4 more") that opens them all.
   chosen option's label (the placeholder while nothing is chosen),
   expanded while their popup is open, and naming that popup then. The
   search inside a combobox's popup is a combobox of its own, named apart.
+  Holding a select’s scroll arrow only scrolls. A key or second touch
+  during the hold cannot turn its release into a choice.
 - What is focused or scrolled to comes to rest below the top bar and any
   bar that stays in view, never under them; a menu whose control is partly
   out of view brings it into view before it opens.

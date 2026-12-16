@@ -325,9 +325,12 @@ until an administrator reviews and publishes each one again.
   addresses when a destination changes. Every review, including a
   takeover without edits, has one disclosure for all included cards,
   destinations, output names, queries, sources and visitor controls.
-  Derive the controls from the visitor layout. Show their kinds, defaults,
+  Derive controls from the visitor layout. Show the kind, comparison in
+  the filter bar’s words, required and multiple settings, all defaults,
   affected cards and either the fixed choices or the fields that supply
-  them. The comparison above the disclosure covers changes alone. Keep the
+  them. Keep distinct fields by source, schema, table and column. Qualify
+  matching paths with the data source and, if needed, the card title.
+  The comparison above the disclosure covers changes alone. Keep the
   builder sentences and SQL variable descriptions drawn from the
   authorized queries for future comparisons.
   List the approved output names, including each addition on replacement.
@@ -2440,10 +2443,18 @@ rows keeps the schema.
   answer, including an empty projection, questions that lose outputs,
   and filters that stop applying. Trace each approved output's expression
   through joins, stages and saved questions to the fields it reads.
+  A function declares which arguments can supply its result unchanged.
+  A minimum, maximum, branch or fallback can return an input value.
+  Counts, conditions, matches, sorting and filtering use inputs without
+  exposing those fields as outputs. Keep those uses distinct even when
+  a calculation is the source of a filter's choices.
   Trace a filter's choices through the same target as the visitor's list,
   even when the field does not appear in the answer. A fixed list reads
   no field. Link managers see references, output names and losses per
   address. Other senders see counts and the file's own column names.
+  Tell them once, with the audience, who can identify the links.
+  Put losses before possible SQL readers. Page long lists of names
+  separately from the summary. Confirmation covers every page.
   Returning or reusing a name can show its values immediately under
   another name or in a filter. The person replacing the rows confirms
   that choice. If another missing field prevents tracing a question or
@@ -2452,9 +2463,14 @@ rows keeps the schema.
   approved name on a visit. A preview runs no source statement. It
   cannot predict expansion of a star, an alias or a computed table.
   Count possible exposure and loss separately, including fields SQL can
-  return under a different name. Warn that even SQL computing a table
-  name may stop answering when an input goes or changes type, or when
-  an added name matches a confirmed output.
+  return under a different name. A matching identifier can be an alias.
+  Describe the audience as possible when only SQL text suggests the table.
+  On any column change, warn for all SQL readers, including saved questions
+  without links and statements computing a name. Adding a column can make
+  a join ambiguous or change one side of a union. Count addresses at risk
+  separately from proven failures. Flag matches with approved SQL names and
+  mentions of removed names. An append or same-schema replacement carries
+  no warning about SQL failing.
   File changes and link writes take opposing locks on upload settings
   through commit.
 - Row policies are resolved on both schemas. The sender's own effective
