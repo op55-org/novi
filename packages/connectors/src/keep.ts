@@ -63,6 +63,8 @@ export interface KeptColumn {
   lossy: boolean;
   /** Only present if all values passed this check before their conversion. */
   transferCheck?: string;
+  /** The stored form all present values share, when the check names one. */
+  spelling?: string;
 }
 
 /**
@@ -433,6 +435,7 @@ class Keeper implements ColumnReader {
   readonly #values: KeptValue[] = [];
   #finer = false;
   #lossy = false;
+  #spelling: string | undefined;
   readonly decodesText: boolean;
   readonly #check: TransferCheck | undefined;
   readonly #checkName: string | undefined;
@@ -465,7 +468,13 @@ class Keeper implements ColumnReader {
   read(value: DriverValue): KeptValue | undefined {
     if (value === null) return null;
     if (this.#check) {
-      if (!this.#check.accepts(value)) return;
+      const checked = this.#check.accepts(value, this.#zones.source);
+      if (!checked) return;
+      if (checked !== true) {
+        if (this.#spelling !== undefined && this.#spelling !== checked.spelling) return;
+        this.#spelling = checked.spelling;
+        value = checked.value;
+      }
       if (typeof value === "string" && this.#check.decode) value = this.#check.decode(value);
     }
     const kept = this.#read(value);
@@ -605,7 +614,7 @@ class Keeper implements ColumnReader {
 
   /** A reading as the kept text for the column; missing outside years 1 to 9999. */
   #written(reading: Reading, as: "utc" | "clock" | "date"): KeptValue | undefined {
-    if (reading.year < 1 || reading.year > 9999) return null;
+    if (reading.year < 1 || reading.year > 9999) return undefined;
     if (as === "date") return readingText(reading).slice(0, 10);
     const text = readingText(reading);
     return as === "utc" ? `${text}+00` : text;
@@ -620,6 +629,7 @@ class Keeper implements ColumnReader {
       values: this.#values,
       finer: this.#finer,
       lossy: this.#lossy,
+      ...(this.#spelling !== undefined && !this.#lossy ? { spelling: this.#spelling } : {}),
       ...(this.#check && this.#checkName && !this.#lossy ? { transferCheck: this.#checkName } : {}),
     };
   }

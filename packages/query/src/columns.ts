@@ -150,6 +150,7 @@ function withOptional(
     display?: FieldDisplay | null | undefined;
     exactGrouping?: true | undefined;
     keyReading?: string | undefined;
+    keyForm?: QueryColumn["keyForm"];
     databaseType?: string | undefined;
     additive?: boolean | undefined;
     calculated?: boolean | undefined;
@@ -164,6 +165,7 @@ function withOptional(
   if (extra.display) column.display = extra.display;
   if (extra.exactGrouping) column.exactGrouping = extra.exactGrouping;
   if (extra.keyReading) column.keyReading = extra.keyReading;
+  if (extra.keyForm) column.keyForm = extra.keyForm;
   if (extra.databaseType) column.databaseType = extra.databaseType;
   return column;
 }
@@ -190,6 +192,7 @@ export function describeBreakout(named: ResolvedNamed): QueryColumn {
       display: column?.display,
       exactGrouping: plain ? through?.exactGrouping : undefined,
       keyReading: plain ? through?.keyReading : undefined,
+      keyForm: plain ? through?.keyForm : undefined,
       databaseType: plain ? through?.databaseType : undefined,
       calculated: !column || through?.calculated,
     },
@@ -278,6 +281,7 @@ export function describeField(
         display: column.display,
         exactGrouping: through?.exactGrouping,
         keyReading: through?.keyReading,
+        keyForm: through?.keyForm,
         databaseType: through?.databaseType,
         calculated: through?.calculated,
       },
@@ -365,24 +369,39 @@ export function loadedColumns(
   loaded: readonly { databaseType: string; time?: ColumnDecoding["time"] }[],
   source: TransferSource & {
     exactTextGrouping?: true | undefined;
-    kept?: readonly { transferCheck?: string }[] | "estimate" | undefined;
+    kept?:
+      | readonly { transferCheck?: string; spelling?: string; lossy?: boolean }[]
+      | "estimate"
+      | undefined;
   },
 ): QueryColumn[] {
   return columns.map((column, i) => {
     const rule = transferRule(column, source);
+    const kept = source.kept === "estimate" ? undefined : source.kept?.[i];
+    const lost = kept?.lossy === true;
     const exact =
-      rule === true ||
-      (typeof rule === "string" &&
-        (source.kept === "estimate" || source.kept?.[i]?.transferCheck === rule));
+      !lost &&
+      (rule === true ||
+        (typeof rule === "string" && (source.kept === "estimate" || kept?.transferCheck === rule)));
     // The same instant can have different stored encodings. Even two
     // lossless readings must agree on that encoding before a join.
     const keyReading =
       (column.baseType === "datetime" || loaded[i]?.time === "instant") && typeof rule === "string"
         ? rule
         : undefined;
+    const origin = column.field;
+    const storage =
+      keyReading && origin
+        ? source.table(origin)?.columns.find((info) => info.name === origin.column)?.temporalStorage
+        : undefined;
+    const keyForm: NonNullable<QueryColumn["keyForm"]> = {};
+    if (storage) keyForm.storage = storage;
+    if (kept?.spelling !== undefined) keyForm.spelling = kept.spelling;
+    if (lost) keyForm.lost = true;
     return {
       ...column,
       ...(keyReading ? { keyReading } : {}),
+      ...(Object.keys(keyForm).length ? { keyForm } : {}),
       exactGrouping: exact && column.baseType === "string" ? source.exactTextGrouping : undefined,
       databaseType: exact ? loaded[i]?.databaseType : undefined,
     };

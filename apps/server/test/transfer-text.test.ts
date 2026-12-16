@@ -117,6 +117,71 @@ it.runIf(hasPostgres)(
 );
 
 it.runIf(hasPostgres)(
+  "refuses a lost PostgreSQL day in either era, retaining local labels",
+  async () => {
+    const database = await freshDatabase();
+    const server = await createTestServer({ engines: builtinEngines() });
+    try {
+      const client = new pg.Client({ connectionString: database.url });
+      await client.connect();
+      try {
+        await client.query("CREATE TABLE days (id integer, future date, ancient date, label text)");
+        await client.query("INSERT INTO days VALUES ($1,$2,$3,$4)", [
+          1,
+          "10000-01-01",
+          "0001-01-01 BC",
+          "same",
+        ]);
+      } finally {
+        await client.end();
+      }
+      const admin = await server.setupAdmin();
+      const a = await addPostgres(admin, database.url, "A"),
+        b = await addPostgres(admin, database.url, "B");
+      await server.services.jobs.runDue();
+      const table = { type: "table", schema: "public", table: "days" } as const;
+      for (const field of ["future", "ancient"]) {
+        const query: StructuredQuery = {
+          type: "structured",
+          version: 1,
+          datasourceId: a,
+          source: table,
+          options: { timeZone: "UTC" },
+          stages: [
+            {
+              fields: [col(field), col("label", { join: "m" })],
+              joins: [
+                {
+                  strategy: "left",
+                  alias: "m",
+                  source: table,
+                  on: call("=", [col(field), col(field, { join: "m" })]),
+                },
+              ],
+            },
+          ],
+        };
+        const local = await runResult(admin, runRoutes.adHoc, { body: { query } });
+        expect(local.data).toEqual([[expect.any(Number)], ["same"]]);
+      }
+      const days = { schema: "public", table: "days" };
+      await checkTransfer(
+        admin,
+        { ...days, datasourceId: a },
+        { ...days, datasourceId: b },
+        ["future", "ancient"],
+        null,
+        /cannot be matched exactly.*stored/i,
+      );
+    } finally {
+      await server.stop();
+      await database.drop();
+    }
+  },
+  60000,
+);
+
+it.runIf(hasPostgres)(
   "refuses distinct SQL_ASCII bytes that decode alike while keeping ordinary codes",
   async () => {
     const database = await freshDatabase("SQL_ASCII");
@@ -150,7 +215,14 @@ INSERT INTO clean VALUES (1,'GB','alice@demo.example','f9e87800-683f-4b28-9733-8
         ["match"],
       );
       await checkTransfer(admin, refs, dest, ["good"], ["match"]);
-      await checkTransfer(admin, refs, dest, ["k"], null, /data source could not run/i);
+      await checkTransfer(
+        admin,
+        refs,
+        dest,
+        ["k"],
+        null,
+        /invalid.*(encoding|utf-?8)|encoding.*(fix|check)/i,
+      );
     } finally {
       await server.stop();
       await database.drop();

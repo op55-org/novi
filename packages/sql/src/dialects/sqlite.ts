@@ -1,5 +1,5 @@
 import type { TimeUnit } from "@novi/core";
-import { RESULT_READERS, SQLITE_FUNCTIONS } from "@novi/core";
+import { formatLocal, parseIsoText, RESULT_READERS, SQLITE_FUNCTIONS } from "@novi/core";
 import { binWriter, likePattern, roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
 import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
@@ -54,6 +54,29 @@ const epochKey = {
 
 function checkedText(value: Sql) {
   return sql`CASE WHEN CAST(NOVI_KEY_TEXT(${value}) AS BLOB) IS CAST(${value} AS BLOB) THEN ${value} ELSE ZEROBLOB(${param(0, "integer")}) END`;
+}
+
+// Separator, precision and zone are part of the key. With those fixed
+// the instant identifies the original text, except at a skipped hour.
+function isoKey(value: unknown, sourceZone: string) {
+  if (typeof value !== "string") return false;
+  const parts = /^\d{4}-\d\d-\d\d([T ])\d\d:\d\d:\d\d(?:\.(\d{1,3}))?(Z|[+-]\d\d:\d\d)?$/.exec(
+    value,
+  );
+  if (!parts) return false;
+  const instant = parseIsoText(value, sourceZone);
+  if (instant === null) return false;
+  const [, separator, fraction = "", zone] = parts;
+  if (
+    !zone &&
+    formatLocal(instant, sourceZone) !==
+      `${value.slice(0, 19).replace(" ", "T")}.${fraction.padEnd(3, "0")}`
+  )
+    return false;
+  return {
+    value: instant,
+    spelling: `${separator}${fraction.length}:${zone ?? `local:${sourceZone}`}`,
+  };
 }
 
 const integer = (value: Sql): Sql => sql`CAST(${value} AS INTEGER)`;
@@ -360,13 +383,9 @@ export const sqlite: Dialect = {
   transferChecks: {
     "epoch-ms": epochKey,
     "epoch-seconds": epochKey,
-    "iso-utc-ms": {
+    "iso-instant": {
       project: (_, stored) => checkedText(stored),
-      accepts: (value) =>
-        typeof value === "string" &&
-        /^\d{4}-/.test(value) &&
-        Number.isFinite(Date.parse(value)) &&
-        new Date(value).toISOString() === value,
+      accepts: isoKey,
     },
     "whole-numbers": {
       accepts: (value) =>
@@ -380,10 +399,15 @@ export const sqlite: Dialect = {
       project: checkedText,
       accepts: (value) => typeof value === "string",
     },
-    day: {
+    "calendar-day": {
       // The displayed day has already lost any time of day.
       project: (_, stored) => checkedText(stored),
-      accepts: (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value),
+      accepts: (value) => {
+        if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}(?:[T ]00:00:00)?$/.test(value))
+          return false;
+        const day = value.slice(0, 10);
+        return parseIsoText(day, "UTC") !== null && { value: day, spelling: value.slice(10) };
+      },
     },
   },
   keyTypes: [
@@ -398,7 +422,7 @@ export const sqlite: Dialect = {
     {
       baseType: "string",
       keepsKeyOnTransfer: "text",
-      timeChecks: { "iso-text": "iso-utc-ms" },
+      timeChecks: { "iso-text": "iso-instant" },
       pattern: ".*(?:CHAR|TEXT|CLOB).*",
       group: "text",
       text: true,
@@ -413,7 +437,7 @@ export const sqlite: Dialect = {
     },
     {
       baseType: "date",
-      keepsKeyOnTransfer: "day",
+      keepsKeyOnTransfer: "calendar-day",
       pattern: "TEXT",
       group: "day",
       losesKeyOnGrouping: true,
@@ -421,7 +445,7 @@ export const sqlite: Dialect = {
     // ISO text can contain a time after its date. A day groups all of those readings.
     {
       baseType: "date",
-      keepsKeyOnTransfer: "day",
+      keepsKeyOnTransfer: "calendar-day",
       pattern: "DATE",
       timeChecks: epochChecks,
       group: "day",
@@ -431,7 +455,7 @@ export const sqlite: Dialect = {
       baseType: "datetime",
       pattern: "DATETIME|TIMESTAMP",
       group: "datetime",
-      timeChecks: { ...epochChecks, "iso-text": "iso-utc-ms" },
+      timeChecks: { ...epochChecks, "iso-text": "iso-instant" },
       losesKeyOnGrouping: true,
     },
   ],

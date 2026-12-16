@@ -38,7 +38,7 @@ import {
   type FunctionRegistry,
   paramAt,
 } from "./functions/registry.ts";
-import { joinColumn, joinFits, keyField, keyMatch, LINK_UNAVAILABLE } from "./keys.ts";
+import { joinColumn, joinFits, joinRefusal, keyField, keyMatch, LINK_UNAVAILABLE } from "./keys.ts";
 import { repeatedRows } from "./repeats.ts";
 import type {
   Binning,
@@ -933,7 +933,7 @@ class Resolver {
           this.report(
             path,
             "type-mismatch",
-            `${columnLabel(a.column)} and ${columnLabel(b.column)} cannot be matched exactly. Convert one side in a custom column before joining.`,
+            joinRefusal(left, right, columnLabel(a.column), columnLabel(b.column)),
           );
         }
         keyPair = [left, right];

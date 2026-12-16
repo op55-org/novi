@@ -447,7 +447,7 @@
       {
         "baseType": "string",
         "keepsKeyOnTransfer": "text",
-        "timeChecks": { "iso-text": "iso-utc-ms" },
+        "timeChecks": { "iso-text": "iso-instant" },
         "pattern": ".*(?:CHAR|TEXT|CLOB).*",
         "group": "text",
         "text": true,
@@ -462,14 +462,14 @@
       },
       {
         "baseType": "date",
-        "keepsKeyOnTransfer": "day",
+        "keepsKeyOnTransfer": "calendar-day",
         "pattern": "TEXT",
         "group": "day",
         "losesKeyOnGrouping": true
       },
       {
         "baseType": "date",
-        "keepsKeyOnTransfer": "day",
+        "keepsKeyOnTransfer": "calendar-day",
         "pattern": "DATE",
         "timeChecks": { "epoch-ms": "epoch-ms", "epoch-seconds": "epoch-seconds" },
         "group": "day",
@@ -482,7 +482,7 @@
         "timeChecks": {
           "epoch-ms": "epoch-ms",
           "epoch-seconds": "epoch-seconds",
-          "iso-text": "iso-utc-ms"
+          "iso-text": "iso-instant"
         },
         "losesKeyOnGrouping": true
       }

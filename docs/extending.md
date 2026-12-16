@@ -1396,12 +1396,23 @@ stored key the same way.
 The collector calls `accepts` for each non-null value of each requested
 key on the ordinary read. If decoding itself can merge two keys, supply
 `project` to preserve the evidence in that output of the same statement,
-and `decode` if the evidence needs removing. Preserve nulls. Test a
+and `decode` if the evidence needs removing. If equality depends on a
+single representation, `accepts` can return the value to keep and a
+`spelling` identifying its format. Each present value on both sides
+must use that same spelling. Preserve nulls. Test a
 genuine replacement character, invalid bytes that decode alike and an
 embedded zero. For dynamic SQL outputs supply `nativeColumns.checkValue`
 and `checkedTransfer`, preserving bytes until they have been checked.
 A combining engine supplies `Combiner.inputType` for the estimate and
 reports physical types on loading.
+
+SQLite accepts a day as `YYYY-MM-DD` or with a fixed ` 00:00:00` or
+`T00:00:00` suffix. For an ISO instant it accepts a date followed by
+`T` or a space, hours, minutes and seconds, optionally one to three
+fractional digits, then `Z`, a signed `HH:MM` offset or no offset.
+Both inputs must agree on the separator, number of digits and offset
+or source zone. A local time skipped by a clock change is refused.
+Values written differently can describe the same instant.
 
 Test both directions directly, through a saved target, through a saved
 combined question, in a subsequent join on its answer and back to

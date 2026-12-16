@@ -338,6 +338,12 @@ export class WirePool {
         code,
         ...(Number.isSafeInteger(at) && at >= 1 ? { position: { at, unit: "character" } } : {}),
       });
+      if (code === "22021")
+        return new NoviError(
+          "query-failed",
+          "The database found an invalid text encoding. Check the stored text and the data source’s encoding before running the query again.",
+          { details: failure.details },
+        );
       // A stale type can invalidate a comparison or a collation. These
       // codes can also mean a hand-written expression is ill-typed.
       if (code === "42883" || code === "42804")

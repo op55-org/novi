@@ -27,7 +27,7 @@ export async function checkTransfer(
   second: Endpoint,
   fields: readonly string[],
   labels: readonly string[] | null,
-  refusal = /cannot be matched exactly.*convert/i,
+  refusal = /cannot be matched exactly.*stored values.*(left|right).*source/i,
 ) {
   const save = async (name: string, query: Query) => {
     const { id } = await admin.ok(questionRoutes.create, {

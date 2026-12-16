@@ -3611,20 +3611,20 @@ lose information the same statement supplies evidence before that loss.
 DuckDB reads VARCHAR bytes with a decoder that keeps a leading U+FEFF,
 including when reading from the combining database.
 SQLite checks text against the original bytes, flags for 0 or 1, days
-for a date alone and integers for whole numbers. Counts of seconds and
+for a date alone or a fixed midnight suffix and integers for whole numbers. Counts of seconds and
 milliseconds must be whole. A DATE column set to read those counts
 supplies an instant, even when the counts include a time of day.
-An ISO instant must be written in UTC with three fractional digits and
-a trailing Z. Different readings cannot be compared as stored keys.
+Both inputs must use one [time format](extending.md#stored-column-comparisons)
+throughout so an equal reading identifies exactly one stored spelling.
 MariaDB checks the number behind a flag.
 ClickHouse marks valid UTF-8 before converting its answer to JSON so
 malformed bytes cannot pass as a real replacement character. The mark
 is removed before counting the input's bytes.
 
 A verdict belongs to one column of one input. The ordered checks are
-part of the statement cache key. A failed or absent check leaves the
-column without an exact key type. Choose a conversion in a custom
-column to compare its converted values.
+part of the statement cache key. A failed or absent required check
+leaves the column without an exact key type. A value lost during loading
+also ends the guarantee, even for a type that needs no check.
 
 The rest is resolved and compiled again using the loaded types and the
 combining engine's comparison groups. The same checks apply through

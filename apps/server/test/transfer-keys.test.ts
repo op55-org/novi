@@ -196,7 +196,7 @@ it("matches a time read whole by its configured reader", async () => {
     ],
   };
   expect((await runError(admin, runRoutes.adHoc, { body: { query } })).message).toMatch(
-    /cannot be matched exactly/i,
+    /cannot be matched exactly.*seconds.*milliseconds/i,
   );
 }, 60000);
 
@@ -236,5 +236,6 @@ it("carries the source check through an identity column after combining", async 
   const good = await runResult(admin, runRoutes.adHoc, { body: { query: query("clean") } });
   expect(good.data.at(-1)).toEqual(["exact"]);
   const rejected = await runError(admin, runRoutes.adHoc, { body: { query: query("bad") } });
-  expect(rejected.message).toMatch(/cannot be matched exactly/);
+  expect(rejected.message).toMatch(/cannot be matched exactly.*(stored|read|load)/i);
+  expect(rejected.message).not.toMatch(/convert one side/i);
 });
