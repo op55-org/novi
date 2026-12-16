@@ -1,6 +1,6 @@
 import { DatabaseSync, type StatementColumnMetadata } from "node:sqlite";
 import { NoviError, SQL_LANGUAGE, SQLITE_FUNCTIONS } from "@novi/core/engine";
-import { ByteMeter } from "../../batch-bytes.ts";
+import { ByteMeter, isOversize } from "../../batch-bytes.ts";
 import { errorField, notReadOnly, queryFailed, unavailable } from "../../errors.ts";
 import { serveDriver } from "../../host/serve.ts";
 import { BatchStream, COMPLETE, RunControl, stoppedError } from "../../run-control.ts";
@@ -352,7 +352,10 @@ function checkNumbers(columns: RunColumn[], rows: DriverValue[][]) {
     if (type !== "integer" && type !== "float" && type !== "decimal") continue;
     const expected = type === "decimal" ? "float" : type;
     for (const row of rows) {
-      if (SQLITE_FUNCTIONS.mismatch(row[index], expected) !== null)
+      const value = row[index] ?? null;
+      // A row the run had no room for arrives as its size alone, and the rows end on it.
+      if (isOversize(value)) continue;
+      if (SQLITE_FUNCTIONS.mismatch(value, expected) !== null)
         throw new NoviError(
           "invalid-query",
           `“${column.name}” contains a value that does not fit its numeric type. Check the values or convert the column to text in the SQL question.`,
