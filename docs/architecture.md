@@ -6392,7 +6392,8 @@ answers any request. In order:
 
 1. Agents turned off: the path, and its metadata, answer as paths that do
    not exist (`404`).
-2. A body over 1 MB: `413`. An `Origin` that is not the site's own: `403`.
+2. A declared length over 1 MiB gets `413`. An `Origin` other than the
+   site's own gets `403`.
 3. A bearer token, read apart from sessions: the session cookie is never
    read here, and a bearer token is never read on `/api`. None: `401`
    with `WWW-Authenticate: Bearer resource_metadata="…"`. One that is not a
@@ -6403,8 +6404,9 @@ answers any request. In order:
    /64), and a live token is never refused by that limit.
 4. The request counts against the [requests a minute](#requests-a-minute):
    past them, `429`, before the body is read. A token's bodies are read
-   at most 8 at once on a server (`429` past them), and a body must
-   arrive within the server's bound on a request (30 seconds, `408`).
+   at most 8 at once on a server (`429` past them). The reader refuses
+   a body as soon as it passes 1 MiB (`413`). The whole request must
+   arrive within 30 seconds (`408`).
 5. One JSON-RPC message: a batch (a JSON array) is refused whole with
    `400`, as every revision served says a POST's body is a single
    message. A request without `MCP-Protocol-Version` is refused with
@@ -6459,7 +6461,8 @@ logged by its kind alone.
 | --- | --- |
 | SQL injection | The compiler quotes every identifier and binds every value; uploaded table and column names use the copy store’s quoted identifiers; native tags bind as parameters. The one name written as a literal is a time zone on InfluxDB, whose SQL takes a zone in no parameter: what is written is the name from Node's own list of zones that the zone resolves to, as a function's unit is a word Novi holds, never the text supplied, and is checked again to be of letters, digits, `/`, `_`, `+`, and `-`. |
 | Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
-| Requests that never finish arriving | Node's HTTP server answers `408` and closes a request whose headers have not arrived in 15 seconds, or whose whole (body included) has not in 30, checked each second, on every route; the server reads such a request as refused (`http/body.ts`), never as its own fault, so stalling fills no error log; the API's bodies are at most 4 MB, which arrive in that time over any link of 1.1 Mbit/s or more, and [uploaded files](#uploaded-files) arrive in parts of at most that size. A token holds at most 8 bodies being read at once on a server (`429` past them). Answers are not bounded so: a run streams as long as it runs. |
+| Large request bodies | `http/body.ts` checks the declared length without opening the stream. After the route checks the required session, administrator access or bearer, one reader counts bytes before decoding JSON, parsing a form or writing a file. Public API routes take at most 64 KiB, `/unsubscribe` 4 KiB, `/mcp` 1 MiB and signed-in API routes 4 MiB. Each [upload part](#uploaded-files) must declare and deliver its reserved size, at most 4 MiB. An early answer closes the connection if the request is still arriving. |
+| Requests that never finish arriving | Node checks every second and answers `408` if the headers have not arrived in 15 seconds or the whole request in 30. An interrupted read is a refusal and fills no error log. These limits cover arrival only. A run streams as long as it runs. Limit open connections per address [at the proxy](running.md#behind-a-proxy). |
 | Learning of a data source or table from its id | Access is decided before either is looked for: one that is not there and one the person (or the token) may not use answer alike, in the pipeline, the tables' metadata, and the tools. |
 | Learning of what one may not see from a list | Lists hold only what the person may see, decided in their statements and judged again after reading; a part holds the next things they may see and gives a cursor only when another follows, so what it holds and where it stops depend on nothing else; a cursor is sealed with the installation's key, padded to one length, and bound to its list and its person. |
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
@@ -6501,7 +6504,8 @@ as another failed card. Visitors see neither SQL diagnostics nor technical
 details of chart failures. See [operating limits](running.md#public-links).
 
 The API ignores cookies. A POST needs the site's origin and request header
-and takes at most 64 KiB. No CORS preflight is granted. A visitor can
+and takes at most 64 KiB. Novi checks the link before reading the body
+and again before loading the published copy. No CORS preflight is granted. A visitor can
 supply filter values only, never SQL, a query, wiring or a table window.
 The page and data responses use `Cache-Control: no-store` to keep private
 answers out of browser and proxy caches, `X-Robots-Tag: noindex, nofollow`

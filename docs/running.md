@@ -1986,6 +1986,11 @@ terminates TLS in front of it.
   anything at a trusted address can claim to be any address.
 - Publish Novi's own port only where the proxy can reach it, so nothing
   goes around the proxy.
+- Limit how many connections one client address may keep open at the
+  proxy. Novi sets no such limit. It allows 15 seconds for headers and
+  30 seconds in all for the request to arrive. It limits each body as it
+  arrives to 64 KiB on public API routes, 4 KiB on `/unsubscribe`, 1 MiB
+  on `/mcp`, and 4 MiB on signed-in API routes, including each upload part.
 - Do not buffer responses under `/api/`: a running question answers as a
   stream, a line at a time. Novi sends a line every few seconds while a
   database works, so an idle timeout of a minute or more is enough.

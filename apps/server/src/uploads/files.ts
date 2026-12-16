@@ -17,6 +17,7 @@ import type { Executor } from "../db/database.ts";
 import { DB_NOW, interval } from "../db/now.ts";
 import { dataSources, syncedCopies, uploadSettings, uploads } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
+import { readBody } from "../http/body.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { readInstanceSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
@@ -213,7 +214,7 @@ export async function part(
   user: UserSubject,
   id: string,
   index: number,
-  { body, headers }: Pick<Request, "body" | "headers">,
+  request: Pick<Request, "body" | "headers">,
   held?: (bytes: number) => void,
 ) {
   await requireUpload(services.db, user);
@@ -221,12 +222,8 @@ export async function part(
   const size = partSize(row.size, index);
   const wrong = () =>
     new NoviError("invalid-request", "Send this part again with the expected size, at most 4 MB.");
-  if (
-    !body ||
-    !size ||
-    headers.has("transfer-encoding") ||
-    Number(headers.get("content-length")) !== size
-  )
+  const { headers } = request;
+  if (!size || headers.has("transfer-encoding") || Number(headers.get("content-length")) !== size)
     throw wrong();
   if (row.parts.includes(index)) return { received: received(row) };
   if (row.stage !== "sending") throw changed();
@@ -235,25 +232,21 @@ export async function part(
   const temp = temporary(services, id);
   try {
     const handle = await open(temp, "wx", 0o600);
-    const stream = body.getReader();
-    let length = 0;
     const digest = createHash("sha256");
     try {
-      for (;;) {
-        const { value, done } = await stream.read().catch(() => {
-          throw wrong();
-        });
-        if (done) break;
-        length += value.byteLength;
-        if (length > size) throw wrong();
-        held?.(value.byteLength);
-        digest.update(value);
-        await handle.writeFile(value);
-        held?.(0);
-      }
+      const length = await readBody(
+        request,
+        size,
+        async (value) => {
+          held?.(value.byteLength);
+          digest.update(value);
+          await handle.writeFile(value);
+          held?.(0);
+        },
+        wrong,
+      );
       if (length !== size) throw wrong();
     } finally {
-      stream.releaseLock();
       await handle.close();
     }
     return await transaction(
