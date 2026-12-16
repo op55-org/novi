@@ -202,6 +202,49 @@ forEachEngine(
 
 forEachEngine(
   ({ engines, it }) => {
+    it("checks the last millisecond of the result calendar before matching a date or time", async () => {
+      for (const engine of engines) {
+        for (const type of ["date", "timestamp", "timestamptz"]) {
+          const rows =
+            type === "date"
+              ? [
+                  [1, "275760-09-13"],
+                  [2, "275760-09-14"],
+                ]
+              : [
+                  [1, "275760-09-13 00:00:00.000999"],
+                  [2, "275760-09-13 00:00:00.001"],
+                ];
+          await engine.create(
+            "refs",
+            [
+              ["id", "integer"],
+              ["ref", type],
+            ],
+            rows,
+          );
+          await engine.create(
+            "targets",
+            [
+              ["label", "integer"],
+              ["code", type],
+            ],
+            rows,
+          );
+          for (const explicit of [false, true]) {
+            const request = lookup(engine, type === "date" ? "date" : "datetime", type, explicit);
+            expect.soft(await labels(engine, request), type).toEqual([
+              [1, 1],
+              [2, null],
+            ]);
+            expect.soft(request.text).toContain("ISFINITE");
+            expect.soft(request.text).not.toContain("275760");
+          }
+          await engine.raw("DROP TABLE refs", []);
+          await engine.raw("DROP TABLE targets", []);
+        }
+      }
+    });
     it("leaves equal missing dates and timestamps unmatched", async () => {
       for (const engine of engines) {
         for (const type of ["date", "timestamp", "timestamptz"]) {

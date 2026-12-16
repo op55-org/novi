@@ -25,7 +25,11 @@ import { runError, runEvents, runResult } from "./support/sample-world.ts";
 let world: CombinedWorld;
 beforeAll(async () => {
   world = await buildCombinedWorld({
-    ledgerSql: "CREATE TABLE items (id BIGINT); INSERT INTO items VALUES (9007199254740993);",
+    ledgerSql: `CREATE TABLE items (id BIGINT); INSERT INTO items VALUES (9007199254740993);
+CREATE TABLE dates(id INTEGER, day_key DATE, t TIMESTAMP, z TIMESTAMPTZ);
+INSERT INTO dates VALUES (1,'300000-01-01','290000-01-01','290000-01-01 00:00:00+00'),
+  (2,'2026-01-01','2026-01-01','2026-01-01 00:00:00+00'),
+  (3,'290001-01-01 (BC)','280001-01-01 (BC) 00:00:00','280001-01-01 (BC) 00:00:00+00');`,
     shopSql: `CREATE TABLE readings(code REAL,label TEXT, exact_code INTEGER); INSERT INTO readings VALUES (9007199254740992,'Neighbour',9007199254740992),(NULL,'Exact',9007199254740993);
 CREATE TABLE refs(id INTEGER PRIMARY KEY,flag BOOLEAN,d DATE,t TEXT,n INTEGER);
 CREATE TABLE dest(id INTEGER PRIMARY KEY,flag BOOLEAN,d DATE,t TEXT,n INTEGER,label TEXT);
@@ -572,4 +576,31 @@ it("resolves grouped keys again under the combining engine's grouping rules", as
   };
   const error = await runError(admin, runRoutes.adHoc, { body: { query, fresh: true } });
   expect(error.message).toMatch(/cannot be matched exactly/);
+});
+
+it("leaves finite DuckDB dates outside the result calendar unmatched", async () => {
+  for (const name of ["day_key", "t", "z"]) {
+    const query: StructuredQuery = {
+      ...world.table("ledger", "dates"),
+      stages: [
+        {
+          fields: [col(name), col("id", { join: "m" })],
+          joins: [
+            {
+              alias: "m",
+              strategy: "left",
+              source: { type: "table", schema: "main", table: "dates" },
+              on: call("=", [col(name), col(name, { join: "m" })]),
+            },
+          ],
+          orderBy: [{ by: col("id"), direction: "asc" }],
+        },
+      ],
+    };
+    const answer = await runResult(world.clients.admin, runRoutes.adHoc, { body: { query } });
+    expect.soft(answer.data, name).toEqual([
+      [null, expect.any(Number), null],
+      [null, 2, null],
+    ]);
+  }
 });

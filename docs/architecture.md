@@ -1295,8 +1295,8 @@ For raw calendar days and dates and times from SQL questions, the
 SQLite comparison calls the result reader with the report zone for
 days and the source zone for local times.
 Where equality makes one presence test enough, PostgreSQL can
-filter the target before merging. DuckDB checks whether a time is
-finite on the reference so it can probe the target's index. SQLite
+filter the target before merging. DuckDB checks finiteness and the
+readable calendar on the reference so it can probe the target's index. SQLite
 uses each field's time storage when checking a key. For example, a
 DATETIME field set to epoch milliseconds reads 1704067200000 as the
 start of 2024 in UTC. The comparison uses the stored number. SQLite

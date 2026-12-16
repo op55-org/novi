@@ -1,4 +1,4 @@
-import { RESULT_READERS } from "@novi/core";
+import { RESULT_READERS, readableCalendar } from "@novi/core";
 import {
   binWriter,
   quantileOf,
@@ -439,17 +439,21 @@ export const postgres: Dialect = {
       return sql`(${value} BETWEEN -${limit} AND ${limit})`;
     }
     if (base !== "date" && base !== "datetime") return;
-    // The earliest PostgreSQL day fits. Convert the upper bound into
-    // the column's clock: casting an arbitrary DATE to timestamp can
-    // itself overflow, and the collector cuts off sub-milliseconds.
-    const last = param(new Date(RESULT_READERS.EPOCH_LIMIT).toISOString().slice(1), "text");
-    const instant = sql`CAST(${last} AS timestamptz)`;
-    if (base === "date")
-      return sql`${value} <= CAST((${instant} AT TIME ZONE ${zone(settings.reportTimeZone)}) AS date)`;
+    // PostgreSQL's earliest day fits. Casting an arbitrary DATE to
+    // timestamp can overflow, so compare in the column's own type.
     const local =
       storage === "local" ||
       (!storage && !/timestamptz|with time zone/i.test(field.databaseType ?? ""));
-    const bound = local ? sql`(${instant} AT TIME ZONE ${zone(settings.sourceTimeZone)})` : instant;
+    const clock =
+      base === "date" ? settings.reportTimeZone : local ? settings.sourceTimeZone : "UTC";
+    const [, end] = readableCalendar(clock);
+    const last = new Date(end).toISOString().slice(1);
+    if (base === "date")
+      return sql`${value} <= CAST(${param(last.slice(0, last.indexOf("T")), "text")} AS date)`;
+    const bound = local
+      ? sql`CAST(${param(last.slice(0, -1), "text")} AS timestamp)`
+      : sql`CAST(${param(last, "text")} AS timestamptz)`;
+    // The result reader drops the digits past the millisecond.
     return sql`${value} < (${bound} + INTERVAL '1 millisecond')`;
   },
   // Check numeric promotions against the bound types. The table's row

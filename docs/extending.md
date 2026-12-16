@@ -1377,7 +1377,8 @@ join through a saved combined question and a subsequent grouping.
 
 Use `keyPresent` for values the result reader shows as missing. Reuse
 `time.read` with the field's storage and zone, and the limits and parsers
-in `RESULT_READERS`. Check both columns unless stored equality alone
+in `RESULT_READERS`. For times, `readableCalendar` gives the first and
+last millisecond a zone can read. Check both columns unless stored equality alone
 guarantees identical readings. Test the projected value beside its
 label in both directions, including malformed text, an out-of-range
 number and each storage choice on the same physical type.

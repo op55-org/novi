@@ -1,5 +1,5 @@
 import type { TimeUnit } from "@novi/core";
-import { DUCKDB_KEY_TYPES } from "@novi/core";
+import { DUCKDB_KEY_TYPES, readableCalendar } from "@novi/core";
 import {
   binWriter,
   quantileOf,
@@ -335,7 +335,7 @@ function storedText(column: Sql, databaseType: string): StoredText | undefined {
 }
 
 /** The type a time of the kind `value` holds is, as `TimeDialect.exactTime` reads it back. */
-function timeTypeOf(value: Compiled): string {
+function timeTypeOf(value: Pick<Compiled, "time" | "databaseType">): string {
   const type = value.databaseType?.toUpperCase();
   if (type !== undefined) {
     if (/WITH TIME ZONE|^TIMESTAMPTZ|^TIMESTAMP_TZ/.test(type)) return "TIMESTAMPTZ";
@@ -519,12 +519,48 @@ export const duckdb: Dialect = {
       );
     return sql`(typeof(${left}) = ${name(field.databaseType)} AND typeof(${right}) = ${name(key.databaseType)})`;
   },
-  // An isfinite filter on the target prevents an indexed time probe.
-  // Equal stored times are either both finite or both missing.
+  // A filter on the target prevents an indexed time probe. Check
+  // finiteness here so the default stored reader leaves the target bare.
   keyEquality: (left, right, field) =>
     field === "datetime" || field === "date"
       ? sql`((${left} = ${right}) AND ISFINITE(${left}))`
       : undefined,
+  keyPresent(value, field, settings, side) {
+    // Each accepted pair uses the same clock and precision. Filtering
+    // only the reference keeps the target available for an indexed probe.
+    if (side === "target" || (field.baseType !== "datetime" && field.baseType !== "date")) return;
+    const type = timeTypeOf({
+      databaseType: field.databaseType ?? undefined,
+      time: field.baseType === "date" ? "date" : "source-local",
+    });
+    // Every finite nanosecond timestamp fits the result calendar.
+    if (type === "TIMESTAMP_NS") return;
+    const zone =
+      type === "DATE"
+        ? settings.reportTimeZone
+        : type === "TIMESTAMPTZ"
+          ? "UTC"
+          : settings.sourceTimeZone;
+    const [first, last] = readableCalendar(zone);
+    const unit = type === "DATE" ? 86_400_000 : type === "TIMESTAMP_S" ? 1000 : 1;
+    const bound = (at: number) => {
+      const iso = new Date(at).toISOString().replace(/^\+/, "");
+      const text =
+        type === "DATE"
+          ? iso.slice(0, iso.indexOf("T"))
+          : type === "TIMESTAMPTZ"
+            ? iso
+            : iso.slice(0, -1);
+      return sql`CAST(${param(text, "text")} AS ${raw(type)})`;
+    };
+    const lower = bound(Math.ceil(first / unit) * unit);
+    const upper = bound(Math.floor(last / unit) * unit);
+    const end =
+      type === "TIMESTAMPTZ" || type === "TIMESTAMP"
+        ? sql`${value} < (${upper} + INTERVAL '1 millisecond')`
+        : sql`${value} <= ${upper}`;
+    return sql`(${value} >= ${lower} AND ${end})`;
+  },
   keyText: (left, right) => sql`${left} COLLATE "binary" = ${right} COLLATE "binary"`,
   textOrderTotal: true,
   // A blob compares by its bytes; a cast to text keeps a column's collation (`NOCASE`, `NFC`).

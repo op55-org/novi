@@ -62,8 +62,8 @@ export class Statement {
     const present = this.dialect.keyPresent;
     if (present) {
       for (const check of [
-        present(left, field, this.settings),
-        present(right, key, this.settings),
+        present(left, field, this.settings, "reference"),
+        present(right, key, this.settings, "target"),
       ]) {
         if (check) equal = sql`(${equal} AND ${check})`;
       }

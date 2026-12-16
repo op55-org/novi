@@ -1,4 +1,5 @@
 import type { DateRange } from "./query.ts";
+import { RESULT_READERS } from "./result-readers.ts";
 import type { TimeUnit, WeekStart } from "./types.ts";
 import { type WallClockReading, type ZonedParts, zoneClock } from "./zone-clock.ts";
 
@@ -36,6 +37,33 @@ export function zoneOffset(epochMs: number, timeZone: string): number {
  */
 export function zonedToEpoch(parts: WallClockReading, timeZone: string): number {
   return clock.zonedToEpoch(parts, timeZone);
+}
+
+const calendarLimits = new Map<string, readonly [number, number]>();
+/**
+ * First and last wall-clock milliseconds the result reader can turn
+ * into instants. Near either edge of Date's calendar even a valid
+ * reading can be missing because the zone needs the offsets on nearby
+ * days. Ask the same clock once per zone, independent of database tzdata.
+ */
+export function readableCalendar(timeZone: string): readonly [number, number] {
+  const known = calendarLimits.get(timeZone);
+  if (known) return known;
+  const edge = (sign: 1 | -1) => {
+    let low = 0,
+      high = RESULT_READERS.EPOCH_LIMIT;
+    if (timeZone === "UTC") return sign * high;
+    while (low < high) {
+      const mid = low + Math.ceil((high - low) / 2);
+      const at = clock.fromWall(mid * sign, timeZone);
+      if (Math.abs(at) <= RESULT_READERS.EPOCH_LIMIT) low = mid;
+      else high = mid - 1;
+    }
+    return sign * low;
+  };
+  const pair = [edge(-1), edge(1)] as const;
+  calendarLimits.set(timeZone, pair);
+  return pair;
 }
 
 const positiveModulo = (value: number, by: number): number => ((value % by) + by) % by;

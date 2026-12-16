@@ -38,7 +38,9 @@ CREATE TABLE others AS SELECT * FROM shifted;
 CREATE TABLE refs(id integer, day date,tm timestamp,stamp timestamptz, amount numeric);
 INSERT INTO refs VALUES (1,'300000-01-01','290000-01-01','290000-01-01 00:00:00+00','1e400'),
 (2,'2025-01-01','2025-01-01','2025-01-01 00:00:00+00',42),
-(3,null,null,null,'1e309'), (4,null,null,null,1.0);
+(3,null,null,null,'1e309'), (4,null,null,null,1.0),
+(5,'275760-09-13','275760-09-12 12:00','275760-09-13 00:00:00.000999+00',null),
+(6,'275760-09-14','275760-09-11 12:00','275760-09-13 00:00:00.001+00',null);
 CREATE TABLE targets AS SELECT * FROM refs;
 UPDATE targets SET amount=1::numeric(500,410) WHERE id=4`);
       } finally {
@@ -58,7 +60,7 @@ UPDATE targets SET amount=1::numeric(500,410) WHERE id=4`);
             password: decodeURIComponent(url.password),
             tls: "disable",
           },
-          timeZone: null,
+          timeZone: "America/New_York",
           access: "none",
           profiling: false,
         },
@@ -292,11 +294,13 @@ async function checkReaders(admin: TestClient, datasourceId: string) {
         expect.soft(result.data, `${table}.${name}`).toEqual([
           [
             null,
-            name === "amount" ? 42 : Date.UTC(2025, 0, 1),
+            name === "amount" ? 42 : Date.UTC(2025, 0, 1, name === "tm" || name === "day" ? 5 : 0),
             null,
             name === "amount" && table === "refs" ? 1 : null,
+            name === "stamp" ? 8.64e15 : null,
+            name === "tm" ? expect.any(Number) : null,
           ],
-          [null, 2, null, null],
+          [null, 2, null, null, name === "stamp" ? 5 : null, name === "tm" ? 6 : null],
         ]);
       }
     }
