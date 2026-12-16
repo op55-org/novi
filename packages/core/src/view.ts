@@ -249,3 +249,115 @@ export const pivotColumns = {
   cell: (key: number, measure: number) => `__c${key}_${measure}`,
   total: (measure: number) => `__t${measure}`,
 };
+
+const NUMBERS: ReadonlySet<BaseType> = new Set(["integer", "float", "decimal"]);
+
+/** Whether an aggregate's function applies to a column of the answer. */
+export function viewAggregates(
+  fn: ViewAggregateFunction,
+  column: Pick<QueryColumn, "baseType" | "name" | "kind" | "additive">,
+): boolean {
+  if (!identifierSchema.safeParse(column.name).success) return false;
+  switch (fn) {
+    case "count":
+      return true;
+    case "sum":
+      // A question's own measure totals only where its values add up.
+      return (
+        NUMBERS.has(column.baseType) && (column.kind !== "aggregation" || column.additive === true)
+      );
+    case "avg":
+      return NUMBERS.has(column.baseType);
+    case "only":
+    case "min":
+    case "max":
+      return (
+        NUMBERS.has(column.baseType) || column.baseType === "date" || column.baseType === "datetime"
+      );
+  }
+}
+
+/** Names a view may not give its aggregates: those of the window's own columns. */
+const OWN = /^__/;
+
+/**
+ * What is wrong with a view of an answer with these columns, if anything:
+ * every column it names must be one of them, of a type that does what the
+ * view asks of it, and its aggregates' names must be its own and unique.
+ */
+export function viewColumnProblem(view: TableView, columns: readonly QueryColumn[]): string | null {
+  const byName = new Map(columns.map((column) => [column.name, column]));
+  const missing = (name: string) =>
+    `This table has no column “${name}”. Reload the page to see its columns.`;
+  for (const key of view.sort) {
+    const column = byName.get(key.column);
+    if (!column) return missing(key.column);
+    if (!viewSorts(column)) return `“${column.displayName}” cannot be sorted in the database.`;
+  }
+  const aggregates = (list: readonly ViewAggregate[]): string | null => {
+    const names = new Set<string>();
+    for (const aggregate of list) {
+      if (OWN.test(aggregate.name) || names.has(aggregate.name))
+        return `The total “${aggregate.name}” is named twice or wrongly.`;
+      names.add(aggregate.name);
+      if (aggregate.of.kind === "rows") continue;
+      const column = byName.get(aggregate.of.column);
+      if (!column) return missing(aggregate.of.column);
+      if (
+        (aggregate.of.function === "only" && !view.pivot) ||
+        !viewAggregates(aggregate.of.function, column)
+      )
+        return `“${column.displayName}” cannot be totalled that way (${aggregate.of.function}).`;
+    }
+    return null;
+  };
+  if (view.pivot) {
+    const { by, across, aggregates: cells, sort, totals } = view.pivot;
+    if (
+      view.groups ||
+      view.totals ||
+      view.sort.length ||
+      by.length !== 1 ||
+      by[0]?.column === across.column
+    )
+      return "Choose one column down and a different one across.";
+    for (const grouping of [...by, across]) {
+      const column = byName.get(grouping.column);
+      if (!column) return missing(grouping.column);
+      if (!viewSorts(column)) return `“${column.displayName}” cannot group this pivot.`;
+    }
+    const problem = aggregates(cells);
+    if (problem) return problem;
+    const named = new Set(cells.map((each) => each.name));
+    for (const { by: key } of sort) {
+      if (key.kind === "grouping" && key.column !== by[0]?.column) return missing(key.column);
+      if (key.kind !== "grouping" && !named.has(key.name)) return missing(key.name);
+    }
+    if (
+      (totals.row || totals.columns) &&
+      cells.some(({ of }) => of.kind === "column" && of.function === "only")
+    )
+      return "Leave totals off when values do not add up.";
+  }
+  if (view.groups) {
+    const levels = new Set<string>();
+    for (const grouping of view.groups.by) {
+      const column = byName.get(grouping.column);
+      if (!column) return missing(grouping.column);
+      if (!viewGroups(column))
+        return column.baseType === "datetime"
+          ? `“${column.displayName}” is a time: group it by a period in the question instead.`
+          : `“${column.displayName}” cannot be grouped in the database.`;
+      if (levels.has(grouping.column)) return `“${column.displayName}” groups the table twice.`;
+      levels.add(grouping.column);
+    }
+    const problem = aggregates(view.groups.aggregates);
+    if (problem) return problem;
+    const named = new Set(view.groups.aggregates.map((aggregate) => aggregate.name));
+    for (const key of view.groups.sort) {
+      if (key.by.kind === "grouping" && !levels.has(key.by.column)) return missing(key.by.column);
+      if (key.by.kind === "aggregate" && !named.has(key.by.name)) return missing(key.by.name);
+    }
+  }
+  return aggregates(view.totals ?? []);
+}

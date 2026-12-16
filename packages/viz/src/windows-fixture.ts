@@ -10,6 +10,7 @@ import {
   type ViewAggregate,
   type ViewGroupValue,
   type ViewWindowAnswer,
+  viewColumnProblem,
   viewWindowSchema,
 } from "@novi/core";
 import { compareDigits, digitsOf, sumDigits } from "./exact.ts";
@@ -247,21 +248,12 @@ export class WindowsFixture {
       (window.skip !== 0 || window.limit + window.keys.length !== pivot.maxKeys)
     )
       throw bad();
-    if (
-      (pivot.totals.row || pivot.totals.columns) &&
-      pivot.aggregates.some((a) => a.of.kind === "column" && a.of.function === "only")
-    )
-      throw bad();
+    const problem = viewColumnProblem(view, this.columns);
+    if (problem !== null) throw new NoviError("invalid-request", problem);
     const keys = window.keys;
     const down = pivot.by[0]?.column ?? "";
     const across = pivot.across.column;
     const columns = new Map(this.columns.map((c) => [c.name, c]));
-    if (
-      !columns.has(down) ||
-      !columns.has(across) ||
-      pivot.aggregates.some((a) => a.of.kind === "column" && !columns.has(a.of.column))
-    )
-      throw bad();
     const held = this.#pivots.get(readingId);
     const signature = JSON.stringify([
       pivot,
