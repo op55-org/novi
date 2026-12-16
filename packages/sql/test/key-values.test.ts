@@ -77,6 +77,20 @@ forEachEngine(
         await engine.raw("DROP TABLE targets", []);
       }
     });
+    it("keeps integer 4 apart from text 4 after a SQLite column changes storage", async () => {
+      for (const engine of engines) {
+        await engine.raw("CREATE TABLE refs(id INTEGER,ref INTEGER);", []);
+        await engine.raw("CREATE TABLE targets(label INTEGER,code TEXT);", []);
+        await engine.raw("INSERT INTO refs VALUES (1,4)", []);
+        await engine.raw("INSERT INTO targets VALUES (2,'4')", []);
+        for (const join of [false, true]) {
+          const request = lookup(engine, "integer", "INTEGER", join);
+          expect(await labels(engine, request)).toEqual([[1, null]]);
+        }
+        await engine.raw("DROP TABLE refs", []);
+        await engine.raw("DROP TABLE targets", []);
+      }
+    });
     it("compares actual SQLite storage classes, even under numeric affinity", async () => {
       for (const engine of engines) {
         for (const order of ["NOCASE", "RTRIM"]) {
@@ -115,7 +129,7 @@ forEachEngine(
               expect.soft(await labels(engine, request)).toEqual([
                 [1, null],
                 [2, null],
-                [3, 99],
+                [3, null],
                 [4, null],
                 [5, 5],
               ]);

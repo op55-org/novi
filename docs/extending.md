@@ -1361,6 +1361,13 @@ merge distinct keys, such as nanoseconds read as milliseconds or an
 integer read as true or false. Test an identity alias and repeated
 groupings through saved questions as well as a direct match.
 
+Use `keyPresent` for values the result reader shows as missing. Reuse
+`time.read` with the field's storage and zone, and the limits and parsers
+in `RESULT_READERS`. Check both columns unless stored equality alone
+guarantees identical readings. Test the projected value beside its
+label in both directions, including malformed text, an out-of-range
+number and each storage choice on the same physical type.
+
 Use `keyGuard` to check live types where the engine can do so cheaply.
 Check its plan with both a single reference and a large join. For
 example, on PostgreSQL a target filter keeps a same-kind merge ordered.

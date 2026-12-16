@@ -6,6 +6,7 @@ import {
   type ColumnEncoding,
   clockStart,
   NoviError,
+  RESULT_READERS,
   zonedParts,
   zonedToEpoch,
 } from "@novi/core";
@@ -249,24 +250,8 @@ function flags(lossy: boolean, nonFinite: boolean): Pick<CollectedColumn, "lossy
 /** 2^53: integers up to this size are held exactly by a double. */
 const EXACT_LIMIT = 2 ** 53;
 const EXACT_LIMIT_BIG = 2n ** 53n;
-/**
- * Text longer than this is not read as a number at all: no engine writes a
- * number that long, and reading one would cost time in proportion to its
- * length for nothing.
- */
-const MAX_NUMBER_TEXT = 400;
-// Each pattern can match a given text in one way only, so a long string of
-// digits that does not match fails in time in proportion to its length.
-const INTEGER_TEXT = /^[+-]?\d+$/;
-const NUMBER_TEXT = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+const { INTEGER_TEXT, NUMBER_TEXT, numberText } = RESULT_READERS;
 const NON_FINITE_TEXT = /^[+-]?(nan|inf|infinity)$/i;
-
-/** The trimmed text of a number, or null when it is too long to be one. */
-function numberText(value: string): string | null {
-  if (value.length > MAX_NUMBER_TEXT + 64) return null;
-  const text = value.trim();
-  return text.length > MAX_NUMBER_TEXT ? null : text;
-}
 
 /**
  * An integer column. Values go out as doubles, unless one is past 2^53: then
@@ -479,9 +464,6 @@ function losesDigits(text: string, value: number): boolean {
 // Booleans
 // ---------------------------------------------------------------------------
 
-const TRUE_TEXT = new Set(["true", "t", "1", "yes", "y", "on"]);
-const FALSE_TEXT = new Set(["false", "f", "0", "no", "n", "off"]);
-
 class BooleanBuilder implements Builder {
   #values: (boolean | null)[] = [];
   #lossy = false;
@@ -492,20 +474,9 @@ class BooleanBuilder implements Builder {
   }
 
   add(value: DriverValue): void {
-    if (value === null) {
-      this.#values.push(null);
-    } else if (typeof value === "boolean") {
-      this.#values.push(value);
-    } else if (typeof value === "number" || typeof value === "bigint") {
-      this.#values.push(value !== 0 && value !== 0n);
-    } else if (typeof value === "string" && TRUE_TEXT.has(value.trim().toLowerCase())) {
-      this.#values.push(true);
-    } else if (typeof value === "string" && FALSE_TEXT.has(value.trim().toLowerCase())) {
-      this.#values.push(false);
-    } else {
-      this.#lossy = true;
-      this.#values.push(null);
-    }
+    const read = value === null ? null : RESULT_READERS.flag(value);
+    if (read === undefined) this.#lossy = true;
+    this.#values.push(read ?? null);
   }
 
   finish(): CollectedColumn {
@@ -533,7 +504,7 @@ class BooleanBuilder implements Builder {
 type TimeMode = NonNullable<ColumnDecoding["time"]> | "auto";
 
 /** Epoch milliseconds a `Date` can hold. */
-const EPOCH_LIMIT = 8.64e15;
+const { EPOCH_LIMIT } = RESULT_READERS;
 const WITH_OFFSET =
   /^([+-]?\d{4,7})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?\s*(z|[+-]\d{2}(?::?\d{2}(?::?\d{2})?)?)(\s+\(?bc\)?)?$/i;
 const LOCAL =

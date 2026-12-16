@@ -61,8 +61,10 @@ export class Statement {
     let equal = this.equality(field, key, left, right, path);
     const present = this.dialect.keyPresent;
     if (present) {
-      const zone = this.settings.sourceTimeZone;
-      for (const check of [present(left, field, zone), present(right, key, zone)]) {
+      for (const check of [
+        present(left, field, this.settings),
+        present(right, key, this.settings),
+      ]) {
         if (check) equal = sql`(${equal} AND ${check})`;
       }
     }

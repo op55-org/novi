@@ -1,3 +1,4 @@
+import { RESULT_READERS } from "@novi/core";
 import {
   binWriter,
   quantileOf,
@@ -402,6 +403,48 @@ export const postgres: Dialect = {
     { baseType: "date", pattern: "date", group: "day" },
     { baseType: "boolean", pattern: "bool|boolean", group: "flag" },
   ],
+  keyPresent(value, field, settings) {
+    if (field.baseType === "decimal") {
+      // With bounded precision both length and magnitude fit. The
+      // stored reader already rules out its non-finite sentinels.
+      const fixed = /\((\d+),\s*(-?\d+)\)/.exec(field.databaseType ?? "");
+      if (fixed) {
+        const digits = Number(fixed[1]),
+          scale = Number(fixed[2]);
+        const whole = Math.max(digits - scale, 1);
+        if (whole < 309 && whole + Math.max(0, scale) + 2 <= RESULT_READERS.MAX_NUMBER_TEXT) return;
+      }
+      // PostgreSQL retains trailing zeroes even for numerically equal
+      // values. Check each printed length and the first integer that
+      // rounds to infinity in a binary64 result (half an ulp past MAX).
+      const overflow = param(String(BigInt(Number.MAX_VALUE) + (1n << 970n)), "text");
+      return sql`(LENGTH(CAST(${value} AS text)) <= ${param(RESULT_READERS.MAX_NUMBER_TEXT, "integer")} AND ABS(${value}) < CAST(${overflow} AS numeric))`;
+    }
+    const base = field.baseType;
+    const storage = field.temporalStorage;
+    if (storage === "iso-text")
+      return sql`${postgres.time.read(value, storage, { type: base === "date" ? "date" : "datetime", sourceZone: settings.sourceTimeZone }).sql} IS NOT NULL`;
+    if (storage === "epoch-ms" || storage === "epoch-seconds") {
+      const limit = param(
+        RESULT_READERS.EPOCH_LIMIT / (storage === "epoch-ms" ? 1 : 1000),
+        "number",
+      );
+      return sql`(${value} BETWEEN -${limit} AND ${limit})`;
+    }
+    if (base !== "date" && base !== "datetime") return;
+    // The earliest PostgreSQL day fits. Convert the upper bound into
+    // the column's clock: casting an arbitrary DATE to timestamp can
+    // itself overflow, and the collector cuts off sub-milliseconds.
+    const last = param(new Date(RESULT_READERS.EPOCH_LIMIT).toISOString().slice(1), "text");
+    const instant = sql`CAST(${last} AS timestamptz)`;
+    if (base === "date")
+      return sql`${value} <= CAST((${instant} AT TIME ZONE ${zone(settings.reportTimeZone)}) AS date)`;
+    const local =
+      storage === "local" ||
+      (!storage && !/timestamptz|with time zone/i.test(field.databaseType ?? ""));
+    const bound = local ? sql`(${instant} AT TIME ZONE ${zone(settings.sourceTimeZone)})` : instant;
+    return sql`${value} < (${bound} + INTERVAL '1 millisecond')`;
+  },
   // Check numeric promotions against the bound types. The table's row
   // type gives the referencing column's type without reading a row. The
   // condition then depends only on the target, so a left join can still

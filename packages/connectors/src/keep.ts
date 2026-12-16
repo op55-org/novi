@@ -3,6 +3,7 @@ import {
   type BaseType,
   type ColumnDecoding,
   NoviError,
+  RESULT_READERS,
   zonedParts,
   zonedToEpoch,
 } from "@novi/core";
@@ -303,15 +304,13 @@ async function readColumns(
 /** Text longer than this is not read as a time or a number. */
 const MAX_VALUE_TEXT = 1000;
 /** Epoch milliseconds a `Date` holds; anything further is an engine's infinity. */
-const EPOCH_LIMIT = 8.64e15;
+const { EPOCH_LIMIT } = RESULT_READERS;
 const WITH_OFFSET =
   /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?\s*(z|[+-]\d{2}(?::?\d{2}(?::?\d{2})?)?)$/i;
 const LOCAL = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?)?$/;
 const TIME_OF_DAY = /^(\d{2}):(\d{2}):(\d{2})(?:[.,](\d{1,9}))?$/;
 const INTEGER = /^[+-]?\d+$/;
 const DECIMAL = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i;
-const TRUE_TEXT = new Set(["true", "t", "1", "yes", "y", "on"]);
-const FALSE_TEXT = new Set(["false", "f", "0", "no", "n", "off"]);
 
 /** A reading of a clock, to the microsecond. */
 interface Reading {
@@ -494,15 +493,8 @@ class Keeper implements ColumnReader {
         const number = Number(text);
         return text !== "" && Number.isFinite(number) ? number : undefined;
       }
-      case "boolean": {
-        if (typeof value === "boolean") return value;
-        if (typeof value === "number" || typeof value === "bigint")
-          return value !== 0 && value !== 0n;
-        const text = value.trim().toLowerCase();
-        if (TRUE_TEXT.has(text)) return true;
-        if (FALSE_TEXT.has(text)) return false;
-        return undefined;
-      }
+      case "boolean":
+        return RESULT_READERS.flag(value);
       case "date":
       case "datetime":
         return this.#readTime(value);

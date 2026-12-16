@@ -533,7 +533,7 @@ export interface Dialect extends RenderTarget {
     origin?: FieldOrigin,
   ) => Sql | undefined;
   /** Whether a stored value survives its field’s reader, separately for each end. */
-  keyPresent?: (value: Sql, column: JoinColumn, sourceZone: string) => Sql | undefined;
+  keyPresent?: (value: Sql, column: JoinColumn, settings: TimeSettings) => Sql | undefined;
   /** An exact comparison that keeps an implicit conversion off the target key. */
   keyEquality?: (left: Sql, right: Sql, field: BaseType, key: BaseType) => Sql | undefined;
   /** Exact equality where the order by bytes is unnecessary or unavailable. */

@@ -31,7 +31,13 @@ it.skipIf(!hasPostgres)(
         day date, dt timestamp, clock time, doc json, data bytea, duration interval, guid uuid, answer integer);
         INSERT INTO accounts VALUES ('f9e87800-683f-4b28-9733-87d5685255aa',9007199254740993,9007199254740992,9007199254740993,
         true,'2020-01-01','2020-01-01 00:00:00','12:01','{}','ABC','1 day','f9e87800-683f-4b28-9733-87d5685255aa',42);
-        CREATE TABLE payments AS SELECT * FROM accounts`);
+        CREATE TABLE payments AS SELECT * FROM accounts;
+CREATE TABLE refs(id integer, day date,tm timestamp,stamp timestamptz, amount numeric);
+INSERT INTO refs VALUES (1,'300000-01-01','290000-01-01','290000-01-01 00:00:00+00','1e400'),
+(2,'2025-01-01','2025-01-01','2025-01-01 00:00:00+00',42),
+(3,null,null,null,'1e309'), (4,null,null,null,1.0);
+CREATE TABLE targets AS SELECT * FROM refs;
+UPDATE targets SET amount=1::numeric(500,410) WHERE id=4`);
       } finally {
         await db.end();
       }
@@ -96,6 +102,7 @@ it.skipIf(!hasPostgres)(
       expect(attempts).toHaveLength(144);
       expect(failures).toEqual([]);
       await checkNamedKey(admin, id);
+      await checkReaders(admin, id);
       const num = tables.find((t) => t.name === "payments")?.fields.find((f) => f.name === "num");
       if (!num) throw Error();
       const point = async (column: string) =>
@@ -217,4 +224,53 @@ async function checkNamedKey(admin: TestClient, datasourceId: string) {
   expect(result.data).toEqual([[42], [43]]);
   const error = await runError(admin, runRoutes.adHoc, { body: { query: query("printed") } });
   expect(error.message).toMatch(/cannot be matched exactly/);
+}
+
+async function checkReaders(admin: TestClient, datasourceId: string) {
+  const tables = await tablesWithFields(admin, datasourceId);
+  for (const table of ["refs", "targets"]) {
+    const target = table === "refs" ? "targets" : "refs";
+    for (const name of ["day", "tm", "stamp", "amount"]) {
+      const field = tables.find((t) => t.name === table)?.fields.find((f) => f.name === name);
+      if (!field) throw Error(name);
+      await admin.ok(metadataRoutes.updateField, {
+        params: { id: field.id },
+        body: { expected: field, foreignKey: { schema: "public", table: target, column: name } },
+      });
+      for (const join of [true, false]) {
+        const query: StructuredQuery = {
+          version: 1,
+          type: "structured",
+          datasourceId,
+          source: { type: "table", schema: "public", table },
+          stages: [
+            {
+              fields: [col(name), col("id", join ? { join: "m" } : { via: [name] })],
+              joins: join
+                ? [
+                    {
+                      source: { type: "table", schema: "public", table: target },
+                      alias: "m",
+                      strategy: "left",
+                      on: call("=", [col(name), col(name, { join: "m" })]),
+                    },
+                  ]
+                : [],
+              orderBy: [{ by: col("id"), direction: "asc" }],
+            },
+          ],
+        };
+        const result = await runResult(admin, runRoutes.adHoc, { body: { query, fresh: true } });
+        expect.soft(result.data, `${table}.${name}`).toEqual([
+          [
+            null,
+            name === "amount" ? 42 : Date.UTC(2025, 0, 1),
+            null,
+            name === "amount" && table === "refs" ? 1 : null,
+          ],
+          [null, 2, null, null],
+        ]);
+      }
+    }
+  }
 }

@@ -1,5 +1,5 @@
 import type { TimeUnit } from "@novi/core";
-import { SQLITE_FUNCTIONS } from "@novi/core";
+import { RESULT_READERS, SQLITE_FUNCTIONS } from "@novi/core";
 import { binWriter, likePattern, roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
 import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
@@ -231,7 +231,11 @@ export const sqlite: Dialect = {
         case "date":
           return { sql: column, time: "date" };
         case "epoch-seconds":
-          return { sql: sql`(${column} * 1000)`, time: "instant" };
+          // Multiplication alone silently reads arbitrary text as epoch zero.
+          return {
+            sql: sql`CASE WHEN TYPEOF(${column}) IN ('integer', 'real') THEN ${column} * 1000 END`,
+            time: "instant",
+          };
         case "epoch-ms":
           return { sql: column, time: "instant" };
       }
@@ -350,12 +354,27 @@ export const sqlite: Dialect = {
     },
   ],
   keyText: storedEquality,
-  keyPresent: (value, field, sourceZone) => {
-    const type = field.baseType;
-    if (type !== "date" && type !== "datetime") return;
-    const storage = field.temporalStorage ?? sqlite.defaultTemporalStorage;
-    const read = sqlite.time.read(value, storage, { type, sourceZone });
-    return sql`${read.sql} IS NOT NULL`;
+  keyPresent: (value, field, { sourceTimeZone: sourceZone }) => {
+    const base = field.baseType;
+    const storage =
+      field.temporalStorage ??
+      (base === "date" || base === "datetime" ? sqlite.defaultTemporalStorage : null);
+    if (storage) {
+      const read = sqlite.time.read(value, storage, {
+        type: base === "date" ? "date" : "datetime",
+        sourceZone,
+      });
+      if (storage === "epoch-ms" || storage === "epoch-seconds") {
+        const limit = param(RESULT_READERS.EPOCH_LIMIT, "number");
+        return sql`(${read.sql} BETWEEN -${limit} AND ${limit})`;
+      }
+      return sql`${read.sql} IS NOT NULL`;
+    }
+    if (base === "boolean") return sql`NOVI_READ_FLAG(${value}) IS NOT NULL`;
+    // Keep the common integer path inside SQLite. A declared type says
+    // nothing about a particular row's storage class.
+    if (base === "integer" || base === "float")
+      return sql`(TYPEOF(${value}) = 'integer' OR NOVI_READ_NUMBER(${value}) IS NOT NULL)`;
   },
   keyEquality: (field, key, base) => {
     const equal = storedEquality(field, key);

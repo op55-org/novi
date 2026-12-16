@@ -72,6 +72,8 @@ it("uses the configured epoch reader for both ends of a SQLite lookup and join",
       for (const [id, ms, s] of [
         [1, 1704067200000, 1704067200],
         [2, 1704067200123, 1704067201],
+        [3, 9e99, 9e99],
+        [4, "bad", "bad"],
       ] as const)
         insert.run(id, ms, ms, ms, ms, s, s, s, s);
       db.exec("INSERT INTO targets SELECT * FROM refs");
@@ -95,9 +97,62 @@ it("uses the configured epoch reader for both ends of a SQLite lookup and join",
         for (const [table, target] of directions)
           for (const data of await answers(world, table, target, name))
             expect.soft(data, [name, table, temporalStorage].join(" ")).toEqual([
-              [1704067200000, temporalStorage === "epoch-ms" ? 1704067200123 : 1704067201000],
-              [1, 2],
+              [
+                1704067200000,
+                temporalStorage === "epoch-ms" ? 1704067200123 : 1704067201000,
+                null,
+                null,
+              ],
+              [1, 2, null, null],
             ]);
+      }
+    }
+  } finally {
+    await world.stop();
+  }
+}, 60000);
+
+it("matches only values the SQLite result reader shows, including a generated key and a view", async () => {
+  const world = await buildSampleWorld();
+  try {
+    const tables = await prepare(world, (db) =>
+      db.exec(`
+ CREATE TABLE refs(id INTEGER PRIMARY KEY,n INTEGER COLLATE NOCASE, flag BOOLEAN,r REAL,t TEXT,stamp DATETIME,d DATE,g INTEGER GENERATED ALWAYS AS (n) STORED) WITHOUT ROWID;
+ CREATE TABLE targets(id INTEGER PRIMARY KEY,n INTEGER COLLATE RTRIM, flag BOOLEAN,r REAL,t TEXT,stamp DATETIME,d DATE,g INTEGER);
+ CREATE INDEX nbin ON targets(n COLLATE BINARY);
+ INSERT INTO refs VALUES (1,'A','bad','A','not-a-date','bad','bad'),(2,x'41',2,x'41','2025-01-01','2025-01-01','2025-01-01'),(3,9e999,1,9e999,'2025-01-02','2025-01-02','2025-01-02'),(4,4,0,4,'2025-01-03','2025-01-03','2025-01-03'),(5,9007199254740993,7,42,'2025-01-04','2025-01-04','2025-01-04');
+ INSERT INTO targets SELECT * FROM refs;
+ CREATE VIEW v AS SELECT id,n,g FROM refs;`),
+    );
+    const days = [null, ...[1, 2, 3, 4].map((day) => Date.UTC(2025, 0, day))];
+    const whole = [null, null, null, "4", "9007199254740993"];
+    const expected = {
+      n: whole,
+      g: whole,
+      r: [null, null, null, 4, 42],
+      flag: [null, true, true, false, true],
+      t: days,
+      d: days,
+      stamp: days,
+    };
+    for (const [table, target] of [...directions, ["v", "targets"] as const]) {
+      for (const [name, values] of Object.entries(expected)) {
+        if (table === "v" && !["n", "g"].includes(name)) continue;
+        const field = tables.find((t) => t.name === table)?.fields.find((f) => f.name === name);
+        if (!field) throw Error(name);
+        await world.clients.admin.ok(metadataRoutes.updateField, {
+          params: { id: field.id },
+          body: {
+            expected: field,
+            ...(name === "t" && table === "refs" ? { temporalStorage: "iso-text" as const } : {}),
+            foreignKey: { schema: null, table: target, column: name },
+          },
+        });
+        for (const data of await answers(world, table, target, name)) {
+          const label = `${table}.${name}`;
+          if (name !== "t" || table === "refs") expect.soft(data[0], label).toEqual(values);
+          expect.soft(data[1], label).toEqual(values.map((v, i) => (v === null ? null : i + 1)));
+        }
       }
     }
   } finally {
