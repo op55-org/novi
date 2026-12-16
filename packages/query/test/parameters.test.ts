@@ -6,6 +6,7 @@ import {
   buildFilter,
   filterTargets,
   parameterFilter,
+  parameterValuesFor,
   resolve,
   resolveRelativeTimes,
 } from "../src/index.ts";
@@ -216,6 +217,39 @@ describe("parameterFilter", () => {
 });
 
 describe("exact numbers", () => {
+  it("compares listed and typed decimals digit for digit through the address and predicate", () => {
+    const amount = parameter({
+      type: "number",
+      multiple: true,
+      values: {
+        source: "list",
+        options: [
+          { value: "9.007199254740993e15" },
+          { value: "-0.123456789012345678910" },
+          { value: "-0.00" },
+        ],
+      },
+    });
+    const input = parameterValuesFor(amount);
+    const typed = ["9007199254740993", "-0.12345678901234567891", 0];
+    const chosen = input.selected(["9.007199254740993e15", "-0.123456789012345678910", "-0.00"]);
+    expect(input.same(typed, chosen)).toBe(true);
+    expect(input.outside(typed)).toBe(false);
+    expect(input.outside(["9007199254740992"])).toBe(true);
+    expect(input.outside(["-0.12345678901234567892"])).toBe(true);
+    expect(input.selected(["1e400"])).toBeUndefined();
+    const address = JSON.stringify(input.write(chosen ?? null));
+    const sent = input.read(JSON.parse(address));
+    expect(parameterFilter(amount, col("amount"), sent)).toEqual(
+      call("in", [
+        col("amount"),
+        lit("9007199254740993", "number"),
+        lit("-0.12345678901234567891", "number"),
+        lit(0),
+      ]),
+    );
+  });
+
   it("keeps a number a double would change as exact digits, and refuses what is not a number", () => {
     const number = parameter({ type: "number" });
     expect(parameterFilter(number, col("id"), "9007199254740993")).toEqual(
