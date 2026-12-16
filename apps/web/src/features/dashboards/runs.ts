@@ -187,7 +187,7 @@ export interface DashboardRunnerOptions {
 
 /** A dashboard's card runs. One per page; `dispose` when the page goes. */
 export class DashboardRunner {
-  readonly #dashboardId: string;
+  readonly #url: string;
   readonly #stream: Stream;
   readonly #nearBatch: number;
   readonly #onOtherRevision: ((cardId: string) => void) | undefined;
@@ -209,8 +209,11 @@ export class DashboardRunner {
   #shared: SharedFailure | null = null;
   #sharedListeners = new Set<() => void>();
 
-  constructor(dashboardId: string, options: DashboardRunnerOptions = {}) {
-    this.#dashboardId = dashboardId;
+  constructor(target: string | { collectionId: string }, options: DashboardRunnerOptions = {}) {
+    this.#url =
+      typeof target === "string"
+        ? routeUrl(runRoutes.dashboard.path, { id: target })
+        : routeUrl(runRoutes.newDashboard.path, { id: target.collectionId });
     this.#stream = options.stream ?? runStream;
     this.#nearBatch = options.nearBatch ?? 4;
     this.#onOtherRevision = options.onOtherRevision;
@@ -514,7 +517,6 @@ export class DashboardRunner {
       });
     }
     const generation = this.#generation;
-    const url = routeUrl(runRoutes.dashboard.path, { id: this.#dashboardId });
     const drafted = entries.flatMap((entry) =>
       entry.route.kind === "draft" ? [entry.route.card] : [],
     );
@@ -546,7 +548,7 @@ export class DashboardRunner {
         settle(id, { run: { status: "failed", error }, failedWithStream: true });
       }
     };
-    this.#stream(url, body, {
+    this.#stream(this.#url, body, {
       signal: controller.signal,
       onEvent: (event: RunStreamEvent) => {
         if (!live()) return;

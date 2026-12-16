@@ -85,7 +85,12 @@ import { CollectionCrumbLink, collectionName, collectionParam } from "../collect
 import { ShareDialog } from "../collections/ShareDialog.tsx";
 import { AddToDashboardDialog } from "../dashboards/AddToDashboard.tsx";
 import { PAGE_KEYS } from "../dashboards/filters.ts";
-import { keepStashedEditForSignIn, returnQuestion, stashedEditKey } from "../dashboards/stash.ts";
+import {
+  keepStashedEditForSignIn,
+  peekStashedEdit,
+  returnQuestion,
+  stashedEditKey,
+} from "../dashboards/stash.ts";
 import { useReportZone } from "../filters/index.ts";
 import { History } from "../history/History.tsx";
 import { type DownloadSort, downloadRun } from "../runs/index.ts";
@@ -927,6 +932,8 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     }
   }
 
+  const dashboardPath = (id: string) =>
+    peekStashedEdit(keep, id)?.creatingIn ? "/drafts/$id" : "/dashboard/$id";
   const undoLabel = isMac() ? "⌘Z" : "Ctrl Z";
   const actions = (
     <>
@@ -936,7 +943,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           icon={<ArrowLeft />}
           variant="quiet"
           onClick={() =>
-            void navigate({ to: "/dashboard/$id", params: { id: forDashboard }, search: {} })
+            void navigate({
+              to: dashboardPath(forDashboard),
+              params: { id: forDashboard },
+              search: {},
+            })
           }
         />
       ) : null}
@@ -1289,7 +1300,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             }
             setDialog(null);
             void navigate({
-              to: "/dashboard/$id",
+              to: dashboardPath(forDashboard),
               params: { id: forDashboard },
               search: { [PAGE_KEYS.add]: id },
               ignoreBlocker: true,

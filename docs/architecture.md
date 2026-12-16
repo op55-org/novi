@@ -6172,9 +6172,9 @@ may hold rows and the person may write SQL) under `data`.
     refused with `conflict`, in words that say it was saved already:
     `details.draftSaved`, and `details.savedAs` naming what it was saved
     as where the person may see it. It saves nothing; the dashboard page
-    offers a link to that dashboard where allowed. The editor keeps
-    the person's changes on screen to copy before leaving and disables
-    Save. There is no revision to merge with. Saving the same item again
+    offers a link to that dashboard where allowed. It opens in a new
+    tab so the person can copy changes from the editor. Save is disabled
+    and there is no revision to merge with. Saving the same item again
     still checks its revision. If a successful update's answer was lost,
     the identical retry with the old revision meets the ordinary conflict.
     With the current revision it is taken as another edit. A second

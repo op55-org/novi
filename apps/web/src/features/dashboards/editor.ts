@@ -2,7 +2,6 @@ import type {
   CardOverrides,
   CardQuestion,
   CardWiring,
-  Dashboard,
   OwnedQuestion,
   Parameter,
   ParameterTarget,
@@ -10,7 +9,13 @@ import type {
 } from "@novi/core";
 import { newId } from "@novi/core";
 import { sameExpr } from "@novi/query";
-import { type DashboardDraft, type DraftCard, draftOf, sameDraft } from "./document.ts";
+import {
+  type DashboardDraft,
+  type DashboardRead,
+  type DraftCard,
+  draftOf,
+  sameDraft,
+} from "./document.ts";
 import {
   type Box,
   clampBox,
@@ -160,20 +165,20 @@ export type EditorAction =
    * is the draft that was saved; changes made since it was sent are carried
    * onto what was saved, and stay unsaved.
    */
-  | { type: "saved"; dashboard: Dashboard; sent?: DashboardDraft }
+  | { type: "saved"; dashboard: DashboardRead; sent?: DashboardDraft }
   /**
    * Someone else saved first: their dashboard with these changes on top of
    * it, and every step of undo and redo carried over the same way, so undo
    * takes back only this person's changes.
    */
-  | { type: "rebase"; dashboard: Dashboard }
+  | { type: "rebase"; dashboard: DashboardRead }
   /** Puts the draft back to the dashboard as saved, or as someone else saved it. */
-  | { type: "discard"; dashboard?: Dashboard };
+  | { type: "discard"; dashboard?: DashboardRead };
 
 /** How many steps undo keeps. */
 const HISTORY_LIMIT = 100;
 
-export function initialEditor(dashboard: Dashboard): EditorState {
+export function initialEditor(dashboard: DashboardRead): EditorState {
   const draft = draftOf(dashboard);
   return {
     saved: draft,
@@ -202,7 +207,7 @@ export function restoredEditor(
     draft: DashboardDraft;
     fromDraft?: string | undefined;
   },
-  read: Dashboard,
+  read: DashboardRead,
   rebase = true,
 ): EditorState {
   const restored: EditorState = {
@@ -664,7 +669,7 @@ function moved<T extends { id: string }>(list: readonly T[], id: string, to: num
  */
 function carriedOnto(
   state: EditorState,
-  dashboard: Dashboard,
+  dashboard: DashboardRead,
   base: DashboardDraft,
 ): { state: EditorState; replaced: ReplacedThing[] } {
   const saved = draftOf(dashboard);

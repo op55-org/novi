@@ -27,6 +27,7 @@ import {
   type ResultColumn,
   type ResultSet,
   type RunEvent,
+  runRoutes,
   type StructuredQuery,
   type TableMetadata,
 } from "@novi/core";
@@ -444,6 +445,16 @@ export class FakeDashboardApi {
         { status: 401, headers: { "Content-Type": "application/json" } },
       );
     }
+    const preview = /^POST \/api\/v1\/collections\/([^/]+)\/dashboard-run$/.exec(route);
+    if (preview?.[1]) {
+      const parsed = runRoutes.newDashboard.body?.safeParse(body);
+      if (!parsed?.success)
+        return Response.json(
+          { error: { code: "invalid-request", message: "The request is not valid." } },
+          { status: 400 },
+        );
+      return this.streamCards(parsed.data, signal, preview[1]);
+    }
     const dashboardRun = /^POST \/api\/v1\/dashboards\/([^/]+)\/run$/.exec(route);
     if (dashboardRun) return this.streamCards(body ?? {}, signal);
     const cardWindow = /^POST \/api\/v1\/dashboards\/([^/]+)\/cards\/([^/]+)\/window$/.exec(route);
@@ -503,7 +514,8 @@ export class FakeDashboardApi {
         signal,
       );
     }
-    if (route === `PUT /api/v1/dashboards/${DASHBOARD_ID}`) await this.savesGate.pass(signal);
+    if (route === `PUT /api/v1/dashboards/${DASHBOARD_ID}` || route === "POST /api/v1/dashboards")
+      await this.savesGate.pass(signal);
     if (route === `GET /api/v1/dashboards/${DASHBOARD_ID}`) await this.readsGate.pass(signal);
     if (/^GET \/api\/v1\/questions\/[^/]+$/.test(route)) {
       await this.questionReadsGate.pass(signal);
@@ -538,7 +550,11 @@ export class FakeDashboardApi {
     };
   }
 
-  private streamCards(body: Record<string, unknown>, signal: AbortSignal | null): Response {
+  private streamCards(
+    body: Record<string, unknown>,
+    signal: AbortSignal | null,
+    creatingIn?: string,
+  ): Response {
     const cardIds = Array.isArray(body.cardIds) ? body.cardIds.map(String) : [];
     const parameters = (body.parameters ?? {}) as ParameterValues;
     const draft = body.draft as DashboardDraftRun | undefined;
@@ -550,7 +566,7 @@ export class FakeDashboardApi {
     });
     if (this.runsFail === "unreachable") throw new TypeError("Failed to fetch");
     if (this.runsFail === "ends early") return stream(() => [], this.runsGate, signal);
-    if (draft) return this.streamDraft(cardIds, parameters, draft, signal);
+    if (draft) return this.streamDraft(cardIds, parameters, draft, signal, creatingIn);
     // The cards are answered as the board is when the answer is written.
     const events = (): RunEvent[] => {
       const list: RunEvent[] = [];
@@ -585,6 +601,7 @@ export class FakeDashboardApi {
     values: ParameterValues,
     draft: DashboardDraftRun,
     signal: AbortSignal | null,
+    creatingIn?: string,
   ): Response {
     const whole = (
       code: string,
@@ -600,13 +617,13 @@ export class FakeDashboardApi {
       if (query) this.queryRuns.push(query);
     }
     const events = (): RunEvent[] => {
-      if (!this.board.actions.edit) {
+      if (creatingIn ? !this.canCreate(creatingIn) : !this.board.actions.edit) {
         return whole(
           "forbidden",
           "You can see this dashboard but not change it. Ask an administrator for edit access.",
         );
       }
-      const kept = this.storedFilterRefused(draft.parameters);
+      const kept = creatingIn ? null : this.storedFilterRefused(draft.parameters);
       if (kept !== null) {
         return whole("forbidden", STORED_FILTER_REFUSED, { parameterId: kept });
       }
@@ -628,7 +645,7 @@ export class FakeDashboardApi {
           });
           continue;
         }
-        const saved = this.board.cards.find((each) => each.id === id);
+        const saved = creatingIn ? undefined : this.board.cards.find((each) => each.id === id);
         const own = (wire: (typeof card.wiring)[number]) =>
           saved?.kind === "question" &&
           saved.questionId === card.questionId &&
@@ -866,12 +883,15 @@ export class FakeDashboardApi {
       const list = this.fieldValues.get(field[1]);
       return list ? ok(list) : refuse(403, "forbidden", "You may not list this field's values.");
     }
-    const values = /^POST \/api\/v1\/dashboards\/[^/]+\/parameters\/([^/]+)\/values$/.exec(route);
-    if (values?.[1]) {
+    const values = /^POST \/api\/v1\/dashboards\/([^/]+)\/parameters\/([^/]+)\/values$/.exec(route);
+    if (values?.[2]) {
       if (this.refuseDashboard) return this.refuseDashboard;
-      const list = this.board.parameters.some((p) => p.id === values[1])
-        ? this.filterValues.get(values[1])
-        : undefined;
+      if (!runRoutes.parameterValues.body?.safeParse(body).success)
+        return refuse(400, "invalid-request", "The request is not valid.");
+      const list =
+        values[1] === this.board.id && this.board.parameters.some((p) => p.id === values[2])
+          ? this.filterValues.get(values[2])
+          : undefined;
       if (!list) return refuse(404, "not-found", "No values for that filter.");
       const search = typeof body.search === "string" ? body.search.toLowerCase() : "";
       return ok({
@@ -1079,14 +1099,15 @@ export class FakeDashboardApi {
         : refuse(404, "not-found", "There is no such draft, or it has expired.");
     }
     if (route === "POST /api/v1/dashboards") {
-      // The new dashboard takes the place of the one the fake keeps, empty, at its first revision.
       const parsed = dashboardRoutes.create.body?.safeParse(body);
       if (!parsed?.success) return refuse(400, "invalid-request", "The request is not valid.");
-      this.board = dashboard({
-        name: parsed.data.name,
-        description: parsed.data.description ?? null,
-        collectionId: parsed.data.collectionId,
-      });
+      if ("cards" in parsed.data) {
+        const { draftId, collectionId, ...document } = parsed.data;
+        return this.saveFromPage({ ...document, revision: 1 }, draftId, collectionId);
+      }
+      if (!this.canCreate(parsed.data.collectionId))
+        return refuse(403, "forbidden", "You may not make a dashboard here.");
+      this.board = dashboard({ ...parsed.data, description: parsed.data.description ?? null });
       return ok(this.board);
     }
     if (route === `PUT /api/v1/dashboards/${DASHBOARD_ID}`) {
@@ -1094,22 +1115,10 @@ export class FakeDashboardApi {
       if (draftId !== undefined && !idSchema.safeParse(draftId).success) {
         return refuse(400, "invalid-request", "The request is not valid: draftId (body).");
       }
-      const finished = typeof draftId === "string" ? this.finishedDrafts.get(draftId) : undefined;
-      if (finished !== undefined && finished.id !== DASHBOARD_ID) {
-        this.saves.push(document as unknown as DashboardDocument);
-        this.savedDrafts.push(draftId as string);
-        return refuse(409, "conflict", DRAFT_SAVED_ALREADY, {
-          draftSaved: true,
-          ...(finished.seen ? { savedAs: { kind: "dashboard", id: finished.id } } : {}),
-        });
-      }
-      const answer = this.save(document as unknown as DashboardDocument);
-      this.savedDrafts.push(typeof draftId === "string" ? draftId : null);
-      // As the server: the save finishes the person's own draft it names.
-      if (answer.status === 200 && typeof draftId === "string" && this.drafts.delete(draftId)) {
-        this.finishedDrafts.set(draftId, { id: DASHBOARD_ID, seen: true });
-      }
-      return answer;
+      return this.saveFromPage(
+        document as unknown as DashboardDocument,
+        typeof draftId === "string" ? draftId : undefined,
+      );
     }
     void method;
     return refuse(404, "not-found", `The fake has no ${route}.`);
@@ -1135,16 +1144,47 @@ export class FakeDashboardApi {
     return null;
   }
 
-  private save(document: DashboardDocument): Answer {
+  private canCreate(id: string) {
+    return (
+      this.person?.user.personalCollectionId === id ||
+      this.collections.some((c) => c.id === id && c.canEdit)
+    );
+  }
+
+  private saveFromPage(
+    document: DashboardDocument,
+    draftId: string | undefined,
+    creatingIn?: string,
+  ): Answer {
+    const finished = draftId && this.finishedDrafts.get(draftId);
+    this.savedDrafts.push(draftId ?? null);
+    if (finished && (creatingIn || finished.id !== DASHBOARD_ID)) {
+      this.saves.push(document);
+      return refuse(409, "conflict", DRAFT_SAVED_ALREADY, {
+        draftSaved: true,
+        ...(finished.seen ? { savedAs: { kind: "dashboard", id: finished.id } } : {}),
+      });
+    }
+    if (creatingIn ? !this.canCreate(creatingIn) : !this.board.actions.edit)
+      return refuse(403, "forbidden", "You may not save this dashboard here.");
+    const answer = this.save(document, creatingIn);
+    if (answer.status === 200 && draftId && this.drafts.get(draftId)?.kind === "dashboard") {
+      this.drafts.delete(draftId);
+      this.finishedDrafts.set(draftId, { id: DASHBOARD_ID, seen: true });
+    }
+    return answer;
+  }
+
+  private save(document: DashboardDocument, creatingIn?: string): Answer {
     this.saves.push(document);
-    if (this.theirs) {
+    if (!creatingIn && this.theirs) {
       this.board = this.theirs;
       this.theirs = null;
     }
-    if (document.revision !== this.board.revision) {
+    if (!creatingIn && document.revision !== this.board.revision) {
       return refuse(409, "conflict", "Someone saved this dashboard after you opened it.");
     }
-    const kept = this.storedFilterRefused(document.parameters);
+    const kept = creatingIn ? null : this.storedFilterRefused(document.parameters);
     if (kept !== null) {
       return refuse(403, "forbidden", STORED_FILTER_REFUSED, { parameterId: kept });
     }
@@ -1158,7 +1198,7 @@ export class FakeDashboardApi {
         return refuse(422, "invalid-request", `No card shows the question “${input.name}”.`);
       }
       const stored = this.questions.get(input.id);
-      if (stored && stored.dashboardId !== DASHBOARD_ID) {
+      if (stored && (creatingIn || stored.dashboardId !== DASHBOARD_ID)) {
         return refuse(422, "invalid-request", "That question is not the dashboard's own.");
       }
       if (!stored) {
@@ -1183,7 +1223,7 @@ export class FakeDashboardApi {
     }
     for (const [id, changed] of owned) this.questions.set(id, changed);
     // Its own questions no card shows any longer go to the trash.
-    for (const card of this.board.cards) {
+    for (const card of creatingIn ? [] : this.board.cards) {
       if (card.kind !== "question" || shownIds.has(card.questionId)) continue;
       const stored = this.questions.get(card.questionId);
       if (stored?.dashboardId === DASHBOARD_ID) {
@@ -1201,7 +1241,7 @@ export class FakeDashboardApi {
       };
     });
     this.board = {
-      ...this.board,
+      ...(creatingIn ? dashboard({ collectionId: creatingIn }) : this.board),
       name: document.name,
       description: document.description,
       parameters: document.parameters,
@@ -1221,7 +1261,7 @@ export class FakeDashboardApi {
           },
         ];
       }),
-      revision: this.board.revision + 1,
+      revision: creatingIn ? 1 : this.board.revision + 1,
     };
     return ok(this.board);
   }

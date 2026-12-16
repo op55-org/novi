@@ -9,6 +9,7 @@ import {
   type QueryColumn,
   queryColumnSchema,
 } from "@novi/core";
+import { z } from "zod";
 import type { KeptIn, KeptWork } from "../../app/keep.ts";
 import type { DashboardDraft } from "./document.ts";
 
@@ -40,6 +41,8 @@ export interface StashedEdit {
   saving?: "sent" | "asked" | undefined;
   /** The agent's draft the changes were opened from (`EditorState.fromDraft`). */
   fromDraft?: string | undefined;
+  /** Where a dashboard with no saved revision will be made. Its draft id is the tab's key. */
+  creatingIn?: string | undefined;
   at: number;
 }
 
@@ -77,6 +80,14 @@ export function peekStashedEdit(keep: KeptWork, dashboardId: string): StashedEdi
   const base = readDraft(kept.base);
   const draft = readDraft(kept.draft);
   if (!base || !draft) return null;
+  const creatingIn = kept.creatingIn;
+  if (
+    creatingIn !== undefined &&
+    (!idSchema.safeParse(creatingIn).success ||
+      kept.fromDraft !== dashboardId ||
+      kept.revision !== 0)
+  )
+    return null;
   const fromDraft = kept.fromDraft;
   if (fromDraft !== undefined && !idSchema.safeParse(fromDraft).success) return null;
   return {
@@ -85,6 +96,7 @@ export function peekStashedEdit(keep: KeptWork, dashboardId: string): StashedEdi
     tabId: kept.tabId,
     forSignIn,
     ...(saving ? { saving } : {}),
+    ...(typeof creatingIn === "string" ? { creatingIn } : {}),
     ...(typeof fromDraft === "string" ? { fromDraft } : {}),
     base,
     draft,
@@ -170,12 +182,18 @@ export function stashedQuestion(
   return kept?.draft.questions.find((question) => question.id === questionId) ?? null;
 }
 
-/** A draft as kept: the document's schema for what is saved, and each question card's question. */
+// A first save can finish between clearing the name and typing its replacement.
+// The name still has to be complete when the person next saves.
+const editingDocument = dashboardDocumentSchema.extend({
+  name: dashboardDocumentSchema.shape.name.or(z.string().max(255).trim().length(0)),
+});
+
+/** A draft as kept: the document being edited and each question card's question. */
 function readDraft(json: unknown): DashboardDraft | null {
   if (typeof json !== "object" || json === null) return null;
   const draft = json as DashboardDraft;
   if (!Array.isArray(draft.cards)) return null;
-  const document = dashboardDocumentSchema.safeParse({
+  const document = editingDocument.safeParse({
     revision: 1,
     name: draft.name,
     description: draft.description,

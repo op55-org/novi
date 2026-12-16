@@ -25,15 +25,18 @@ export interface NewDashboardDialogProps {
   /** The name and description it starts with; none when absent. */
   initial?: { name: string; description: string | null };
   onCreated?: (dashboard: Dashboard) => void;
+  /** For an agent's draft, choose the name and place locally and open the editor. */
+  onStart?: (choice: { name: string; description: string | null; collectionId: string }) => void;
 }
 
-/** Makes an empty dashboard in a collection. */
+/** Chooses where a dashboard goes. Only a blank one is created here. */
 export function NewDashboardDialog({
   open,
   onOpenChange,
   collectionId,
   initial,
   onCreated,
+  onStart,
 }: NewDashboardDialogProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -72,6 +75,10 @@ export function NewDashboardDialog({
       description: description.trim() || null,
       collectionId: collection,
     };
+    if (onStart) {
+      onStart(body);
+      return;
+    }
     void create.run(() => call(dashboardRoutes.create, { body }), {
       settle: () => invalidateContent(queryClient),
       done: (dashboard) => {
@@ -121,7 +128,7 @@ export function NewDashboardDialog({
         <DialogFooter>
           <Button onClick={close}>{t("Cancel")}</Button>
           <Button type="submit" variant="primary" loading={create.busy}>
-            {t("Create dashboard")}
+            {onStart ? t("Open editor") : t("Create dashboard")}
           </Button>
         </DialogFooter>
       </form>

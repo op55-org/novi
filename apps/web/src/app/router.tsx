@@ -218,6 +218,8 @@ const dashboardRoute = createRoute({
 const draftRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "drafts/$id",
+  validateSearch: (search: Record<string, unknown> & SearchSchemaInput) =>
+    dashboardSearchValues(search),
   component: lazyRouteComponent(() => import("../features/drafts/DraftPage.tsx"), "DraftPage"),
 });
 

@@ -55,12 +55,13 @@ import {
 import { apiKey, apiQuery, call, failedTableRun } from "../../api/index.ts";
 import { useKeptWork, useShownKept } from "../../app/keep.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
-import { ConflictDialog } from "../../app/saving.tsx";
+import { ConflictDialog, useLeaveSignal } from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
 import {
   Button,
+  ButtonLink,
   ConfirmDialog,
   EmptyState,
   errorMessage,
@@ -105,9 +106,11 @@ import {
   cardTitle,
   currentTab,
   type DashboardDraft,
+  type DashboardRead,
   type DraftCard,
   documentOf,
   draftOf,
+  newDocument,
   type QuestionCard as QuestionCardData,
   questionsRead,
   sameDraft,
@@ -119,6 +122,7 @@ import {
   editorReducer,
   initialEditor,
   isDirty,
+  packedDraft,
   restoredEditor,
 } from "./editor.ts";
 import { FilterBar } from "./filterbar/FilterBar.tsx";
@@ -231,9 +235,22 @@ interface SentDashboard {
   draft: DashboardDraft;
   revision: number;
   fromDraft: string | null;
+  signal: AbortSignal;
 }
 
-export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
+interface DashboardViewProps {
+  dashboard: DashboardRead &
+    Pick<Dashboard, "id" | "collectionId" | "audience" | "archived"> & {
+      actions: Pick<Dashboard["actions"], "edit" | "move">;
+    };
+  /** A draft without a saved dashboard. Only the first save makes the document. */
+  creating?: DashboardDraft;
+}
+
+/** A dashboard and its editor, including the first save from a draft. */
+export function DashboardView({ dashboard, creating }: DashboardViewProps) {
+  const creatingIn = creating ? dashboard.collectionId : undefined;
+  const leaving = useLeaveSignal();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -260,20 +277,27 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   // replaced.
   const asking =
     stash?.saving === "asked" || (stash?.saving === "sent" && dashboard.revision > stash.revision);
-  const [state, dispatch] = useReducer(
-    editorReducer,
-    dashboard,
-    (read): EditorState => (stash ? restoredEditor(stash, read, !asking) : initialEditor(read)),
-  );
+  const [state, dispatch] = useReducer(editorReducer, dashboard, (read): EditorState => {
+    if (creating) {
+      const present = stash?.draft ?? creating;
+      return {
+        ...initialEditor(read),
+        present,
+        packed: packedDraft(present),
+        fromDraft: dashboard.id,
+      };
+    }
+    return stash ? restoredEditor(stash, read, !asking) : initialEditor(read);
+  });
   const [history, setHistory] = useState(false);
-  const [editing, setEditing] = useState(stash !== null);
+  const [editing, setEditing] = useState(!!creating || stash !== null);
   useEffect(() => {
     if (stash && !asking) clearStashedEdit(keep, dashboard.id);
     else if (!stash && peekStashedEdit(keep, dashboard.id)?.saving === "sent") {
       clearStashedEdit(keep, dashboard.id);
     }
   }, []);
-  const dirty = isDirty(state);
+  const dirty = !!creating || isDirty(state);
   const draft = state.present;
   // How many questions are built on each of the saved dashboard's own questions, read while it
   // is edited, so removing a card can say what stops running when the dashboard is saved.
@@ -359,7 +383,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const otherRevision = useRef<(cardId: string) => void>(() => undefined);
   const [runner] = useState(
     () =>
-      new DashboardRunner(dashboard.id, {
+      new DashboardRunner(creatingIn ? { collectionId: creatingIn } : dashboard.id, {
         onFailure: (id, error) => failedRun.current(id, error),
         onOtherRevision: (cardId) => otherRevision.current(cardId),
         // A card's question may have moved out of sight or into the trash: the dashboard is read
@@ -510,6 +534,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const [picker, setPicker] = useState<Picker>(null);
   const [linking, setLinking] = useState(false);
   const [conflict, setConflict] = useState(asking);
+  const [finished, setFinished] = useState<{ id: string | null } | null>(null);
   const [saveErrors, setSaveErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const [announcement, setAnnouncement] = useState("");
   const [opened, setOpened] = useState<{ id: string; nonce: number } | null>(null);
@@ -878,11 +903,12 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   // made on, so the choice is asked again after the sign-in, as after a reload.
   useKeepOnEnd(() => {
     const current = latestState.current;
-    if (!latest.current.editing || !isDirty(current)) return false;
+    if (!latest.current.editing || (!creating && !isDirty(current))) return false;
     const kept = peekStashedEdit(keep, dashboard.id);
     const saving = kept?.saving;
     return (
       stashEdit(keep, dashboard.id, {
+        creatingIn,
         revision: kept && saving ? kept.revision : current.revision,
         base: current.saved,
         draft: current.present,
@@ -896,22 +922,25 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
 
   // The page is left only once the draft is kept somewhere to come back to.
   const keepForQuestion = (): boolean => {
+    if (save.isPending || finished) return false;
     const kept = stashEdit(keep, dashboard.id, {
+      creatingIn,
       revision: state.revision,
       base: state.saved,
       draft: state.present,
       tabId,
       ...(state.fromDraft === null ? {} : { fromDraft: state.fromDraft }),
     });
-    if (kept === null) {
+    if (!kept || !peekStashedEdit(keep, dashboard.id)) {
       toast({
         title: t(
           "This browser could not keep your changes while you build a question. Save them first.",
         ),
         tone: "error",
       });
+      return false;
     }
-    return kept !== null;
+    return true;
   };
   const newQuestion = () => {
     if (!keepForQuestion()) return;
@@ -966,6 +995,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   // the revision it was made on, so a reload brings it back as it was (`stash.ts`).
   const keepSaving = (saving: "sent" | "asked", sent: SentDashboard) =>
     stashEdit(keep, dashboard.id, {
+      creatingIn,
       revision: sent.revision,
       base: latestState.current.saved,
       draft: saving === "sent" ? sent.draft : latestState.current.present,
@@ -978,7 +1008,13 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   // What was sent is remembered: changes made while the save is on its way are kept, unsaved.
   const save = useMutation({
     mutationFn: (sent: SentDashboard) => {
+      // A write sent before leaving can still commit. Disown its answer on this screen.
       keepSaving("sent", sent);
+      if (creatingIn) {
+        return call(dashboardRoutes.create, {
+          body: { ...newDocument(sent.draft), collectionId: creatingIn, draftId: dashboard.id },
+        });
+      }
       return call(dashboardRoutes.save, {
         params: { id: dashboard.id },
         body: {
@@ -988,10 +1024,38 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       });
     },
     onSuccess: (saved, sent) => {
+      if (sent.signal.aborted) return;
       clearStashedEdit(keep, dashboard.id);
       queryClient.setQueryData(apiKey(dashboardRoutes.get, { params: { id: saved.id } }), saved);
       const left = !sameDraft(latestState.current.present, sent.draft);
-      dispatch({ type: "saved", dashboard: saved, sent: sent.draft });
+      const action = { type: "saved" as const, dashboard: saved, sent: sent.draft };
+      if (creating) {
+        void invalidateContent(queryClient);
+        // Take edits made in flight onto the first revision before moving to its permanent address.
+        if (left) {
+          const next = editorReducer(latestState.current, action);
+          const kept = stashEdit(keep, saved.id, {
+            revision: next.revision,
+            base: next.saved,
+            draft: next.present,
+            tabId: latestTab.current,
+          });
+          // If an unfinished edit cannot be read back, keep it on screen to copy.
+          if (!kept || !peekStashedEdit(keep, saved.id)) {
+            clearStashedEdit(keep, saved.id);
+            setFinished({ id: saved.id });
+            return;
+          }
+        } else toast({ title: t("Saved"), tone: "success" });
+        return navigate({
+          to: "/dashboard/$id",
+          params: { id: saved.id },
+          search,
+          replace: true,
+          ignoreBlocker: true,
+        });
+      }
+      dispatch(action);
       setSaveErrors(new Map());
       if (left) return;
       setEditing(false);
@@ -999,14 +1063,17 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       toast({ title: t("Saved"), tone: "success" });
     },
     onError: (error, sent) => {
+      if (sent.signal.aborted) return;
       // The agent's draft this save names was saved already, as another dashboard: nothing was
       // saved, and there is nothing of someone else's to merge with.
       if (isNoviError(error) && error.code === "conflict" && error.details?.draftSaved === true) {
+        clearStashedEdit(keep, dashboard.id);
         const savedAs = error.details.savedAs;
         const id =
           typeof savedAs === "object" && savedAs !== null && !Array.isArray(savedAs)
             ? savedAs.id
             : undefined;
+        setFinished({ id: typeof id === "string" ? id : null });
         toast({
           title: t("Novi could not save the dashboard"),
           description: messageOf(error),
@@ -1023,7 +1090,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         });
         return;
       }
-      if (isNoviError(error) && error.code === "conflict") {
+      if (!creating && isNoviError(error) && error.code === "conflict") {
         keepSaving("asked", sent);
         setConflict(true);
         return;
@@ -1058,6 +1125,12 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     setEditing(true);
   };
   const discard = () => {
+    clearStashedEdit(keep, dashboard.id);
+    if (creating) {
+      void navigate({ to: "/account", replace: true, ignoreBlocker: true });
+      return;
+    }
+    setFinished(null);
     dispatch({ type: "discard" });
     setEditing(false);
     setPanel(null);
@@ -1590,7 +1663,12 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       icon: <Search aria-hidden />,
       onSelect: () => setPicker({ mode: "add" }),
     },
-    { label: t("New question"), icon: <ChartColumnBig aria-hidden />, onSelect: newQuestion },
+    {
+      label: t("New question"),
+      icon: <ChartColumnBig aria-hidden />,
+      onSelect: newQuestion,
+      disabled: save.isPending || !!finished,
+    },
     { kind: "separator" },
     { label: t("Text"), icon: <Text aria-hidden />, onSelect: () => addContent("text") },
     { label: t("Heading"), icon: <Heading aria-hidden />, onSelect: () => addContent("heading") },
@@ -1626,7 +1704,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       <Menu
         align="end"
         trigger={<Button icon={<Plus aria-hidden />}>{t("Add")}</Button>}
-        entries={[...addEntries, { kind: "separator" }, showHistory]}
+        entries={creating ? addEntries : [...addEntries, { kind: "separator" }, showHistory]}
       />
       <Button variant="quiet" disabled={save.isPending} onClick={discard}>
         {t("Discard")}
@@ -1634,12 +1712,13 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       <Button
         variant="primary"
         loading={save.isPending}
-        disabled={!dirty || !!invalidDefault}
+        disabled={!dirty || !!invalidDefault || !!finished}
         onClick={() =>
           save.mutate({
             draft: state.present,
             revision: state.revision,
             fromDraft: state.fromDraft,
+            signal: leaving(),
           })
         }
       >
@@ -1837,6 +1916,28 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
                 )}
                 <div className="dash__actions">{actionsBar}</div>
               </header>
+              {finished ? (
+                <Notice
+                  role="alert"
+                  tone="danger"
+                  action={
+                    finished.id ? (
+                      <ButtonLink
+                        size="compact"
+                        to="/dashboard/$id"
+                        params={{ id: finished.id }}
+                        search={{}}
+                        target="_blank"
+                        rel="noopener"
+                      >
+                        {t("Open saved dashboard")}
+                      </ButtonLink>
+                    ) : null
+                  }
+                >
+                  {t("This draft was saved already. Copy your changes before leaving this page.")}
+                </Notice>
+              ) : null}
               {invalidDefault && panelFilter?.id !== invalidDefault.id ? (
                 <Notice role="alert" tone="danger">
                   {t(
