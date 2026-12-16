@@ -1,4 +1,4 @@
-import { call, col, lit, metadataFrom, type QueryColumn, type StructuredQuery } from "@novi/core";
+import { call, col, columnExprSchema, lit, metadataFrom, type QueryColumn, type StructuredQuery } from "@novi/core";
 import { expect, it } from "vitest";
 import {
   formulaColumns,
@@ -33,6 +33,32 @@ const metadata = (...labels: string[]) =>
 const measure = (name: string): StructuredQuery => ({
   ...ordersQuery({ aggregations: [{ name: "total", expr: call("sum", [col(name)]) }] }),
   source,
+});
+
+it("keeps a long joined name usable and distinguishes outputs after the last common character", () => {
+  const names = ["a", "b"].map((last) => "x".repeat(254) + last);
+  const alias = "report".repeat(10);
+  const info = metadataFrom([], {
+    [QUESTION]: {
+      name: "Amounts",
+      columns: names.map((name): QueryColumn => ({
+        name, displayName: "Amount", kind: "raw", baseType: "integer", role: "measure",
+      })),
+    },
+  });
+  const joined = (keys: string[]) => resolve({
+    ...ordersQuery({
+      joins: [{ alias, source, strategy: "inner", on: lit(true) }],
+      fields: keys.map((name) => col(name, { join: alias })),
+    }),
+    source,
+  }, info);
+  const result = joined(names);
+  expect(result.diagnostics).toEqual([]);
+  const outputs = result.stages[0]?.outputs.map((o) => o.name) ?? [];
+  expect(new Set(outputs).size).toBe(2);
+  for (const name of outputs) expect(columnExprSchema.safeParse(col(name)).success).toBe(true);
+  expect(joined(names.toReversed()).stages[0]?.outputs.map((o) => o.name)).toEqual(outputs.toReversed());
 });
 
 it("uses the output position for repeated choices without taking a real label", () => {

@@ -2,8 +2,10 @@ import { DatabaseSync } from "node:sqlite";
 import {
   call,
   col,
+  columnExprSchema,
   datasourceRoutes,
   metadataFrom,
+  publicLinkRoutes,
   type Query,
   questionRoutes,
   resultRows,
@@ -606,6 +608,66 @@ it("asks again when the SQL, place or layout behind a draft chart choice does no
   const selected = await draft(star);
   sqlite.exec("DROP VIEW changing_sales; CREATE VIEW changing_sales AS SELECT 1 AS id, 2 AS extra");
   await expect(chart(await saveNumber(star, selected))).rejects.toMatchObject({ code: "unsupported" });
+});
+
+it("keeps generated keys out of publication review and a missing builder's diagnostics", async () => {
+  const source = await save("Daily", world.native("SELECT 300 AS amount"));
+  await refresh(source);
+  await edit(source, world.native("SELECT 1 AS rid"));
+  await refresh(source);
+  await edit(source, world.native("SELECT 300 AS amount"));
+  const key = (await refresh(source)).columns[0]?.name;
+  if (!key || key === "amount") throw Error("Expected a replacement key");
+  const built = (questionId: string, stage: Stage): Query => ({
+    ...world.table("orders"), source: { type: "question", questionId }, stages: [stage],
+  });
+  const all = await save("All sales", built(source, {}));
+  await refresh(all);
+  const report = await save("Selected", built(all, { fields: [col(key)] }));
+  const preview = await world.clients.admin.ok(publicLinkRoutes.preview, {
+    body: { kind: "question", id: all },
+  });
+  expect(preview.contents.questions.find((q) => q.id === all)?.outputs).toEqual(["amount"]);
+  expect(preview.changes).toContain("Shows All sales · amount");
+  expect(JSON.stringify([preview.contents.questions, preview.changes])).not.toContain("__novi_");
+  await edit(source, world.native("SELECT 1 AS rid"));
+  await refresh(source);
+  const events = await runEvents(world.clients.admin, runRoutes.question, ask(report));
+  const error = events.find((e) => e.type === "error")?.error;
+  expect(error).toMatchObject({ code: "invalid-query", message: expect.stringMatching(/amount.*missing/i) });
+  expect(JSON.stringify(error)).not.toContain("__novi_");
+});
+
+it("selects either long repeated heading through nested joins and sums it in a CSV", async () => {
+  const label = "𝑥".repeat(80);
+  const keys = await save("Keys", world.native("SELECT 1 AS rid"));
+  await refresh(keys);
+  let right = await save("Amounts", world.native(`SELECT 1 AS rid, 300 AS "${label}", 20 AS "${label}"`));
+  for (const alias of ["department_report_amounts", "a".repeat(64), "b".repeat(64)]) {
+    const measures = (await refresh(right)).columns.slice(1);
+    right = await save("Joined", {
+      ...world.table("orders"), source: { type: "question", questionId: keys },
+      stages: [{
+        joins: [{ alias, source: { type: "question", questionId: right }, strategy: "inner",
+          on: call("=", [col("rid"), col("rid", { join: alias })]) }],
+        fields: [col("rid"), ...measures.map((c) => col(c.name, { join: alias }))],
+      }],
+    });
+    const result = await refresh(right);
+    expect(result.data).toEqual([[1], [300], [20]]);
+    expect(new Set(result.columns.map((c) => c.name)).size).toBe(3);
+    for (const { name } of result.columns) {
+      expect(name.length).toBeLessThanOrEqual(255);
+      expect(columnExprSchema.safeParse(col(name)).success).toBe(true);
+    }
+  }
+  for (const [index, { name }] of (await refresh(right)).columns.slice(1).entries()) {
+    const sum = await save("Sum", {
+      ...world.table("orders"), source: { type: "question", questionId: right },
+      stages: [{ aggregations: [{ name: "sales", displayName: "Total sales", expr: call("sum", [col(name)]) }] }],
+    });
+    await check(sum, index === 0 ? 300 : 20);
+  }
 });
 
 it("bounds the remembered state across repeated positional edits and a restore", async () => {

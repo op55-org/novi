@@ -138,7 +138,7 @@ forEachDialect(({ dialect }) => {
   });
 
   it("quotes every reported name and refuses NUL", () => {
-    for (const name of hostile) {
+    for (const name of hostile.filter((name) => name.trim())) {
       const { request } = built(dialect, "SELECT 1", [name]);
       expect(request.text).toContain(reference(dialect, name, 0));
     }
@@ -168,6 +168,7 @@ forEachDialect(({ dialect }) => {
   it("checks blanks, repeated names and legacy outputs without substituting a builder name", () => {
     for (const names of [
       ["", "other"],
+      ["   ", "other"],
       ["x", "x"],
     ]) {
       const { request, native } = built(dialect, "SELECT * FROM activity", names);
@@ -411,6 +412,7 @@ forEachEngine(({ engines, descriptor, it }) => {
         const names = await engine.names(text);
         const { request, native } = built(dialect, text, names);
         const read = reading(native);
+        if (!name.trim()) expect(read.positional).toBe(true);
         if (read.positional) expect(await check(engine, read)).toBeNull();
         else expect(request.text).toContain(reference(dialect, names[0] ?? "", 0, read.prefix));
         expect(
