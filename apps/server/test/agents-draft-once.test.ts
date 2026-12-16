@@ -10,6 +10,7 @@ import {
   collectionRoutes,
   dashboardRoutes,
   datasourceRoutes,
+  draftQuestionOutput,
   draftRoutes,
   newId,
   questionRoutes,
@@ -45,6 +46,23 @@ import { createTestServer, type TestClient, type TestServer } from "./support/se
  */
 
 const ALL: AgentScope[] = ["data:read", "drafts:write", "content:publish"];
+
+// Observe the completed decision, including the read of the locked draft.
+const decision = vi.hoisted(() => ({ observed: (_id: string) => {} }));
+vi.mock("../src/agents/drafts.ts", async (original) => {
+  const module = await original<typeof import("../src/agents/drafts.ts")>();
+  const finishedByPage: typeof module.finishedByPage = (...args) => {
+    const decide = module.finishedByPage(...args);
+    const draftId = args[3];
+    if (!decide || !draftId) return decide;
+    return async (tx, id) => {
+      const finish = await decide(tx, id);
+      decision.observed(draftId);
+      return finish;
+    };
+  };
+  return { ...module, finishedByPage };
+});
 
 // Keep the first writer in its transaction while the other arrives, in either order.
 const writing = vi.hoisted(() => ({ hold: null as Promise<void> | null, held: () => {} }));
@@ -194,6 +212,74 @@ for (const kind of hasPostgres ? (["pglite", "postgres"] as const) : (["pglite"]
     async function finishedAs(draftId: string) {
       const [row] = await server.services.db.select().from(drafts).where(eq(drafts.id, draftId));
       return row?.publishedId ?? null;
+    }
+
+    if (kind === "postgres") {
+      it.each(["question", "dashboard"] as const)(
+        "decides the draft before the first lock on the %s being edited",
+        async (item) => {
+          if (!fresh) throw new Error("This test needs two PostgreSQL sessions.");
+          const name = `Lock order for a ${item}`;
+          const draftId =
+            item === "question"
+              ? draftQuestionOutput.parse(
+                  (await tool(agent, "draft_question", { name, query: counted() })).value,
+                ).draft.id
+              : await draftDashboard(agent, name);
+          const made =
+            item === "question"
+              ? await ana.ok(questionRoutes.create, {
+                  body: { name, query: counted(), collectionId: personal },
+                })
+              : await ana.ok(dashboardRoutes.create, { body: { name, collectionId: personal } });
+          const events: string[] = [];
+          const session = await testSession(fresh.url);
+          try {
+            // Hold only this item's row. The saving session must already have decided
+            // and locked this draft by the time it tries to lock that row.
+            await session.query("begin");
+            await session.query(
+              item === "question"
+                ? "select id from questions where id = $1 for update"
+                : "select id from dashboards where id = $1 for update",
+              [made.id],
+            );
+            decision.observed = (id) => {
+              if (id === draftId) events.push("draft decided");
+            };
+            const saving = watch(
+              item === "question"
+                ? ana.call(questionRoutes.update, {
+                    params: { id: made.id },
+                    body: { name: "Edited", revision: made.revision, draftId },
+                  })
+                : savedOnThePage(made, "Edited", draftId),
+            );
+            try {
+              expect(await session.settledOrWaiting(saving.settled, 1)).toBe(false);
+              const blocked = await session.query(
+                "select pid from pg_stat_activity where datname = current_database() and pg_backend_pid() = any(pg_blocking_pids(pid))",
+              );
+              expect(blocked).toHaveLength(1);
+              events.push("item lock requested");
+              expect(events).toEqual(["draft decided", "item lock requested"]);
+              expect(
+                await session.query("select id from drafts where id = $1 for update skip locked", [
+                  draftId,
+                ]),
+              ).toEqual([]);
+            } finally {
+              await session.query("rollback");
+              await saving.promise;
+            }
+            expect((await saving.promise).status).toBe(200);
+            expect(await finishedAs(draftId)).toBe(made.id);
+          } finally {
+            decision.observed = () => {};
+            await session.end();
+          }
+        },
+      );
     }
 
     it("opening twice and previewing a new dashboard make nothing, then Save makes one whole first revision", async () => {

@@ -203,6 +203,34 @@ describe("each wire judged once in a request", () => {
   // Three wires on every card: two filters to one column, one to another.
   const wiring = [wire("a", "status"), wire("b", "status"), wire("c", "channel")];
 
+  it("judges a new wire before the first save even when its question is visible", async () => {
+    const card = { id: newId(), questionId: world.ids.questions.byStatus };
+    const preview = async (who: "analyst" | "viewer", wiring: CardWiring[]) => {
+      const client = world.clients[who];
+      return runEvents(client, runRoutes.newDashboard, {
+        params: { id: (await client.me()).user.personalCollectionId },
+        body: { cardIds: [card.id], draft: { parameters: filters, cards: [{ ...card, wiring }] } },
+      });
+    };
+    const result = expect.objectContaining({ type: "result", key: card.id });
+    expect(await preview("viewer", [])).toContainEqual(result);
+    expect(judged).not.toHaveBeenCalled();
+    const status = wire("a", "status");
+    const denied = await preview("viewer", [status]);
+    expect(denied).not.toContainEqual(result);
+    expect(denied.find((event) => event.type === "error")).toMatchObject({
+      key: card.id,
+      error: { code: "forbidden", details: { parameterId: "a" } },
+    });
+    expect(judged).toHaveBeenCalledTimes(1);
+    expect(await preview("analyst", [status])).toContainEqual(result);
+    expect(judged).toHaveBeenCalledTimes(2);
+    expect(judged.mock.calls.map(([, , , filter, target]) => [filter.id, target])).toEqual([
+      ["a", status.target],
+      ["a", status.target],
+    ]);
+  });
+
   it("on fifty cards of one saved question: three judgments", async () => {
     const id = await emptyDashboard();
     const cards = Array.from({ length: 50 }, () => ({
