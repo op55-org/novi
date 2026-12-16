@@ -370,7 +370,7 @@ it.each(
     const touch = {
       pointerId: gesture === "click without pointer id" ? 0 : 3,
       isPrimary: true,
-      pointerType: gesture === "mouse" || gesture==="reopen with mouse held" ? "mouse" : "touch",
+      pointerType: gesture === "mouse" || gesture==="reopen with mouse held" || gesture.endsWith("outside") ? "mouse" : "touch",
     };
     fireEvent.pointerDown(arrow, touch);
     await waitFor(() =>
@@ -383,6 +383,17 @@ it.each(
       await waitFor(()=>expect(list.isConnected).toBe(false));
       if(gesture==="release outside") fireEvent.pointerUp(document.body,touch);
       if(gesture==="cancel outside") fireEvent.pointerCancel(document.body,touch);
+      if(gesture.endsWith("outside")){
+        // The next press can start on the trigger and drag to an option.
+        // No new pointerdown will reach the list to clear a stale hold.
+        fireEvent.pointerDown(select,{...touch,button:0,clientY:20});
+        const choice=await screen.findByRole("option",{name:edge});
+        fireEvent.pointerMove(choice,{...touch,clientY:100});
+        fireEvent.pointerUp(choice,{...touch,clientY:100});
+        await waitFor(()=>expect(api.wire.callsTo("POST",/preview$/)).toHaveLength(count+1));
+        expect(select.textContent).toBe(edge);
+        return;
+      }
       fireEvent.keyDown(select,{key:"ArrowDown"});
       list=await screen.findByRole("listbox");
       option=screen.getByRole("option",{name:"Decimal"});
@@ -400,7 +411,7 @@ it.each(
       fireEvent.keyDown(list, { key: "Shift" });
     }
     if (gesture === "cancel") fireEvent.pointerCancel(list, touch);
-    else if (!gesture.endsWith("outside")) {
+    else {
       fireEvent.pointerUp(option, touch);
       if (gesture === "second release before click") fireEvent.pointerUp(list, other);
       if (gesture==="pen before compatibility click") {
@@ -420,7 +431,7 @@ it.each(
     const next = screen.getByRole("option", { name: edge });
     if (gesture === "keyboard") fireEvent.keyDown(next, { key: "Enter" });
     else {
-      const tap = { ...touch, pointerId: gesture === "cancel" || gesture.endsWith("outside") ? 3 : 4 };
+      const tap = { ...touch, pointerId: gesture === "cancel" ? 3 : 4 };
       fireEvent.pointerDown(next, tap);
       fireEvent.pointerUp(next, tap);
       if(tap.pointerType!=="mouse") fireEvent.click(next, { detail: 1 });
