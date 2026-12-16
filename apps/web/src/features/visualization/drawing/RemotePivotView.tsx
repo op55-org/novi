@@ -2,6 +2,7 @@ import type { ResultSet } from "@novi/core";
 import {
   hercegTheme,
   type PivotDrawing,
+  ReadingPivotModel,
   pivotAggregates,
   type ReadingState,
   remotePivotClick,
@@ -10,7 +11,7 @@ import {
   tableSource,
 } from "@novi/viz";
 import type { GridEvents } from "herceg/grid";
-import { createRemotePivotGrid, createRemotePivotModel } from "herceg/grid/remote";
+import { createRemotePivotGrid } from "herceg/grid/remote";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import type { TableReads, TakesClick, VisualizationClickEvent } from "../contracts.ts";
@@ -84,7 +85,7 @@ export function RemotePivotView({
       onReading: (state) => setHeard({ source, state }),
     });
     const left = kept?.current()?.pivot;
-    const model = createRemotePivotModel(
+    const model = new ReadingPivotModel(
       remotePivotModelOptions(drawing, source, {
         sort: left?.shape === shape ? left.sort : undefined,
         messages: gridMessages(),

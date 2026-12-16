@@ -3892,13 +3892,14 @@ keep the pivot local, with an explanation beside the cut. Editing a
 card, a card out of date, a public link and a mailed report all use the
 bounded answer. A window is unavailable through an agent's tools.
 
-The remote grid (`createRemotePivotModel`, `createRemotePivotGrid`)
+The remote grid (`ReadingPivotModel`, `createRemotePivotGrid`)
 shows keys in database order, with missing last, instead of first
 appearance. Whole numbers and exact decimals on the axes use their
 digits as labels so neighbouring keys stay distinct. Named aggregates
 can give a number or a time. A cell holding several different values
 of a non-additive measure is blank where the local pivot says "Several
-values". The pivot says what differs once. The grid says how many
+values". Only a present cell without a value uses the measure’s missing
+text. The pivot says what differs once. The grid says how many
 keys across are shown when it leaves any out and, with total columns,
 that totals include them all.
 
@@ -4192,6 +4193,18 @@ drawn as missing values. Its rows take no clicks, and a menu a click
 opened on them closes. A draft with unsaved changes keeps the revision
 it was started from through all of this.
 
+A live pivot holds its headings, counts and totals. Before drawing
+a page it checks that the groups end where counted, that no group
+lies beyond that end and, whenever the statement groups the whole
+answer, that group and record counts still match the opening. With
+all headings present the cell counts must add up to each group’s
+record count. With omitted headings the sum may be smaller. A
+contradiction ends the reading and asks for Refresh. An update that
+preserves these counts can still change a measure, exchange keys or
+move a group in the sort between windows. A continuation narrowed by
+the key down cannot see changes outside its range. Novi holds no
+transaction or grouped copy across live windows.
+
 Why a reading ended is decided before anything else about its window,
 as soon as the window is authorized (`openWindowReading`): its source's
 settings or metadata, the row policies, its age, and the revisions the
@@ -4388,15 +4401,19 @@ chosen order, then several values, then missing, then absent (zero
 records). The place holds the rank and value of each such sort and the
 key down that settles ties.
 
-The source holds the keys across and the totals and counts once per
-reading. The server seals a digest of the pivot and ordered keys into
-the reading. If a limit cuts a page of keys before the bound, the digest
-also binds the next place. Every later window must present those same
-keys. The page retains counts of zero, one or several records per cell
-for clicks, bounded to 32 blocks. A live insert cannot add a heading or
-change a totals row already read. Rows read later can include that record
-in their own total. A changed result that no longer fits the reading
-asks for Refresh. Refresh starts over, including the headings and totals.
+The server seals the axes, measures, totals options, heading order,
+bound and exact ordered keys into the reading. If a limit cuts the list
+before the bound it also seals the place to continue from. A row sort
+keeps this reading and its totals. Each place still binds the full
+order, so changing the order discards places and loaded blocks. Only
+a sort by the key down reads a block ahead. A cell or total sort waits
+for a block to come into view or receive focus. Refresh starts over
+with the headings and totals.
+
+The page keeps one byte per cell in up to 32 blocks. Two bits hold
+membership capped at two for clicks. Six flag disagreements, one per
+measure. The grid holds the values. If a place is too long on opening,
+the grid shows the rows it read and the footer gives the reason.
 
 **Herceg's conformance**
 

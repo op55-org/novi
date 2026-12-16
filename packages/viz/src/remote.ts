@@ -2,6 +2,7 @@ import {
   type ColumnData,
   type ErrorCode,
   isNoviError,
+  pivotShape,
   type ResultColumn,
   type ResultSet,
   TABLE_VIEW_VERSION,
@@ -48,7 +49,13 @@ import type { RowClick } from "./click.ts";
 import type { GridDrawing, PivotDrawing } from "./contracts.ts";
 import { carriedAsDigits, clickedNumber, digitsOf } from "./exact.ts";
 import { type GridCellAt, QUIET_GROUPS } from "./grid.ts";
-import { openPivot, type PivotReading, pivotPage } from "./remote-pivot.ts";
+import {
+  checkPivotPage,
+  openPivot,
+  type PivotReading,
+  pivotFlags,
+  pivotPage,
+} from "./remote-pivot.ts";
 import { FALSE_LABEL, rawKey, TRUE_LABEL, visibleKey } from "./table.ts";
 
 /**
@@ -156,6 +163,8 @@ export interface TableSource extends GridSource {
    * that handed a reading to the page (`restart`) reads again.
    */
   freshen(): void;
+  /** Membership and disagreement bits of a loaded pivot cell. */
+  flags?(row: number, across: string | number | null): number | undefined;
   /** Whether a loaded pivot cell stands for just one record, for a drill. */
   single?(row: number, across: string | number | null): boolean | undefined;
   /**
@@ -515,7 +524,7 @@ export function tableSource(options: TableSourceOptions): TableSource {
     }
     return error;
   };
-  const begin = (): [string, Reading] => {
+  const begin = (pivot?: ViewPivot): [string, Reading] => {
     if (ended && options.restart !== undefined && !restarted) {
       restarted = true;
       const restart = options.restart;
@@ -530,14 +539,37 @@ export function tableSource(options: TableSourceOptions): TableSource {
       estimate: null,
       maxSkip: 0,
     };
+    // A sort invalidates places and cell positions. The server checks the
+    // same shape and exact headings against the reading sealed in the token.
+    const prior = latest?.pivot;
+    if (
+      latest &&
+      prior &&
+      pivot &&
+      !freshen &&
+      !ended &&
+      JSON.stringify(prior.pivot.sort) !== JSON.stringify(pivot.sort) &&
+      JSON.stringify(pivotShape(prior.pivot)) === JSON.stringify(pivotShape(pivot))
+    ) {
+      reading.token = latest.token;
+      reading.fresh = latest.fresh;
+      reading.maxSkip = latest.maxSkip;
+      reading.estimate = latest.estimate;
+      reading.pivot = {
+        ...prior,
+        pivot,
+        list: { total: prior.count, places: new Map() },
+        counts: new Map(),
+      };
+    }
     latest = reading;
     freshen = false;
     const id = `reading-${made}`;
     readings.set(id, reading);
     return [id, reading];
   };
-  const opened = (snapshot: string | null): [string, Reading] => {
-    if (snapshot === null) return begin();
+  const opened = (snapshot: string | null, pivot?: ViewPivot): [string, Reading] => {
+    if (snapshot === null) return begin(pivot);
     const reading = readings.get(snapshot);
     if (reading === undefined) {
       throw refuse("snapshot-expired", "This table's reading ended. Refresh the table.");
@@ -642,8 +674,12 @@ export function tableSource(options: TableSourceOptions): TableSource {
     const groups: { rows: number[]; children: number[] } = { rows: [], children: [] };
     let got = 0;
     let total = list.total;
-    // Past an end already read, there is nothing to ask.
-    while (got < request.limit && !(total !== null && request.offset >= total)) {
+    // A pivot's end was counted by a different statement. Probe it when
+    // asked, so an extra row ends the reading even after a jump.
+    while (
+      got < request.limit &&
+      (what.part === "pivot" || total === null || request.offset < total)
+    ) {
       // Refresh holds the view but the new reading has no places there yet. Read
       // toward it in bounded jumps, keeping only the places until we arrive.
       const distance = request.offset + got - from;
@@ -657,6 +693,8 @@ export function tableSource(options: TableSourceOptions): TableSource {
         answer = await ask(reading, view, { ...what, after, skip, limit }, signal);
       }
       const count = answer.result.rowCount;
+      if (what.part === "pivot" && reading.pivot)
+        checkPivotPage(reading.pivot, answer, from + skip, after !== null);
       if (!approaching) {
         results.push(answer.result);
         groups.rows.push(...(answer.groups?.rows ?? []));
@@ -669,7 +707,10 @@ export function tableSource(options: TableSourceOptions): TableSource {
         // skipped past the end found none: where the list ends is read on from the last place,
         // as scrolling there would read it.
         if (what.part === "pivot") {
-          if (answer.stop && end < (list.total ?? 0)) throw refuse("window-refused", answer.stop);
+          if (answer.stop && answer.more) {
+            if (approaching) throw refuse("window-refused", answer.stop);
+            if (!reading.pivot?.counts.size) list.total = end;
+          }
           break;
         }
         total =
@@ -696,7 +737,11 @@ export function tableSource(options: TableSourceOptions): TableSource {
 
   return {
     schema,
-    single: (row, across) => latest?.pivot?.single(row, across),
+    flags: (row, across) => pivotFlags(latest?.pivot, row, across),
+    single: (row, across) => {
+      const flags = pivotFlags(latest?.pivot, row, across);
+      return flags === undefined ? undefined : (flags & 3) === 1;
+    },
     async pivot(request, signal) {
       let started: string | undefined;
       try {
@@ -713,24 +758,23 @@ export function tableSource(options: TableSourceOptions): TableSource {
         } catch {
           throw refuse("invalid-query", "This pivot cannot be read with these settings.");
         }
-        const [snapshot, reading] = opened(request.snapshot);
-        if (request.snapshot === null) started = snapshot;
         const view = viewOfQuery(query, undefined, byName);
         if (!view.pivot) throw refuse("invalid-query", "Choose a pivot.");
+        const [snapshot, reading] = opened(request.snapshot, view.pivot);
+        if (request.snapshot === null) started = snapshot;
         reading.pivot ??= await openPivot(view.pivot, schema, (window) =>
           ask(reading, view, window, signal),
         );
         const held = reading.pivot;
-        const limit = Math.min(request.limit, Math.max(0, held.list.total - request.offset));
         const { results, got } = await page(
           reading,
           view,
           held.list,
-          { offset: request.offset, limit },
+          request,
           { part: "pivot", keys: held.keys },
           signal,
         );
-        if (got !== limit)
+        if (got !== Math.min(request.limit, Math.max(0, held.list.total - request.offset)))
           throw refuse("snapshot-expired", "The rows of this pivot changed. Refresh the table.");
         return pivotPage(request, snapshot, held, results);
       } catch (error) {
@@ -1193,7 +1237,7 @@ export function remotePivotModelOptions(
     sort?: readonly GridPivotSort[] | undefined;
     messages?: GridMessages | undefined;
   } = {},
-): RemotePivotModelOptions {
+): RemotePivotModelOptions & { source: TableSource } {
   const apart = new Set(drawing.apart?.map((each) => each.column));
   return {
     source,

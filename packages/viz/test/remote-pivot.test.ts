@@ -1,11 +1,12 @@
+import type { ViewWindowAnswer } from "@novi/core";
 import { createPivotGridModel } from "herceg/grid/pivot";
-import { createRemotePivotModel } from "herceg/grid/remote";
+import type { GridPivotSort } from "herceg/grid/remote";
 import { describe, expect, it, vi } from "vitest";
 import { clickedValues } from "../src/click.ts";
 import { type ColumnSpec, makeResult } from "../src/fixtures.ts";
 import { pivotCellClick, pivotModelOptions } from "../src/grid.ts";
 import { remotePivotModelOptions, tableSource } from "../src/remote.ts";
-import { pivotAggregates, remotePivotClick } from "../src/remote-pivot.ts";
+import { pivotAggregates, ReadingPivotModel, remotePivotClick } from "../src/remote-pivot.ts";
 import { toHercegTable } from "../src/table.ts";
 import { type FixtureRow, WindowsFixture } from "../src/windows-fixture.ts";
 import { draw } from "./helpers.ts";
@@ -32,6 +33,7 @@ async function models(
   data: FixtureRow[],
   measures: ColumnSpec[],
   keys: ColumnSpec[] = [down, across],
+  cut?: number,
 ) {
   const result = makeResult(
     [...keys, ...measures],
@@ -46,14 +48,18 @@ async function models(
   if (drawing.kind !== "pivot") throw new Error("Expected a pivot");
   const localOptions = pivotModelOptions(drawing, toHercegTable(result));
   const local = createPivotGridModel(localOptions);
-  const server = new WindowsFixture({ columns: result.columns, rows: data });
+  const server = new WindowsFixture({
+    columns: result.columns,
+    rows: data,
+    ...(cut ? { cut } : {}),
+  });
   const source = tableSource({
     columns: result.columns,
     read: server.read,
     only: pivotAggregates(drawing, result),
     pivotKeys: ["down", "across"],
   });
-  const remote = createRemotePivotModel({
+  const remote = new ReadingPivotModel({
     ...remotePivotModelOptions(drawing, source),
     settleDelay: 0,
   });
@@ -316,4 +322,178 @@ describe("what a remote pivot can show", () => {
       }
     },
   );
+});
+
+it("leaves several blank beside custom missing text, a value and an absent cell", async () => {
+  const pair = await models(
+    [
+      { down: "A", across: "East", rate: null },
+      { down: "B", across: "West", rate: 1 },
+      { down: "C", across: "East", rate: 6 },
+      { down: "C", across: "East", rate: 7 },
+      { down: "D", across: "East", rate: 8 },
+      { down: "E", across: "East", rate: 2 },
+    ],
+    [{ ...rate, display: { missing: "No rate" } }],
+    [down, across],
+    2,
+  );
+  try {
+    expect(pair.local.rows.map((row) => row[1])).toEqual([
+      "No rate",
+      "",
+      "Several values",
+      "8",
+      "2",
+    ]);
+    expect(pair.remote.rows.map((row) => row[1])).toEqual(["No rate", "", "", "8", "2"]);
+    const model = pair.model;
+    for (const order of ["ascending", "descending"] as const) {
+      model.setQuery({
+        ...model.query,
+        pivot: { ...model.query.pivot, sort: [{ across: "East", aggregate: "rate", order }] },
+      });
+      await vi.waitFor(() => {
+        if (model.status.error) throw model.status.error;
+        expect(model.row(0).kind).toBe("row");
+      });
+      expect(Array.from({ length: 5 }, (_, i) => model.textAt(i, 0))).toEqual([
+        ...(order === "ascending" ? ["E", "D"] : ["D", "E"]),
+        "C",
+        "A",
+        "B",
+      ]);
+      expect(model.textAt(2, 1)).toBe("");
+      expect(model.textAt(3, 1)).toBe("No rate");
+    }
+  } finally {
+    pair.close();
+  }
+});
+
+function reading(data: FixtureRow[], change?: (answer: ViewWindowAnswer) => void) {
+  const { columns } = makeResult([down, across, amount], []);
+  const server = new WindowsFixture({ columns, rows: data });
+  const source = tableSource({
+    columns,
+    read: async (ask) => {
+      const answer = server.answer(ask);
+      if (ask.window.part === "pivot") change?.(answer);
+      return answer;
+    },
+  });
+  const page = async (
+    snapshot: string | null,
+    offset: number,
+    sort: readonly GridPivotSort[] = [],
+  ) => {
+    if (!source.pivot) throw new Error("No pivot");
+    return source.pivot(
+      {
+        snapshot,
+        offset,
+        limit: 1,
+        revision: 1,
+        schemaVersion: source.schema.version,
+        query: {
+          version: 1,
+          source: "answer",
+          pivot: {
+            by: ["down"],
+            across: "across",
+            aggregate: [{ op: "sum", field: "amount", as: "amount" }],
+            totals: true,
+            sort,
+          },
+        },
+      },
+      new AbortController().signal,
+    );
+  };
+  return { page, server, source };
+}
+const initial = [
+  { down: "A", across: "East", amount: 1 },
+  { down: "B", across: "East", amount: 2 },
+];
+it.each([
+  ["a partial row under a new heading", 1, { down: "B", across: "West", amount: 4 }],
+  ["an extra last group", 1, { down: "C", across: "East", amount: 4 }],
+  ["a group past the counted end", 2, { down: "C", across: "East", amount: 4 }],
+  ["a repeated first page with more records", 0, { down: "A", across: "East", amount: 4 }],
+] as const)("expires on %s", async (_, offset, added) => {
+  const { page, server } = reading(initial);
+  const first = await page(null, 0);
+  server.rows.push(added);
+  await expect(page(first.snapshot, offset)).rejects.toMatchObject({ code: "snapshot-expired" });
+});
+it("keeps a returned pivot page when the next place is too long", async () => {
+  const reason = "The key is too long. Filter the table.";
+  const { page } = reading(
+    [{ ...initial[0], down: "A".repeat(4000), across: "East", amount: 1 }, initial[1] ?? {}],
+    (answer) => {
+      if (answer.more) {
+        answer.stop = reason;
+        answer.next = null;
+      }
+    },
+  );
+  const first = await page(null, 0);
+  expect(first.rows[0]?.key[0]).toBe("A".repeat(4000));
+  expect(first.total).toBe(1);
+});
+it("keeps the sealed headings for each sort but asks again after Refresh", async () => {
+  const { page, server, source } = reading(initial);
+  const first = await page(null, 0);
+  source.release?.(first.snapshot);
+  for (const key of [
+    { field: "down" },
+    { across: "East", aggregate: "amount" },
+    { total: "amount" },
+  ]) {
+    const next = await page(null, 0, [{ ...key, order: "descending" }]);
+    expect(next.rows[0]?.key[0]).toBe("B");
+    source.release?.(next.snapshot);
+  }
+  expect(server.asked.map((a) => a.window.part)).toEqual([
+    "across",
+    "totals",
+    "pivot",
+    "pivot",
+    "pivot",
+    "pivot",
+  ]);
+  expect(new Set(server.asked.map((a) => a.readingId)).size).toBe(1);
+  source.freshen();
+  await page(null, 0);
+  expect(server.asked.slice(-3).map((a) => a.window.part)).toEqual(["across", "totals", "pivot"]);
+});
+it("asks for a sorted block only when it comes into view", async () => {
+  const pair = await models(
+    Array.from({ length: 1300 }, (_, i) => ({
+      down: String(i).padStart(4, "0"),
+      across: "East",
+      amount: i,
+    })),
+    [amount],
+  );
+  try {
+    const { model, server } = pair;
+    for (const key of [{ across: "East", aggregate: "amount" }, { total: "amount" }]) {
+      const start = server.asked.length;
+      model.setQuery({
+        ...model.query,
+        pivot: { ...model.query.pivot, sort: [{ ...key, order: "descending" }] },
+      });
+      await vi.waitFor(() => expect(model.textAt(0, 0)).toBe("1299"));
+      const pages = () => server.asked.slice(start).filter((a) => a.window.part === "pivot");
+      expect(pages()).toHaveLength(1);
+      model.focusCell(560, model.columnLayout[0]?.id ?? "");
+      await vi.waitFor(() => expect(model.textAt(560, 0)).toBe("0739"));
+      expect(pages()).toHaveLength(2);
+      model.focusCell(0, model.columnLayout[0]?.id ?? "");
+    }
+  } finally {
+    pair.close();
+  }
 });

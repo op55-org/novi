@@ -868,6 +868,42 @@ describe("access, as a table", () => {
     });
   });
 
+  it("reuses a pivot reading after a sort but refuses the other order's place", async () => {
+    const table = await target("question");
+    const { viewer } = world.clients;
+    const first = answerOf(await table.window(viewer, PIVOT, ACROSS, null));
+    const keys = labelsOf(first);
+    const totals = answerOf(
+      await table.window(viewer, PIVOT, { part: "totals", keys }, first.end.reading.token),
+    );
+    const page: ViewWindow = { part: "pivot", keys, after: null, skip: 0, limit: 2 };
+    const token = totals.end.reading.token;
+    const before = answerOf(await table.window(viewer, PIVOT, page, token));
+    if (!PIVOT.pivot || !before.end.next) throw new Error("Expected a place");
+    const sorted: TableView = {
+      ...PIVOT,
+      pivot: {
+        ...PIVOT.pivot,
+        sort: [{ by: { kind: "total", name: "amount" }, direction: "desc" }],
+      },
+    };
+    const after = answerOf(await table.window(viewer, sorted, page, token));
+    expect(after.result.rowCount).toBe(2);
+    expect(
+      refusalOf(await table.window(viewer, sorted, { ...page, after: before.end.next }, token))
+        .code,
+    ).toBe("invalid-request");
+    expect(
+      refusalOf(
+        await table.window(
+          viewer,
+          { ...sorted, pivot: { ...PIVOT.pivot, acrossOrder: "desc" } },
+          page,
+          token,
+        ),
+      ).code,
+    ).toBe("invalid-request");
+  });
   it("keeps a pivot's keys sealed to its person, reading and view, within the bound", async () => {
     const table = await target("question");
     const { viewer, admin } = world.clients;
