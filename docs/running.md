@@ -1635,14 +1635,18 @@ before removing it. The report can include more rows without it.
 An address entered by an administrator reserves it for account sign-in
 and recovery. Reports and test messages also require use of that address
 at setup, invitation acceptance or password sign-in, or a matching
-address from sign-in through a provider that Novi trusts. A provider's
-unverified address alone is insufficient. A replacement address waits
+address from sign-in through a provider that Novi trusts. Confirmation
+establishes account use. It does not prove who controls the mailbox.
+A provider's unverified address alone is insufficient. A replacement address waits
 for fresh evidence. Saving a changed address ends an outstanding
 invitation. Choose **New invitation link** on that person's page to
 issue one for the new address. A password reset or recovery link alone
-does not confirm a replacement address. People upgrading with an existing account should
-sign in again. This establishes account use. It does not prove who
-controls the mailbox.
+does not confirm a replacement address.
+
+When upgrading, have people with existing accounts sign in again.
+Invitation records do not store the address at issuance. If an address
+may have changed while an invitation was pending, issue a new link
+before enabling delivery. This invalidates the outstanding link.
 
 Each person gets their own view of the live item as it is read for
 them. Edits between recipients can appear in later copies. The relay
@@ -1652,8 +1656,8 @@ and any requested CSV. The CSV can contain all the rows they may
 download. A file over a limit is omitted with a note. Charts with labels
 outside the packaged fonts travel as text tables. Wide tables show an
 excerpt. Pivots repeat the row label beside each set of measures and
-keep the totals. Open the item in Novi to see omitted rows or values. No remote image
-or tracking request is needed to open the message. A forwarded copy
+keep the totals. Open the item in Novi to see omitted rows or values.
+No remote image or tracking request is needed to open the message. A forwarded copy
 includes the data and the link to stop receiving. Losing access later
 cannot recall a copy. Opening the item in Novi requires sign-in.
 
