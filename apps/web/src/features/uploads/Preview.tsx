@@ -158,6 +158,8 @@ export function Impact({
     details.push({ title, items: fields });
     return t("{count} columns", { count: fields.length });
   };
+  const allAtRisk = links && links.atRisk?.count === links.count;
+  const possibleOnly = allAtRisk && links.uncertain.count === links.count;
   const messages = [
     names?.shown.length
       ? t(
@@ -200,7 +202,10 @@ export function Impact({
           })
       : null,
     links?.atRisk?.count || impact.sqlAtRisk ? t("SQL may stop answering.") : null,
-    addresses(t("Links at risk"), links?.atRisk),
+    addresses(
+      possibleOnly ? t("Links that may read this table") : t("Public links at risk"),
+      links?.atRisk,
+    ),
     addresses(t("An added column matches an approved SQL name"), links?.collisions),
     addresses(t("SQL mentions a removed name"), links?.missingSql),
     names?.possibleGone?.length
@@ -213,13 +218,13 @@ export function Impact({
           columns: columns(t("Values links may show"), names.possible),
         })
       : null,
-    links && (links.references.length || !showsAudience) && !links.uncertain.count
+    links && !allAtRisk && (links.references.length || !showsAudience) && !links.uncertain.count
       ? addresses(t("Public links"), links)
       : null,
     links?.uncertain.count
       ? addresses(t("Links that read or name this table"), links.direct)
       : null,
-    addresses(t("SQL may read this table on these links"), links?.uncertain),
+    !possibleOnly ? addresses(t("SQL may read this table on these links"), links?.uncertain) : null,
     !showsAudience ? linkHelp(links) : null,
     readers
       ? describe(

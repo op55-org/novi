@@ -877,6 +877,40 @@ it.each([true, false])(
 );
 
 it.each([true, false])(
+  "names each possible SQL link once when all are at risk (manager %s)",
+  async (manager) => {
+    const api = new Files();
+    api.shell.isAdmin = manager;
+    const none = { count: 0, references: [] };
+    const both = { count: 2, references: manager ? ["L0000001", "L0000002"] : [] };
+    api.table.impact = {
+      ...impact,
+      columns: ["region"],
+      sqlAtRisk: true,
+      possibleSql: manager
+        ? { names: ["Destination", "Combined trips"], others: 0 }
+        : { names: [], others: 2 },
+      links: {
+        ...both,
+        direct: none,
+        uncertain: both,
+        atRisk: both,
+        broken: none,
+        filters: none,
+        mayRead: true,
+      },
+    };
+    openApp(`/upload?table=${api.table.id}`, api);
+    await userEvent.setup().click(await button("Replace rows"));
+    await choose();
+    const notice = await screen.findByText(/SQL may stop answering/);
+    expect.soft(notice.textContent).toContain("Links that may read this table");
+    expect.soft(notice.textContent?.match(/L0000001/g) ?? []).toHaveLength(manager ? 1 : 0);
+    expect(notice.textContent).not.toMatch(/links at risk|SQL may read this table on these links/i);
+  },
+);
+
+it.each([true, false])(
   "names public access and limits references to link managers (admin %s)",
   async (manager) => {
     const api = new Files(),
