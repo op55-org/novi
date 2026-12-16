@@ -1,0 +1,317 @@
+import { DatabaseSync } from "node:sqlite";
+import {
+  call,
+  col,
+  datasourceRoutes,
+  type Query,
+  questionRoutes,
+  resultRows,
+  runRoutes,
+  type Stage,
+  visitorRoutes,
+} from "@novi/core";
+import { eq } from "drizzle-orm";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { questions } from "../src/db/schema.ts";
+import { builtinEngines } from "../src/engines.ts";
+import { type FreshDatabase, freshDatabase, hasPostgres } from "./support/postgres.ts";
+import { answer, makeLink, sharing } from "./support/public-links.ts";
+import {
+  buildSampleWorld,
+  rawRequest,
+  runEvents,
+  runResult,
+  type SampleWorld,
+} from "./support/sample-world.ts";
+
+let world: SampleWorld;
+let sqlite: DatabaseSync;
+let database: FreshDatabase | undefined;
+let postgres: pg.Client | undefined;
+let remote: string;
+beforeAll(async () => {
+  world = await buildSampleWorld({ engines: builtinEngines() });
+  const { admin } = world.clients;
+  await sharing(admin);
+  sqlite = new DatabaseSync(world.samplePath);
+  const daily =
+    "CREATE TABLE daily (rid INTEGER, orders INTEGER, refunds INTEGER); INSERT INTO daily VALUES (1,120,8),(2,180,12)";
+  sqlite.exec(daily);
+  if (hasPostgres) {
+    database = await freshDatabase();
+    postgres = new pg.Client({ connectionString: database.url });
+    await postgres.connect();
+    await postgres.query(daily);
+    const url = new URL(database.url);
+    const { id } = await admin.ok(datasourceRoutes.create, {
+      body: {
+        name: "Sales",
+        engine: "postgres",
+        settings: {
+          host: url.hostname,
+          port: Number(url.port),
+          database: url.pathname.slice(1),
+          user: decodeURIComponent(url.username),
+          password: decodeURIComponent(url.password),
+          tls: "disable",
+        },
+        access: "none",
+        profiling: false,
+      },
+    });
+    await world.server.services.jobs.runDue();
+    remote = id;
+  }
+}, 120_000);
+afterAll(async () => {
+  await world?.stop();
+  sqlite?.close();
+  await postgres?.end();
+  await database?.drop();
+});
+
+const save = async (name: string, query: Query) =>
+  (
+    await world.clients.admin.ok(questionRoutes.create, {
+      body: { name, collectionId: world.ids.shared, query },
+    })
+  ).id;
+const get = (id: string) => world.clients.admin.ok(questionRoutes.get, { params: { id } });
+const ask = (id: string) => ({ params: { id }, body: { fresh: true } });
+const refresh = (id: string) => runResult(world.clients.admin, runRoutes.question, ask(id));
+const edit = async (id: string, query: Query) =>
+  world.clients.admin.ok(questionRoutes.update, {
+    params: { id },
+    body: { query, revision: (await get(id)).revision },
+  });
+
+async function check(id: string, total: number | null) {
+  const events = await runEvents(world.clients.admin, runRoutes.question, ask(id));
+  const result = events.find((e) => e.type === "result")?.result;
+  const failure = events.find((e) => e.type === "error")?.error;
+  const file = await rawRequest(world.server, world.clients.admin, runRoutes.downloadQuestion, {
+    params: { id },
+    body: { revision: (await get(id)).revision, format: "csv" },
+  });
+  const csv = await file.text();
+  if (total === null) {
+    expect.soft(result && resultRows(result)).toBeUndefined();
+    expect.soft(failure?.code).toBe("invalid-query");
+    expect.soft(file.status).toBe(422);
+    expect.soft(csv).toContain("invalid-query");
+  } else {
+    expect(result ? resultRows(result) : failure).toEqual([{ sales: total }]);
+    expect(file.status).toBe(200);
+    expect(csv).toBe(`Total sales\r\n${total}\r\n`);
+  }
+}
+async function visitor(id: string) {
+  const link = await makeLink(world.clients.admin, { kind: "question", id });
+  const guest = world.server.client();
+  const page = await guest.ok(visitorRoutes.page, {}, link.options);
+  return () => {
+    world.server.clock.advance(61_000);
+    return answer(guest, link, page.publicationId, page.cards[0]?.id ?? "");
+  };
+}
+
+for (const engine of ["sqlite", "postgres"]) {
+  describe.skipIf(engine === "postgres" && !hasPostgres)(engine, () => {
+    const source = () => (engine === "postgres" ? remote : world.ids.source);
+    const native = (text: string): Query => ({ ...world.native(text), datasourceId: source() });
+    const built = (questionId: string, stage: Stage): Query => ({
+      ...world.table("daily"),
+      datasourceId: source(),
+      source: { type: "question", questionId },
+      stages: [stage],
+    });
+    const total = (id: string, name: string) =>
+      save(
+        "Sales",
+        built(id, {
+          aggregations: [
+            { name: "sales", displayName: "Total sales", expr: call("sum", [col(name)]) },
+          ],
+        }),
+      );
+    const change = async (sold: string, refunded = "rid AS key") => {
+      const sql = `DROP VIEW IF EXISTS sold; DROP VIEW IF EXISTS refunded;
+        CREATE VIEW sold AS SELECT ${sold} FROM daily;
+        CREATE VIEW refunded AS SELECT ${refunded} FROM daily`;
+      if (engine === "sqlite") sqlite.exec(sql);
+      else await postgres?.query(sql);
+    };
+
+    for (const survivor of ["sales", "refunds", "neither"]) {
+      it(`retires the single amount after ambiguity even if ${survivor} survives`, async () => {
+        const sales = "rid,orders AS amount",
+          refunds = "rid AS key,refunds AS amount";
+        await change(sales);
+        const id = await save(
+          "Orders",
+          native("SELECT a.*,b.* FROM sold a JOIN refunded b ON a.rid=b.key"),
+        );
+        await refresh(id);
+        const report = await total(id, "amount");
+        await check(report, 300);
+        const visit = await visitor(report);
+        expect(await visit()).toMatchObject({ data: [[300]] });
+        await change(sales, refunds);
+        const ambiguous = await refresh(id);
+        expect(ambiguous.columns.filter((c) => c.reportedName === "amount")).toHaveLength(2);
+        await check(report, null);
+        expect(await visit()).toBe("This question cannot be shown.");
+        if (survivor === "neither") {
+          await change("rid");
+          await refresh(id);
+          await check(report, null);
+        }
+        if (survivor === "sales") await change(sales);
+        else await change("rid", refunds);
+        await check(report, null);
+        const sole = await refresh(id);
+        await check(report, null);
+        expect.soft(await visit()).toBe("This question cannot be shown.");
+        const key = sole.columns.find((c) => c.displayName === "amount")?.name;
+        if (!key) throw Error("Missing amount");
+        expect.soft(key).not.toBe("amount");
+        const chosen = await total(id, key);
+        await check(chosen, survivor === "sales" ? 300 : 20);
+        await change(sales, refunds);
+        await refresh(id);
+        await change(sales);
+        await refresh(id);
+        await check(chosen, null);
+      });
+    }
+
+    it("keeps a name retired when it disappears and returns once", async () => {
+      await change("rid,orders AS amount");
+      const id = await save("Sales", native("SELECT * FROM sold"));
+      await refresh(id);
+      const report = await total(id, "amount");
+      await check(report, 300);
+      await change("rid");
+      await refresh(id);
+      await change("rid,refunds AS amount");
+      const current = await refresh(id);
+      await check(report, null);
+      const key = current.columns[1]?.name;
+      if (!key) throw Error("Missing replacement");
+      await check(await total(id, key), 20);
+    });
+
+    it("never guesses that a legacy fallback label was a real name", async () => {
+      // A zero-length delimited name cannot be written on every database.
+      await change(engine === "sqlite" ? 'rid,orders AS ""' : "rid,orders AS column_2");
+      const id = await save("Amounts", native("SELECT * FROM sold"));
+      const first = await refresh(id);
+      const resultColumns = first.columns.map(({ encoding: _, reportedName: _label, ...c }) => ({
+        ...c,
+        name: c.displayName,
+      }));
+      expect(resultColumns[1]?.name).toBe("column_2");
+      await world.server.services.db
+        .update(questions)
+        .set({ resultColumns })
+        .where(eq(questions.id, id));
+      const report = await total(id, "column_2");
+      await change("rid,refunds AS column_2");
+      await check(report, null);
+      const current = await refresh(id);
+      await check(report, null);
+      const key = current.columns[1]?.name;
+      if (!key) throw Error("Missing replacement");
+      expect.soft(key).not.toBe("column_2");
+      await check(await total(id, key), 20);
+    });
+
+    it("refuses a builder save and restore that would reuse a retired name", async () => {
+      const other = await save("Refunds", native("SELECT refunds AS id_2 FROM daily"));
+      await refresh(other);
+      const builder = built(other, { fields: [col("id_2")] });
+      const id = await save("Amounts", builder);
+      await change("rid,orders AS id");
+      const sql = "SELECT *,150 AS id FROM sold";
+      await edit(id, native(sql));
+      const own = await refresh(id);
+      const resultColumns = own.columns.map(({ encoding: _, reportedName: _label, ...c }, i) => ({
+        ...c,
+        name: ["rid", "id", "id_2"][i] ?? "",
+      }));
+      await world.server.services.db
+        .update(questions)
+        .set({ resultColumns })
+        .where(eq(questions.id, id));
+      const report = await total(id, "id_2");
+      await check(report, 300);
+      await change("rid,refunds AS id_2");
+      await refresh(id);
+      await check(report, null);
+      await edit(id, native(`${sql} WHERE rid>0`));
+      await world.clients.admin.ok(questionRoutes.restoreVersion, {
+        params: { id },
+        body: { revision: (await get(id)).revision, version: 2 },
+      });
+      await refresh(id);
+      await check(report, null);
+      const revision = (await get(id)).revision;
+      for (const result of [
+        await world.clients.admin.call(questionRoutes.restoreVersion, {
+          params: { id },
+          body: { revision, version: 1 },
+        }),
+        await world.clients.admin.call(questionRoutes.update, {
+          params: { id },
+          body: { revision: (await get(id)).revision, query: builder },
+        }),
+      ]) {
+        expect.soft(result.status).toBe(422);
+        expect.soft(result.body).toMatchObject({
+          error: { code: "invalid-query", message: expect.stringMatching(/id_2.*another name/i) },
+        });
+        await check(report, null);
+      }
+    });
+  });
+}
+
+it("bounds the remembered state across repeated positional edits and a restore", async () => {
+  const query = (n: number) =>
+    world.native(`SELECT orders AS amount, refunds AS amount FROM daily WHERE rid>0 /* ${n} */`);
+  const id = await save("Two amounts", query(0));
+  const first = await refresh(id);
+  const key = first.columns[0]?.name;
+  if (!key) throw Error("No amount");
+  const report = await save("Sales", {
+    ...world.table("daily"),
+    source: { type: "question", questionId: id },
+    stages: [
+      {
+        aggregations: [
+          { name: "sales", displayName: "Total sales", expr: call("sum", [col(key)]) },
+        ],
+      },
+    ],
+  });
+  await check(report, 300);
+  const keys = new Set([key]);
+  for (let i = 1; i <= 16; i++) {
+    await edit(id, query(i));
+    const row = await refresh(id);
+    expect(keys.has(row.columns[0]?.name ?? "")).toBe(false);
+    keys.add(row.columns[0]?.name ?? "");
+  }
+  await world.clients.admin.ok(questionRoutes.restoreVersion, {
+    params: { id },
+    body: { revision: (await get(id)).revision, version: 1 },
+  });
+  await refresh(id);
+  await check(report, null);
+  const [stored] = await world.server.services.db
+    .select({ columns: questions.resultColumns })
+    .from(questions)
+    .where(eq(questions.id, id));
+  expect(Buffer.byteLength(JSON.stringify(stored?.columns))).toBeLessThan(1024);
+});
