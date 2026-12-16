@@ -584,7 +584,7 @@ export interface OversizeValue {
 }
 
 export interface RunColumn {
-  /** As the engine reports it. Statements compiled by Novi name their columns `c0`, `c1`, ... */
+  /** As the engine reports it. Compiler aliases can have a prefix. Match outputs by position. */
   name: string;
   databaseType: string;
   baseType: BaseType;

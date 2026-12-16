@@ -1143,7 +1143,8 @@ covers. What most often needs care:
   a qualifier to the second output of a repeated name needs
   `unqualifiedName` to recover the possible original spelling.
   The compiler reserves aliases across all the embedded SQL, folding
-  case and applying `key`. It accounts for SQL Unicode escapes and, when
+  case and applying `key`. Match the compiled outputs by position. Even
+  `c0` can have a prefix. The compiler accounts for SQL Unicode escapes and, when
   `identifierBackslash` is set, hex escapes in quoted identifiers.
   Use the alias fragment passed to `describe`
   for any derived table it needs. A driver must preserve the statement's
