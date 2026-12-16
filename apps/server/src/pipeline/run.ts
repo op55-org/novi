@@ -88,12 +88,7 @@ import { unseen, unseenSource } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
 import { isApplicationDatabaseError, momentaryFailure } from "../db/errors.ts";
-import {
-  knownColumns,
-  reservations,
-  type StoredColumns,
-  withReservations,
-} from "../db/result-columns.ts";
+import { type Reservations, type StoredColumns, withReservations } from "../db/result-columns.ts";
 import { dataSources, queryExecutionInputs, queryExecutions, questions } from "../db/schema.ts";
 import { languageNames, queryLanguage } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
@@ -139,7 +134,12 @@ import {
 } from "./hooks.ts";
 import { type MemoryPerson, MemoryRefusal } from "./memory.ts";
 import { type QuestionColumns, readKey } from "./metadata.ts";
-import { generatedName, nativeNames } from "./native-names.ts";
+import {
+  availableColumns,
+  builderConflict,
+  columnsAfterEdit,
+  nativeNames,
+} from "./native-names.ts";
 import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
 import type { HookPoint } from "./pipeline.ts";
 import { holdsNumber, tablePolicy } from "./policies.ts";
@@ -232,7 +232,7 @@ export type RunSource = { type: "question"; questionId: string } | { type: "quer
 /** One run, as an operation describes it. */
 export interface RunSpec {
   /** A publication observes fresh SQL. Use the saved keys solely to prevent assigning one to another output. */
-  reviewKeys?: StoredColumns;
+  reviewKeys?: { id: string; columns: StoredColumns };
   /** Only a public card sets this. SQL is sent intact, then projected before sharing the result. */
   confirmed?: readonly string[];
   kind: RunKind;
@@ -413,7 +413,7 @@ export interface RunContext {
   fromCache: boolean;
   result: ResultSet | null;
   /** Names that must not be reassigned on the next run of this SQL revision. */
-  retiredNames?: string[];
+  reservations?: Reservations;
   /** For a download: the rows written. */
   downloaded: number | null;
   /**
@@ -1109,6 +1109,10 @@ async function authorize(context: RunContext): Promise<void> {
   context.access = await authorized(context, graph, bound, (access) =>
     openWindowReading(context, access),
   );
+  if (context.question && graph.root.resolved) {
+    const conflict = builderConflict(context.question, outputColumns(graph.root.resolved));
+    if (conflict) throw new NoviError("invalid-query", conflict);
+  }
   // A listing reads what its query reads and its column, which may be of another table (through
   // foreign keys): both are decided, and the tables of both are authorized for the run.
   const listing = context.spec.listing;
@@ -1210,13 +1214,15 @@ function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
   if (!errors) return null;
   const filter = errors.questionId === null ? filterOf(bound, errors.diagnostics) : null;
   if (filter) return staleWire(filter);
-  const missing = errors.diagnostics.find((d) => d.missingColumn)?.missingColumn;
-  if (missing) {
-    const node = graph.questions.get(missing.questionId);
+  const missing = errors.diagnostics.find((d) => d.missingColumn);
+  if (missing?.missingColumn) {
+    const { questionId } = missing.missingColumn;
+    const node = graph.questions.get(questionId);
     if (node?.row.query.type === "native")
-      return columnRefusal(
-        node.row,
-        generatedName(missing.name) ? "shape" : { displayName: missing.name },
+      return new NoviError(
+        "invalid-query",
+        `“${node.row.name}” has changed. ${missing.message} Run this question again after your edit.`,
+        { details: { questionId } },
       );
   }
   if (errors.questionId !== null) {
@@ -1490,7 +1496,7 @@ function writtenColumns(
     sent.columns === null
       ? null
       : openColumns(context.env.services.secrets, sent.reader, statementOf(context), sent.columns);
-  const saved = context.question ? knownColumns(context.question.resultColumns) : null;
+  const saved = context.question ? availableColumns(context.question) : null;
   const columns = sealed ?? (saved !== null && saved.length > 0 ? saved : null);
   if (columns === null) {
     throw new NoviError(
@@ -2541,12 +2547,14 @@ const mayBeColumns = (error: unknown): boolean =>
 
 function columnRefusal(
   row: Pick<QuestionRow, "name" | "id"> | undefined,
-  changed: Pick<QueryColumn, "displayName"> | ChangedKind | "shape" | "during",
+  changed: Pick<QueryColumn, "displayName"> | ChangedKind | "shape" | "during" | "distinct",
 ): NoviError {
   const question = row ? `“${row.name}”` : "the SQL question this is built on";
   let problem: string;
   if (changed === "shape")
     problem = `The columns of ${question} no longer match the ones this question uses.`;
+  else if (changed === "distinct")
+    problem = `Give the columns in ${question} distinct names in the SQL.`;
   else if (changed === "during") problem = `The columns of ${question} changed while this ran.`;
   else if ("column" in changed) {
     const { column, now } = changed;
@@ -2615,6 +2623,9 @@ async function runStatement(
     const found = await describe(read);
     const changed = changedColumn(read, found, dialect, context.env.scope.confirmed(read.id));
     if (changed) {
+      // Refreshing an initial window cannot make duplicate names usable.
+      if (read.id === VIEW_SOURCE && changed === "distinct" && !context.spec.window?.token)
+        throw columnRefusal(context.question ?? undefined, changed);
       if (read.id === VIEW_SOURCE) throw expired();
       throw columnRefusal(context.graph?.questions.get(read.id)?.row, changed);
     }
@@ -2882,12 +2893,13 @@ function nativeName(name: string, index: number): string {
 
 /** Names used in a result are the same ones a saved question will remember. */
 function nativeColumns(collected: Collected, context: RunContext): ResultColumn[] {
-  const { keys, retired } = nativeNames(
+  const { keys, state } = nativeNames(
     collected.columns.map((c) => c.name),
-    context.question?.resultColumns ?? context.spec.reviewKeys ?? [],
+    context.question?.resultColumns ?? context.spec.reviewKeys?.columns ?? [],
     context.dialect,
+    context.question?.id ?? context.spec.reviewKeys?.id ?? "",
   );
-  if (retired.length) context.retiredNames = retired;
+  context.reservations = state;
   return collected.columns.map((column, index) => {
     const name = keys[index];
     if (name === undefined) throw Error("Missing native column name");
@@ -3200,10 +3212,13 @@ async function rememberColumns(context: RunContext): Promise<void> {
   if (!question || !result || context.error) return;
   if (context.spec.source.type !== "question" || context.spec.window !== undefined) return;
   if (Object.keys(context.bound?.tagValues ?? {}).length > 0) return;
-  const columns = withReservations(
-    result.columns.map(({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column),
-    context.retiredNames ?? reservations(question.resultColumns),
+  const described = result.columns.map(
+    ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
   );
+  const columns =
+    question.query.type === "native"
+      ? withReservations(described, need(context.reservations ?? null, "normalize"))
+      : columnsAfterEdit(question, described, "run");
   if (JSON.stringify(columns) === JSON.stringify(question.resultColumns)) return;
   await context.env.services.db
     .update(questions)

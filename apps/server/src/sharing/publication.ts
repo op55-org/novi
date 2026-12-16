@@ -31,9 +31,10 @@ import type { QuestionRow } from "../content/items.ts";
 import { querySentence } from "../content/query-sentence.ts";
 import { authorizeQueryChange } from "../content/questions.ts";
 import { dashboardSnapshot, questionSnapshot } from "../content/revisions.ts";
-import { knownColumns, type StoredColumns } from "../db/result-columns.ts";
+import type { StoredColumns } from "../db/result-columns.ts";
 import { queryLanguage } from "../engines.ts";
 import type { UserSubject } from "../identity/subject.ts";
+import { availableColumns } from "../pipeline/native-names.ts";
 import { digestOf } from "../pipeline/readings.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import { graphTable, type SourceGraph } from "../pipeline/sources.ts";
@@ -308,9 +309,7 @@ export async function publication(
     resolved: SourceGraph["root"]["resolved"],
   ) => {
     if (questions.has(q.id)) return;
-    const columns: QueryColumn[] = resolved
-      ? outputColumns(resolved)
-      : knownColumns(q.resultColumns);
+    const columns: QueryColumn[] = resolved ? outputColumns(resolved) : availableColumns(q);
     if (q.query.type === "native" && native !== "list") {
       reviewKeys.set(q.id, q.resultColumns);
       const query = q.query;

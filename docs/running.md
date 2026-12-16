@@ -2080,7 +2080,10 @@ until they are replaced.
 | commits | refuses every change it begins, and within 5 seconds answers every request but `/api/v1/health/*` (its API, `/mcp`, and sign-in callbacks) with 503: *This Novi server is older than its database, which Novi X has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi X or later.* A sign-in through a provider that returns to it in those 5 seconds gets the same words at once. Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
 
 1. Back up ([Backups](#backups)).
-2. Start the new image in place of the old one. It brings its database up
+2. Stop every server of the older version before starting a migration
+   or a server of the new version. This includes upgrades that change
+   only a saved document, such as the output names reserved by a question.
+3. Start the new image in place of the old one. It brings its database up
    to date at startup; when several servers start together, one does it
    and the others wait.
 

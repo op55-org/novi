@@ -557,7 +557,29 @@ export const duckdb: Dialect = {
   nativeColumns: {
     reference: "qualified",
     key: asciiName,
-    synthetic: (name) => /_[1-9][0-9]*$/.test(name),
+    // A duplicate x takes the first free x_N. Consider any order of
+    // these outputs: occupied suffixes can be taken by a duplicate,
+    // which can in turn displace another name (x_1_1, for example).
+    shadowed(keys) {
+      const seen = new Set<string>();
+      const duplicates: string[] = [];
+      for (const key of keys) {
+        if (seen.has(key)) duplicates.push(key);
+        seen.add(key);
+      }
+      const next = new Map<string, number>();
+      const shadowed = new Set<string>();
+      for (const key of duplicates) {
+        let suffix = next.get(key) ?? 1;
+        while (seen.has(`${key}_${suffix}`)) {
+          const occupied = `${key}_${suffix++}`;
+          shadowed.add(occupied);
+          duplicates.push(occupied);
+        }
+        next.set(key, suffix + 1);
+      }
+      return shadowed;
+    },
     // A subquery adds suffixes to duplicate names. A top-level limit keeps them.
     describe: (text, dialect) => render(sql`(\n${text}\n) LIMIT 0`, dialect),
   },

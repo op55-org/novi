@@ -257,7 +257,8 @@ export function describeField(
     return withOptional(
       {
         name,
-        displayName: displayName ?? columnLabel(column),
+        displayName:
+          displayName ?? columnLabel({ displayName: column.displayName, prefix: column.prefix }),
         baseType: column.baseType,
         kind: through?.kind ?? "raw",
         role: through?.role ?? rawRole(column.baseType, column.semanticType, info),
