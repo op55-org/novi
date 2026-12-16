@@ -1,5 +1,5 @@
-import { type Json, NoviError, type Query, type QueryColumn } from "@novi/core";
-import { generatedName, legacyFallback } from "@novi/query";
+import { type Json, MAX_IDENTIFIER_LENGTH, NoviError, type Query, type QueryColumn } from "@novi/core";
+import { blankColumn, columnHint, generatedName, legacyFallback } from "@novi/query";
 import { changedQualifications, type Dialect } from "@novi/sql";
 import { eq } from "drizzle-orm";
 import type { QuestionRow } from "../content/items.ts";
@@ -54,7 +54,7 @@ export function publishedColumns(
     const name = original[i] ?? "";
     if (
       name === current[j] &&
-      ((same && i === j) || (name.trim() !== "" && before.get(name) === 1 && after.get(name) === 1))
+      ((same && i === j) || (!blankColumn(name) && before.get(name) === 1 && after.get(name) === 1))
     )
       continue;
     throw new NoviError("invalid-query", "This question cannot be shown.");
@@ -126,7 +126,7 @@ const label = (c: QueryColumn) => c.reportedName ?? c.displayName;
 function positional(column: QueryColumn, labels: Map<string, number>) {
   const real = label(column);
   return (
-    !real.trim() || labels.get(real) !== 1 || (column.name !== real && !generatedName(column.name))
+    blankColumn(real) || labels.get(real) !== 1 || (column.name !== real && !generatedName(column.name))
   );
 }
 
@@ -190,7 +190,7 @@ export function nativeNames(
     if (real === undefined || !Number.isSafeInteger(generation)) return undefined;
     binding ??= digestOf(sign(), names);
     const token = `${prefix}g${generation}p${index}_`;
-    const hint = [...(real.trim() ? real : `column_${index + 1}`)].slice(0, 72).join("");
+    const hint = [...(blankColumn(real) ? `column_${index + 1}` : columnHint(real) ?? "")].slice(0, 72).join("");
     let salt = 0;
     let key: string;
     do {
@@ -207,7 +207,7 @@ export function nativeNames(
   const keys = names.map((real, index) => {
     const priorKey = same ? previous[index]?.name : keep.get(real) ?? choices?.get(index);
     if (priorKey && (book.issued(priorKey) || !book.blocked(priorKey))) return priorKey;
-    if (real.trim() && current.get(real) === 1 && !generatedName(real) && !book.blocked(real))
+    if (real.length <= MAX_IDENTIFIER_LENGTH && !blankColumn(real) && current.get(real) === 1 && !generatedName(real) && !book.blocked(real))
       return real;
     if (!issued) {
       if (!Number.isSafeInteger(++book.generation))

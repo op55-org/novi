@@ -13,6 +13,7 @@ import type {
 import { foreignKeyOf, tableColumn, underlyingColumn } from "./columns.ts";
 import { columnLabel, foreignKeyLabel, humanize } from "./display.ts";
 import { joinColumn, type KeyColumn, keyField, keyMatch } from "./keys.ts";
+import { joinedName } from "./names.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import type { ResolvedQuery, ResolvedStage, ScopeColumn } from "./resolved.ts";
 
@@ -267,7 +268,7 @@ function viaGroups(
           relation,
           { kind: "via", path: [key.name] },
           { type: "column", name: info.name, via: [key.name] },
-          `${key.name}__${info.name}`,
+          joinedName(key.name, info.name),
           prefix,
         ),
       ),

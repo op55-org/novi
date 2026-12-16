@@ -1,5 +1,5 @@
 import { type BaseType, NoviError, type QueryColumn } from "@novi/core";
-import { legacyFallback } from "@novi/query";
+import { blankColumn, legacyFallback } from "@novi/query";
 import type { Dialect } from "../dialect.ts";
 import { ident, join, raw, render, type Sql, sql } from "../sql.ts";
 
@@ -104,7 +104,7 @@ export function bindNative(
           "A column name contains a character that cannot be written. Give the column another name in the SQL question.",
         );
       }
-      if (!name || repeated.has(rules.key(name))) {
+      if (name === undefined || blankColumn(name) || repeated.has(rules.key(name))) {
         positions.add(index);
         continue;
       }
@@ -240,7 +240,7 @@ export function changedColumn(
     if (!same) continue;
     // A positional read requires the full layout above to match. Only
     // its blanks and repeats use that position for the kind check too.
-    const byPlace = positional && (!name || named === null);
+    const byPlace = positional && (blankColumn(name) || named === null);
     if (!byPlace && repeats && (rules.uniqueRequired || shadowed?.has(key))) return "distinct";
     const now = byPlace ? found[index] : named;
     if (!now) return "shape";

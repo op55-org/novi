@@ -1,5 +1,5 @@
 import type { Expr, Join, JoinSource, NativeSyntax, QueryColumn, Stage } from "@novi/core";
-import { columnHint } from "@novi/core";
+import { columnHint, MAX_IDENTIFIER_LENGTH } from "@novi/core";
 import { sqlName } from "./template.ts";
 
 export { columnHint, generatedName, missingLabel } from "@novi/core";
@@ -13,6 +13,30 @@ export { columnHint, generatedName, missingLabel } from "@novi/core";
  */
 
 const MAX_NAME = 64;
+
+/** A database label consisting entirely of whitespace needs a positional read. */
+export function blankColumn(name: string): boolean {
+  return name.trim().length === 0;
+}
+
+/** A join or foreign-key path, used both when planning the read and
+ * when naming its output. For long paths use FNV-1a over both bytes
+ * of every UTF-16 unit of the complete, unambiguous list of parts.
+ * A hint can be shortened without merging names that share a prefix. */
+export function joinedName(...parts: string[]): string {
+  const name = parts.join("__");
+  if (name.length <= MAX_IDENTIFIER_LENGTH) return name;
+  const path = JSON.stringify(parts);
+  const prime = (1n << 88n) + 315n;
+  let hash = 0x6c62272e07bb014262b821756295c58dn;
+  for (let i = 0; i < path.length; i++) {
+    const code = path.charCodeAt(i);
+    hash = BigInt.asUintN(128, (hash ^ BigInt(code & 255)) * prime);
+    hash = BigInt.asUintN(128, (hash ^ BigInt(code >>> 8)) * prime);
+  }
+  const hint = columnHint(parts.at(-1) ?? "") ?? "";
+  return `__novi_join_${hash.toString(16).padStart(32, "0")}_${[...hint].slice(0, 80).join("")}`;
+}
 
 /** Text as a name: lowercase letters, digits, and `_`, starting with a letter or `_`. */
 export function slugify(text: string, fallback = "column"): string {

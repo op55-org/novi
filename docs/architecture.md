@@ -1068,6 +1068,10 @@ the missing label. A key without one reads as “Missing column”.
 Even when exactly one matching label remains, the person chooses
 whether to use that output. Printing and reopening a formula cannot
 make that choice. Files keep their own [column labels](#results).
+An identifier composed for a join or foreign key must fit a later
+column reference. Beyond 255 UTF-16 units it uses a 128-bit digest
+of the full path and a short display hint. The planner and the
+builder compose the same key.
 
 When a chart is saved from a draft or copied to a new question,
 the first run checks each issued key in its settings against the

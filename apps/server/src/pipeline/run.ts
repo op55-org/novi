@@ -48,6 +48,7 @@ import {
   type WeekStart,
 } from "@novi/core";
 import {
+  blankColumn,
   generatedName,
   isViewRefusal,
   type Listing,
@@ -2894,7 +2895,7 @@ function withEncoding(column: QueryColumn, collected: CollectedColumn): ResultCo
 
 /** A native query's column as a run names it before names are made unique: a blank one by its place. */
 function nativeName(name: string, index: number): string {
-  return name.trim() === "" ? `column_${index + 1}` : name;
+  return blankColumn(name) ? `column_${index + 1}` : name;
 }
 
 /** Names used in a result are the same ones a saved question will remember. */

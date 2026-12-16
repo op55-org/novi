@@ -39,7 +39,7 @@ import {
   paramAt,
 } from "./functions/registry.ts";
 import { joinColumn, joinFits, keyField, keyMatch, LINK_UNAVAILABLE } from "./keys.ts";
-import { generatedName, missingLabel } from "./names.ts";
+import { generatedName, joinedName, missingLabel } from "./names.ts";
 import { repeatedRows } from "./repeats.ts";
 import type {
   Binning,
@@ -324,7 +324,7 @@ class Resolver {
     from: ScopeColumn["from"],
     prefix?: string,
   ): ScopeColumn[] {
-    const outputName = (name: string) => (from.kind === "join" ? `${from.alias}__${name}` : name);
+    const outputName = (name: string) => (from.kind === "join" ? joinedName(from.alias, name) : name);
     const ref = (name: string): ColumnExpr =>
       from.kind === "join" ? { type: "column", name, join: from.alias } : { type: "column", name };
     if (relation.type === "table") {
@@ -1236,7 +1236,7 @@ class ViaResolver {
       join.relation,
       { kind: "via", path },
       ref,
-      [...path, info.name].join("__"),
+      joinedName(...path, info.name),
       foreignKeyLabel(join.key.displayName),
     );
   }

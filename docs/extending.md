@@ -1164,13 +1164,18 @@ covers. What most often needs care:
   `describeOnly` and stop there. The pipeline compares full descriptions
   before and after running. A saved display label without a recorded
   name must match the description in its place. The compiler quotes it
-  by name if unique, even beside blank or repeated outputs. Only
-  those outputs use positions in a checked column list. A key belongs to one output for the life of the question. A
+  by name if unique and nonblank, even beside blank or repeated outputs.
+  Whitespace alone counts as blank. A blank or repeated output requires
+  a position in a checked list with the same SQL and ordered layout.
+  A key belongs to one output for the life of the question. A
   missing or ambiguous name retires its key, as does a SQL or layout
   change for a position. A name that stays single can change owners
   without detection, as can two positions with identical labels and
   kinds in an unchanged layout. Keep the question's generation and its
-  reservations across edits, restores and changes to a builder. Past
+  reservations across edits, restores and changes to a builder. Only
+  a direct selection of the same table field can reclaim its reserved
+  name. A copied chart choice is checked against the question, layout
+  and place on the first run. Past
   4,096 reserved names every ordinary name is reserved, and SQL can
   still issue keys in a fresh generation. Drivers return the source
   labels exactly, regardless of reserved keys.
