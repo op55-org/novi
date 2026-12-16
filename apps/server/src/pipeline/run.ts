@@ -90,6 +90,7 @@ import type { PoolLease } from "../datasources/connections.ts";
 import { isApplicationDatabaseError, momentaryFailure } from "../db/errors.ts";
 import { type Reservations, type StoredColumns, withReservations } from "../db/result-columns.ts";
 import { dataSources, queryExecutionInputs, queryExecutions, questions } from "../db/schema.ts";
+import { transaction } from "../db/transactions.ts";
 import { languageNames, queryLanguage } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
 import type { Subject, UserSubject } from "../identity/subject.ts";
@@ -3217,20 +3218,27 @@ async function rememberColumns(context: RunContext): Promise<void> {
   );
   const columns =
     question.query.type === "native"
-      ? withReservations(described, need(context.reservations ?? null, "normalize"))
+      ? withReservations(
+          described,
+          need(context.reservations ?? null, "normalize"),
+          Array.isArray(question.resultColumns) ? "known" : "saved",
+        )
       : columnsAfterEdit(question, described, "run");
   if (JSON.stringify(columns) === JSON.stringify(question.resultColumns)) return;
-  await context.env.services.db
-    .update(questions)
-    .set({ resultColumns: columns })
-    // Two runs of the same revision may have learned different names.
-    .where(
-      and(
-        eq(questions.id, question.id),
-        eq(questions.revision, question.revision),
-        eq(questions.resultColumns, question.resultColumns),
-      ),
-    );
+  // Take the database release fence too. A migration can start while
+  // the source is answering, before this request learns the layout.
+  await transaction(context.env.services.db, async (tx) => {
+    await tx.update(questions)
+      .set({ resultColumns: columns })
+      // Two runs of the same revision may have learned different names.
+      .where(
+        and(
+          eq(questions.id, question.id),
+          eq(questions.revision, question.revision),
+          eq(questions.resultColumns, question.resultColumns),
+        ),
+      );
+  });
 }
 
 /** Detail keys anyone may receive; the rest (the database's own words) only people who may write SQL. */

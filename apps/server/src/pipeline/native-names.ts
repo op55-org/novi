@@ -215,7 +215,7 @@ export function columnsAfterEdit(
     );
     return withReservations(pending, book.state(), "pending");
   }
-  const resultColumns = withReservations(described, book.state(), tracked ? "builder" : "known");
+  const resultColumns = withReservations(described, book.state(), tracked ? "saved" : "known");
   const conflict = builderConflict({ id: current.id, resultColumns }, described);
   if (conflict) throw new NoviError("invalid-query", conflict);
   return resultColumns;

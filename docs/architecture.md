@@ -2597,7 +2597,8 @@ Whatever the operation, the run goes through one pipeline of fixed phases:
 5. **Compile** with the source's dialect. The compiler asks for each
    table's policy where the table is read, and refuses a table that was
    not authorized.
-6. **Look up the cache**, under a key of the source, its settings
+6. **Look up the cache**, under a key of the result validation and
+   collection rules' version, the source, its settings
    version, and its metadata generation (raised, in the database, by any
    sync or metadata edit that changes its tables or fields, so a cached
    `SELECT *` is not served after its table changed), the statement and

@@ -43,12 +43,12 @@ export function reservations(stored: StoredColumns): Reservations {
   return { generation: 0, retiredNames: names.length > RESERVATION_LIMIT ? null : names };
 }
 
-/** Keep a marker when leaving SQL, even if every ordinary name survives.
- * A builder edit must keep tracking those names across later revisions. */
+/** A versioned layout must never revert to an array that a writer
+ * from before the migration could still have in flight. */
 export function withReservations(
   columns: QueryColumn[],
   state: Reservations,
-  layout: "known" | "pending" | "builder" = "known",
+  layout: "known" | "pending" | "saved" = "known",
 ): StoredColumns {
   if (layout === "known" && !state.generation && state.retiredNames?.length === 0) return columns;
   return { ...state, version: 2, columns, pending: layout === "pending" };
