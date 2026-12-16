@@ -71,7 +71,7 @@ export class Statement {
 
   /** A configured reader can hide a stored value on either side.
    * Keep equality on the original columns and test visibility separately. */
-  private present(value: Sql, field: JoinColumn, side: "reference" | "target"): Sql | undefined {
+  present(value: Sql, field: JoinColumn, side: "reference" | "target"): Sql | undefined {
     const storage = field.temporalStorage;
     const configured =
       storage === "iso-text" || storage === "epoch-ms" || storage === "epoch-seconds";

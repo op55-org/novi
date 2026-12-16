@@ -170,7 +170,7 @@ export interface Compiled {
    * column itself, so a comparison with a constant can compare the column
    * directly (and use an index) instead of converting every row.
    */
-  stored?: { storage: TemporalStorage; column: Sql } | undefined;
+  stored?: { storage: TemporalStorage; column: Sql; present?: Sql | undefined } | undefined;
   /**
    * The type as the database names it, where known: a table's column read
    * as it is stored (`ColumnInfo.databaseType`), or a dialect's own result

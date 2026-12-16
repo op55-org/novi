@@ -1,4 +1,12 @@
-import { type BaseType, call, col, keyMatch, metadataFrom, type TemporalStorage } from "@novi/core";
+import {
+  type BaseType,
+  call,
+  col,
+  keyMatch,
+  lit,
+  metadataFrom,
+  type TemporalStorage,
+} from "@novi/core";
 import { resolve } from "@novi/query";
 import { expect } from "vitest";
 import { compile, type SqlParam } from "../src/index.ts";
@@ -94,6 +102,41 @@ async function check(engine: Engine, readings: Reading[]) {
           const rows = (await run(engine, request, decoding, zones)).sort(
             ([a], [b]) => Number(a) - Number(b),
           );
+          if (plain === null && from === "key_a" && !explicit) {
+            const filtered = resolve(
+              tableQuery(engine.id, from, {
+                fields: [col("id"), col(name)],
+                filters: [call(">", [col(name), lit("1970-01-01T00:00:00Z", "datetime")])],
+              }),
+              metadata,
+            );
+            const after = compile(filtered, dialect, { ...zones, weekStart: 1 });
+            expect(after.request.text).toContain("WHERE");
+            const shown = rows.filter(
+              ([, value]) =>
+                typeof value === "number" &&
+                value > 0 &&
+                Number.isFinite(new Date(value).getTime()),
+            );
+            const read = await run(engine, after.request, after.decoding, zones);
+            expect
+              .soft(read.map(([id]) => id).sort(), `${label} after 1970`)
+              .toEqual(shown.map(([id]) => id));
+            const missing = compile(
+              resolve(
+                tableQuery(engine.id, from, {
+                  fields: [col("id")],
+                  filters: [call("is-null", [col(name)])],
+                }),
+                metadata,
+              ),
+              dialect,
+              { ...zones, weekStart: 1 },
+            );
+            expect
+              .soft(await run(engine, missing.request, missing.decoding, zones), `${label} missing`)
+              .toEqual([[1]]);
+          }
           expect
             .soft(
               rows.map(([id, shown, matched]) => [
@@ -118,8 +161,9 @@ async function check(engine: Engine, readings: Reading[]) {
 
 forEachEngine(({ engines, descriptor: { types: t, keys }, it }) => {
   it("matches only values shown by each configured time reader on both sides", async () => {
-    const [day, clock, instant] = keys.blankCalendar ?? [null, null, null];
-    const [s, ms] = keys.blankEpoch ?? [null, null];
+    const [day, clock, instant] =
+      typeof keys.blankCalendar === "string" ? [null, null, null] : keys.blankCalendar;
+    const [s, ms] = typeof keys.blankEpoch === "string" ? [null, null] : keys.blankEpoch;
     const extra: Reading[] = [];
     if (keys.visibleLargeEpoch) {
       // The two visible readings may be identical. Match only the

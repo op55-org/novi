@@ -668,7 +668,13 @@ export class QueryCompiler {
       sql: read.sql,
       type: column.baseType,
       time: read.time,
-      stored: { storage, column: reference },
+      stored: {
+        storage,
+        column: reference,
+        present: this.statement.dialect.time.ordered.has(storage)
+          ? this.statement.present(reference, info, "reference")
+          : undefined,
+      },
       databaseType,
       storedRead: through,
     };

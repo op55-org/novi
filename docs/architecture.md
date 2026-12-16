@@ -1317,6 +1317,8 @@ timestamps, never match. Each end uses its own field settings. The
 compiler checks ISO text and epoch counts with the configured reader
 beside the equality on stored values. The reading must fit the result
 clock. A dialect can supply a more direct test with `keyPresent`.
+An indexed time filter keeps its bound on the stored column and checks
+the reading alongside it so a missing reading cannot pass the bound.
 For example, ClickHouse can display the same time at the end of its
 clock for two different counts. Each count still matches only itself.
 PostgreSQL checks the clock range,

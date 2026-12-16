@@ -481,7 +481,11 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
    */
   const storedCondition = (condition: Condition, value: Compiled): Sql | undefined => {
     const read = value.storedRead;
-    if (value.stored === undefined || read?.present === undefined || condition.kind === "none") {
+    if (
+      value.stored === undefined ||
+      (!read?.present && !value.stored.present) ||
+      condition.kind === "none"
+    ) {
       return undefined;
     }
     const compare = (operator: Comparison, at: number) =>
@@ -514,7 +518,13 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
       }
     }
     const dates = value.stored.storage === "date";
-    if (!dates || read.presentBetween?.(from, to) !== true) parts.push(read.present);
+    const bounded = dates && read?.presentBetween?.(from, to) === true;
+    if (!bounded) {
+      if (read?.present) parts.push(read.present);
+      // Comparing as stored bypasses the clock's conversion. Keep the
+      // indexable bounds and require a value the configured reader shows.
+      if (value.stored.present) parts.push(value.stored.present);
+    }
     return parts.length === 1 ? (parts[0] as Sql) : sql`(${join(parts, " AND ")})`;
   };
 
