@@ -110,6 +110,9 @@ export interface FunctionDef {
   /** The options it takes, checked when resolving. Absent: it takes none. */
   options?: z.ZodType<Record<string, Json>> | undefined;
   returns: ReturnRule;
+  /** Arguments whose values can pass through to the result unchanged.
+   * Absent for functions which only compute a value from their inputs. */
+  valueArguments?: "all" | ((call: CallInfo) => readonly number[]);
   /** When its result is missing. */
   missing: MissingRule;
   /** A further check of the arguments and options; returns what is wrong. */

@@ -45,6 +45,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
   }),
   aggregate({
     name: "min",
+    valueArguments: "all",
     displayName: "Minimum",
     params: [param("value", "ordered")],
     returns: "same",
@@ -52,6 +53,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
   }),
   aggregate({
     name: "max",
+    valueArguments: "all",
     displayName: "Maximum",
     params: [param("value", "ordered")],
     returns: "same",

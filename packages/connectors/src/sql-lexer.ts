@@ -34,6 +34,8 @@ export interface Token {
 
 /** A statement of a text: its tokens, without comments and whitespace. */
 export interface Statement {
+  /** Original SQL between statement separators, including its comments. */
+  text: string;
   tokens: Token[];
 }
 
@@ -53,6 +55,7 @@ const isWordPart = (char: string): boolean => /[A-Za-z0-9_$\u0080-￿]/.test(cha
 export function lex(text: string, syntax: NativeSyntax): Lexed {
   const statements: Statement[] = [];
   let tokens: Token[] = [];
+  let start = 0;
   let depth = 0;
   let unterminated = false;
   let executableComment = false;
@@ -130,7 +133,8 @@ export function lex(text: string, syntax: NativeSyntax): Lexed {
       continue;
     }
     if (char === ";") {
-      if (tokens.length > 0) statements.push({ tokens });
+      if (tokens.length > 0) statements.push({ tokens, text: text.slice(start, i) });
+      start = i + 1;
       tokens = [];
       depth = 0;
       i++;
@@ -227,7 +231,7 @@ export function lex(text: string, syntax: NativeSyntax): Lexed {
     push("punctuation", value);
     i += value.length;
   }
-  if (tokens.length > 0) statements.push({ tokens });
+  if (tokens.length > 0) statements.push({ tokens, text: text.slice(start, i) });
   return { statements, unterminated, executableComment };
 }
 

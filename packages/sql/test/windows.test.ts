@@ -11,7 +11,7 @@ import type {
   ViewGroupValue,
   ViewWindow,
 } from "@novi/core";
-import { call, col, metadataFrom, TABLE_VIEW_VERSION } from "@novi/core";
+import { call, col, metadataFrom, pivotColumns, TABLE_VIEW_VERSION } from "@novi/core";
 import {
   isViewRefusal,
   outputColumns,
@@ -343,6 +343,7 @@ async function runWindow(
   limit: number,
   place: Place | null,
   skip: number,
+  extra: ReadonlySet<string> = new Set(),
 ): Promise<Window> {
   const columns = question.columns;
   const resolved = resolve(
@@ -394,7 +395,7 @@ async function runWindow(
       )
     : null;
   const shown = compiled.columns.flatMap((column, index) =>
-    hidden.has(column.name) ? [] : [index],
+    hidden.has(column.name) || extra.has(column.name) ? [] : [index],
   );
   return { rows: kept.map((row) => shown.map((index) => row[index] ?? null)), more, next, built };
 }
@@ -412,6 +413,14 @@ function pivotWindows(engine: Engine, question: Question, pivot: NonNullable<Tab
       engine: viewEngine(engine.dialect),
     });
     if (!built || isViewRefusal(built)) throw new Error("No pivot.");
+    // These comparisons cover keys, membership and values. pivot-windows
+    // also checks the reconciliation counts and cell states.
+    const extra = new Set<string>([pivotColumns.records, pivotColumns.members]);
+    if (window.part === "pivot") extra.add(pivotColumns.rows);
+    if ("keys" in window && window.keys) {
+      for (const i of window.keys.keys())
+        for (const j of pivot.aggregates.keys()) extra.add(pivotColumns.several(i, j));
+    }
     return runWindow(
       engine,
       question,
@@ -419,6 +428,7 @@ function pivotWindows(engine: Engine, question: Question, pivot: NonNullable<Tab
       window.part === "totals" ? 1 : window.limit,
       place,
       0,
+      extra,
     );
   };
 }

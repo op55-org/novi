@@ -14,7 +14,7 @@ import type {
 } from "../../types.ts";
 import { columnCollations } from "../column-collations.ts";
 import { readSettings } from "./driver.ts";
-import { checkSqliteStatement } from "./statement.ts";
+import { checkSqliteStatement, wholeText } from "./statement.ts";
 import { inferredType, sqliteColumnType } from "./types.ts";
 
 const BATCH_SIZE = 2000;
@@ -215,6 +215,7 @@ function open(path: string, context: ConnectContext): Connection {
   // can run without opening a table. SQLite can then keep compiling its
   // cached definition after a replacement. Force its schema check first.
   const checkSchema = db.prepare("SELECT 1 FROM sqlite_schema LIMIT 0");
+  const schemaVersion = db.prepare("PRAGMA schema_version");
   const version = String(all("SELECT sqlite_version()")[0]?.[0] ?? "");
 
   return {
@@ -260,12 +261,16 @@ function open(path: string, context: ConnectContext): Connection {
         request.params as SqlParam[],
         Array.isArray(request.kinds) ? request.kinds : [],
       );
-      checkSqliteStatement(text, context.syntax(SQL_LANGUAGE));
+      const select = checkSqliteStatement(text, context.syntax(SQL_LANGUAGE));
 
       const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
       try {
         checkSchema.get();
-        const statement = db.prepare(text);
+        const revision = schemaVersion.get()?.[0];
+        const original = db.prepare(text);
+        const metadata = original.columns();
+        const statement =
+          select === null ? original : db.prepare(wholeText(select, metadata.length));
         const cursor = statement.iterate(...params);
         // Stepping again after SQLITE_DONE would run the statement again.
         let done = false;
@@ -282,7 +287,12 @@ function open(path: string, context: ConnectContext): Connection {
             const row = step.value as unknown as DriverValue[];
             for (let i = 0; i < row.length; i++) {
               const value = row[i];
-              if (value instanceof Uint8Array) row[i] = { byteLength: value.byteLength };
+              if (select !== null && typeof value === "string") {
+                const decoded: unknown = JSON.parse(value);
+                if (typeof decoded !== "string")
+                  throw queryFailed("SQLite returned unreadable text.");
+                row[i] = decoded;
+              } else if (value instanceof Uint8Array) row[i] = { byteLength: value.byteLength };
             }
             rows.push(row);
             if (!meter.add(row)) break;
@@ -294,12 +304,18 @@ function open(path: string, context: ConnectContext): Connection {
         let first: DriverValue[][];
         try {
           first = read();
+          // A reprepare between the two prepares or on the first step can
+          // change what the original labels and types describe.
+          if (schemaVersion.get()?.[0] !== revision)
+            throw new NoviError(
+              "conflict",
+              "The SQLite file’s tables changed. Run the question again.",
+            );
         } catch (error) {
           cursor.return?.();
           throw error;
         }
-        // SQLite can reprepare on the first step after a schema change.
-        const columns = resultColumns(statement.columns(), first);
+        const columns = resultColumns(metadata, first);
         const batches = new BatchStream(
           {
             async read() {

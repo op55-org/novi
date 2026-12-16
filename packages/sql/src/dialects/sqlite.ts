@@ -512,15 +512,15 @@ export const sqlite: Dialect = {
     reference: "qualified",
     compatible: (type) => type === "integer",
     checkedTransfer: { integer: "whole-numbers", string: "text" },
-    checkValue: (value, type, source, index, databaseType) => {
+    checkValue(value, type, source, index, databaseType) {
       // A numeric affinity still admits text. SUM would quietly take its
       // numeric prefix, or zero. DECIMAL can store integers and reals.
       if (databaseType && type !== "integer" && type !== "float" && type !== "decimal")
         return value;
       const expected = type === "decimal" ? "float" : type;
       const checked = sql`novi_checked(${value}, ${param(expected, "text")}, ${raw(String(source))}, ${raw(String(index))})`;
-      // Passing text through a JS function can replace invalid bytes
-      // before the transfer check has a chance to compare them.
+      // A JS function can truncate text at a NUL or replace invalid bytes.
+      // Keep the text in SQLite until the final projection.
       return type === "string"
         ? sql`CASE WHEN TYPEOF(${value})=${param("text", "text")} THEN ${value} ELSE ${checked} END`
         : checked;

@@ -312,8 +312,10 @@ A question is shown, and edited, as a sentence of parts:
   reading and answer as the card. A table that reads on opens as the card
   shows it (its sort, its groups open), and the card shows it as it was
   left there; it holds under another value of the dashboard's filters, and
-  its file is in the order on screen. The
-  address names it (`~expand`), so Back closes it as Escape does; on a phone
+  its file is in the order on screen. A pivot that reads on shares one
+  model between the card and Expand. Its headings, totals, sort and rows
+  already read go with it. Only the top view sets the viewport. Refresh
+  in either reads the card again for both. The address names it (`~expand`), so Back closes it as Escape does; on a phone
   it fills the screen. "Open saved question" goes to the saved question as
   saved.
 - **Editing** is the same page: nothing moves. The header's actions become
@@ -501,6 +503,8 @@ more, a count ("4 more") that opens them all.
   chosen option's label (the placeholder while nothing is chosen),
   expanded while their popup is open, and naming that popup then. The
   search inside a combobox's popup is a combobox of its own, named apart.
+  Holding a select’s scroll arrow only scrolls. A key or second touch
+  during the hold cannot turn its release into a choice.
 - What is focused or scrolled to comes to rest below the top bar and any
   bar that stays in view, never under them; a menu whose control is partly
   out of view brings it into view before it opens.

@@ -1,5 +1,6 @@
 import {
   type FunctionDef,
+  PIVOT_COUNT,
   PLACE_BYTES,
   PLACE_BYTES_COMPARE,
   PLACE_BYTES_TEXT,
@@ -119,6 +120,17 @@ export function viewEngine(dialect: Dialect): ViewEngine {
 
 /** The writer of a place function, or undefined for any other function. */
 export function placeWriter(fn: FunctionDef): FunctionWriter | undefined {
+  if (fn.name === PIVOT_COUNT)
+    return ({ call }) => ({
+      sql: raw(
+        call.options.of === "records"
+          ? "SUM(COUNT(*)) OVER ()"
+          : call.options.of === "groups"
+            ? "COUNT(*) OVER ()"
+            : "COUNT(*)",
+      ),
+      type: "integer",
+    });
   if (fn.name === VIEW_MILLISECOND)
     return (context) => {
       const time = context.args[0];

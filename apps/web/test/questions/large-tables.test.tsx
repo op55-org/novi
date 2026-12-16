@@ -3,6 +3,7 @@ import {
   col,
   lit,
   NoviError,
+  pivotColumns,
   type ResultColumn,
   type ResultSet,
   type TableMetadata,
@@ -1067,6 +1068,46 @@ describe("a pivot the row limit cut", () => {
       expect((await idsShown()).slice(0, 3)).toEqual(["1", "4", "7"]);
     },
   );
+  it("asks for Refresh before falling back to the first rows when a heading still loses records", async () => {
+    const { api, windows } = tickets();
+    const answer = windows.answer.bind(windows);
+    vi.spyOn(windows, "answer").mockImplementation((ask, target) => {
+      const value = answer(ask, target);
+      if (ask.window.part === "pivot") {
+        const at = value.result.columns.findIndex((c) => c.name === pivotColumns.count(0));
+        value.result.data[at] = Array(value.result.rowCount).fill(0);
+      }
+      return value;
+    });
+    openQuestion(api, `/question/${ID}`);
+    const notice = await noticeShown();
+    expect(notice.button?.textContent).toBe("Refresh");
+    if (notice.button) fireEvent.click(notice.button);
+    await screen.findByText(/a value of “Status” cannot be read exactly/i, {
+      selector: ".viz__notice",
+    });
+    expect((await answerRegion()).querySelector(".viz-reading")).toBeNull();
+    expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
+    expect(windows.asked.filter((a) => a.window.part === "across")).toHaveLength(2);
+  });
+
+  it("keeps the first pivot rows and gives the stopping reason once", async () => {
+    const { api, windows } = tickets();
+    const answer = windows.answer.bind(windows);
+    const reason = "These keys are too long. Filter the table.";
+    vi.spyOn(windows, "answer").mockImplementation((ask, target) => {
+      const value = answer(ask, target);
+      return ask.window.part === "pivot" && value.more
+        ? { ...value, next: null, stop: reason }
+        : value;
+    });
+    openQuestion(api, `/question/${ID}`);
+    expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
+    const region = await answerRegion();
+    expect(region.textContent?.split(reason)).toHaveLength(2);
+    expect(region.textContent).not.toContain("Unread");
+  });
+
   it("keeps whole answers and text cells in the page and explains the cut", async () => {
     const { api } = tickets(true, "string");
     openQuestion(api, `/question/${ID}`);

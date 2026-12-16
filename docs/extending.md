@@ -770,6 +770,14 @@ The registry tests (`registry.test.ts` in both packages) hold the
 descriptors to `registered.json`, so an engine the server registers and
 the tests do not describe fails there, not passes with fewer cases.
 
+An engine must hand over complete text on both sides of a comparison.
+Test a key with an embedded NUL beside its prefix, including a bound key,
+a SQL question, a group and a continuation. If the client library reads
+only a prefix, provide a lossless representation at the driver boundary
+and undo it before metering or decoding a row. SQLite declares this in
+its driver's `wholeText` projection. Its dialect keeps checked text
+inside the database until then. Never let shared code guess by engine id.
+
 An engine that speaks another's protocol builds on that driver's shared
 module instead of copying it: Redshift's driver is a `WireEngine` (its
 preamble, reset, types, errors, how it stops a statement, and how large a

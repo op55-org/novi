@@ -253,7 +253,9 @@ describe("reading request bodies", () => {
         { body: { email: "a@example.com", password: "x".repeat(PUBLIC_BODY_LIMIT_BYTES) } },
         "invalid-request",
       );
-    expect(error.message).toBe("The request is too large.");
+    expect(error.message).toBe(
+      "The request is too large. Remove some content to fit within 64 KiB (65,536 bytes), then try again.",
+    );
   });
 });
 
