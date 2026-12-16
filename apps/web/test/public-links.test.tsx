@@ -152,16 +152,24 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     const link = links.find(
       (l) => l.state !== "stopped" && (l.id === body?.linkId || path.includes(l.id)),
     );
-    const seal = link ? `${link.id}.${link.revision}.${state.seal}`.slice(0, 64) : state.seal;
     const binding = (values: unknown) =>
-      JSON.stringify([state.actor, target, state.seal, link?.id, link?.revision, values]);
+      JSON.stringify([
+        state.actor,
+        target,
+        state.seal,
+        state.revision,
+        state.controls,
+        link?.id,
+        link?.revision,
+        values,
+      ]);
     if (path === manage.preview.path && body?.id === target.id && body.kind === target.kind) {
       if (body.linkId && !link) return refuse(404, "not-found", "This link has been stopped.");
       const values = manage.preview.body?.parse(body).reviewValues;
       if (state.required && !values?.[target.id]?.region)
         return refuse(400, "invalid-request", "Choose values to review the SQL.", { reviewInputs });
-      const bound = values ? newId().replaceAll("-", "").repeat(2) : seal;
-      if (values) reviewed.set(bound, binding(values));
+      const bound = newId().replaceAll("-", "").repeat(2);
+      reviewed.set(bound, binding(values));
       return ok(
         manage.preview.response.parse({
           ...preview,
@@ -181,11 +189,10 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       link.revision++;
       return ok({ ok: true });
     }
-    const valid = state.required
-      ? typeof body?.seal === "string" &&
-        body.reviewValues &&
-        reviewed.get(body.seal) === binding(body.reviewValues)
-      : body?.seal === seal && !body.reviewValues;
+    const valid =
+      typeof body?.seal === "string" &&
+      body.revision === state.revision &&
+      reviewed.get(body.seal) === binding(body.reviewValues);
     if (!valid || !body || JSON.stringify(body.target) !== JSON.stringify(target))
       return refuse(409, "conflict", "Review the changed question.");
     if (method === "POST" && path === manage.make.path && typeof body.label === "string") {
@@ -372,7 +379,7 @@ describe("public links in Share", () => {
     ).toEqual(values);
   });
 
-  it.each(["content", "address", "publisher"])(
+  it.each(["content", "address", "publisher", "comparison"])(
     "expires a required-value review after a change of %s",
     async (change) => {
       const link = { ...example };
@@ -390,6 +397,8 @@ describe("public links in Share", () => {
       if (change === "content") state.seal = "b".repeat(64);
       if (change === "address") link.revision++;
       if (change === "publisher") state.actor = newId();
+      if (change === "comparison" && state.controls[0])
+        state.controls[0].parameter.operator = "not-equals";
       const publish = await post(manage.takeOver.path.replace(":id", link.id), {
         target,
         reviewValues,
@@ -400,14 +409,38 @@ describe("public links in Share", () => {
       expect(publish.status).toBe(409);
     },
   );
+  it("refuses a changed comparison after review without SQL variables", async () => {
+    const { wire, state } = await share();
+    const post = (path: string, body: unknown) =>
+      wire.fetch(path, { method: "POST", body: JSON.stringify(body) });
+    const review = await post(manage.preview.path, target);
+    const { seal, revision } = manage.preview.response.parse(await review.json());
+    const area = state.controls[0];
+    if (!area) throw Error("Missing filter");
+    area.parameter.operator = "not-equals";
+    const result = await post(manage.make.path, {
+      target,
+      seal,
+      revision,
+      label: "Another",
+      lifetime: 60,
+      ends: null,
+    });
+    expect(result.status).toBe(409);
+  });
   it("credits a creation to the acting administrator", async () => {
     const { wire } = await share(true, { ...example }, true);
+    const review = await wire.fetch(manage.preview.path, {
+      method: "POST",
+      body: JSON.stringify(target),
+    });
+    const { seal } = manage.preview.response.parse(await review.json());
     const made = await wire.fetch(manage.make.path, {
       method: "POST",
       body: JSON.stringify({
         target,
         revision: 1,
-        seal: preview.seal,
+        seal,
         label: "Another",
         lifetime: 60,
         ends: null,
@@ -604,6 +637,11 @@ describe("public links in Share", () => {
 
   it("allocates two more addresses in order and lets each one be stopped separately", async () => {
     const { wire } = await share(true, { ...example }, true);
+    const review = await wire.fetch(manage.preview.path, {
+      method: "POST",
+      body: JSON.stringify(target),
+    });
+    const { seal } = manage.preview.response.parse(await review.json());
     const make = async (label: string) =>
       (
         await wire.fetch(manage.make.path, {
@@ -611,7 +649,7 @@ describe("public links in Share", () => {
           body: JSON.stringify({
             target,
             revision: 1,
-            seal: preview.seal,
+            seal,
             label,
             lifetime: 60,
             ends: null,

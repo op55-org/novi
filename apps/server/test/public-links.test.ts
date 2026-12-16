@@ -284,7 +284,16 @@ describe("a published copy", () => {
         { parameter: page.parameters[1], cards: [], fields: [] },
       ]);
     }
-    for (const change of ["name", "default", "options", "source", "cards", "clear", "kind"]) {
+    for (const change of [
+      "name",
+      "default",
+      "comparison",
+      "options",
+      "source",
+      "cards",
+      "clear",
+      "kind",
+    ]) {
       const { seal, revision } = await review();
       const next = documentOf(board);
       const region = next.parameters[0],
@@ -293,12 +302,13 @@ describe("a published copy", () => {
       if (!region || !service || card?.kind !== "question") throw Error("Missing control");
       if (change === "name") region.name = "Area";
       if (change === "default") region.default = "APAC";
+      if (change === "comparison") region.operator = "not-equals";
       if (change === "options")
         service.values = { source: "list", options: [{ value: "fast" }, { value: "overnight" }] };
       if (change === "source") region.values = { source: "list", options: [{ value: "APAC" }] };
       if (change === "cards") card.wiring = [];
       if (change === "clear") Object.assign(region, { default: undefined, values: undefined });
-      if (change === "kind") region.type = "number";
+      if (change === "kind") Object.assign(region, { type: "number", operator: undefined });
       board = await admin.ok(boards.save, { params, body: next });
       const stale = await admin.call(manage.publish, {
         params: { id: link.id },
