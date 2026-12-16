@@ -60,6 +60,12 @@ export function revisedImpact(error: unknown) {
 /** How many names one list of affected things shows before the rest are counted. */
 const NAMES_SHOWN = 6;
 
+function linkHelp(links: UploadImpact["links"]) {
+  return links?.count && !links.references.length
+    ? t("An administrator can identify the links.")
+    : null;
+}
+
 function audience(review: UploadReview, impact: UploadImpact) {
   const count = impact.links?.count ?? 0;
   if (!count && !review.groups.length) return t("Only administrators can see these rows.");
@@ -71,9 +77,11 @@ function audience(review: UploadReview, impact: UploadImpact) {
         : t("anyone with one of {count} public links", { count }),
     );
   const groups = new Intl.ListFormat(locale()).format(people);
-  return impact.links?.mayRead || impact.links?.uncertain.count
-    ? t("Rows may be visible to {groups}.", { groups })
-    : t("Rows visible to {groups}.", { groups });
+  const visible =
+    impact.links?.mayRead || impact.links?.uncertain.count
+      ? t("Rows may be visible to {groups}.", { groups })
+      : t("Rows visible to {groups}.", { groups });
+  return [visible, linkHelp(impact.links)].filter(Boolean).join(" ");
 }
 
 /**
@@ -215,6 +223,7 @@ export function Impact({
           links: describe(links.uncertain),
         })
       : null,
+    !showsAudience ? linkHelp(links) : null,
     readers && readerCount
       ? [
           t("Questions and cards that read or name this table · {count}.", { count: readerCount }),

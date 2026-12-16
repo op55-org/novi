@@ -839,6 +839,9 @@ it.each([true, false])(
     expect.soft(document.body.textContent).toContain("approved SQL name");
     expect.soft(document.body.textContent).toContain("removed name");
     expect.soft(document.body.textContent?.includes("L0000001")).toBe(manager);
+    expect
+      .soft(screen.queryAllByText(/An administrator can identify the links/))
+      .toHaveLength(manager ? 0 : 1);
   },
 );
 
@@ -892,6 +895,9 @@ it.each([true, false])(
     await user.click(await button("Replace rows"));
     await choose();
     await screen.findByText(/administrators, Planning, and anyone with one of 2 public links/);
+    expect
+      .soft(screen.queryAllByText(/An administrator can identify the links/))
+      .toHaveLength(manager ? 0 : 1);
     const notice = await screen.findByText(/note stays private/);
     expect.soft(notice.textContent?.includes("L0000001")).toBe(manager);
     expect

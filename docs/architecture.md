@@ -2449,6 +2449,7 @@ rows keeps the schema.
   even when the field does not appear in the answer. A fixed list reads
   no field. Link managers see references, output names and losses per
   address. Other senders see counts and the file's own column names.
+  Tell them once, with the audience, who can identify the links.
   Returning or reusing a name can show its values immediately under
   another name or in a filter. The person replacing the rows confirms
   that choice. If another missing field prevents tracing a question or

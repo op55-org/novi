@@ -1096,8 +1096,9 @@ a file. Approval follows the name.
   question from answering at all. Check the affected questions and
   filters before removing a table, too.
 
-Link managers see address references. Other senders see counts and the
-file's column names. Ask an administrator to identify the links.
+Link managers see address references and output names. Other senders
+see counts and the file’s column names. The audience notice tells them
+an administrator can identify the links.
 
 Check questions, cards and links that read or name the table. SQL can
 use the same name for something else. Other SQL might build the name
