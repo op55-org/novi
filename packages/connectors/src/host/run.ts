@@ -31,16 +31,6 @@ export async function runHosted(
 ): Promise<RunHandle> {
   let lease: StatementLease | undefined;
   let stopping: Promise<void> | undefined;
-  const release = async (ended: boolean) => {
-    if (!lease) return;
-    if (stopping) return stopping;
-    const held = lease;
-    if (!ended) {
-      stopping = held.stop(false).finally(() => held.release());
-      return stopping;
-    }
-    held.release();
-  };
   try {
     // Nothing is sent to a host before its run has its first room.
     for (;;) {
@@ -48,7 +38,8 @@ export async function runHosted(
         () => acquire(control),
         (unused) => {
           unused.release();
-          unused.place?.giveBack();
+          // RunControl rechecks a stale grant in its original position.
+          if (unused.place?.current?.() !== false) unused.place?.giveBack();
         },
         options.place?.started ? "dispatch" : undefined,
       );
@@ -71,10 +62,15 @@ export async function runHosted(
       }),
       control,
     );
-    control.onStop(() => {
-      stopping ??= held.stop(true).finally(() => held.release());
+    // A cut batch can close its cursor before its reader sees it. Register
+    // the stop synchronously, even if the reader never awaits return().
+    const stop = (abort: boolean) => {
+      if (stopping) return stopping;
+      stopping = held.stop(abort).finally(() => held.release());
       options.lingering?.(stopping.then(() => CONFIRMED));
-    });
+      return stopping;
+    };
+    control.onStop(() => stop(true));
     // A progress listener can stop the run synchronously. Its interrupt
     // must follow the request on the pipe.
     options.place?.started?.();
@@ -114,7 +110,11 @@ export async function runHosted(
             return control.counted(rows, taken);
           }
         },
-        release: () => release(ended),
+        async release() {
+          if (stopping) return stopping;
+          if (!ended) return stop(false);
+          held.release();
+        },
         translate: (error) => error,
       },
       control,
@@ -127,7 +127,7 @@ export async function runHosted(
     // A binding failure can lead to a column check on another lease.
     // No cursor reached the reader, so it needs none of this grant.
     control.room.defer?.();
-    if (!stopping) await release(true);
+    if (!stopping) lease?.release();
     throw control.settle(error);
   }
 }

@@ -5,6 +5,7 @@ import {
   classCaps,
   type Demand,
   LocalPlaces,
+  MAX_STATEMENT_LIMIT,
   reservedFor,
   settle,
   type WorkClass,
@@ -82,6 +83,141 @@ describe("the run gate", () => {
       }
     },
   );
+
+  it.each([false, true])(
+    "keeps newer settings across a personal wait and a stale arrival (per server %s)",
+    async (perServer) => {
+      const gate = gateOf();
+      const controller = new AbortController();
+      const options = { signal: controller.signal };
+      const enter = (userId: string, limit: number, revision: number) =>
+        gate.enter(
+          {
+            userId,
+            workClass: "question",
+            source: { id: "shop", limit, revision, perServer },
+          },
+          options,
+        );
+      const first = await gate.enter(
+        { ...run("busy"), source: { id: "other", limit: 1 } },
+        options,
+      );
+      const waiting = enter("busy", 3, 1);
+      const running = await enter("other", 1, 2);
+      const stale = enter("late", 3, 1);
+      first();
+      try {
+        expect(gate.waiting("source:shop")).toBe(2);
+        expect(gate.running("source:shop")).toBe(1);
+      } finally {
+        controller.abort();
+        running();
+        for (const result of await Promise.allSettled([waiting, stale])) {
+          if (result.status === "fulfilled") result.value();
+        }
+      }
+      expect(gate.waiting("source:shop") + gate.running("source:shop")).toBe(0);
+    },
+  );
+
+  it("bounds the source population before returns, including refreshes and system work", async () => {
+    const gate = gateOf({ queueLength: 50 });
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    const enter = (id: string | null) => gate.enter(run(id, 1, "question"), options);
+    const away = [];
+    // One statement and twice the ordinary queue. All may be waiting for a host.
+    for (let index = 0; index < 101; index++) {
+      const place = await enter(index % 2 ? null : String(index));
+      place.giveBack();
+      away.push(place);
+    }
+    try {
+      await expect(enter("extra").then((place) => place())).rejects.toMatchObject({
+        code: "rate-limited",
+        message: expect.stringContaining("data source is busy"),
+      });
+      const other = await gate.enter(
+        { ...run("extra"), source: { id: "other", limit: 1 } },
+        options,
+      );
+      other();
+      const returning = away.map((place) => Promise.resolve(place.take(options.signal)));
+      const ended = Promise.allSettled(returning);
+      expect(gate.waiting("source:shop")).toBe(100);
+      controller.abort();
+      expect((await ended).filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    } finally {
+      controller.abort();
+      for (const place of away) place();
+    }
+    expect(gate.waiting("source:shop") + gate.running("source:shop")).toBe(0);
+    (await gate.enter(run("another", 1), { signal: signal() }))();
+  });
+
+  it("keeps every return when a full source drops from the maximum limit to one", async () => {
+    const gate = gateOf({ queueLength: 50 });
+    const source = { id: "shop", limit: MAX_STATEMENT_LIMIT, revision: 1 };
+    const take = (userId: string) =>
+      gate.enter({ source, userId, workClass: "question" }, { signal: signal() });
+    const leases = [];
+    for (let i = 0; i < MAX_STATEMENT_LIMIT + 100; i++) {
+      const lease = await take(String(i));
+      lease.giveBack();
+      leases.push(lease);
+    }
+    gate.saved("shop", 1, 2);
+    const returns = leases.map((lease) => lease.take(signal()));
+    expect(gate.waiting("source:shop")).toBe(leases.length - 1);
+    await expect(take("fresh")).rejects.toMatchObject({ code: "rate-limited" });
+    for (const [index, lease] of leases.entries()) {
+      await returns[index];
+      expect(gate.running("source:shop")).toBe(1);
+      lease();
+    }
+    expect(gate.running("source:shop") + gate.waiting("source:shop")).toBe(0);
+  });
+
+  it("counts personal waiters before they reach a source and returns the count on cancellation", async () => {
+    const gate = gateOf({ queueLength: 1 });
+    const personal = await gate.enter(
+      { ...run("person"), source: { id: "other", limit: 1 } },
+      { signal: signal() },
+    );
+    const controller = new AbortController();
+    const waiting = Promise.allSettled(
+      Array.from({ length: 3 }, () => gate.enter(run("person", 1), { signal: controller.signal })),
+    );
+    expect(gate.waiting("user:person")).toBe(3);
+    await expect(gate.enter(run("extra", 1), { signal: signal() })).rejects.toMatchObject({
+      code: "rate-limited",
+    });
+    controller.abort();
+    expect((await waiting).every((result) => result.status === "rejected")).toBe(true);
+    (await gate.enter(run("extra", 1), { signal: signal() }))();
+    personal();
+  });
+
+  it("checks an unused grant in its original order after a decrease", async () => {
+    const gate = gateOf();
+    const ask = (id: string) => gate.enter(run(id, 2), { signal: signal() });
+    const sent = await ask("sent");
+    const first = await ask("first");
+    const later = ask("later");
+    gate.saved("shop", 1, 2);
+    sent();
+    try {
+      const returned = Promise.resolve(first.take(signal()));
+      expect(await Promise.race([returned.then(() => "first"), later.then(() => "later")])).toBe(
+        "first",
+      );
+    } finally {
+      first();
+      (await later)();
+    }
+    expect(gate.running("source:shop") + gate.waiting("source:shop")).toBe(0);
+  });
 
   it("keeps the original order when a full source queue meets a returning reader", async () => {
     const gate = gateOf({ queueLength: 1 });

@@ -1,7 +1,7 @@
 import { NoviError } from "@novi/core/engine";
 import { BATCH_BYTES, batchBytes } from "./batch-bytes.ts";
 import { type RunRoom, unboundedRoom } from "./room.ts";
-import type { DriverValue, RunEnd, RunOptions, StopOutcome } from "./types.ts";
+import type { DriverValue, RunEnd, RunOptions, StatementPlace, StopOutcome } from "./types.ts";
 
 /** At least this much longer than Novi's own limit is the engine's, in milliseconds. */
 const ENGINE_MARGIN_MS = 2000;
@@ -47,6 +47,7 @@ export class RunControl {
   /** When the run's time is up, as `Date.now()` milliseconds; moved later by its wait for its first room. */
   #deadline: number;
   #signal: AbortSignal;
+  readonly #place: StatementPlace | undefined;
   #listeners: ((reason: StopReason) => void)[] = [];
   #onAbort = () => this.stop("cancelled");
   /**
@@ -61,6 +62,7 @@ export class RunControl {
   constructor(options: RunOptions, onDispose?: () => void) {
     this.#onDispose = onDispose;
     this.#signal = options.signal;
+    this.#place = options.place;
     this.#deadline = Date.now() + options.timeoutMs;
     const room = options.room ?? unboundedRoom();
     this.room = {
@@ -127,17 +129,26 @@ export class RunControl {
   ): Promise<T> {
     for (;;) {
       const leased = await acquire();
-      let first: boolean;
+      const place = this.#place;
+      let stale: boolean;
       try {
         this.throwIfStopped();
-        first = this.room.first(start);
+        stale = place?.current?.() === false;
+        if (!stale && this.room.first(start)) return leased;
       } catch (error) {
         await giveBack(leased);
         throw error;
       }
-      if (first) return leased;
+      // A source's limit changed before dispatch. Return the unused
+      // connection and any offer of room before waiting for another turn.
+      if (stale) this.room.defer?.();
       await giveBack(leased);
       this.throwIfStopped();
+      if (stale && place) {
+        const turn = place.take(this.#signal);
+        if (turn) await this.waitForTurn(untilStopped(turn, this));
+        continue;
+      }
       await untilStopped(this.room.turn(), this);
     }
   }

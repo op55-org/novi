@@ -1,8 +1,9 @@
 import { loadavg } from "node:os";
-import { eq, sql } from "drizzle-orm";
+import { datasourceRoutes } from "@novi/core";
+import { eq, like, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
-import { servers, sourceShares } from "../src/db/schema.ts";
+import { dataSources, servers, settings, sourceShares } from "../src/db/schema.ts";
 import { DEFAULT_CLUSTER_TIMING, fencedAfterMs } from "../src/jobs/servers.ts";
 import { SHARES_LOCK_TIMEOUT_MS } from "../src/pipeline/shares.ts";
 import {
@@ -71,6 +72,236 @@ async function shares(on: Cluster) {
 }
 
 describe("a returned place across two servers", () => {
+  it.each(
+    CLUSTER_DATABASES.flatMap((database) =>
+      [false, true].map((perServer) => ({ database, perServer })),
+    ),
+  )(
+    "uses the saved limit even for two immediate returns ($database, per server $perServer)",
+    { timeout: 60_000 },
+    async ({ database, perServer }) => {
+      cluster = await startCluster({
+        database,
+        servers: 2,
+        statementLimit: 3,
+        signals: "none",
+        timing: { pollMs: 50, fastPollMs: 50 },
+      });
+      const on = cluster;
+      const gate = on.servers[1]?.novi.services.pipeline.gate;
+      if (!gate) throw new Error("Missing gate.");
+      const admin = on.client(0, "admin");
+      const id = on.datasourceId;
+      const save = async (statementLimit: number) => {
+        const params = { id };
+        const { revision } = await admin.ok(datasourceRoutes.get, { params });
+        await admin.ok(datasourceRoutes.update, { params, body: { revision, statementLimit } });
+      };
+      const signal = new AbortController().signal;
+      const source = { id, limit: 3, perServer };
+      const enter = (userId: string) =>
+        gate.enter({ source, userId, workClass: "question" }, { signal });
+      const left = await enter("left");
+      const right = await enter("right");
+      try {
+        left.giveBack();
+        right.giveBack();
+        await save(1);
+        const one = Promise.resolve(left.take(signal));
+        const two = Promise.resolve(right.take(signal));
+        await Promise.race([one, two]);
+        expect([gate.running(`source:${id}`), gate.waiting(`source:${id}`)]).toEqual([1, 1]);
+        await save(2);
+        await Promise.all([one, two]);
+        expect(gate.running(`source:${id}`)).toBe(2);
+      } finally {
+        left();
+        right();
+      }
+    },
+  );
+
+  it.each(CLUSTER_DATABASES)(
+    "checks a division made between a raise and a return to the original limit (%s)",
+    { timeout: 60_000 },
+    async (database) => {
+      cluster = await startCluster({ database, servers: 1, statementLimit: 1 });
+      const on = cluster;
+      const gate = on.servers[0]?.novi.services.pipeline.gate;
+      if (!gate) throw new Error("Missing gate.");
+      const id = on.datasourceId;
+      const { revision } = await on.client(0, "admin").ok(datasourceRoutes.get, { params: { id } });
+      const set = (statementLimit: number, revision: number) =>
+        on.db.update(dataSources).set({ statementLimit, revision }).where(eq(dataSources.id, id));
+      const controller = new AbortController();
+      const ask = (userId: string) =>
+        gate.enter(
+          { source: { id, limit: 1, revision }, userId, workClass: "question" },
+          { signal: controller.signal },
+        );
+      gate.saved(id, 1, revision);
+      // Both changes are seen in one read by the gate while a division
+      // under the source lock reads the higher limit between them.
+      const resume = gate.pause(id);
+      await set(3, revision + 1);
+      const first = ask("first");
+      const second = ask("second");
+      try {
+        await waitFor(async () => (await shares(on)).some((row) => row.held === 2));
+        await set(1, revision + 2);
+        gate.saved(id, 1, revision + 2);
+        resume();
+        const one = await first;
+        expect(gate.running(`source:${id}`)).toBe(1);
+        expect(gate.waiting(`source:${id}`)).toBe(1);
+        one();
+        (await second)();
+      } finally {
+        controller.abort();
+        await Promise.allSettled([first, second].map((work) => work.then((release) => release())));
+      }
+    },
+  );
+
+  it.each(CLUSTER_DATABASES)(
+    "lets running statements finish across a decrease without reusing a place on either server (%s)",
+    { timeout: 60000 },
+    async (database) => {
+      cluster = await startCluster({ database, servers: 2, statementLimit: 2 });
+      const on = cluster;
+      const gates = gated(on);
+      const admin = on.client(0, "admin");
+      const params = { id: on.datasourceId };
+      const first = run(on, 0, "analyst", on.native("select 1 as n"));
+      const second = run(on, 1, "analyst", on.native("select 2 as n"));
+      let third: Promise<Answer> | undefined;
+      try {
+        await waitFor(() => on.source.running === 2);
+        const { revision } = await admin.ok(datasourceRoutes.get, { params });
+        await admin.ok(datasourceRoutes.update, { params, body: { statementLimit: 1, revision } });
+        expect(on.source.running).toBe(2);
+        gates.open("select 1 as n");
+        expect((await first).error).toBeNull();
+        third = run(on, 0, "analyst", on.native("select 3 as n"));
+        // Wait for server 0 to publish this request while server 1
+        // still has its statement. Neither an old share nor a new
+        // division gives server 0 a place at the saved limit.
+        await waitFor(
+          async () =>
+            on.source.running === 2 ||
+            (await shares(on)).some((row) => row.wanted === 1 && row.held === 0),
+        );
+        const here = on.servers[0]?.novi.services.pipeline.gate;
+        expect(here?.waiting(`source:${on.datasourceId}`)).toBe(1);
+        expect(on.source.running).toBe(1);
+      } finally {
+        gates.openAll();
+      }
+      expect((await second).error).toBeNull();
+      expect((await third)?.error).toBeNull();
+    },
+  );
+
+  it.each([false, true])(
+    "checks a copy's limit when its server is current again (row lapsed %s)",
+    { timeout: 60_000 },
+    async (lapsed) => {
+      cluster = await startCluster({
+        servers: 2,
+        statementLimit: 2,
+        signals: "none",
+        timing: { leaseMs: 30_000 },
+      });
+      const on = cluster;
+      const reader = on.servers[1];
+      const membership = reader?.novi.services.membership;
+      if (!reader || !membership) throw new Error("Missing server.");
+      const gate = reader.novi.services.pipeline.gate;
+      const params = { id: on.datasourceId };
+      const admin = on.client(0, "admin");
+      const { revision } = await admin.ok(datasourceRoutes.get, { params });
+      const source = { id: on.datasourceId, limit: 2, revision, perServer: true };
+      const controller = new AbortController();
+      const enter = (userId: string) =>
+        gate.enter({ source, userId, workClass: "question" }, { signal: controller.signal });
+      const first = await enter("first");
+      first.giveBack();
+      const beat = reader.stage.hold((text) => text.startsWith('update "servers"'));
+      await beat.reached;
+      membership.lapsed();
+      if (lapsed) {
+        await on.db.delete(servers).where(eq(servers.id, membership.id));
+        await admin.ok(datasourceRoutes.update, { params, body: { statementLimit: 1, revision } });
+      }
+      const left = Promise.resolve(first.take(controller.signal));
+      const right = enter("second");
+      const key = `source:${source.id}`;
+      const back = opening();
+      let rounds = 0;
+      membership.onBeat(async () => {
+        if (++rounds === 2) back.open();
+      });
+      try {
+        expect(gate.waiting(key)).toBe(2);
+        beat.release();
+        await back.promise;
+        expect([gate.running(key), gate.waiting(key)]).toEqual(lapsed ? [1, 1] : [2, 0]);
+        await left;
+        first();
+        (await right)();
+      } finally {
+        beat.release();
+        first();
+        controller.abort();
+        await Promise.allSettled([left, right.then((release) => release())]);
+      }
+    },
+  );
+
+  it("a server joining during a save waits too, and a lost writer cannot commit after its pause expires", {
+    timeout: 60000,
+  }, async () => {
+    cluster = await startCluster({ servers: 2, statementLimit: 2, timing: { leaseMs: 30_000 } });
+    const on = cluster;
+    const admin = on.client(0, "admin");
+    const params = { id: on.datasourceId };
+    const { revision } = await admin.ok(datasourceRoutes.get, { params });
+    const held = on.servers[0]?.stage.hold(
+      (text, where) => text === "begin" && where.includes("pipeline/limit-changes.ts"),
+    );
+    if (!held) throw new Error("Missing server");
+    const saving = admin.call(datasourceRoutes.update, {
+      params,
+      body: { statementLimit: 1, revision },
+    });
+    try {
+      await held.reached;
+      const server = on.servers[await on.add()];
+      if (!server) throw new Error("Missing server");
+      const gate = server.novi.services.pipeline.gate;
+      const source = { id: on.datasourceId, limit: 2, revision, perServer: true };
+      const enter = (userId: string) =>
+        gate.enter(
+          { source, userId, workClass: "question" },
+          { signal: new AbortController().signal },
+        );
+      const first = enter("first");
+      const second = enter("second");
+      expect(gate.waiting(`source:${source.id}`)).toBe(2);
+      // Expire the edit by the database clock, without a sleep.
+      await on.db
+        .update(settings)
+        .set({ updatedAt: sql`now() - make_interval(secs => ${31})` })
+        .where(like(settings.key, "source-limit-change/%"));
+      await on.servers[1]?.signals.publish("novi_limits", source.id);
+      for (const release of await Promise.all([first, second])) release();
+    } finally {
+      held.release();
+    }
+    expect((await saving).status).toBe(503);
+    expect((await admin.ok(datasourceRoutes.get, { params })).statementLimit).toBe(2);
+  });
+
   it.each(CLUSTER_DATABASES)(
     "takes the first release ahead of later arrivals, even on the busier server (%s)",
     { timeout: 60000 },

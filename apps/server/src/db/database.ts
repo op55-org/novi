@@ -9,6 +9,7 @@ import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import pg from "pg";
 import type { Logger } from "../platform/logger.ts";
+import type { StopStep } from "../platform/stopping.ts";
 import { applicationDatabaseError, CommitUnknown, isConnectionLost } from "./errors.ts";
 import { DATABASE_LIMITS } from "./limits.ts";
 import { fillQuestionDepths, fillQuestionReads } from "./question-reads.ts";
@@ -54,7 +55,7 @@ export interface DatabaseHandle {
    * The caller closes them before the database.
    */
   signals(logger: Logger): Signals;
-  close(): Promise<void>;
+  close(step?: StopStep): Promise<void>;
 }
 
 /**
@@ -593,8 +594,21 @@ export async function openPostgresDatabase(
     },
     ready: () => schemaState(db),
     signals: (logger) => postgresSignals(url, db, logger, `${name}-listen`),
-    close: async () => {
-      await Promise.all([pool.end(), heartbeatPool.end()]);
+    close: async (step) => {
+      const pending = new Set<string>();
+      step?.(() => [...pending]);
+      const close = async (name: string, pool: pg.Pool) => {
+        pending.add(name);
+        try {
+          await pool.end();
+        } finally {
+          pending.delete(name);
+        }
+      };
+      await Promise.all([
+        close("PostgreSQL application pool", pool),
+        close("PostgreSQL heartbeat pool", heartbeatPool),
+      ]);
     },
   };
 }

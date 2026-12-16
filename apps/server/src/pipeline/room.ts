@@ -342,6 +342,8 @@ export interface WithRoomOptions extends Omit<ServerRoomOptions, "whole"> {
    * it could not have its room, every run after reserves its whole limit.
    */
   learned: { reserved: boolean };
+  /** The attempt left the engine, whether it answered or failed. */
+  onEnd?: (() => void) | undefined;
   /**
    * Told when the execution learns it, once: for where another server reads
    * it. Waited for before the run runs again or is refused, so what was
@@ -386,7 +388,7 @@ export async function withRoom<T>(
     const room = new ServerRoom({ ...options, arrival, whole: learned.reserved });
     let outcome: Attempt<T>;
     try {
-      outcome = await attempt(room);
+      outcome = await attempt(room).finally(options.onEnd);
     } catch (error) {
       room.release();
       const refused = room.refusal;

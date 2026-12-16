@@ -1,15 +1,24 @@
 import { EngineInterrupted, EngineRestarted } from "@novi/connectors";
-import { NoviError } from "@novi/core";
+import {
+  NoviError,
+  questionRoutes,
+  ROOT_COLLECTION_ID,
+  runEventSchema,
+  visitorRoutes,
+} from "@novi/core";
 import { eq, sql } from "drizzle-orm";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { accessFor } from "../src/access/checker.ts";
 import { rowsOf } from "../src/db/database.ts";
 import { sharedExecutions } from "../src/db/schema.ts";
-import { systemSubject } from "../src/identity/subject.ts";
+import { loadUserSubject, systemSubject } from "../src/identity/subject.ts";
 import { runQuery } from "../src/pipeline/run.ts";
 import { scopeFor } from "../src/pipeline/scope.ts";
 import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
 import { opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
+import { inRounds } from "./support/held.ts";
+import { makeLink, sharing } from "./support/public-links.ts";
+import { TestClient } from "./support/server.ts";
 
 /**
  * Whose a shared execution is, and what its claim may do: a run refused
@@ -24,6 +33,184 @@ afterEach(async () => {
   await cluster?.stop();
   cluster = null;
 });
+
+it.each(CLUSTER_DATABASES)(
+  "keeps a visitor and a local joiner in step through a remote run and a local read (%s)",
+  { timeout: 60_000 },
+  async (database) => {
+    const heartbeatMs = 60_001;
+    const on = await startCluster({
+      database,
+      servers: 2,
+      statementLimit: 2,
+      delayMs: 1,
+      timing: { pollMs: 50, fastPollMs: 50 },
+      runLimits: { heartbeatMs },
+    });
+    cluster = on;
+    const admin = on.client(0, "admin");
+    const { id } = await admin.ok(questionRoutes.create, {
+      body: {
+        collectionId: ROOT_COLLECTION_ID,
+        name: "Visits",
+        query: on.byRegion(),
+      },
+    });
+    await sharing(admin);
+    const link = await makeLink(admin, { kind: "question", id });
+    const [starter, reader] = on.servers;
+    if (!starter || !reader) throw new Error("Missing server.");
+    const first = new TestClient(starter.novi);
+    const second = new TestClient(reader.novi);
+    const page = await first.ok(visitorRoutes.page, {}, link.options);
+    const input = {
+      body: {
+        publicationId: page.publicationId,
+        cardId: page.cards[0]?.id ?? "",
+        parameters: {},
+      },
+    };
+    const { memory, limits, claims, executions } = reader.novi.services.pipeline;
+    if (!claims) throw new Error("Missing claims.");
+    const held = await memory.reserve(null, limits.heldResultBytes, new AbortController().signal);
+    const block = opening();
+    const running = opening();
+    const wait = claims.wait.bind(claims);
+    const watching = vi.spyOn(claims, "wait").mockImplementation((key, waiter) =>
+      wait(key, {
+        ...waiter,
+        onState(state, paused) {
+          waiter.onState?.(state, paused);
+          if (state === "running") running.open();
+        },
+      }),
+    );
+    const timers = vi.spyOn(globalThis, "setInterval");
+    const beat = () => {
+      for (const [tick, ms] of timers.mock.calls) {
+        if (ms === heartbeatMs && typeof tick === "function") tick();
+      }
+    };
+    on.source.hold = () => block.promise;
+    const count = on.source.received.length;
+    const work = [first.call(visitorRoutes.run, input, link.options)];
+    try {
+      await inRounds(
+        () => on.source.running,
+        (n) => n === 1,
+        "No visitor's statement",
+      );
+      work.push(second.call(visitorRoutes.run, input, link.options));
+      await Promise.race([running.promise, ...work]);
+      work.push(second.call(visitorRoutes.run, input, link.options));
+      await inRounds(
+        () => executions.waiters,
+        (n) => n === 2,
+        "No joiner",
+      );
+      beat();
+      block.open();
+      await inRounds(
+        () => memory.waiting,
+        (n) => n === 1,
+        "No read of the remote result",
+      );
+      expect(on.source.running).toBe(0);
+      beat();
+      held.release();
+      const answers = await Promise.all(work);
+      for (const response of answers.slice(1)) {
+        const events = String(response.body)
+          .trim()
+          .split("\n")
+          .map((line) => runEventSchema.parse(JSON.parse(line)));
+        expect(events.some((event) => event.type === "result")).toBe(true);
+        expect(
+          events.filter((event) => event.type === "heartbeat").map((event) => event.state),
+        ).toEqual(["running", "waiting"]);
+      }
+      expect(on.source.received.length - count).toBe(1);
+    } finally {
+      timers.mockRestore();
+      watching.mockRestore();
+      held.release();
+      block.open();
+      await Promise.allSettled(work);
+    }
+  },
+);
+
+it.each(CLUSTER_DATABASES)(
+  "reports waiting for room to read another server's finished result (%s)",
+  { timeout: 60_000 },
+  async (database) => {
+    cluster = await startCluster({
+      database,
+      servers: 2,
+      statementLimit: 2,
+      timing: { pollMs: 50, fastPollMs: 50 },
+      runLimits: { heldResultBytes: 4096, maxResultBytes: 2048 },
+    });
+    const on = cluster;
+    const services = on.servers[1]?.novi.services;
+    if (!services) throw new Error("Missing reader.");
+    const { memory, limits } = services.pipeline;
+    const signal = new AbortController().signal;
+    const subject = await loadUserSubject(
+      services.db,
+      (await on.client(1, "analyst").me()).user.id,
+      null,
+    );
+    if (!subject) throw new Error("Missing person.");
+    const held = await memory.reserve("earlier", limits.heldResultBytes, signal);
+    const states: string[] = [];
+    const query = on.native("SELECT 1 AS n");
+    const block = opening();
+    on.source.hold = () => block.promise;
+    const first = run(on, 0, "admin", query);
+    let later: ReturnType<typeof runQuery> | undefined;
+    try {
+      await inRounds(
+        () => on.source.running,
+        (n) => n === 1,
+        "No starter",
+      );
+      later = runQuery(
+        {
+          services,
+          subject,
+          signal,
+          scope: scopeFor(services, accessFor(services, subject)),
+          now: services.clock.now().getTime(),
+          progress: (state) => states.push(state),
+        },
+        { kind: "ad-hoc", origin: "composed", source: { type: "query", query } },
+      );
+      await inRounds(
+        () => states.at(-1),
+        (state) => state === "running",
+        "Never saw the remote run",
+      );
+      block.open();
+      expect((await first).error).toBeNull();
+      await inRounds(
+        () => memory.waiting,
+        (n) => n === 1,
+        "No room wait",
+      );
+      expect(on.source.running).toBe(0);
+      expect(on.source.received).toHaveLength(1);
+      expect(states.at(-1)).toBe("waiting");
+      held.release();
+      expect((await later).rowCount).toBeGreaterThan(0);
+      expect(memory.held).toBe(0);
+    } finally {
+      block.open();
+      held.release();
+      await Promise.allSettled([first, later]);
+    }
+  },
+);
 
 it.each(CLUSTER_DATABASES)(
   "reports a queue on the other server independently of whether its clock is paused (%s)",

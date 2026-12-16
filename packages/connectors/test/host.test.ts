@@ -158,14 +158,85 @@ describe("a hosted driver", { timeout: 15000 }, () => {
     }
   });
 
-  it("forgets the run and its read callback at every stop during opening", async () => {
-    class Observed extends HostGroup {
-      pool?: Parameters<HostGroup["acquire"]>[0];
-      override acquire(...args: Parameters<HostGroup["acquire"]>) {
-        this.pool = args[0];
-        return super.acquire(...args);
-      }
+  class Observed extends HostGroup {
+    pool?: Parameters<HostGroup["acquire"]>[0];
+    override acquire(...args: Parameters<HostGroup["acquire"]>) {
+      this.pool = args[0];
+      return super.acquire(...args);
     }
+  }
+  it("forgets a run and its read callback at every exit during dispatch", async () => {
+    const hosts = new Observed();
+    const connection = await registration().connect({}, { ...context, hosts });
+    try {
+      // Keep the child warm. Deliver its exit to just the new lease,
+      // between successive promise continuations, even before dispatch.
+      await connection.test();
+      const pool = hosts.pool;
+      if (!pool) throw new Error("No pool.");
+      const listeners = new Set<() => void>();
+      let available = true;
+      const exits = vi.spyOn(EngineHost.prototype, "onExit").mockImplementation((listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      });
+      const live = vi
+        .spyOn(EngineHost.prototype, "available", "get")
+        .mockImplementation(() => available);
+      const requests = channel("novi.engine.request");
+      let sent = 0;
+      const notice = (event: unknown) => {
+        if ((event as { method: string }).method === "run") sent++;
+      };
+      requests.subscribe(notice);
+      try {
+        for (let step = 0; step < 25; step++) {
+          available = true;
+          const before = sent;
+          const runs = pool.ordinary.runs.size;
+          const reports = pool.ordinary.reports.size;
+          const pending = connection.run({ kind: "ok" }, { ...options(), reportRead: () => {} });
+          for (let n = 0; n < step; n++) await Promise.resolve();
+          const atExit = sent;
+          available = false;
+          for (const listener of listeners) listener();
+          await pending.then(
+            (handle) => handle.batches[Symbol.asyncIterator]().return?.(),
+            (error) => expect(error).toMatchObject(restarted),
+          );
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          expect
+            .soft(
+              {
+                sentAfterExit: sent - atExit,
+                runs: pool.ordinary.runs.size - runs,
+                reports: pool.ordinary.reports.size - reports,
+                busy: pool.ordinary.busy,
+                listeners: listeners.size,
+              },
+              `exit at continuation ${step}`,
+            )
+            .toEqual({
+              sentAfterExit: 0,
+              runs: 0,
+              reports: 0,
+              busy: false,
+              listeners: 0,
+            });
+          expect(sent - before).toBeLessThanOrEqual(1);
+        }
+        expect(sent).toBeGreaterThan(0);
+      } finally {
+        requests.unsubscribe(notice);
+        exits.mockRestore();
+        live.mockRestore();
+      }
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("forgets the run and its read callback at every stop during opening", async () => {
     const hosts = new Observed();
     const driver = hostedDriver(sqliteDriver(), {
       entry: new URL("./support/host-engine.ts", import.meta.url),
