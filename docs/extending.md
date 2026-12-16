@@ -1135,10 +1135,11 @@ covers. What most often needs care:
   separately. Use `unqualified` when the engine reads a qualification
   as part of a name and refuses an unknown quoted word. Check both
   `x` and `d0.x` together with `c0` and `c1`. Give quoted names that
-  the engine treats alike the same `key`. Declare names a subquery can
-  make up for a duplicate (`synthetic`), whether even unused duplicates
-  require a column list (`uniqueRequired`), and any case where that list
-  cannot safely rename the outputs (`canPosition`). An engine that adds
+  the engine treats alike the same `key`. Given the folded output keys,
+  `shadowed` returns those the engine could give to duplicates when
+  renaming a subquery. Set `uniqueRequired` if the engine rejects a
+  subquery with any duplicates. Both limitations refuse affected reads
+  by name. Use `canPosition` for limits on reading by position. An engine that adds
   a qualifier to the second output of a repeated name needs
   `unqualifiedName` to recover the possible original spelling.
   The compiler reserves aliases across all the embedded SQL, folding
@@ -1154,8 +1155,8 @@ covers. What most often needs care:
   `describeOnly` and stop there. The pipeline compares full descriptions
   before and after running. A saved display label without a recorded
   name must match the description in its place. The compiler quotes it
-  by name if unique. Blank or repeated outputs need a checked column
-  list. A key belongs to one output for the life of the question. A
+  by name if unique, even beside blank or repeated outputs. Only
+  those outputs use positions in a checked column list. A key belongs to one output for the life of the question. A
   missing or ambiguous name retires its key, as does a SQL or layout
   change for a position. Only a name that stays single can change
   owners without detection. Keep the question's generation and its

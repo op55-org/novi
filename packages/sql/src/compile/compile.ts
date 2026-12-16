@@ -181,7 +181,7 @@ function compileStatement(
   return {
     ok: true,
     ...(reads.length ? { native: reads } : {}),
-    ...(reads.length && (dialect.nativeColumns.uniqueRequired || dialect.nativeColumns.synthetic)
+    ...(reads.length && dialect.nativeColumns.uniqueRequired
       ? {
           aliases(layouts: ReadonlyMap<string, readonly string[]>) {
             const current = bindNative(sources, dialect, layouts);

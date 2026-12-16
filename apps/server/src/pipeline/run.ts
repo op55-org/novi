@@ -2546,12 +2546,14 @@ const mayBeColumns = (error: unknown): boolean =>
 
 function columnRefusal(
   row: Pick<QuestionRow, "name" | "id"> | undefined,
-  changed: Pick<QueryColumn, "displayName"> | ChangedKind | "shape" | "during",
+  changed: Pick<QueryColumn, "displayName"> | ChangedKind | "shape" | "during" | "distinct",
 ): NoviError {
   const question = row ? `“${row.name}”` : "the SQL question this is built on";
   let problem: string;
   if (changed === "shape")
     problem = `The columns of ${question} no longer match the ones this question uses.`;
+  else if (changed === "distinct")
+    problem = `Give the columns in ${question} distinct names in the SQL.`;
   else if (changed === "during") problem = `The columns of ${question} changed while this ran.`;
   else if ("column" in changed) {
     const { column, now } = changed;
@@ -2620,6 +2622,9 @@ async function runStatement(
     const found = await describe(read);
     const changed = changedColumn(read, found, dialect, context.env.scope.confirmed(read.id));
     if (changed) {
+      // Refreshing an initial window cannot make duplicate names usable.
+      if (read.id === VIEW_SOURCE && changed === "distinct" && !context.spec.window?.token)
+        throw columnRefusal(context.question ?? undefined, changed);
       if (read.id === VIEW_SOURCE) throw expired();
       throw columnRefusal(context.graph?.questions.get(read.id)?.row, changed);
     }

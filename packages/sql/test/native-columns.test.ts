@@ -318,7 +318,18 @@ forEachEngine(({ engines, descriptor, it }) => {
         });
         const read = reading(native);
         const changed = await check(engine, read);
-        if (changed === "distinct") continue;
+        const collision =
+          (name === "x:1" && descriptor.id === "sqlite") ||
+          (name === "x_1" && descriptor.id === "duckdb");
+        if (dialect.nativeColumns.uniqueRequired || collision) {
+          expect(changed).toBe("distinct");
+          // With the real name first it still cannot be relied on. The
+          // order can differ in just the data statement.
+          expect(changedColumn(read, [{ name }, { name: "x" }, { name: "x" }], dialect)).toBe(
+            "distinct",
+          );
+          continue;
+        }
         expect(changed).toBeNull();
         expect(request.text).toContain(reference(dialect, name));
         expect(

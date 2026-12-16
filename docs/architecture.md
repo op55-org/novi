@@ -1075,8 +1075,8 @@ in descriptions. The choice depends only on the SQL and identifiers.
 The combining engine sees only loaded inputs. No SQL text from a
 question runs where the combining engine's input names are in scope.
 
-A question built on SQL selects just the outputs it reads, including
-those used by filters, joins, groups and sorts. The compiler quotes each
+A question built on SQL reads the outputs used by the projection,
+filters, joins, groups and sorts. The compiler quotes each single
 reported name and normally qualifies it (`d0."orders" AS c0`). SQLite
 can take an unknown quoted word alone as text. ClickHouse can take a
 qualified reference as a column whose name contains the dot, so it reads
@@ -1103,16 +1103,20 @@ even unused duplicates can prevent the engine from reading the rows.
 - A used name must appear exactly once, with its spelling and with no
   other name the dialect reads as that one. Other outputs can move,
   appear, disappear or change kind. Where duplicate outputs would make
-  the subquery fail (MariaDB and MySQL), or the engine could create a
-  name that shadows a requested one (SQLite and DuckDB), the compiler
-  gives the common table expression a column list in the order just
-  described. Only the positions found by name get the requested aliases.
+  the subquery fail (MariaDB and MySQL), or the engine could give a
+  duplicate a requested name (SQLite and DuckDB), Novi refuses the
+  named read before the data statement and asks for distinct aliases.
+  An unrelated duplicate on an engine that accepts it costs no check
+  beyond the two descriptions.
 - For columns saved without `reportedName`, the description must match
   all the saved display labels in order. The statement reads a unique
   label by name even then. This check writes nothing back.
 - A used blank or repeated name requires all the names in the same order
-  and an engine that can read them by place. InfluxDB reports duplicates when describing SQL but
-  cannot read two values by the same key in one result row.
+  and an engine that can read them by place. In a mixed read the
+  compiler projects the single names explicitly, then the subquery's
+  whole output with `*`. Only the blanks and repeats are addressed in
+  that tail by position. InfluxDB reports duplicates when describing
+  SQL but cannot read two values by the same key in one result row.
 - For every used output the base type and database type must match.
   PostgreSQL's `int2`, `int4` and `int8` can stand for one another, as
   can SQLite's declared integer spellings. Other differences in a

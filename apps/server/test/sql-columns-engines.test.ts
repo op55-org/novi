@@ -163,7 +163,7 @@ async function published(id: string, expire = true) {
   };
 }
 
-async function reports(datasourceId: string, change: Change) {
+async function reports(datasourceId: string, change: Change, refusesMixed: boolean) {
   const query = native(datasourceId, change.text ?? select);
   const id = await save("Activity", query);
   const limits = world.server.services.pipeline.limits;
@@ -218,8 +218,15 @@ async function reports(datasourceId: string, change: Change) {
     });
   const first = await win(null, null);
   const start = first.find((e) => e.type === "window");
-  if (!start?.next) throw Error(JSON.stringify(failure(first) ?? "Expected a second window"));
-  const next = () => win(start.next, start.reading.token);
+  if (refusesMixed) {
+    expect(failure(first)).toMatchObject({
+      code: "invalid-query",
+      message: expect.stringMatching(/distinct names/i),
+    });
+  } else if (!start?.next)
+    throw Error(JSON.stringify(failure(first) ?? "Expected a second window"));
+  // Where an initial window is impossible, retry the same sealed columns.
+  const next = () => win(start?.next ?? null, start?.reading.token ?? null);
   const repeated = original.columns.filter((c) => c.reportedName === "orders").length > 1;
   if (repeated) await refuseRepeatedLink(world.admin, builder);
   const visitor = repeated ? null : await published(builder);
@@ -314,7 +321,12 @@ it("keeps the ClickHouse names seen at review across a refresh and a shared answ
   expect(current.columns.map((c) => c.reportedName)).toEqual(["returns", "rid", "orders"]);
   world.server.clock.advance(61_000);
   expect.soft(await reviewed()).toBe("This question cannot be shown.");
-  const later = await published(builder, false);
+  expect(failure(await run(builder))?.code).toBe("invalid-query");
+  const key = current.columns.find((c) => c.reportedName === "orders")?.name;
+  if (!key) throw Error("Missing current orders");
+  expect(key).not.toBe("orders");
+  const chosen = await save("Current sum", built(id, sql, sum(key)));
+  const later = await published(chosen, false);
   expect(await later()).toMatchObject({ data: [[300]] });
   expect(await later()).toMatchObject({ data: [[300]], fromCache: true });
   expect(await reviewed()).toBe("This question cannot be shown.");
@@ -843,7 +855,11 @@ for (const engine of [
           return;
         }
         await replace(change.before ?? base);
-        const report = await reports(id, change);
+        const report = await reports(
+          id,
+          change,
+          engine === "mariadb" && (name === "firstOfTwo" || name === "unique"),
+        );
         const direct =
           name === "text" || name === "mixed"
             ? await save(
@@ -861,9 +877,10 @@ for (const engine of [
         try {
           for (const [index, path] of paths.entries()) {
             if ((engine === "upload") !== (path === "upload")) continue;
-            const verdict = (
-              engine === "clickhouse" && name === "dotted" ? refuse : verdicts[name]
-            )[index];
+            const unreadable =
+              (engine === "clickhouse" && name === "dotted") ||
+              (engine === "mariadb" && (name === "unusedRepeat" || name === "suffix"));
+            const verdict = (unreadable ? refuse : verdicts[name])[index];
             spy.mockClear();
             const read = report.read[path];
             if (!read) {
@@ -947,7 +964,7 @@ for (const engine of [
             } else if (name === "decimal") {
               expect(result(await run(report.builder))?.data).toEqual([[301]]);
               expect(await report.visitor?.()).toMatchObject({ data: [[301]] });
-            } else if (name === "suffix") {
+            } else if (name === "suffix" && engine !== "mariadb") {
               expect(result(await run(report.builder))?.data).toEqual([[300]]);
               expect(await report.visitor?.()).toMatchObject({ data: [[300]] });
             } else {
