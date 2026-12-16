@@ -370,6 +370,13 @@ beforeAll(async () => {
     lite.exec(`CREATE TABLE k_${kind.name} (id INTEGER PRIMARY KEY, v ${kind.type})`);
     lite.exec(`INSERT INTO k_${kind.name} VALUES ${keyed(kind)}`);
   }
+  lite.exec(`
+    CREATE TABLE __novi_rows(c0 TEXT, c1 INTEGER, __members BOOLEAN);
+    INSERT INTO __novi_rows VALUES
+      ('a', 1, 0), ('a', 2, 1), ('a'||char(0)||'b', 3, 0), ('a'||char(0)||'b', 4, 1);
+    CREATE TABLE __novi_rows_(c0 INTEGER, c1 REAL);
+    INSERT INTO __novi_rows_ VALUES (1, 10), (2, 20), (3, 30), (4, 40);
+  `);
   lite.close();
   await addSource("sqlite", { path }, null);
   // DuckDB's rows are a statement's: its source reads files, and a question here reads none.
@@ -791,6 +798,61 @@ for (const [engine, available] of [
   );
 }
 
+function pivotReader(query: NativeQuery, sealed: string | undefined, view: TableView) {
+  let reading: string | null = null;
+  return async (window: ViewWindow) => {
+    const events = await runEvents(admin, runRoutes.queryWindow, {
+      body: { query, columns: sealed, view, window, reading },
+    });
+    const result = events.find((e) => e.type === "result");
+    const end = events.find((e) => e.type === "window");
+    if (!result || !end) throw new Error(JSON.stringify(events));
+    reading = end.reading.token;
+    return { rows: resultRows(result.result), next: end.next };
+  };
+}
+
+it("keeps real SQLite tables and columns distinct from wrapper and pivot names", async () => {
+  const query = native(
+    "sqlite",
+    `SELECT l.c0 AS __v0, l.__members AS __key, r.c1 AS __records, l.c1 AS c0
+     FROM "__NOVI_ROWS" l JOIN __novi_rows_ r ON l.c1 = r.c0 ORDER BY l.c1`,
+  );
+  const { whole, sealed } = await answers(query);
+  expect(resultRows(whole)).toEqual([
+    { __v0: "a", __key: false, __records: 10, c0: 1 },
+    { __v0: "a", __key: true, __records: 20, c0: 2 },
+    { __v0: "a\0b", __key: false, __records: 30, c0: 3 },
+    { __v0: "a\0b", __key: true, __records: 40, c0: 4 },
+  ]);
+  const read = pivotReader(query, sealed, {
+    version: 1,
+    sort: [],
+    pivot: {
+      by: [{ kind: "value", column: "__v0" }],
+      across: { kind: "value", column: "__key" },
+      sort: [],
+      maxKeys: 2,
+      acrossOrder: "asc",
+      totals: { row: false, columns: false },
+      aggregates: [{ name: "rate", of: { kind: "column", column: "__records", function: "only" } }],
+    },
+  });
+  const axis = await read({ part: "across", keys: [], limit: 2, skip: 0, after: null });
+  const keys = axis.rows.map((row) => row.__key ?? null);
+  expect(keys).toEqual([false, true]);
+  expect((await read({ part: "totals", keys })).rows[0]).toMatchObject({
+    __rows: 2,
+    __across: 2,
+    __records: 4,
+  });
+  const page = await read({ part: "pivot", keys, limit: 2, skip: 0, after: null });
+  expect(page.rows).toMatchObject([
+    { __key: "a", __members: 2, __rows: 2, __records: 4, __c0_0: 10, __c1_0: 20 },
+    { __key: "a\0b", __members: 2, __rows: 2, __records: 4, __c0_0: 30, __c1_0: 40 },
+  ]);
+});
+
 for (const [engine, available, nul] of [
   ["sqlite", true, "'a'||char(0)||'b'"],
   ["duckdb", true, "'a'||chr(0)||'b'"],
@@ -824,17 +886,7 @@ for (const [engine, available, nul] of [
           aggregates: [{ name: "amount", of: { kind: "column", column: "v", function: "sum" } }],
         },
       };
-      let reading: string | null = null;
-      const read = async (window: ViewWindow) => {
-        const events = await runEvents(admin, runRoutes.queryWindow, {
-          body: { query, columns: sealed, view, window, reading },
-        });
-        const result = events.find((e) => e.type === "result");
-        const end = events.find((e) => e.type === "window");
-        if (!result || !end) throw new Error(JSON.stringify(events));
-        reading = end.reading.token;
-        return { rows: resultRows(result.result), next: end.next };
-      };
+      const read = pivotReader(query, sealed, view);
       const axis = await read({ part: "across", keys: [], limit: 2, skip: 0, after: null });
       const keys = axis.rows.map((row) => row.__key ?? null);
       expect([...keys].sort()).toEqual([value, other].sort());
