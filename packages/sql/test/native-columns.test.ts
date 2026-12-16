@@ -281,6 +281,53 @@ forEachEngine(({ engines, descriptor, it }) => {
       }
     }
   });
+  it("keeps the unique reference by name when a repeated output also needs its place", async () => {
+    if (descriptor.differences.duplicateNames === "refused") return;
+    const saved = ["orders", "returns", "category", "category"];
+    for (const engine of engines) {
+      const text = "SELECT 20 AS returns, 300 AS orders, 10 AS category, 10 AS category";
+      const { request, native } = built(dialect, text, saved, {
+        fields: [col("field2"), col("field0")],
+      });
+      const read = reading(native);
+      // The two descriptions see the original order. The statement sees an exchange.
+      const changed = changedColumn(
+        read,
+        saved.map((name) => ({ name })),
+        dialect,
+      );
+      if (dialect.nativeColumns.uniqueRequired) {
+        expect(changed).toBe("distinct");
+        continue;
+      }
+      expect(changed).toBeNull();
+      expect(request.text).toContain(reference(dialect, "orders"));
+      expect(
+        (await engine.raw(request.text, request.params, request.kinds))[0]?.map(Number),
+      ).toEqual([10, 300]);
+    }
+  });
+
+  it("never reads a duplicate under a suffix belonging to a real output", async () => {
+    if (descriptor.differences.duplicateNames === "refused") return;
+    for (const engine of engines) {
+      for (const name of ["x:1", "x_1"]) {
+        const text = `SELECT 20 AS x, 20 AS x, 300 AS ${q(name)}`;
+        const { request, native } = built(dialect, text, ["x", "x", name], {
+          fields: [col("field2")],
+        });
+        const read = reading(native);
+        const changed = await check(engine, read);
+        if (changed === "distinct") continue;
+        expect(changed).toBeNull();
+        expect(request.text).toContain(reference(dialect, name));
+        expect(
+          (await engine.raw(request.text, request.params, request.kinds))[0]?.map(Number),
+        ).toEqual([300]);
+      }
+    }
+  });
+
   it("tells repeated names apart only after checking the exact names in order", async () => {
     for (const engine of engines) {
       const repeats = descriptor.differences.duplicateNames;
