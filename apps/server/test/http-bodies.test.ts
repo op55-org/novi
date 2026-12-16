@@ -16,7 +16,7 @@ import {
   visitorRoutes,
 } from "@novi/core";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { deliveries } from "../src/db/schema.ts";
+import { deliveries, subscriptions } from "../src/db/schema.ts";
 import { syncedEngine } from "../src/engines.ts";
 import { hashToken } from "../src/platform/tokens.ts";
 import { createHttpServer } from "../src/start.ts";
@@ -249,11 +249,31 @@ it("answers 413 past 1 MiB for a live agent token or immediately at the declarat
 
 it("bounds a one-click form at 4096 bytes after checking its bearer", async () => {
   const token = "t".repeat(43);
+  const userId = (await admin.me()).user.id;
+  const subscriptionId = newId();
+  // A bearer stops its delivery's subscription only while that subscription still sends to its person.
+  await server.services.db.insert(subscriptions).values({
+    id: subscriptionId,
+    ownerId: userId,
+    spec: {
+      version: 1,
+      channel: "email",
+      item: { kind: "question", id: newId() },
+      tabId: null,
+      parameters: {},
+      schedule: { frequency: "hourly", minute: 0 },
+      people: [userId],
+      groups: [],
+      csv: false,
+    },
+    zone: "UTC",
+    nextAt: server.clock.now(),
+  });
   await server.services.db.insert(deliveries).values({
     id: newId(),
     jobId: newId(),
-    subscriptionId: newId(),
-    userId: (await admin.me()).user.id,
+    subscriptionId,
+    userId,
     tokenHash: hashToken(token),
     startedAt: server.clock.now(),
   });
