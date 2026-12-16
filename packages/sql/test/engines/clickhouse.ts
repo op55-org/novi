@@ -163,6 +163,7 @@ export const CLICKHOUSE: EngineDescriptor = {
   schema: OWN_SCHEMA,
   instances: [{ name: "clickhouse", open }],
   keys: {
+    visibleLargeEpoch: [8_700_000_000_000, 8_700_000_000_000_000],
     catalog: (engine, table) =>
       engine.raw(`DESCRIBE TABLE ${quote(OWN_SCHEMA)}.${quote(table)}`, []),
     spellings: [

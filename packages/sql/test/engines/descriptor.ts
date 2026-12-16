@@ -35,6 +35,8 @@ export interface EngineDescriptor {
   keys: {
     /** Non-null whole counts (seconds, milliseconds) the reader shows as missing, where representable. */
     blankEpoch?: [SqlParam, SqlParam];
+    /** Whole counts beyond the result clock that the engine still displays as a time. */
+    visibleLargeEpoch?: [number, number];
     /** The spelling the connector's catalog query reports, by column name. */
     catalog(engine: Engine, table: string): Promise<unknown[][]>;
     /** Extra catalog and result spellings with their independent fixture group. */

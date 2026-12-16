@@ -1303,9 +1303,11 @@ expression rules (`compatible`) even through another question.
 Missing values, including infinite PostgreSQL and DuckDB dates and
 timestamps, never match. Each end uses its own field settings. The
 compiler checks ISO text and epoch counts with the configured reader
-beside the equality on stored values. Counts must fit the result clock
-as well as the source's. A dialect can supply a more direct test with
-`keyPresent`. PostgreSQL checks the clock range,
+beside the equality on stored values. The reading must fit the result
+clock. A dialect can supply a more direct test with `keyPresent`.
+For example, ClickHouse can display the same time at the end of its
+clock for two different counts. Each count still matches only itself.
+PostgreSQL checks the clock range,
 the magnitude of a number and the length of its digits, including trailing
 zeroes. SQLite checks the actual storage class, number and flag grammar
 and configured time reader. Epoch storage accepts numeric values only.

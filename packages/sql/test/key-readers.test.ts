@@ -119,8 +119,19 @@ async function check(engine: Engine, readings: Reading[]) {
 forEachEngine(({ engines, descriptor: { types: t, keys }, it }) => {
   it("matches only values shown by each configured time reader on both sides", async () => {
     const [s, ms] = keys.blankEpoch ?? [null, null];
+    const extra: Reading[] = [];
+    if (keys.visibleLargeEpoch) {
+      // The two visible readings may be identical. Match only the
+      // original count, even at an end of the engine's clock.
+      const [seconds, millis] = keys.visibleLargeEpoch;
+      extra.push(
+        ["large_s", "integer", t.bigint, "epoch-seconds", null, seconds, seconds + 1],
+        ["large_ms", "integer", t.bigint, "epoch-ms", null, millis, millis + 1],
+      );
+    }
     for (const engine of engines)
       await check(engine, [
+        ...extra,
         [
           "iso_code",
           "string",

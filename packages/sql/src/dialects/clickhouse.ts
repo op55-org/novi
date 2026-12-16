@@ -664,6 +664,18 @@ export const clickhouse: Dialect = {
       identical: true,
     },
   ],
+  keyPresent(value, field, settings) {
+    const storage = field.temporalStorage;
+    if (storage !== "epoch-ms" && storage !== "epoch-seconds") return;
+    // DateTime64 can display a time at the limit of its clock even
+    // for a count outside the result calendar. Compare the counts,
+    // and ask the conversion itself whether it returned a time.
+    const read = clickhouse.time.read(value, storage, {
+      type: "datetime",
+      sourceZone: settings.sourceTimeZone,
+    });
+    return sql`${read.sql} IS NOT NULL`;
+  },
   textOrderTotal: true,
   // Strings compare by their bytes, and no column has a collation of its own.
   textBytes: "own",
