@@ -1612,7 +1612,10 @@ them. Edits between recipients can appear in later copies. The relay
 and mailbox receive the recipient's address, item name and filter values, the
 owner's name, card text, inline chart pictures, table excerpts, links
 and any requested CSV. The CSV can contain all the rows they may
-download. A file over a limit is omitted with a note. No remote image
+download. A file over a limit is omitted with a note. Charts with labels
+outside the packaged fonts travel as text tables. Wide tables show an
+excerpt. Pivots repeat the row label beside each set of measures and
+keep the totals. Open the item in Novi to see omitted rows or values. No remote image
 or tracking request is needed to open the message. A forwarded copy
 includes the data and the link to stop receiving. Losing access later
 cannot recall a copy. Opening the item in Novi requires sign-in.

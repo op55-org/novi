@@ -5766,8 +5766,12 @@ compiled, up to one attachment budget in the job's memory.
 
 The server uses the visualization registry's static light drawing and
 notices. It rasterizes SVG with the packaged Atkinson Hyperlegible Next
-fonts and system fonts disabled. Grids and pivots use the same Herceg
-models as the app. Each of two sending slots has at most one drawing
+fonts and system fonts disabled. The server reads the two fonts' Unicode
+character maps once. A label or visible glyph outside their coverage
+selects a text table so the reader's mail program can supply its fonts.
+Grids and pivots use the same Herceg models as the app, including the
+model's group and measure titles and totals. A cell over 4 KiB becomes
+an omission notice before the worker sends the table back. Each of two sending slots has at most one drawing
 worker. It accepts results and settings, checks the static markup again
 before rasterizing, and limits drawings to 8 MiB of SVG and 1216 by
 1920 pixels. The sending caches up to 10 MiB of output by a digest of
@@ -5781,6 +5785,8 @@ and displayed host come from one parsed URL. The channel isolates the
 label's writing direction from the destination, formats the content
 and supplies a way to stop receiving. Email uses
 one relay connection per sending and reconnects on a disconnect.
+Its counter charges the formatted alternatives and attachments as
+each part arrives. Collection stops on the first part that cannot fit.
 
 ### Scheduling and several servers
 

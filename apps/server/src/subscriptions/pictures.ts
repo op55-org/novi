@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { serialize } from "node:v8";
 import { Worker } from "node:worker_threads";
 import { REPORT_LIMITS, type ResultSet, type Visualization } from "@novi/core";
+import { fontCoverage } from "./fonts.ts";
 
 /** An authorized answer and all presentation inputs. No markup crosses into the worker. */
 export interface PictureRequest {
@@ -37,6 +38,7 @@ export class Pictures {
     if (known) return known;
     this.#worker ??= new Worker(new URL("./drawing-thread.ts", import.meta.url), {
       execArgv: [],
+      workerData: fontCoverage(),
       resourceLimits: { maxOldGenerationSizeMb: 192 },
     });
     const worker = this.#worker;

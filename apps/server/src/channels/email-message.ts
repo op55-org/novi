@@ -46,27 +46,67 @@ export function emailBudget(url: string, from: string) {
         break;
       }
       case "table": {
-        plain = [...part.lines.map((l) => l.join(" | ")), ...part.notes].join("\n");
-        if (Buffer.byteLength(plain) > room) {
-          return null;
-        }
-        const cells = part.lines
-          .map((line, i) => {
+        const panels: string[] = [];
+        const rows: string[] = [];
+        // Repeat the row label beside at most two measures in each phone-width table.
+        const width = part.lines[0]?.length ?? 0;
+        const number = (value: string, j: number) =>
+          /\p{Nd}/u.test(value) &&
+          (part.align[j] === "end" || /^[+−-]?[\p{Nd},.' %]+$/u.test(value));
+        // Reserve space for unbroken digits, padding and the row heading.
+        // A value that cannot fit even alone stays whole in Novi.
+        const digits = Array.from({ length: width }, (_, j) =>
+          Math.max(
+            0,
+            ...part.lines.slice(1).map((line) => {
+              const value = line[j] ?? "";
+              return number(value, j) && value.length <= 25 ? value.length : 0;
+            }),
+          ),
+        );
+        let omittedNumber = false;
+        for (let start = 1; start < Math.max(width, 2); ) {
+          const columns = [0];
+          let used = digits[0] ?? 0;
+          if (width < 2) start++;
+          while (start < width && columns.length < 3) {
+            const size = digits[start] ?? 0;
+            if (columns.length > 1 && used + size > 26) break;
+            columns.push(start++);
+            used += size;
+          }
+          const body = part.lines.map((line, i) => {
             const tag = i ? "td" : "th";
-            return `<tr>${line
-              .map((t, j) => {
-                const align =
-                  part.align[j] === "end"
-                    ? "right"
-                    : part.align[j] === "center"
-                      ? "center"
-                      : "left";
-                return `<${tag} style="padding:6px;text-align:${align};font-variant-numeric:tabular-nums;border-bottom:1px solid #d8dfde;overflow-wrap:anywhere">${escapeText(t)}</${tag}>`;
-              })
-              .join("")}</tr>`;
-          })
-          .join("");
-        rich = `<table style="border-collapse:collapse;width:100%;font-size:14px">${cells}</table>${part.notes.map(paragraph).join("")}`;
+            const words: string[] = [];
+            const cells = columns.map((j) => {
+              let value = line[j] ?? "";
+              const numeric = i && number(value, j);
+              if (
+                numeric &&
+                (value.length > 25 || (j !== 0 && value.length + (digits[0] ?? 0) > 26))
+              ) {
+                omittedNumber = true;
+                value = "…";
+              }
+              words.push(value);
+              const align =
+                part.align[j] === "end" ? "right" : part.align[j] === "center" ? "center" : "left";
+              const wrap = numeric ? "white-space:nowrap" : "overflow-wrap:anywhere";
+              return `<${tag} style="padding:6px;text-align:${align};font-variant-numeric:tabular-nums;border-bottom:1px solid #d8dfde;${wrap}">${escapeText(value)}</${tag}>`;
+            });
+            rows.push(words.join(" | "));
+            return `<tr>${cells.join("")}</tr>`;
+          });
+          panels.push(
+            `<table style="border-collapse:collapse;width:100%;font-size:14px;margin-bottom:16px">${body.join("")}</table>`,
+          );
+          rows.push("");
+        }
+        const notes = omittedNumber
+          ? [...part.notes, "Some numbers were too long to show. Open in Novi for the whole table."]
+          : part.notes;
+        plain = [...rows, ...notes].join("\n");
+        rich = panels.join("") + notes.map(paragraph).join("");
         break;
       }
       case "picture": {
