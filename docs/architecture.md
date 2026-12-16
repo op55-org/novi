@@ -1291,6 +1291,7 @@ different keys together, look up the label before grouping.
 | DuckDB | A table column whose default or declared order is binary, C or POSIX |
 | PostgreSQL | A deterministic collation on that column in the catalog |
 | MySQL and MariaDB | The dialect reads the text by code point even under a folding collation |
+| Combining database | Its own input tables group text exactly. Loading cannot restore a key a source has already grouped together. |
 
 Sync records a column's evidence in the field's catalog details.
 SQLite and DuckDB retain declarations in the table definition.

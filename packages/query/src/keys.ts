@@ -78,7 +78,10 @@ export function joinColumn(
   const databaseType = output?.databaseType ?? null;
   if (
     output?.kind === "breakout" &&
-    keyClassification({ baseType, databaseType }, metadata.keyTypes)?.losesKeyOnGrouping
+    keyClassification(
+      { baseType, databaseType, exactGrouping: output.exactGrouping },
+      metadata.keyTypes,
+    )?.losesKeyOnGrouping
   )
     return { baseType, displayName, databaseType: null };
   return { baseType, databaseType, displayName, keyReading: output?.keyReading };

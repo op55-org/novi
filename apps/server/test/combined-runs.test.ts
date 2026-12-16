@@ -31,6 +31,7 @@ INSERT INTO dates VALUES (1,'300000-01-01','290000-01-01','290000-01-01 00:00:00
   (2,'2026-01-01','2026-01-01','2026-01-01 00:00:00+00'),
   (3,'290001-01-01 (BC)','280001-01-01 (BC) 00:00:00','280001-01-01 (BC) 00:00:00+00');`,
     shopSql: `CREATE TABLE readings(code REAL,label TEXT, exact_code INTEGER); INSERT INTO readings VALUES (9007199254740992,'Neighbour',9007199254740992),(NULL,'Exact',9007199254740993);
+CREATE TABLE folding(code TEXT COLLATE NOCASE); INSERT INTO folding VALUES('gold'),('Gold');
 CREATE TABLE refs(id INTEGER PRIMARY KEY,flag BOOLEAN,d DATE,t TEXT,n INTEGER);
 CREATE TABLE dest(id INTEGER PRIMARY KEY,flag BOOLEAN,d DATE,t TEXT,n INTEGER,label TEXT);
 INSERT INTO refs VALUES(1,2,'2026-01-01 12:00:01',x'4142',9007199254740993),(2,0,'2025-02-02','match',2);
@@ -571,16 +572,55 @@ it("resolves grouped keys again under the combining engine's grouping rules", as
         joins: [
           {
             strategy: "left",
-            source: world.table("ledger", "notes").source,
+            source: world.table("ledger", "accounts").source,
             alias: "n",
-            on: call("=", [col("tier"), col("note", { join: "n" })]),
+            on: call("=", [col("tier"), col("tier", { join: "n" })]),
           },
         ],
-        fields: [col("tier"), col("note", { join: "n" })],
+        fields: [col("tier"), col("tier", { join: "n" })],
       },
     ],
   };
-  const error = await runError(admin, runRoutes.adHoc, { body: { query, fresh: true } });
+
+  const result = await runResult(admin, runRoutes.adHoc, { body: { query, fresh: true } });
+  expect(rowsOf(result).sort()).toEqual(
+    ["gold", "Gold", "", " gold ", "orphan"].map((text) => [text, text]).sort(),
+  );
+});
+
+it("does not restore a key that a source has already grouped under a folding collation", async () => {
+  const { admin } = world.clients;
+  const query: StructuredQuery = {
+    ...world.table("shop", "folding"),
+    stages: [
+      {
+        breakouts: [{ name: "code", expr: col("code") }],
+        aggregations: [{ name: "n", expr: call("count", []) }],
+      },
+    ],
+  };
+  const { id } = await admin.ok(questionRoutes.create, {
+    body: { name: "By code", collectionId: world.ids.shared, query },
+  });
+  const grouped = await runResult(admin, runRoutes.question, { params: { id }, body: {} });
+  expect(grouped.data.at(-1)).toEqual([2]);
+  const joined: StructuredQuery = {
+    ...query,
+    source: { type: "question", questionId: id },
+    stages: [
+      {
+        joins: [
+          {
+            strategy: "left",
+            source: world.joined("ledger", "accounts"),
+            alias: "n",
+            on: call("=", [col("code"), col("tier", { join: "n" })]),
+          },
+        ],
+      },
+    ],
+  };
+  const error = await runError(admin, runRoutes.adHoc, { body: { query: joined, fresh: true } });
   expect(error.message).toMatch(/cannot be matched exactly/);
 });
 

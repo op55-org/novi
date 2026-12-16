@@ -499,6 +499,7 @@ function compileRest(
     infos[input.planned.id] = {
       name: input.name,
       columns: loadedColumns(input.columns, physical, {
+        exactTextGrouping: combined.combining.combiner.exactTextGrouping,
         keyTypes: input.dialect.keyTypes,
         checkedTransfer: input.dialect.nativeColumns.checkedTransfer,
         kept: kept === "estimate" ? "estimate" : kept[input.index - 1]?.columns,

@@ -41,6 +41,9 @@ export function duckdbCombiner(): Combiner {
     return name;
   };
   return {
+    // A fresh database with the default binary order, regardless of
+    // the collation under which the source would have grouped the data.
+    exactTextGrouping: true,
     inputType(base, time) {
       switch (base) {
         case "integer":

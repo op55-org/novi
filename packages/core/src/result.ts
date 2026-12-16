@@ -90,6 +90,8 @@ export const queryColumnSchema = z.object({
   calculated: z.literal(true).optional(),
   /** Which reading of a transferred time preserves its original key. */
   keyReading: z.string().optional(),
+  /** The combining engine groups this loaded column by exact equality. */
+  exactGrouping: z.literal(true).optional(),
   /** The type as the database names it, where known. */
   databaseType: z.string().optional(),
 });

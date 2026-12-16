@@ -147,6 +147,7 @@ function withOptional(
     binning?: Binning | undefined;
     field?: FieldOrigin | undefined;
     display?: FieldDisplay | null | undefined;
+    exactGrouping?: true | undefined;
     keyReading?: string | undefined;
     databaseType?: string | undefined;
     additive?: boolean | undefined;
@@ -160,6 +161,7 @@ function withOptional(
   if (extra.binning) column.binning = extra.binning;
   if (extra.field) column.field = extra.field;
   if (extra.display) column.display = extra.display;
+  if (extra.exactGrouping) column.exactGrouping = extra.exactGrouping;
   if (extra.keyReading) column.keyReading = extra.keyReading;
   if (extra.databaseType) column.databaseType = extra.databaseType;
   return column;
@@ -185,6 +187,7 @@ export function describeBreakout(named: ResolvedNamed): QueryColumn {
       binning: binning ?? through?.binning,
       field: column?.field,
       display: column?.display,
+      exactGrouping: plain ? through?.exactGrouping : undefined,
       keyReading: plain ? through?.keyReading : undefined,
       databaseType: plain ? through?.databaseType : undefined,
       calculated: !column || through?.calculated,
@@ -272,6 +275,7 @@ export function describeField(
         binning: through?.binning,
         field: column.field,
         display: column.display,
+        exactGrouping: through?.exactGrouping,
         keyReading: through?.keyReading,
         databaseType: through?.databaseType,
         calculated: through?.calculated,
@@ -361,6 +365,7 @@ export function loadedColumns(
   columns: readonly QueryColumn[],
   loaded: readonly { databaseType: string }[],
   source: TransferSource & {
+    exactTextGrouping?: true | undefined;
     kept?: readonly { transferCheck?: string }[] | "estimate" | undefined;
   },
 ): QueryColumn[] {
@@ -377,6 +382,7 @@ export function loadedColumns(
     return {
       ...column,
       ...(keyReading ? { keyReading } : {}),
+      exactGrouping: exact && column.baseType === "string" ? source.exactTextGrouping : undefined,
       databaseType: exact ? loaded[i]?.databaseType : undefined,
     };
   });
