@@ -1,8 +1,8 @@
+import { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { createSyncedKindRegistry } from "@novi/connectors";
-import { isNoviError, NoviError, newId, UPLOAD_PART_BYTES, uploadRoutes } from "@novi/core";
+import { isNoviError, NoviError, newId, uploadRoutes } from "@novi/core";
 import { Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import { except } from "hono/combine";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -19,6 +19,7 @@ import { momentaryFailure } from "./db/errors.ts";
 import { createSchemaWatch } from "./db/schema-watch.ts";
 import type { Signals } from "./db/signals.ts";
 import { createEngineRegistry, type EngineDefinition } from "./engines.ts";
+import { BODY_LIMIT_BYTES, checkBodyLength } from "./http/body.ts";
 import { createAddressResolver, peerAddress } from "./http/client-address.ts";
 import { type AppEnv, createRouter } from "./http/router.ts";
 import { crossSiteCheck, securityHeaders } from "./http/security.ts";
@@ -113,9 +114,6 @@ export interface NoviApp {
    */
   close(step?: StopStep): Promise<void>;
 }
-
-/** Largest request body accepted: dashboards with many cards fit well within it. */
-const BODY_LIMIT_BYTES = UPLOAD_PART_BYTES;
 
 export function createApp(deps: AppDependencies): NoviApp {
   const clock = deps.clock ?? systemClock;
@@ -217,6 +215,10 @@ export function createApp(deps: AppDependencies): NoviApp {
       userAgent: c.req.header("user-agent") ?? null,
     });
     await next();
+    // Flush an early answer, then close instead of waiting for the rest of the request.
+    if (c.env?.incoming instanceof IncomingMessage && !c.env.incoming.complete) {
+      c.res.headers.set("Connection", "close");
+    }
     c.res.headers.set("X-Request-Id", requestId);
     if (c.req.path.startsWith("/api/")) c.res.headers.set("Cache-Control", "no-store");
     const auth = await c.get("auth")?.catch(() => null);
@@ -231,19 +233,13 @@ export function createApp(deps: AppDependencies): NoviApp {
     });
   });
   app.use("*", securityHeaders(deps.config));
-  // The generic limiter buffers streams without a known length. Parts apply
-  // the same limit after authentication, before and during the streamed write.
+  // A part must declare its exact size, checked with its reservation after sign-in.
   app.use(
     "/api/*",
-    except(
-      uploadRoutes.part.path,
-      bodyLimit({
-        maxSize: BODY_LIMIT_BYTES,
-        onError: () => {
-          throw new NoviError("invalid-request", "The request is too large.");
-        },
-      }),
-    ),
+    except(uploadRoutes.part.path, async (c, next) => {
+      checkBodyLength(c.req.raw, BODY_LIMIT_BYTES);
+      await next();
+    }),
   );
   app.use("/api/*", crossSiteCheck(deps.config));
   // A server whose database a newer release upgraded serves nothing but its health: not

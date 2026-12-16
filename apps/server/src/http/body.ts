@@ -1,19 +1,86 @@
+import { NoviError, UPLOAD_PART_BYTES } from "@novi/core";
 import type { Context } from "hono";
 import type { AppEnv } from "./router.ts";
 
+/** Largest ordinary API request, allowing for a dashboard with many cards. */
+export const BODY_LIMIT_BYTES = UPLOAD_PART_BYTES;
+
+/** The API answers this as invalid input. The agents' protocol calls for 413. */
+export class BodyTooLarge extends NoviError {
+  constructor() {
+    super("invalid-request", "The request is too large.");
+  }
+}
+
+/** Header only. Even getting the Node adapter's Request.body can start pulling bytes. */
+export function declaredLength(request: Request): number | null {
+  if (request.method === "GET" || request.method === "HEAD") return 0;
+  if (request.headers.has("transfer-encoding")) return null;
+  const length = request.headers.get("content-length");
+  return length === null ? null : Number(length);
+}
+
+/** Refuse a declared oversize body even if the sender never sends a byte. */
+export function checkBodyLength(request: Request, limit: number): void {
+  if ((declaredLength(request) ?? 0) > limit) throw new BodyTooLarge();
+}
+
 /**
- * A request's body as text, or null when the request ended before all of
- * it arrived: Node closed it at the bound on how long a request may take
- * (`HTTP_TIMING` in `start.ts`), or its client went away. Nobody waits for
- * such a request's answer, so the caller answers it as refused, never as a
- * fault of the server: a client that stalls on purpose fills no error log.
- * Any other failure, a body over its limit among them, is thrown as it was.
+ * Count before handing on each chunk, even for a declared length. A file
+ * part supplies its own refusal for a failed read or a wrong size. A
+ * failed write propagates as such. Nothing is queued here between writes.
  */
-export async function bodyText(c: Context<AppEnv>): Promise<string | null> {
+export async function readBody(
+  request: Pick<Request, "body">,
+  limit: number,
+  consume?: (chunk: Uint8Array, offset: number) => void | Promise<void>,
+  invalidPart?: () => NoviError,
+): Promise<number> {
+  const reader = request.body?.getReader();
+  if (!reader) return 0;
+  let bytes = 0;
   try {
-    return await c.req.text();
+    for (;;) {
+      const { value, done } = await reader.read().catch((error: unknown) => {
+        throw invalidPart?.() ?? error;
+      });
+      if (done) return bytes;
+      if (bytes + value.byteLength > limit) throw invalidPart?.() ?? new BodyTooLarge();
+      await consume?.(value, bytes);
+      bytes += value.byteLength;
+    }
+  } finally {
+    // Destroying the incoming socket here could lose the refusal itself.
+    reader.releaseLock();
+  }
+}
+
+/** Even an action with no input must refuse an oversized body before acting. */
+export async function checkUnusedBody(c: Context<AppEnv>, limit: number): Promise<void> {
+  try {
+    await readBody(c.req.raw, limit);
   } catch (error) {
-    if (requestGone(c.env)) return null;
+    if (!(error instanceof BodyTooLarge) && requestGone(c.env))
+      throw new NoviError("invalid-request", BODY_CUT_SHORT);
+    throw error;
+  }
+}
+
+/**
+ * Decode as bytes arrive so the request has no growing byte buffer beside
+ * its text. A request cut short by HTTP_TIMING or a disconnect is refused
+ * without logging a server fault.
+ */
+export async function bodyText(c: Context<AppEnv>, limit: number): Promise<string | null> {
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    await readBody(c.req.raw, limit, (chunk) => {
+      text += decoder.decode(chunk, { stream: true });
+    });
+    return text + decoder.decode();
+  } catch (error) {
+    if (!(error instanceof BodyTooLarge) && requestGone(c.env)) return null;
     throw error;
   }
 }

@@ -1,0 +1,289 @@
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { IncomingMessage, request } from "node:http";
+import { join } from "node:path";
+import type { ServerType } from "@hono/node-server";
+import { uploadedFiles } from "@novi/connectors";
+import {
+  authRoutes,
+  collectionRoutes,
+  dashboardRoutes,
+  ROOT_COLLECTION_ID,
+  routeUrl,
+  runRoutes,
+  settingsRoutes,
+  uploadRoutes,
+  visitorRoutes,
+} from "@novi/core";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { syncedEngine } from "../src/engines.ts";
+import { createHttpServer } from "../src/start.ts";
+import { makeToken, turnOnAgents } from "./support/agents.ts";
+import { documentOf } from "./support/dashboards.ts";
+import { createTestServer, ORIGIN, type TestClient, type TestServer } from "./support/server.ts";
+
+let server: TestServer;
+let http: ServerType;
+let folder: string;
+let port: number;
+let admin: TestClient;
+let member: TestClient;
+let bearer: string;
+
+beforeAll(async () => {
+  const scratch = join(import.meta.dirname, "../../../tmp");
+  await mkdir(scratch, { recursive: true });
+  folder = await mkdtemp(join(scratch, "bodies-"));
+  server = await createTestServer({
+    engines: [syncedEngine(uploadedFiles())],
+    env: { NOVI_SYNC_DIR: folder },
+  });
+  admin = await server.setupAdmin();
+  member = await server.addUser(admin, { name: "Reader", email: "reader@example.org" });
+  await turnOnAgents(admin);
+  bearer = `Bearer ${(await makeToken(admin, [])).secret}`;
+  http = createHttpServer(async (req, env) => {
+    const response = await server.app.fetch(req, env);
+    // Observe Node before it disposes of unread input. A data listener would itself start a read.
+    if (env && "incoming" in env && env.incoming instanceof IncomingMessage) {
+      response.headers.set("X-Body-Read", String(env.incoming.readableDidRead));
+    }
+    return response;
+  });
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+  const address = http.address();
+  if (!address || typeof address === "string") throw new Error("Missing port");
+  port = address.port;
+});
+
+afterAll(async () => {
+  if (http) await new Promise((resolve) => http.close(resolve));
+  await server?.stop();
+  if (folder) await rm(folder, { recursive: true, force: true });
+});
+
+interface Answer {
+  status: number | undefined;
+  text: string;
+  read: string | undefined;
+  connection: string | undefined;
+}
+
+/** Unless asked to finish, never send the final chunk. The server must answer and close first. */
+function send(
+  route: { method: string; path: string },
+  options: {
+    client?: TestClient;
+    headers?: Record<string, string>;
+    length?: number;
+    body?: string | Buffer;
+    finish?: boolean;
+  } = {},
+): Promise<Answer> {
+  return new Promise((resolve, reject) => {
+    const req = request({
+      host: "127.0.0.1",
+      port,
+      method: route.method,
+      path: route.path,
+      headers: {
+        origin: ORIGIN,
+        "x-novi-request": "1",
+        "content-type": "application/json",
+        connection: "keep-alive",
+        ...(options.client?.cookie ? { cookie: options.client.cookie } : {}),
+        ...(options.length === undefined
+          ? { "transfer-encoding": "chunked" }
+          : { "content-length": String(options.length) }),
+        ...options.headers,
+      },
+    });
+    req.on("error", reject);
+    req.on("response", (res) => {
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", (piece) => {
+        text += piece;
+      });
+      res.on("error", reject);
+      res.on("end", () => {
+        const answer = {
+          status: res.statusCode,
+          text,
+          read: res.headers["x-body-read"]?.toString(),
+          connection: res.headers.connection,
+        };
+        if (options.finish) resolve(answer);
+        else req.once("close", () => resolve(answer));
+      });
+    });
+    const bytes = Buffer.isBuffer(options.body)
+      ? options.body
+      : Buffer.from(options.body ?? '{"unfinished":');
+    for (let i = 0; i < bytes.length; i += 16384) req.write(bytes.subarray(i, i + 16384));
+    if (options.finish) req.end();
+  });
+}
+
+const mcp = { method: "POST", path: "/mcp" };
+const tooLarge = "The request is too large.";
+const MiB = 1024 * 1024;
+
+it.each([
+  ["signed-in route", collectionRoutes.create, 401],
+  ["stream route", runRoutes.adHoc, 401],
+  ["agents' endpoint", mcp, 401],
+] as const)("refuses an open body unread on the %s", async (_, route, status) => {
+  for (const length of [undefined, 1024]) {
+    expect(await send(route, { length })).toMatchObject({
+      status,
+      read: "false",
+      connection: "close",
+    });
+  }
+});
+
+it("refuses a member's open body unread on an administrator's route", async () => {
+  expect(await send(settingsRoutes.update, { client: member })).toMatchObject({
+    status: 403,
+    read: "false",
+    connection: "close",
+  });
+});
+
+it("refuses a declared oversize body before waiting for a session or bearer", async () => {
+  for (const [route, length] of [
+    [runRoutes.adHoc, 4 * MiB + 1],
+    [visitorRoutes.values, 64 * 1024 + 1],
+  ] as const) {
+    const answer = await send(route, { length });
+    expect(answer).toMatchObject({ status: 400, read: "false", connection: "close" });
+    expect(JSON.parse(answer.text)).toMatchObject({ error: { message: tooLarge } });
+  }
+});
+
+it("reads zero bodies across many open requests without sessions", async () => {
+  const body = Buffer.alloc(16384, 32);
+  const answers = await Promise.all(
+    Array.from({ length: 24 }, () => send(runRoutes.adHoc, { body })),
+  );
+  expect(answers.every((answer) => answer.status === 401)).toBe(true);
+  expect(answers.filter((answer) => answer.read !== "false")).toHaveLength(0);
+});
+
+it("accepts exactly 64 KiB in public and refuses the first byte past it", async () => {
+  const signIn = JSON.stringify({ email: "admin@example.com", password: "correct horse" });
+  const limit = 64 * 1024;
+  const body = signIn.padStart(limit);
+  expect(await send(authRoutes.signIn, { body, finish: true })).toMatchObject({
+    status: 200,
+    read: "true",
+  });
+  const over = await send(authRoutes.signIn, { body: `${"é".repeat(limit / 2)}!` });
+  expect(over).toMatchObject({ status: 400, read: "true", connection: "close" });
+  expect(JSON.parse(over.text)).toMatchObject({ error: { message: tooLarge } });
+  expect(await send(authRoutes.signIn, { length: limit + 1 })).toMatchObject({
+    status: 400,
+    read: "false",
+    text: over.text,
+  });
+});
+
+it("checks the public bound before acting even when the action takes no input", async () => {
+  const response = await send(authRoutes.signOut, { client: member, body: Buffer.alloc(65537) });
+  expect(response.status).toBe(400);
+  expect(JSON.parse(response.text)).toMatchObject({ error: { message: tooLarge } });
+  expect((await member.me()).user.name).toBe("Reader");
+});
+
+it("saves a dashboard sent in chunks by a signed-in person", async () => {
+  const board = await admin.ok(dashboardRoutes.create, {
+    body: { name: "By city", collectionId: ROOT_COLLECTION_ID },
+  });
+  const name = "Zürich";
+  // The stored document has its own, smaller limit. JSON whitespace counts on the wire.
+  const json = Buffer.from(JSON.stringify({ ...documentOf(board), name }));
+  // Put the first byte of ü at the very end of a chunk.
+  const padding = Buffer.alloc(3 * MiB - json.indexOf("ü") - 1, 32);
+  const body = Buffer.concat([padding, json]);
+  const path = routeUrl(dashboardRoutes.save.path, { id: board.id });
+  const response = await send(
+    { ...dashboardRoutes.save, path },
+    { client: admin, body, finish: true },
+  );
+  expect(response.status).toBe(200);
+  expect(JSON.parse(response.text)).toMatchObject({ name, revision: board.revision + 1 });
+});
+
+it("refuses over 4 MiB while reading a signed-in request or immediately at its declaration", async () => {
+  const size = 4 * MiB + 1;
+  const over = await send(collectionRoutes.create, { client: admin, body: Buffer.alloc(size, 32) });
+  expect(over).toMatchObject({ status: 400, read: "true", connection: "close" });
+  expect(JSON.parse(over.text)).toMatchObject({ error: { message: tooLarge } });
+  expect(await send(collectionRoutes.create, { client: admin, length: size })).toMatchObject({
+    status: 400,
+    read: "false",
+    text: over.text,
+  });
+});
+
+it("answers 413 past 1 MiB for a live agent token or immediately at the declaration", async () => {
+  const headers = { authorization: bearer };
+  const over = await send(mcp, { headers, body: Buffer.alloc(MiB + 1, 32) });
+  expect(over).toMatchObject({ status: 413, text: tooLarge, read: "true", connection: "close" });
+  expect(await send(mcp, { length: MiB + 1 })).toMatchObject({
+    status: 413,
+    text: tooLarge,
+    read: "false",
+  });
+});
+
+it("requires the reserved length before reading a file part and takes that exact part", async () => {
+  const body = "id\n1\n";
+  const { id } = await admin.ok(uploadRoutes.begin, {
+    body: { fileName: "rows.csv", size: body.length },
+  });
+  const route = { method: "PUT", path: routeUrl(uploadRoutes.part.path, { id, part: 0 }) };
+  expect(await send(route, { body })).toMatchObject({ status: 401, read: "false" });
+  for (const length of [undefined, body.length + 1]) {
+    const answer = await send(route, { client: admin, body, length });
+    expect(answer).toMatchObject({ status: 400, read: "false", connection: "close" });
+    expect(answer.text).toContain("expected size");
+  }
+  const saved = await send(route, { client: admin, body, length: body.length, finish: true });
+  expect(saved).toMatchObject({ status: 200, read: "true" });
+  expect(JSON.parse(saved.text)).toEqual({ received: body.length });
+});
+
+it("counts actual bytes in process even with a smaller declared length", async () => {
+  const answer = await server.app.request(authRoutes.signIn.path, {
+    method: "POST",
+    headers: { origin: ORIGIN, "x-novi-request": "1", "content-length": "1" },
+    body: "x".repeat(64 * 1024 + 1),
+  });
+  expect(answer.status).toBe(400);
+  expect(await answer.json()).toMatchObject({ error: { message: tooLarge } });
+});
+
+it("refuses an interrupted read without logging a fault or any body text", async () => {
+  const logged = server.logs.lines.length;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(Buffer.from("private fragment"));
+    },
+    pull(controller) {
+      controller.error(new Error("interrupted"));
+    },
+  });
+  const response = await server.app.request(
+    authRoutes.signIn.path,
+    { method: "POST", headers: { origin: ORIGIN, "x-novi-request": "1" }, body, duplex: "half" },
+    { incoming: { aborted: true } },
+  );
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({
+    error: { message: "The request ended before its body arrived." },
+  });
+  const lines = server.logs.lines.slice(logged);
+  expect(lines.filter((line) => line.level === "error")).toEqual([]);
+  expect(JSON.stringify(lines)).not.toContain("private fragment");
+});
