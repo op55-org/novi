@@ -316,9 +316,22 @@ it("drops a name on Escape, cancels stale previews, and discards the reservation
   app.unmount();
   await waitFor(() => expect(api.exists).toBe(false));
 });
-it.each(["down", "up"])(
-  "holding and releasing the %s arrow leaves the type and preview alone until a tap",
-  async (direction) => {
+it.each(
+  ["down", "up"].flatMap((direction) =>
+    [
+      "alone",
+      "Shift",
+      "ArrowDown",
+      "second touch",
+      "second cancel",
+      "mouse",
+      "keyboard",
+      "cancel",
+    ].map((gesture) => ({ direction, gesture })),
+  ),
+)(
+  "holding and releasing the $direction arrow with $gesture leaves the type and preview alone",
+  async ({ direction, gesture }) => {
     const api = new Files();
     const user = userEvent.setup();
     openApp("/upload", api);
@@ -350,22 +363,40 @@ it.each(["down", "up"])(
     fireEvent.scroll(viewport);
     const arrow = list.querySelector(".ui-select__scroll");
     if (!arrow) throw Error("Missing arrow");
-    const touch = { pointerId: 3, pointerType: "touch" };
+    const touch = { pointerId: 3, pointerType: gesture === "mouse" ? "mouse" : "touch" };
     fireEvent.pointerDown(arrow, touch);
     await waitFor(() =>
       expect(down ? viewport.scrollTop >= 88 : viewport.scrollTop <= 0).toBe(true),
     );
     fireEvent.scroll(viewport);
     expect(arrow.isConnected).toBe(false);
-    fireEvent.pointerUp(option, touch);
-    fireEvent.click(option, { detail: 1 });
+    if (gesture === "Shift" || gesture === "ArrowDown") fireEvent.keyDown(list, { key: gesture });
+    if (gesture.startsWith("second")) {
+      const other = { pointerId: 5, pointerType: "touch", isPrimary: false };
+      fireEvent.pointerDown(list, other);
+      if (gesture === "second cancel") fireEvent.pointerCancel(list, other);
+      else fireEvent.pointerUp(list, other);
+    }
+    if (gesture === "mouse") {
+      fireEvent.pointerMove(option, touch);
+      fireEvent.keyDown(list, { key: "Shift" });
+    }
+    if (gesture === "cancel") fireEvent.pointerCancel(list, touch);
+    else {
+      fireEvent.pointerUp(option, touch);
+      if (gesture !== "keyboard") fireEvent.click(option, { detail: 1 });
+    }
     expect.soft(select.textContent).toBe(down ? "Text" : "Whole number");
     expect.soft(api.wire.callsTo("POST", /preview$/)).toHaveLength(count);
     expect(list.isConnected).toBe(true);
     const next = screen.getByRole("option", { name: edge });
-    fireEvent.pointerDown(next, { ...touch, pointerId: 4 });
-    fireEvent.pointerUp(next, { ...touch, pointerId: 4 });
-    fireEvent.click(next, { detail: 1 });
+    if (gesture === "keyboard") fireEvent.keyDown(next, { key: "Enter" });
+    else {
+      const tap = { ...touch, pointerId: gesture === "cancel" ? 3 : 4 };
+      fireEvent.pointerDown(next, tap);
+      fireEvent.pointerUp(next, tap);
+      fireEvent.click(next, { detail: 1 });
+    }
     await waitFor(() => expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(count + 1));
     expect(select.textContent).toBe(edge);
   },
