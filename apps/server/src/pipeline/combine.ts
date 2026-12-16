@@ -30,6 +30,7 @@ import {
 } from "@novi/core";
 import {
   listingQuery,
+  loadedColumns,
   MAX_INPUTS,
   outputColumns,
   type PlannedInput,
@@ -500,16 +501,21 @@ function compileRest(
   const infos: Record<string, QuestionInfo> = {};
   const nested: Record<string, NestedQuestion> = {};
   for (const input of combined.inputs) {
-    infos[input.planned.id] = { name: input.name, columns: input.columns };
+    const physical = loaded[input.index - 1] ?? [];
+    infos[input.planned.id] = {
+      name: input.name,
+      columns: loadedColumns(input.columns, physical),
+    };
     nested[input.planned.id] = {
       type: "input",
       table: `i${input.index}`,
-      columns: [...(loaded[input.index - 1] ?? [])],
+      columns: [...physical],
     };
   }
   const options: ResolveOptions = {
     functions: pipeline.functions,
     supports: pipeline.supported(combined.combining.dialect),
+    keyTypes: combined.combining.dialect.keyTypes,
   };
   // A combined question it is built on is planned before what reads it.
   for (const [id, query] of combined.plan.questions) {

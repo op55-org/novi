@@ -54,3 +54,12 @@ export async function tableIdOf(
   if (!found) throw new Error(`No table ${name} is listed.`);
   return found.id;
 }
+
+/** Read the field an administrator is about to edit. */
+export async function readField(client: TestClient, source: string, id: string) {
+  const field = (await tablesWithFields(client, source))
+    .flatMap((t) => t.fields)
+    .find((f) => f.id === id);
+  if (!field) throw new Error("There is no such field.");
+  return field;
+}

@@ -300,9 +300,64 @@ function mysqlShape(rows: unknown[][]): PlanShape {
 
 /** Exact comparisons expected on both products. */
 export const FAMILY_KEYS: EngineDescriptor["keys"] = {
+  async catalog(engine, table) {
+    const rows = await engine.raw(
+      "SELECT column_name,column_type,character_set_name,collation_name FROM information_schema.columns WHERE table_schema=? AND table_name=?",
+      [OWN_SCHEMA, table],
+    );
+    return rows.map(([name, type, charset, collation]) => [
+      name,
+      charset ? `${type} character set ${charset} collate ${collation}` : type,
+    ]);
+  },
+  spellings: [
+    [
+      "integer",
+      "integer",
+      "tinyint(4)",
+      "smallint(6)",
+      "mediumint(9)",
+      "int(11)",
+      "bigint(20)",
+      "tinyint(3) unsigned",
+      "smallint(5) unsigned",
+      "mediumint(8) unsigned",
+      "int(10) unsigned",
+      "bigint(20) unsigned",
+    ],
+    ["integer", null, "year", "bit(2)"],
+    ["string", null, "char", "enum", "set", "varchar"],
+    ["binary", null, "varbinary", "blob", "binary"],
+    [
+      "string",
+      "text",
+      "text",
+      "varchar(20) character set utf8mb4 collate utf8mb4_general_ci",
+      "varchar(20) character set latin1 collate latin1_swedish_ci",
+      "varchar(20) character set utf8mb4 collate utf8mb4_unicode_ci",
+    ],
+    ["datetime", "timestamp", "timestamp"],
+    ["datetime", "datetime", "datetime"],
+    ["time", "time", "time(6)"],
+    ["json", null, "longtext character set utf8mb4 collate utf8mb4_bin"],
+  ],
+  changedGroups: ["tinyint(1)"],
+  probes: [
+    ["date", "date", (n) => `DATE_ADD('2000-01-01', INTERVAL ${n} DAY)`],
+    ["time", "time", (n) => `SEC_TO_TIME(${n})`],
+    ["datetime", "datetime(3)", (n) => `DATE_ADD('2000-01-01', INTERVAL ${n} SECOND)`],
+    ["datetime", "timestamp(3)", (n) => `DATE_ADD('2000-01-01', INTERVAL ${n} SECOND)`],
+    ["binary", "varbinary(16)", (n) => `CAST(${n} AS BINARY)`],
+  ],
+  index: { explain: "EXPLAIN", analyze: "ANALYZE TABLE", read: /[a-z_]*ref ix_key ix_key/i },
   numbers: "exact",
-  text: (a, b) =>
-    `CAST(CONVERT(${a} USING utf8mb4) AS BINARY) = CAST(CONVERT(${b} USING utf8mb4) AS BINARY)`,
+  text: (a, b, fieldType, keyType) => {
+    const exact = `CAST(CONVERT(${a} USING utf8mb4) AS BINARY) = CAST(CONVERT(${b} USING utf8mb4) AS BINARY)`;
+    return fieldType?.split(" character set ")[1] === keyType?.split(" character set ")[1] &&
+      fieldType?.includes("character set utf8")
+      ? `(${a} = ${b} AND ${exact})`
+      : exact;
+  },
   strings: ["old", "three"],
   other: { time: "time", binary: "varbinary(16)", json: "json" },
 };

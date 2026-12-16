@@ -28,7 +28,7 @@ import {
   type SampleWorld,
 } from "./support/sample-world.ts";
 import { changeSource } from "./support/server.ts";
-import { tablesWithFields } from "./support/tables.ts";
+import { readField, tablesWithFields } from "./support/tables.ts";
 
 /**
  * Runs through the real pipeline: dashboards, limits, cancellation, time
@@ -853,7 +853,14 @@ describe("the cache", () => {
     // An administrator's edit of a field changes the generation too.
     await world.clients.admin.ok(metadataRoutes.updateField, {
       params: { id: world.ids.fields["products.category"] as string },
-      body: { displayName: "Kind" },
+      body: {
+        expected: await readField(
+          world.clients.admin,
+          world.ids.source,
+          world.ids.fields["products.category"] as string,
+        ),
+        displayName: "Kind",
+      },
     });
     expect((await run()).fromCache).toBe(false);
   });

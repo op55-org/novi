@@ -149,6 +149,18 @@ describe("a view changed under saved SQL", () => {
       writer.close();
     }
   };
+  // SQLite reports no database type for a literal. The joins below
+  // need a declared key, including when the view reorders its columns.
+  beforeAll(() => {
+    const writer = new DatabaseSync(world.samplePath);
+    try {
+      writer.exec(
+        "CREATE TABLE counts (orders INTEGER, returns INTEGER); INSERT INTO counts VALUES (100,8),(200,12)",
+      );
+    } finally {
+      writer.close();
+    }
+  });
   const original = "SELECT 100 AS orders, 8 AS returns UNION ALL SELECT 200, 12";
   const moved = "SELECT 8 AS returns, 100 AS orders UNION ALL SELECT 12, 200";
   const total = (id: string) =>
@@ -251,8 +263,31 @@ describe("a view changed under saved SQL", () => {
     }
   });
 
+  it("refuses a join on SQL outputs with inferred values but no reported storage type", async () => {
+    const id = await save("Untyped orders", world.native("SELECT 100 AS orders"));
+    await run(id);
+    const query: Query = {
+      ...world.table("orders"),
+      source: on(id),
+      stages: [
+        {
+          joins: [
+            {
+              alias: "other",
+              source: on(id),
+              strategy: "inner",
+              on: call("=", [col("orders"), col("orders", { join: "other" })]),
+            },
+          ],
+        },
+      ],
+    };
+    const error = await runError(world.clients.analyst, runRoutes.adHoc, { body: { query } });
+    expect(error.message).toMatch(/cannot be matched exactly.*custom column/);
+  });
+
   it("checks a self-join once and keeps an empty name distinct from its generated label", async () => {
-    replace(original);
+    replace("SELECT orders, returns FROM counts");
     const id = await save(
       "No label",
       world.native('SELECT orders AS "", returns AS column_1 FROM activity'),
@@ -381,7 +416,7 @@ describe("a view changed under saved SQL", () => {
   });
 
   it("uses both SQL questions' join keys and only their requested values", async () => {
-    replace(original);
+    replace("SELECT orders, returns FROM counts");
     const left = await save("Sales", world.native("SELECT * FROM activity"));
     const right = await save("Lookup", world.native("SELECT * FROM activity WHERE orders = 200"));
     await run(left);
@@ -403,9 +438,17 @@ describe("a view changed under saved SQL", () => {
         },
       ],
     });
-    replace(moved);
+    replace("SELECT returns, orders FROM counts");
     expect(resultRows(await run(joined))).toEqual([{ orders: 200, lookup__returns: 12 }]);
-    replace("SELECT 200 AS orders");
+    // A literal loses its declared key type. Keep that failure separate
+    // from dropping the other question's selected column.
+    replace("SELECT 200 AS orders, 12 AS returns");
+    expect(await runError(world.clients.viewer, runRoutes.question, ask(joined))).toMatchObject({
+      code: "invalid-query",
+      message: expect.stringMatching(/Sales.*orders.*unknown type/),
+      details: { questionId: left },
+    });
+    replace("SELECT orders FROM counts WHERE orders = 200");
     expect(await runError(world.clients.viewer, runRoutes.question, ask(joined))).toMatchObject({
       code: "invalid-query",
       message: expect.stringMatching(/Lookup.*returns/),

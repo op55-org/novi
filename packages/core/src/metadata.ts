@@ -150,6 +150,32 @@ export const fieldSchema = z.object({
 });
 export type Field = z.infer<typeof fieldSchema>;
 
+/** The field an edit replaces. A profile or its position can change
+ * independently of how an administrator describes the field. */
+export const fieldStateSchema = fieldSchema.pick({
+  id: true,
+  name: true,
+  baseType: true,
+  databaseType: true,
+  displayName: true,
+  description: true,
+  semanticType: true,
+  temporalStorage: true,
+  foreignKey: true,
+  visibility: true,
+  display: true,
+  edited: true,
+});
+/** A snapshot for a field edit or the answer to a conflicting edit. */
+export type FieldState = z.infer<typeof fieldStateSchema>;
+
+/** Compare schema-ordered values including which properties sync owns. */
+export function sameFieldState(left: FieldState, right: FieldState): boolean {
+  return (
+    JSON.stringify(fieldStateSchema.parse(left)) === JSON.stringify(fieldStateSchema.parse(right))
+  );
+}
+
 export const tableSchema = z.object({
   id: idSchema,
   datasourceId: idSchema,
@@ -194,6 +220,8 @@ export const keyTypesSchema = z.array(
     pattern: z.string(),
     group: z.string(),
     identical: z.boolean().optional(),
+    /** Grouping the displayed value can collapse different stored keys. */
+    losesKeyOnGrouping: z.boolean().optional(),
     text: z.boolean().optional(),
   }),
 );

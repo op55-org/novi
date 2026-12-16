@@ -57,22 +57,29 @@ export async function activityWorld() {
     await replace(original);
     sources.set(name, { id: await create(engine, settings, name), replace });
   }
-  function select(engine: string, rows: Activity) {
+  function select(engine: string, rows: Activity, fromReference = false) {
     const dialect = engines.find((e) => e.driver.id === engine)?.dialect;
     if (!dialect) throw Error(engine);
+    if (fromReference) expect(rows.rid).toEqual(original.rid);
     return [0, 1]
       .map(
         (i) =>
           "SELECT " +
           Object.entries(rows)
             .map(([name, pair]) => {
+              if (fromReference && name === "rid") return dialect.quoteIdentifier(name);
               const v = pair[i];
               const literal = typeof v === "string" ? `'${v}'` : String(v);
               return name === "unnamed"
                 ? literal
                 : `${literal} AS ${dialect.quoteIdentifier(name)}`;
             })
-            .join(", "),
+            .join(", ") +
+          (fromReference
+            ? i === 0
+              ? " FROM reference WHERE rid = 1"
+              : " FROM reference WHERE rid = 2"
+            : ""),
       )
       .join(" UNION ALL ");
   }
@@ -82,14 +89,17 @@ export async function activityWorld() {
     clean.push(async () => sqlite.close());
     const other = join(dir, "lookup.sqlite");
     const lookup = new DatabaseSync(other);
-    lookup.exec(
-      "CREATE TABLE reference (rid INTEGER PRIMARY KEY, quantity INTEGER); INSERT INTO reference VALUES (1,50),(2,60)",
-    );
+    // Columns from literals have no declared SQLite type. Only rid must
+    // keep its declared type while the other expressions change freely.
+    const reference =
+      "CREATE TABLE reference (rid INTEGER PRIMARY KEY, quantity INTEGER); INSERT INTO reference VALUES (1,50),(2,60)";
+    lookup.exec(reference);
+    sqlite.exec(reference);
     lookup.close();
     const peer = await create("sqlite", { path: other }, "Lookups");
     await add("sqlite", { path }, async (rows) =>
       sqlite.exec(
-        `DROP VIEW IF EXISTS activity; CREATE VIEW activity AS ${select("sqlite", rows)}`,
+        `DROP VIEW IF EXISTS activity; CREATE VIEW activity AS ${select("sqlite", rows, true)}`,
       ),
     );
     const file = join(dir, "activity.csv");
@@ -273,7 +283,11 @@ export async function activityWorld() {
       if (!dialect) throw Error(id);
       return dialect.quoteIdentifier(name);
     };
-    return { server, admin, peer, sources, stop, quote };
+    const lookupQuery = (source: string) =>
+      source === sources.get("sqlite")?.id
+        ? "SELECT rid, quantity FROM reference"
+        : "SELECT 1 AS rid, 50 AS quantity UNION ALL SELECT 2 AS rid, 60 AS quantity";
+    return { server, admin, peer, sources, stop, quote, lookupQuery };
   } catch (error) {
     await stop();
     throw error;

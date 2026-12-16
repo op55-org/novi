@@ -1,10 +1,11 @@
-import { type ColumnInfo, parseTime } from "@novi/core";
+import { type FieldOrigin, parseTime } from "@novi/core";
 import {
   type Diagnostic,
   type DiagnosticCode,
   expandCall,
   expansionBuilder,
   type FunctionRegistry,
+  type JoinColumn,
   keyMatch,
   type ResolvedCall,
   type ResolvedExpr,
@@ -47,7 +48,20 @@ export class Statement {
   }
 
   /** Recheck the pair against the dialect actually writing this statement. */
-  match(field: ColumnInfo, key: ColumnInfo, left: Sql, right: Sql, path: string): Sql {
+  match(
+    field: JoinColumn,
+    key: JoinColumn,
+    left: Sql,
+    right: Sql,
+    path: string,
+    origin?: FieldOrigin,
+  ): Sql {
+    const equal = this.equality(field, key, left, right, path);
+    const guard = this.dialect.keyGuard?.(left, right, field, key, origin);
+    return guard ? sql`(${equal} AND ${guard})` : equal;
+  }
+
+  private equality(field: JoinColumn, key: JoinColumn, left: Sql, right: Sql, path: string): Sql {
     const form = keyMatch(field, key, this.dialect.keyTypes);
     const read = this.dialect.storedRead;
     const a = read?.(left, {
@@ -60,15 +74,23 @@ export class Statement {
     });
     // One presence check rules out both missing sentinels when the stored values are equal.
     if (form === "equal") {
-      const exact = this.dialect.keyEquality?.(left, right, field.baseType, key.baseType);
+      const exact = this.dialect.keyEquality?.(
+        left,
+        right,
+        field.baseType,
+        key.baseType,
+        this.settings.sourceTimeZone,
+      );
       if (exact) return exact;
-      const present = a?.present ?? b?.present;
+      // On a left join the target alone can be filtered before a merge join.
+      const present = b?.present ?? a?.present;
       return present ? sql`((${left} = ${right}) AND ${present})` : sql`${left} = ${right}`;
     }
     if (form === "text" && a?.key !== undefined && a.key === b?.key)
       return sql`(${left} = ${right})`;
     if (form === "text") {
-      if (this.dialect.keyText) return this.dialect.keyText(left, right);
+      if (this.dialect.keyText)
+        return this.dialect.keyText(left, right, field.databaseType ?? "", key.databaseType ?? "");
       const bytes = this.dialect.textBytes;
       if (bytes === "own") return sql`${left} = ${right}`;
       if (bytes) return sql`${bytes.order(left)} = ${bytes.order(right)}`;
@@ -287,7 +309,10 @@ export class ExprCompiler {
       const y = this.reader.column(b.column);
       const left = x.keyValue ?? storedColumn(x);
       const right = y.keyValue ?? storedColumn(y);
-      return { type: "boolean", sql: this.statement.match(field, key, left, right, call.path) };
+      return {
+        type: "boolean",
+        sql: this.statement.match(field, key, left, right, call.path, a.column.field),
+      };
     }
     const { dialect } = this.statement;
     const formula = dialect.expansions?.[call.fn.name]?.(

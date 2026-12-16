@@ -12,6 +12,29 @@ import { mysqlFamily } from "./mysql-family.ts";
 export const mariadb = mysqlFamily({
   id: "mariadb",
   displayName: "MariaDB",
+  keyTypes: [
+    {
+      baseType: "integer",
+      pattern: "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))?(?: unsigned)?",
+      group: "number",
+    },
+    { baseType: "decimal", pattern: "decimal\\(\\d+,\\s*\\d+\\)(?: unsigned)?", group: "number" },
+    {
+      baseType: "string",
+      pattern:
+        "(?:varchar\\(\\d+\\)|(?:tiny|medium|long)?text)(?: character set \\w+ collate \\w+)?",
+      group: "text",
+      text: true,
+    },
+    { baseType: "date", pattern: "date", group: "day" },
+    {
+      baseType: "datetime",
+      pattern: "(?:timestamp|datetime)(?:\\(\\d\\))?",
+      group: "same",
+      identical: true,
+    },
+    { baseType: "time", pattern: "time(?:\\(\\d\\))?", group: "time" },
+  ],
   matches: (text, pattern) => sql`(${text} REGEXP ${quoted(`(?-i)${pattern}`)})`,
   firstMatch: (text, pattern) => sql`REGEXP_SUBSTR(${text}, ${quoted(`(?-i)${pattern}`)})`,
   // DECIMAL holds 65 digits, at most 38 of them after the point.

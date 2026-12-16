@@ -325,7 +325,7 @@ describe("a table's and a field's name", () => {
     const named = await refusal(
       world.admin.call(metadataRoutes.updateField, {
         params: { id: field.id },
-        body: { displayName: `To\ttal` },
+        body: { expected: field, displayName: `To\ttal` },
       }),
     );
     expect(named.status).toBe(400);

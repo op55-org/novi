@@ -1,7 +1,11 @@
 import {
   FIELD_EDITS,
   type Field,
+  type FieldState,
+  fieldStateSchema,
+  isNoviError,
   metadataRoutes,
+  sameFieldState,
   TABLE_EDITS,
   type TableMetadata,
 } from "@novi/core";
@@ -48,7 +52,7 @@ export interface PendingSave {
   property: string;
   /** The table it is of, for marking the table in the list. */
   tableId: string;
-  target: { kind: "table"; id: string } | { kind: "field"; id: string };
+  target: { kind: "table"; id: string } | { kind: "field"; id: string; expected: FieldState };
   change: TableChange | FieldChange;
   /** What the control shows until it is saved; null for putting back what sync found. */
   value: { shown: unknown } | null;
@@ -62,6 +66,7 @@ export interface PendingSave {
   order: number;
   status: "waiting" | "saving" | "failed";
   error: unknown;
+  current?: FieldState | undefined;
 }
 
 /** What a change sets: its properties, and those it puts back. */
@@ -193,7 +198,7 @@ export class ModelSaves {
       thing: `field:${field.id}`,
       property,
       tableId,
-      target: { kind: "field", id: field.id },
+      target: { kind: "field", id: field.id, expected: fieldStateSchema.parse(field) },
       change,
       value: options.value === undefined ? null : options.value,
       what,
@@ -206,7 +211,9 @@ export class ModelSaves {
   retry(save: PendingSave): void {
     if (save.status !== "failed") return;
     const { order: _order, status: _status, error: _error, ...again } = save;
-    this.#add(again);
+    if (again.target.kind === "field" && again.current)
+      again.target = { ...again.target, expected: again.current };
+    this.#add({ ...again, current: undefined });
   }
 
   /** Gives up a failed change: the saved value shows again. */
@@ -269,11 +276,17 @@ export class ModelSaves {
         field.id === target.id ? merge(field, answer, keys, FIELD_EDITS) : field,
       );
       savedTable(this.#queryClient, { ...table, fields }, []);
-      if (keys.includes("foreignKey"))
-        void this.#queryClient.invalidateQueries({
-          queryKey: [...apiKey(metadataRoutes.tableList), { id: this.#datasourceId }],
-        });
+      if (keys.includes("foreignKey")) this.#refreshLinks(table.id);
     }
+  }
+
+  #refreshLinks(id: string): void {
+    void this.#queryClient.invalidateQueries({
+      queryKey: apiKey(metadataRoutes.table, { params: { id } }),
+    });
+    void this.#queryClient.invalidateQueries({
+      queryKey: [...apiKey(metadataRoutes.tableList), { id: this.#datasourceId }],
+    });
   }
 
   /** Sends the oldest waiting change of `thing`, unless one of its changes is on its way. */
@@ -297,7 +310,10 @@ export class ModelSaves {
             )
           : await call(
               metadataRoutes.updateField,
-              { params: { id: target.id }, body: sending.change as FieldChange },
+              {
+                params: { id: target.id },
+                body: { ...(sending.change as FieldChange), expected: target.expected },
+              },
               { signal },
             );
       // The screen went away while it was on its way: its answer is no one's, and nothing follows it.
@@ -306,7 +322,25 @@ export class ModelSaves {
       // Gone in the same flush as the cache's news, so the old value never shows between;
       // the next change of the thing goes after.
       notifyManager.schedule(() => {
-        this.#set(this.#saves.filter((save) => save !== sending));
+        // Only a successful save from the same snapshot advances queued
+        // edits. Background reads must never advance an unsaved draft.
+        this.#set(
+          this.#saves
+            .filter((save) => save !== sending)
+            .map((save) => {
+              if (
+                target.kind !== "field" ||
+                save.thing !== thing ||
+                save.target.kind !== "field" ||
+                !sameFieldState(save.target.expected, target.expected)
+              )
+                return save;
+              return {
+                ...save,
+                target: { ...save.target, expected: fieldStateSchema.parse(answer) },
+              };
+            }),
+        );
         void this.#next(thing);
       });
       if (sending.undoing) this.#notices.undone(sending.what);
@@ -314,12 +348,16 @@ export class ModelSaves {
         const undo =
           target.kind === "table"
             ? undoTableChange(before as TableMetadata, sending.change as TableChange)
-            : undoFieldChange(before as Field, sending.change as FieldChange);
+            : undoFieldChange(target.expected, sending.change as FieldChange);
         this.#notices.saved(
           sending.what,
           () =>
             this.#add({
               ...sending,
+              target:
+                target.kind === "field"
+                  ? { ...target, expected: fieldStateSchema.parse(answer) }
+                  : target,
               change: undo,
               value: null,
               undoing: true,
@@ -329,6 +367,26 @@ export class ModelSaves {
       }
     } catch (error) {
       if (signal.aborted) return;
+      const reported =
+        isNoviError(error) && error.code === "conflict" && target.kind === "field"
+          ? fieldStateSchema.safeParse(error.details?.current).data
+          : undefined;
+      const current = reported?.id === target.id ? reported : undefined;
+      if (current) {
+        const table = this.#table(sending.tableId);
+        if (table)
+          savedTable(
+            this.#queryClient,
+            {
+              ...table,
+              fields: table.fields.map((field) =>
+                field.id === target.id ? { ...field, ...current } : field,
+              ),
+            },
+            [],
+          );
+        this.#refreshLinks(sending.tableId);
+      }
       const newer = this.#saves.some(
         (save) =>
           save !== sending && save.thing === sending.thing && save.property === sending.property,
@@ -338,7 +396,7 @@ export class ModelSaves {
       else {
         this.#set(
           this.#saves.map((save) =>
-            save === sending ? { ...sending, status: "failed" as const, error } : save,
+            save === sending ? { ...sending, status: "failed" as const, error, current } : save,
           ),
         );
       }

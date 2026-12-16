@@ -88,10 +88,11 @@ export async function keyIssues(
   for (const { field, target, column } of await storedKeys(services.db, source, { ids })) {
     if (column && keyMatch(keyColumn(field), keyColumn(column), types)) continue;
     const item = issues.get(field.tableId) ?? { fields: [], hidden: 0 };
-    const visible = target
-      ? (await checker.tableAccess(source, { tableId: target.id, schema: target.schema })).level !==
-        "none"
-      : checker.isAdmin;
+    const visible =
+      target && column
+        ? (await checker.tableAccess(source, { tableId: target.id, schema: target.schema }))
+            .level !== "none"
+        : checker.isAdmin;
     if (visible) item.fields.push(field.id);
     else item.hidden++;
     issues.set(field.tableId, item);

@@ -61,7 +61,7 @@ export const MAX_TABLE_READS = 256;
 /** What a resolved query reads directly. */
 export interface Reads {
   /** Tables: its source, its joins, and those reached through foreign keys, once per read, each with its data source. */
-  tables: SourceTableRef[];
+  tables: (SourceTableRef & { link?: true })[];
   /** Saved questions it reads as a source or joins, once per read. */
   questions: string[];
   /** Whether everything it names was found; when not, what it reads cannot be decided. */
@@ -401,12 +401,17 @@ export function readsOf(resolved: ResolvedQuery, datasourceId: string): Reads {
   // A failed link still names its table in a diagnostic. Never expose it
   // to a reader who could not follow that link if it worked.
   for (const target of resolved.refusedTargets ?? [])
-    reads.tables.push({ datasourceId, schema: target.schema, table: target.name });
+    reads.tables.push({ link: true, datasourceId, schema: target.schema, table: target.name });
   for (const stage of resolved.stages) {
     for (const join of stage.joins) add(join.source);
     // Keys are followed from the query's own source, to a table of that source.
     for (const via of stage.via) {
-      reads.tables.push({ datasourceId, schema: via.table.schema, table: via.table.table });
+      reads.tables.push({
+        link: true,
+        datasourceId,
+        schema: via.table.schema,
+        table: via.table.table,
+      });
     }
   }
   return reads;

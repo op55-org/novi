@@ -446,7 +446,9 @@ forEachEngine(
           // Equal exactly when the characters are: no case, no trailing spaces.
           const pairs = codes.map((_, index) => [index + 1, index + 1]);
           const stored = await joined("right_codes");
-          expect(stored.text).toMatch(/ON \(t0\.`code` = t\d+\.`code`\)/);
+          if (on.id === "mariadb") expect(stored.text).toMatch(/ON \(t0\.`code` = t\d+\.`code`\)/);
+          else
+            expect(stored.text).toContain("AND CAST(CONVERT(t0.`code` USING utf8mb4) AS BINARY)");
           expect({ engine: on.id, pairs: stored.pairs }).toEqual({ engine: on.id, pairs });
           // A collation that ignores case and trailing spaces is not compared as stored.
           const read = await joined("loose_codes");

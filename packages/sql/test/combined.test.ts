@@ -1,6 +1,6 @@
 import type { ColumnDecoding, QueryColumn, QuestionInfo, Stage, StructuredQuery } from "@novi/core";
 import { call, col, isNoviError, lit, metadataFrom } from "@novi/core";
-import { outputColumns, plan, type QueryPlan, resolve } from "@novi/query";
+import { loadedColumns, outputColumns, plan, type QueryPlan, resolve } from "@novi/query";
 import { describe, expect } from "vitest";
 import { compile, duckdb, type NestedQuestion } from "../src/index.ts";
 import { DUCKDB } from "./engines/duckdb.ts";
@@ -243,10 +243,10 @@ async function runCombined(
           role: "dimension",
         });
       }
-      infos[input.id] = { name: input.name, columns };
+      infos[input.id] = { name: input.name, columns: loadedColumns(columns, loaded.columns) };
       nested[input.id] = { type: "input", ...loaded };
     }
-    const metadata = metadataFrom([], infos);
+    const metadata = { ...metadataFrom([], infos), keyTypes: duckdb.keyTypes };
     for (const [id, rest] of planned.questions) {
       nested[id] = { type: "structured", resolved: resolve(rest, metadata) };
     }

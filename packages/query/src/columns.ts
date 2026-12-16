@@ -148,8 +148,10 @@ function withOptional(
     display?: FieldDisplay | null | undefined;
     databaseType?: string | undefined;
     additive?: boolean | undefined;
+    calculated?: boolean | undefined;
   },
 ): QueryColumn {
+  if (extra.calculated) column.calculated = true;
   if (extra.additive) column.additive = true;
   if (extra.semanticType) column.semanticType = extra.semanticType;
   if (extra.unit) column.unit = extra.unit;
@@ -164,7 +166,8 @@ function withOptional(
 export function describeBreakout(named: ResolvedNamed): QueryColumn {
   const column = underlyingColumn(named.expr);
   const { unit, binning } = unitAndBinning(named.expr);
-  const plain = named.expr.kind === "column" || named.expr.kind === "custom";
+  const through = column && passedThrough(column);
+  const plain = column && !unit && !binning;
   return withOptional(
     {
       name: named.name,
@@ -175,11 +178,12 @@ export function describeBreakout(named: ResolvedNamed): QueryColumn {
     },
     {
       semanticType: column?.semanticType,
-      unit,
-      binning,
+      unit: unit ?? through?.unit,
+      binning: binning ?? through?.binning,
       field: column?.field,
       display: column?.display,
-      databaseType: plain && column ? passedThrough(column)?.databaseType : undefined,
+      databaseType: plain ? through?.databaseType : undefined,
+      calculated: !column || through?.calculated,
     },
   );
 }
@@ -241,6 +245,11 @@ export function describeField(
   expr: ResolvedExpr,
   displayName: string | undefined,
 ): QueryColumn {
+  if (
+    expr.kind === "custom" &&
+    (expr.definition.kind === "column" || expr.definition.kind === "custom")
+  )
+    return describeField(name, expr.definition, displayName ?? humanize(expr.name));
   if (expr.kind === "column") {
     const column = expr.column;
     const through = passedThrough(column);
@@ -260,6 +269,7 @@ export function describeField(
         field: column.field,
         display: column.display,
         databaseType: through?.databaseType,
+        calculated: through?.calculated,
       },
     );
   }
@@ -271,6 +281,7 @@ export function describeField(
       displayName: displayName ?? (expr.kind === "custom" ? humanize(expr.name) : exprText(expr)),
       baseType: expr.type,
       kind: "raw",
+      ...(!column ? { calculated: true as const } : {}),
       role: unit || binning ? "dimension" : rawRole(expr.type, column?.semanticType),
     },
     {
@@ -298,4 +309,13 @@ export function foreignKeyOf(
   if (!field) return undefined;
   const table = metadata.table({ schema: field.schema, table: field.table });
   return table?.columns.find((info) => info.name === field.column)?.foreignKey ?? undefined;
+}
+
+/** Descriptions for the rest of a combined question. Keep display and
+ * expression metadata, but compare the types the combiner loaded. */
+export function loadedColumns(
+  columns: readonly QueryColumn[],
+  loaded: readonly { databaseType: string }[],
+): QueryColumn[] {
+  return columns.map((column, i) => ({ ...column, databaseType: loaded[i]?.databaseType }));
 }

@@ -586,31 +586,26 @@ export const redshift: Dialect = {
   limit: limitClause,
   offset: offsetClause,
   keyTypes: [
-    { baseType: "float", pattern: "double precision|float8", group: "double" },
     { baseType: "integer", pattern: "smallint|integer|bigint|int[248]", group: "whole" },
     {
       baseType: "decimal",
-      pattern: "(?:numeric|decimal)(?:\\(\\d+,\\s*\\d+\\))?",
+      pattern: "(?:numeric|decimal)\\(\\d+,\\s*\\d+\\)",
       group: "same",
       identical: true,
-    },
-    {
-      baseType: "string",
-      pattern: "(?:character varying|varchar)(?:\\(\\d+\\))?",
-      group: "text",
-      text: true,
     },
     { baseType: "boolean", pattern: "boolean|bool", group: "flag" },
     { baseType: "date", pattern: "date", group: "day" },
     {
       baseType: "datetime",
-      pattern: "timestamp|timestamp without time zone|timestamptz|timestamp with time zone",
-      group: "same",
-      identical: true,
+      pattern: "timestamp|timestamp without time zone",
+      group: "local",
+    },
+    {
+      baseType: "datetime",
+      pattern: "timestamptz|timestamp with time zone",
+      group: "instant",
     },
   ],
-  keyText: (field, key) =>
-    sql`(${caseSensitive(field)} = ${caseSensitive(key)} AND OCTET_LENGTH(${field}) = OCTET_LENGTH(${key}))`,
   textOrderTotal: false,
   // A collation may set case aside, and text compares without its trailing blanks; it is not
   // written by its bytes here.

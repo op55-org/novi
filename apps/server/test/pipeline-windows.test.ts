@@ -39,6 +39,7 @@ import {
   type SampleWorld,
 } from "./support/sample-world.ts";
 import { changePerson, changeSource, type TestClient } from "./support/server.ts";
+import { readField } from "./support/tables.ts";
 
 /**
  * A table read on from the database a window at a time ("Large tables" in
@@ -1005,7 +1006,10 @@ describe("access, as a table", () => {
     const total = world.ids.fields["orders.total"] ?? "";
     await world.clients.admin.ok(metadataRoutes.updateField, {
       params: { id: total },
-      body: { visibility: "hidden" },
+      body: {
+        expected: await readField(world.clients.admin, world.ids.source, total),
+        visibility: "hidden",
+      },
     });
     try {
       const query: StructuredQuery = {
@@ -1049,7 +1053,10 @@ describe("access, as a table", () => {
     } finally {
       await world.clients.admin.ok(metadataRoutes.updateField, {
         params: { id: total },
-        body: { visibility: "visible" },
+        body: {
+          expected: await readField(world.clients.admin, world.ids.source, total),
+          visibility: "visible",
+        },
       });
     }
   });
@@ -1252,7 +1259,10 @@ describe("a reading and its places", () => {
     const status = world.ids.fields["orders.status"] ?? "";
     await world.clients.admin.ok(metadataRoutes.updateField, {
       params: { id: status },
-      body: { displayName: "State" },
+      body: {
+        expected: await readField(world.clients.admin, world.ids.source, status),
+        displayName: "State",
+      },
     });
     try {
       expect(
@@ -1268,7 +1278,10 @@ describe("a reading and its places", () => {
     } finally {
       await world.clients.admin.ok(metadataRoutes.updateField, {
         params: { id: status },
-        body: { displayName: "Status" },
+        body: {
+          expected: await readField(world.clients.admin, world.ids.source, status),
+          displayName: "Status",
+        },
       });
     }
     // Settings: the source moved to a copy of its file.

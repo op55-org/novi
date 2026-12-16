@@ -597,7 +597,7 @@ engine Novi supports, or it is refused. R1 to R4 are about times and are in
 | Rule | Says |
 | --- | --- |
 | R5. A missing value is not anything | Comparisons with a missing value are false and their negations true (truth table below). `= null` asks whether a value is missing and `!= null` whether it is present. A list that holds a missing value matches a missing value in `in` and `not-in`. |
-| R6. A function means the same everywhere | A function a dialect cannot write with the same meaning is not offered for it (`supportedFunctions`). `round` halves away from zero and takes negative digits; `variance` and `stddev` are the sample statistics, computed without cancelling; `to-number` reads one grammar; matching that ignores case uses Unicode's simple case folding; `lower` and `upper` map each character to one; `substring` counts a start before the first character as positions before it, as SQL does, and takes no characters for a length below none. A quotient is a double on every engine, computed alike: each operand is first rounded to a double, then divided, so where an operand has more than 15 digits the answer may be a few units in its last place from the exact quotient, the same everywhere (`9007199254740993 ÷ 3` is `3002399751580330.5`, where the exact quotient `3002399751580331` is itself a double; `quotients.test.ts`). A double compared with a number is compared with the double nearest the number, as a list of choices is (`9007199254740993` equals the stored double `9007199254740992`); a whole number or a decimal is compared with a number exactly, so a choice that is no value of the column's type (a fraction against whole numbers, a number past the type's range) matches nothing and the rest of a list still applies (`lists.test.ts`). What may differ between engines is stated, and nothing else: the last places of a sum or an average of doubles (each within `n · 2^-53 · Σ\|x\|` of the exact one), and since a sum is the engine's own, a formula built on a sum at the range's edge can differ by far more than its last places (`[MAX, 2^960, -MAX]` sums to `9.7e288` on SQLite and to 0 on the others, and a margin built on it is 1 on one and missing on the others); the last place of a median or a percentile between two values, and whether one whose step between them leaves the range is missing or finite (Aggregates of doubles, below); where a double leaves the range in arithmetic for each row or in a running sum, an engine that fails there fails the question with the one message for a number too large, where the others give missing, since guarding it would cost past the budget (Numbers past what an engine holds, below); which of missing or the answer over the finite values an aggregate gives for a group holding an infinity (the table there); the order of text; and the few clock changes ClickHouse reads by its own clock ([Data sources](#data-sources)). |
+| R6. A function means the same everywhere | A function a dialect cannot write with the same meaning is not offered for it (`supportedFunctions`). `round` halves away from zero and takes negative digits; `variance` and `stddev` are the sample statistics, computed without cancelling; `to-number` reads one grammar; matching that ignores case uses Unicode's simple case folding; `lower` and `upper` map each character to one; `substring` counts a start before the first character as positions before it, as SQL does, and takes no characters for a length below none. A quotient is a double on every engine, computed alike: each operand is first rounded to a double, then divided, so where an operand has more than 15 digits the answer may be a few units in its last place from the exact quotient, the same everywhere (`9007199254740993 ÷ 3` is `3002399751580330.5`, where the exact quotient `3002399751580331` is itself a double; `quotients.test.ts`). An exact whole number used in equality or a list of choices can match a double only if that double represents it exactly (`9007199254740993` cannot match `9007199254740992`). Fractional choices and ordered comparisons use the nearest double. a whole number or a decimal is compared with a number exactly, so a choice that is no value of the column's type (a fraction against whole numbers, a number past the type's range) matches nothing and the rest of a list still applies (`lists.test.ts`). What may differ between engines is stated, and nothing else: the last places of a sum or an average of doubles (each within `n · 2^-53 · Σ\|x\|` of the exact one), and since a sum is the engine's own, a formula built on a sum at the range's edge can differ by far more than its last places (`[MAX, 2^960, -MAX]` sums to `9.7e288` on SQLite and to 0 on the others, and a margin built on it is 1 on one and missing on the others); the last place of a median or a percentile between two values, and whether one whose step between them leaves the range is missing or finite (Aggregates of doubles, below); where a double leaves the range in arithmetic for each row or in a running sum, an engine that fails there fails the question with the one message for a number too large, where the others give missing, since guarding it would cost past the budget (Numbers past what an engine holds, below); which of missing or the answer over the finite values an aggregate gives for a group holding an infinity (the table there); the order of text; and the few clock changes ClickHouse reads by its own clock ([Data sources](#data-sources)). |
 | R7. Nothing makes the compiler do unbounded work | Limits below, each refused with a message the person can act on. |
 
 R5, for a condition `c` on a value that may be missing:
@@ -1248,8 +1248,32 @@ milliseconds. The dialect can keep a conversion on the referencing field
 (`keyEquality`) or specify exact text equality (`keyText`). Otherwise
 text uses the dialect's byte order and other pairs use equality with the
 dialect's test for missing values where needed. A direct comparison that
-has no exact form stops the question. Conversions in a custom column,
-filters and formulas use the expression rules (`compatible`).
+has no exact form stops the question. A saved SQL question supplies the
+reported database type for each output. An unknown type stops the match.
+Selections and identity aliases keep the source type through nested
+questions. A grouping keeps a link only if grouping preserves the key.
+The compiler carries the original value alongside its display value
+through these steps and omits it from the final result. Unit changes,
+bins and groupings that merge distinct stored keys lose the link.
+For example, SQLite can read distinct ISO timestamps in a DATE
+column as one calendar day.
+A calculated output is marked so an explicit conversion can use the
+expression rules (`compatible`) even through another question.
+
+Missing values, including infinite PostgreSQL and DuckDB dates and
+timestamps and unreadable SQLite ISO dates and times, never match.
+Where equality makes one presence test enough, PostgreSQL can
+filter the target before merging. DuckDB checks whether a time is
+finite on the reference so it can probe the target's index. SQLite
+compares the storage classes without affinity under BINARY. PostgreSQL
+overrides text collations with the deterministic database default.
+
+The catalog reflects the last sync. A dialect can check live types
+(`keyGuard`). DuckDB checks the bound types and PostgreSQL checks the
+numeric kinds on both sides, so a whole number changed to a double
+cannot match on those paths. Other changes can still give a wrong
+answer or a database error. [Sync after changing a type](running.md#type-changes-and-indexes-for-links)
+before resuming reads.
 
 `@novi/sql` turns a resolved query into SQL and parameters for a dialect.
 
@@ -1935,6 +1959,19 @@ list checks both ends of each link in that part. A broken link to a table
 outside the reader's access contributes only to a count. An administrator
 can see stored references even to tables that are gone. A target named by
 a failed lookup still counts among the reads checked for access.
+When a target table or column disappears, only administrators can see
+the saved reference. Other readers get the same request to have an
+administrator check the data model as for a hidden target. A table read
+by id carries its own link issues, independent of any list. The agents' `describe_table`
+marks each visible link with `usable`.
+
+A field PATCH includes `expected`, the identity, stored type, editable
+values and edit marks the administrator saw. Under the source lock the
+server compares that snapshot with the current field. A difference
+returns a conflict with the current values. The draft keeps its snapshot
+through a background read. A successful save advances other edits in the
+same queue only when based on that same snapshot. Undo uses the field
+returned by the save.
 
 A sync never overwrites an edit: every change to a source's tables
 and fields (a sync's page, an edit, putting a property back) holds the
@@ -2030,6 +2067,13 @@ asks its questions there.
   DuckDB driver over the copy, its dialect DuckDB's. Questions on it go
   through the [pipeline](#running-a-query) unchanged: access rules, row
   policies, limits, the cache, downloads. Its tables have no schema.
+- **Relations.** The store checks every pair of columns it will compare
+  against DuckDB's key groups before changing any declared table, and
+  again before finishing, since an open column can widen during a pull.
+  Lookups and owner checks use the stored values, with binary text and
+  finite numbers and times. An incompatible pair stops publication.
+  When the service omits a related table entirely there is no comparison.
+  Its labels are missing and its owners cannot cause deletions.
 - **The copy.** A sync writes a working copy (`work-<claim>.duckdb`),
   never a file a question reads: only files named `work-` are ever opened
   for writing. It begins as a copy of the published file, which a pull
@@ -3456,6 +3500,12 @@ each chosen to hold every value of the column exactly:
 | Time of day | `TIME`, floored likewise | As above |
 | Binary | Its placeholder text, as a result shows it (`<12 bytes>`) | |
 | Anything else (JSON, an identifier, a list) | Its text, passed through, never compared | |
+
+When matching columns across inputs, the builder first admits the
+kinds guaranteed by transfer (whole numbers, plain text, booleans and
+dates, each with its own kind). The rest is resolved and compiled again
+using the loaded types and the combining engine's comparison groups.
+A saved question on another source follows the same checks as a table.
 
 A value the column's type cannot hold (a date that is no day: a 13th
 month, 30 February, an hour of 25, a 60th second; a time of day may be

@@ -1,4 +1,5 @@
 import type { TimeUnit } from "@novi/core";
+import { DUCKDB_KEY_TYPES } from "@novi/core";
 import {
   binWriter,
   quantileOf,
@@ -504,28 +505,27 @@ export const duckdb: Dialect = {
   output: (value) => plainOutput(duckdb, value),
   limit: limitClause,
   offset: offsetClause,
-  keyTypes: [
-    { baseType: "float", pattern: "DOUBLE", group: "double" },
-    {
-      baseType: "integer",
-      pattern: "U?(?:TINYINT|SMALLINT|INTEGER|BIGINT)|HUGEINT",
-      group: "whole",
-    },
-    { baseType: "integer", pattern: "UHUGEINT", group: "unsigned128" },
-    { baseType: "decimal", pattern: "DECIMAL\\(\\d+,\\s*\\d+\\)", group: "same", identical: true },
-    { baseType: "string", pattern: "VARCHAR", group: "text", text: true },
-    { baseType: "string", pattern: "UUID", group: "uuid" },
-    { baseType: "binary", pattern: "BLOB", group: "bytes" },
-    { baseType: "time", pattern: "TIME", group: "time" },
-    {
-      baseType: "datetime",
-      pattern: "TIMESTAMP(?:_NS|_MS|_S)?|TIMESTAMPTZ|TIMESTAMP WITH TIME ZONE",
-      group: "same",
-      identical: true,
-    },
-    { baseType: "date", pattern: "DATE", group: "day" },
-    { baseType: "boolean", pattern: "BOOLEAN", group: "flag" },
-  ],
+  keyTypes: DUCKDB_KEY_TYPES,
+  // typeof binds to a constant before the join is planned. Use only
+  // bound values for reported type names, including decimal parameters.
+  keyGuard(left, right, field, key) {
+    const name = (type: string | null) =>
+      param(
+        (type ?? "")
+          .toUpperCase()
+          .replace(/,\s+/g, ",")
+          .replace(/^TIMESTAMPTZ$/, "TIMESTAMP WITH TIME ZONE"),
+        "text",
+      );
+    return sql`(typeof(${left}) = ${name(field.databaseType)} AND typeof(${right}) = ${name(key.databaseType)})`;
+  },
+  // An isfinite filter on the target prevents an indexed time probe.
+  // Equal stored times are either both finite or both missing.
+  keyEquality: (left, right, field) =>
+    field === "datetime" || field === "date"
+      ? sql`((${left} = ${right}) AND ISFINITE(${left}))`
+      : undefined,
+  keyText: (left, right) => sql`${left} COLLATE "binary" = ${right} COLLATE "binary"`,
   textOrderTotal: true,
   // A blob compares by its bytes; a cast to text keeps a column's collation (`NOCASE`, `NFC`).
   textBytes: { order: (text) => sql`encode(CAST(${text} AS VARCHAR))` },

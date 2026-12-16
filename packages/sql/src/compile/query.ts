@@ -20,6 +20,7 @@ import {
   type ResolvedStage,
   resolveTableExpression,
   type ScopeColumn,
+  underlyingColumn,
 } from "@novi/query";
 import type { Compiled, Dialect, StoredRead, TimeRep } from "../dialect.ts";
 import type { NativeSource } from "../native/columns.ts";
@@ -308,6 +309,11 @@ function freeColumns(stage: ResolvedStage, table: RelationInfo, dialect: Dialect
 const storedField = (field: FieldOrigin) =>
   JSON.stringify([field.datasourceId, field.schema, field.table, field.column]);
 
+// Native outputs have no field origin. Keeping the representation of
+// other projected columns of the same reported type is harmless.
+const projection = (column: QueryColumn) =>
+  column.field ? storedField(column.field) : column.databaseType;
+
 const columnKey = (column: ScopeColumn): string =>
   `${fromKey(column)}\u0001${column.read.type === "table" ? column.read.info.name : column.read.index}`;
 
@@ -374,8 +380,9 @@ export class QueryCompiler {
       for (const join of stage.joins) columnsRead(join.on, references);
       for (const via of stage.via) references.set(columnKey(via.key), via.key);
       for (const column of references.values()) {
-        if (column.read.type === "position" && column.field)
-          this.projectedKeys.add(storedField(column.field));
+        if (column.read.type !== "position") continue;
+        const key = projection(column.read.description);
+        if (key) this.projectedKeys.add(key);
       }
     }
     // Filters of the first stage that move into the saved question it reads.
@@ -852,10 +859,13 @@ export class QueryCompiler {
           inner.columns.some((column) => column.nonFinite === true)
         ) {
           const outer = this.statement.alias();
-          const select = inner.columns.map((column) => {
+          const select = inner.columns.flatMap((column) => {
             const reference = sql`${raw(alias)}.${raw(column.alias)}`;
             const value = column.nonFinite === true ? dialect.finite(reference) : reference;
-            return sql`${value} AS ${raw(column.alias)}`;
+            const parts = [sql`${value} AS ${raw(column.alias)}`];
+            // The aggregate guard passes each grouping's stored key on too.
+            if (column.keyAlias) parts.push(sql`${raw(alias)}.${raw(column.keyAlias)}`);
+            return parts;
           });
           grouped = {
             sql: sql`(SELECT ${join(select, ", ")} FROM ${grouped.sql}) AS ${raw(outer)}`,
@@ -917,6 +927,7 @@ export class QueryCompiler {
         key.keyValue ?? storedColumn(key),
         target,
         `stages[${stage.index}]`,
+        via.key.field,
       );
       joins.push(sql`LEFT JOIN ${item.sql} ON ${on}`);
     }
@@ -1162,16 +1173,20 @@ export class QueryCompiler {
     const keyAliases = new Map<number, string>();
     if (!final && this.projectedKeys.size) {
       stage.outputs.forEach(({ column, expr }, i) => {
+        const key = projection(column);
         if (
-          !column.field ||
-          !this.projectedKeys.has(storedField(column.field)) ||
-          expr.kind !== "column"
+          !key ||
+          !this.projectedKeys.has(key) ||
+          column.calculated ||
+          column.unit ||
+          column.binning
         )
           return;
-        const value = compiled[i];
+        const identity = expr.kind === "custom" ? underlyingColumn(expr) : undefined;
+        const value = identity ? reader.column(identity) : compiled[i];
         // A grouped value can carry only a representation with the same
         // equality, such as a UUID behind its canonical text.
-        if (!value || (stage.grouped && !value.storedText?.key)) return;
+        if (!value || (stage.grouped && !value.storedText?.key && !value.keyValue)) return;
         const original = value.keyValue ?? storedColumn(value);
         if (original === value.sql) return;
         const alias = `k${i}`;
@@ -1629,6 +1644,14 @@ export class QueryCompiler {
       ...stage.orderBy.map((order) => order.expr),
     ]) {
       readAt(expr, own);
+    }
+    // An identity alias can be computed several selects below its output.
+    for (const { column, expr } of stage.outputs) {
+      const key = projection(column);
+      if (expr.kind === "custom" && key && this.projectedKeys.has(key)) {
+        const source = underlyingColumn(expr);
+        if (source) lastColumn.set(columnKey(source), own);
+      }
     }
     for (const column of start.columns) lastColumn.set(columnKey(column), own);
     /** Whether the select at `level` passes `key` on: a select after it reads it. */
