@@ -339,21 +339,42 @@ export const dashboardSnapshotSchema = z.discriminatedUnion("version", [
 ]);
 export type DashboardSnapshot = z.infer<typeof dashboardSnapshotSchema>;
 
+/** The name and destination of a blank dashboard or the start of a dashboard draft. */
+export const dashboardStartSchema = z.strictObject({
+  name: entityNameSchema,
+  description: descriptionSchema.optional(),
+  collectionId: idSchema,
+});
+
+const firstDocumentSchema = dashboardDocumentSchema.omit({ revision: true }).extend({
+  collectionId: idSchema,
+  draftId: idSchema.optional(),
+});
+type CreateInput = z.input<typeof dashboardStartSchema> | z.input<typeof firstDocumentSchema>;
+type CreateOutput = z.output<typeof dashboardStartSchema> | z.output<typeof firstDocumentSchema>;
+const documentKeys = Object.keys(firstDocumentSchema.shape).filter(
+  (key) => !Object.hasOwn(dashboardStartSchema.shape, key),
+);
+
+// An incomplete document must never become an empty dashboard. Select its
+// strict schema before parsing so each issue keeps its field and its words.
+const dashboardCreateSchema = z.transform((body: CreateInput, context): CreateOutput => {
+  const whole =
+    typeof body === "object" &&
+    body !== null &&
+    documentKeys.some((key) => Object.hasOwn(body, key));
+  const parsed = (whole ? firstDocumentSchema : dashboardStartSchema).safeParse(body);
+  if (parsed.success) return parsed.data;
+  for (const { path, message } of parsed.error.issues)
+    context.addIssue({ code: "custom", path, message });
+  return z.NEVER;
+});
+
 export const dashboardRoutes = {
   create: defineRoute({
     method: "POST",
     path: "/api/v1/dashboards",
-    body: z.union([
-      z.strictObject({
-        name: entityNameSchema,
-        description: descriptionSchema.optional(),
-        collectionId: idSchema,
-      }),
-      dashboardDocumentSchema.omit({ revision: true }).extend({
-        collectionId: idSchema,
-        draftId: idSchema.optional(),
-      }),
-    ]),
+    body: dashboardCreateSchema,
     response: dashboardSchema,
     summary:
       "Makes a dashboard in a collection the person may edit. Its first revision holds the whole document when given. A draftId finishes the person's draft as for a save.",

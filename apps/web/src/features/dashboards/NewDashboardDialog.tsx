@@ -1,4 +1,4 @@
-import { type Dashboard, dashboardRoutes } from "@novi/core";
+import { type Dashboard, dashboardRoutes, dashboardStartSchema } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
@@ -62,21 +62,23 @@ export function NewDashboardDialog({
     onOpenChange(false);
   };
 
-  const nameError = tried && name.trim() === "" ? t("A name is needed.") : undefined;
+  const choice = dashboardStartSchema.safeParse({ name, description, collectionId: collection });
+  const fieldError = (field: "name" | "description" | "collectionId") =>
+    tried && !choice.success
+      ? choice.error.issues.find((issue) => issue.path[0] === field)?.message
+      : undefined;
   const collectionError =
-    tried && collection === null ? t("Choose where the dashboard goes.") : undefined;
+    tried && collection === null
+      ? t("Choose where the dashboard goes.")
+      : fieldError("collectionId");
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (name.trim() === "" || collection === null) return;
-    const body = {
-      name: name.trim(),
-      description: description.trim() || null,
-      collectionId: collection,
-    };
+    if (!choice.success) return;
+    const body = choice.data;
     if (onStart) {
-      onStart(body);
+      onStart({ ...body, description: body.description ?? null });
       return;
     }
     void create.run(() => call(dashboardRoutes.create, { body }), {
@@ -106,15 +108,10 @@ export function NewDashboardDialog({
       title={t("New dashboard")}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
-        <Field label={t("Name")} error={nameError} required>
-          <TextField
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            autoFocus
-            maxLength={255}
-          />
+        <Field label={t("Name")} error={fieldError("name")} required>
+          <TextField value={name} onChange={(event) => setName(event.target.value)} autoFocus />
         </Field>
-        <Field label={t("Description")} optional>
+        <Field label={t("Description")} error={fieldError("description")} optional>
           <TextArea
             value={description}
             onChange={(event) => setDescription(event.target.value)}

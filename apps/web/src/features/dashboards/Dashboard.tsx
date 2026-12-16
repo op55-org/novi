@@ -4,6 +4,7 @@ import {
   type Dashboard,
   type DownloadFormat,
   dashboardRoutes,
+  dashboardStartSchema,
   type Item,
   isNoviError,
   newId,
@@ -54,6 +55,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useReducer,
   useRef,
@@ -543,6 +545,10 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   };
 
   // -- Editing --
+  const nameAtFocus = useRef(draft.name);
+  const nameErrorId = useId();
+  const nameCheck = dashboardStartSchema.shape.name.safeParse(draft.name);
+  const nameError = editing && !nameCheck.success ? nameCheck.error.issues[0]?.message : undefined;
   const [panel, setPanel] = useState<Panel>(null);
   const [picker, setPicker] = useState<Picker>(null);
   const [linking, setLinking] = useState(false);
@@ -1777,7 +1783,9 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       <Button
         variant="primary"
         loading={save.isPending}
-        disabled={!dirty || !!added || !!invalidList || !!invalidDefault || !!finished}
+        disabled={
+          !dirty || !!nameError || !!added || !!invalidList || !!invalidDefault || !!finished
+        }
         onClick={() =>
           save.mutate({
             draft: state.present,
@@ -1971,7 +1979,18 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
                     className="dash__name dash__name--field"
                     aria-label={t("Name")}
                     value={draft.name}
-                    maxLength={255}
+                    aria-invalid={nameError ? true : undefined}
+                    aria-describedby={nameError ? nameErrorId : undefined}
+                    onFocus={() => {
+                      nameAtFocus.current = draft.name;
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      dispatch({ type: "rename", name: nameAtFocus.current, merge: "typing" });
+                      event.currentTarget.blur();
+                    }}
                     onChange={(event) =>
                       dispatch({ type: "rename", name: event.target.value, merge: "typing" })
                     }
@@ -1981,6 +2000,11 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
                 )}
                 <div className="dash__actions">{actionsBar}</div>
               </header>
+              {nameError ? (
+                <Notice role="alert" tone="danger">
+                  <span id={nameErrorId}>{nameError}</span>
+                </Notice>
+              ) : null}
               {added ? (
                 placementError ? (
                   <Notice

@@ -5230,9 +5230,14 @@ too, for scheduled reports, and titles a chart's items the same way.
   title and visualization settings.
 - **The first save from an agent's draft.** Opening the editor, choosing
   a name and collection, and leaving write nothing to the collection.
+  The start dialog checks the name, description and collection with
+  the create contract, so the person can correct each field in place.
+  Escape restores the name the editor showed when the field took focus.
   Save sends the whole document and its draft id to `POST /api/v1/dashboards`.
-  It locks and decides the draft before writing anything, then makes
-  revision one, its cards, tabs and own questions, and finishes the draft
+  The route checks the fields of a blank dashboard or a whole document
+  according to the keys sent. It locks and decides the draft before
+  writing anything, then makes revision one, its cards, tabs and own
+  questions, and finishes the draft
   in one transaction. A second create gets the
   [saved-draft refusal](#drafts-and-publishing), even if it uses the same
   card ids. No empty dashboard is left behind.
@@ -6279,8 +6284,9 @@ may hold rows and the person may write SQL) under `data`.
   `publish_draft`, or its person's save from its link
   (`agents/drafts.ts`, `finishDraft`). It is saved once. A done draft is
   listed no more, opens no more, and counts toward no bound.
-  - A page save and `publish_draft` both lock the draft in the save's
-    transaction before locking or writing content. The second waits for
+  - For a request the contract accepts that names a draft still known
+    to Novi, the page save and `publish_draft` both lock the draft in the
+    save's transaction before locking or writing content. The second waits for
     the first. A refusal in preparation, such as a stale revision or an
     id already in use, is returned only after the same draft decision.
     A failed transaction leaves the draft open.
@@ -6292,11 +6298,13 @@ may hold rows and the person may write SQL) under `data`.
     as another thing (the token published it while the page held it) is
     refused with `conflict`, in words that say it was saved already:
     `details.draftSaved`, and `details.savedAs` naming what it was saved
-    as where the person may see it. It saves nothing; the dashboard page
-    offers a link to that dashboard where allowed. It opens in a new
-    tab so the person can copy changes from the editor. Save is disabled
-    and there is no revision to merge with. Saving the same item again
-    still checks its revision. If a successful update's answer was lost,
+    as where the person may see it. It saves nothing. When the person
+    can open the saved dashboard, **Open saved dashboard** stays on the
+    page and opens it in a new tab so the person can copy changes from
+    the editor. **Open it** in the brief notice opens the saved dashboard
+    in the same tab, asking before leaving unsaved changes. Save is
+    disabled and there is no revision to merge with. Saving the same
+    item again still checks its revision. If a successful update's answer was lost,
     the identical retry with the old revision meets the ordinary conflict.
     With the current revision it is taken as another edit. A second
     create asks for a different item and gets the saved-draft refusal.

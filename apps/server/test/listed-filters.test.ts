@@ -128,24 +128,24 @@ it.each([
   const create = await w.analyst.call(dashboardRoutes.create, {
     body: { ...document, collectionId },
   });
-  expect(create.status).toBe(400);
   const save = await w.analyst.call(dashboardRoutes.save, {
     params: { id: newId() },
     body: { ...document, revision: 1 },
   });
-  expect(save).toMatchObject({
-    status: 400,
-    body: {
-      error: {
-        details: {
-          issues: [
-            {
-              path: "body.parameters.0.values.options.0.value",
-              message: expect.stringContaining(`“${value}”`),
-            },
-          ],
+  for (const answer of [create, save])
+    expect(answer).toMatchObject({
+      status: 400,
+      body: {
+        error: {
+          details: {
+            issues: [
+              {
+                path: "body.parameters.0.values.options.0.value",
+                message: expect.stringContaining(`“${value}”`),
+              },
+            ],
+          },
         },
       },
-    },
-  });
+    });
 });
