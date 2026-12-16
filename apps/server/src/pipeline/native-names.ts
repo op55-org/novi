@@ -257,9 +257,9 @@ export function builderConflict(row: Owner, columns: QueryColumn[]): string | nu
   return `“${conflict.displayName}” has a name reserved for a missing column. Give that column another name by creating a custom column and omitting the original, or save a new question.`;
 }
 
-/** Resolve the issuing dialect before crossing a source boundary.
- * In particular, two old positions can have distinct spellings in
- * the new dialect. The destination cannot decide which one survived. */
+/** Resolve the issuing dialect before removing any positions. Even
+ * on the same source, removing two exact matches first could leave
+ * another spelling of that name looking single. */
 export async function columnsForSave(
   tx: Executor,
   engines: EngineRegistry,
@@ -268,11 +268,7 @@ export async function columnsForSave(
   next: Query,
 ): Promise<StoredColumns> {
   let previousKey: Dialect["nativeColumns"]["key"] | null | undefined;
-  if (
-    current.query.type === "native" &&
-    (next.type !== "native" || current.query.datasourceId !== next.datasourceId) &&
-    previousColumns(current.resultColumns).length
-  ) {
+  if (current.query.type === "native" && previousColumns(current.resultColumns).length) {
     const [source] = await tx.select({ engine: dataSources.engine }).from(dataSources)
       .where(eq(dataSources.id, current.query.datasourceId));
     previousKey = (source && engines.get(source.engine)?.dialect?.nativeColumns.key) ?? null;
