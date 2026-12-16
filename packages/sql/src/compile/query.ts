@@ -84,7 +84,7 @@ const INPUT_TABLE = /^i[1-9][0-9]{0,3}$/;
 /** What statements need beyond the dialect and times. */
 export interface StatementOptions {
   /** Checks of the final outputs used as stored keys in a combined question. */
-  transferChecks?: readonly (string | undefined)[];
+  transferChecks?: readonly (string | undefined)[] | undefined;
   /** The row policy of a table, with user attributes already replaced by constants. */
   rowPolicy?: ((table: TableRef) => Expr | undefined) | undefined;
   /** Saved questions the query reads, by id. */
@@ -382,9 +382,9 @@ export class QueryCompiler {
     if (final && this.options.transferChecks) {
       stages.at(-1)?.outputs.forEach(({ column }, index) => {
         const name = this.options.transferChecks?.[index];
+        if (!name || !this.statement.dialect.transferChecks?.[name]?.project) return;
         const key = projection(column);
-        if (key && name && this.statement.dialect.transferChecks?.[name]?.project)
-          this.projectedKeys.add(key);
+        if (key) this.projectedKeys.add(key);
       });
     }
     for (const stage of stages) {

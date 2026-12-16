@@ -350,6 +350,7 @@ export function transferChecks(
   keys: ReadonlySet<string>,
   source: TransferSource,
 ) {
+  if (keys.size === 0) return;
   return columns.map((column) => {
     if (!keys.has(column.name)) return undefined;
     const rule = transferRule(column, source);

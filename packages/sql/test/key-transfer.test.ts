@@ -25,11 +25,13 @@ for (const [descriptor, guard, first] of [
           tableQuery(descriptor.id, "codes", { fields: [col("code"), col("label")] }),
           metadata,
         );
+        const outputs = outputColumns(resolved);
+        expect(transferChecks(outputs, new Set(), metadata)).toBeUndefined();
         const read = (...keys: string[]) =>
           compile(resolved, dialect, {
             reportTimeZone: "UTC",
             weekStart: 1,
-            transferChecks: transferChecks(outputColumns(resolved), new Set(keys), metadata),
+            transferChecks: transferChecks(outputs, new Set(keys), metadata),
           });
         const plain = read().request;
         const { request, decoding } = read("code");
