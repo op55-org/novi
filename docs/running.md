@@ -1593,7 +1593,9 @@ group with them other than Everyone. They can name their own groups
 and groups named in the collection's audience. Administrators may
 choose any active person or group. Membership is read at sending time,
 once per active person even if groups overlap. Remove unavailable
-recipients when editing.
+recipients when editing. If a tab is gone, choose another tab or the
+whole dashboard when no tabs remain. Review each unavailable filter
+before removing it. The report can include more rows without it.
 
 An address entered by an administrator reserves it for account sign-in
 and recovery. Reports and test messages also require use of that address
