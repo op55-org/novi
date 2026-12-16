@@ -46,20 +46,23 @@ class Files {
   allowed = true;
   peer = false;
   table = { id: newId(), name: "Places", revision: 1, impact };
-  status: UploadStatus = {
-    id: newId(),
-    name: "Rows",
-    fileName: "Rows.csv",
-    size: 0,
-    received: 0,
-    parts: [],
-    stage: "sending",
-    target: null,
-    table: null,
-    error: null,
-    rows: 0,
-    choices: {},
-  };
+  status = this.fresh();
+  fresh(): UploadStatus {
+    return {
+      id: newId(),
+      name: "Rows",
+      fileName: "Rows.csv",
+      size: 0,
+      received: 0,
+      parts: [],
+      stage: "sending",
+      target: null,
+      table: null,
+      error: null,
+      rows: 0,
+      choices: {},
+    };
+  }
   drafts = new Map<string, UploadStatus>();
   reviews = new Map<
     string,
@@ -134,8 +137,7 @@ class Files {
             "rate-limited",
             "Other files are being uploaded. Wait for one to finish and try again.",
           );
-        this.status.stage = "reading";
-        this.status.size = 0;
+        this.status = { ...this.fresh(), stage: "reading", name: this.table.name, fileName: "" };
         this.exists = true;
         this.removed = true;
         return ok({ ...this.status });
@@ -159,17 +161,8 @@ class Files {
       )
         return refuse(429, "rate-limited", "Finish or cancel an upload.");
       const row: UploadStatus = {
-        ...this.status,
-        id: newId(),
-        stage: "sending",
-        received: 0,
-        parts: [],
-        target: null,
-        choices: {},
+        ...this.fresh(),
         name: sent.fileName.replace(/\.csv$/i, ""),
-        rows: 0,
-        table: null,
-        error: null,
       };
       this.status = row;
       this.exists = true;
@@ -469,6 +462,38 @@ it("refuses stale starts and keeps completed files through discard", () => {
   api.status.stage = "done";
   api.answer({ path: root + "/" + api.status.id, method: "DELETE", body: undefined });
   expect(api.exists).toBe(true);
+});
+
+it("gives a removal its own receipt while another file is ready", async () => {
+  const api = new Files();
+  const file = new Blob(["Region\nNorth"]);
+  const started = await api.fetch(root, {
+    method: "POST",
+    body: JSON.stringify({ fileName: "Rows.csv", size: file.size }),
+  });
+  const { id } = uploadRoutes.begin.response.parse(await started.json());
+  const path = `${root}/${id}`;
+  await api.fetch(`${path}/parts/0`, { method: "PUT", body: file });
+  const ready = await api.fetch(`${path}/finish`, { method: "POST", body: "{}" });
+  const before = uploadRoutes.finish.response.parse(await ready.json());
+  expect(before.stage).toBe("ready");
+  const removal = await api.fetch(tablePath + api.table.id, {
+    method: "DELETE",
+    body: JSON.stringify({ revision: api.table.revision, impact }),
+  });
+  const receipt = uploadRoutes.remove.response.parse(await removal.json());
+  expect.soft(receipt.id).not.toBe(id);
+  expect
+    .soft(receipt)
+    .toMatchObject({
+      stage: "reading",
+      size: 0,
+      received: 0,
+      parts: [],
+      name: api.table.name,
+      fileName: "",
+    });
+  expect(await (await api.fetch(path)).json()).toEqual(before);
 });
 
 it("removes only the revision and uses the sender confirmed", async () => {

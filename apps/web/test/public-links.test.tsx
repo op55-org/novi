@@ -78,7 +78,7 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
   api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[3]]);
   const links = Array.isArray(existing) ? existing : existing ? [existing] : [];
   let sequence = Math.max(0, ...links.map((l) => Number.parseInt(l.reference.slice(1), 36)));
-  const state = { revision: 1, seal: preview.seal, allowed, required: false };
+  const state = { actor: me().user.id, revision: 1, seal: preview.seal, allowed, required: false };
   const reviewInputs = [
     {
       id: target.id,
@@ -102,13 +102,15 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       (l) => l.state !== "stopped" && (l.id === body?.linkId || path.includes(l.id)),
     );
     const seal = link ? `${link.id}.${link.revision}.${state.seal}`.slice(0, 64) : state.seal;
+    const binding = (values: unknown) =>
+      JSON.stringify([state.actor, target, state.seal, link?.id, link?.revision, values]);
     if (path === manage.preview.path && body?.id === target.id && body.kind === target.kind) {
       if (body.linkId && !link) return refuse(404, "not-found", "This link has been stopped.");
       const values = manage.preview.body?.parse(body).reviewValues;
       if (state.required && !values?.[target.id]?.region)
         return refuse(400, "invalid-request", "Choose values to review the SQL.", { reviewInputs });
       const bound = values ? newId().replaceAll("-", "").repeat(2) : seal;
-      if (values) reviewed.set(bound, JSON.stringify(values));
+      if (values) reviewed.set(bound, binding(values));
       return ok({
         ...preview,
         reviewValues: values,
@@ -128,7 +130,7 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     const valid = state.required
       ? typeof body?.seal === "string" &&
         body.reviewValues &&
-        reviewed.get(body.seal) === JSON.stringify(body.reviewValues)
+        reviewed.get(body.seal) === binding(body.reviewValues)
       : body?.seal === seal && !body.reviewValues;
     if (!valid || !body || JSON.stringify(body.target) !== JSON.stringify(target))
       return refuse(409, "conflict", "Review the changed question.");
@@ -220,6 +222,34 @@ describe("public links in Share", () => {
     });
     expect(changed.status).toBe(409);
   });
+  it.each(["content", "address", "publisher"])(
+    "expires a required-value review after a change of %s",
+    async (change) => {
+      const link = { ...example };
+      const { wire, state } = await share(true, link, true);
+      state.required = true;
+      const post = (path: string, body: unknown) =>
+        wire.fetch(path, { method: "POST", body: JSON.stringify(body) });
+      const reviewValues = { [target.id]: { region: "North" } };
+      const reviewed = await post(manage.preview.path, {
+        ...target,
+        linkId: link.id,
+        reviewValues,
+      });
+      const { seal, revision } = manage.preview.response.parse(await reviewed.json());
+      if (change === "content") state.seal = "b".repeat(64);
+      if (change === "address") link.revision++;
+      if (change === "publisher") state.actor = newId();
+      const publish = await post(manage.takeOver.path.replace(":id", link.id), {
+        target,
+        reviewValues,
+        seal,
+        revision,
+        linkRevision: link.revision,
+      });
+      expect(publish.status).toBe(409);
+    },
+  );
   it("credits a creation to the acting administrator", async () => {
     const { wire } = await share(true, { ...example }, true);
     const made = await wire.fetch(manage.make.path, {
