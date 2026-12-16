@@ -1,4 +1,5 @@
 import {
+  columnHint,
   COLUMN_SETTINGS_KEY,
   type Json,
   type ResultSet,
@@ -80,7 +81,7 @@ function wordsOf(
       if (control === undefined || column === undefined) return { source: UNNAMED, values: {} };
       return {
         source: GONE,
-        values: { setting, column: savedName(context, column, control) ?? column },
+        values: { setting, column: savedName(context, column, control) ?? columnHint(column) ?? say("Missing column") },
       };
     case "unfit": {
       if (control === undefined || column === undefined) return { source: UNNAMED, values: {} };
@@ -198,7 +199,9 @@ function entryName(context: IssueContext, name: string): string {
     return pairName(entryName(context, pair.measure), entryName(context, pair.value));
   }
   if (name === EMPTY) return context.say("(empty)");
-  return columnNamed(context.columns, name) === undefined ? keyText(name) : nameOf(context, name);
+  return columnNamed(context.columns, name) === undefined
+    ? columnHint(keyText(name)) ?? context.say("Missing column")
+    : nameOf(context, name);
 }
 
 /**
@@ -236,7 +239,7 @@ export function savedName(
 
 /** The name people see for a column: the name it was saved under, else its display name. */
 function nameOf(context: Pick<IssueContext, "stored" | "columns">, column: string): string {
-  return savedName(context, column) ?? columnNamed(context.columns, column)?.displayName ?? column;
+  return savedName(context, column) ?? columnNamed(context.columns, column)?.displayName ?? columnHint(column) ?? "Missing column";
 }
 
 /**

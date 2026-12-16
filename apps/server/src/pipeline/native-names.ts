@@ -1,4 +1,4 @@
-import { NoviError, type Query, type QueryColumn } from "@novi/core";
+import { type Json, NoviError, type Query, type QueryColumn } from "@novi/core";
 import { generatedName, legacyFallback } from "@novi/query";
 import { changedQualifications, type Dialect } from "@novi/sql";
 import { eq } from "drizzle-orm";
@@ -130,6 +130,31 @@ function positional(column: QueryColumn, labels: Map<string, number>) {
   );
 }
 
+// A draft or copied chart can name an output in a picker, a list, or
+// settings keyed by column. A setting proves nothing by itself. Check
+// the complete issued key against this query and ordered layout.
+function chartChoices(
+  settings: Json,
+  issue: (prefix: string, generation: number, index: number) => string | undefined,
+) {
+  const choices = new Map<number, string | null>();
+  const pending = [settings];
+  while (pending.length) {
+    const entry = pending.pop();
+    if (entry && typeof entry === "object") {
+      for (const [name, value] of Object.entries(entry)) pending.push(name, value);
+    } else if (typeof entry === "string") {
+      const match = /^(__novi_[a-f0-9]{32}_)g([1-9]\d{0,15})p(\d{1,8})_/.exec(entry);
+      if (!match?.[1]) continue;
+      const index = Number(match[3]);
+      if (issue(match[1], Number(match[2]), index) !== entry) continue;
+      if (!choices.has(index)) choices.set(index, entry);
+      else if (choices.get(index) !== entry) choices.set(index, null);
+    }
+  }
+  return choices;
+}
+
 /** A name must stay single on both sides of every refresh. A position
  * must keep the entire layout and the SQL. Decide all retirements before
  * assigning keys, including where the last retirement fills the budget. */
@@ -138,6 +163,8 @@ export function nativeNames(
   stored: StoredColumns,
   dialect: Dialect | null,
   id: string,
+  sign: () => string,
+  settings?: Json,
 ) {
   const previous = previousColumns(stored);
   const before = previous.map(label);
@@ -157,10 +184,28 @@ export function nativeNames(
       book.retire(c.name);
     } else if (!same) keep.set(real, c.name);
   }
-  const shape = digestOf(names);
+  let binding: string | undefined;
+  function issue(prefix: string, generation: number, index: number) {
+    const real = names[index];
+    if (real === undefined || !Number.isSafeInteger(generation)) return undefined;
+    binding ??= digestOf(sign(), names);
+    const token = `${prefix}g${generation}p${index}_`;
+    const hint = [...(real.trim() ? real : `column_${index + 1}`)].slice(0, 72).join("");
+    let salt = 0;
+    let key: string;
+    do {
+      key = `${token}${digestOf(binding, token, salt++).slice(0, 32)}_${hint}`;
+    } while (current.has(key));
+    return key;
+  }
+  // Only a new question can import a key. An edited or restored
+  // question must consult its own history even when it has no outputs.
+  const choices = settings && Array.isArray(stored) && !stored.length
+    ? chartChoices(settings, issue)
+    : undefined;
   let issued = false;
   const keys = names.map((real, index) => {
-    const priorKey = same ? previous[index]?.name : keep.get(real);
+    const priorKey = same ? previous[index]?.name : keep.get(real) ?? choices?.get(index);
     if (priorKey && (book.issued(priorKey) || !book.blocked(priorKey))) return priorKey;
     if (real.trim() && current.get(real) === 1 && !generatedName(real) && !book.blocked(real))
       return real;
@@ -172,12 +217,8 @@ export function nativeNames(
         );
       issued = true;
     }
-    let salt = 0;
-    let key: string;
-    const hint = [...(real.trim() ? real : `column_${index + 1}`)].slice(0, 80).join("");
-    do {
-      key = `${book.prefix}${digestOf(book.generation, shape, index, salt++).slice(0, 32)}_${hint}`;
-    } while (current.has(key));
+    const key = issue(book.prefix, book.generation, index);
+    if (!key) throw Error("Missing SQL output");
     return key;
   });
   return { keys, state: book.state() };

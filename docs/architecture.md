@@ -1067,6 +1067,15 @@ Even when exactly one matching label remains, the person chooses
 whether to use that output. Printing and reopening a formula cannot
 make that choice. Files keep their own [column labels](#results).
 
+When a chart is saved from a draft or copied to a new question,
+the first run checks each issued key in its settings against the
+SQL question, including the source, the ordered output names and
+the selected place. A digest keyed by the server binds those parts
+to the issuing question and generation. Only an exact match carries
+the choice across. With a different layout, an unverifiable key or
+conflicting choices, the person must choose again. Edits and restores
+use the question's existing history.
+
 The version 3 `result_columns` document keeps one generation number
 for all keys issued in this question's namespace. A run issuing keys
 advances it once. Ordinary names and keys outside that namespace cost

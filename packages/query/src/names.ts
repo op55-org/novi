@@ -1,5 +1,8 @@
 import type { Expr, Join, JoinSource, NativeSyntax, QueryColumn, Stage } from "@novi/core";
+import { columnHint } from "@novi/core";
 import { sqlName } from "./template.ts";
+
+export { columnHint, generatedName, missingLabel } from "@novi/core";
 
 /**
  * Names Novi assigns: of joins, custom columns, groupings, and aggregations.
@@ -204,28 +207,6 @@ export function tableNames(
     labels.set(id, words);
   }
   return (table: ListedTable) => labels.get(identity(table)) ?? describe(table);
-}
-
-// A joined field can carry the join alias before the issued key.
-const generated = /(?:^|__)__novi_(?:[a-f0-9]{64}|[a-f0-9]{32}_[a-f0-9]{32}_([\s\S]*))$/;
-
-/** A SQL output key in Novi's namespace, including keys saved without a label. */
-export function generatedName(name: string): boolean {
-  return generated.test(name);
-}
-
-/** A label for a lost reference. A hint is for display only, never for binding. */
-export function columnHint(name: string): string | null {
-  const match = generated.exec(name);
-  if (!match) return name;
-  const hint = match[1];
-  return hint && !generatedName(hint) ? hint : null;
-}
-
-/** The words for an output the query can no longer find. */
-export function missingLabel(name: string): string {
-  const hint = columnHint(name);
-  return hint ? `${hint} (missing)` : "Missing column";
 }
 
 /** Without a recorded label this spelling could stand for a blank, even if it now matches. */

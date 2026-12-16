@@ -2899,6 +2899,8 @@ function nativeColumns(collected: Collected, context: RunContext): ResultColumn[
     context.question?.resultColumns ?? context.spec.reviewKeys?.columns ?? [],
     context.dialect,
     context.question?.id ?? context.spec.reviewKeys?.id ?? "",
+    () => context.env.services.secrets.digest("sql-output", digestOf(need(context.bound, "load").query)),
+    context.question?.visualization.settings,
   );
   context.reservations = state;
   return collected.columns.map((column, index) => {
