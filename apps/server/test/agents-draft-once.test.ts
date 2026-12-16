@@ -12,7 +12,10 @@ import {
   datasourceRoutes,
   draftQuestionOutput,
   draftRoutes,
+  MAX_DASHBOARD_BYTES,
+  MAX_QUESTION_BYTES,
   newId,
+  publishDraftOutput,
   questionRoutes,
   ROOT_COLLECTION_ID,
   runRoutes,
@@ -214,18 +217,81 @@ for (const kind of hasPostgres ? (["pglite", "postgres"] as const) : (["pglite"]
       return row?.publishedId ?? null;
     }
 
+    async function draftOf(item: "question" | "dashboard", name: string) {
+      if (item === "dashboard") return draftDashboard(agent, name);
+      const drafted = await tool(agent, "draft_question", { name, query: counted() });
+      return draftQuestionOutput.parse(drafted.value).draft.id;
+    }
+
+    it.each(["question", "dashboard"] as const)(
+      "decides the %s draft even when preparation refuses the size of the save",
+      async (item) => {
+        const name = `Large ${item}`;
+        const draftId = await draftOf(item, name);
+        const common = { name, draftId, collectionId: personal };
+        // Each part fits its field. The size of the whole fails during preparation.
+        const send = () =>
+          item === "question"
+            ? ana.call(questionRoutes.create, {
+                body: {
+                  ...common,
+                  query: counted(),
+                  visualization: {
+                    type: "auto",
+                    settings: { text: "x".repeat(MAX_QUESTION_BYTES) },
+                  },
+                },
+              })
+            : ana.call(dashboardRoutes.create, {
+                body: {
+                  ...common,
+                  description: null,
+                  parameters: [],
+                  tabs: [],
+                  cards: Array.from(
+                    { length: Math.ceil(MAX_DASHBOARD_BYTES / 20_000) },
+                    (_, y) => ({
+                      id: newId(),
+                      kind: "text" as const,
+                      text: "x".repeat(20_000),
+                      tabId: null,
+                      x: 0,
+                      y,
+                      w: 6,
+                      h: 1,
+                    }),
+                  ),
+                },
+              });
+        const table = item === "question" ? questions : dashboards;
+        const named = () =>
+          server.services.db.select({ id: table.id }).from(table).where(eq(table.name, name));
+        expect(await send()).toMatchObject({
+          status: 400,
+          body: { error: { message: expect.stringMatching(/too large to save/) } },
+        });
+        expect(await named()).toEqual([]);
+        await ana.ok(draftRoutes.get, { params: { id: draftId } });
+        const result = await tool(agent, "publish_draft", { draftId, change: "New" });
+        const { published } = publishDraftOutput.parse(result.value);
+        if (!published) throw new Error("The publisher should see what it saved.");
+        expect(await send()).toMatchObject({
+          status: 409,
+          body: {
+            error: { details: { draftSaved: true, savedAs: { id: published.id, kind: item } } },
+          },
+        });
+        expect(await named()).toEqual([{ id: published.id }]);
+      },
+    );
+
     if (kind === "postgres") {
       it.each(["question", "dashboard"] as const)(
         "decides the draft before the first lock on the %s being edited",
         async (item) => {
           if (!fresh) throw new Error("This test needs two PostgreSQL sessions.");
           const name = `Lock order for a ${item}`;
-          const draftId =
-            item === "question"
-              ? draftQuestionOutput.parse(
-                  (await tool(agent, "draft_question", { name, query: counted() })).value,
-                ).draft.id
-              : await draftDashboard(agent, name);
+          const draftId = await draftOf(item, name);
           const made =
             item === "question"
               ? await ana.ok(questionRoutes.create, {
