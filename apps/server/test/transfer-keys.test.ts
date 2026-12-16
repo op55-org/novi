@@ -191,3 +191,42 @@ it("matches a time read whole by its configured reader", async () => {
     /cannot be matched exactly/i,
   );
 }, 60000);
+
+it("carries the source check through an identity column after combining", async () => {
+  const { admin } = world.clients;
+  const query = (name: string): StructuredQuery => ({
+    ...world.table("shop", name),
+    stages: [
+      {
+        joins: [
+          {
+            alias: "f",
+            strategy: "left",
+            source: world.joined("copy", "clean"),
+            on: call("=", [col("id"), col("id", { join: "f" })]),
+          },
+        ],
+        custom: [
+          { name: "first", expr: col("k") },
+          { name: "alias", expr: { type: "custom", name: "first" } },
+        ],
+        fields: [{ type: "custom", name: "alias" }],
+      },
+      {
+        joins: [
+          {
+            alias: "m",
+            strategy: "left",
+            source: world.table("shop", "clean").source,
+            on: call("=", [col("alias"), col("k", { join: "m" })]),
+          },
+        ],
+        fields: [col("alias"), col("label", { join: "m" })],
+      },
+    ],
+  });
+  const good = await runResult(admin, runRoutes.adHoc, { body: { query: query("clean") } });
+  expect(good.data.at(-1)).toEqual(["exact"]);
+  const rejected = await runError(admin, runRoutes.adHoc, { body: { query: query("bad") } });
+  expect(rejected.message).toMatch(/cannot be matched exactly/);
+});

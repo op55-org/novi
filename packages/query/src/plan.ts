@@ -810,7 +810,10 @@ class Planner {
 
     // What each output is: a column passed on, or the least or greatest of one.
     const outputs = stage.outputs.map((output): readonly Traced[] => {
-      const expr = output.expr;
+      // An identity custom column can name another identity. It still
+      // compares the original input and needs that column's proof.
+      let expr = output.expr;
+      while (expr.kind === "custom") expr = expr.definition;
       if (expr.kind === "column") return traceOf(expr.column);
       if (
         expr.kind === "call" &&
