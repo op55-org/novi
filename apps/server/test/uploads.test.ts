@@ -135,6 +135,14 @@ it("asks the access module before accepting a file and never lets an agent uploa
   ).toBe(404);
   await colleague.ok(routes.discard, { params: { id } });
 });
+it("refuses a part that ends short of the size it correctly declared", async () => {
+  // In process, HTTP framing cannot catch a short write for the receiver.
+  const { id } = await begin(10);
+  const params = { id };
+  expect((await send(id, "short", 0, admin, 10)).status).toBe(400);
+  expect(await admin.ok(routes.status, { params })).toMatchObject({ received: 0, parts: [] });
+  await admin.ok(routes.discard, { params });
+});
 it("counts complete parts once, in any order, with bounded writes and an hour's expiry", async () => {
   const limit = server.services.config.uploads.fileBytes;
   expect(
