@@ -4205,6 +4205,11 @@ move a group in the sort between windows. A continuation narrowed by
 the key down cannot see changes outside its range. Novi holds no
 transaction or grouped copy across live windows.
 
+If records still fall under no heading on a fresh answer with every
+heading shown, the page draws the bounded pivot from that answer’s
+first rows and names the field it could not read exactly. The card and
+Expand share this decision for the same answer, axes and measures.
+
 Why a reading ended is decided before anything else about its window,
 as soon as the window is authorized (`openWindowReading`): its source's
 settings or metadata, the row policies, its age, and the revisions the
