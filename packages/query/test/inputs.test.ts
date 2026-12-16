@@ -74,6 +74,10 @@ it("traces a question's output and a filter choice back to the fields the saved 
 it("separates returned branches and fallbacks from conditions and computed arguments", () => {
   const positive = call(">", [col("quantity"), lit(0)]);
   const customColumns = [
+    {
+      name: "direct",
+      expr: call("case", [col("active", { via: ["user_id"] }), col("status"), lit("unused")]),
+    },
     { name: "label", expr: call("case", [positive, col("status"), lit("unpaid")]) },
     { name: "fallback", expr: call("coalesce", [lit("first"), col("note")]) },
     { name: "otherwise", expr: call("case", [positive, lit("paid"), col("status")]) },
@@ -89,7 +93,14 @@ it("separates returned branches and fallbacks from conditions and computed argum
     metadata,
   );
   expect(resolved.diagnostics).toEqual([]);
+  expect(rowFields(resolved)).toEqual(
+    expect.arrayContaining([field("orders", "user_id", "used"), field("people", "id", "used")]),
+  );
   expect(outputFields(resolved).map((o) => o.fields.map((f) => [f.column, f.role]))).toEqual([
+    [
+      ["active", "used"],
+      ["status", "value"],
+    ],
     [
       ["quantity", "used"],
       ["status", "value"],
