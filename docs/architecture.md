@@ -324,16 +324,20 @@ until an administrator reviews and publishes each one again.
   copy in history's words. Show link destinations as text, including both
   addresses when a destination changes. Every review, including a
   takeover without edits, has one disclosure for all included cards,
-  destinations, output names, queries and sources. The comparison
-  above it covers changes alone. Keep the builder sentences and SQL variable
-  descriptions drawn from the authorized queries for future comparisons.
+  destinations, output names, queries, sources and visitor controls.
+  Derive the controls from the visitor layout. Show their kinds, defaults,
+  affected cards and either the fixed choices or the fields that supply
+  them. The comparison above the disclosure covers changes alone. Keep the
+  builder sentences and SQL variable descriptions drawn from the
+  authorized queries for future comparisons.
   List the approved output names, including each addition on replacement.
   Review and confirmation each discover SQL names with one fresh
   single-row run per distinct SQL question through the pipeline, outside
   the transaction. Before running anything, ask for required variables
   without defaults, grouped by question. A dashboard must wire them to
-  filters. Review values are shown to the administrator and bound into
-  the seal. They are neither saved nor used as visitor defaults.
+  filters. Show the administrator every review value, including each item
+  of a multiple selection, and bind them into the seal. They are neither
+  saved nor used as visitor defaults.
   Rebuild and authorize the graph in another snapshot. Match the exact SQL
   and tags before using any observation. An interruption requires a retry.
   SQL that fails or yields no columns prevents publication. An observation

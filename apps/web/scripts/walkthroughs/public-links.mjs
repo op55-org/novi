@@ -507,6 +507,12 @@ async function walk(viewport) {
   const visibleContents = (await contents.allInnerTexts()).join("\n");
   assert.match(visibleContents, /Go · https:\/\/example.com/);
   assert.match(visibleContents, /Orders by month/);
+  assert.match(visibleContents, /Status · Category or text/);
+  assert.match(
+    visibleContents,
+    /Filters Orders, Revenue, Average order, Orders by month, Revenue by channel/,
+  );
+  assert.match(visibleContents, /Choices from orders\.status/);
   assert.match(visibleContents, /select count\(\*\) as order_count from orders/);
   await contents.getByText("order_count", { exact: true }).waitFor();
   await shot(page, "takeover");

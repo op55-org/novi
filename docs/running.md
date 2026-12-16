@@ -1731,9 +1731,11 @@ and messages.
 1. In **Share → Public links**, review the tables and omitted cards.
    Open **What this link shows** to check every destination, column and
    question, including the SQL and questions used as sources. Check this
-   even when taking over a link without changes. For SQL, check each variable’s field, type, comparison,
-   required value and default along with the text. On replacement,
-   compare the old and proposed queries.
+   even when taking over a link without changes. Check each filter’s kind,
+   default, the cards it affects and its fixed choices or the fields that
+   supply them. For SQL, check the text and each variable’s field, type,
+   comparison and default. Check every value used for the review before
+   confirming. On replacement, compare the old and proposed queries.
    Anyone with the address can see answers as the publisher and change
    every filter. A filter or its default is never an access rule. Check
    text, links and SQL carefully. SQL may read any table at its source.
