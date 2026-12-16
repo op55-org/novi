@@ -11,7 +11,13 @@ import type {
   TextDeparture,
   TimeUnit,
 } from "@novi/core";
-import type { ExpansionBuilder, FunctionRegistry, ResolvedCall, ResolvedExpr } from "@novi/query";
+import type {
+  ExpansionBuilder,
+  FunctionRegistry,
+  JoinColumn,
+  ResolvedCall,
+  ResolvedExpr,
+} from "@novi/query";
 import { writerFor } from "./functions.ts";
 import type { ParamKind, RenderedSql, RenderTarget, Sql } from "./sql.ts";
 
@@ -526,14 +532,10 @@ export interface Dialect extends RenderTarget {
     key: { baseType: BaseType; databaseType: string | null },
     origin?: FieldOrigin,
   ) => Sql | undefined;
+  /** Whether a stored value survives its field’s reader, separately for each end. */
+  keyPresent?: (value: Sql, column: JoinColumn, sourceZone: string) => Sql | undefined;
   /** An exact comparison that keeps an implicit conversion off the target key. */
-  keyEquality?: (
-    left: Sql,
-    right: Sql,
-    field: BaseType,
-    key: BaseType,
-    sourceZone: string,
-  ) => Sql | undefined;
+  keyEquality?: (left: Sql, right: Sql, field: BaseType, key: BaseType) => Sql | undefined;
   /** Exact equality where the order by bytes is unnecessary or unavailable. */
   keyText?: (field: Sql, key: Sql, fieldType: string, keyType: string) => Sql;
   /** Its id, as drivers name it (`postgres`, `sqlite`). */
