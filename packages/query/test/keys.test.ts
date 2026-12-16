@@ -1,6 +1,13 @@
-import { BASE_TYPES, call, col, metadataFrom } from "@novi/core";
+import { BASE_TYPES, call, col, lit, metadataFrom } from "@novi/core";
 import { expect, it } from "vitest";
-import { joinCondition, joinSides, resolve, scope, tablesToRead } from "../src/index.ts";
+import {
+  joinCondition,
+  joinSides,
+  outputColumns,
+  resolve,
+  scope,
+  tablesToRead,
+} from "../src/index.ts";
 import { column, orders, ordersQuery, products, QUESTION } from "./fixtures.ts";
 
 it("offers, follows and proposes only exact keys, in either direction", () => {
@@ -104,4 +111,100 @@ it("loads a joined question's stored types before offering matches", () => {
   if (!left || !right) throw Error();
   expect(sides?.fits(left, right)).toBe(false);
   expect(resolve(query, metadata).diagnostics[0]?.message).toMatch(/exactly/);
+});
+
+it("checks SQL output types and transferred saved columns in scope and resolution", () => {
+  const known = [
+    { baseType: "integer" as const, pattern: "bigint|int8", group: "whole" },
+    { baseType: "float" as const, pattern: "float8", group: "double" },
+  ];
+  const id = column("ref", "integer", { databaseType: "bigint" });
+  const join = {
+    alias: "q",
+    source: { type: "question", questionId: QUESTION },
+    strategy: "left",
+    on: call("=", [col("ref"), col("code", { join: "q" })]),
+  } as const;
+  const query = ordersQuery({ joins: [join] });
+  for (const other of [false, true]) {
+    for (const type of ["float8", "int8", undefined]) {
+      const code = {
+        name: "code",
+        displayName: "Code",
+        kind: "raw" as const,
+        role: "dimension" as const,
+        baseType: type === "float8" ? ("float" as const) : ("integer" as const),
+        databaseType: type,
+        ...(other ? { field: { schema: "public", table: "codes", column: "code" } } : {}),
+      };
+      const metadata = {
+        ...metadataFrom([{ ...orders, columns: [id] }], {
+          [QUESTION]: {
+            name: "Codes",
+            columns: [code],
+            ...(other ? { datasourceId: "elsewhere" } : {}),
+          },
+        }),
+        source: () => ({ name: "Elsewhere", table: () => undefined }),
+        keyTypes: known,
+      };
+      const sides = joinSides(query, 0, { index: 0 }, { metadata });
+      const left = sides?.left[0]?.columns[0],
+        right = sides?.right[0];
+      if (!left || !right) throw Error("missing side");
+      const fits = type === "int8" || (other && type === undefined);
+      expect.soft(sides?.fits(left, right), JSON.stringify({ type, other })).toBe(fits);
+      const resolved = resolve(query, metadata);
+      if (!fits)
+        expect
+          .soft(resolved.diagnostics[0]?.message ?? "")
+          .toMatch(/cannot be matched exactly.*custom column/);
+      else expect(resolved.diagnostics).toEqual([]);
+    }
+  }
+});
+
+it("distinguishes a calculated column from an alias of an unclassified number", () => {
+  const table = {
+    ...orders,
+    columns: [column("id", "integer", { databaseType: "bigint" }), column("amount", "float")],
+  };
+  const keyTypes = [{ baseType: "integer" as const, pattern: "bigint", group: "whole" }];
+  for (const calculated of [true, false]) {
+    const source = resolve(
+      ordersQuery({
+        custom: [
+          { name: "code", expr: calculated ? call("+", [col("amount"), lit(1)]) : col("amount") },
+        ],
+        fields: [{ type: "custom", name: "code" }],
+      }),
+      metadataFrom([table]),
+      { keyTypes },
+    );
+    expect(source.diagnostics).toEqual([]);
+    const metadata = {
+      ...metadataFrom([table], {
+        [QUESTION]: { name: "Amounts", columns: outputColumns(source) },
+      }),
+      keyTypes,
+    };
+    const query = ordersQuery({
+      joins: [
+        {
+          alias: "q",
+          source: { type: "question", questionId: QUESTION },
+          strategy: "left",
+          on: call("=", [col("id"), col("code", { join: "q" })]),
+        },
+      ],
+    });
+    const sides = joinSides(query, 0, { index: 0 }, { metadata });
+    const id = sides?.left[0]?.columns[0],
+      code = sides?.right[0];
+    if (!id || !code) throw Error("missing side");
+    expect(sides?.fits(id, code)).toBe(calculated);
+    const result = resolve(query, metadata);
+    if (calculated) expect(result.diagnostics).toEqual([]);
+    else expect(result.diagnostics[0]?.message).toMatch(/exactly/);
+  }
 });

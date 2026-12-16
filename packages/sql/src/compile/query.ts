@@ -20,6 +20,7 @@ import {
   type ResolvedStage,
   resolveTableExpression,
   type ScopeColumn,
+  underlyingColumn,
 } from "@novi/query";
 import type { Compiled, Dialect, StoredRead, TimeRep } from "../dialect.ts";
 import type { NativeSource } from "../native/columns.ts";
@@ -308,6 +309,11 @@ function freeColumns(stage: ResolvedStage, table: RelationInfo, dialect: Dialect
 const storedField = (field: FieldOrigin) =>
   JSON.stringify([field.datasourceId, field.schema, field.table, field.column]);
 
+// Native outputs have no field origin. Keeping the representation of
+// other projected columns of the same reported type is harmless.
+const projection = (column: QueryColumn) =>
+  column.field ? storedField(column.field) : column.databaseType;
+
 const columnKey = (column: ScopeColumn): string =>
   `${fromKey(column)}\u0001${column.read.type === "table" ? column.read.info.name : column.read.index}`;
 
@@ -341,6 +347,8 @@ export class QueryCompiler {
   private readonly options: StatementOptions;
   /** The select determines which names each native question must supply. */
   readonly native: NativeSource[] = [];
+  /** A CTE also takes precedence over an unqualified table read by the outer query. */
+  readonly tables = new Set<string>();
   private questionReads = 0;
   /** What each part computed once in a select of its own stands for, copied out, in characters. */
   private readonly merged = new Map<Sql, number>();
@@ -374,8 +382,9 @@ export class QueryCompiler {
       for (const join of stage.joins) columnsRead(join.on, references);
       for (const via of stage.via) references.set(columnKey(via.key), via.key);
       for (const column of references.values()) {
-        if (column.read.type === "position" && column.field)
-          this.projectedKeys.add(storedField(column.field));
+        if (column.read.type !== "position") continue;
+        const key = projection(column.read.description);
+        if (key) this.projectedKeys.add(key);
       }
     }
     // Filters of the first stage that move into the saved question it reads.
@@ -434,6 +443,7 @@ export class QueryCompiler {
 
   /** A table, or its rows the row policy allows: `(SELECT * FROM table WHERE policy)`. */
   private table(table: TableSource, relation: RelationInfo, path: string): FromItem {
+    if (table.schema === null) this.tables.add(table.table);
     this.tableReads += 1;
     if (this.tableReads === MAX_TABLE_READS + 1) {
       this.statement.report(
@@ -554,7 +564,7 @@ export class QueryCompiler {
       nested: true,
     });
     const nativeIndex = this.native.length;
-    this.native.push({ id, cte, text, columns, used });
+    this.native.push({ id, cte, text, columns, used, prefix: this.statement.prefix });
     // What the driver said of each column travels with it, so the dialect
     // treats it as it treats a table's column of that type.
     return {
@@ -563,7 +573,7 @@ export class QueryCompiler {
       used,
       nativeIndex,
       columns: columns.map((column, index) => ({
-        alias: `c${index}`,
+        alias: this.statement.name("c", index),
         type: column.baseType,
         ...nativeTime(column, this.statement.dialect),
         databaseType: column.databaseType,
@@ -852,10 +862,13 @@ export class QueryCompiler {
           inner.columns.some((column) => column.nonFinite === true)
         ) {
           const outer = this.statement.alias();
-          const select = inner.columns.map((column) => {
+          const select = inner.columns.flatMap((column) => {
             const reference = sql`${raw(alias)}.${raw(column.alias)}`;
             const value = column.nonFinite === true ? dialect.finite(reference) : reference;
-            return sql`${value} AS ${raw(column.alias)}`;
+            const parts = [sql`${value} AS ${raw(column.alias)}`];
+            // The aggregate guard passes each grouping's stored key on too.
+            if (column.keyAlias) parts.push(sql`${raw(alias)}.${raw(column.keyAlias)}`);
+            return parts;
           });
           grouped = {
             sql: sql`(SELECT ${join(select, ", ")} FROM ${grouped.sql}) AS ${raw(outer)}`,
@@ -887,12 +900,13 @@ export class QueryCompiler {
       if (!found) return { sql: raw("NULL"), type: column.baseType };
       item.used?.add(column.read.index);
       let reference = sql`${raw(item.alias)}.${raw(found.alias)}`;
-      if (item.nativeIndex !== undefined && !found.databaseType && dialect.nativeColumns.checkValue)
+      if (item.nativeIndex !== undefined && dialect.nativeColumns.checkValue)
         reference = dialect.nativeColumns.checkValue(
           reference,
           found.type,
           item.nativeIndex,
           column.read.index,
+          found.databaseType,
         );
       const value = this.subqueryColumn(reference, found);
       if (found.keyAlias) value.keyValue = sql`${raw(item.alias)}.${raw(found.keyAlias)}`;
@@ -917,6 +931,7 @@ export class QueryCompiler {
         key.keyValue ?? storedColumn(key),
         target,
         `stages[${stage.index}]`,
+        via.key.field,
       );
       joins.push(sql`LEFT JOIN ${item.sql} ON ${on}`);
     }
@@ -1045,7 +1060,7 @@ export class QueryCompiler {
       carrier = layers.alias;
     }
 
-    const outputAliases = stage.outputs.map((_, index) => `c${index}`);
+    const outputAliases = stage.outputs.map((_, index) => this.statement.name("c", index));
     const compiled: Compiled[] = [];
     /**
      * An output as the order refers to it: its alias, or its expression
@@ -1162,19 +1177,23 @@ export class QueryCompiler {
     const keyAliases = new Map<number, string>();
     if (!final && this.projectedKeys.size) {
       stage.outputs.forEach(({ column, expr }, i) => {
+        const key = projection(column);
         if (
-          !column.field ||
-          !this.projectedKeys.has(storedField(column.field)) ||
-          expr.kind !== "column"
+          !key ||
+          !this.projectedKeys.has(key) ||
+          column.calculated ||
+          column.unit ||
+          column.binning
         )
           return;
-        const value = compiled[i];
+        const identity = expr.kind === "custom" ? underlyingColumn(expr) : undefined;
+        const value = identity ? reader.column(identity) : compiled[i];
         // A grouped value can carry only a representation with the same
         // equality, such as a UUID behind its canonical text.
-        if (!value || (stage.grouped && !value.storedText?.key)) return;
+        if (!value || (stage.grouped && !value.storedText?.key && !value.keyValue)) return;
         const original = value.keyValue ?? storedColumn(value);
         if (original === value.sql) return;
-        const alias = `k${i}`;
+        const alias = this.statement.name("k", i);
         select.push(sql`${original} AS ${raw(alias)}`);
         extras.push(alias);
         keyAliases.set(i, alias);
@@ -1185,7 +1204,7 @@ export class QueryCompiler {
         if (key.output !== undefined) {
           order.push({ alias: outputAliases[key.output] as string, direction: key.direction });
         } else if (!stage.grouped || key.derived) {
-          const alias = `s${index}`;
+          const alias = this.statement.name("s", index);
           select.push(sql`${key.value} AS ${raw(alias)}`);
           extras.push(alias);
           order.push({ alias, direction: key.direction });
@@ -1271,7 +1290,7 @@ export class QueryCompiler {
         const sorted = complete.map((key, index) => {
           let name = key.output === undefined ? undefined : outputAliases[key.output];
           if (name === undefined) {
-            name = `o${index}`;
+            name = this.statement.name("o", index);
             select.push(sql`${key.value} AS ${raw(name)}`);
           }
           const value = sql`${raw(alias)}.${raw(name)}`;
@@ -1371,13 +1390,13 @@ export class QueryCompiler {
     const inner = values.map((value, index) => {
       const written =
         index < groupings && stored(value) ? (value.stored?.column as Sql) : value.sql;
-      return sql`${written} AS ${raw(`k${index}`)}`;
+      return sql`${written} AS ${raw(this.statement.name("k", index))}`;
     });
     const where = filters.map((filter) => compiler.compile(filter.expr, "condition").sql);
     const body = [sql`SELECT ${join(inner, ", ")}`, sql`FROM ${from}`];
     if (where.length > 0) body.push(sql`WHERE ${join(where, " AND ")}`);
     body.push(sql`GROUP BY ${raw(keys.map((_, index) => String(index + 1)).join(", "))}`);
-    const reference = (index: number) => sql`${raw(alias)}.${raw(`k${index}`)}`;
+    const reference = (index: number) => sql`${raw(alias)}.${raw(this.statement.name("k", index))}`;
     const outer = values.map((value, index): Compiled => {
       if (index >= groupings) {
         return {
@@ -1601,8 +1620,10 @@ export class QueryCompiler {
     ];
     for (const expr of exprs) columnsUsed(expr, used);
     const columns = [...used.values()];
-    const columnAlias = new Map(columns.map((column, index) => [columnKey(column), `a${index}`]));
-    const customAlias = (index: number) => `k${index}`;
+    const columnAlias = new Map(
+      columns.map((column, index) => [columnKey(column), this.statement.name("a", index)]),
+    );
+    const customAlias = (index: number) => this.statement.name("k", index);
 
     // The last select that reads each column and custom column; the stage's
     // own select, after the layers, is `own`.
@@ -1629,6 +1650,14 @@ export class QueryCompiler {
       ...stage.orderBy.map((order) => order.expr),
     ]) {
       readAt(expr, own);
+    }
+    // An identity alias can be computed several selects below its output.
+    for (const { column, expr } of stage.outputs) {
+      const key = projection(column);
+      if (expr.kind === "custom" && key && this.projectedKeys.has(key)) {
+        const source = underlyingColumn(expr);
+        if (source) lastColumn.set(columnKey(source), own);
+      }
     }
     for (const column of start.columns) lastColumn.set(columnKey(column), own);
     /** Whether the select at `level` passes `key` on: a select after it reads it. */

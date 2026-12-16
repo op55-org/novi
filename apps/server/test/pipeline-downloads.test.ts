@@ -115,7 +115,7 @@ describe("a download", () => {
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as Row);
-    expect(rows.map((row) => row.country)).toEqual([world.country]);
+    expect(rows.map((row) => row["Customer → Country"])).toEqual([world.country]);
   });
 
   it("is refused before the file starts, as running it would be", async () => {
@@ -177,6 +177,66 @@ describe("a download", () => {
       `Shipped,${sql("SELECT count(*) AS n FROM orders WHERE status = 'Shipped'")[0]?.n}`,
     ]);
     expect(result.headers.get("content-disposition")).toContain("Orders by status.csv");
+  });
+
+  it("names every draft and card column once by its displayed label", async () => {
+    const { admin } = world.clients;
+    const query = world.native('SELECT 20 AS x, 10 AS x, 150 AS x_2, 12 AS ""');
+    const collectionId = world.ids.shared;
+    const question = await admin.ok(questionRoutes.create, {
+      body: { name: "Amounts", collectionId, query },
+    });
+    const board = await admin.ok(dashboardRoutes.create, {
+      body: { name: "Amounts", collectionId },
+    });
+    const cardId = newId();
+    await admin.ok(dashboardRoutes.save, {
+      params: { id: board.id },
+      body: {
+        revision: board.revision,
+        name: "Amounts",
+        description: null,
+        parameters: [],
+        tabs: [],
+        cards: [
+          {
+            id: cardId,
+            tabId: null,
+            kind: "question",
+            questionId: question.id,
+            x: 0,
+            y: 0,
+            w: 4,
+            h: 4,
+          },
+        ],
+      },
+    });
+    for (const format of ["csv", "jsonl"]) {
+      const draft = await download(admin, runRoutes.downloadAdHoc, { body: { query, format } });
+      const card = await download(admin, runRoutes.downloadCard, {
+        params: { id: board.id, cardId },
+        body: { format, ...(await cardAt(board.id, cardId)) },
+      });
+      for (const file of [draft, card]) {
+        expect(file.status).toBe(200);
+        expect
+          .soft(file.body.trim())
+          .toBe(
+            format === "csv"
+              ? "x,x_3,x_2,column_4\r\n20,10,150,12"
+              : '{"x":20,"x_3":10,"x_2":150,"column_4":12}',
+          );
+      }
+    }
+  });
+
+  it("keeps CSV headers distinct even after protecting a spreadsheet from formulas", async () => {
+    const query = world.native(`SELECT 1 AS "=x",2 AS "'=x",3 AS "'=x_2"`);
+    const csv = await download(world.clients.admin, runRoutes.downloadAdHoc, {
+      body: { query, format: "csv" },
+    });
+    expect(csvLines(csv.body)).toEqual(["'=x,'=x_3,'=x_2", "1,2,3"]);
   });
 
   it("stops at its own row limit", async () => {
@@ -277,7 +337,7 @@ describe("a download in the order on screen", () => {
     const countries = regional.body
       .trim()
       .split("\n")
-      .map((line) => (JSON.parse(line) as Row).country);
+      .map((line) => (JSON.parse(line) as Row)["Customer → Country"]);
     expect(countries).toEqual([world.country]);
   });
 

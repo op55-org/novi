@@ -205,7 +205,7 @@ forEachDialect(
           [
             'SELECT DATE_TRUNC(\'month\', (t0."created_at" AT TIME ZONE CAST($1 AS text))) AS c0, t1."category" AS c1, SUM(t0."total") AS c2',
             'FROM "public"."orders" AS t0',
-            'LEFT JOIN "public"."products" AS t1 ON t0."product_id" = t1."id"',
+            `LEFT JOIN "public"."products" AS t1 ON (t0."product_id" = t1."id" AND CASE WHEN pg_catalog.pg_typeof((NULL::"public"."orders")."product_id") IN ('pg_catalog.int2'::regtype, 'pg_catalog.int4'::regtype, 'pg_catalog.int8'::regtype) AND pg_catalog.pg_typeof(t1."id") IN ('pg_catalog.int2'::regtype, 'pg_catalog.int4'::regtype, 'pg_catalog.int8'::regtype) THEN t1."id" IS NOT NULL ELSE FALSE END)`,
             'WHERE (t0."status" = CAST($2 AS text)) AND ((t0."created_at" >= CAST($3 AS timestamptz)))',
             "GROUP BY 1, 2",
             // Groups that tie on the sum are told apart by the groupings.

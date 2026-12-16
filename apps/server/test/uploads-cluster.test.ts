@@ -3,10 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { uploadedFiles } from "@novi/connectors";
 import {
+  ADMIN_GROUP_ID,
   authRoutes,
   call,
   col,
+  dashboardRoutes,
   EVERYONE_GROUP_ID,
+  newId,
   publicLinkRoutes,
   type Query,
   questionRoutes,
@@ -20,12 +23,54 @@ import {
 } from "@novi/core";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { jobs as queue } from "../src/db/schema.ts";
+import { memberships, publicLinks, jobs as queue, users } from "../src/db/schema.ts";
 import { syncedEngine } from "../src/engines.ts";
 import { CLUSTER_DATABASES, type Cluster, type Person, startCluster } from "./support/cluster.ts";
+import { documentOf } from "./support/dashboards.ts";
 import { answer, makeLink, sharing } from "./support/public-links.ts";
 import { runResult } from "./support/sample-world.ts";
 import { ORIGIN, TestClient } from "./support/server.ts";
+
+async function boardWithChoices(admin: TestClient, questionId: string, fixed = false) {
+  const { id } = await admin.ok(dashboardRoutes.create, {
+    body: { name: "Private filter", collectionId: ROOT_COLLECTION_ID },
+  });
+  const params = { id };
+  const doc = documentOf(await admin.ok(dashboardRoutes.get, { params }));
+  await admin.ok(dashboardRoutes.save, {
+    params,
+    body: {
+      ...doc,
+      parameters: [
+        {
+          id: "where",
+          slug: "where",
+          name: "Region",
+          type: "text",
+          values: fixed
+            ? { source: "list", options: [{ value: "Preset" }] }
+            : { source: "targets" },
+        },
+      ],
+      cards: [
+        {
+          id: newId(),
+          kind: "question",
+          questionId,
+          tabId: null,
+          x: 0,
+          y: 0,
+          w: 10,
+          h: 5,
+          wiring: [
+            { parameterId: "where", target: { type: "column", stage: 0, column: col("region") } },
+          ],
+        },
+      ],
+    },
+  });
+  return id;
+}
 
 describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
   let c: Cluster;
@@ -131,9 +176,13 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
     });
   }
 
-  async function prepare(n: number, target?: UploadStatus["target"], person: Person = "admin") {
+  async function prepare(
+    n: number,
+    target?: UploadStatus["target"],
+    person: Person = "admin",
+    body = "region,n\nNorth," + n,
+  ) {
     const client = c.client(0, person);
-    const body = "region,n\nNorth," + n;
     const { id } = await client.ok(routes.begin, {
       body: { size: body.length, fileName: "a.csv", ...(target ? { target } : {}) },
     });
@@ -141,10 +190,11 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
     const sent = await sendPart(1, id, body, person);
     expect(sent?.status).toBe(200);
     await client.ok(routes.finish, { params });
-    const { token } = await client.ok(routes.preview, { params, body: { header: true } });
+    const { token, impact } = await client.ok(routes.preview, { params, body: { header: true } });
     return {
       id,
       n,
+      impact,
       confirm: (index: number, name: string) =>
         c.client(index, person).call(routes.confirm, { params, body: { name, token } }),
     };
@@ -269,7 +319,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
     const possible = await makeLink(admin, { kind: "question", id: named.id });
     const check = await preview("admin", "n\n7");
     expect(check.impact.links?.broken.references).toEqual([explicit.reference]);
-    expect(check.impact.links?.atRisk?.references).toEqual([sqlLink.reference]);
+    expect(check.impact.links?.atRisk?.references).toEqual([sqlLink.reference, possible.reference]);
     expect(check.impact.links?.uncertain.references).toEqual([possible.reference]);
     await admin.ok(routes.discard, { params: check.params });
     const gain = await preview("analyst", "region,n,internal_note\nSouth,4,secret");
@@ -512,17 +562,8 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
       ["lost", "region\nWest", "West", null, "FBFFRRRR-", [], [], ["n"]],
       ["returns", "region,n\nWest,95", "West", 95, "----RRRR-", ["n"], [], []],
       ["renamed", "branch,n\nSouth,8", "South", 8, "---------", ["region"], [], []],
-      [
-        "alias",
-        "region,n,extra,private_note\nEast,4,6,new",
-        "East",
-        4,
-        "-------R-",
-        [],
-        ["private_note"],
-        [],
-      ],
-      ["all replaced", "other\nNorth", null, null, "BBBBRRRR-", [], ["other"], ["region", "n"]],
+      ["alias", "region,n,extra,private_note\nEast,4,6,new", "East", 4, "-------R-", [], [], []],
+      ["all replaced", "other\nNorth", null, null, "BBBBRRRR-", [], [], ["region", "n"]],
     ] as const;
     let revision = 1;
     for (const [step, body, region, n, states, shown, privateNames, gone] of steps) {
@@ -568,8 +609,13 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
             shown,
             private: privateNames,
             gone,
-            possible: step === "alias" ? ["extra"] : [],
-            possibleGone: step === "all replaced" ? ["extra"] : [],
+            possible:
+              step === "alias"
+                ? ["extra", "private_note"]
+                : step === "all replaced"
+                  ? ["other"]
+                  : [],
+            possibleGone: step === "all replaced" ? ["extra", "private_note"] : [],
           },
         });
         for (const [letter, key] of [
@@ -628,5 +674,348 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
           .toEqual(unavailable ? "This question cannot be shown." : expected);
       }
     }
+    for (const link of links)
+      await admin.ok(publicLinkRoutes.stop, { params: { id: link.id }, body: { linkRevision: 1 } });
   }, 120000);
+  it("checks each publisher in either order in the list and file impact", async () => {
+    const admin = c.client(0, "admin"),
+      other = c.client(1, "emea");
+    const userId = (await other.me()).user.id;
+    await sharing(admin);
+    const name = "Membership";
+    const made = await prepare(2);
+    expect((await made.confirm(0, name)).status).toBe(200);
+    await jobs();
+    const table = (await admin.ok(routes.mine, { query: {} })).tables.find((t) => t.name === name);
+    const { source } = await admin.ok(routes.permissions, {});
+    if (!table || !source) throw Error("Missing upload");
+    const { id } = await admin.ok(questionRoutes.create, {
+      body: {
+        name,
+        collectionId: ROOT_COLLECTION_ID,
+        query: {
+          version: 1,
+          type: "structured",
+          datasourceId: source,
+          source: { type: "table", schema: null, table: name },
+          stages: [{}],
+        },
+      },
+    });
+    const target = { kind: "question" as const, id };
+    for (const first of [true, false]) {
+      await c.db
+        .insert(memberships)
+        .values({ groupId: ADMIN_GROUP_ID, userId, origin: "manual", createdAt: new Date() });
+      const one = await makeLink(first ? other : admin, target);
+      const two = await makeLink(first ? admin : other, target);
+      const [suspended, live] = first ? [one, two] : [two, one];
+      const check = async (state: "deactivated" | "demoted") => {
+        const { links } = await admin.ok(publicLinkRoutes.list, { query: target });
+        expect
+          .soft(links.map((l) => [l.id, l.state]))
+          .toEqual([two, one].map((l) => [l.id, l === suspended ? state : "works"]));
+        const notice = await admin.ok(routes.manage, { params: { id: table.id } });
+        expect.soft(notice?.impact.links).toMatchObject({ count: 1, references: [live.reference] });
+      };
+      await c.db.update(users).set({ active: false }).where(eq(users.id, userId));
+      await check("deactivated");
+      await c.db.update(users).set({ active: true }).where(eq(users.id, userId));
+      await c.db
+        .delete(memberships)
+        .where(and(eq(memberships.userId, userId), eq(memberships.groupId, ADMIN_GROUP_ID)));
+      await check("demoted");
+      for (const link of [one, two])
+        await admin.ok(publicLinkRoutes.stop, {
+          params: { id: link.id },
+          body: { linkRevision: 1 },
+        });
+    }
+  }, 60000);
+
+  it("compares the sender and manager warnings with joined, calculated, filter and computed SQL values", async () => {
+    const admin = c.client(0, "admin"),
+      sender = c.client(1, "analyst");
+    await sharing(admin);
+    const name = "Schedules";
+    for (const [title, body] of [
+      [name, "id,region\n1,North"],
+      ["Flights", "id,city\n1,Local"],
+    ] as const) {
+      const made = await prepare(1, null, "analyst", body);
+      expect((await made.confirm(1, title)).status).toBe(200);
+      await jobs();
+    }
+    const table = (await sender.ok(routes.mine, { query: {} })).tables.find((t) => t.name === name);
+    const { source } = await admin.ok(routes.permissions, {});
+    const host = c.servers[0];
+    if (!table || !source || !host) throw Error("Missing uploaded table");
+    expect(table.canQuery).toBe(false);
+    const guest = new TestClient(host.novi);
+    const base: StructuredQuery = {
+      version: 1,
+      type: "structured",
+      datasourceId: source,
+      source: { type: "table", schema: null, table: name },
+      stages: [{}],
+    };
+    const create = async (query: Query) =>
+      (
+        await admin.ok(questionRoutes.create, {
+          body: { name: "Private itinerary", collectionId: ROOT_COLLECTION_ID, query },
+        })
+      ).id;
+    const joined = (left: string): StructuredQuery => ({
+      ...base,
+      source: { type: "table", schema: null, table: left },
+      stages: [
+        {
+          joins: [
+            {
+              source: base.source,
+              alias: "routes",
+              strategy: "left",
+              on: call("=", [col("id"), col("id", { join: "routes" })]),
+            },
+          ],
+        },
+      ],
+    });
+    const calculated = await create({
+      ...base,
+      stages: [
+        { fields: [col("id")], custom: [{ name: "label", expr: call("lower", [col("region")]) }] },
+      ],
+    });
+    const ids = {
+      joined: await create(joined("Flights")),
+      self: await create(joined(name)),
+      expression: await create({
+        ...base,
+        source: { type: "question", questionId: calculated },
+        stages: [{ fields: [col("label")] }],
+      }),
+      renamed: await create({
+        ...base,
+        stages: [{ breakouts: [{ name: "destination", expr: col("region") }] }],
+      }),
+      filter: await create({ ...base, stages: [{ fields: [col("id")] }] }),
+      sql: await create({
+        version: 1,
+        datasourceId: source,
+        type: "native",
+        language: "sql",
+        text: "select region as destination from query_table('Sched'||'ules')",
+        tags: [],
+      }),
+    };
+    const boards = {
+      filter: await boardWithChoices(admin, ids.filter),
+      fixed: await boardWithChoices(admin, ids.filter, true),
+    };
+    let revision = 1;
+    for (const kind of [
+      "joined",
+      "self",
+      "expression",
+      "renamed",
+      "filter",
+      "fixed",
+      "sql",
+    ] as const) {
+      const filter = kind === "filter" || kind === "fixed";
+      const link = await makeLink(
+        admin,
+        filter ? { kind: "dashboard", id: boards[kind] } : { kind: "question", id: ids[kind] },
+      );
+      const { publicationId, cards } = await guest.ok(visitorRoutes.page, {}, link.options);
+      const cardId = cards[0]?.id ?? "";
+      const joined = kind === "joined" || kind === "self";
+      const sql = kind === "sql";
+      const outputs =
+        kind === "expression"
+          ? ["label"]
+          : kind === "renamed"
+            ? ["destination"]
+            : kind === "self"
+              ? ["region", "routes__region"]
+              : ["routes__region"];
+      for (const [step, body, value] of [
+        ["drop", "id\n1", null],
+        ["return", "id,region\n1,York", "York"],
+        ["reuse", "id,place\n1,Bath", "Bath"],
+      ] as const) {
+        const lost = step === "drop";
+        const label = `${kind} ${step}`;
+        for (const person of ["admin", "analyst"] as const) {
+          const manager = person === "admin",
+            client = manager ? admin : sender;
+          const { id } = await client.ok(routes.begin, {
+            body: {
+              fileName: "Data.csv",
+              size: body.length,
+              target: { mode: "replace", id: table.id, revision },
+            },
+          });
+          const params = { id };
+          expect((await sendPart(manager ? 0 : 1, id, body, person))?.status).toBe(200);
+          await client.ok(routes.finish, { params });
+          const { impact, token } = await client.ok(routes.preview, {
+            params,
+            body: {
+              header: true,
+              ...(step === "reuse" ? { columns: [{}, { name: "region" }] } : {}),
+            },
+          });
+          const links = impact.links;
+          const show = !lost && !sql && !filter;
+          expect.soft(links, label).toMatchObject({
+            count: 1,
+            references: manager ? [link.reference] : [],
+            broken: { count: +(lost && !joined && !sql && !filter) },
+            filters: { count: +(lost && filter) },
+            fewer: { count: +(lost && joined) },
+            uncertain: { count: +sql },
+            atRisk: { count: +(sql && lost) },
+            columns: {
+              shown: show ? ["region"] : [],
+              choices: kind === "filter" && !lost ? ["region"] : [],
+              possible: sql && !lost ? ["region"] : [],
+              private: kind === "fixed" && step === "return" ? ["region"] : [],
+              gone: lost && !sql && !filter ? ["region"] : [],
+            },
+          });
+          if (manager && show)
+            expect
+              .soft(links?.exposures, label)
+              .toEqual([{ reference: link.reference, field: "region", outputs }]);
+          if (manager && lost && joined)
+            expect
+              .soft(links?.losses, label)
+              .toEqual([{ reference: link.reference, columns: outputs }]);
+          if (!manager) {
+            expect
+              .soft(JSON.stringify(impact), label)
+              .not.toMatch(
+                /routes__region|Private itinerary|destination|Private filter|L[0-9A-Z]{7}/,
+              );
+            expect.soft(links?.exposures ?? []).toEqual([]);
+          }
+          if (manager) await client.ok(routes.discard, { params });
+          else await client.ok(routes.confirm, { params, body: { token, name } });
+        }
+        await jobs();
+        revision++;
+        const actual = await answer(guest, link, publicationId, cardId);
+        if (filter) {
+          expect.soft(actual, label).toMatchObject({ data: [[1]] });
+          const choices = await guest.call(
+            visitorRoutes.values,
+            { body: { publicationId, filterId: "where", parameters: {} } },
+            link.options,
+          );
+          if (kind === "fixed")
+            expect.soft(choices.body, label).toMatchObject({ values: [{ value: "Preset" }] });
+          else if (lost) expect.soft(choices.status).toBe(503);
+          else expect.soft(choices.body, label).toMatchObject({ values: [{ value }] });
+        } else if (lost && !joined)
+          expect.soft(actual, label).toBe("This question cannot be shown.");
+        else {
+          if (typeof actual === "string") throw Error(`${label} ${actual}`);
+          for (const output of sql ? ["destination"] : outputs) {
+            const index = actual.columns.findIndex((c) => c.name === output);
+            expect.soft(index >= 0, label).toBe(!lost);
+            if (value)
+              expect
+                .soft(actual.data[index], label)
+                .toEqual([kind === "expression" ? value.toLowerCase() : value]);
+          }
+        }
+      }
+      await admin.ok(publicLinkRoutes.stop, { params: { id: link.id }, body: { linkRevision: 1 } });
+    }
+  }, 120000);
+  it("does not promise privacy when one field returns before the question can answer again", async () => {
+    const admin = c.client(0, "admin");
+    await sharing(admin);
+    const name = "Depots";
+    const made = await prepare(1);
+    expect((await made.confirm(0, name)).status).toBe(200);
+    await jobs();
+    const table = (await admin.ok(routes.mine, { query: {} })).tables.find((t) => t.name === name);
+    const { source } = await admin.ok(routes.permissions, {});
+    const host = c.servers[0];
+    if (!table || !source || !host) throw Error("Missing upload");
+    const { id } = await admin.ok(questionRoutes.create, {
+      body: {
+        name,
+        collectionId: ROOT_COLLECTION_ID,
+        query: {
+          version: 1,
+          type: "structured",
+          datasourceId: source,
+          source: { type: "table", schema: null, table: name },
+          stages: [{ fields: [col("region"), col("n")] }],
+        },
+      },
+    });
+    const link = await makeLink(admin, { kind: "question", id });
+    const guest = new TestClient(host.novi);
+    const { publicationId } = await guest.ok(visitorRoutes.page, {}, link.options);
+    const visit = () => answer(guest, link, publicationId, publicationId);
+    const replace = async (revision: number, body: string) => {
+      const draft = await prepare(0, { id: table.id, revision, mode: "replace" }, "admin", body);
+      expect((await draft.confirm(1, name)).status).toBe(200);
+      await jobs();
+      return draft.impact.links?.columns;
+    };
+    await replace(1, "other\nHere");
+    expect(await visit()).toBe("This question cannot be shown.");
+    const partial = await replace(2, "region,notes\nWest,Private");
+    expect.soft(partial).toMatchObject({ possible: ["region"], private: ["notes"] });
+    expect(await visit()).toBe("This question cannot be shown.");
+    await replace(3, "region,n\nWest,9");
+    expect(await visit()).toMatchObject({ data: [["West"], [9]] });
+    await admin.ok(publicLinkRoutes.stop, { params: { id: link.id }, body: { linkRevision: 1 } });
+  }, 60000);
+  it("does not count a builder the visitor already refuses for an unapproved output as a loss", async () => {
+    const admin = c.client(0, "admin");
+    await sharing(admin);
+    const made = await prepare(2);
+    const name = "Narrow";
+    expect((await made.confirm(0, name)).status).toBe(200);
+    await jobs();
+    const table = (await admin.ok(routes.mine, { query: {} })).tables.find((t) => t.name === name);
+    const { source } = await admin.ok(routes.permissions, {});
+    const host = c.servers[0];
+    if (!table || !source || !host) throw Error("Missing upload");
+    const { id } = await admin.ok(questionRoutes.create, {
+      body: {
+        name,
+        collectionId: ROOT_COLLECTION_ID,
+        query: {
+          type: "structured",
+          version: 1,
+          datasourceId: source,
+          source: { type: "table", schema: null, table: name },
+          stages: [{}],
+        },
+      },
+    });
+    const link = await makeLink(admin, { kind: "question", id });
+    const address = eq(publicLinks.id, link.id);
+    const [row] = await c.db.select({ copy: publicLinks.copy }).from(publicLinks).where(address);
+    if (row?.copy.version !== 2) throw Error("Missing publication");
+    // Model a stored projection narrower than the builder's expansion.
+    row.copy.outputs[id] = ["n"];
+    await c.db.update(publicLinks).set({ copy: row.copy }).where(address);
+    const guest = new TestClient(host.novi);
+    const { publicationId } = await guest.ok(visitorRoutes.page, {}, link.options);
+    expect(await answer(guest, link, publicationId, publicationId)).toBe(
+      "This question cannot be shown.",
+    );
+    const remove = await admin.ok(routes.manage, { params: { id: table.id } });
+    expect(remove?.impact.links).toMatchObject({ broken: { count: 0 }, columns: { gone: [] } });
+    await admin.ok(publicLinkRoutes.stop, { params: { id: link.id }, body: { linkRevision: 1 } });
+  }, 30000);
 });

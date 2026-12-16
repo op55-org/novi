@@ -110,7 +110,12 @@ export function joinSides(
   if (!right) return undefined;
   return {
     alias,
-    fits: (a, b) => joinFits(a, b, resolved.keyTypes),
+    fits: (a, b) =>
+      joinFits(
+        a,
+        b,
+        resolved.stages[stage]?.joins[index]?.combined ? undefined : resolved.keyTypes,
+      ),
     left: groups.filter((group) => group !== right),
     right: right.columns,
     joined: right.displayName,

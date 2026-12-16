@@ -148,13 +148,14 @@ forEachEngine(({ engines, descriptor, it: each }) => {
     it("never matches a value that is not finite", async () => {
       for (const engine of engines) {
         await createJoined(engine);
-        const compiled = compile(
-          resolve(joinQuery(engine), metadataFrom(joinedRelations(engine)), {
-            keyTypes: engine.dialect.keyTypes,
-          }),
-          engine.dialect,
-          { reportTimeZone: "UTC", weekStart: 1 },
-        );
+        const resolved = resolve(joinQuery(engine), metadataFrom(joinedRelations(engine)), {
+          keyTypes: engine.dialect.keyTypes,
+        });
+        if (!descriptor.keys.doubles) {
+          expect(resolved.diagnostics[0]?.message).toMatch(/cannot be matched exactly/);
+          continue;
+        }
+        const compiled = compile(resolved, engine.dialect, { reportTimeZone: "UTC", weekStart: 1 });
         const zones = { reportTimeZone: "UTC", sourceTimeZone: "UTC" };
         const rows = await run(engine, compiled.request, compiled.decoding, zones);
         // Each fact matches its one key; the infinities and not a number match nothing.

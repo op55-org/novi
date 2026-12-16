@@ -238,7 +238,22 @@ export const INFLUXDB: EngineDescriptor = {
   schema: null,
   instances: [{ name: "influxdb", open: () => openInfluxdb() }],
   // Its tables hold one timestamp, `time`: other times are text, as SQLite keeps them.
-  keys: { requiredTime: "time", numbers: "signed", text: (a, b) => `${a} = ${b}` },
+  keys: {
+    catalog: (engine, table) =>
+      engine.raw(
+        "SELECT column_name,data_type FROM information_schema.columns WHERE table_schema=$1 AND table_name=$2",
+        ["iox", engine.dialect.quoteIdentifier(table).slice(1, -1)],
+      ),
+    spellings: [
+      ["datetime", "Timestamp(ns, UTC)", "Timestamp(ns, UTC)"],
+      ["datetime", null, "Timestamp(us)"],
+      ["string", null, "LargeUtf8"],
+    ],
+    changedGroups: ["Timestamp(ns)"],
+    requiredTime: "time",
+    numbers: "signed",
+    text: (a, b) => `${a} = ${b}`,
+  },
   types: {
     integer: "Int64",
     bigint: "Int64",

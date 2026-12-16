@@ -541,7 +541,7 @@ export class FakeBrowserNovi {
       description: null,
       collectionId: row.collectionId,
       parameters: this.reports.parameters.get(row.id) ?? [],
-      tabs: [],
+      tabs: this.reports.tabs.get(row.id) ?? [],
       cards: [],
       questions: [],
       revision: row.revision,
@@ -619,6 +619,10 @@ export class FakeBrowserNovi {
       /^\/api\/v1\/dashboards\/[^/]+\/parameters\/.+\/values$/.test(path)
     )
       return this.reports.answer(this, { method, path, query, body });
+    if (path === "/api/v1/channels" && method === "GET")
+      return this.people.get(this.signedIn ?? "")?.isAdmin
+        ? ok([])
+        : refuse(403, "forbidden", "Admin only.");
     const route = `${method} ${path}`;
     if (route === "GET /api/v1/auth/status") {
       return ok({

@@ -7,7 +7,7 @@ import {
   widenedArithmetic,
 } from "../compile/functions.ts";
 import type { Compiled, Dialect, FunctionWriter, StoredRead, StoredText } from "../dialect.ts";
-import { join, param, raw, type Sql, sql } from "../sql.ts";
+import { ident, join, param, raw, type Sql, sql } from "../sql.ts";
 import {
   dateTrunc,
   doubleDivide,
@@ -402,16 +402,50 @@ export const postgres: Dialect = {
     { baseType: "date", pattern: "date", group: "day" },
     { baseType: "boolean", pattern: "bool|boolean", group: "flag" },
   ],
+  // Check numeric promotions against the bound types. The table's row
+  // type gives the referencing column's type without reading a row. The
+  // condition then depends only on the target, so a left join can still
+  // merge in index order. A native output has its own run-time check.
+  keyGuard(left, right, field, key, origin) {
+    const numeric = (column: Sql, kind: typeof field.baseType) => {
+      switch (kind) {
+        case "integer":
+          return sql`pg_catalog.pg_typeof(${column}) IN ('pg_catalog.int2'::regtype, 'pg_catalog.int4'::regtype, 'pg_catalog.int8'::regtype)`;
+        case "decimal":
+          return sql`pg_catalog.pg_typeof(${column}) = 'pg_catalog.numeric'::regtype`;
+        case "float":
+          return sql`pg_catalog.pg_typeof(${column}) = 'pg_catalog.float8'::regtype`;
+        default:
+          return undefined;
+      }
+    };
+    const b = numeric(right, key.baseType);
+    if (!b) return;
+    // A conversion between integer and numeric can require a hash join.
+    // A single filter referencing both inputs checks just the matching
+    // candidates instead of every row of a large target.
+    if (field.baseType !== key.baseType) {
+      const a = numeric(left, field.baseType);
+      return a ? sql`CASE WHEN ${a} AND ${b} THEN TRUE ELSE FALSE END` : undefined;
+    }
+    const ref = origin?.schema
+      ? sql`(NULL::${ident(origin.schema)}.${ident(origin.table)}).${ident(origin.column)}`
+      : left;
+    const a = numeric(ref, field.baseType);
+    return a ? sql`CASE WHEN ${a} AND ${b} THEN ${right} IS NOT NULL ELSE FALSE END` : undefined;
+  },
   // PostgreSQL promotes the integer to numeric even when it is the indexed
   // side. Cast only values the integer can hold, on the referencing side.
-  keyEquality: (left, right, field, key) =>
-    field === "decimal" && key === "integer"
-      ? sql`CASE WHEN ${left} BETWEEN -9223372036854775808 AND 9223372036854775807 AND TRUNC(${left}) = ${left} THEN CAST(${left} AS BIGINT) END = ${right}`
-      : undefined,
-  // The first predicate serves an index under the database default. The
-  // second requires the very same bytes, even on a case-folding column.
-  keyText: (field, key) =>
-    sql`(${field} COLLATE "default" = ${key} AND ${field} COLLATE "C" = ${key})`,
+  keyEquality: (left, right, field, key) => {
+    if (field === "decimal" && key === "integer")
+      return sql`CASE WHEN ${left} BETWEEN -9223372036854775808 AND 9223372036854775807 AND TRUNC(${left}) = ${left} THEN CAST(${left} AS BIGINT) END = ${right}`;
+    if (field === "datetime") return sql`((${left} = ${right}) AND ISFINITE(${right}))`;
+    return undefined;
+  },
+  // All predefined collations are deterministic (Collation Support,
+  // Nondeterministic Collations). Explicit default overrides both columns'
+  // own orders, breaks ties by bytes and serves a default B-tree.
+  keyText: (field, key) => sql`${field} COLLATE "pg_catalog"."default" = ${key}`,
   textOrderTotal: true,
   // "C" compares bytes, past `citext`'s folding and a nondeterministic collation's equality, once
   // the value is text: which drops a `char(n)`'s trailing blanks, so a place holds the text.

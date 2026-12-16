@@ -68,6 +68,8 @@ import { exactProduct, exactResults, exactSum, exactTotal } from "./mysql-exact.
 
 /** What differs between the products this module writes for. */
 export interface MysqlProduct {
+  /** Stored comparisons established for this product, besides flags and bytes. */
+  keyTypes: Dialect["keyTypes"];
   id: string;
   displayName: string;
   /** Whether text matches a regular expression (as `regex` writes it), with case. */
@@ -165,7 +167,7 @@ const TEXT_TYPE =
  * exactly when its characters are: MariaDB's `_nopad_bin` collations and
  * MySQL's `utf8mb4_0900_bin`. Other `_bin` collations ignore trailing spaces.
  */
-const NO_PAD_BINARY = /(?:_nopad_bin|^utf8mb4_0900_bin)$/i;
+const NO_PAD_BINARY = /_nopad_bin$/i;
 
 /** The types that hold a calendar day, which the server may hold with no day named. */
 const DATE_TYPE = /^(?:date|datetime|timestamp)\b/i;
@@ -734,30 +736,27 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     offset: offsetClause,
     // Its collations set case, accents, and trailing blanks aside.
     keyTypes: [
+      ...product.keyTypes,
       {
-        baseType: "integer",
-        pattern: "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))?(?: unsigned)?",
-        group: "number",
-      },
-      { baseType: "decimal", pattern: "decimal\\(\\d+,\\s*\\d+\\)(?: unsigned)?", group: "number" },
-      {
-        baseType: "string",
-        pattern:
-          "(?:varchar\\(\\d+\\)|(?:tiny|medium|long)?text)(?: character set \\w+ collate \\w+)?",
-        group: "text",
-        text: true,
-      },
-      { baseType: "boolean", pattern: "tinyint\\(1\\)|bit\\(1\\)", group: "same", identical: true },
-      { baseType: "date", pattern: "date", group: "day" },
-      {
-        baseType: "datetime",
-        pattern: "(?:timestamp|datetime)(?:\\(\\d\\))?",
+        baseType: "boolean",
+        pattern: "tinyint\\(1\\)",
         group: "same",
         identical: true,
+        losesKeyOnGrouping: true,
       },
-      { baseType: "time", pattern: "time(?:\\(\\d\\))?", group: "time" },
+      { baseType: "boolean", pattern: "bit\\(1\\)", group: "same", identical: true },
       { baseType: "binary", pattern: "varbinary\\(\\d+\\)", group: "bytes" },
     ],
+    keyText: (left, right, a, b) => {
+      const exact = sql`CAST(CONVERT(${left} USING utf8mb4) AS BINARY) = CAST(CONVERT(${right} USING utf8mb4) AS BINARY)`;
+      // Only a known common order can bind the bare equality. In UTF-8
+      // conversion to utf8mb4 preserves each character, so byte equality
+      // implies equality under even a folding or padding order.
+      const order = (type: string) =>
+        / character set (?:utf8mb[34]|utf8) collate \w+$/i.exec(type)?.[0].toLowerCase();
+      const common = order(a);
+      return common && common === order(b) ? sql`(${left} = ${right} AND ${exact})` : exact;
+    },
     textOrderTotal: false,
     // A binary string compares by its bytes, trailing blanks too (no collation pads it), once the
     // text is in one character set whatever the column's.

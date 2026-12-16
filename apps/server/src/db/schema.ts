@@ -19,7 +19,6 @@ import {
   publicationSchema,
   querySchema,
   ROOT_COLLECTION_ID,
-  resultColumnsSchema,
   SYNC_STATUSES,
   subscriptionSpec,
   syncProgressSchema,
@@ -55,6 +54,7 @@ import {
   foundTableSchema,
   jsonObjectSchema,
 } from "./documents.ts";
+import { storedColumnsSchema } from "./result-columns.ts";
 
 /**
  * The application database: one PostgreSQL schema for both modes (PGlite in
@@ -856,7 +856,7 @@ export const questions = pgTable(
     depth: integer("depth"),
     visualization: document(visualizationSchema, "visualization")("visualization").notNull(),
     resultColumns: document(
-      resultColumnsSchema,
+      storedColumnsSchema,
       "list of result columns",
     )("result_columns").notNull(),
     revision: integer("revision").notNull().default(1),

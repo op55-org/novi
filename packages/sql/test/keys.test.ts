@@ -1,11 +1,36 @@
-import { type BaseType, call, col, metadataFrom, type Stage } from "@novi/core";
-import { keyMatch, outputColumns, resolve, scope } from "@novi/query";
+import {
+  type BaseType,
+  call,
+  col,
+  lit,
+  metadataFrom,
+  type Stage,
+  TABLE_VIEW_VERSION,
+  type ViewWindow,
+} from "@novi/core";
+import {
+  isViewRefusal,
+  keyMatch,
+  outputColumns,
+  type ResolvedQuery,
+  resolve,
+  scope,
+  VIEW_SOURCE,
+  windowQuery,
+  windowResolveOptions,
+} from "@novi/query";
 import { it as dialectTest, expect } from "vitest";
-import { compile, type SqlParam, tryCompile } from "../src/index.ts";
+import {
+  compile,
+  type NestedQuestion,
+  type SqlParam,
+  tryCompile,
+  viewEngine,
+} from "../src/index.ts";
 import { LOUD_UUID } from "./engines/common.ts";
 import { type ColumnTypes, isLacking } from "./engines/descriptor.ts";
-import { type EngineDescriptor, forEachDialect, forEachEngine } from "./engines.ts";
-import { tableQuery } from "./fixtures.ts";
+import { type Engine, type EngineDescriptor, forEachDialect, forEachEngine } from "./engines.ts";
+import { DATASOURCE, tableQuery } from "./fixtures.ts";
 import { info } from "./text-columns.ts";
 
 /** Each type the engine's fixtures introduce needs an explicit decision. */
@@ -124,12 +149,37 @@ function cases(d: EngineDescriptor) {
       add(fine.type, "datetime", fine.type, [midnight, value]);
     }
   }
-  const values = { time: "12:00:00", binary: "a", unknown: "1 day", json: "{}" };
+  const values = { date: day, time: "12:00:00", binary: "a", unknown: "1 day", json: "{}" };
   for (const base of Object.keys(values) as (keyof typeof values)[]) {
     const type = d.keys.other?.[base];
-    if (type) add(type, base, base === "time" || base === "binary" ? base : null, [values[base]]);
+    if (type)
+      add(type, base, base === "time" || base === "binary" || base === "date" ? base : null, [
+        values[base],
+      ]);
   }
+  for (const row of rows)
+    if (d.keys.none || d.keys.refused?.includes(row.base) || d.keys.refused?.includes(row.type))
+      row.group = null;
   return rows;
+}
+
+// These examples come from the fixtures and the drivers, never from the
+// patterns under test. A widened pattern must still refuse every exclusion.
+function reported(d: EngineDescriptor, rows: KeyCase[]) {
+  const names = rows.flatMap(({ base, group, type }) =>
+    [type, d.nullable(type)].map((type) => ({ base, group, type })),
+  );
+  for (const [base, group, ...types] of d.keys.spellings ?? [])
+    for (const type of types) names.push({ base, group: d.keys.none ? null : group, type });
+  return names;
+}
+
+// The live type proof follows the stored equality; key-values exercises
+// it across a change of physical type.
+function comparison(sql: string) {
+  const on = sql.split(" ON ").pop() ?? "";
+  const guard = on.search(/ AND (?:CASE WHEN pg_catalog.pg_typeof|\(typeof\()/);
+  return guard < 0 ? on : on.slice(1, guard);
 }
 
 forEachDialect((d) => {
@@ -146,8 +196,9 @@ forEachDialect((d) => {
         expect(covered, `Add a stored column for ${rule.pattern}`).toBe(true);
       }
 
-      for (const a of casesOf)
-        for (const b of casesOf) {
+      const spellings = reported(d, casesOf);
+      for (const a of spellings)
+        for (const b of spellings) {
           const matches = keyMatch(
             { baseType: a.base, databaseType: a.type },
             { baseType: b.base, databaseType: b.type },
@@ -166,13 +217,18 @@ forEachDialect((d) => {
       const options = { reportTimeZone: "UTC", weekStart: 1 } as const;
       const resolved = resolve(query, metadataFrom(tables));
       expect(resolved.diagnostics).toEqual([]);
-      const statement = compile(resolved, dialect, options).request.text;
-      expect(statement.split(" ON ").pop()).toBe(
-        d.keys.text(
-          `t0.${dialect.quoteIdentifier("ref")}`,
-          `t1.${dialect.quoteIdentifier("code")}`,
-        ),
-      );
+      expect(() => compile(resolved, { ...dialect, keyTypes: [] }, options)).toThrow(/exactly/);
+      if (keyMatch(column, other, dialect.keyTypes)) {
+        const statement = compile(resolved, dialect, options).request.text;
+        expect(comparison(statement)).toBe(
+          d.keys.text?.(
+            `t0.${dialect.quoteIdentifier("ref")}`,
+            `t1.${dialect.quoteIdentifier("code")}`,
+            d.types.text,
+            d.types.text,
+          ),
+        );
+      } else expect(() => compile(resolved, dialect, options)).toThrow(/exactly/);
       // Even a plan resolved under a different engine's rules cannot write an unsafe comparison.
       other.baseType = "float";
       other.databaseType = d.types.double;
@@ -189,6 +245,101 @@ forEachDialect((d) => {
     },
   );
 });
+
+// A pivot recompiles its source for each part. Even the list of keys
+// and the totals must preserve the lookup or refuse an unproven match.
+async function checkPivot(
+  engine: Engine,
+  resolved: ResolvedQuery,
+  nested: Record<string, NestedQuestion>,
+  labels: (number | null)[] | null,
+) {
+  const columns = outputColumns(resolved);
+  const [down, across] = columns;
+  if (!down || !across) throw Error("The lookup needs two outputs.");
+  const keys = [...new Set(labels ?? [1])];
+  const page = { after: null, skip: 0, limit: 10 };
+  const windows: ViewWindow[] = [
+    { part: "across", keys: [], ...page },
+    { part: "pivot", keys, ...page },
+    { part: "totals", keys },
+  ];
+  for (const window of windows) {
+    const built = windowQuery({
+      datasourceId: DATASOURCE,
+      columns,
+      view: {
+        version: TABLE_VIEW_VERSION,
+        sort: [],
+        pivot: {
+          by: [{ kind: "value", column: down.name }],
+          across: { kind: "value", column: across.name },
+          maxKeys: 5,
+          acrossOrder: "asc",
+          sort: [],
+          aggregates: [{ name: "amount", of: { kind: "rows" } }],
+          totals: { row: true, columns: true },
+        },
+      },
+      order: { keys: [], unique: true },
+      window,
+      place: null,
+      engine: viewEngine(engine.dialect),
+    });
+    if (!built || isViewRefusal(built)) throw Error("Missing pivot part.");
+    const part = resolve(
+      built.query,
+      metadataFrom([], { [VIEW_SOURCE]: { name: "Looked up", columns } }),
+      windowResolveOptions(),
+    );
+    expect(part.diagnostics).toEqual([]);
+    const options = {
+      reportTimeZone: "UTC",
+      weekStart: 1,
+      questions: { ...nested, [VIEW_SOURCE]: { type: "structured", resolved } },
+    } as const;
+    if (!labels) {
+      const refused = tryCompile(part, engine.dialect, options);
+      if (refused.ok) throw Error("An unproven join reached the pivot.");
+      expect(
+        refused.diagnostics.some((d) => d.message.includes("exactly")),
+        window.part,
+      ).toBe(true);
+      continue;
+    }
+    expect(() => compile(part, { ...engine.dialect, keyTypes: [] }, options), window.part).toThrow(
+      /exactly/,
+    );
+    const { request, columns: output } = compile(part, engine.dialect, options);
+    expect(request.text).toContain("LEFT JOIN");
+    const rows = await engine.raw(request.text, request.params, request.kinds);
+    const shown = rows.map((row) =>
+      row.flatMap((value, index) =>
+        built.hidden.includes(output[index]?.name ?? "")
+          ? []
+          : [value === null ? null : Number(value)],
+      ),
+    );
+    if (window.part === "across") expect(shown).toEqual(keys.map((value) => [value]));
+    if (window.part === "pivot")
+      expect(shown).toEqual(
+        labels.map((label, i) => [
+          i + 1,
+          ...keys.flatMap((key) => (key === label ? [1, 1] : [0, 0])),
+          1,
+        ]),
+      );
+    if (window.part === "totals")
+      expect(shown).toEqual([
+        [
+          labels.length,
+          keys.length,
+          ...keys.map((key) => labels.filter((label) => label === key).length),
+          labels.length,
+        ],
+      ]);
+  }
+}
 
 forEachEngine(({ engines, descriptor: d, it }) => {
   it("looks up exactly equal stored values through a key and an explicit join", async () => {
@@ -207,7 +358,12 @@ forEachEngine(({ engines, descriptor: d, it }) => {
       schema: d.schema,
       columns: [
         info("label", "integer", d.types.integer),
-        ...casesOf.map((r, i) => info(r.name ?? `k${i}`, r.base, r.type)),
+        ...casesOf.map((r, i) => {
+          const field = info(r.name ?? `k${i}`, r.base, r.type);
+          if (r.base === "date" && r.type === d.keys.other?.date)
+            field.temporalStorage = "iso-text";
+          return field;
+        }),
       ],
     }));
     const [left, right] = tables;
@@ -225,6 +381,17 @@ forEachEngine(({ engines, descriptor: d, it }) => {
           }),
         ]),
       );
+    }
+    const catalog = new Map(
+      (await d.keys.catalog(engine, left.name)).map(([name, type]) => [String(name), String(type)]),
+    );
+    const spellings = reported(d, casesOf);
+    for (const [i, row] of casesOf.entries()) {
+      const type = catalog.get(row.name ?? `k${i}`);
+      const named = spellings.find((s) => s.type === type && s.base === row.base);
+      expect
+        .soft(named?.group, `Decide ${row.type} reported as ${type} (${row.base})`)
+        .toEqual(row.group);
     }
     const options = { reportTimeZone: "UTC", weekStart: 1 } as const;
     const q = (stage: Stage) => tableQuery(engine.id, left.name, stage);
@@ -265,6 +432,8 @@ forEachEngine(({ engines, descriptor: d, it }) => {
           if (!match) {
             expect(resolved.diagnostics[0]?.message, name).toMatch(/exactly/);
             expect(() => compile(resolved, engine.dialect, options), name).toThrow();
+            if (link === explicit && a.type === d.types.bigint && b.type === d.types.double)
+              await checkPivot(engine, resolved, {}, null);
             continue;
           }
           if (resolved.diagnostics.length) {
@@ -282,16 +451,18 @@ forEachEngine(({ engines, descriptor: d, it }) => {
           const sql =
             a.base === "decimal" && b.base === "integer" && d.keys.decimalToInteger
               ? d.keys.decimalToInteger(l, r)
-              : a.group === "text"
-                ? d.keys.text(l, r)
+              : a.group === "text" || d.keys.binaryStorage
+                ? d.keys.text?.(l, r, a.type, b.type)
                 : `${l} = ${r}`;
           const rows = await engine
             .raw(request.text, request.params, request.kinds)
             .catch((error: unknown) => String(error));
 
-          const on = request.text.split(" ON ").pop();
-          if (a.base === "float") expect.soft(on, name).toContain(`) AND (${l} >`);
-          if (on?.startsWith("((") && a.group !== "text") {
+          const on = comparison(request.text);
+          if (a.base === "float") expect.soft(on, name).toContain(`) AND (${r} >`);
+          if (d.keys.binaryStorage && ["float", "date", "datetime"].includes(a.base))
+            expect.soft(on, name).toContain(sql);
+          else if (on?.startsWith("((") && a.group !== "text" && !d.keys.binaryStorage) {
             expect.soft(on.startsWith(`((${sql}) AND `), name).toBe(true);
           } else expect.soft(on, name).toBe(sql);
           const expected = Array.from({ length: 5 }, (_, at) => {
@@ -315,6 +486,12 @@ forEachEngine(({ engines, descriptor: d, it }) => {
           for (const stage of [
             { fields },
             { breakouts: fields.map((expr) => ({ expr, name: expr.name })) },
+            {
+              breakouts: fields.map((expr) => ({ expr, name: expr.name })),
+              aggregations: [
+                { name: "adjusted", expr: call("+", [call("sum", [lit(1.5)]), lit(1)]) },
+              ],
+            },
           ]) {
             const inner = resolve(q(stage), metadata);
             const saved = metadataFrom(tables, {
@@ -332,9 +509,79 @@ forEachEngine(({ engines, descriptor: d, it }) => {
               ...options,
               questions: { codes: { type: "structured", resolved: inner } },
             });
-            expect(request.text).toContain(`ON t0.k0 = t2.${quote(key.name)}`);
+            expect(comparison(request.text).replace(/ = t\d+\./, " = target.")).toBe(
+              `t0.k0 = target.${quote(key.name)}`,
+            );
             const rows = await engine.raw(request.text, request.params, request.kinds);
             expect(rows.find((r) => Number(r[0]) === 1)?.map(Number)).toEqual([1, 1]);
+          }
+        }
+        if (i === j && match) {
+          const alias = { type: "custom", name: "alias" } as const;
+          const identity = resolve(
+            q({
+              custom: [
+                { name: "pass", expr: col(field.name) },
+                { name: alias.name, expr: { type: "custom", name: "pass" } },
+              ],
+              fields: [alias, col("label")],
+            }),
+            metadata,
+          );
+          const grouped = {
+            breakouts: ["alias", "label"].map((key) => ({ name: key, expr: col(key) })),
+          };
+          const saved = (name: string, inner: typeof identity) => ({
+            ...metadataFrom(tables, { [name]: { name, columns: outputColumns(inner) } }),
+            keyTypes: engine.dialect.keyTypes,
+          });
+          const source = (questionId: string) => ({ type: "question" as const, questionId });
+          const once = resolve(
+            { ...q(grouped), source: source("identity") },
+            saved("identity", identity),
+          );
+          const twice = resolve({ ...q(grouped), source: source("once") }, saved("once", once));
+          const questions = {
+            identity: { type: "structured", resolved: identity },
+            once: { type: "structured", resolved: once },
+            twice: { type: "structured", resolved: twice },
+          } as const;
+          for (const id of ["identity", "twice"] as const) {
+            const over = saved(id, questions[id].resolved);
+            const query = {
+              ...q({ fields: [col("label"), col("label", { via: ["alias"] })] }),
+              source: source(id),
+            };
+            const outer = resolve(query, over);
+            const changed = id === "twice" && !!d.keys.changedGroups?.includes(a.type);
+            expect(
+              scope(query, 0, "fields", over).some((g) => g.via?.[0] === "alias"),
+              name,
+            ).toBe(!changed);
+            if (changed) {
+              expect(outer.diagnostics[0]?.message).toMatch(/exactly/);
+              continue;
+            }
+            const { request, columns } = compile(outer, engine.dialect, { ...options, questions });
+            expect(columns).toHaveLength(2);
+            expect(request.text).toContain("LEFT JOIN");
+            if (a.group === "uuid") expect.soft(request.text, name).toContain("t0.k0 = ");
+            const rows = await engine
+              .raw(request.text, request.params, request.kinds)
+              .catch((error: unknown) => String(error));
+            const labels = Array.from({ length: 5 }, (_, at) =>
+              a.values[at] == null ? null : at + 1,
+            );
+            const expected = labels.map((label, i) => [i + 1, label]);
+            if (id === "twice") await checkPivot(engine, outer, questions, labels);
+            expect
+              .soft(
+                typeof rows === "string"
+                  ? rows
+                  : rows.map((row) => row.map((v) => (v === null ? null : Number(v)))).sort(),
+                name,
+              )
+              .toEqual(expected);
           }
         }
         field.foreignKey = null;

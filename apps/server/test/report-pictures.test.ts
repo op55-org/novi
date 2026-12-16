@@ -8,7 +8,7 @@ import {
   drawVisualization,
 } from "@novi/viz";
 import { Resvg } from "@resvg/resvg-js";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import { emailMessage } from "../src/channels/email-message.ts";
 import { rasterize } from "../src/subscriptions/draw.ts";
 import { Pictures } from "../src/subscriptions/pictures.ts";
@@ -65,6 +65,13 @@ it.each(registry.list())(
       settings,
       context,
     );
+    // A visible relationship arrow in the axis title is outside both Latin faces.
+    if (/<text[^>]*>[^<]*→/.test(picture.svg)) {
+      expect(part.files).toEqual([]);
+      expect(part.html).toContain("<table");
+      expect(part.text).toContain("Product → Category");
+      return;
+    }
     const textSizes = Array.from(picture.svg.matchAll(/font-size="([\d.]+)"/g), (match) =>
       Number(match[1]),
     );
@@ -218,4 +225,138 @@ it.each([
   expect(message.html).toMatch(/<a style="[^"]*unicode-bidi:isolate/);
   expect(message.text).toContain(`${label}\n${href}`);
   expect(message.text).not.toContain(url);
+});
+
+it("terminates a slow drawing and starts another worker for the next part", async () => {
+  const example = await registry
+    .list()
+    .find((d) => d.id === "bar")
+    ?.example?.();
+  if (!example) throw new Error();
+  const slow = new Pictures(new AbortController().signal);
+  const input = {
+    title: "Sales",
+    locale: "en",
+    result: example.result,
+    choice: { type: "bar", settings: {} },
+  };
+  try {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const held = slow.answer(input);
+    vi.advanceTimersByTime(5000);
+    vi.useRealTimers();
+    await expect(held).rejects.toThrow(/drawing/i);
+    expect((await slow.answer(input)).kind).toBe("picture");
+  } finally {
+    vi.useRealTimers();
+    await slow.close();
+  }
+});
+async function exampleOf(type: string) {
+  const e = await registry
+    .list()
+    .find((d) => d.id === type)
+    ?.example?.();
+  if (!e) throw new Error();
+  return e.result;
+}
+
+it.each([false, true])(
+  "keeps each pivot column's group, measure and totals when truncated is %s",
+  async (truncated) => {
+    const result = { ...(await exampleOf("pivot")), truncated };
+    const part = await answerPart("Shipments", result, { type: "pivot", settings: {} });
+    for (const text of [part.text, part.html]) {
+      for (const status of ["Delivered", "Shipped", "Paid", "Cancelled", "Total"]) {
+        expect(text).toContain(`${status}, Count`);
+        expect(text).toContain(`${status}, Sum of Total`);
+      }
+      expect(text).toContain("119,067.50");
+      expect(text).toContain("150,063.85");
+      expect(text).toContain("8,616");
+    }
+    expect(part.html).toContain("white-space:nowrap");
+  },
+);
+
+it.each(["الجمعة", "東京", "नमस्ते", "🌍", "x\u20dd"])(
+  "keeps labels outside the packaged fonts in both alternatives for %s",
+  async (label) => {
+    const result = await exampleOf("bar");
+    const show = (a: string, b: string) =>
+      answerPart(
+        "Sales",
+        { ...result, data: [[a, b, "A", "B", "C", "D"], ...result.data.slice(1)] },
+        { type: "bar", settings: {} },
+      );
+    const first = await show(label, "Other"),
+      second = await show("Other", label);
+    expect(first.answer.kind).toBe("table");
+    for (const part of [first, second]) {
+      expect(part.files).toEqual([]);
+      expect(part.text).toContain(label);
+      expect(part.html).toContain(label);
+    }
+    expect(first.text).not.toBe(second.text);
+    expect(first.html).not.toBe(second.html);
+  },
+);
+
+it("bounds each table cell before collecting the row", async () => {
+  const example = await exampleOf("bar");
+  const large = "A".repeat(1024 * 1024);
+  const { answer, text, html } = await answerPart(
+    "Sales",
+    { ...example, data: [[large, "B", "C", "D", "E", "F"], ...example.data.slice(1)] },
+    { type: "table", settings: {} },
+  );
+  expect(JSON.stringify(answer).length).toBeLessThan(8192);
+  expect(text).toMatch(/did not fit|too long/);
+  expect(html).toMatch(/did not fit|too long/);
+});
+
+it("marks a wide table excerpt and omits numbers too wide to read intact", async () => {
+  const result = await exampleOf("pivot");
+  const wide = "1".repeat(80);
+  const part = await answerPart(
+    "Report",
+    {
+      ...result,
+      data: [Array.from({ length: result.rowCount }, () => wide), ...result.data.slice(1)],
+    },
+    { type: "table", settings: {} },
+  );
+  for (const body of [part.text, part.html]) {
+    expect(body).toContain("Only some columns");
+    expect(body).not.toContain(wide);
+    expect(body).toContain("too long");
+    expect(body).toContain("Open in Novi");
+  }
+});
+
+it.each([1, 6, 12])("matches the totals to the displayed groups for %i measures", async (n) => {
+  const result = await exampleOf("pivot");
+  const count = result.columns[2];
+  const values = result.data[2];
+  if (!count || !values) throw new Error();
+  const columns = Array.from({ length: n }, (_, i) => ({
+    ...count,
+    name: `count_${i}`,
+    displayName: `Count ${i}`,
+  }));
+  const part = await answerPart(
+    "Shipments",
+    {
+      ...result,
+      columns: [...result.columns.slice(0, 2), ...columns],
+      data: [...result.data.slice(0, 2), ...columns.map(() => values)],
+    },
+    { type: "pivot", settings: {} },
+  );
+  for (const body of [part.html, part.text]) {
+    expect(body).toContain("Delivered, Count 0");
+    expect(body).toContain("Total, Count 0");
+    expect(body).toContain("8,616");
+    if (n > 1) expect(body).toContain("Only some columns");
+  }
 });

@@ -90,7 +90,7 @@ forEachEngine(({ engines, it }) => {
    * Lists of choices, and the rows each keeps on every engine. A dialect that
    * cannot bind one of the exact numbers asked as written (SQLite: a whole
    * number past 64 bits, more digits with a fraction than a double keeps)
-   * refuses the question before it runs, whatever it is compared with.
+   * refuses the question when those digits need to be bound.
    */
   const CASES: { name: string; filter: Expr; ids: number[] }[] = [
     {
@@ -151,7 +151,7 @@ forEachEngine(({ engines, it }) => {
       ids: [4],
     },
     {
-      name: "doubles: exact choices as the doubles nearest them",
+      name: "doubles: an unrepresentable whole choice matches no row in a list",
       filter: call("in", [
         col("f"),
         exact("0.1"),
@@ -159,11 +159,26 @@ forEachEngine(({ engines, it }) => {
         exact("-1.5"),
         lit(2),
       ]),
-      ids: [1, 2, 3, 4],
+      ids: [1, 2, 4],
     },
     {
-      name: "doubles: one exact choice as the double nearest it",
+      name: "doubles: an unrepresentable whole number cannot select its neighbour",
       filter: call("=", [col("f"), exact("9007199254740993")]),
+      ids: [],
+    },
+    {
+      name: "doubles: an exact choice with zero decimal places cannot select its neighbour",
+      filter: call("=", [exact(" 9007199254740993.0 "), col("f")]),
+      ids: [],
+    },
+    {
+      name: "whole numbers: an exactly representable large double cannot select its neighbour",
+      filter: call("=", [col("w"), lit(9007199254740992)]),
+      ids: [],
+    },
+    {
+      name: "doubles: an exactly representable whole number past the safe range",
+      filter: call("=", [col("f"), exact("9007199254740992")]),
       ids: [3],
     },
     {
@@ -184,6 +199,7 @@ forEachEngine(({ engines, it }) => {
           }
           const query = filtered(engine, "choices", filter);
           if (
+            !name.startsWith("doubles") &&
             exactChoices(filter).some((text) => bindsOrRefuses(engine.dialect, text) !== "bound")
           ) {
             await expect(kept(engine, [relation(engine)], query)).rejects.toThrow(

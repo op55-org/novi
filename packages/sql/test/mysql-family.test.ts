@@ -16,6 +16,7 @@ import {
   mariadb,
   mysql,
   param,
+  raw,
   renderNative,
   sql,
   tryCompile,
@@ -57,7 +58,7 @@ forEachEngine(
         const { dialect } = engine;
         const fragment = sql`SELECT ${param(10, "integer")} AS x, ${param(20, "integer")} AS x
           FROM (SELECT 1 LIMIT 1) AS t /* LIMIT ? */ LIMIT ${param(1, "number")}`;
-        const { text, params } = dialect.nativeColumns.describe(fragment, dialect);
+        const { text, params } = dialect.nativeColumns.describe(fragment, dialect, raw("d0"));
         expect(text).toMatch(/LIMIT 1\) AS t .*\nLIMIT 0$/);
         expect(params).toEqual([10, 20]);
         expect(await engine.names(text, params)).toEqual(["x", "x"]);
@@ -446,7 +447,9 @@ forEachEngine(
           // Equal exactly when the characters are: no case, no trailing spaces.
           const pairs = codes.map((_, index) => [index + 1, index + 1]);
           const stored = await joined("right_codes");
-          expect(stored.text).toMatch(/ON \(t0\.`code` = t\d+\.`code`\)/);
+          if (on.id === "mariadb") expect(stored.text).toMatch(/ON \(t0\.`code` = t\d+\.`code`\)/);
+          else
+            expect(stored.text).toContain("AND CAST(CONVERT(t0.`code` USING utf8mb4) AS BINARY)");
           expect({ engine: on.id, pairs: stored.pairs }).toEqual({ engine: on.id, pairs });
           // A collation that ignores case and trailing spaces is not compared as stored.
           const read = await joined("loose_codes");

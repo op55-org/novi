@@ -169,7 +169,9 @@ describe("what the compiler refuses", () => {
               alias: "o",
               source: orders,
               strategy: "full",
-              on: call("=", [col("region"), col("region", { join: "o" })]),
+              // The counting source supplies no character set. Use an
+              // expression so this tests the join strategy in isolation.
+              on: call("=", [col("region"), call("lower", [col("region", { join: "o" })])]),
             },
           ],
         },

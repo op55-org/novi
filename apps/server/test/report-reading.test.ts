@@ -1,0 +1,243 @@
+import {
+  call,
+  col,
+  dashboardRoutes,
+  type HistoryTarget,
+  newId,
+  type ParameterValues,
+  questionRoutes,
+  runRoutes,
+  type StructuredQuery,
+  valueAt,
+} from "@novi/core";
+import { expect, it } from "vitest";
+import { sameReportAccess } from "../src/access/report.ts";
+import { queryExecutions } from "../src/db/schema.ts";
+import { loadUserSubject } from "../src/identity/subject.ts";
+import { reportMessage } from "../src/subscriptions/message.ts";
+import { type Answer, type PictureRequest, Pictures } from "../src/subscriptions/pictures.ts";
+import { buildCombinedWorld } from "./support/combined-world.ts";
+import { buildSampleWorld, runResult } from "./support/sample-world.ts";
+import type { TestClient, TestServer } from "./support/server.ts";
+
+async function read(
+  server: TestServer,
+  client: TestClient,
+  item: HistoryTarget,
+  parameters: ParameterValues = {},
+) {
+  const { services, clock } = server;
+  const user = await loadUserSubject(services.db, (await client.me()).user.id, null);
+  if (!user) throw new Error();
+  const signal = AbortSignal.timeout(30000);
+  const pictures = new Pictures(signal);
+  try {
+    const result = await reportMessage(
+      services,
+      user,
+      {
+        version: 1,
+        channel: "test",
+        item,
+        people: [user.userId],
+        groups: [],
+        tabId: null,
+        schedule: { frequency: "hourly", minute: 5 },
+        parameters,
+        csv: item.kind === "question",
+      },
+      "Owner",
+      newId(),
+      clock.now().getTime(),
+      signal,
+      pictures,
+    );
+    if (result.kind !== "read") throw new Error(result.kind);
+    expect(await sameReportAccess(services.db, user, item, result.access)).toBe(true);
+    return result.report.parts;
+  } finally {
+    await pictures.close();
+  }
+}
+
+// These fixtures have two simple columns, names and whole counts.
+async function compare(server: TestServer, client: TestClient, id: string) {
+  const result = await runResult(client, runRoutes.question, { params: { id }, body: {} });
+  const parts = await read(server, client, { kind: "question", id });
+  const rows = Array.from({ length: result.rowCount }, (_, i) =>
+    result.data.map((column) => String(valueAt(column, i) ?? "")),
+  );
+  const csv = parts.find((part) => part.kind === "csv");
+  expect(csv?.content.toString().trim().split("\r\n").slice(1).sort()).toEqual(
+    rows.map((r) => r.join(",")).sort(),
+  );
+  const table = parts.find((part) => part.kind === "table");
+  if (table)
+    expect(
+      table.lines.slice(1).map((row) => row.map((value) => value.replaceAll(",", ""))),
+    ).toEqual(rows);
+  return parts;
+}
+
+it("reads the same rows and CSV as opening a question, including saved and SQL inputs", async () => {
+  const w = await buildSampleWorld();
+  try {
+    for (const name of ["byStatus", "onByStatus", "onNative"] as const)
+      await compare(w.server, w.clients.viewer, w.ids.questions[name]);
+  } finally {
+    await w.stop();
+  }
+}, 60000);
+
+it("binds a saved dashboard value to its SQL variable for the recipient", async () => {
+  const w = await buildSampleWorld();
+  try {
+    const { admin, viewer } = w.clients;
+    const collectionId = w.ids.shared;
+    const query = w.native("select count(*) as n from orders where status = {{status}}", [
+      { name: "status", kind: "value", type: "text" },
+    ]);
+    const q = await admin.ok(questionRoutes.create, {
+      body: { name: "Totals", collectionId, query, visualization: { type: "table", settings: {} } },
+    });
+    const d = await admin.ok(dashboardRoutes.create, { body: { name: "Orders", collectionId } });
+    await admin.ok(dashboardRoutes.save, {
+      params: { id: d.id },
+      body: {
+        name: d.name,
+        revision: d.revision,
+        description: null,
+        tabs: [],
+        questions: [],
+        parameters: [{ id: "plan", name: "Order status", slug: "plan", type: "text" }],
+        cards: [
+          {
+            id: newId(),
+            kind: "question",
+            tabId: null,
+            x: 0,
+            y: 0,
+            w: 8,
+            h: 6,
+            questionId: q.id,
+            wiring: [{ parameterId: "plan", target: { type: "tag", name: "status" } }],
+          },
+        ],
+      },
+    });
+    const parts = await read(
+      w.server,
+      viewer,
+      { kind: "dashboard", id: d.id },
+      { plan: "Shipped" },
+    );
+    const expected = w.sample
+      .prepare("select count(*) as n from orders where status = ?")
+      .get("Shipped");
+    expect(parts.find((p) => p.kind === "table")?.lines[1]).toEqual([String(expected?.n)]);
+  } finally {
+    await w.stop();
+  }
+}, 60000);
+
+it("keeps the same per-person totals and CSV across two data sources", async () => {
+  const w = await buildCombinedWorld();
+  try {
+    const query: StructuredQuery = {
+      ...w.table("shop", "orders"),
+      stages: [
+        {
+          joins: [
+            {
+              alias: "c",
+              strategy: "left",
+              source: w.joined("copy", "customers"),
+              on: call("=", [col("customer_id"), col("id", { join: "c" })]),
+            },
+          ],
+          breakouts: [{ name: "country", expr: col("country", { join: "c" }) }],
+          aggregations: [{ name: "count", expr: call("count", []) }],
+          orderBy: [{ by: { type: "output", name: "country" }, direction: "asc" }],
+        },
+      ],
+    };
+    const q = await w.clients.admin.ok(questionRoutes.create, {
+      body: {
+        name: "Combined",
+        collectionId: w.ids.shared,
+        query,
+        visualization: { type: "table", settings: {} },
+      },
+    });
+    for (const client of [w.clients.viewer, w.clients.regional])
+      expect((await compare(w.server, client, q.id))[0]?.kind).toBe("table");
+  } finally {
+    await w.stop();
+  }
+}, 60000);
+
+it("finishes a matching run for every reader before looking up a shared picture", async () => {
+  const w = await buildSampleWorld();
+  const { services, clock } = w.server;
+  const id = w.ids.questions.byStatus;
+  const signal = AbortSignal.timeout(40000);
+  const sending = newId();
+  const answers: Answer[] = [];
+  const observations: boolean[] = [];
+  let userId = "";
+  class Observed extends Pictures {
+    override async answer(input: PictureRequest) {
+      const rows = (await services.db.select().from(queryExecutions)).filter(
+        (row) => row.context === "subscription" && row.userId === userId && row.questionId === id,
+      );
+      const [run] = rows;
+      observations.push(
+        rows.length === 1 && run?.id === input.result.runId && run?.errorCode === null,
+      );
+      const part = await super.answer(input);
+      answers.push(part);
+      return part;
+    }
+  }
+  const pictures = new Observed(signal);
+  try {
+    for (const client of [
+      w.clients.builder,
+      w.clients.regionalLifted,
+      w.clients.regional,
+      w.clients.regionalUnion,
+    ]) {
+      userId = (await client.me()).user.id;
+      const person = await loadUserSubject(services.db, userId, null);
+      if (!person) throw new Error();
+      const result = await reportMessage(
+        services,
+        person,
+        {
+          version: 1,
+          item: { kind: "question", id },
+          channel: "test",
+          people: [userId],
+          groups: [],
+          parameters: {},
+          csv: false,
+          tabId: null,
+          schedule: { frequency: "hourly", minute: 5 },
+        },
+        "Owner",
+        sending,
+        clock.now().getTime(),
+        signal,
+        pictures,
+      );
+      expect(result.report?.parts[0]?.kind).toBe("picture");
+    }
+    expect(observations).toEqual([true, true, true, true]);
+    expect(answers[0]).toBe(answers[1]);
+    expect(answers[0]).not.toBe(answers[2]);
+    expect(answers[2]).not.toBe(answers[3]);
+  } finally {
+    await pictures.close();
+    await w.stop();
+  }
+}, 60000);

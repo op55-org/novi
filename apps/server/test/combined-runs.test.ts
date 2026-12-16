@@ -23,7 +23,11 @@ import { runError, runResult } from "./support/sample-world.ts";
 
 let world: CombinedWorld;
 beforeAll(async () => {
-  world = await buildCombinedWorld();
+  world = await buildCombinedWorld({
+    ledgerSql: "CREATE TABLE items (id BIGINT); INSERT INTO items VALUES (9007199254740993);",
+    shopSql:
+      "CREATE TABLE readings(code REAL,label TEXT, exact_code INTEGER); INSERT INTO readings VALUES (9007199254740992,'Neighbour',9007199254740992),(NULL,'Exact',9007199254740993);",
+  });
 }, 120_000);
 afterAll(() => world?.stop());
 
@@ -41,6 +45,73 @@ const ownSource = (query: StructuredQuery): StructuredQuery =>
   );
 
 describe("a question over several data sources", () => {
+  it.each([true, false])(
+    "rejects a neighbouring double at any depth (SQL on this source %s, otherwise a builder on another)",
+    async (native) => {
+      const { admin } = world.clients;
+
+      const base = native ? "ledger" : "shop";
+      const saved = await admin.ok(questionRoutes.create, {
+        body: {
+          collectionId: world.ids.shared,
+          name: native ? "Doubles" : "Readings",
+          query: native
+            ? {
+                type: "native",
+                language: "sql",
+                version: 1,
+                datasourceId: world.ids.ledger,
+                text: "SELECT 9007199254740992::DOUBLE AS code, 'Neighbour' AS label,9007199254740992::BIGINT AS exact_code UNION ALL SELECT NULL,'Exact',9007199254740993",
+                tags: [],
+              }
+            : world.table("shop", "readings"),
+        },
+      });
+      const source = await runResult(admin, runRoutes.question, {
+        params: { id: saved.id },
+        body: {},
+      });
+      expect(rowsOf(source).some((row) => row[1] === "Neighbour")).toBe(true);
+      let questionId = saved.id;
+      for (let depth = 1; depth <= 3; depth++) {
+        const join: Join = {
+          alias: "r",
+          source: { type: "question", questionId },
+          strategy: "inner",
+          on: call("=", [col("id"), col("code", { join: "r" })]),
+        };
+        const query = {
+          ...world.table("ledger", "items"),
+          stages: [{ joins: [join], fields: [col("label", { join: "r" })] }],
+        };
+        const error = await runError(admin, runRoutes.adHoc, { body: { query } });
+        expect(error.message).toMatch(/cannot be matched exactly.*custom column/);
+        const exact = { ...join, on: call("=", [col("id"), col("exact_code", { join: "r" })]) };
+        const matched = await runResult(admin, runRoutes.adHoc, {
+          body: {
+            query: {
+              ...query,
+              stages: [{ joins: [exact], fields: [col("label", { join: "r" })] }],
+            },
+          },
+        });
+        expect(rowsOf(matched)).toEqual([["Exact"]]);
+        if (depth < 3)
+          ({ id: questionId } = await admin.ok(questionRoutes.create, {
+            body: {
+              collectionId: world.ids.shared,
+              name: `Projection ${base} ${depth}`,
+              query: {
+                ...world.table(base, "accounts"),
+                source: { type: "question", questionId },
+                stages: [{ fields: [col("code"), col("label"), col("exact_code")] }],
+              },
+            },
+          }));
+      }
+    },
+  );
+
   it("binds SQL columns at the source before combining the input by position", async () => {
     const writer = new DatabaseSync(world.shopPath);
     const { analyst } = world.clients;

@@ -81,7 +81,13 @@ function audience(review: UploadReview, impact: UploadImpact) {
  * hundreds of questions use names a few of each kind and counts the rest,
  * so the decision stays on the screen; "Show all" names every one.
  */
-export function Impact({ impact }: { impact: UploadImpact }) {
+export function Impact({
+  impact,
+  showsAudience = false,
+}: {
+  impact: UploadImpact;
+  showsAudience?: boolean;
+}) {
   const [all, setAll] = useState(false);
   const list = new Intl.ListFormat(locale());
   const { links, possibleSql, readers } = impact;
@@ -97,9 +103,17 @@ export function Impact({ impact }: { impact: UploadImpact }) {
     readers?.names ?? [],
     ...Object.values(names ?? {}),
   ];
+  const renamed = links?.exposures?.filter(({ field, outputs }) =>
+    outputs.some((name) => name !== field),
+  );
   const long =
-    Boolean(links?.losses?.length || possibleSql?.names.length) ||
-    lists.some((names) => names.length > NAMES_SHOWN);
+    Boolean(
+      links?.losses?.length ||
+        renamed?.length ||
+        possibleSql?.names.length ||
+        readers?.others ||
+        impact.others,
+    ) || lists.some((names) => names.length > NAMES_SHOWN);
   const some = (names: string[]) =>
     list.format(
       all || names.length <= NAMES_SHOWN
@@ -113,24 +127,28 @@ export function Impact({ impact }: { impact: UploadImpact }) {
     addresses.references.length ? some(addresses.references) : String(addresses.count);
   const sqlCount = (possibleSql?.names.length ?? 0) + (possibleSql?.others ?? 0);
   const messages = [
-    links
-      ? links.references.length
-        ? t("Public links: {links}.", { links: describe(links) })
-        : links.count === 1
-          ? t("One public link. An administrator can tell you which.")
-          : t("{count} public links. An administrator can tell you which.", { count: links.count })
-      : null,
-    links?.direct?.count && links.uncertain.count
-      ? t("Public links that read this table · {links}.", { links: describe(links.direct) })
-      : null,
     names?.shown.length
       ? t(
-          "Links will show values under {columns}. Approval follows the name, even if you give it to a different column.",
+          "Links will show values from {columns}, even if you give the name to a different column.",
           { columns: some(names.shown) },
         )
       : null,
+    names?.choices?.length
+      ? t("Visitors can see values from {columns} in a filter.", { columns: some(names.choices) })
+      : null,
+    all && renamed?.length
+      ? renamed
+          .map(({ field, reference, outputs }) =>
+            t("{link} shows {field} as {columns}.", {
+              link: reference,
+              field,
+              columns: some(outputs),
+            }),
+          )
+          .join(" ")
+      : null,
     names?.possible?.length
-      ? t("SQL links may show values under the approved names {columns}.", {
+      ? t("Links may show values from {columns}, even under a different name.", {
           columns: some(names.possible),
         })
       : null,
@@ -158,16 +176,13 @@ export function Impact({ impact }: { impact: UploadImpact }) {
           .join(" ")
       : null,
     links?.broken.count
-      ? t(
-          "Some questions cannot be shown because required or approved fields will be missing or incompatible. Affected links · {links}.",
-          {
-            links: describe(links.broken),
-          },
-        )
+      ? t("Some questions cannot be shown with these columns. Affected links · {links}.", {
+          links: describe(links.broken),
+        })
       : null,
     links?.atRisk?.count
       ? t(
-          "SQL may stop working if a name is repeated or a required column changes. Check these links · {links}.",
+          "SQL may stop answering on these links · {links}. Check for missing, changed or repeated columns.",
           { links: describe(links.atRisk) },
         )
       : null,
@@ -176,25 +191,28 @@ export function Impact({ impact }: { impact: UploadImpact }) {
           links: describe(links.filters),
         })
       : null,
+    links && (links.references.length || !showsAudience) && !links.uncertain.count
+      ? t("Public links · {links}.", { links: describe(links) })
+      : null,
+    links?.direct?.count && links.uncertain.count
+      ? t("Links that read or name this table · {links}.", { links: describe(links.direct) })
+      : null,
     links?.uncertain.count
-      ? t("SQL may read this table on these public links: {links}.", {
+      ? t("SQL may read this table on these links · {links}.", {
           links: describe(links.uncertain),
         })
       : null,
     readers && readerCount
       ? [
-          t("Questions and cards that read this table · {count}.", { count: readerCount }),
+          t("Questions and cards that read or name this table · {count}.", { count: readerCount }),
           readers.names.length ? some(readers.names) + "." : null,
-          readers.others ? t("Hidden uses · {count}.", { count: readers.others }) : null,
         ]
           .filter(Boolean)
           .join(" ")
       : null,
     possibleSql && sqlCount
       ? [
-          sqlCount === 1
-            ? t("One SQL question may read this table.")
-            : t("{count} SQL questions may read this table.", { count: sqlCount }),
+          t("Questions and cards that may read it through SQL · {count}.", { count: sqlCount }),
           all && possibleSql.names.length ? some(possibleSql.names) + "." : null,
         ]
           .filter(Boolean)
@@ -215,11 +233,11 @@ export function Impact({ impact }: { impact: UploadImpact }) {
     impact.metadata.length
       ? t("Check data model settings for {fields}.", { fields: some(impact.metadata) })
       : null,
-    impact.others === 1
-      ? t("One other use is hidden.")
-      : impact.others
-        ? t("{count} other uses are hidden.", { count: impact.others })
-        : null,
+    impact.others ? t("Some affected uses are hidden.") : null,
+    all && readers?.others
+      ? t("Hidden questions and cards · {count}.", { count: readers.others })
+      : null,
+    all && impact.others ? t("Other affected uses · {count}.", { count: impact.others }) : null,
   ].filter(Boolean);
   return messages.length ? (
     <Notice
@@ -490,7 +508,7 @@ export function Preview({
                   })}
                 </p>
               ) : null}
-              <Impact impact={revised ?? review.impact} />
+              <Impact impact={revised ?? review.impact} showsAudience />
               {review.problem ? <Notice>{review.problem}</Notice> : null}
               <div className="upload-confirm">
                 <span>

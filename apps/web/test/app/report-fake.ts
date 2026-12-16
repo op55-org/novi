@@ -5,6 +5,7 @@ import {
   nextOccurrence,
   REPORT_LIMITS,
   subscriptionRoutes as routes,
+  runRoutes,
   type SubscriptionSpec,
 } from "@novi/core";
 import { type Call, ok, partOf, refuse } from "../wire.ts";
@@ -27,6 +28,8 @@ export class FakeReports {
   ready = false;
   zone = "UTC";
   parameters = new Map<string, Dashboard["parameters"]>();
+  tabs = new Map<string, Dashboard["tabs"]>();
+  cardTabs = new Map<string, (string | null)[]>();
   rows = new Map<string, Saved>();
   tokens = new Map<string, { id: string; userId: string }>();
   sizes: number[] = [];
@@ -81,9 +84,24 @@ export class FakeReports {
     }
     const values = /^\/api\/v1\/dashboards\/([^/]+)\/parameters\/([^/]+)\/values$/.exec(path);
     if (values) {
-      if (level(values[1] ?? "") === "none") return gone();
+      const id = values[1] ?? "";
+      if (level(id) === "none") return gone();
+      const filters = this.parameters.get(id) ?? [];
+      const filter = filters.find((p) => p.id === values[2]);
+      if (!filter) return refuse(404, "not-found", "This dashboard has no such filter.");
+      const request = runRoutes.parameterValues.body?.parse(body);
+      const unknown = Object.keys(request?.parameters ?? {}).find(
+        (key) => !filters.some((p) => p.id === key),
+      );
+      if (unknown !== undefined)
+        return refuse(400, "invalid-request", `This dashboard has no filter "${unknown}".`);
       return ok({
-        values: [{ value: "North" }, { value: "South" }],
+        values:
+          filter.values?.source === "list"
+            ? filter.values.options
+            : filter.values
+              ? [{ value: "North" }, { value: "South" }]
+              : [],
         truncated: false,
         timedOut: false,
         someFailed: false,
@@ -169,9 +187,32 @@ export class FakeReports {
         return gone();
       if (edit && before?.revision !== edit.revision) return conflict();
       const access = level(spec.item.id);
-      if (access === "none") return gone();
-      if (access !== "edit" && (spec.groups.length || spec.people.some((id) => id !== who)))
+      if (access === "none" || api.things.get(spec.item.id)?.type !== spec.item.kind) return gone();
+      if (
+        access !== "edit" &&
+        (spec.groups.length || spec.people.some((id) => id !== (before?.ownerId ?? who)))
+      )
         return refuse(403, "forbidden", "You need edit access to subscribe other people.");
+      const dashboard = spec.item.kind === "dashboard";
+      const filters = dashboard ? (this.parameters.get(spec.item.id) ?? []) : [];
+      const tabs = dashboard ? (this.tabs.get(spec.item.id) ?? []) : [];
+      if (Object.keys(spec.parameters).some((id) => !filters.some((p) => p.id === id)))
+        return refuse(
+          400,
+          "invalid-request",
+          "The filters changed. Reopen the item to choose them again.",
+        );
+      if (
+        (dashboard && spec.csv) ||
+        (tabs.length ? !tabs.some((tab) => tab.id === spec.tabId) : spec.tabId !== null)
+      )
+        return refuse(400, "invalid-request", "Choose a valid tab and attachment.");
+      if (
+        dashboard &&
+        (this.cardTabs.get(spec.item.id) ?? []).filter((tab) => tab === spec.tabId).length >
+          REPORT_LIMITS.cards
+      )
+        return refuse(400, "invalid-request", "Choose a smaller dashboard tab.");
       if (
         !edit &&
         [...this.rows.values()].filter((r) => r.ownerId === who).length >=
@@ -179,6 +220,8 @@ export class FakeReports {
       )
         return limited();
       if (
+        new Set(spec.people).size !== spec.people.length ||
+        new Set(spec.groups).size !== spec.groups.length ||
         spec.people.some((id) => !nameable(id)) ||
         spec.groups.some((id) => id !== EVERYONE_GROUP_ID) ||
         (!spec.people.length && !spec.groups.length) ||

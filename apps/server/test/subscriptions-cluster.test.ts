@@ -4,14 +4,24 @@ import {
   questionRoutes,
   ROOT_COLLECTION_ID,
   subscriptionRoutes as routes,
+  settingsRoutes,
   userRoutes,
 } from "@novi/core";
 import { eq } from "drizzle-orm";
-import { expect, it } from "vitest";
-import { deliveries, jobs, subscriptions } from "../src/db/schema.ts";
+import { expect, it, vi } from "vitest";
+import {
+  collections,
+  dataGrants,
+  deliveries,
+  jobs,
+  questions,
+  sendings,
+  subscriptions,
+} from "../src/db/schema.ts";
+import { Pictures } from "../src/subscriptions/pictures.ts";
 import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
 import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
-import { TestClient } from "./support/server.ts";
+import { changePerson, manualClock, TestClient } from "./support/server.ts";
 import { smtpServer } from "./support/smtp.ts";
 
 function gate() {
@@ -198,3 +208,182 @@ it("runs once for forty equal grants and forty times for forty policy values", a
     await c.stop();
   }
 }, 120000);
+
+it.each(CLUSTER_DATABASES)(
+  "two servers queue one occurrence across a zone change on %s",
+  async (database) => {
+    const c = await startCluster({ servers: 2, database, statementLimit: 4, delayMs: 1 });
+    const relay = await smtpServer();
+    try {
+      const [a, b] = c.servers.map((s) => s.novi.services);
+      if (!a || !b) throw new Error();
+      const clock = manualClock();
+      a.clock = b.clock = clock;
+      const admin = c.client(0, "admin");
+      const { id, spec } = await prepare(c, relay.port, [(await admin.me()).user.id]);
+      const schedule = { frequency: "daily" as const, hour: 14, minute: 31 };
+      await admin.ok(routes.save, {
+        body: { edit: { id, revision: 1 }, spec: { ...spec, schedule } },
+      });
+      clock.advance(50000);
+      const { revision } = await admin.ok(settingsRoutes.get, {});
+      await admin.ok(settingsRoutes.update, { body: { revision, reportTimeZone: "Asia/Kolkata" } });
+      const { nextAt } = await c.client(1, "admin").ok(routes.preview, { body: schedule });
+      clock.advance(20000);
+      await Promise.all([dueSubscriptions(a), dueSubscriptions(b)]);
+      expect(await c.db.select().from(sendings)).toMatchObject([{ dueAt: new Date(nextAt) }]);
+    } finally {
+      relay.close();
+      await c.stop();
+    }
+  },
+  60000,
+);
+
+const changes = ["group", "grant", "policy", "attribute", "deactivate", "move"] as const;
+it.each(
+  CLUSTER_DATABASES.flatMap((database) =>
+    ["first", "retry", "takeover"].flatMap((attempt) =>
+      changes.map((change) => ({ database, attempt, change })),
+    ),
+  ),
+)(
+  "discards rows after changing $change before $attempt on $database",
+  async ({ database, attempt, change }) => {
+    const c = await startCluster({ servers: 2, database, statementLimit: 4, delayMs: 1 });
+    const held = gate(),
+      release = gate(),
+      accepted = gate(),
+      resume = gate();
+    const options: Parameters<typeof smtpServer>[0] = {};
+    const relay = await smtpServer(options);
+    const original = Pictures.prototype.answer;
+    const spy = vi.spyOn(Pictures.prototype, "answer");
+    try {
+      const [a, b] = c.servers.map((s) => s.novi.services);
+      if (!a || !b) throw new Error();
+      const admin = c.client(0, "admin");
+      const reader = (await c.client(0, "emea").me()).user.id;
+      const { id, spec } = await prepare(c, relay.port, [reader]);
+      const [grant] = await c.db.select().from(dataGrants).where(eq(dataGrants.scope, "table"));
+      if (!grant?.rowPolicy) throw new Error();
+      if (change === "policy")
+        await c.db.update(dataGrants).set({ rowPolicy: null }).where(eq(dataGrants.id, grant.id));
+      let readings = 0;
+      spy.mockImplementation(async function (this: Pictures, input) {
+        const result = await original.call(this, input);
+        readings++;
+        if ((attempt === "first" && readings === 1) || (attempt === "takeover" && readings === 2)) {
+          held.resolve();
+          await release.promise;
+        }
+        return result;
+      });
+      options.received = async () => {
+        if (relay.messages.length !== 2) return;
+        if (attempt === "takeover") {
+          accepted.resolve();
+          await resume.promise;
+        }
+        if (attempt === "retry") {
+          held.resolve();
+          await release.promise;
+        }
+      };
+      options.dropAnswer = attempt === "retry";
+      await admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 1 } });
+      const first = a.jobs.runNext();
+      const ended = () => {
+        throw new Error("Sending ended before the reading was held.");
+      };
+      if (attempt === "takeover") {
+        await Promise.race([accepted.promise, first.then(ended)]);
+        await c.db
+          .update(jobs)
+          .set({ leaseExpiresAt: new Date(0) })
+          .where(eq(jobs.kind, "subscription"));
+      }
+      const sending = attempt === "takeover" ? b.jobs.runDue() : first;
+      await Promise.race([held.promise, sending.then(ended)]);
+      switch (change) {
+        case "group":
+          await changePerson(admin, reader, { groupIds: [] });
+          break;
+        case "grant":
+          await c.db.delete(dataGrants).where(eq(dataGrants.id, grant.id));
+          break;
+        case "policy":
+          await c.db
+            .update(dataGrants)
+            .set({ rowPolicy: grant.rowPolicy })
+            .where(eq(dataGrants.id, grant.id));
+          break;
+        case "attribute":
+          await changePerson(admin, reader, { attributes: { region: "WEST" } });
+          break;
+        case "deactivate":
+          await changePerson(admin, reader, { active: false });
+          break;
+        case "move": {
+          const [privateHome] = await c.db
+            .select()
+            .from(collections)
+            .where(eq(collections.ownerId, (await admin.me()).user.id));
+          if (!privateHome) throw new Error();
+          await c.db
+            .update(questions)
+            .set({ collectionId: privateHome.id })
+            .where(eq(questions.id, spec.item.id));
+        }
+      }
+      const before = relay.messages.length;
+      release.resolve();
+      await sending;
+      resume.resolve();
+      await first;
+      const copies = relay.messages.slice(before);
+      if (change === "policy" || change === "attribute") {
+        expect(copies).toHaveLength(1);
+        expect(copies[0]).toContain(change === "policy" ? "EMEA" : "WEST");
+        if (change === "attribute") expect(copies[0]).not.toContain("EMEA");
+      } else expect(copies.length).toBe(0);
+    } finally {
+      release.resolve();
+      resume.resolve();
+      spy.mockRestore();
+      relay.close();
+      await c.stop();
+    }
+  },
+  60000,
+);
+
+it("waits for the shared minute before reading any rows", async () => {
+  const c = await startCluster({ servers: 1, statementLimit: 2, delayMs: 1 });
+  const relay = await smtpServer();
+  try {
+    const [server] = c.servers;
+    if (!server) throw new Error();
+    const admin = c.client(0, "admin");
+    const { id } = await prepare(c, relay.port, [(await admin.me()).user.id]);
+    await admin.ok(routes.change, { params: { id }, body: { revision: 1, action: "send" } });
+    const place = server.stage.hold((text) => text.includes('insert into "rate_limits"'));
+    const sending = server.novi.services.jobs.runNext();
+    try {
+      await Promise.race([
+        place.reached,
+        sending.then(() => {
+          throw new Error("Missing minute allowance");
+        }),
+      ]);
+      expect(c.source.received.length).toBe(0);
+    } finally {
+      place.release();
+      await sending;
+    }
+    expect(relay.messages).toHaveLength(2);
+  } finally {
+    relay.close();
+    await c.stop();
+  }
+}, 60000);

@@ -38,7 +38,7 @@ import {
   type FunctionRegistry,
   paramAt,
 } from "./functions/registry.ts";
-import { keyField, keyMatch } from "./keys.ts";
+import { joinColumn, joinFits, keyField, keyMatch, LINK_UNAVAILABLE } from "./keys.ts";
 import { repeatedRows } from "./repeats.ts";
 import type {
   Binning,
@@ -137,6 +137,7 @@ interface ExprScope {
   /** Set when the input could not be read: references to it are not reported again. */
   inputMissing: boolean;
   joining?: boolean;
+  combined?: boolean;
   joins: ResolvedJoin[];
   custom: ResolvedNamed[];
   via: ViaResolver | undefined;
@@ -379,6 +380,7 @@ class Resolver {
       const combined =
         split !== undefined && (index > split.stage || (index === split.stage && j >= split.join));
       this.checking = combined && this.combines !== undefined ? this.combines : this.supports;
+      return combined;
     };
     const via = first ? new ViaResolver(this, inputColumns) : undefined;
     const scope = this.scope(index, inputColumns, input.type === "missing", via);
@@ -396,7 +398,7 @@ class Resolver {
         );
       }
       aliases.add(join.alias);
-      checkFrom(j);
+      const combined = checkFrom(j);
       const source = this.relation(join.source, at("joins", j, "source"));
       const prefix =
         source.type === "table"
@@ -405,6 +407,7 @@ class Resolver {
             ? source.name
             : join.alias;
       const resolvedJoin: ResolvedJoin = {
+        ...(combined ? { combined } : {}),
         alias: join.alias,
         strategy: join.strategy,
         source,
@@ -421,7 +424,7 @@ class Resolver {
       resolvedJoin.on = this.condition(
         join.on,
         at("joins", j, "on"),
-        { ...scope, joining: true },
+        { ...scope, joining: true, combined },
         "A join condition",
       );
       joins.push(resolvedJoin);
@@ -917,11 +920,16 @@ class Resolver {
       a?.kind === "column" &&
       b?.kind === "column"
     ) {
-      const left = keyField(a.column, this.metadata);
-      const right = keyField(b.column, this.metadata);
-      if (left && right) {
-        const across = a.column.field?.datasourceId || b.column.field?.datasourceId;
-        if (!keyMatch(left, right, across ? undefined : this.metadata.keyTypes)) {
+      const left = joinColumn(a.column, this.metadata, !!scope.combined);
+      const right = joinColumn(b.column, this.metadata, !!scope.combined);
+      if (left !== "calculation" && right !== "calculation") {
+        if (
+          !joinFits(
+            { baseType: a.type, stored: left },
+            { baseType: b.type, stored: right },
+            scope.combined ? undefined : this.metadata.keyTypes,
+          )
+        ) {
           this.report(
             path,
             "type-mismatch",
@@ -1220,11 +1228,7 @@ class ViaResolver {
     if (known) return known;
     const target = foreignKeyOf(key, this.resolver.metadata);
     if (!target) {
-      this.resolver.report(
-        at,
-        "unknown-foreign-key",
-        `${key.displayName} does not refer to another table.`,
-      );
+      this.resolver.report(at, "unknown-foreign-key", LINK_UNAVAILABLE);
       return undefined;
     }
     const relation = this.resolver.metadata.table({ schema: target.schema, table: target.table });

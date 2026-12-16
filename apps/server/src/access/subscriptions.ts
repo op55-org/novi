@@ -14,6 +14,7 @@ import { isAdministrator, type Subject, type UserSubject } from "../identity/sub
 import { hashToken } from "../platform/tokens.ts";
 import { accessFor } from "./checker.ts";
 import { knownByName } from "./readers.ts";
+import type { ReportAccess } from "./report.ts";
 
 /** Access facts for one item or one existing subscription. */
 export interface SubscriptionFacts {
@@ -90,10 +91,35 @@ export async function deliveryAccess(
   undo: boolean,
 ) {
   const hash = hashToken(token);
+  // One lookup and one refusal for every unusable link, including a receipt
+  // kept for audit after its schedule or recipient has gone.
   const [row] = await db
-    .select()
+    .select({ userId: deliveries.userId, subscription: subscriptions })
     .from(deliveries)
-    .where(or(eq(deliveries.tokenHash, hash), eq(deliveries.retryTokenHash, hash)));
+    .innerJoin(subscriptions, eq(subscriptions.id, deliveries.subscriptionId))
+    .innerJoin(users, eq(users.id, deliveries.userId))
+    .where(
+      and(
+        or(eq(deliveries.tokenHash, hash), eq(deliveries.retryTokenHash, hash)),
+        eq(users.active, true),
+        or(
+          sql`${subscriptions.spec}->'people' ? ${users.id}::text`,
+          sql`${subscriptions.spec}->'groups' ? ${EVERYONE_GROUP_ID}`,
+          exists(
+            db
+              .select({ id: memberships.groupId })
+              .from(memberships)
+              .where(
+                and(
+                  eq(memberships.userId, users.id),
+                  sql`${subscriptions.spec}->'groups' ? ${memberships.groupId}::text`,
+                ),
+              ),
+          ),
+        ),
+      ),
+    )
+    .for("update", { of: subscriptions });
   const canUndo = !!subject && subject.userId === row?.userId && maySubscribe(subject, "list");
   if (!row || (undo && !canUndo))
     throw new NoviError(
@@ -110,6 +136,7 @@ export function reportSubject(
   item: HistoryTarget,
   questions: Iterable<readonly [string, number]> = [],
   options: Pick<SubscriptionSpec, "parameters" | "csv"> = { parameters: {}, csv: false },
+  access?: ReportAccess,
 ): UserSubject {
   if (!maySubscribe(person, "list"))
     throw new NoviError("forbidden", "A report needs an active recipient.");
@@ -117,6 +144,7 @@ export function reportSubject(
     ...person,
     sessionId: null,
     report: {
+      access,
       sending,
       item: { ...item },
       parameters: structuredClone(options.parameters),

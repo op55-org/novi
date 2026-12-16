@@ -14,6 +14,7 @@ import type { Router } from "../http/router.ts";
 import { audit } from "../services/audit.ts";
 import { readBaseMap, readSettings, updateSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
+import { changeReportZone } from "../subscriptions/schedule.ts";
 import {
   collectionChildren,
   collectionItems,
@@ -214,10 +215,13 @@ export function registerContentRoutes(router: Router, services: Services): void 
   router.route(settingsRoutes.get, async () => readSettings(services.db, limits()));
   router.route(settingsRoutes.update, async ({ subject, actor, body, c }) => {
     await transaction(services.db, async (tx) => {
+      const at = services.clock.now();
       const changed = await updateSettings(tx, services.config, new URL(c.req.url), body, {
         userId: subject.userId,
-        at: services.clock.now(),
+        at,
       });
+      if (body.reportTimeZone && changed.some((c) => c.setting === "reportTimeZone"))
+        await changeReportZone(services, tx);
       await audit(services, tx, actor, {
         action: "settings.update",
         entityType: "settings",

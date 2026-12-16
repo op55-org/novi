@@ -100,8 +100,8 @@ export type SqlStatement = z.infer<typeof sqlStatementSchema>;
 
 /**
  * A download's format: `csv` (RFC 4180, UTF-8 with a byte order mark,
- * headed by the columns' display names) or `jsonl` (one JSON object per
- * row, keyed by the columns' names).
+ * with a header) or `jsonl` (one JSON object per row). Both use the
+ * display labels, numbered where they repeat.
  */
 export const downloadFormatSchema = z.enum(["csv", "jsonl"]);
 export type DownloadFormat = z.infer<typeof downloadFormatSchema>;

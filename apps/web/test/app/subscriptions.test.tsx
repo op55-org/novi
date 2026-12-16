@@ -1,4 +1,5 @@
 import {
+  newId,
   REPORT_LIMITS,
   ROOT_COLLECTION_ID,
   subscriptionRoutes as routes,
@@ -66,27 +67,27 @@ it("loads one part, retries a failed action and rejoins from Account", async () 
   api.reports.sizes = [1];
   api.reports.add(admin.id, spec);
   openTab(api, "/account");
-  await button("Receive again");
+  await button("Receive again · Sales · Daily at 08:00 · Ada");
   expect(screen.queryAllByRole("article")).toHaveLength(1);
   await user.click(await button("Next"));
-  await button("Stop receiving");
+  await button("Stop receiving · Sales · Daily at 08:00 · Ada");
   await user.click(await button("Previous"));
   api.wire.interrupt("POST", /change$/, () => refuse(503, "unavailable", "Try that again."));
-  await user.click(await button("Receive again"));
+  await user.click(await button("Receive again · Sales · Daily at 08:00 · Ada"));
   await screen.findByText("Try that again.");
   const held = api.wire.hold("POST", /change$/);
-  const receive = await button("Receive again");
+  const receive = await button("Receive again · Sales · Daily at 08:00 · Ada");
   await user.dblClick(receive);
   await waitFor(() => expect(held.count()).toBe(1));
   held.end();
-  await button("Stop receiving");
+  await button("Stop receiving · Sales · Daily at 08:00 · Ada");
   expect(row.stops.has(reader.id)).toBe(false);
 });
 it("keeps an edit's revision through refetch and removes a deactivated choice", async () => {
   const { api, row, user, reader } = example();
   api.people.delete(reader.id);
   const tab = openTab(api, "/account");
-  await user.click(await button("Edit"));
+  await user.click(await button("Edit · Sales · Daily at 08:00 · Ada"));
   await user.click(await screen.findByText("Unavailable person"));
   const dialog = within(await screen.findByRole("dialog", { name: "Edit subscription" }));
   row.revision++;
@@ -104,7 +105,7 @@ it("only shows the current name search and next delivery, even after a late answ
   api.addPerson("Erin");
   const tab = openTab(api, "/account");
   const search = api.wire.hold("POST", /choices$/);
-  await user.click(await button("Edit"));
+  await user.click(await button("Edit · Sales · Daily at 08:00 · Ada"));
   const box = await screen.findByRole("searchbox");
   expect(search.count()).toBe(0);
   await user.type(box, "E");
@@ -137,14 +138,14 @@ it("offers a fixed list by label without asking for dashboard or field values", 
     },
   ]);
   openTab(api, "/account");
-  await user.click(await button("Edit"));
+  await user.click(await button("Edit · Sales · Daily at 08:00 · Ada"));
   await user.click(await button("Status"));
   await user.click(await screen.findByRole("radio", { name: "Paid orders" }));
   await user.click(await button("Apply"));
   expect(api.callsTo("POST", /\/values$/)).toHaveLength(0);
   expect(api.callsTo("GET", /\/values/)).toHaveLength(0);
 });
-it("offers saved dashboard choices using the other draft values when editing", async () => {
+it("offers dashboard choices using only the other filters still available when editing", async () => {
   const { api, user, item, row } = example();
   api.reports.parameters.set(
     item.id,
@@ -156,15 +157,17 @@ it("offers saved dashboard choices using the other draft values when editing", a
       values: { source: "targets" },
     })),
   );
-  row.spec.parameters = { Area: "South", Zone: "North" };
+  row.spec.parameters = { Area: "South", Zone: "North", Plan: "Free" };
   openTab(api, "/account");
-  await user.click(await button("Edit"));
+  await user.click(await button("Edit · Sales · Daily at 08:00 · Ada"));
+  await screen.findByText(/Unavailable filter.*Plan.*Free/);
   await user.click(await screen.findByRole("button", { name: /Area/ }));
-  await waitFor(() =>
-    expect(api.callsTo("POST", /parameters\/Area\/values$/)[0]?.body).toMatchObject({
-      parameters: { Zone: "North" },
-    }),
-  );
+  await waitFor(() => expect(api.callsTo("POST", /parameters\/Area\/values$/)).toHaveLength(1));
+  expect(api.callsTo("POST", /parameters\/Area\/values$/)[0]?.body?.parameters).toEqual({
+    Zone: "North",
+  });
+  await screen.findByRole("radio", { name: "North" });
+  expect(row.spec.parameters).toEqual({ Area: "South", Zone: "North", Plan: "Free" });
 });
 it("says when delivery needs setup in the item menu", async () => {
   const { api, user, item } = example();
@@ -216,4 +219,70 @@ it("edits the same dashboard filters in a new dialog without applying them to th
   );
   await user.keyboard("{Escape}{Escape}");
   expect(api.callsTo("POST", /subscriptions$/)).toHaveLength(0);
+});
+
+it.each(["/account", "/admin/subscriptions"])(
+  "names each subscription and its actions on %s",
+  async (path) => {
+    const { api } = example();
+    openTab(api, path);
+    const row = await screen.findByRole("article", { name: /Sales.*Daily at 08:00/ });
+    for (const action of ["Edit", "Pause", "Stop", "Send now", "Stop receiving"])
+      expect(
+        within(row).getByRole("button", { name: new RegExp(`^${action} · Sales.*Daily at 08:00`) }),
+      ).toBeTruthy();
+  },
+);
+it("asks before dropping the last saved filter and can finish the edit", async () => {
+  const { api, row, user } = example();
+  row.spec.parameters = { plan: "Free" };
+  openTab(api, "/account");
+  await user.click(await screen.findByRole("button", { name: /^Edit/ }));
+  await screen.findByText(/Schedule time zone.*UTC/);
+  await screen.findByText(/Unavailable filter.*plan.*Free/);
+  const drop = await button("Remove filter");
+  await user.click(drop);
+  await screen.findByText(/may include more rows/);
+  await user.keyboard("{Escape}");
+  expect(row.spec.parameters).toEqual({ plan: "Free" });
+  await user.click(await button("Remove filter"));
+  await user.click(await button("Remove and continue"));
+  await user.click(await button("Save"));
+  await waitFor(() => expect(row.spec.parameters).toEqual({}));
+  expect(row.revision).toBe(2);
+});
+it.each([true, false])(
+  "replaces a missing tab when the dashboard has tabs is %s",
+  async (hasTabs) => {
+    const { api, row, item, user } = example();
+    row.spec.tabId = newId();
+    const west = newId();
+    if (hasTabs) api.reports.tabs.set(item.id, [{ id: west, name: "West" }]);
+    openTab(api, "/account");
+    await user.click(await screen.findByRole("button", { name: /^Edit/ }));
+    await screen.findByText(/Unavailable tab/);
+    if (hasTabs) {
+      await user.click(await screen.findByRole("combobox", { name: "Dashboard tab" }));
+      await user.click(await screen.findByRole("option", { name: "West" }));
+    } else await user.click(await button("Use the dashboard"));
+    await user.click(await button("Save"));
+    await waitFor(() => expect(row.spec.tabId).toBe(hasTabs ? west : null));
+  },
+);
+it("refuses unknown filters, a missing tab, a dashboard CSV and too many cards at save", async () => {
+  const { api, item, spec } = example();
+  const post = async (patch: Partial<SubscriptionSpec>) =>
+    (
+      await api.fetch(routes.save.path, {
+        method: "POST",
+        body: JSON.stringify({ edit: null, spec: { ...spec, ...patch } }),
+      })
+    ).status;
+  for (const change of [{ parameters: { removed: "Free" } }, { tabId: newId() }, { csv: true }])
+    expect(await post(change)).toBe(400);
+  api.reports.cardTabs.set(
+    item.id,
+    Array.from({ length: REPORT_LIMITS.cards + 1 }, () => null),
+  );
+  expect(await post({})).toBe(400);
 });

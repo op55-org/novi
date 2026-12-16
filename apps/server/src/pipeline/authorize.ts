@@ -1,4 +1,5 @@
 import { type DataLevel, dataLevels, NoviError, type SourceAccess } from "@novi/core";
+import { LINK_UNAVAILABLE } from "@novi/query";
 import type { AccessChecker } from "../access/checker.ts";
 import { type LoadedTable, readKey } from "./metadata.ts";
 import { graphTable, type SourceGraph } from "./sources.ts";
@@ -29,6 +30,8 @@ export interface GraphAccess {
   bound: boolean;
   /** Each table read anywhere, once, by `readKey`, with the subject's access. */
   tables: Map<string, LoadedTable>;
+  /** A denied target must be refused before any diagnostic names it. */
+  hiddenLink?: boolean;
   readsNative: boolean;
   /** The subject's access to the whole data source; null unless a native query of it is read. */
   source: SourceAccess | null;
@@ -43,6 +46,7 @@ export async function inspectAccess(
 ): Promise<GraphAccess> {
   const tables = new Map<string, LoadedTable>();
   let bound = graph.root.reads.bound;
+  let hiddenLink = false;
   const readsList = [graph.root.reads, ...[...graph.questions.values()].map((node) => node.reads)];
   for (const reads of readsList) {
     if (!reads.bound) bound = false;
@@ -52,6 +56,7 @@ export async function inspectAccess(
         bound = false;
         continue;
       }
+      if (ref.link && table.access.level === "none") hiddenLink = true;
       tables.set(readKey(ref), table);
     }
   }
@@ -68,7 +73,7 @@ export async function inspectAccess(
   for (const id of nativeSources) {
     if (id !== graph.datasourceId) otherSources.set(id, await checker.sourceAccess(id));
   }
-  return { bound, tables, readsNative: graph.readsNative, source, otherSources };
+  return { bound, tables, hiddenLink, readsNative: graph.readsNative, source, otherSources };
 }
 
 /** The lowest level the subject holds on what a graph reads; `none` when it cannot be decided. */
@@ -101,6 +106,7 @@ export function requireAccess(access: GraphAccess, origin: "saved" | "composed")
  * found is said, since that can name tables and columns.
  */
 export function requireFound(access: GraphAccess, origin: "saved" | "composed"): void {
+  if (access.hiddenLink) throw new NoviError("forbidden", LINK_UNAVAILABLE);
   const need: DataLevel = origin === "saved" ? "view" : "query";
   for (const table of access.tables.values()) {
     if (dataLevels.allows(table.access.level, need)) continue;

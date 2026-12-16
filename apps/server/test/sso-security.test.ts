@@ -983,3 +983,86 @@ describe("tokens for agents", () => {
     }
   });
 });
+
+it("requires a verified assertion even when an administrator reserved the provider address", async () => {
+  const world = await ssoWorld({ admission: { newPeople: "anyone" } });
+  try {
+    const first = await world.signIn(
+      person("linked", { email: "old@corp.example", email_verified: true }),
+    );
+    const id = (await first.browser.ok(meRoutes.get, {})).user.id;
+    const email = "edited@corp.example";
+    await changePerson(world.admin, id, { email });
+    const db = world.server.services.db;
+    const subject = await loadUserSubject(db, id, null);
+    if (!subject) throw new Error();
+    for (const [asserted, verified, expected] of [
+      ["old@corp.example", true, null],
+      [email, false, null],
+      [email, true, email],
+    ] as const) {
+      const next = await world.signIn(
+        person("linked", { email: asserted, email_verified: verified }),
+      );
+      expect(next.failed).toBeNull();
+      expect((await deliveryPerson(db, subject))?.address).toBe(expected);
+    }
+  } finally {
+    await world.stop();
+  }
+});
+
+it.each(["setup", "invited", "edited", "provider"] as const)(
+  "binds a delivery address from %s to the evidence presented next",
+  async (origin) => {
+    for (const proof of ["password reset", "recovery", "provider"] as const) {
+      const world = await ssoWorld({
+        admission: { newPeople: "anyone", domains: ["example.com"], existingAccounts: true },
+      });
+      const { admin, server } = world;
+      try {
+        const email = origin === "setup" ? "admin@example.com" : "reader@example.com";
+        const assertion = () => world.signIn(person("reader", { email, email_verified: true }));
+        let id: string;
+        if (origin === "setup") id = (await admin.me()).user.id;
+        else if (origin === "provider")
+          id = (await (await assertion()).browser.ok(meRoutes.get, {})).user.id;
+        else {
+          const made = await admin.ok(userRoutes.create, {
+            body: { name: "Reader", email: origin === "edited" ? "first@example.com" : email },
+          });
+          id = made.user.id;
+          if (origin === "edited") await changePerson(admin, id, { email });
+        }
+        const db = server.services.db;
+        const destination = async () => {
+          const subject = await loadUserSubject(db, id, null);
+          if (!subject) throw new Error();
+          return (await deliveryPerson(db, subject))?.address;
+        };
+        const initial = origin === "setup" || origin === "provider" ? email : null;
+        expect(await destination(), proof).toBe(initial);
+        if (proof === "provider") {
+          const result = await assertion();
+          expect(result.failed).toBeNull();
+          expect((await result.browser.ok(meRoutes.get, {})).user.id).toBe(id);
+        } else {
+          const link =
+            proof === "recovery"
+              ? await recoveryLink(server.services, email)
+              : await admin.ok(userRoutes.passwordReset, { params: { id } });
+          const password = "a safe example passphrase";
+          await server
+            .client()
+            .ok(authRoutes.completeLink, { body: { token: tokenOf(link.url), password } });
+          expect(await destination(), proof).toBe(initial);
+          await server.client().ok(authRoutes.signIn, { body: { email, password } });
+        }
+        expect(await destination(), proof).toBe(email);
+      } finally {
+        await world.stop();
+      }
+    }
+  },
+  60000,
+);

@@ -234,8 +234,9 @@ words when a table or a field is hidden.
 
 **Points to.** When a field points to another table's key, people building
 a question on its table can use fields such as "Customer → Name" on
-Orders without writing a join. Novi offers only keys whose stored values
-can be matched exactly. For example, a whole number cannot point to a
+Orders without writing a join. Choose a table to see every column whose
+stored values can be matched exactly. Choose one with a unique value per
+row. If the value repeats, the answer can repeat rows too. For example, a whole number cannot point to a
 floating-point number, and a date cannot point to a date and time. Text
 matches keep case, accents and trailing spaces.
 
@@ -244,7 +245,12 @@ A working link declared by the database is read-only. For a field marked
 be used. Choose a replacement table and key or use **Clear link**. This
 changes the data model only. Putting the property back restores what sync
 found. A question using the link can run again once it points to a
-compatible key on a table with the fields the question needs.
+compatible key on a table with the fields the question needs. The open
+table keeps its **Links to fix** count while you search the table list.
+
+If the field changes while you edit it, your draft stays open beside
+the saved values. Choose **Keep what was saved** to drop your edit or
+**Save my change** to apply it to the field you just checked.
 
 **How values are written.** A field's number or time format applies
 everywhere it appears: tables, charts, and filters. A currency is its

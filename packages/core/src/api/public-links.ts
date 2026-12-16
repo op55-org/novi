@@ -156,6 +156,13 @@ const preview = confirmation.extend({
   name: z.string(),
   cards: z.int().nonnegative(),
   contents: z.strictObject({
+    controls: z.array(
+      z.strictObject({
+        parameter: parameterSchema,
+        cards: z.array(z.string()),
+        fields: z.array(z.string()),
+      }),
+    ),
     cards: z.array(z.strictObject({ title: z.string(), questionId: idSchema.optional() })),
     questions: z.array(
       z.strictObject({

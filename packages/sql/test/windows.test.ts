@@ -737,6 +737,14 @@ forEachEngine(({ engines, it: test }) => {
           },
           { ...metadataFrom([relation, lookup]), keyTypes: engine.dialect.keyTypes },
         );
+        if (
+          d.keys.none ||
+          d.keys.refused?.includes("string") ||
+          d.keys.refused?.includes(d.types.text)
+        ) {
+          expect(resolved.diagnostics[0]?.message).toMatch(/cannot be matched exactly/);
+          continue;
+        }
         expect(resolved.diagnostics).toEqual([]);
         const question = structured(resolved);
         const column = question.columns[0]?.name;

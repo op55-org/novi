@@ -493,7 +493,7 @@ it("reviews filter-only uses, policies, saved fields and dependents and rechecks
   if (!field) throw Error("Missing field");
   await admin.ok(metadataRoutes.updateField, {
     params: { id: field.id },
-    body: { displayName: "Territory" },
+    body: { expected: field, displayName: "Territory" },
   });
   const permissions = { id: source };
   const { revision } = await admin.ok(permissionRoutes.data, { params: permissions });
@@ -650,7 +650,7 @@ it("resolves uses before and after each schema change and runs every question an
   if (!town) throw Error();
   await admin.ok(metadataRoutes.updateField, {
     params: { id: town.id },
-    body: { foreignKey: { schema: null, table: name, column: "city" } },
+    body: { expected: town, foreignKey: { schema: null, table: name, column: "city" } },
   });
   const collectionId = ROOT_COLLECTION_ID;
   const root: StructuredQuery = {
@@ -1065,7 +1065,29 @@ it("counts possible SQL uses including constructed names and tag defaults, and b
     },
   });
   names.push("Another table");
+  for (const [name, text] of [
+    ["Named constant", "select 1 as Parcels"],
+    ["Other schema", "select * from other_schema.Parcels"],
+  ] as const) {
+    await admin.ok(questionRoutes.create, {
+      body: {
+        name,
+        collectionId: ROOT_COLLECTION_ID,
+        query: {
+          type: "native",
+          version: 1,
+          language: "sql",
+          datasourceId: table.source,
+          tags: [],
+          text,
+        },
+      },
+    });
+  }
   const review = await inspect();
+  expect(review.impact.readers?.names).toEqual(
+    expect.arrayContaining(["Named constant", "Other schema"]),
+  );
   expect(review.impact.possibleSql?.names).toEqual(expect.arrayContaining(names));
   expect(
     (await admin.call(routes.confirm, { params, body: { token: before.token, name: "Parcels" } }))
@@ -1131,6 +1153,14 @@ it("requires a real table name for SQL review and restricts a visitor's differen
   try {
     const preview = await admin.ok(routes.preview, { params, body: { header: true } });
     expect(preview.impact.links?.uncertain.references).toContain(link.reference);
+    expect(preview.impact.links?.atRisk?.references).not.toContain(link.reference);
+    const changed = {
+      id: await ready("region,qty\nWest,many", { id: row.id, revision: 1, mode: "replace" }),
+    };
+    const typed = await admin.ok(routes.preview, { params: changed, body: { header: true } });
+    expect(typed.impact.links?.atRisk?.references).toContain(link.reference);
+    expect(typed.impact.links?.broken.references).not.toContain(link.reference);
+    await admin.ok(routes.discard, { params: changed });
     expect(lease).not.toHaveBeenCalled();
   } finally {
     lease.mockRestore();
@@ -1157,7 +1187,7 @@ it("warns when replacing either end of a whole number key by a decimal", async (
   if (!code) throw Error();
   await admin.ok(metadataRoutes.updateField, {
     params: { id: code.id },
-    body: { foreignKey: { schema: null, table: "Accounts", column: "code" } },
+    body: { expected: code, foreignKey: { schema: null, table: "Accounts", column: "code" } },
   });
   for (const id of ids) {
     const params = { id: await ready("code\n1.05\n2.02", { id, revision: 1, mode: "replace" }) };

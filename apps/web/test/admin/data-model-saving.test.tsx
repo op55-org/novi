@@ -1,7 +1,8 @@
-import type { Field } from "@novi/core";
+import { type Field, metadataRoutes } from "@novi/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiKey } from "../../src/api/index.ts";
 import { engine } from "./engines.ts";
 import { FakeNovi, field, openApp, refuse, savedSource, table } from "./harness.tsx";
 
@@ -74,13 +75,13 @@ describe("saves of one field", () => {
     await chooseShown(user, "Hidden");
     await waitFor(() => expect(held.count()).toBe(1));
     // The second waits for the first.
-    expect(fieldPatches(api).map((call) => call.body)).toEqual([{ semanticType: "email" }]);
+    expect(fieldPatches(api).map((call) => call.body)).toMatchObject([{ semanticType: "email" }]);
     expect(meaning().textContent).toContain("Email address");
     expect(shown().textContent).toContain("Hidden");
 
     held.release();
     await waitFor(() => expect(held.count()).toBe(1));
-    expect(fieldPatches(api).map((call) => call.body)).toEqual([
+    expect(fieldPatches(api).map((call) => call.body)).toMatchObject([
       { semanticType: "email" },
       { visibility: "hidden" },
     ]);
@@ -134,7 +135,7 @@ describe("saves of one field", () => {
 
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(fieldOf(api, source.id, "status")?.semanticType).toBe("email"));
-    expect(fieldPatches(api).at(-1)?.body).toEqual({ semanticType: "email" });
+    expect(fieldPatches(api).at(-1)?.body).toMatchObject({ semanticType: "email" });
     await waitFor(() =>
       expect(screen.queryByText("Novi's server is restarting. Try again.")).toBeNull(),
     );
@@ -290,8 +291,30 @@ describe("the currency code of a field", () => {
     await user.type(code(), "eur");
     await user.tab();
     await waitFor(() => expect(fieldPatches(api)).toHaveLength(1));
-    expect(fieldPatches(api)[0]?.body).toEqual({
+    expect(fieldPatches(api)[0]?.body).toMatchObject({
       display: { format: { style: "currency", currency: "EUR" } },
     });
   });
+});
+
+it("keeps the draft and the name it started from when another administrator saves first", async () => {
+  const { api, source, orders } = shop();
+  const user = userEvent.setup();
+  const { queryClient } = openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+  const name = await screen.findByRole<HTMLInputElement>("textbox", {
+    name: "Display name of the field status",
+  });
+  await user.clear(name);
+  await user.type(name, "My status");
+  const saved = fieldOf(api, source.id, "status");
+  if (!saved) throw Error();
+  saved.displayName = "Current status";
+  await act(() => queryClient.invalidateQueries({ queryKey: apiKey(metadataRoutes.table) }));
+  expect(name.value).toBe("My status");
+  await user.keyboard("{Enter}");
+  await screen.findByText(/This field changed/);
+  expect(name.value).toBe("My status");
+  expect(screen.getByRole("alert").textContent).toContain("Current status");
+  await user.click(screen.getByRole("button", { name: "Save my change" }));
+  await waitFor(() => expect(fieldOf(api, source.id, "status")?.displayName).toBe("My status"));
 });

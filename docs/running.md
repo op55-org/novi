@@ -307,8 +307,30 @@ UTF-8. A shortened message says it was cut and gives its original size
 in bytes. Only someone allowed to write native queries on a source may
 see the database's own query error.
 
-A download's file ends before a row of more than 64 MB, as it does at its
-limit of rows or bytes.
+### Temporary storage for downloads
+
+A download ends at its row limit or before a row larger than 64 MB.
+Direct streams also end at their byte limit. A download built on a SQL
+question that needs a final column check waits in a private file in the
+server's system temporary directory (Node's `os.tmpdir()`, usually
+`$TMPDIR` or `/tmp` on Unix). This includes emailed CSVs. Novi removes
+the directory entry before writing encrypted batches. The space stays
+in use until the file closes, even though no name is visible. It closes
+on completion, a failed check, cancellation or server shutdown.
+
+Allow **1 GiB per concurrent checked download**, including serialization
+and encryption overhead, plus filesystem overhead. A source allows
+downloads and maintenance together up to its statement limit less a
+quarter rounded down (reserve at least one place when the limit is two
+or more). A limit of 16 can therefore use up to 12 GiB, and a limit of
+one up to 1 GiB. Add the allowances for all active sources. There is no
+separate total disk quota. Servers share those places for a live source.
+For a synced copy allow that space on each server.
+
+Exceeding the byte limit refuses a checked download before the file
+starts and asks the person to choose fewer rows or columns. If temporary
+storage fills up, Novi asks them to try a smaller download or have an
+administrator check temporary storage.
 
 ### Engine hosts
 
@@ -488,6 +510,26 @@ second that its client is still connected (`client_connection_check_interval`).
 On other engines, and older PostgreSQL, a dead server's statements run to
 their own time limit.
 
+### Type changes and indexes for links
+
+Pause questions and scheduled runs that use a column before changing
+its type or collation at the source. Have an administrator sync the data
+model, check the links and run the questions again before relying on
+their answers. **Run fresh** alone uses the types from the last sync.
+A changed type can make a lookup miss, fail or return another row.
+
+For an indexed lookup by text, index the target column in the order
+used for matching.
+
+| Engine | Index |
+| --- | --- |
+| PostgreSQL | A B-tree under the database default. For a column with another collation, index `(code COLLATE "default")`. |
+| DuckDB | An ordinary index on the VARCHAR key with binary ordering. |
+| MariaDB and MySQL | Index the VARCHAR key. Give both columns the same utf8mb4 character set and collation. With different orders, conversion can require a scan. |
+| SQLite | A BINARY index, for example `CREATE INDEX accounts_code ON accounts(code COLLATE BINARY)`. |
+| ClickHouse and InfluxDB | These joins have no equivalent single-row B-tree lookup. Limit the input where possible. |
+| Redshift | Text links are unavailable. Use an exact whole-number key. |
+
 ### SQLite
 
 | Setting | Default | Means |
@@ -495,7 +537,10 @@ their own time limit.
 | File on the server that runs Novi | | The full path of the file on Novi's server, such as `/data/files/shop.db`. It must be in a folder [the operator allows](#what-data-sources-may-reach), which the form lists under it; a file on someone's own computer must be copied there, or mounted into Novi's container. |
 | Queries at once (advanced) | 2 | How many queries may read the file at the same time. Each uses a process of its own. |
 
-Novi opens the file read-only, with extensions off.
+Novi opens the file read-only, with extensions off. A key comparison
+uses BINARY even on numeric columns, which can hold text. A NOCASE or
+RTRIM index cannot serve that comparison. Integer and real values match
+only when numerically equal. Text and numbers are distinct.
 
 ### DuckDB
 
@@ -686,7 +731,7 @@ each was written from its documentation.
 | Table names are read a page at a time, under `lower_case_table_names` 0, 1, and 2; a cancelled catalog read stops waiting for a connection | `packages/connectors/test/mariadb.test.ts`, MySQL's part |
 | The connection test's probes: `ICU_VERSION()`, `REGEXP_LIKE('a', 'A', 'c')`, and `CONVERT_TZ` in 2999 answer as recorded, and an 8.0.27 is refused as too old | `mysql-family.test.ts` (recorded answers) against the server's own |
 | Case: the letters `upper` and `lower` leave alone under Unicode 9.0, written from the tables rather than a server | `text.test.ts`, from `MYSQL_CASE` in `packages/sql/test/engines/mysql-family.ts`: correct the list to what the server gives |
-| A join of two text columns under `utf8mb4_0900_bin` compares them as stored | `stored-text.test.ts` |
+| A join of two text columns under `utf8mb4_0900_bin` checks the bytes as well as using the common order | `mysql-family.test.ts` |
 
 ### ClickHouse
 
@@ -1037,9 +1082,12 @@ a file. Approval follows the name.
 
 - A returning name can show its values immediately. If you rename
   `branch` to the approved name `city`, visitors can see the branches
-  under `city`. Keep a different name if those values must stay private.
-- Names no link has approved stay private until you publish again in
-  **Share**.
+  under `city`. A join can show them as `routes__city`, a calculation can
+  use them under a different name, and a filter can offer them as choices
+  even on a page that shows only IDs. If the question still needs
+  another missing column, the values can appear when it returns.
+- Check possible SQL uses too. A file preview can only promise privacy
+  when no approved output or filter can show those values.
 - Removing columns can leave a link with fewer columns or prevent a
   question from answering at all. Check the affected questions and
   filters before removing a table, too.
@@ -1047,9 +1095,11 @@ a file. Approval follows the name.
 Link managers see address references. Other senders see counts and the
 file's column names. Ask an administrator to identify the links.
 
-Check questions, cards and links that read the table, including SQL
-that names it. Other SQL might build the name or take it from a
-variable. Use **Show all** for the names you can see. File previews
+Check questions, cards and links that read or name the table. SQL can
+use the same name for something else. Other SQL might build the name
+or take it from a variable. Even these possible readers may stop
+answering when you remove a column or change its type. Use **Show all**
+for the names you can see. File previews
 do not run SQL. A new column can repeat the name of an approved SQL
 output, for example when `SELECT *` expands alongside an alias. The
 question can stop answering. Check the SQL in **Share**. If a reader
@@ -1628,24 +1678,36 @@ group with them other than Everyone. They can name their own groups
 and groups named in the collection's audience. Administrators may
 choose any active person or group. Membership is read at sending time,
 once per active person even if groups overlap. Remove unavailable
-recipients when editing.
+recipients when editing. If a tab is gone, choose another tab or the
+whole dashboard when no tabs remain. Review each unavailable filter
+before removing it. The report can include more rows without it.
 
 An address entered by an administrator reserves it for account sign-in
 and recovery. Reports and test messages also require use of that address
 at setup, invitation acceptance or password sign-in, or a matching
-address from sign-in through a provider that Novi trusts. A provider's
-unverified address alone is insufficient. A replacement address waits
-for fresh evidence. People upgrading with an existing account should
-sign in again. This establishes account use. It does not prove who
-controls the mailbox.
+address from sign-in through a provider that Novi trusts. Confirmation
+establishes account use. It does not prove who controls the mailbox.
+A provider's unverified address alone is insufficient. A replacement address waits
+for fresh evidence. Saving a changed address ends an outstanding
+invitation. Choose **New invitation link** on that person's page to
+issue one for the new address. A password reset or recovery link alone
+does not confirm a replacement address.
+
+When upgrading, have people with existing accounts sign in again.
+Invitation records do not store the address at issuance. If an address
+may have changed while an invitation was pending, issue a new link
+before enabling delivery. This invalidates the outstanding link.
 
 Each person gets their own view of the live item as it is read for
 them. Edits between recipients can appear in later copies. The relay
 and mailbox receive the recipient's address, item name and filter values, the
 owner's name, card text, inline chart pictures, table excerpts, links
 and any requested CSV. The CSV can contain all the rows they may
-download. A file over a limit is omitted with a note. No remote image
-or tracking request is needed to open the message. A forwarded copy
+download. A file over a limit is omitted with a note. Charts with labels
+outside the packaged fonts travel as text tables. Wide tables show an
+excerpt. Pivots repeat the row label beside each set of measures and
+keep the totals. Open the item in Novi to see omitted rows or values.
+No remote image or tracking request is needed to open the message. A forwarded copy
 includes the data and the link to stop receiving. Losing access later
 cannot recall a copy. Opening the item in Novi requires sign-in.
 
@@ -1668,6 +1730,11 @@ never in a gap. For daily, weekly and monthly schedules a skipped clock
 time moves to the first real minute after the gap. A repeated time runs
 once. A day beyond the end of the month falls on its last day.
 
+Saving a different report time zone settles any time already due in the
+old zone. The next time is the first in the new zone after the save.
+A time crossed before the next 30-second check still counts, including
+when another zone change or a sending in progress crosses it.
+
 | Limit | What to do |
 | --- | --- |
 | 25 subscriptions per owner | Stop an unused schedule first. |
@@ -1675,8 +1742,9 @@ once. A day beyond the end of the month falls on its last day.
 | 20 cards per dashboard tab sent | Split the dashboard into tabs. |
 | 120 outgoing attempts per minute across all servers, including tests | Stagger times to suit this and the relay's own limit. |
 | 15 minutes per sending from its first start | Reduce the number of recipients or questions. |
+| 5 seconds per drawing | A slow drawing ends its worker. The other parts can still go with a notice. |
 | 10 displayed rows per table or pivot | Follow the link to see more. |
-| 10 MiB per encoded message | Parts that would exceed the budget are replaced with a note. Check the relay’s own message limit. |
+| 10 MiB per encoded message | The first part that will not fit ends collection. A note replaces the rest. Check the relay’s own message limit. |
 | 5 MiB per question CSV before transfer encoding | Narrow the filters. The installation's download limits also apply. |
 
 If no server runs at a due time, Novi catches up once when the most
@@ -1688,13 +1756,28 @@ six-hour grace period. Two sendings can run on each server beside other
 background work. A sending rotates the starting recipient and waits
 for room in the next minute, within its 15 minutes.
 
-An inactive owner or an item in the trash or gone pauses delivery until
-the cause ends. Five consecutive sendings that reach nobody pause the
-subscription until someone fixes the problem and chooses **Resume**.
+Allow for up to two drawing workers per server, each with a 192 MiB
+JavaScript old-generation limit, beside the server heap. Native drawing
+buffers, images, attachments and other heap regions use extra memory.
+Each distinct answer costs a statement at the source, even when the same
+dashboard goes to everyone. Different row policies can produce one per
+person. A CSV may need another statement. On a source with one statement
+slot, an interactive question can wait for a running report statement.
+If the question spends its 15-second wait allowance before getting a
+turn, Novi asks the person to try again. Preparation and other waits
+share that allowance. Use more slots where the source can support them,
+or stagger reports.
 
-When everyone has stopped receiving or has no confirmed destination,
-there is nobody to send to. This does not count as a failure. Owners
-see totals. Admin separates items people could not open, people who
+An inactive owner or an item in the trash or gone pauses delivery until
+the cause ends. Five consecutive sendings that reach nobody because of
+a broken definition, a failed query or chart, a delivery fault or a
+timeout pause the subscription. Follow the advice beside the result and
+choose **Resume**. An unanswered handoff can count even if it arrived.
+
+A stop, an unconfirmed destination or lack of access never counts as a
+failure. Owners see the same totals for all three. Totals count active
+people once, so they can reveal a group's size or how much two groups
+overlap. Only Admin separates items people could not open, people who
 stopped, unconfirmed destinations, refusals, unconfirmed handoffs
 and deliveries that ran out of time. Activity records counts for the
 original item and requester even if the subscription changed or ended.
@@ -1727,9 +1810,11 @@ and messages.
 1. In **Share → Public links**, review the tables and omitted cards.
    Open **What this link shows** to check every destination, column and
    question, including the SQL and questions used as sources. Check this
-   even when taking over a link without changes. For SQL, check each variable’s field, type, comparison,
-   required value and default along with the text. On replacement,
-   compare the old and proposed queries.
+   even when taking over a link without changes. Check each filter’s kind,
+   default, the cards it affects and its fixed choices or the fields that
+   supply them. For SQL, check the text and each variable’s field, type,
+   comparison and default. Check every value used for the review before
+   confirming. On replacement, compare the old and proposed queries.
    Anyone with the address can see answers as the publisher and change
    every filter. A filter or its default is never an access rule. Check
    text, links and SQL carefully. SQL may read any table at its source.

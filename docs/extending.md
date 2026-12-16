@@ -1133,15 +1133,28 @@ covers. What most often needs care:
   cannot safely rename the outputs (`canPosition`). An engine that adds
   a qualifier to the second output of a repeated name needs
   `unqualifiedName` to recover the possible original spelling.
+  The compiler reserves aliases across all the embedded SQL, folding
+  case and applying `key`. It accounts for SQL Unicode escapes and, when
+  `identifierBackslash` is set, hex escapes in quoted identifiers.
+  Use the alias fragment passed to `describe`
+  for any derived table it needs. A driver must preserve the statement's
+  scope when planning it.
   `describe` must give the original column names in order, including
   duplicates, and the same base and database types as an ordinary run,
   without reading result rows. Preserve the rendered bindings. A driver
   that already plans each statement to learn its columns may take
   `describeOnly` and stop there. The pipeline compares full descriptions
-  before and after running. Declare `compatible` only for database types
-  of one base type that compute and decode alike. If expressions have
-  no declared type, provide `checkValue` to check the value at its first
-  use in SQL. Bind the expected kind and identify the source and column
+  before and after running. A saved display label without a recorded
+  name must match the description in its place. The compiler quotes it
+  by name if unique. Blank or repeated outputs need a checked column
+  list. Positional keys retire when their layout changes or the SQL is
+  edited. They stay reserved for the life of the question. Drivers return
+  the source labels exactly, regardless of reserved keys.
+  Declare `compatible` only for database types
+  of one base type that compute and decode alike. If a type is unknown
+  or unenforced, provide `checkValue` to check the value at its first
+  use in SQL. It receives the database type too, so it can pass through
+  values that need no check. Bind the expected kind and identify the source and column
   by compiler indices. Check the engine's own `names` in the compiler
   tests and exercise changed names and kinds in the server's table of
   paths (`sql-columns-engines.test.ts`).
@@ -1343,6 +1356,16 @@ present, is the part to compare, for example the type inside a nullable
 wrapper. Mark plain text with `text: true`. Run `pnpm fixtures` so the web
 app's tests use the engine's declarations.
 
+Declare `losesKeyOnGrouping` for a type whose displayed value can
+merge distinct keys, such as nanoseconds read as milliseconds or an
+integer read as true or false. Test an identity alias and repeated
+groupings through saved questions as well as a direct match.
+
+Use `keyGuard` to check live types where the engine can do so cheaply.
+Check its plan with both a single reference and a large join. For
+example, on PostgreSQL a target filter keeps a same-kind merge ordered.
+When conversion calls for hashing, a join filter can check the type
+of matching candidates without testing the entire target.
 Use `keyText` for exact text equality if the dialect's `textBytes` is
 unsuitable. A shared `storedRead.key` allows raw text equality when both
 columns already use the same exact order. Use `keyEquality` to avoid a
@@ -1353,22 +1376,33 @@ hash join instead of a lookup by an ordinary index.
 
 | Engine | Examples of exact pairs and limits |
 | --- | --- |
-| PostgreSQL | Whole numbers and numerics. A decimal referencing an integer must be integral and fit a bigint before casting. Text and varchar use both the default collation for the index and C for byte equality. UUID matches UUID. Timestamps match within one zone kind. |
-| DuckDB | Integers through HUGEINT, with UHUGEINT separate. Identical decimals and timestamp types. VARCHAR by encoded bytes, UUID by value. |
+| PostgreSQL | Whole numbers and numerics. A decimal referencing an integer must be integral and fit a bigint before casting. Text and varchar use the deterministic database default, overriding both column orders. UUID matches UUID. Timestamps match within one zone kind. |
+| DuckDB | Integers through HUGEINT, with UHUGEINT separate. Identical decimals and timestamp types. VARCHAR under explicit binary order, UUID by value. |
 | SQLite | Integer with integer, text under BINARY, dates by stored value. A NOCASE or RTRIM index cannot serve the BINARY comparison. |
 | ClickHouse | Separate signed and unsigned widths through 128 bits, 256-bit types separately. Identical decimals and datetimes. String by bytes, UUID by value. |
 | InfluxDB | Int64 and UInt64 separately. Strings and tags by value. Identical time types at nanosecond precision. No floating keys because the total order separates the two signs of zero. |
-| MariaDB and MySQL | Whole numbers and decimals. Text and varchar in the same unpadded binary collation compare directly. Other text compares as binary after conversion to utf8mb4. DATETIME and TIMESTAMP stay separate, including precision. |
-| Redshift | Whole numbers, identical decimals and identical timestamp types. VARCHAR needs case-sensitive equality and equal byte lengths to preserve trailing spaces. |
+| MariaDB | Whole numbers and decimals. Text and varchar in the same unpadded binary collation compare directly. Other text compares as binary after conversion to utf8mb4. DATETIME and TIMESTAMP stay separate, including precision. |
+| MySQL | Whole numbers of like sign, identical decimals, VARBINARY, matching BIT(1) or TINYINT(1). Text and varchar require known utf8mb4 on both ends. No temporal keys. |
+| Redshift | Whole numbers, booleans, dates, identical decimals with specified precision and scale, and timestamps of the same zone kind. No text or floating keys. |
 
-Only like 64-bit doubles on PostgreSQL, DuckDB, SQLite, ClickHouse and
-Redshift qualify as floating keys. The field must be finite. Dates and
-datetimes, mixed numeric and floating types, and JSON are excluded.
+For both MariaDB and MySQL a common UTF-8 character set and collation
+let ordinary equality serve the index alongside the byte comparison.
+
+Only like 64-bit doubles on PostgreSQL, DuckDB, SQLite and ClickHouse
+qualify as floating keys. The field must be finite. A day against a date and time, mixed numeric and floating types, and JSON are excluded.
 MySQL and Redshift declarations need verification against those servers.
 
 Give the engine independent expectations in its test descriptor. The
 shared `packages/sql/test/keys.test.ts` makes two tables and tries the
 cross product through both kinds of join, checking the SQL and the rows.
+The descriptor's `catalog` reads the fixture's column types. Give
+alternate spellings in `spellings`, each with its base type and expected
+fixture group or `null` for refusal. Include the names the driver reports
+for query outputs and deliberate exclusions such as PostgreSQL's OID.
+A dialect with no comparisons sets `keys.none` in its test descriptor.
+Omit `keys.text` when refusing text. The compiler must refuse that lookup
+even when resolved under another engine's text rules. For engines with a lookup
+index, declare how `key-plans.test.ts` can recognize it.
 Cover the driver's type spellings, wrappers, collations, numeric limits,
 values that become equal when rounded, blanks, and missing values. Add
 a row even for a type whose every pair must be refused.
