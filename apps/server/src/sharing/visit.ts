@@ -122,13 +122,14 @@ export function publishedRun(copy: Visit["copy"], questionId: string): RunSpec {
 }
 
 /** Fail closed if expansion or the engine changes a visible name. */
-export function publishedColumns<T extends { name: string; reportedName?: string | undefined }>(
-  columns: T[],
+export function publishedNames(
+  columns: readonly { name: string; reportedName?: string | undefined }[],
   approved: readonly string[],
 ) {
   const allowed = new Set(approved);
-  if (columns.some((c) => !allowed.has(c.reportedName ?? c.name))) throw invalid();
-  return columns;
+  const names = columns.map((c) => c.reportedName ?? c.name);
+  if (names.some((name) => !allowed.has(name))) throw invalid();
+  return names;
 }
 
 /** Stream only the answer's rows and drawing columns. No table windows or database diagnostics. */
@@ -175,7 +176,7 @@ export function publicRun(
             textEquality: _equality,
             ...answer
           } = held.result;
-          publishedColumns(answer.columns, visit.copy.outputs[card.questionId] ?? []);
+          publishedNames(answer.columns, visit.copy.outputs[card.questionId] ?? []);
           await writer.result({
             ...answer,
             columns: answer.columns.map(
