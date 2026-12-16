@@ -1,4 +1,4 @@
-import { NoviError, type QueryColumn } from "@novi/core";
+import { NoviError, type Query, type QueryColumn } from "@novi/core";
 import { generatedName, legacyFallback } from "@novi/query";
 import { changedQualifications, type Dialect } from "@novi/sql";
 import type { QuestionRow } from "../content/items.ts";
@@ -66,24 +66,53 @@ export function publishedColumns(
 // issuing question can retire whole generations without listing their keys.
 const prefixOf = (id: string) => `__novi_${digestOf(id).slice(0, 32)}_`;
 
+// Only an untransformed field of the starting table has an identity
+// we can prove after removing it from the selection. SQL labels and
+// computed fields have no such identity.
+function selectedField(query: Query, column: QueryColumn): string | null {
+  const field = column.field;
+  if (
+    !field || query.type !== "structured" || query.source.type !== "table" ||
+    column.kind !== "raw" || column.calculated || column.unit || column.binning || field.via ||
+    field.table !== query.source.table || field.schema !== query.source.schema ||
+    field.column !== column.name
+  ) return null;
+  return digestOf(field.datasourceId ?? query.datasourceId, field.schema, field.table, field.column);
+}
+
 function history(id: string, stored: StoredColumns) {
   const prefix = prefixOf(id);
   const { generation, retiredNames } = reservations(stored);
-  let retired = retiredNames === null ? null : new Set(retiredNames);
+  let retired = retiredNames === null ? null : new Map<string, string | null>();
+  for (const entry of retiredNames ?? []) {
+    if (typeof entry === "string") retired?.set(entry, null);
+    else retired?.set(entry[0], entry[1]);
+  }
   const issued = (name: string) => name.startsWith(prefix) && generatedName(name);
   return {
     prefix,
     issued,
     generation,
-    blocked: (name: string) =>
-      retired === null || (retired.size > 0 && retired.has(digestOf(name))),
-    retire(name: string) {
+    blocked(name: string, query?: Query, column?: QueryColumn) {
+      if (retired === null) return true;
+      if (!retired.size) return false;
+      const field = retired.get(digestOf(name));
+      if (field === undefined) return false;
+      return !field || !query || !column || field !== selectedField(query, column);
+    },
+    retire(name: string, field: string | null = null) {
       if (retired === null || issued(name)) return;
-      retired.add(digestOf(name));
+      const key = digestOf(name);
+      if (!retired.has(key) || retired.get(key) !== field)
+        retired.set(key, retired.has(key) ? null : field);
       if (retired.size > RESERVATION_LIMIT) retired = null;
     },
     state(): Reservations {
-      return { generation: this.generation, retiredNames: retired && [...retired] };
+      return {
+        generation: this.generation,
+        retiredNames: retired && Array.from(retired, ([key, field]): string | [string, string] =>
+          field === null ? key : [key, field]),
+      };
     },
   };
 }
@@ -150,7 +179,7 @@ export function nativeNames(
   return { keys, state: book.state() };
 }
 
-type Owner = Pick<QuestionRow, "id" | "resultColumns">;
+type Owner = Pick<QuestionRow, "id" | "query" | "resultColumns">;
 
 /** A saved array can still contain a reserved key, for example after
  * restoring a builder. Never hand it to another reader. Drop the whole
@@ -161,7 +190,7 @@ export function availableColumns(row: Owner): QueryColumn[] {
   const first = columns[0];
   if (Array.isArray(row.resultColumns) && !first?.retiredNames) return columns;
   const book = history(row.id, row.resultColumns);
-  if (columns.some((c) => !book.issued(c.name) && book.blocked(c.name))) return [];
+  if (columns.some((c) => !book.issued(c.name) && book.blocked(c.name, row.query, c))) return [];
   return first?.retiredNames ? columns.map(({ retiredNames: _, ...column }) => column) : columns;
 }
 
@@ -176,28 +205,22 @@ export function publishedKeys(live: Owner, columns: QueryColumn[]) {
  * them to another query as well as when saving or running the builder itself. */
 export function builderConflict(row: Owner, columns: QueryColumn[]): string | null {
   const book = history(row.id, row.resultColumns);
-  const conflict = columns.find((c) => book.issued(c.name) || book.blocked(c.name));
+  const conflict = columns.find((c) => book.issued(c.name) || book.blocked(c.name, row.query, c));
   if (!conflict) return null;
   if (reservations(row.resultColumns).retiredNames === null)
     return "This question has used up its column names. Save it as a new question.";
-  return `“${conflict.displayName}” has a name reserved for a missing column. Give that column another name.`;
+  return `“${conflict.displayName}” has a name reserved for a missing column. Give that column another name by creating a custom column and omitting the original, or save a new question.`;
 }
 
 /** Use the locked question's history even when restoring an old revision.
  * A SQL edit breaks positions immediately. Keep single names pending until
  * the next run can tell which survived. */
 export function columnsAfterEdit(
-  current: Pick<QuestionRow, "id" | "query" | "resultColumns">,
+  current: Owner,
   described: QueryColumn[] | null,
-  cause: "edit" | "run" = "edit",
+  next: Query | "run",
 ): StoredColumns {
   const stored = current.resultColumns;
-  const tracked =
-    current.query.type === "native" || !Array.isArray(stored) || !!stored[0]?.retiredNames?.length;
-  // A builder-only revision describes the author's selection. Editing it
-  // does not retire the other fields of the table. A run that observes
-  // an output disappearing under an unchanged query does.
-  if (described && !tracked && cause === "edit") return described;
   const book = history(current.id, stored);
   const previous = previousColumns(stored);
   const prior = counts(previous.map(label));
@@ -207,7 +230,7 @@ export function columnsAfterEdit(
       (current.query.type === "native" && (positional(c, prior) || legacyFallback(c, i))) ||
       (retained && !retained.has(c.name))
     )
-      book.retire(c.name);
+      book.retire(c.name, next === "run" ? null : selectedField(current.query, c));
   }
   if (!described) {
     const pending = previous.map(({ retiredNames: _, ...c }) =>
@@ -215,8 +238,12 @@ export function columnsAfterEdit(
     );
     return withReservations(pending, book.state(), "pending");
   }
-  const resultColumns = withReservations(described, book.state(), tracked ? "saved" : "known");
-  const conflict = builderConflict({ id: current.id, resultColumns }, described);
+  const resultColumns = withReservations(described, book.state(), Array.isArray(stored) ? "known" : "saved");
+  // The run checked its inputs and outputs before execution. It can
+  // itself saturate the history. Store the loss and its layout together
+  // so further readers see the new reservation even for surviving names.
+  if (next === "run") return resultColumns;
+  const conflict = builderConflict({ id: current.id, query: next, resultColumns }, described);
   if (conflict) throw new NoviError("invalid-query", conflict);
   return resultColumns;
 }

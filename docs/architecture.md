@@ -1051,10 +1051,12 @@ edit hides the columns until the next run, keeping the last layout
 privately to check which single names survived. The question carries
 its reservations across edits, restores and changes between SQL and
 the builder. Builders must give a conflicting output another name.
-Public copies respect the live question's reservations too. Editing
-a builder that has never held SQL or a reservation can still change
-and restore a selection of table fields. A run that sees an output
-disappear under the same builder query retires its key.
+Public copies respect the live question's reservations too. Removing
+a field in the builder reserves its name. Only a directly selected,
+unchanged table field can reclaim it, identified by its data source,
+schema, table and column. A SQL label or calculated field cannot. A
+run that sees an output disappear under an unchanged builder query
+retires its key unconditionally.
 
 The editor distinguishes matching labels by output position (for
 example, “amount, 2nd”). A generated key can carry a short hint for
@@ -1063,14 +1065,16 @@ Even when exactly one matching label remains, the person chooses
 whether to use that output. Printing and reopening a formula cannot
 make that choice. Files keep their own [column labels](#results).
 
-The version 2 `result_columns` document keeps one generation number
+The version 3 `result_columns` document keeps one generation number
 for all keys issued in this question's namespace. A run issuing keys
 advances it once. Ordinary names and keys outside that namespace cost
-one SHA-256 digest each for the life of the question, up to 4,096
-digests (256 KiB of hex plus JSON punctuation). On overflow all
-ordinary names stay reserved. SQL can still issue fresh keys. To use
+one SHA-256 digest each for the life of the question and a second
+digest for a restorable table field. The bound is 4,096 names
+(up to 512 KiB of hex plus JSON punctuation). On overflow the
+question records the layout and the reservation of every ordinary
+name in a single write. SQL can still issue fresh keys. To use
 the builder then, save a new question. Comparing a layout takes work
-linear in the columns and the reserved digests, using a set for lookups.
+linear in the columns and the reserved digests, using a map for lookups.
 
 A saved layout that contains a reserved key is withheld as a whole,
 since removing one column could shift another column's position.

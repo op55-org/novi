@@ -1167,10 +1167,11 @@ covers. What most often needs care:
   by name if unique, even beside blank or repeated outputs. Only
   those outputs use positions in a checked column list. A key belongs to one output for the life of the question. A
   missing or ambiguous name retires its key, as does a SQL or layout
-  change for a position. Only a name that stays single can change
-  owners without detection. Keep the question's generation and its
+  change for a position. A name that stays single can change owners
+  without detection, as can two positions with identical labels and
+  kinds in an unchanged layout. Keep the question's generation and its
   reservations across edits, restores and changes to a builder. Past
-  4,096 reserved digests every ordinary name is reserved, and SQL can
+  4,096 reserved names every ordinary name is reserved, and SQL can
   still issue keys in a fresh generation. Drivers return the source
   labels exactly, regardless of reserved keys.
   Declare `compatible` only for database types

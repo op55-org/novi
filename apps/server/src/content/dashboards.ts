@@ -1607,7 +1607,7 @@ async function writeOwned(
         ...(change.reads ?? {}),
         visualization: input.visualization,
         resultColumns: change.queryChanged
-          ? columnsAfterEdit(locked, change.resultColumns)
+          ? columnsAfterEdit(locked, change.resultColumns, input.query)
           : locked.resultColumns,
         archivedAt: null,
         archivedBy: null,

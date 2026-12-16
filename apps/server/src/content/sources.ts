@@ -34,7 +34,7 @@ const COLUMNS = {
   query: sql<unknown>`${questions.query}`,
   columnCount: sql<number>`case when jsonb_typeof(${questions.resultColumns}) = 'array'
     then jsonb_array_length(${questions.resultColumns})
-    when ${questions.resultColumns}->>'version' = '2'
+    when ${questions.resultColumns}->>'version' in ('2', '3')
       and ${questions.resultColumns}->>'pending' = 'false'
       and jsonb_typeof(${questions.resultColumns}->'columns') = 'array'
     then jsonb_array_length(${questions.resultColumns}->'columns') else 0 end`,

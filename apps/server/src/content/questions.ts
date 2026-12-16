@@ -635,7 +635,7 @@ export async function updateQuestion(
               ...reads,
               queryType: sent.type,
               datasourceId: sent.datasourceId,
-              resultColumns: columnsAfterEdit(current, described),
+              resultColumns: columnsAfterEdit(current, described, sent),
             }
           : {}),
         ...(fields.visualization !== undefined ? { visualization: fields.visualization } : {}),

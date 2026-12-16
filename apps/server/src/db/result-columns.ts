@@ -9,15 +9,22 @@ const history = z.strictObject({
   generation: z.number().int().nonnegative(),
   retiredNames: digests.max(RESERVATION_LIMIT).nullable(),
 });
+// A pair reserves the name for one directly selected table field.
+// A bare digest reserves it unconditionally. Both count as one name.
+const digest = digests.element;
+const reservationsSchema = history.extend({
+  retiredNames: z.array(z.union([digest, z.tuple([digest, digest])])).max(RESERVATION_LIMIT).nullable(),
+});
 
 /** The high water mark of generated names and the digests of retired ordinary names. */
-export type Reservations = z.infer<typeof history>;
+export type Reservations = z.infer<typeof reservationsSchema>;
 
 /** An edited SQL question keeps its last layout for comparison only. */
 export const storedColumnsSchema = z.union([
   resultColumnsSchema,
   z.strictObject({ version: z.literal(1), retiredNames: digests }),
   history.extend({ version: z.literal(2), columns: resultColumnsSchema, pending: z.boolean() }),
+  reservationsSchema.extend({ version: z.literal(3), columns: resultColumnsSchema, pending: z.boolean() }),
 ]);
 
 /** The private result_columns document, compared as a whole when a run saves columns. */
@@ -26,18 +33,18 @@ export type StoredColumns = z.infer<typeof storedColumnsSchema>;
 /** The last known layout, including the one before a SQL edit. */
 export function previousColumns(stored: StoredColumns): QueryColumn[] {
   if (Array.isArray(stored)) return stored;
-  return stored.version === 2 ? stored.columns : [];
+  return stored.version === 1 ? [] : stored.columns;
 }
 
 /** Raw layout of the current revision. Readers use availableColumns to enforce reservations. */
 export function currentLayout(stored: StoredColumns): QueryColumn[] {
-  if (!Array.isArray(stored) && stored.version === 2 && stored.pending) return [];
+  if (!Array.isArray(stored) && stored.version !== 1 && stored.pending) return [];
   return previousColumns(stored);
 }
 
 /** Read both forms of saved digests, including on questions awaiting a first run after an edit. */
 export function reservations(stored: StoredColumns): Reservations {
-  if (!Array.isArray(stored) && stored.version === 2)
+  if (!Array.isArray(stored) && stored.version !== 1)
     return { generation: stored.generation, retiredNames: stored.retiredNames };
   const names = Array.isArray(stored) ? (stored[0]?.retiredNames ?? []) : stored.retiredNames;
   return { generation: 0, retiredNames: names.length > RESERVATION_LIMIT ? null : names };
@@ -51,5 +58,5 @@ export function withReservations(
   layout: "known" | "pending" | "saved" = "known",
 ): StoredColumns {
   if (layout === "known" && !state.generation && state.retiredNames?.length === 0) return columns;
-  return { ...state, version: 2, columns, pending: layout === "pending" };
+  return { ...state, version: 3, columns, pending: layout === "pending" };
 }

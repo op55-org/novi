@@ -624,7 +624,7 @@ for (const engine of ["sqlite", "postgres"]) {
         .select({ stored: questions.resultColumns })
         .from(questions)
         .where(eq(questions.id, sql));
-      if (!saved || Array.isArray(saved.stored) || saved.stored.version !== 2)
+      if (!saved || Array.isArray(saved.stored) || saved.stored.version === 1)
         throw Error("Missing reservations");
       expect(second.columns).toHaveLength(3);
       const columns = saved.stored.columns.map((c, i) => ({
