@@ -1372,7 +1372,11 @@ the dialect's grouping expression. If this depends on the column, set
 `losesKeyOnGrouping` to `"collation"` and report `exactGrouping: true`
 on each introspected column whose own collation proves it. No proof
 ends the link. Sync keeps this alongside the field's other catalog
-details. Set `Combiner.exactTextGrouping` only for input tables whose
+details. After an upgrade, those details can lack evidence until the
+next sync. When the driver already reads a schema revision for each
+statement, it can report that revision as a string in `exactGrouping`
+and check `groupingRevisions` before running a statement that relies on
+it. Set `Combiner.exactTextGrouping` only for input tables whose
 text always groups exactly. Test A, a and B with three labels
 under a folding collation. Group by the code alone with a count, then
 repeat the grouping through a saved question. Check the counts and

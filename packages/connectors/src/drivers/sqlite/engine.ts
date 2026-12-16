@@ -225,19 +225,24 @@ function open(path: string, context: ConnectContext): Connection {
     async *introspect({ after, signal } = {}) {
       try {
         const listed =
-          "SELECT t.name, t.type, s.sql FROM pragma_table_list AS t LEFT JOIN sqlite_schema AS s ON s.name = t.name AND s.type = 'table' WHERE t.schema = 'main' AND t.type IN ('table', 'view', 'virtual') AND t.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'";
+          "SELECT t.name, t.type, s.sql, v.schema_version FROM pragma_table_list AS t CROSS JOIN pragma_schema_version AS v LEFT JOIN sqlite_schema AS s ON s.name = t.name AND s.type = 'table' WHERE t.schema = 'main' AND t.type IN ('table', 'view', 'virtual') AND t.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'";
         const tables = (
           after === undefined
             ? all(`${listed} ORDER BY t.name`)
             : all(`${listed} AND t.name > ? ORDER BY t.name`, after.name)
-        ).map((row) => ({ name: String(row[0]), kind: String(row[1]), ddl: row[2] }));
+        ).map((row) => ({
+          name: String(row[0]),
+          kind: String(row[1]),
+          ddl: row[2],
+          revision: String(row[3]),
+        }));
 
         const estimates = rowEstimates();
         let page: IntrospectedTable[] = [];
-        for (const { name, kind, ddl } of tables) {
+        for (const { name, kind, ddl, revision } of tables) {
           if (signal?.aborted) throw stoppedError("cancelled");
           const table = describeTable(name, kind, estimates);
-          if (table) page.push(introspected(table, ddl));
+          if (table) page.push(introspected(table, ddl, revision));
           if (page.length === PAGE_SIZE) {
             yield page;
             page = [];
@@ -267,6 +272,14 @@ function open(path: string, context: ConnectContext): Connection {
       try {
         checkSchema.get();
         const revision = schemaVersion.get()?.[0];
+        if (
+          Array.isArray(request.groupingRevisions) &&
+          request.groupingRevisions.some((expected) => expected !== String(revision))
+        )
+          throw new NoviError(
+            "conflict",
+            "The SQLite schema changed. Sync the data source before matching grouped values.",
+          );
         const original = db.prepare(text);
         const metadata = original.columns();
         const statement =
@@ -354,8 +367,8 @@ function resultColumns(metadata: StatementColumnMetadata[], first: DriverValue[]
   }));
 }
 
-function introspected(table: Table, ddl: unknown): IntrospectedTable {
-  const collations = columnCollations(ddl);
+function introspected(table: Table, ddl: unknown, revision: string): IntrospectedTable {
+  const collations = columnCollations(ddl, { markStartsSpace: true, lastCollationWins: true });
   // SQLite lets a table's primary key hold missing values, several of them, unless each of
   // its columns is declared NOT NULL (as a table without row ids has them); one column
   // declared INTEGER is the row's id itself, which is never missing.
@@ -376,7 +389,7 @@ function introspected(table: Table, ddl: unknown): IntrospectedTable {
         databaseType: column.declaredType,
         ...(type.baseType === "string" &&
         (order === null || (order !== undefined && /^binary$/i.test(order)))
-          ? { exactGrouping: true as const }
+          ? { exactGrouping: revision }
           : {}),
         baseType: type.baseType,
         temporalStorage: type.temporalStorage,

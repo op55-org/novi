@@ -28,7 +28,7 @@ async function follow(
   datasourceId: string,
   schema: string | null,
   name: string,
-  exact: boolean,
+  exact: boolean | "stale",
   table = "sales",
 ) {
   const fields = (await tablesWithFields(admin, datasourceId)).find(
@@ -67,7 +67,11 @@ async function follow(
   const events = await runEvents(admin, runRoutes.adHoc, { body: { query: linked, fresh: true } });
   const problem = events.find((e) => e.type === "error")?.error.message;
   const result = events.find((e) => e.type === "result")?.result;
-  if (exact) {
+  if (exact === "stale") {
+    expect.soft(rows.map((r) => r[1]).sort()).toEqual([1, 3]);
+    expect.soft(result).toBeUndefined();
+    expect.soft(problem).toMatch(/sync/i);
+  } else if (exact) {
     expect.soft(problem, name).toBeUndefined();
     expect.soft(result && rowsOf(result).sort(), name).toEqual([
       ["A", 2, 11],
@@ -119,9 +123,35 @@ it("uses each synced column's own grouping, including after a change of collatio
     } finally {
       db.close();
     }
+    await follow(admin, world.ids.shop, null, "code", "stale");
     await admin.ok(datasourceRoutes.sync, { params: { id: world.ids.shop } });
     await world.server.services.jobs.runDue();
     await follow(admin, world.ids.shop, null, "code", false);
+  } finally {
+    await world.stop();
+  }
+}, 60000);
+
+it("recognizes SQLite's stored separator immediately before COLLATE", async () => {
+  const world = await buildCombinedWorld({
+    shopSql: `CREATE TABLE sales(code TEXT \uFEFFCOLLATE NOCASE, folded TEXT, exact_code TEXT);
+      ${values}`,
+  });
+  try {
+    const db = new DatabaseSync(world.shopPath, { readOnly: true });
+    try {
+      const row = db.prepare("SELECT sql FROM sqlite_schema WHERE name=?").get("sales");
+      expect(row?.sql).toContain("\uFEFFCOLLATE NOCASE");
+      expect(
+        db
+          .prepare("SELECT COUNT(*) AS n FROM sales GROUP BY code ORDER BY n")
+          .all()
+          .map((r) => r.n),
+      ).toEqual([1, 3]);
+    } finally {
+      db.close();
+    }
+    await follow(world.clients.admin, world.ids.shop, null, "code", false);
   } finally {
     await world.stop();
   }

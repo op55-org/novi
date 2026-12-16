@@ -517,6 +517,11 @@ its type or collation at the source. Have an administrator sync the data
 model, check the links and run the questions again before relying on
 their answers. **Run fresh** alone uses the types from the last sync.
 A changed type can make a lookup miss, fail or return another row.
+After a change to a folding collation, a question can attribute a
+combined count to one label until the next sync. SQLite refuses a fresh
+match that depends on the grouped column's order when the file's schema
+version changes, even for an unrelated change. Replacing the file can
+leave that version unchanged.
 
 For an indexed lookup by text, index the target column in the order
 used for matching.

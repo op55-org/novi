@@ -1,6 +1,7 @@
 import type {
   BaseType,
   ColumnDecoding,
+  ColumnInfo,
   FormChoices,
   FormList,
   FormSpec,
@@ -392,7 +393,7 @@ export interface IntrospectedColumn {
   /** The type as the database names it. */
   databaseType: string;
   /** The catalog proves that grouping this text column preserves exact equality. */
-  exactGrouping?: true;
+  exactGrouping?: ColumnInfo["exactGrouping"];
   baseType: BaseType;
   /** For temporal columns, how the time is stored. */
   temporalStorage: TemporalStorage | null;
@@ -460,6 +461,8 @@ export type RunRequest =
       text: string;
       params: readonly SqlParam[];
       kinds: readonly ParamKind[];
+      /** Schema revisions that must still hold for grouping by a stored key. */
+      groupingRevisions?: readonly string[];
       /** A dialect whose driver describes before running may ask it to stop after the description. */
       describeOnly?: true;
     }

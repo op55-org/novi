@@ -27,6 +27,88 @@ describe("SQLite specifics", () => {
     }
   };
 
+  it("only trusts catalog definitions whose stored codes really group separately", async () => {
+    const dir = mkdtempSync(join(root, "orders-"));
+    const file = join(dir, "collations.sqlite");
+    const writer = new DatabaseSync(file);
+    const tableNames: string[] = [];
+    const create = (definition: string, into = "a", alter?: string) => {
+      const name = `sample_${tableNames.length}`;
+      const table = `"${name}"`;
+      writer.exec(`CREATE TABLE ${table} (${definition})`);
+      if (alter) writer.exec(`ALTER TABLE ${table} ${alter}`);
+      const insert = writer.prepare(`INSERT INTO ${table} ("${into}") VALUES(?)`);
+      for (const code of ["A", "a", "a "]) insert.run(code);
+      tableNames.push(name);
+    };
+    try {
+      create("a TEXT");
+      create("a TEXT COLLATE BINARY");
+      create("a TEXT COLLATE RTRIM");
+      for (const sep of [" ", " \uFEFF", "\uFEFF", "\u00a0", "\f", "/**/", "-- COLLATE BINARY\n"]) {
+        create(`a TEXT${sep}COLLATE NOCASE`);
+        create(`a TEXT COLLATE${sep}NOCASE`);
+      }
+      for (const definition of [
+        "\uFEFFa TEXT COLLATE NOCASE",
+        "a TEXT/**/\uFEFFCOLLATE NOCASE",
+        "a VARCHAR(10)\uFEFFCOLLATE NOCASE",
+        "a TEXT DEFAULT 'x'\uFEFFCOLLATE NOCASE",
+        "a TEXT COLLATE BINARY \uFEFFCOLLATE NOCASE",
+        "a TEXT DEFAULT 'x COLLATE BINARY' COLLATE NOCASE",
+        'a TEXT CONSTRAINT "COLLATE BINARY" NOT NULL COLLATE NOCASE',
+        'a "TEXT COLLATE BINARY" COLLATE NOCASE',
+        '"a" TEXT COLLATE "NOCASE"',
+        "[a] TEXT COLLATE [NOCASE]",
+        "`a` TEXT COLLATE `NOCASE`",
+        "a TEXT COLLATE BINARY COLLATE NOCASE",
+        "a TEXT COLLATE NOCASE COLLATE BINARY",
+        "a TEXT CHECK (a <> ')') COLLATE NOCASE",
+        "a TEXT CHECK (a <> '(') COLLATE NOCASE",
+        "a TEXT CHECK (a COLLATE BINARY <> 'x') COLLATE NOCASE",
+        "a TEXT COLLATE NOCASE, UNIQUE(a COLLATE BINARY)",
+        "a TEXT COLLATE NOCASE, CONSTRAINT a CHECK(1)",
+        '"collate" TEXT, a TEXT COLLATE NOCASE',
+        '"x, a TEXT" TEXT, a TEXT COLLATE NOCASE',
+        '"a"" TEXT, a" TEXT COLLATE BINARY, a TEXT COLLATE NOCASE',
+      ])
+        create(definition);
+      create("b TEXT", "a", "ADD COLUMN a TEXT COLLATE NOCASE");
+      create("b TEXT COLLATE NOCASE", "a", "RENAME COLUMN b TO a");
+      create("b TEXT, a TEXT COLLATE NOCASE", "a", "DROP COLUMN b");
+      create("b TEXT, a TEXT AS (b) VIRTUAL COLLATE NOCASE", "b");
+      create("b TEXT, a TEXT AS (b COLLATE NOCASE)", "b");
+      writer.exec(`CREATE VIEW derived AS SELECT a COLLATE NOCASE AS a FROM sample_0;
+        CREATE TABLE copied AS SELECT a FROM derived;
+        CREATE TABLE "odd (,)" (a TEXT COLLATE NOCASE) STRICT;
+        INSERT INTO "odd (,)" SELECT a FROM sample_0;`);
+      tableNames.push("derived", "copied", "odd (,)");
+    } finally {
+      writer.close();
+    }
+    const db = new DatabaseSync(file, { readOnly: true });
+    const connection = await sqliteDriver().connect({ path: file }, context);
+    try {
+      const grouping = new Map<string, boolean>();
+      for await (const page of connection.introspect())
+        for (const table of page)
+          grouping.set(table.name, !!table.columns.find((c) => c.name === "a")?.exactGrouping);
+      for (const name of tableNames) {
+        const statement = db.prepare("SELECT sql FROM sqlite_schema WHERE name=?").get(name);
+        const groups = db.prepare(`SELECT count(*) FROM "${name}" GROUP BY a`).all().length;
+        const label = String(statement?.sql);
+        expect(grouping.has(name), label).toBe(true);
+        if (groups !== 3) expect.soft(grouping.get(name), label).toBe(false);
+        if (groups === 3 && !label.includes(" AS ("))
+          expect.soft(grouping.get(name), label).toBe(true);
+      }
+    } finally {
+      await connection.close();
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("sees replaced views after a failed check and after a successful read without tables", async () => {
     const dir = mkdtempSync(join(root, "checked-"));
     const file = join(dir, "orders.sqlite");

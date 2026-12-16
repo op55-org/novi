@@ -113,6 +113,10 @@ export const fingerprintSchema = z.object({
 });
 export type Fingerprint = z.infer<typeof fingerprintSchema>;
 
+/** Evidence that distinct text groups stay apart, optionally valid only
+ * at the named schema revision. Only the source interprets that revision. */
+export const exactGroupingSchema = z.union([z.literal(true), z.string().min(1)]);
+
 export const fieldSchema = z.object({
   id: idSchema,
   /** The column's name in the database, exactly as it reports it. */
@@ -122,7 +126,7 @@ export const fieldSchema = z.object({
   /** The type as the database names it (`timestamp with time zone`, `varchar(255)`). */
   databaseType: z.string(),
   /** Sync verified that the column's collation keeps distinct text keys apart. */
-  exactGrouping: z.literal(true).optional(),
+  exactGrouping: exactGroupingSchema.optional(),
   baseType: baseTypeSchema,
   semanticType: semanticTypeSchema.nullable(),
   /** For temporal fields, and for numbers and text an admin says hold times. */
@@ -261,7 +265,7 @@ export const columnInfoSchema = z.object({
    */
   databaseType: z.string().nullable(),
   /** The source has proved that this column groups text exactly. */
-  exactGrouping: z.literal(true).optional(),
+  exactGrouping: exactGroupingSchema.optional(),
   semanticType: semanticTypeSchema.nullable(),
   temporalStorage: temporalStorageSchema.nullable(),
   /**

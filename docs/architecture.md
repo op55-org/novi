@@ -1289,8 +1289,10 @@ For example, SQLite can read distinct ISO timestamps in a DATE
 column as one calendar day.
 
 For text, a grouping or DISTINCT can put A and a into one group.
-Each grouping uses the question's own rules. Adding a lookup cannot
-change its groups or counts. Where the order is unknown or can fold
+Each grouping uses the question's own rules. A lookup with at most one
+target row per key preserves the groups and counts. Two matching target
+rows repeat a grouped row or, before a summary, count the input twice.
+Where the order is unknown or can fold
 different keys together, look up the label before grouping.
 
 | Where the grouping runs | Evidence that preserves the link |
@@ -1304,6 +1306,8 @@ different keys together, look up the label before grouping.
 Sync records a column's evidence in the field's catalog details.
 SQLite and DuckDB retain declarations in the table definition.
 A view or an unrecognized definition there supplies no proof.
+SQLite checks the schema version when a match depends on this evidence,
+using the same version read that protects the statement's column names.
 Sync after changing a column's collation.
 A calculated output is marked so an explicit conversion can use the
 expression rules (`compatible`) even through another question.
