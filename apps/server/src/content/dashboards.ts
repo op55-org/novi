@@ -65,10 +65,10 @@ import {
   checkQuestionSize,
   kilobytes,
   moveQuestionIn,
-  type WithinChange,
 } from "./questions.ts";
 import { questionReads } from "./reads.ts";
 import { writeDashboardRevision, writePlacedRevision, writeQuestionRevision } from "./revisions.ts";
+import { type DraftSave, savePrepared, type WithinChange } from "./save.ts";
 import { NEWER_QUESTION, newerVersion } from "./unreadable.ts";
 
 /**
@@ -518,7 +518,6 @@ export async function createDashboard(
   checker: AccessChecker,
   actor: Actor & { subject: UserSubject },
   input: { name: string; description?: string | null; collectionId: string },
-  options: { within?: WithinChange } = {},
 ): Promise<Dashboard> {
   await requireWritableCollection(checker, input.collectionId);
   const now = services.clock.now();
@@ -548,7 +547,6 @@ export async function createDashboard(
       entityId: id,
       details: { collectionId: input.collectionId },
     });
-    await options.within?.(tx, { id, revision: 1 });
     return inserted!;
   });
   return describeDashboard(services, accessFor(services, actor.subject), row);
@@ -559,57 +557,62 @@ export async function createDashboard(
  * its filters, tabs, cards, and own questions, or not at all, whatever
  * refuses or fails. Decided as a save of a dashboard not made yet is
  * (`prepareSave`), and again on where it goes under the tree's lock.
- * `within` runs in that transaction once it is all written (an agent's
- * draft is marked published there).
+ * A draft is decided before the write and finished with it.
  */
 export async function createDashboardWith(
   services: Services,
   checker: AccessChecker,
   actor: Actor & { subject: UserSubject },
   input: Omit<DashboardDocument, "revision"> & { collectionId: string },
-  options: { within?: WithinChange } = {},
+  options: { draft?: DraftSave | undefined } = {},
 ): Promise<Dashboard> {
   const { collectionId, ...fields } = input;
-  await requireWritableCollection(checker, collectionId);
   const id = newId(services.clock.now().getTime());
   const document: DashboardDocument = { ...fields, revision: 1 };
-  const prepared = await prepareSave(services, checker, id, null, document);
-  const { now } = prepared;
-  const userId = actor.subject.userId;
-  const row = await treeChange(services.db, "shared", async (tx) => {
-    await requireWritableCollection(accessFor({ db: tx }, checker.subject), collectionId);
-    const [inserted] = await tx
-      .insert(dashboards)
-      .values({
-        id,
-        collectionId,
-        name: document.name,
-        sortKey: nameSortKey(document.name),
-        description: document.description,
-        parameters: document.parameters,
-        revision: 1,
-        createdBy: userId,
-        updatedBy: userId,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .returning();
-    await writeDocument(services, tx, actor, id, document, prepared);
-    await writeDashboardRevision(services, tx, id, 1, userId);
-    await audit(services, tx, actor, {
-      action: "dashboard.create",
-      entityType: "dashboard",
-      entityId: id,
-      details: {
-        collectionId,
-        cards: prepared.rows.length,
-        tabs: document.tabs.length,
-        questions: prepared.owned.map((change) => change.input.id),
-      },
-    });
-    await options.within?.(tx, { id, revision: 1 });
-    return inserted!;
-  });
+  const row = await savePrepared(
+    services.db,
+    id,
+    options.draft,
+    async () => {
+      await requireWritableCollection(checker, collectionId);
+      return prepareSave(services, checker, id, null, document);
+    },
+    async (tx, prepared) => {
+      const { now } = prepared;
+      const userId = actor.subject.userId;
+      await requireWritableCollection(accessFor({ db: tx }, checker.subject), collectionId);
+      const [inserted] = await tx
+        .insert(dashboards)
+        .values({
+          id,
+          collectionId,
+          name: document.name,
+          sortKey: nameSortKey(document.name),
+          description: document.description,
+          parameters: document.parameters,
+          revision: 1,
+          createdBy: userId,
+          updatedBy: userId,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+      await writeDocument(services, tx, actor, id, document, prepared);
+      await writeDashboardRevision(services, tx, id, 1, userId);
+      await audit(services, tx, actor, {
+        action: "dashboard.create",
+        entityType: "dashboard",
+        entityId: id,
+        details: {
+          collectionId,
+          cards: prepared.rows.length,
+          tabs: document.tabs.length,
+          questions: prepared.owned.map((change) => change.input.id),
+        },
+      });
+      return inserted!;
+    },
+  );
   return describeDashboard(services, accessFor(services, actor.subject), row);
 }
 
@@ -1371,58 +1374,57 @@ export async function saveDashboard(
   actor: Actor & { subject: UserSubject },
   id: string,
   document: DashboardDocument,
-  options: { within?: WithinChange; restoring?: boolean } = {},
+  options: { draft?: DraftSave | undefined; within?: WithinChange; restoring?: boolean } = {},
 ): Promise<Dashboard> {
-  const current = await loadDashboard(services.db, checker, id);
-  await requireCurrent(checker, current, document.revision, "edit");
-  const { rows, owned, storedCards, now } = await prepareSave(
-    services,
-    checker,
+  const row = await savePrepared(
+    services.db,
     id,
-    current,
-    document,
-    options.restoring,
+    options.draft,
+    async () => {
+      const current = await loadDashboard(services.db, checker, id);
+      await requireCurrent(checker, current, document.revision, "edit");
+      return prepareSave(services, checker, id, current, document, options.restoring);
+    },
+    async (tx, { rows, owned, storedCards, now }) => {
+      // Decided again on the dashboard's place as this transaction sees it.
+      const decide = accessFor({ db: tx }, checker.subject);
+      await requireCurrent(decide, await lockDashboard(tx, id), document.revision, "edit");
+      if (decide.changesOnlyWhatItSees) {
+        await requireUnseenCardsKept(tx, decide, storedCards, rows);
+      }
+      const [updated] = await tx
+        .update(dashboards)
+        .set({
+          name: document.name,
+          sortKey: nameSortKey(document.name),
+          description: document.description,
+          parameters: document.parameters,
+          revision: sql`${dashboards.revision} + 1`,
+          updatedBy: actor.subject.userId,
+          updatedAt: now,
+        })
+        .where(and(eq(dashboards.id, id), eq(dashboards.revision, document.revision)))
+        .returning();
+      if (!updated) throw new NoviError("conflict", STALE);
+
+      await writeDocument(services, tx, actor, id, document, { rows, owned, storedCards, now });
+
+      await writeDashboardRevision(services, tx, id, updated.revision, actor.subject.userId);
+      await audit(services, tx, actor, {
+        action: "dashboard.update",
+        entityType: "dashboard",
+        entityId: id,
+        details: {
+          revision: updated.revision,
+          cards: rows.length,
+          tabs: document.tabs.length,
+          questions: owned.map((change) => change.input.id),
+        },
+      });
+      await options.within?.(tx, { id, revision: updated.revision });
+      return updated;
+    },
   );
-
-  const row = await treeChange(services.db, "shared", async (tx) => {
-    // Decided again on the dashboard's place as this transaction sees it.
-    const decide = accessFor({ db: tx }, checker.subject);
-    await requireCurrent(decide, await lockDashboard(tx, id), document.revision, "edit");
-    if (decide.changesOnlyWhatItSees) {
-      await requireUnseenCardsKept(tx, decide, storedCards, rows);
-    }
-    const [updated] = await tx
-      .update(dashboards)
-      .set({
-        name: document.name,
-        sortKey: nameSortKey(document.name),
-        description: document.description,
-        parameters: document.parameters,
-        revision: sql`${dashboards.revision} + 1`,
-        updatedBy: actor.subject.userId,
-        updatedAt: now,
-      })
-      .where(and(eq(dashboards.id, id), eq(dashboards.revision, document.revision)))
-      .returning();
-    if (!updated) throw new NoviError("conflict", STALE);
-
-    await writeDocument(services, tx, actor, id, document, { rows, owned, storedCards, now });
-
-    await writeDashboardRevision(services, tx, id, updated.revision, actor.subject.userId);
-    await audit(services, tx, actor, {
-      action: "dashboard.update",
-      entityType: "dashboard",
-      entityId: id,
-      details: {
-        revision: updated.revision,
-        cards: rows.length,
-        tabs: document.tabs.length,
-        questions: owned.map((change) => change.input.id),
-      },
-    });
-    await options.within?.(tx, { id, revision: updated.revision });
-    return updated;
-  });
   return describeDashboard(services, accessFor(services, actor.subject), row);
 }
 

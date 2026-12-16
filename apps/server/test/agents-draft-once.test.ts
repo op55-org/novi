@@ -9,17 +9,24 @@ import {
   collectionRoutes,
   dashboardRoutes,
   datasourceRoutes,
+  draftRoutes,
   newId,
   questionRoutes,
   ROOT_COLLECTION_ID,
   type StructuredQuery,
 } from "@novi/core";
 import { sqlite } from "@novi/sql";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { dashboardCards, dashboards, drafts, questions } from "../src/db/schema.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
-import { type FreshDatabase, freshDatabase, hasPostgres } from "./support/postgres.ts";
+import {
+  type FreshDatabase,
+  freshDatabase,
+  hasPostgres,
+  testSession,
+  watch,
+} from "./support/postgres.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
 /**
@@ -30,28 +37,26 @@ import { createTestServer, type TestClient, type TestServer } from "./support/se
  * conflict that says the draft was saved already, naming what it was saved
  * as; a publish that comes second answers what its person saved, by id
  * and link only where the token may see it now. The page save that
- * finished it, made again, is taken as before. On PGlite, and on
+ * finished it still needs the current revision. On PGlite, and on
  * PostgreSQL, where the two really interleave.
  */
 
 const ALL: AgentScope[] = ["data:read", "drafts:write", "content:publish"];
 
-// The agent's publish finishes a draft through this export; set, `hold` keeps its transaction open
-// after it finished one, until it settles: what lets a page's save meet it on PostgreSQL.
-const publishing = vi.hoisted(() => ({ hold: null as Promise<void> | null, held: () => {} }));
-vi.mock("../src/agents/drafts.ts", async (importOriginal) => {
-  const module = await importOriginal<typeof import("../src/agents/drafts.ts")>();
+// Keep the first writer in its transaction while the other arrives, in either order.
+const writing = vi.hoisted(() => ({ hold: null as Promise<void> | null, held: () => {} }));
+vi.mock("../src/content/revisions.ts", async (importOriginal) => {
+  const module = await importOriginal<typeof import("../src/content/revisions.ts")>();
   return {
     ...module,
-    finishDraft: async (...args: Parameters<typeof module.finishDraft>) => {
-      const finished = await module.finishDraft(...args);
-      const hold = publishing.hold;
-      if (finished && hold) {
-        publishing.hold = null;
-        publishing.held();
+    writeDashboardRevision: async (...args: Parameters<typeof module.writeDashboardRevision>) => {
+      await module.writeDashboardRevision(...args);
+      const hold = writing.hold;
+      if (hold) {
+        writing.hold = null;
+        writing.held();
         await hold;
       }
-      return finished;
     },
   };
 });
@@ -120,6 +125,8 @@ for (const kind of hasPostgres ? (["pglite", "postgres"] as const) : (["pglite"]
       if (dir) rmSync(dir, { recursive: true, force: true });
     });
 
+    const headings = new Map<string, string>();
+
     /** Has `client` draft a new dashboard of one heading; answers the draft's id. */
     async function draftDashboard(client: Client, name: string, collectionId?: string) {
       const drafted = await tool(client, "draft_dashboard", {
@@ -128,7 +135,11 @@ for (const kind of hasPostgres ? (["pglite", "postgres"] as const) : (["pglite"]
         ...(collectionId ? { collectionId } : {}),
       });
       if (!drafted.ok) throw new Error(`draft_dashboard refused: ${JSON.stringify(drafted.value)}`);
-      return (drafted.value as { draft: { id: string } }).draft.id;
+      const id = (drafted.value as { draft: { id: string } }).draft.id;
+      const opened = await ana.ok(draftRoutes.get, { params: { id } });
+      if (opened.kind !== "dashboard" || !opened.cards[0]) throw new Error("Missing heading");
+      headings.set(id, opened.cards[0].id);
+      return id;
     }
 
     /** The person's page: makes a dashboard, then saves it with the draft's card, naming the draft. */
@@ -148,7 +159,16 @@ for (const kind of hasPostgres ? (["pglite", "postgres"] as const) : (["pglite"]
           parameters: [],
           tabs: [],
           cards: [
-            { id: newId(), tabId: null, kind: "heading", text: name, x: 0, y: 0, w: 12, h: 1 },
+            {
+              id: headings.get(draftId) ?? "",
+              tabId: null,
+              kind: "heading",
+              text: name,
+              x: 0,
+              y: 0,
+              w: 12,
+              h: 1,
+            },
           ],
           draftId,
         },
@@ -175,9 +195,18 @@ for (const kind of hasPostgres ? (["pglite", "postgres"] as const) : (["pglite"]
 
     it("agent first: the page's save is refused, saying so and naming what it was saved as, and saves nothing", async () => {
       const draftId = await draftDashboard(agent, "Agent first");
+      const name = "Agent first, on the page";
+      const made = await ana.ok(dashboardRoutes.create, { body: { name, collectionId: personal } });
       const published = await tool(agent, "publish_draft", { draftId, change: "New" });
       const agents = (published.value as { published: { id: string } }).published.id;
-      const page = await onThePage("Agent first, on the page", draftId);
+      const save = () => savedOnThePage(made, name, draftId);
+      const page = { id: made.id, saved: await save() };
+      expect(await save()).toMatchObject({ status: page.saved.status, body: page.saved.body });
+      // Even the revision check in preparation must not hide the winner.
+      expect(await savedOnThePage({ ...made, revision: 2 }, name, draftId)).toMatchObject({
+        status: page.saved.status,
+        body: page.saved.body,
+      });
       expect(page.saved).toMatchObject({
         status: 409,
         body: {
@@ -214,20 +243,16 @@ for (const kind of hasPostgres ? (["pglite", "postgres"] as const) : (["pglite"]
         .from(dashboards)
         .where(eq(dashboards.name, "Page first"));
       expect(byAgent).toEqual([]);
-      // The save that finished it, made again, is taken as before.
-      const again = await ana.call(dashboardRoutes.save, {
-        params: { id: page.id },
-        body: {
-          revision: 2,
-          name: "Page first, again",
-          description: null,
-          parameters: [],
-          tabs: [],
-          cards: [],
-          draftId,
-        },
-      });
-      expect(again.status).toBe(200);
+      // Lost answer: an identical retry still has the old revision and meets the ordinary conflict.
+      const retry = (revision: number) =>
+        savedOnThePage({ id: page.id, revision }, "Page first, on the page", draftId);
+      const stale = await retry(1);
+      expect(stale).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
+      expect(stale.body).not.toHaveProperty("error.details.draftSaved");
+      expect(await stored(page.id)).toEqual({ revision: 2, cards: 1 });
+      // With the new revision the same document is taken as an ordinary save.
+      expect((await retry(2)).status).toBe(200);
+      expect(await stored(page.id)).toEqual({ revision: 3, cards: 1 });
       expect(await finishedAs(draftId)).toBe(page.id);
     });
 
@@ -237,7 +262,7 @@ for (const kind of hasPostgres ? (["pglite", "postgres"] as const) : (["pglite"]
       const published = await tool(agent, "publish_draft", { draftId, change: "New" });
       const agents = (published.value as { published: { id: string } }).published.id;
       const page = await ana.call(questionRoutes.create, {
-        body: { name: "Counted, on the page", collectionId: personal, query: counted(), draftId },
+        body: { name: "Counted", collectionId: personal, query: counted(), draftId },
       });
       expect(page).toMatchObject({
         status: 409,
@@ -251,52 +276,96 @@ for (const kind of hasPostgres ? (["pglite", "postgres"] as const) : (["pglite"]
       const made = await server.services.db
         .select({ id: questions.id })
         .from(questions)
-        .where(eq(questions.name, "Counted, on the page"));
-      expect(made).toEqual([]);
+        .where(eq(questions.name, "Counted"));
+      expect(made).toEqual([{ id: agents }]);
     });
 
-    it.runIf(kind === "postgres")(
-      "agent's publish finishing it while the page's save waits on it: the page's is refused",
-      async () => {
-        const draftId = await draftDashboard(agent, "Held");
-        const made = await ana.ok(dashboardRoutes.create, {
-          body: { name: "Held, on the page", collectionId: personal },
+    it("a finished question draft takes precedence over another question's stale revision", async () => {
+      const other = await ana.ok(questionRoutes.create, {
+        body: { name: "Other", collectionId: personal, query: counted() },
+      });
+      const drafted = await tool(agent, "draft_question", { name: "Published", query: counted() });
+      const draftId = (drafted.value as { draft: { id: string } }).draft.id;
+      const published = await tool(agent, "publish_draft", { draftId, change: "New" });
+      const savedAs = (published.value as { published: { id: string } }).published.id;
+      const save = (id: string, revision: number) =>
+        ana.call(questionRoutes.update, {
+          params: { id },
+          body: { name: "Edited", revision, draftId },
         });
+      expect(await save(other.id, other.revision + 1)).toMatchObject({
+        status: 409,
+        body: {
+          error: { details: { draftSaved: true, savedAs: { kind: "question", id: savedAs } } },
+        },
+      });
+      expect((await save(savedAs, 1)).status).toBe(200);
+      const stale = await save(savedAs, 1);
+      expect(stale.status).toBe(409);
+      expect(stale.body).not.toHaveProperty("error.details.draftSaved");
+      expect((await save(savedAs, 2)).status).toBe(200);
+    });
+
+    it("two pages saving the draft's own heading get one save and one link to it", async () => {
+      const draftId = await draftDashboard(agent, "Two pages");
+      const [a, b] = await Promise.all([onThePage("First", draftId), onThePage("Second", draftId)]);
+      const [winner, loser] = a.saved.status === 200 ? [a, b] : [b, a];
+      expect(winner.saved.status).toBe(200);
+      expect(loser.saved).toMatchObject({
+        status: 409,
+        body: {
+          error: { details: { draftSaved: true, savedAs: { kind: "dashboard", id: winner.id } } },
+        },
+      });
+      expect(await finishedAs(draftId)).toBe(winner.id);
+      expect(await stored(winner.id)).toEqual({ revision: 2, cards: 1 });
+      expect(await stored(loser.id)).toEqual({ revision: 1, cards: 0 });
+    });
+
+    it.each(["agent", "page"])(
+      "%s first, with the other save arriving before commit",
+      async (first) => {
+        const name = `Held by ${first}`;
+        const draftId = await draftDashboard(agent, name);
+        const made = await ana.ok(dashboardRoutes.create, {
+          body: { name, collectionId: personal },
+        });
+        const session = fresh && (await testSession(fresh.url));
         let release = () => {};
-        publishing.hold = new Promise<void>((resolve) => {
+        writing.hold = new Promise<void>((resolve) => {
           release = resolve;
         });
-        const heldNow = new Promise<void>((resolve) => {
-          publishing.held = resolve;
+        const held = new Promise<void>((resolve) => {
+          writing.held = resolve;
         });
-        const published = tool(agent, "publish_draft", { draftId, change: "New" });
-        await heldNow;
-        // The agent's transaction has finished the draft and not committed: the page's save
-        // waits on the draft's row, which the database shows as a wait for a lock.
-        const saved = savedOnThePage(made, "Held, on the page", draftId);
-        const waiting = async () => {
-          const result = await server.services.db.execute(
-            sql`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`,
-          );
-          const [row] = (result as unknown as { rows: { n: number }[] }).rows;
-          return row?.n ?? 0;
-        };
-        let looks = 0;
-        while ((await waiting()) === 0) {
-          if (++looks > 10_000) throw new Error("The page's save never waited on the draft.");
-          await new Promise((resolve) => setImmediate(resolve));
+        const publish = () => tool(agent, "publish_draft", { draftId, change: "New" });
+        const save = () => savedOnThePage(made, name, draftId);
+        const publishing = watch(first === "agent" ? publish() : held.then(publish));
+        const saving = watch(first === "page" ? save() : held.then(save));
+        try {
+          await held;
+          // Only PostgreSQL can show a second connection waiting on the draft.
+          const second = first === "agent" ? saving : publishing;
+          if (session) expect(await session.settledOrWaiting(second.settled, 1)).toBe(false);
+        } finally {
+          release();
+          await session?.end();
         }
-        release();
-        const [page, answer] = await Promise.all([saved, published]);
-        const agents = (answer.value as { published: { id: string } }).published.id;
-        expect(page).toMatchObject({
-          status: 409,
-          body: {
-            error: { details: { draftSaved: true, savedAs: { kind: "dashboard", id: agents } } },
-          },
-        });
-        expect(await stored(made.id)).toEqual({ revision: 1, cards: 0 });
-        expect(await finishedAs(draftId)).toBe(agents);
+        const [page, answer] = await Promise.all([saving.promise, publishing.promise]);
+        const id = await finishedAs(draftId);
+        expect(answer).toMatchObject({ ok: true, value: { published: { id } } });
+        expect(id).toBeTruthy();
+        expect(await stored(id ?? "")).toMatchObject({ cards: 1 });
+        if (first === "page") {
+          expect(page).toMatchObject({ status: 200 });
+          expect(id).toBe(made.id);
+        } else {
+          expect(page).toMatchObject({
+            status: 409,
+            body: { error: { details: { draftSaved: true, savedAs: { kind: "dashboard", id } } } },
+          });
+          expect(await stored(made.id)).toEqual({ revision: 1, cards: 0 });
+        }
       },
     );
 

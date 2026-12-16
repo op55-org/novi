@@ -34,7 +34,7 @@ import { inIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
 import { dataSources, questions, users } from "../db/schema.ts";
-import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
+import { type ChangeMode, changeOrDecide } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -44,6 +44,7 @@ import { type QuestionRow, recordView } from "./items.ts";
 import { intoOf, makingOf, ownerDashboards, questionFacts } from "./placement.ts";
 import { questionReads } from "./reads.ts";
 import { writePlacedRevision, writeQuestionRevision } from "./revisions.ts";
+import { type DraftSave, savePrepared, type WithinChange } from "./save.ts";
 import { newerVersion } from "./unreadable.ts";
 
 /**
@@ -315,70 +316,66 @@ export async function createQuestion(
     query: Query;
     visualization?: Visualization;
   },
-  options: { within?: WithinChange } = {},
+  options: { draft?: DraftSave | undefined } = {},
 ): Promise<Question> {
-  if (input.dashboardId !== undefined) {
-    throw new NoviError(
-      "invalid-request",
-      "A question that belongs to a dashboard is made on the dashboard and saved with it. Add it there.",
-    );
-  }
   const collectionId = input.collectionId ?? "";
-  await requireWritableCollection(checker, collectionId);
-  checkQuestionSize(input.name, { query: input.query, visualization: input.visualization });
-  // A structured question stores the columns `describe()` gives; a native one
-  // none until a run of it stores them (never the client's).
-  const { resultColumns } = await authorizeQueryChange(services, checker, input.query);
   const now = services.clock.now();
   const id = newId(now.getTime());
-  const reads = await questionReads(services.db, input.query, id, services.engines);
-  const row = await treeChange(services.db, "shared", async (tx) => {
-    await requireWritableCollection(accessFor({ db: tx }, checker.subject), collectionId);
-    const [inserted] = await tx
-      .insert(questions)
-      .values({
-        id,
-        collectionId,
-        dashboardId: null,
-        name: input.name,
-        sortKey: nameSortKey(input.name),
-        description: input.description ?? null,
-        datasourceId: input.query.datasourceId,
-        queryType: input.query.type,
-        query: input.query,
-        ...reads,
-        visualization: input.visualization ?? AUTO_VISUALIZATION,
-        resultColumns: resultColumns ?? [],
-        revision: 1,
-        createdBy: actor.subject.userId,
-        updatedBy: actor.subject.userId,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .returning();
-    await writeQuestionRevision(services, tx, inserted!, actor.subject.userId);
-    await audit(services, tx, actor, {
-      action: "question.create",
-      entityType: "question",
-      entityId: id,
-      details: { queryType: input.query.type },
-    });
-    await options.within?.(tx, { id, revision: 1 });
-    return inserted!;
-  });
+  const row = await savePrepared(
+    services.db,
+    id,
+    options.draft,
+    async () => {
+      if (input.dashboardId !== undefined) {
+        throw new NoviError(
+          "invalid-request",
+          "A question that belongs to a dashboard is made on the dashboard and saved with it. Add it there.",
+        );
+      }
+      await requireWritableCollection(checker, collectionId);
+      checkQuestionSize(input.name, { query: input.query, visualization: input.visualization });
+      // A structured question stores the columns `describe()` gives; a native one
+      // none until a run of it stores them (never the client's).
+      const { resultColumns } = await authorizeQueryChange(services, checker, input.query);
+      const reads = await questionReads(services.db, input.query, id, services.engines);
+      return { resultColumns, reads };
+    },
+    async (tx, { resultColumns, reads }) => {
+      await requireWritableCollection(accessFor({ db: tx }, checker.subject), collectionId);
+      const [inserted] = await tx
+        .insert(questions)
+        .values({
+          id,
+          collectionId,
+          dashboardId: null,
+          name: input.name,
+          sortKey: nameSortKey(input.name),
+          description: input.description ?? null,
+          datasourceId: input.query.datasourceId,
+          queryType: input.query.type,
+          query: input.query,
+          ...reads,
+          visualization: input.visualization ?? AUTO_VISUALIZATION,
+          resultColumns: resultColumns ?? [],
+          revision: 1,
+          createdBy: actor.subject.userId,
+          updatedBy: actor.subject.userId,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+      await writeQuestionRevision(services, tx, inserted!, actor.subject.userId);
+      await audit(services, tx, actor, {
+        action: "question.create",
+        entityType: "question",
+        entityId: id,
+        details: { queryType: input.query.type },
+      });
+      return inserted!;
+    },
+  );
   return describeQuestion(services, accessFor(services, actor.subject), row);
 }
-
-/**
- * Work a caller does inside a change's own transaction, after the change is
- * written and its revision recorded: it sees the change, and failing undoes
- * it. Publishing an agent's draft marks the draft published here, so a
- * draft is saved once.
- */
-export type WithinChange = (
-  tx: Executor,
-  changed: { id: string; revision: number },
-) => Promise<void>;
 
 export async function getQuestion(
   services: Services,
@@ -449,26 +446,17 @@ async function changeQuestion(
   revision: number | null,
   action: ContentAction,
   change: QuestionChange,
-  within?: WithinChange,
   mode: ChangeMode = "change",
-  restoring = false,
 ): Promise<ChangedQuestion> {
   const placed = await changeOrDecide(services.db, mode, "shared", (tx) =>
-    changeQuestionIn(
-      tx,
-      services,
-      checker,
-      actor,
-      id,
-      revision,
-      action,
-      change,
-      within,
-      mode,
-      restoring,
-    ),
+    changeQuestionIn(tx, services, checker, actor, id, revision, action, change, undefined, mode),
   );
-  const checkerAfter = accessFor(services, actor.subject);
+  return changedQuestion(services, actor.subject, placed);
+}
+
+async function changedQuestion(services: Services, subject: UserSubject, placed: PlacedQuestion) {
+  const checkerAfter = accessFor(services, subject);
+  const id = placed.id;
   try {
     const [row] = await services.db.select().from(questions).where(eq(questions.id, id));
     return answerChange(services, checkerAfter, row!);
@@ -561,89 +549,102 @@ export async function updateQuestion(
     query?: Query;
     visualization?: Visualization;
   },
-  options: { within?: WithinChange; restoring?: boolean } = {},
+  options: { draft?: DraftSave | undefined; within?: WithinChange; restoring?: boolean } = {},
 ): Promise<ChangedQuestion> {
   const { revision, ...fields } = changes;
   const action =
     fields.query !== undefined || fields.visualization !== undefined ? "edit" : "rename";
-  // Access first: nothing of the question is read for, compared with, or told to someone
-  // who may not see it or change it. It is decided again in the change's transaction.
-  const before = await loadQuestion(services.db, checker, id);
-  const owner = (await ownerDashboards(services.db, [before])).get(before.dashboardId ?? "");
-  const facts = await questionFacts(checker, before, owner);
-  if (!contentAllows(facts.level, "edit")) requireAction(facts, action);
-  const seen = await canSeeQuestion(services, checker, before);
-  if (fields.query !== undefined && !seen) {
-    throw new NoviError(
-      "forbidden",
-      "You may not see the data this question reads, so you cannot change its query. Ask an administrator for access to the data.",
-    );
-  }
-  if (seen) {
-    checkQuestionSize(fields.name ?? before.name, {
-      query: fields.query ?? before.query,
-      visualization: fields.visualization ?? before.visualization,
-    });
-  } else if (fields.visualization !== undefined) {
-    // Someone who may not see the question is held to what they sent alone, in words that
-    // name nothing of it: a bound on what is stored would tell its size.
-    checkSentChart(fields.visualization);
-  }
   const sent = fields.query;
-  const authorized = sent !== undefined && (options.restoring || !sameJson(sent, before.query));
-  // Data access is decided as a run of the new query would be, before the change's transaction.
-  const described = authorized
-    ? (await authorizeQueryChange(services, checker, sent, id)).resultColumns
-    : null;
-  const reads = authorized ? await questionReads(services.db, sent, id, services.engines) : null;
-  return changeQuestion(
-    services,
-    checker,
-    actor,
+  const placed = await savePrepared(
+    services.db,
     id,
-    revision,
-    action,
-    async (tx, _decide, placed) => {
-      // What is compared is the row locked here. A query that differs from it is written only
-      // when this request authorized it: one sent as it was, over a query saved meanwhile, is not.
-      const [current] = await tx.select().from(questions).where(eq(questions.id, id));
-      if (!current) throw unseen("question");
-      const writes = sent !== undefined && !sameJson(sent, current.query);
-      if (writes && !authorized) {
-        throw placed.revision !== before.revision
-          ? new NoviError("conflict", STALE)
-          : new NoviError("forbidden", "You may not change this question's query.");
+    options.draft,
+    async () => {
+      // Access first: nothing of the question is read for, compared with, or told to someone
+      // who may not see it or change it. It is decided again in the change's transaction.
+      const before = await loadQuestion(services.db, checker, id);
+      const owner = (await ownerDashboards(services.db, [before])).get(before.dashboardId ?? "");
+      const facts = await questionFacts(checker, before, owner);
+      if (!contentAllows(facts.level, "edit")) requireAction(facts, action);
+      const seen = await canSeeQuestion(services, checker, before);
+      if (fields.query !== undefined && !seen) {
+        throw new NoviError(
+          "forbidden",
+          "You may not see the data this question reads, so you cannot change its query. Ask an administrator for access to the data.",
+        );
       }
-      // Columns are never the client's: those of the query written. A structured question's
-      // are described from its query; a native question's belong to one revision of its
-      // query, so changing the query clears them until a run of it stores them again.
-      await audit(services, tx, actor, {
-        action: "question.update",
-        entityType: "question",
-        entityId: id,
-        details: { changed: Object.keys(fields), revision: current.revision + 1 },
-      });
-      return {
-        ...(fields.name !== undefined
-          ? { name: fields.name, sortKey: nameSortKey(fields.name) }
-          : {}),
-        ...(fields.description !== undefined ? { description: fields.description } : {}),
-        ...(writes && sent !== undefined
-          ? {
-              query: sent,
-              ...reads,
-              queryType: sent.type,
-              datasourceId: sent.datasourceId,
-              resultColumns: described ?? [],
-            }
-          : {}),
-        ...(fields.visualization !== undefined ? { visualization: fields.visualization } : {}),
-      };
+      if (seen) {
+        checkQuestionSize(fields.name ?? before.name, {
+          query: fields.query ?? before.query,
+          visualization: fields.visualization ?? before.visualization,
+        });
+      } else if (fields.visualization !== undefined) {
+        // Someone who may not see the question is held to what they sent alone, in words that
+        // name nothing of it: a bound on what is stored would tell its size.
+        checkSentChart(fields.visualization);
+      }
+      const authorized = sent !== undefined && (options.restoring || !sameJson(sent, before.query));
+      // Data access is decided as a run of the new query would be, before the change's transaction.
+      const described = authorized
+        ? (await authorizeQueryChange(services, checker, sent, id)).resultColumns
+        : null;
+      const reads = authorized
+        ? await questionReads(services.db, sent, id, services.engines)
+        : null;
+      return { before, authorized, described, reads };
     },
-    options.within,
-    "change",
-    options.restoring,
+    (tx, { before, authorized, described, reads }) =>
+      changeQuestionIn(
+        tx,
+        services,
+        checker,
+        actor,
+        id,
+        revision,
+        action,
+        async (tx, _decide, placed) => {
+          // What is compared is the row locked here. A query that differs from it is written only
+          // when this request authorized it: one sent as it was, over a query saved meanwhile, is not.
+          const [current] = await tx.select().from(questions).where(eq(questions.id, id));
+          if (!current) throw unseen("question");
+          const writes = sent !== undefined && !sameJson(sent, current.query);
+          if (writes && !authorized) {
+            throw placed.revision !== before.revision
+              ? new NoviError("conflict", STALE)
+              : new NoviError("forbidden", "You may not change this question's query.");
+          }
+          // Columns are never the client's: those of the query written. A structured question's
+          // are described from its query; a native question's belong to one revision of its
+          // query, so changing the query clears them until a run of it stores them again.
+          await audit(services, tx, actor, {
+            action: "question.update",
+            entityType: "question",
+            entityId: id,
+            details: { changed: Object.keys(fields), revision: current.revision + 1 },
+          });
+          return {
+            ...(fields.name !== undefined
+              ? { name: fields.name, sortKey: nameSortKey(fields.name) }
+              : {}),
+            ...(fields.description !== undefined ? { description: fields.description } : {}),
+            ...(writes && sent !== undefined
+              ? {
+                  query: sent,
+                  ...reads,
+                  queryType: sent.type,
+                  datasourceId: sent.datasourceId,
+                  resultColumns: described ?? [],
+                }
+              : {}),
+            ...(fields.visualization !== undefined ? { visualization: fields.visualization } : {}),
+          };
+        },
+        options.within,
+        "change",
+        options.restoring,
+      ),
   );
+  return changedQuestion(services, actor.subject, placed);
 }
 
 export function moveQuestion(
@@ -662,7 +663,6 @@ export function moveQuestion(
     input.revision,
     "move",
     moving(services, actor, id, input.collectionId, options),
-    undefined,
     options.decideOnly ? "decide" : "change",
   );
 }
