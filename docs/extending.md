@@ -10,6 +10,14 @@ that prove it works.
 - [Adding a channel](#adding-a-channel)
 - [Adding a tool for agents](#adding-a-tool-for-agents)
 
+## Changing a stored document
+
+Give each stored form a version and refuse unknown versions. A change
+to the form also needs a migration in `apps/server/drizzle` and its
+journal, even when no table changes. The migration identifies which
+servers can safely read and write the database. Test the upgrade from
+a saved document and check that an older server refuses to write.
+
 ## Adding a chart type
 
 A chart type is a **visualization**: a definition the picker reads at once,
