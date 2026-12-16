@@ -242,11 +242,32 @@ describe("what a remote pivot can show", () => {
         pair.local.rows.map((r) => r.slice(1)),
       );
       expect(pair.remote.totals).toEqual(pair.local.totals);
+      for (const row of [0, 1])
+        for (const column of [0, 1, 2]) {
+          const [here, there] = pair.clicks(row, column);
+          expect(here).toEqual(there);
+        }
       expect(pair.clicks(1, 1)[1]?.map((v) => ("value" in v ? v.value : null))).toEqual([
         big,
         "A",
         big,
       ]);
+    } finally {
+      pair.close();
+    }
+  });
+  it("drills by both axes when neighbouring digits share a nearest double", async () => {
+    const values = ["9007199254740992", "9007199254740993"];
+    const pair = await models(
+      values.map((value) => ({ down: value, across: value, amount: 2 })),
+      [amount],
+      [down, across].map((key) => ({ ...key, baseType: "integer", encoding: "string" })),
+    );
+    try {
+      for (const [i, key] of values.entries()) {
+        for (const clicked of pair.clicks(i, i + 1))
+          expect(clicked?.map((v) => ("value" in v ? v.value : null))).toEqual([key, key, 2]);
+      }
     } finally {
       pair.close();
     }
