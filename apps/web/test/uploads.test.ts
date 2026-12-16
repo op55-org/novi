@@ -327,6 +327,13 @@ it.each(
       "second touch",
       "second cancel",
       "second release before click",
+      "pen before compatibility click",
+      "click with pointer id",
+      "click without pointer id",
+      "reopen with mouse held",
+      "reopen with touch held",
+      "release outside",
+      "cancel outside",
       "no click",
       "mouse",
       "keyboard",
@@ -349,11 +356,11 @@ it.each(
       await user.click(select);
     }
     const count = down ? 1 : 2;
-    const list = await screen.findByRole("listbox");
+    let list = await screen.findByRole("listbox");
     const viewport = list.querySelector<HTMLElement>(".ui-select__viewport");
     if (!viewport) throw Error("Missing list");
     const edge = down ? "Date and time with zone" : "Text";
-    const option = screen.getByRole("option", { name: edge });
+    let option = screen.getByRole("option", { name: edge });
     Object.defineProperties(viewport, {
       scrollHeight: { value: 396 },
       clientHeight: { value: 308 },
@@ -368,9 +375,9 @@ it.each(
     const arrow = list.querySelector(".ui-select__scroll");
     if (!arrow) throw Error("Missing arrow");
     const touch = {
-      pointerId: 3,
+      pointerId: gesture === "click without pointer id" ? 0 : 3,
       isPrimary: true,
-      pointerType: gesture === "mouse" ? "mouse" : "touch",
+      pointerType: gesture === "mouse" || gesture==="reopen with mouse held" ? "mouse" : "touch",
     };
     fireEvent.pointerDown(arrow, touch);
     await waitFor(() =>
@@ -378,6 +385,16 @@ it.each(
     );
     fireEvent.scroll(viewport);
     expect(arrow.isConnected).toBe(false);
+    if(gesture.startsWith("reopen") || gesture.endsWith("outside")) {
+      fireEvent.keyDown(list,{key:"Escape",code:"Escape"});
+      await waitFor(()=>expect(list.isConnected).toBe(false));
+      if(gesture==="release outside") fireEvent.pointerUp(document.body,touch);
+      if(gesture==="cancel outside") fireEvent.pointerCancel(document.body,touch);
+      fireEvent.keyDown(select,{key:"ArrowDown"});
+      list=await screen.findByRole("listbox");
+      option=screen.getByRole("option",{name:"Decimal"});
+      fireEvent.pointerMove(option,touch);
+    }
     if (gesture === "Shift" || gesture === "ArrowDown") fireEvent.keyDown(list, { key: gesture });
     const other = { pointerId: 5, pointerType: "touch", isPrimary: false };
     if (gesture.startsWith("second")) {
@@ -390,10 +407,19 @@ it.each(
       fireEvent.keyDown(list, { key: "Shift" });
     }
     if (gesture === "cancel") fireEvent.pointerCancel(list, touch);
-    else {
+    else if (!gesture.endsWith("outside")) {
       fireEvent.pointerUp(option, touch);
       if (gesture === "second release before click") fireEvent.pointerUp(list, other);
-      if (gesture !== "keyboard" && gesture !== "no click") fireEvent.click(option, { detail: 1 });
+      if (gesture==="pen before compatibility click") {
+        const pen={pointerId:22,pointerType:"pen",isPrimary:true};
+        fireEvent.pointerDown(list,pen);
+        fireEvent.pointerUp(list,pen);
+      }
+      if(gesture==="click with pointer id"){
+        // A layout change can put a different option under the same pointer.
+        const otherOption=screen.getByRole("option",{name:"Decimal"});
+        fireEvent(otherOption,new PointerEvent("click",{...touch,detail:1,bubbles:true}));
+      } else if (gesture !== "keyboard" && gesture !== "no click") fireEvent.click(option, { detail: 1 });
     }
     expect.soft(select.textContent).toBe(down ? "Text" : "Whole number");
     expect.soft(api.wire.callsTo("POST", /preview$/)).toHaveLength(count);
@@ -401,10 +427,10 @@ it.each(
     const next = screen.getByRole("option", { name: edge });
     if (gesture === "keyboard") fireEvent.keyDown(next, { key: "Enter" });
     else {
-      const tap = { ...touch, pointerId: gesture === "cancel" ? 3 : 4 };
+      const tap = { ...touch, pointerId: gesture === "cancel" || gesture.endsWith("outside") ? 3 : 4 };
       fireEvent.pointerDown(next, tap);
       fireEvent.pointerUp(next, tap);
-      fireEvent.click(next, { detail: 1 });
+      if(tap.pointerType!=="mouse") fireEvent.click(next, { detail: 1 });
     }
     await waitFor(() => expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(count + 1));
     expect(select.textContent).toBe(edge);
