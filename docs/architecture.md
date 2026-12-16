@@ -2345,10 +2345,14 @@ in Browse data and in the administrator's data model.
 
 **Transport.** A reservation in PostgreSQL records a generated id, sender,
 declared size, intended operation and revision. The name the sender gave
-is only for display. Numbered parts of up to 4 MB arrive independently
-with a content length. A server writes the stream to a private file,
-then holds the reservation while it installs the part once. Finishing
-requires every part and installs one assembled file. Another server can
+is only for display. Each numbered part declares its reserved size in
+`Content-Length`, up to 4 MiB (4,194,304 bytes). A part not yet stored
+must deliver exactly that many bytes. A server writes the stream to a
+private file, then holds the reservation while it installs the part once.
+If the part is already stored, the server checks the declaration and
+returns the receipt without reading the part into the application or
+changing the stored bytes. Finishing requires every part and installs
+one assembled file. Another server can
 do any step. The browser keeps only the id across a reload and checks
 the chosen file against the SHA-256 digests of the parts already received.
 An unused reservation expires in two minutes by the database clock. Receiving
@@ -6464,7 +6468,7 @@ logged by its kind alone.
 | --- | --- |
 | SQL injection | The compiler quotes every identifier and binds every value; uploaded table and column names use the copy store’s quoted identifiers; native tags bind as parameters. The one name written as a literal is a time zone on InfluxDB, whose SQL takes a zone in no parameter: what is written is the name from Node's own list of zones that the zone resolves to, as a function's unit is a word Novi holds, never the text supplied, and is checked again to be of letters, digits, `/`, `_`, `+`, and `-`. |
 | Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
-| Large request bodies | `http/body.ts` checks the declared length without opening the stream. After the route checks the required session, administrator access or bearer, one reader counts bytes before decoding JSON, parsing a form or writing a file. Public API routes take at most 64 KiB, `/unsubscribe` 4 KiB, `/mcp` 1 MiB and signed-in API routes 4 MiB. Each [upload part](#uploaded-files) must declare and deliver its reserved size, at most 4 MiB. When an answer goes out before the request ends, the [HTTP listener](running.md#behind-a-proxy) discards the remaining input within byte, time and connection limits. |
+| Large request bodies | `http/body.ts` checks the declared length without opening the stream. After the route checks the required session, administrator access or bearer, one reader counts bytes before decoding JSON, parsing a form or writing a file. Public API routes take at most 64 KiB, `/unsubscribe` 4 KiB, `/mcp` 1 MiB and signed-in API routes 4 MiB (4,194,304 bytes). Each [upload part](#uploaded-files) must declare its reserved size. Only a part still to be stored must also deliver it. When an answer goes out before the request ends, the [HTTP listener](running.md#behind-a-proxy) discards the remaining input within byte, time and connection limits. |
 | Requests that never finish arriving | Node checks every second and answers `408` if the headers have not arrived in 15 seconds or the whole request in 30. An interrupted read is a refusal and fills no error log. These limits cover arrival only. A run streams as long as it runs. Limit open connections per address [at the proxy](running.md#behind-a-proxy). |
 | Learning of a data source or table from its id | Access is decided before either is looked for: one that is not there and one the person (or the token) may not use answer alike, in the pipeline, the tables' metadata, and the tools. |
 | Learning of what one may not see from a list | Lists hold only what the person may see, decided in their statements and judged again after reading; a part holds the next things they may see and gives a cursor only when another follows, so what it holds and where it stops depend on nothing else; a cursor is sealed with the installation's key, padded to one length, and bound to its list and its person. |

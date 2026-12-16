@@ -302,21 +302,28 @@ it("bounds a one-click form at 4096 bytes after checking its bearer", async () =
   expect(JSON.stringify(server.logs.lines)).not.toContain(token);
 });
 
-it("requires the reserved length before reading a file part and takes that exact part", async () => {
-  const body = "id\n1\n";
+it("requires the reserved length, writes a whole part once and acknowledges a repeat unread", async () => {
+  const length = UPLOAD_PART_BYTES;
   const { id } = await admin.ok(uploadRoutes.begin, {
-    body: { fileName: "rows.csv", size: body.length },
+    body: { fileName: "rows.csv", size: length },
   });
   const route = { method: "PUT", path: routeUrl(uploadRoutes.part.path, { id, part: 0 }) };
-  expect(await send(route, { body })).toMatchObject({ status: 401, read: "false" });
-  for (const length of [undefined, body.length + 1]) {
-    const answer = await send(route, { client: admin, body, length });
+  expect(await send(route)).toMatchObject({ status: 401, read: "false" });
+  for (const declared of [undefined, length + 1]) {
+    const answer = await send(route, { client: admin, length: declared });
     expect(answer).toMatchObject({ status: 400, read: "false", connection: "keep-alive" });
     expect(answer.text).toContain("expected size");
   }
-  const saved = await send(route, { client: admin, body, length: body.length, finish: true });
+  const part = { client: admin, length, finish: true };
+  const saved = await send(route, { ...part, body: Buffer.alloc(length, 32) });
   expect(saved).toMatchObject({ status: 200, read: "true" });
-  expect(JSON.parse(saved.text)).toEqual({ received: body.length });
+  expect(JSON.parse(saved.text)).toEqual({ received: length });
+
+  const before = await admin.ok(uploadRoutes.status, { params: { id } });
+  expect(before.hashes?.[0]).toBeTruthy();
+  const repeat = await send(route, { ...part, body: Buffer.alloc(length, 33) });
+  expect(repeat).toMatchObject({ status: 200, read: "false", text: saved.text });
+  expect(await admin.ok(uploadRoutes.status, { params: { id } })).toEqual(before);
 });
 
 it("counts actual bytes in process even with a smaller declared length", async () => {
