@@ -77,6 +77,18 @@ it("closes on the first byte past one whole part after answering", async () => {
   await closed;
 });
 
+it("ends the connection once, however much arrives past one whole part", async () => {
+  const { client, socket, closed } = await open();
+  // The sender keeps writing into a connection the server has ended.
+  client.on("error", () => {});
+  const ended = vi.spyOn(socket, "destroySoon");
+  const past = 32 * 65_536;
+  client.write(`${(UPLOAD_PART_BYTES + past).toString(16)}\r\n`);
+  client.write(Buffer.alloc(UPLOAD_PART_BYTES + past));
+  await closed;
+  expect(ended).toHaveBeenCalledTimes(1);
+});
+
 it("closes a sender that stops after the answer when the discard timer fires", async () => {
   const { socket, closed } = await open();
   expect(socket.writableEnded).toBe(false);

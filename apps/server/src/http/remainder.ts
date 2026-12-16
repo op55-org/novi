@@ -49,7 +49,10 @@ export function createRemainderHandler() {
       let bytes = 0;
       function discard(chunk: Buffer) {
         bytes += chunk.byteLength;
-        if (bytes > DISCARD_BYTES) socket.destroySoon();
+        if (bytes <= DISCARD_BYTES) return;
+        // Once: until the socket has closed, each further call would add a listener to it.
+        incoming.off("data", discard);
+        socket.destroySoon();
       }
       function release() {
         active--;
