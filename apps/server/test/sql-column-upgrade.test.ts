@@ -21,7 +21,7 @@ vi.mock("node:fs", async (original) => {
       )
         return value;
       const journal = JSON.parse(value) as { entries: { idx: number }[] };
-      journal.entries = journal.entries.filter((e) => e.idx < 50);
+      journal.entries = journal.entries.filter((e) => e.idx < 42);
       return JSON.stringify(journal);
     },
   };
