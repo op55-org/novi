@@ -748,6 +748,7 @@ describe("access, as a table", () => {
         ),
       );
       const expectedCount = allowed === "all" ? 1746 : theirs().length;
+      expect(resultRows(totals.result)[0]?.[pivotColumns.records]).toBe(expectedCount);
       expect(resultRows(totals.result)[0]?.[pivotColumns.total(0)]).toBe(expectedCount);
       expect(
         resultRows(rows.result).reduce((n, row) => n + Number(row[pivotColumns.total(0)]), 0),
@@ -755,10 +756,15 @@ describe("access, as a table", () => {
       const whole = outcome(await table.whole(client));
       if ("error" in whole) throw new Error(JSON.stringify(whole.error));
       const orders = resultRows(whole.result);
+      const customers = new Set(orders.map((row) => row.customer_id)).size;
+      expect(resultRows(totals.result)[0]?.[pivotColumns.rows]).toBe(customers);
       expect(keys).toEqual([...new Set(orders.map((row) => row.status))].sort());
       for (const row of resultRows(rows.result)) {
         const own = orders.filter((order) => order.customer_id === row[pivotColumns.key]);
         expect(own.length).toBeGreaterThan(0);
+        expect(row[pivotColumns.members]).toBe(own.length);
+        expect(row[pivotColumns.rows]).toBe(customers);
+        expect(row[pivotColumns.records]).toBe(expectedCount);
         for (const [i, key] of keys.entries()) {
           const matching = own.filter((order) => order.status === key);
           expect(row[pivotColumns.cell(i, 0)]).toBe(matching.length);
@@ -823,9 +829,23 @@ describe("access, as a table", () => {
         token,
       ),
     );
-    expect(rows.result.columns.length).toBe(1 + 64 * 7 + 6);
+    expect(rows.result.columns).toHaveLength(4 + 64 * 7 + 6);
+    const statuses = sample(
+      "SELECT status, COUNT(*) AS n FROM orders WHERE customer_id <= ? GROUP BY status",
+      CUSTOMERS,
+    );
+    const records = statuses.reduce((sum, row) => sum + Number(row.n), 0);
+    expect(resultRows(rows.result)).toHaveLength(statuses.length);
+    for (const row of resultRows(rows.result)) {
+      const status = statuses.find((s) => s.status === row[pivotColumns.key]);
+      expect(row[pivotColumns.members]).toBe(status?.n);
+      expect(row[pivotColumns.rows]).toBe(statuses.length);
+      expect(row[pivotColumns.records]).toBe(records);
+    }
     const totals = answerOf(await table.window(client, view, { part: "totals", keys }, token));
     const all = resultRows(totals.result)[0];
+    expect(all?.[pivotColumns.records]).toBe(records);
+    expect(all?.[pivotColumns.rows]).toBe(statuses.length);
     const expected = sample(
       "SELECT SUM(total) AS amount FROM orders WHERE customer_id <= ?",
       CUSTOMERS,
