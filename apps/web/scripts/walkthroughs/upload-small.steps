@@ -15,8 +15,8 @@
   wait=200
   hold=.ui-select__viewport + .ui-select__scroll::900
   eval=(() => { const list = document.querySelector(".ui-select__viewport"); if (!(list?.scrollTop && list.scrollTop + list.clientHeight >= list.scrollHeight - 1)) throw Error("Holding the scroll arrow must reach the last option without selecting it."); })()
-  hold=.ui-select__scroll:has(+ .ui-select__viewport)::900
-  eval=(() => { const list = document.querySelector(".ui-select__viewport"); if (list?.scrollTop !== 0 || list.querySelector('[data-state=checked]').textContent !== "Whole number") throw Error("Releasing the up arrow must keep the selected type."); })()
+  hold=.ui-select__scroll::900
+  eval=(() => { const list = document.querySelector(".ui-select__viewport"); if (!(list?.scrollTop === 0 && list.querySelector('[data-state=checked]').textContent === "Whole number")) throw Error("Releasing the up arrow must keep the selected type."); })()
   press=Home
   click=role=option[name="Decimal"]
   expect=role=button[name="Create table"]
