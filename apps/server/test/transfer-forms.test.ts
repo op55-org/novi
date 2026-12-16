@@ -80,7 +80,14 @@ it("matches consistently written days and instants through saved inputs", async 
 
 it("refuses a spelling change within an input or across inputs for the same instant", async () => {
   const { admin } = world.clients;
-  for (const right of ["mixed", "offset_time", "wall"]) {
+  // Both sides can finish with the same spelling even when neither
+  // input has a single representation for each instant.
+  for (const [left, right] of [
+    ["mixed", "mixed"],
+    ["z", "mixed"],
+    ["z", "offset_time"],
+    ["z", "wall"],
+  ] as const) {
     const query: StructuredQuery = {
       ...world.table("shop", "exports"),
       stages: [
@@ -90,7 +97,7 @@ it("refuses a spelling change within an input or across inputs for the same inst
               source: world.joined("copy", "exports"),
               strategy: "left",
               alias: "m",
-              on: call("=", [col("z"), col(right, { join: "m" })]),
+              on: call("=", [col(left), col(right, { join: "m" })]),
             },
           ],
         },
