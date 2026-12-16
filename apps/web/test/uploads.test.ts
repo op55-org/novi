@@ -390,10 +390,24 @@ it.each(
       if (gesture.endsWith("outside")) {
         // The next press can start on the trigger and drag to an option.
         // No new pointerdown will reach the list to clear a stale hold.
-        fireEvent.pointerDown(select, { ...touch, button: 0, clientY: 20 });
+        // The simulated mouse event lacks page coordinates. A release near
+        // the trigger only opens the menu, while a drag can choose an item.
+        const drag = (type: string, pageY: number) =>
+          Object.assign(
+            new PointerEvent(type, {
+              ...touch,
+              button: 0,
+              clientY: pageY,
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+            }),
+            { pageX: 10, pageY },
+          );
+        fireEvent(select, drag("pointerdown", 20));
         const choice = await screen.findByRole("option", { name: edge });
-        fireEvent.pointerMove(choice, { ...touch, clientY: 100 });
-        fireEvent.pointerUp(choice, { ...touch, clientY: 100 });
+        fireEvent(choice, drag("pointermove", 100));
+        fireEvent(choice, drag("pointerup", 100));
         await waitFor(() => expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(count + 1));
         expect(select.textContent).toBe(edge);
         return;

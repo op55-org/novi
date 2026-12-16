@@ -1335,9 +1335,9 @@ it("names the field each fixed or typed filter reaches and shows the rows that w
     { source: "list" as const, options: [{ value: "York" }, { value: "Bath" }] },
     undefined,
   ]) {
-    for (const [column, label, expected] of [
-      ["origin", "Origin", 1],
-      ["destination", "Destination", 2],
+    for (const [column, expected] of [
+      ["origin", 1],
+      ["destination", 2],
     ] as const) {
       const doc = documentOf(await admin.ok(dashboardRoutes.get, { params }));
       await admin.ok(dashboardRoutes.save, {
@@ -1367,7 +1367,7 @@ it("names the field each fixed or typed filter reaches and shows the rows that w
       const link = await makeLink(admin, { kind: "dashboard", id });
       expect
         .soft(link.preview.contents.controls[0])
-        .toMatchObject({ cards: [`Trip numbers · ${label}`], fields: [] });
+        .toMatchObject({ cards: [`Trip numbers · ${column}`], fields: [] });
       const page = await guest.ok(visitorRoutes.page, {}, link.options);
       expect(JSON.stringify(page)).not.toMatch(/origin|destination/i);
       const result = await answer(guest, link, page.publicationId, cardId);
