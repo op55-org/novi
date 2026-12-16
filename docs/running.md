@@ -1037,9 +1037,11 @@ a file. Approval follows the name.
 
 - A returning name can show its values immediately. If you rename
   `branch` to the approved name `city`, visitors can see the branches
-  under `city`. Keep a different name if those values must stay private.
-- Names no link has approved stay private until you publish again in
-  **Share**.
+  under `city`. A join can show them as `routes__city`, a calculation can
+  use them under a different name, and a filter can offer them as choices
+  even on a page that shows only IDs.
+- Check possible SQL uses too. A file preview can only promise privacy
+  when no approved output or filter can show those values.
 - Removing columns can leave a link with fewer columns or prevent a
   question from answering at all. Check the affected questions and
   filters before removing a table, too.
@@ -1047,9 +1049,11 @@ a file. Approval follows the name.
 Link managers see address references. Other senders see counts and the
 file's column names. Ask an administrator to identify the links.
 
-Check questions, cards and links that read the table, including SQL
-that names it. Other SQL might build the name or take it from a
-variable. Use **Show all** for the names you can see. File previews
+Check questions, cards and links that read or name the table. SQL can
+use the same name for something else. Other SQL might build the name
+or take it from a variable. Even these possible readers may stop
+answering when you remove a column or change its type. Use **Show all**
+for the names you can see. File previews
 do not run SQL. A new column can repeat the name of an approved SQL
 output, for example when `SELECT *` expands alongside an alias. The
 question can stop answering. Check the SQL in **Share**. If a reader

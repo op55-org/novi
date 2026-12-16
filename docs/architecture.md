@@ -2253,8 +2253,8 @@ rows keeps the schema.
   in the query and the type rules of the filter bar. The same wiring
   drives cross-filtering by click. For SQL, Novi checks declared field
   filters. Replacements, appends and removal list questions and cards
-  that read this table, including SQL that names it in a field filter or
-  as a complete identifier. The source's lexer recognizes quoted names,
+  that read or name this table, including SQL that names it in a field
+  filter or as a complete identifier. The source's lexer recognizes quoted names,
   ignores strings and comments and allows a schema before the name.
   Uploaded files use case-insensitive identifiers. This is a name check,
   not SQL dependency analysis. A column or alias can have the same name.
@@ -2271,17 +2271,22 @@ rows keeps the schema.
 - For a schema change use the visitor's saved query, projection and
   compiler with the proposed metadata. Report questions that cannot
   answer, including an empty projection, questions that lose outputs,
-  and filters that stop applying. Show link managers the references and
-  lost outputs per address. Everyone sees counts and the file's own
-  column names. Report names that links will show again, names that
-  stay private until publication, and names that disappear. Renaming
-  another field onto an approved name can show its values immediately.
-  The person replacing the rows confirms that choice.
+  and filters that stop applying. Trace each approved output's expression
+  through joins, stages and saved questions to the fields it reads.
+  Trace a filter's choices through the same target as the visitor's list,
+  even when the field does not appear in the answer. A fixed list reads
+  no field. Link managers see references, output names and losses per
+  address. Other senders see counts and the file's own column names.
+  Returning or reusing a name can show its values immediately under
+  another name or in a filter. The person replacing the rows confirms
+  that choice.
 - Check stored SQL names with the same rule that rejects a repeated
   approved name on a visit. A preview runs no source statement. It
   cannot predict expansion of a star, an alias or a computed table.
-  Flag possible exposure and loss separately. Warn that SQL can fail
-  when an added name matches a confirmed output or an input changes.
+  Count possible exposure and loss separately, including fields SQL can
+  return under a different name. Warn that even SQL computing a table
+  name may stop answering when an input goes or changes type, or when
+  an added name matches a confirmed output.
   File changes and link writes take opposing locks on upload settings
   through commit.
 - Row policies are resolved on both schemas. The sender's own effective

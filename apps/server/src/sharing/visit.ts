@@ -24,10 +24,14 @@ type Card = Extract<CardInput, { kind: "question" }>;
 const invalid = () =>
   new NoviError("invalid-request", "Choose a question and filter values from this page.");
 
-function layout({
+/** The controls and wiring used for visits, publication review and upload impact. */
+export function publishedLayout({
   copy,
   publicationId,
-}: Visit): Pick<NonNullable<Publication["dashboard"]>, "name" | "cards" | "parameters" | "tabs"> {
+}: {
+  copy: Publication;
+  publicationId: string;
+}): Pick<NonNullable<Publication["dashboard"]>, "name" | "cards" | "parameters" | "tabs"> {
   const { dashboard, target } = copy;
   if (dashboard) return dashboard;
   const q = copy.questions.find((q) => q.id === target.id)?.snapshot;
@@ -50,7 +54,7 @@ function layout({
 /** Build the visitor document by inclusion. Question ids, tag targets and source metadata stay on the server. */
 export async function publicPage(services: Services, visit: Visit): Promise<PublicPage> {
   const { copy, publicationId } = visit;
-  const { name, parameters, tabs, cards } = layout(visit);
+  const { name, parameters, tabs, cards } = publishedLayout(visit);
   const { reportTimeZone } = await readInstanceSettings(services.db);
   const questions = new Map(copy.questions.map((q) => [q.id, q.snapshot]));
   return publicPageSchema.parse({
@@ -79,7 +83,7 @@ export async function publicPage(services: Services, visit: Visit): Promise<Publ
 function inputs(visit: Visit, input: { publicationId: string; parameters: ParameterValues }) {
   if (visit.publicationId !== input.publicationId)
     throw new NoviError("conflict", "This page changed. Reload it to see the published version.");
-  const { parameters, cards } = layout(visit);
+  const { parameters, cards } = publishedLayout(visit);
   const known = new Map(parameters.map((p) => [p.id, p]));
   for (const [id, value] of Object.entries(input.parameters)) {
     const p = known.get(id);
@@ -118,14 +122,13 @@ export function publishedRun(copy: Visit["copy"], questionId: string): RunSpec {
 }
 
 /** Fail closed if expansion or the engine changes a visible name. */
-export function publishedNames(
-  columns: readonly { name: string; reportedName?: string | undefined }[],
+export function publishedColumns<T extends { name: string; reportedName?: string | undefined }>(
+  columns: T[],
   approved: readonly string[],
 ) {
   const allowed = new Set(approved);
-  const names = columns.map((c) => c.reportedName ?? c.name);
-  if (names.some((name) => !allowed.has(name))) throw invalid();
-  return names;
+  if (columns.some((c) => !allowed.has(c.reportedName ?? c.name))) throw invalid();
+  return columns;
 }
 
 /** Stream only the answer's rows and drawing columns. No table windows or database diagnostics. */
@@ -172,7 +175,7 @@ export function publicRun(
             textEquality: _equality,
             ...answer
           } = held.result;
-          publishedNames(answer.columns, visit.copy.outputs[card.questionId] ?? []);
+          publishedColumns(answer.columns, visit.copy.outputs[card.questionId] ?? []);
           await writer.result({
             ...answer,
             columns: answer.columns.map(

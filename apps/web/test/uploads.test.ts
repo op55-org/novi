@@ -773,11 +773,23 @@ it.each([true, false])(
           references: manager ? ["L0000001", "L0000002"] : [],
           broken: none,
           filters: none,
-          uncertain: none,
-          columns: { shown: ["qty"], private: ["note"], gone: ["city"] },
+          uncertain: { count: 1, references: manager ? ["L0000002"] : [] },
+          direct: { count: 1, references: manager ? ["L0000001"] : [] },
+          exposures: manager
+            ? [{ reference: "L0000001", field: "qty", outputs: ["routes__qty"] }]
+            : [],
+          columns: {
+            shown: ["qty"],
+            choices: ["region"],
+            possible: ["place"],
+            private: ["note"],
+            gone: ["city"],
+          },
           atRisk: { count: 1, references: manager ? ["L0000001"] : [] },
           fewer: none,
         },
+        readers: manager ? { names: ["Counts"], others: 0 } : { names: [], others: 1 },
+        others: manager ? 0 : 3,
         possibleSql: manager ? { names, others: 0 } : { names: [], others: 8 },
       },
     };
@@ -785,17 +797,29 @@ it.each([true, false])(
     await user.click(await button("Replace rows"));
     await choose();
     await screen.findByText(/administrators, Planning, and anyone with one of 2 public links/);
-    const notice = await screen.findByText(/8 SQL questions may read this table/);
-    expect(notice.textContent?.includes("L0000001")).toBe(manager);
-    expect(notice.textContent?.includes("An administrator can tell you which")).toBe(!manager);
-    expect(notice.textContent).toMatch(/Links will show.*qty/);
-    expect(notice.textContent).toMatch(/note stays private/);
-    expect(notice.textContent).toMatch(/Links will lose.*city/);
-    expect(notice.textContent).toMatch(/SQL may stop working/);
-    expect(notice.textContent).not.toContain("SQL 1");
+    const notice = await screen.findByText(/note stays private/);
+    expect.soft(notice.textContent?.includes("L0000001")).toBe(manager);
+    expect
+      .soft(notice.textContent)
+      .not.toMatch(/administrator can tell you|Hidden uses|other uses are hidden|2 public links/i);
+    expect.soft(notice.textContent).toMatch(/Links will show values from qty.*different column/);
+    expect.soft(notice.textContent).toContain("Visitors can see values from region in a filter.");
+    expect.soft(notice.textContent).toContain("SQL may show values from place");
+    expect.soft(notice.textContent).toMatch(/Links will lose.*city/);
+    expect.soft(notice.textContent).toMatch(/SQL may stop answering/);
+    expect.soft(notice.textContent).toContain("Questions and cards that read or name this table");
+    expect
+      .soft(notice.textContent)
+      .toContain("Questions and cards that may read it through SQL · 8");
+    expect.soft(notice.textContent).not.toContain("SQL 1");
+    await user.click(await button("Show all"));
     if (manager) {
-      await user.click(await button("Show all"));
       expect(notice.textContent).toContain("SQL 8");
+      expect(notice.textContent).toContain("L0000001 shows qty as routes__qty");
+    } else {
+      expect(notice.textContent).not.toMatch(/routes__qty|L000000|SQL 1/);
+      expect(notice.textContent).toContain("Hidden questions and cards · 1");
+      expect(notice.textContent).toContain("Other affected uses · 3");
     }
   },
 );
