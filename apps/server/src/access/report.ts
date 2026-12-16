@@ -21,13 +21,18 @@ export class ReportAccess {
   readonly questions = new Map<string, number>();
   dashboard: number | undefined;
   readonly sources = new Map<string, Source>();
-  readonly grants = new Map<string, DataGrant[]>();
+  readonly grants = new Map<string, Set<DataGrant>>();
   consistent = true;
 
   /** Keep the first observation so a later card cannot overwrite a stale decision. */
   question(id: string, revision: number) {
     if (this.questions.has(id) && this.questions.get(id) !== revision) this.consistent = false;
     this.questions.set(id, revision);
+  }
+
+  /** A graph includes its own source even when a native query names no tables. */
+  requireSources(ids: ReadonlySet<string>) {
+    for (const id of ids) if (!this.sources.has(id)) this.consistent = false;
   }
 
   /** Settings and metadata generations include connection and field visibility changes. */
@@ -40,7 +45,8 @@ export class ReportAccess {
     if (before && !isDeepStrictEqual(before, version)) this.consistent = false;
     this.sources.set(id, version);
     if (checker.subject.type !== "user" || checker.subject.isAdmin) return;
-    const grants = await checker.dataGrants(id);
+    // The database returns the same grants in any order.
+    const grants = new Set(await checker.dataGrants(id));
     if (this.grants.has(id) && !isDeepStrictEqual(this.grants.get(id), grants))
       this.consistent = false;
     this.grants.set(id, grants);
@@ -57,6 +63,7 @@ export async function sameReportAccess(
 ) {
   if (
     !read.consistent ||
+    (read.questions.size > 0 && read.sources.size === 0) ||
     !isDeepStrictEqual(person, await loadUserSubject(db, person.userId, null))
   )
     return false;
@@ -107,7 +114,7 @@ export async function sameReportAccess(
       if (!isDeepStrictEqual(source, read.sources.get(source.id))) return false;
       if (
         !person.isAdmin &&
-        !isDeepStrictEqual(await checker.dataGrants(source.id), read.grants.get(source.id))
+        !isDeepStrictEqual(new Set(await checker.dataGrants(source.id)), read.grants.get(source.id))
       )
         return false;
     }

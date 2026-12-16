@@ -169,8 +169,10 @@ export async function reportMessage(
           const content = await subscriptionCsv(env, q.id, spec.parameters, attachments);
           if (content) add({ kind: "csv", content });
           else say("The CSV exceeds 5 MB. Download the rows in Novi.");
-        } catch {
+        } catch (error) {
           signal.throwIfAborted();
+          const kind = reason(error);
+          if (kind !== "denied") faults.add(kind);
           say("The CSV could not be attached. Download the rows in Novi.");
         }
       }

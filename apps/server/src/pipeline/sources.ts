@@ -275,6 +275,7 @@ export async function resolveSources(
   }
   for (const table of reads.tables) read.add(table.datasourceId);
   for (const id of [...sources.keys()]) if (!read.has(id)) sources.delete(id);
+  scope.checker.report?.access?.requireSources(read);
 
   const graph: SourceGraph = {
     datasourceId,

@@ -12,6 +12,7 @@ import {
 import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
 import { accessFor } from "../src/access/checker.ts";
+import { ReportAccess } from "../src/access/report.ts";
 import { reportSubject } from "../src/access/subscriptions.ts";
 import { emailMessage } from "../src/channels/email-message.ts";
 import {
@@ -27,6 +28,7 @@ import {
 } from "../src/db/schema.ts";
 import { recoveryLink } from "../src/identity/accounts.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
+import * as download from "../src/pipeline/download.ts";
 import { createSecretBox } from "../src/platform/secret-box.ts";
 import { writeInstanceSettings } from "../src/services/settings.ts";
 import { reportMessage } from "../src/subscriptions/message.ts";
@@ -1073,4 +1075,47 @@ test("a saved zone awaiting its first sweep uses the setting's own timestamp", a
   await dueSubscriptions(services);
   await jobs.runDue();
   expect(relay.messages).toHaveLength(2);
+});
+
+test("refuses a question when the run did not record its source access", async ({
+  save,
+  send,
+  reader,
+  relay,
+}) => {
+  const capture = vi.spyOn(ReportAccess.prototype, "source").mockResolvedValue(undefined);
+  try {
+    await send(await save({ people: [reader] }));
+    expect(relay.messages).toHaveLength(1);
+  } finally {
+    capture.mockRestore();
+  }
+});
+
+test("a failed CSV statement counts as a query fault beside a delivered answer", async ({
+  admin,
+  save,
+  send,
+  reader,
+  relay,
+  db,
+}) => {
+  const attachment = vi
+    .spyOn(download, "subscriptionCsv")
+    .mockRejectedValue(new Error("secret statement text"));
+  try {
+    await send(await save({ people: [reader], csv: true }));
+    expect(relay.messages).toHaveLength(2);
+    expect(relay.messages[1]).not.toContain("secret statement text");
+    const [row] = (await admin.ok(routes.list, { query: {} })).subscriptions;
+    expect(row?.result).toMatch(/check its data source/i);
+    expect(row?.result).not.toContain("secret statement text");
+    const [event] = await db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "subscription.send"));
+    expect(event?.details).toMatchObject({ delivered: 1, query: 1, denied: 0 });
+  } finally {
+    attachment.mockRestore();
+  }
 });
