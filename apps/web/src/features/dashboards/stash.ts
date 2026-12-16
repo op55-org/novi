@@ -160,16 +160,24 @@ export function returnQuestion(
   return keep.put(returnKey(dashboardId), { ...returned, at: Date.now() });
 }
 
-/** The question kept for a dashboard, if it is the one named, and forgets it. */
-export function takeReturnedQuestion(
+/** The question kept for a dashboard until the editor has placed it. */
+export function peekReturnedQuestion(
   keep: KeptWork,
   dashboardId: string,
   questionId: string,
 ): ReturnedQuestion | null {
   const read = readReturned(keep.get(returnKey(dashboardId), HOUR));
   if (!read || read.question.id !== questionId || Date.now() - read.at > HOUR) return null;
-  keep.remove(returnKey(dashboardId));
   return { question: read.question, resultColumns: read.resultColumns };
+}
+
+/** A confirmed question leaves the tab's storage only after placement or explicit discard. */
+export function clearReturnedQuestion(
+  keep: KeptWork,
+  dashboardId: string,
+  questionId: string,
+): void {
+  if (peekReturnedQuestion(keep, dashboardId, questionId)) keep.remove(returnKey(dashboardId));
 }
 
 /** One of the dashboard's own questions as its kept changes have it; null when they do not. */

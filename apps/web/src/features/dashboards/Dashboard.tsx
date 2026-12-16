@@ -63,7 +63,7 @@ import {
 import { apiKey, apiQuery, call, failedTableRun } from "../../api/index.ts";
 import { useKeptWork, useShownKept } from "../../app/keep.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
-import { ConflictDialog, useLeaveSignal } from "../../app/saving.tsx";
+import { ConflictDialog, useAttempts, useLeaveSignal } from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
@@ -174,12 +174,13 @@ import {
 import { filterValuesSource } from "./saved-values.ts";
 import { cardShape, phoneHeight } from "./shape.ts";
 import {
+  clearReturnedQuestion,
   clearStashedEdit,
+  peekReturnedQuestion,
   peekStashedEdit,
   type ReturnedQuestion,
   stashEdit,
   stashedEditKey,
-  takeReturnedQuestion,
 } from "./stash.ts";
 import { VisualizationDrawer } from "./VisualizationDrawer.tsx";
 import {
@@ -299,14 +300,18 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   });
   const [history, setHistory] = useState(false);
   const [editing, setEditing] = useState(!!creating || stash !== null);
+  const draft = state.present;
+  const adding = pageValue(search, "add", draft.parameters);
+  const added = typeof adding === "string" && adding ? adding : null;
+  // Until placement, a reload needs both the editor that started the question and its return.
   useEffect(() => {
+    if (added) return;
     if (stash && !asking) clearStashedEdit(keep, dashboard.id);
     else if (!stash && peekStashedEdit(keep, dashboard.id)?.saving === "sent") {
       clearStashedEdit(keep, dashboard.id);
     }
-  }, []);
-  const dirty = !!creating || isDirty(state);
-  const draft = state.present;
+  }, [added]);
+  const dirty = !!creating || !!added || isDirty(state);
   // How many questions are built on each of the saved dashboard's own questions, read while it
   // is edited, so removing a card can say what stops running when the dashboard is saved.
   const ownedSaved = editing ? dashboard.questions.map((question) => question.id) : [];
@@ -375,7 +380,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
 
   // -- Tabs --
   const shownTab = pageValue(search, "tab", draft.parameters);
-  const tabId = currentTab(draft.tabs, typeof shownTab === "string" ? shownTab : undefined);
+  const tabId = currentTab(draft.tabs, typeof shownTab === "string" ? shownTab : stash?.tabId);
   const selectTab = useCallback(
     (id: string) =>
       void navigate({
@@ -765,7 +770,13 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   const place = async (
     added: CardQuestion & { failed?: unknown },
     shownQuestion: ShownQuestion,
-    options: { replacing?: string; owned?: OwnedQuestion; merge?: string; focus?: boolean },
+    options: {
+      replacing?: string;
+      owned?: OwnedQuestion;
+      merge?: string;
+      focus?: boolean;
+      signal?: AbortSignal;
+    },
   ): Promise<string> => {
     const { question } = added;
     const replacing = options.replacing;
@@ -784,6 +795,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         }),
       )
     ).flat();
+    options.signal?.throwIfAborted();
     const wiring = wiringForQuestion(added, present.parameters, wired);
     if (added.failed !== undefined && present.parameters.length > 0) {
       toast({
@@ -804,9 +816,13 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       return replacing;
     }
     const id = newId();
+    // A retry may be on a different tab from the one that opened the builder.
+    const destination = options.owned
+      ? currentTab(latestState.current.present.tabs, stash?.tabId ?? tabId)
+      : tabId;
     const probe: DraftCard = {
       id,
-      tabId,
+      tabId: destination,
       x: 0,
       y: 0,
       w: 1,
@@ -820,7 +836,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     dispatch({
       type: "add-card",
       id,
-      tabId,
+      tabId: destination,
       card: {
         kind: "question",
         questionId: question.id,
@@ -842,7 +858,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
    * one goes on a new card; a changed one changes on its cards, which keep
    * the wires that still fit it. Either is saved with the dashboard.
    */
-  const takeOwned = async (returned: ReturnedQuestion) => {
+  const takeOwned = async (returned: ReturnedQuestion, signal: AbortSignal) => {
     const present = latestState.current.present;
     const before = present.questions.find((question) => question.id === returned.question.id);
     const owned: OwnedQuestion = {
@@ -853,6 +869,8 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       queryClient,
       draftQuestion(owned, dashboard, returned.resultColumns),
     );
+    signal.throwIfAborted();
+    if (added.failed !== undefined) throw added.failed;
     const shown: ShownQuestion = {
       available: true,
       name: owned.name,
@@ -871,7 +889,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       (card): card is QuestionCardData => card.kind === "question" && card.questionId === owned.id,
     );
     if (!before || showing.length === 0) {
-      await place(added, shown, { owned });
+      await place(added, shown, { owned, signal });
       return;
     }
     const parameters = latestState.current.present.parameters;
@@ -911,7 +929,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   // made on, so the choice is asked again after the sign-in, as after a reload.
   useKeepOnEnd(() => {
     const current = latestState.current;
-    if (!latest.current.editing || (!creating && !isDirty(current))) return false;
+    if (!latest.current.editing || (!creating && !added && !isDirty(current))) return false;
     const kept = peekStashedEdit(keep, dashboard.id);
     const saving = kept?.saving;
     return (
@@ -930,7 +948,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
 
   // The page is left only once the draft is kept somewhere to come back to.
   const keepForQuestion = (): boolean => {
-    if (save.isPending || finished) return false;
+    if (save.isPending || added || finished) return false;
     const kept = stashEdit(keep, dashboard.id, {
       creatingIn,
       revision: state.revision,
@@ -978,26 +996,57 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     });
   };
 
-  // Back from building a question for this dashboard: it is placed, or its cards changed.
-  const adding = pageValue(search, "add", draft.parameters);
-  const added = typeof adding === "string" ? adding : null;
-  const taken = useRef<string | null>(null);
-  useEffect(() => {
-    if (!added || taken.current === added) return;
-    taken.current = added;
-    if (!editing) setEditing(true);
+  // The return in the address is part of the draft from the first render.
+  // Leave it there across failures. Only a render with the card in the document
+  // can retire the return and enable Save.
+  const placement = useAttempts();
+  const [retryPlacement, retry] = useReducer((n: number) => n + 1, 0);
+  const [placementError, setPlacementError] = useState<string | null>(null);
+  const [placed, setPlaced] = useState<string | null>(null);
+  const dropReturn = () => {
+    placement.end();
+    if (!added) return;
+    clearReturnedQuestion(keep, dashboard.id, added);
     void navigate({
       to: ".",
-      search: (previous: DashboardSearch) =>
-        withPageValue(previous, "add", undefined, draft.parameters),
+      search: (previous: DashboardSearch) => {
+        const next = withPageValue(previous, "add", undefined, draft.parameters);
+        // Keep the tab in the address when a first save takes the draft to its permanent page.
+        return tabId ? withPageValue(next, "tab", tabId, draft.parameters) : next;
+      },
       replace: true,
     });
-    const returned = takeReturnedQuestion(keep, dashboard.id, added);
-    if (returned) void takeOwned(returned);
-    else if (!draft.cards.some((card) => card.kind === "question" && card.questionId === added)) {
-      void addQuestion({ id: added });
+  };
+  useEffect(() => {
+    if (!added) return;
+    const attempt = placement.start();
+    setEditing(true);
+    setPlacementError(null);
+    const bringBack = async () => {
+      const returned = peekReturnedQuestion(keep, dashboard.id, added);
+      if (returned) await takeOwned(returned, attempt.signal);
+      else if (!draft.cards.some((card) => card.kind === "question" && card.questionId === added)) {
+        const entry = await fetchCardQuestion(queryClient, added);
+        if (!attempt.current()) return;
+        await place(entry, shownOf(entry.question), { signal: attempt.signal });
+      }
+      if (attempt.current()) setPlaced(added);
+    };
+    void bringBack().catch((error: unknown) => {
+      if (attempt.current()) setPlacementError(messageOf(error));
+    });
+    return placement.end;
+  }, [added, retryPlacement]);
+  useEffect(() => {
+    if (
+      placed &&
+      placed === added &&
+      draft.cards.some((card) => card.kind === "question" && card.questionId === placed)
+    ) {
+      setPlaced(null);
+      dropReturn();
     }
-  }, [added]);
+  }, [placed, added, draft.cards]);
 
   // A save on its way, and one waiting for the person's choice, keeps what was sent in the tab, with
   // the revision it was made on, so a reload brings it back as it was (`stash.ts`).
@@ -1133,6 +1182,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     setEditing(true);
   };
   const discard = () => {
+    if (added) dropReturn();
     clearStashedEdit(keep, dashboard.id);
     if (creating) {
       void navigate({ to: "/account", replace: true, ignoreBlocker: true });
@@ -1682,7 +1732,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       label: t("New question"),
       icon: <ChartColumnBig aria-hidden />,
       onSelect: newQuestion,
-      disabled: save.isPending || !!finished,
+      disabled: save.isPending || !!added || !!finished,
     },
     { kind: "separator" },
     { label: t("Text"), icon: <Text aria-hidden />, onSelect: () => addContent("text") },
@@ -1727,7 +1777,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       <Button
         variant="primary"
         loading={save.isPending}
-        disabled={!dirty || !!invalidList || !!invalidDefault || !!finished}
+        disabled={!dirty || !!added || !!invalidList || !!invalidDefault || !!finished}
         onClick={() =>
           save.mutate({
             draft: state.present,
@@ -1931,6 +1981,26 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
                 )}
                 <div className="dash__actions">{actionsBar}</div>
               </header>
+              {added ? (
+                placementError ? (
+                  <Notice
+                    role="alert"
+                    tone="danger"
+                    title={t("Novi could not add the question")}
+                    action={
+                      <Button size="compact" onClick={retry}>
+                        {t("Retry")}
+                      </Button>
+                    }
+                  >
+                    {placementError}
+                  </Notice>
+                ) : (
+                  <Notice role="status">
+                    {t("Adding the question. You can save when it is on the dashboard.")}
+                  </Notice>
+                )
+              ) : null}
               {finished ? (
                 <Notice
                   role="alert"
@@ -2228,7 +2298,14 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         confirmLabel={t("Leave")}
         tone="danger"
         onConfirm={async () => {
-          if (blocker.status === "blocked") blocker.proceed();
+          if (blocker.status === "blocked") {
+            if (added) {
+              placement.end();
+              clearReturnedQuestion(keep, dashboard.id, added);
+              clearStashedEdit(keep, dashboard.id);
+            }
+            blocker.proceed();
+          }
         }}
       />
     </Page>

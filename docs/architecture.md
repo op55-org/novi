@@ -5257,6 +5257,10 @@ too, for scheduled reports, and titles a chart's items the same way.
   items, a collection's items, and the trash never list it; it is opened,
   run, and downloaded by id by whoever may see the dashboard, with their
   own data access. The document read lists those the person may see.
+  A question confirmed in the builder belongs to the draft immediately.
+  It returns to the tab where the person started it. Save waits for the
+  question to be placed. If its fields cannot be read, the editor keeps
+  the question for Retry, including across a reload.
   Discarding the dashboard's draft discards its changes to them. A
   dashboard in the trash says of each card that it cannot be edited.
 - **Filters.** Dashboard parameters appear as a filter bar. Adding one
