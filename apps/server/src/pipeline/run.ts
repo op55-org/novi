@@ -781,7 +781,8 @@ export async function openDownload(
   const lingering: Promise<unknown>[] = [];
   let release: (() => void) | null = null;
   let pool: PoolLease | null = null;
-  /** A combined answer's memory or a checked file, held until its file has been read, or the download ends. */
+  let closeFile: (() => Promise<void>) | null = null;
+  /** A combined answer's memory, held until its file has been read, or the download ends. */
   let answer: (() => void) | null = null;
   const letGo = () => {
     const held = answer;
@@ -789,6 +790,9 @@ export async function openDownload(
     held?.();
   };
   const giveBack = () => {
+    // A place also bounds temporary storage until the file is closed.
+    if (closeFile) lingering.push(closeFile());
+    closeFile = null;
     const place = release;
     const leased = pool;
     release = null;
@@ -867,9 +871,10 @@ export async function openDownload(
           checked.verify,
           services.secrets,
           statement.maxRows,
+          limits.downloadMaxBytes,
           () => checkWork(context, signal),
         );
-        answer = buffered.close;
+        closeFile = buffered.close;
         handle = buffered.handle;
       } else handle = checked;
     }

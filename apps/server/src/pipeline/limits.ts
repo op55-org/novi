@@ -92,7 +92,7 @@ export interface RunLimits {
   downloadMaxRows: number;
   /** How long a download may take, from when it starts, in milliseconds. */
   downloadTimeoutMs: number;
-  /** About how many bytes a download may read (as `valueBytes` counts them). */
+  /** Approximate bytes read (`valueBytes`), and a hard limit on bytes held sealed for a column check. */
   downloadMaxBytes: number;
   /**
    * The most bytes one row of a download may hold (as `valueBytes` counts

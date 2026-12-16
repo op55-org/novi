@@ -32,7 +32,8 @@ import { bytePieces, QUEUE_BYTES } from "./stream.ts";
  * wait in an encrypted temporary file (`checkedDownload`).
  *
  * - **Limits of its own.** At most `downloadMaxRows` rows and about
- *   `downloadMaxBytes` read; the file ends at the row or byte limit, and
+ *   `downloadMaxBytes` read. A checked file must also fit that many bytes
+ *   sealed, or it is refused. A stream ends at the row or byte limit, and
  *   before a row of more than `downloadMaxRowBytes`, which is never taken
  *   in (a value longer than the runtime's longest string cannot be). Its
  *   time limit, `downloadTimeoutMs`, runs from its start (less its waits
@@ -190,6 +191,7 @@ function fileResponse(
   const encoder = new TextEncoder();
   const { columns, batches, maxRows } = download;
   const { logger, pipeline } = env.services;
+  const signal = AbortSignal.any([env.signal, pipeline.lifetime]);
   let rows = 0;
   let stall: NodeJS.Timeout | undefined;
   let limit: NodeJS.Timeout | undefined;
@@ -215,6 +217,7 @@ function fileResponse(
   const end = (error?: unknown) => {
     if (ended) return;
     ended = true;
+    signal.removeEventListener("abort", cancelled);
     clearTimeout(stall);
     clearTimeout(limit);
     release(false);
@@ -223,6 +226,7 @@ function fileResponse(
     });
   };
   let fail: (error: NoviError) => void = (error) => end(error);
+  const cancelled = () => fail(new NoviError("query-cancelled", "The download was cancelled."));
   const body = new ReadableStream<Uint8Array>(
     {
       start(controller) {
@@ -236,6 +240,9 @@ function fileResponse(
           }
           end(error);
         };
+        // A paused reader may never pull again after the server stops.
+        if (signal.aborted) return cancelled();
+        signal.addEventListener("abort", cancelled, { once: true });
         limit = setTimeout(() => fail(outOfTime()), Math.max(0, download.deadline - Date.now()));
         limit.unref?.();
         const head = format.head(columns);

@@ -2983,9 +2983,13 @@ as running the same question, card, or query is. Most stream directly
 from the driver. When a final SQL column check is needed, batches wait
 encrypted in a private temporary file, unlinked before its first write.
 Each batch is bound to the download and its place in the file. Only
-after the check passes are the batches read back, one at a time. This
-needs temporary storage up to the size of the serialized rows plus
-encryption overhead and delays the first byte. In the web app a
+after the check passes are the batches read back, one at a time. The
+download holds its place until the file closes, including on refusal,
+cancellation or shutdown. The driver byte budget and a hard limit of
+1 GiB on the sealed file both apply. Exceeding either refuses the
+checked download before the first byte. See
+[temporary storage for downloads](running.md#temporary-storage-for-downloads).
+In the web app a
 dashboard's card and the question page offer the same "Download up to 1,000,000 rows" menu (CSV,
 JSON lines), its number the server's download limit as the instance's
 settings say it (`GET /api/v1/settings`, `limits.downloadRows`), and a
@@ -3018,7 +3022,7 @@ is what was on screen.
   start to its client's reading of its last byte, not counting its waits
   for a turn. The driver is asked for one extra row. A report can attach
   a file ending exactly at the row limit if there are no more rows.
-  The file ends at the row or byte limit, and before a row of
+  A direct stream ends at the row or byte limit, and before a row of
   more than 64 MB, which is never taken in: no value is made into text
   longer than the runtime can hold. A download holds a
   place of the download class at its data source (and its person's) until
