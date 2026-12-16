@@ -28,7 +28,7 @@ import { z } from "zod";
 import { type Diagnostic, parsePath } from "./diagnostics.ts";
 import { exprText, humanize } from "./display.ts";
 import { sameExpr } from "./equal.ts";
-import { joinSides } from "./joins.ts";
+import { type JoinSides, joinSides, tryJoinSides } from "./joins.ts";
 import { customNames, joinAlias, outputNames, suggestName, uniqueName } from "./names.ts";
 import { requiredMetadata } from "./required.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
@@ -421,7 +421,12 @@ export function addJoin(
 ): EditResult {
   const target = stageAt(query, stage);
   if (!target) return refuse(query, NO_STAGE);
-  const on = join.on ?? joinCondition(query, stage, join.source, context);
+  let on = join.on;
+  if (!on) {
+    const trial = tryJoinSides(query, stage, { source: join.source }, context);
+    if (typeof trial === "string") return refuse(query, trial);
+    on = matchingCondition(trial);
+  }
   if (!on) {
     return refuse(
       query,
@@ -466,7 +471,10 @@ export function joinCondition(
 ): ((alias: string) => Expr) | undefined {
   // The proposed join runs where the picker places it, which may be
   // after a move to the combining engine even for two local tables.
-  const sides = joinSides(query, stage, { source }, context);
+  return matchingCondition(joinSides(query, stage, { source }, context));
+}
+
+function matchingCondition(sides: JoinSides | undefined): ((alias: string) => Expr) | undefined {
   const input = sides?.left.find((group) => group.kind === "input");
   if (!input || !sides) return;
   let pair: { left: ColumnExpr; right: string } | undefined;
@@ -733,6 +741,8 @@ function settle(
   context: EditContext,
   kept: ReadonlySet<unknown>,
 ): EditResult {
+  const blocked = context.buildableOnly ? newlyBlocked(before, after, context.metadata) : undefined;
+  if (blocked) return refuse(before, `You may not build questions on ${blocked}.`);
   const resolvedBefore = resolve(before, context.metadata, context);
   const brokenBefore = brokenParts(before, resolvedBefore.diagnostics);
   // Parts are named as they read before the edit, when they existed then.
@@ -780,8 +790,6 @@ function settle(
       }),
     };
   }
-  const blocked = context.buildableOnly ? newlyBlocked(before, query, context.metadata) : undefined;
-  if (blocked) return refuse(before, `You may not build questions on ${blocked}.`);
   const unsupported = context.supports
     ? newlyUnsupported(
         resolvedBefore.diagnostics,
