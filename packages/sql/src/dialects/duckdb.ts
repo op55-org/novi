@@ -557,7 +557,7 @@ export const duckdb: Dialect = {
     const upper = bound(Math.floor(last / unit) * unit);
     const end =
       type === "TIMESTAMPTZ" || type === "TIMESTAMP"
-        ? sql`${value} < (${upper} + INTERVAL '1 millisecond')`
+        ? sql`${value} < (${upper} + CAST(${param("1 millisecond", "text")} AS INTERVAL))`
         : sql`${value} <= ${upper}`;
     return sql`(${value} >= ${lower} AND ${end})`;
   },

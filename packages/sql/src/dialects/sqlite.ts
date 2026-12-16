@@ -234,7 +234,8 @@ export const sqlite: Dialect = {
         case "epoch-ms": {
           // Multiplication reads arbitrary text as zero. Passing text
           // through unchanged lets the collector read it as an ISO date.
-          const epoch = storage === "epoch-ms" ? column : sql`${column} * 1000`;
+          const epoch =
+            storage === "epoch-ms" ? column : sql`${column} * ${param(1000, "integer")}`;
           return {
             sql: sql`CASE WHEN TYPEOF(${column}) IN (${param("integer", "text")}, ${param("real", "text")}) THEN ${epoch} END`,
             time: "instant",

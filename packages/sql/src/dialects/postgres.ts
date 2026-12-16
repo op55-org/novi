@@ -454,7 +454,7 @@ export const postgres: Dialect = {
       ? sql`CAST(${param(last.slice(0, -1), "text")} AS timestamp)`
       : sql`CAST(${param(last, "text")} AS timestamptz)`;
     // The result reader drops the digits past the millisecond.
-    return sql`${value} < (${bound} + INTERVAL '1 millisecond')`;
+    return sql`${value} < (${bound} + CAST(${param("1 millisecond", "text")} AS INTERVAL))`;
   },
   // Check numeric promotions against the bound types. The table's row
   // type gives the referencing column's type without reading a row. The
