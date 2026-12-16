@@ -13,8 +13,8 @@ beforeAll(async () => {
     shopSql: `
  CREATE TABLE clean(id INTEGER PRIMARY KEY,k TEXT,email TEXT,uid TEXT,label TEXT) STRICT;
  INSERT INTO clean VALUES(1,'GB','alice@demo.example','f9e87800-683f-4b28-9733-87d5685255aa','exact');
- CREATE TABLE times(id INTEGER PRIMARY KEY,s BIGINT,ms INTEGER,utc DATETIME,rolled DATETIME,label TEXT);
- INSERT INTO times VALUES(1,1704067200,1704067200123,'2024-01-01T00:00:00.123Z','2024-01-01T00:00:00.1237Z','exact');
+ CREATE TABLE times(id INTEGER PRIMARY KEY,s BIGINT,ms INTEGER,utc DATETIME,rolled DATETIME,wall DATETIME,ts TIMESTAMP,d DATE,iso TEXT,label TEXT);
+ INSERT INTO times VALUES(1,1704067200,1704067200000,'2024-01-01T00:00:00.123Z','2024-01-01T00:00:00.1237Z',1704067200123,1704067200123,1704067200123,'2024-01-01T00:00:00.123Z','exact');
  CREATE TABLE facts(id INTEGER PRIMARY KEY,flag BOOLEAN,d DATE,n BIGINT,label TEXT);
  INSERT INTO facts VALUES(1,1,'2026-01-02',9007199254740993,'yes'),(2,0,'2026-01-03',2,'no');
  CREATE TABLE bad(id INTEGER PRIMARY KEY,k TEXT,nul TEXT,good TEXT,label TEXT);
@@ -161,16 +161,24 @@ it("matches a time read whole by its configured reader", async () => {
     const table = (await tablesWithFields(admin, datasourceId)).find((t) => t.name === "times");
     if (!table) throw Error();
     for (const expected of table.fields) {
-      if (expected.name !== "s" && expected.name !== "ms") continue;
+      if (!["s", "ms", "wall", "ts", "d", "iso"].includes(expected.name)) continue;
       await admin.ok(metadataRoutes.updateField, {
         params: { id: expected.id },
-        body: { expected, temporalStorage: expected.name === "s" ? "epoch-seconds" : "epoch-ms" },
+        body: {
+          expected,
+          temporalStorage:
+            expected.name === "s"
+              ? "epoch-seconds"
+              : expected.name === "iso"
+                ? "iso-text"
+                : "epoch-ms",
+        },
       });
     }
   }
   const a = { datasourceId: world.ids.shop, schema: null, table: "times" },
     b = { ...a, datasourceId: world.ids.copy };
-  await checkTransfer(admin, a, b, ["s", "ms", "utc"], ["exact"]);
+  await checkTransfer(admin, a, b, ["s", "ms", "utc", "wall", "ts", "iso", "d"], ["exact"]);
   await checkTransfer(admin, a, b, ["rolled"], null);
   const query = {
     ...world.table("shop", "times"),

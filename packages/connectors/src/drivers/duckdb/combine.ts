@@ -55,7 +55,7 @@ export function duckdbCombiner(): Combiner {
         case "boolean":
           return "BOOLEAN";
         case "date":
-          return "DATE";
+          return time === "instant" ? "TIMESTAMPTZ" : "DATE";
         case "datetime":
           return time === "date" ? "DATE" : time === "instant" ? "TIMESTAMPTZ" : "TIMESTAMP";
         case "time":

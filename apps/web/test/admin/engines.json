@@ -471,6 +471,7 @@
         "baseType": "date",
         "keepsKeyOnTransfer": "day",
         "pattern": "DATE",
+        "timeChecks": { "epoch-ms": "epoch-ms", "epoch-seconds": "epoch-seconds" },
         "group": "day",
         "losesKeyOnGrouping": true
       },

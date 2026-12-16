@@ -423,6 +423,7 @@ export const sqlite: Dialect = {
       baseType: "date",
       keepsKeyOnTransfer: "day",
       pattern: "DATE",
+      timeChecks: epochChecks,
       group: "day",
       losesKeyOnGrouping: true,
     },

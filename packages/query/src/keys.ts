@@ -34,11 +34,11 @@ export function keyField(column: ScopeColumn, metadata: MetadataProvider): Colum
 export function fieldTransfer(
   field: ColumnInfo,
   baseType: ColumnInfo["baseType"],
-  types: KeyTypes | undefined,
+  rule: ReturnType<typeof keyClassification>,
 ) {
-  const rule = keyClassification(field, types);
-  if (baseType === "datetime" && field.temporalStorage)
-    return rule?.timeChecks?.[field.temporalStorage];
+  const storage = field.temporalStorage;
+  if (storage && (baseType === "datetime" || storage === "epoch-ms" || storage === "epoch-seconds"))
+    return rule?.timeChecks?.[storage];
   return field.baseType === baseType && rule?.keepsKeyOnTransfer;
 }
 
@@ -71,7 +71,11 @@ export function joinColumn(
   if (combined) {
     const key: JoinColumn = { baseType, displayName, databaseType: null, transferable: true };
     if (column.field?.datasourceId === undefined && field && metadata.keyTypes)
-      key.transferable = !!fieldTransfer(field, baseType, metadata.keyTypes);
+      key.transferable = !!fieldTransfer(
+        field,
+        baseType,
+        keyClassification(field, metadata.keyTypes),
+      );
     return key;
   }
   if (field) return field;
@@ -84,7 +88,14 @@ export function joinColumn(
     )?.losesKeyOnGrouping
   )
     return { baseType, displayName, databaseType: null };
-  return { baseType, databaseType, displayName, keyReading: output?.keyReading };
+  // A calendar field configured as an epoch arrives in the input
+  // table as an instant. Compare it in that physical type.
+  return {
+    baseType: output?.keyReading ? "datetime" : baseType,
+    databaseType,
+    displayName,
+    keyReading: output?.keyReading,
+  };
 }
 
 /** Scope and resolution distinguish an author's calculation from an

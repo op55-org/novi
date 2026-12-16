@@ -1,5 +1,6 @@
 import type {
   BaseType,
+  ColumnDecoding,
   ColumnExpr,
   ColumnInfo,
   FieldDisplay,
@@ -326,10 +327,7 @@ interface TransferSource extends Pick<MetadataProvider, "keyTypes" | "table"> {
 
 /** What must hold for a column to serve as a key after loading.
  * An undeclared SQL output needs a check of every value at the source. */
-export function transferRule(
-  column: QueryColumn,
-  source: TransferSource,
-): boolean | string | undefined {
+function transferRule(column: QueryColumn, source: TransferSource): boolean | string | undefined {
   const origin = column.field;
   const field = origin && source.table(origin)?.columns.find((info) => info.name === origin.column);
   const stored = field ?? { baseType: column.baseType, databaseType: column.databaseType ?? null };
@@ -340,7 +338,7 @@ export function transferRule(
       (rule.losesKeyOnGrouping || stored.baseType !== column.baseType)
     )
       return false;
-    return field ? fieldTransfer(field, column.baseType, source.keyTypes) : rule.keepsKeyOnTransfer;
+    return field ? fieldTransfer(field, column.baseType, rule) : rule.keepsKeyOnTransfer;
   }
   if (!origin && !column.databaseType && column.kind === "raw" && !column.calculated)
     return source.checkedTransfer?.[column.baseType];
@@ -363,7 +361,7 @@ export function transferChecks(
  * source's check on this load. The estimate runs before any rows arrive. */
 export function loadedColumns(
   columns: readonly QueryColumn[],
-  loaded: readonly { databaseType: string }[],
+  loaded: readonly { databaseType: string; time?: ColumnDecoding["time"] }[],
   source: TransferSource & {
     exactTextGrouping?: true | undefined;
     kept?: readonly { transferCheck?: string }[] | "estimate" | undefined;
@@ -378,7 +376,9 @@ export function loadedColumns(
     // The same instant can have different stored encodings. Even two
     // lossless readings must agree on that encoding before a join.
     const keyReading =
-      column.baseType === "datetime" && typeof rule === "string" ? rule : undefined;
+      (column.baseType === "datetime" || loaded[i]?.time === "instant") && typeof rule === "string"
+        ? rule
+        : undefined;
     return {
       ...column,
       ...(keyReading ? { keyReading } : {}),

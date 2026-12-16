@@ -3579,9 +3579,11 @@ Each input runs its checks as it reads the rows. Where decoding could
 lose information the same statement supplies evidence before that loss.
 SQLite checks text against the original bytes, flags for 0 or 1, days
 for a date alone and integers for whole numbers. Counts of seconds and
-milliseconds must be whole, and an ISO instant must be written in UTC
-with three fractional digits and a trailing Z. Different readings cannot
-be compared as stored keys. MariaDB checks the number behind a flag.
+milliseconds must be whole. A DATE column set to read those counts
+supplies an instant, even when the counts include a time of day.
+An ISO instant must be written in UTC with three fractional digits and
+a trailing Z. Different readings cannot be compared as stored keys.
+MariaDB checks the number behind a flag.
 ClickHouse marks valid UTF-8 before converting its answer to JSON so
 malformed bytes cannot pass as a real replacement character.
 
