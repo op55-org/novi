@@ -95,17 +95,16 @@ export async function draw(
     const notes = noticeTexts(drawn.notices);
     const layout = model.columnLayout;
     const pivot = drawing.kind === "pivot" ? drawing : null;
-    // Keep whole groups and the pivot's totals, even in a column excerpt.
     const measures = pivot?.measures.length ?? 1;
-    const limit = pivot ? 1 + Math.max(1, Math.floor(10 / measures)) * measures : 3;
-    const columns = layout.slice(0, Math.min(limit, 11)).map((_, i) => i);
+    const columns = layout.slice(0, pivot ? 11 : 3).map((_, i) => i);
     if (layout.length > columns.length) {
-      if (pivot?.totals && measures <= 10) {
-        columns.splice(
-          -measures,
-          measures,
-          ...layout.slice(-measures).map((_, i) => layout.length - measures + i),
-        );
+      // Keep complete groups where possible. If even one group and its totals
+      // exceed ten cells, show the same five measures from each.
+      if (pivot?.totals) {
+        const totals = Math.min(measures, 5);
+        const values = measures > 5 ? 5 : Math.floor((10 - totals) / measures) * measures;
+        columns.length = 1 + values;
+        for (let i = 0; i < totals; i++) columns.push(layout.length - measures + i);
       }
       notes.unshift("Only some columns are shown. Open in Novi for the whole table.");
     }

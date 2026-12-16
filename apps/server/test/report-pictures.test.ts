@@ -333,3 +333,30 @@ it("marks a wide table excerpt and omits numbers too wide to read intact", async
     expect(body).toContain("Open in Novi");
   }
 });
+
+it.each([1, 6, 12])("matches the totals to the displayed groups for %i measures", async (n) => {
+  const result = await exampleOf("pivot");
+  const count = result.columns[2];
+  const values = result.data[2];
+  if (!count || !values) throw new Error();
+  const columns = Array.from({ length: n }, (_, i) => ({
+    ...count,
+    name: `count_${i}`,
+    displayName: `Count ${i}`,
+  }));
+  const part = await answerPart(
+    "Shipments",
+    {
+      ...result,
+      columns: [...result.columns.slice(0, 2), ...columns],
+      data: [...result.data.slice(0, 2), ...columns.map(() => values)],
+    },
+    { type: "pivot", settings: {} },
+  );
+  for (const body of [part.html, part.text]) {
+    expect(body).toContain("Delivered, Count 0");
+    expect(body).toContain("Total, Count 0");
+    expect(body).toContain("8,616");
+    if (n > 1) expect(body).toContain("Only some columns");
+  }
+});
