@@ -180,13 +180,7 @@ async function reports(datasourceId: string, change: Change) {
   const field = selected;
   const builder = await save("Orders", built(datasourceId, id, sum(field)));
   const further = await save("Further", built(datasourceId, builder, { fields: [col("total")] }));
-  const peer = await save(
-    "Lookup",
-    native(
-      datasourceId,
-      "SELECT 1 AS rid, 50 AS quantity UNION ALL SELECT 2 AS rid, 60 AS quantity",
-    ),
-  );
+  const peer = await save("Lookup", native(datasourceId, world.lookupQuery(datasourceId)));
   await runResult(world.admin, runRoutes.question, ask(peer));
   const join = (source: JoinSource): Stage => ({
     joins: [
