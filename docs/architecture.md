@@ -1128,7 +1128,12 @@ even unused duplicates can prevent the engine from reading the rows.
   declared numeric can hold text. For both, a scalar checks each value
   the outer query uses before the engine can coerce it. Missing values
   pass. Whole numbers can stand for floating-point numbers, and a
-  decimal column may store whole or floating-point numbers.
+  decimal column may store whole or floating-point numbers. The same
+  check applies to every numeric batch the driver hands to a page or
+  file. An integer stored as such stays exact through 64 bits. A real
+  outside the safe integer range cannot stand for a whole number,
+  even when it has no fractional part. Convert mixed values to text in
+  SQL to keep them as written.
 - The two descriptions must match in full, including unused outputs.
   None of the connection interfaces promises one database snapshot
   across these requests. A change made and undone between checks can

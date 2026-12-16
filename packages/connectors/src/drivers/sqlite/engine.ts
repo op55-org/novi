@@ -291,18 +291,21 @@ function open(path: string, context: ConnectContext): Connection {
         // A scalar can throw before the stream owns the cursor. SQLite
         // keeps the read snapshot until the iterator has been reset.
         let first: DriverValue[][];
+        let columns: RunColumn[];
         try {
           first = read();
+          // SQLite can reprepare on the first step after a schema change.
+          columns = resultColumns(statement.columns(), first);
+          checkNumbers(columns, first);
         } catch (error) {
           cursor.return?.();
           throw error;
         }
-        // SQLite can reprepare on the first step after a schema change.
-        const columns = resultColumns(statement.columns(), first);
         const batches = new BatchStream(
           {
             async read() {
               const rows = read();
+              checkNumbers(columns, rows);
               return rows.length ? rows : COMPLETE;
             },
             async release() {
@@ -323,6 +326,23 @@ function open(path: string, context: ConnectContext): Connection {
       db.close();
     },
   };
+}
+
+// A compound SELECT can even return text under a declared integer
+// name. Check the same values before either collector or file writer sees them.
+function checkNumbers(columns: RunColumn[], rows: DriverValue[][]) {
+  for (const [index, column] of columns.entries()) {
+    const type = column.baseType;
+    if (type !== "integer" && type !== "float" && type !== "decimal") continue;
+    const expected = type === "decimal" ? "float" : type;
+    for (const row of rows) {
+      if (SQLITE_FUNCTIONS.mismatch(row[index], expected) !== null)
+        throw new NoviError(
+          "invalid-query",
+          `“${column.name}” contains a value that does not fit its numeric type. Check the values or convert the column to text in the SQL question.`,
+        );
+    }
+  }
 }
 
 // Keep the callbacks that capture the first rows out of the cursor's closure.

@@ -499,8 +499,8 @@ describe("a view changed under saved SQL", () => {
         jsonl: await file("jsonl"),
       };
     };
-    const build = async () => {
-      const id = await save("Charges", world.native("SELECT orders FROM activity"));
+    const build = async (sql = "SELECT orders FROM activity") => {
+      const id = await save("Charges", world.native(sql));
       await runResult(world.clients.viewer, runRoutes.question, ask(id));
       const line = await save("Line", {
         ...world.table("orders"),
@@ -542,15 +542,19 @@ describe("a view changed under saved SQL", () => {
         const db = new DatabaseSync(world.samplePath);
         try {
           db.exec(
-            "CREATE TABLE charges (rid INTEGER, orders INTEGER); INSERT INTO charges VALUES (1,120),(2,180)",
+            "CREATE TABLE charges (rid INTEGER, orders INTEGER, extra); INSERT INTO charges VALUES (1,120,NULL),(2,180,180)",
           );
-          replace("SELECT orders FROM charges");
-          const { id, line, sum } = await build();
+          // A compound SELECT keeps the first column's declared type.
+          // A view around it can lose that declaration.
+          const compound = value.startsWith("'");
+          const { id, line, sum } = await build(
+            compound
+              ? "SELECT orders FROM charges WHERE rid=1 UNION ALL SELECT extra AS orders FROM charges WHERE rid=2"
+              : "SELECT orders FROM charges",
+          );
           expect((await read(sum)).rows).toEqual([{ total: 300 }]);
-          if (value.startsWith("'")) {
-            // A compound SELECT retains the first column's declared type.
-            replace(`SELECT orders FROM charges WHERE rid=1 UNION ALL SELECT ${value} AS orders`);
-          } else {
+          if (compound) db.exec(`UPDATE charges SET extra=${value} WHERE rid=2`);
+          else {
             db.exec(`UPDATE charges SET orders=${value} WHERE rid=2`);
             expect(
               db.prepare("SELECT typeof(orders) AS kind FROM charges WHERE rid=2").get()?.kind,
@@ -558,7 +562,7 @@ describe("a view changed under saved SQL", () => {
           }
           for (const question of [id, line, sum]) await refuse(question);
         } finally {
-          db.exec("DROP VIEW IF EXISTS activity; DROP TABLE IF EXISTS charges");
+          db.exec("DROP TABLE IF EXISTS charges");
           db.close();
         }
       },
@@ -620,12 +624,17 @@ describe("a view changed under saved SQL", () => {
   });
 
   it("refuses a late change of kind, including a value beyond the first batch", async () => {
-    replace(
-      "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2001) SELECT CASE WHEN i=2001 THEN '0008' ELSE i END AS orders FROM n",
-    );
+    replace("SELECT 120 AS orders");
     const sql = await save("Mixed orders", world.native("SELECT * FROM activity"));
     await run(sql);
     const built = await total(sql);
+    replace(
+      "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2001) SELECT CASE WHEN i=2001 THEN '0008' ELSE i END AS orders FROM n",
+    );
+    expect(await runError(world.clients.viewer, runRoutes.question, ask(sql))).toMatchObject({
+      code: "invalid-query",
+      message: expect.stringMatching(/orders.*numeric type/),
+    });
     expect(await runError(world.clients.viewer, runRoutes.question, ask(built))).toEqual({
       code: "invalid-query",
       details: { questionId: sql },

@@ -45,6 +45,8 @@ export interface SqliteAggregate {
 export interface SqliteFunctions {
   /** The kind of one non-null value of an expression without a declared type. */
   valueType: (value: unknown) => "integer" | "float" | "string" | "binary" | "unknown";
+  /** A conflicting kind before an operator, a result or a file can coerce the value. */
+  mismatch: (value: unknown, expected: unknown) => ReturnType<SqliteFunctions["valueType"]> | null;
   /** Scalar functions, registered with `database.function(name, options, fn)`. */
   scalar: Record<string, (...args: never[]) => unknown>;
   /** Aggregates, registered with `database.aggregate(name, { ...options, ...aggregate })`. */
@@ -197,21 +199,30 @@ export function sqliteFunctions(clock: ZoneClock): SqliteFunctions {
 
   const valueType: SqliteFunctions["valueType"] = (value) => {
     if (typeof value === "bigint") return "integer";
-    if (typeof value === "number") return Number.isInteger(value) ? "integer" : "float";
+    // SQLite integers arrive as bigint. An integral REAL outside the
+    // safe range can already have lost digits, including in a sum.
+    if (typeof value === "number") return Number.isSafeInteger(value) ? "integer" : "float";
     if (typeof value === "string") return "string";
     if (typeof value === "object" && value !== null && "byteLength" in value) return "binary";
     return "unknown";
   };
 
+  const mismatch: SqliteFunctions["mismatch"] = (value, expected) => {
+    if (value === null) return null;
+    const kind = valueType(value);
+    if (kind === expected || (expected === "float" && kind === "integer")) return null;
+    return kind;
+  };
+
   return {
     valueType,
+    mismatch,
     scalar: {
       // Check the actual value of an expression or numeric column before
       // SQLite can turn text into a number or a fractional value into a key.
       novi_checked(value: unknown, expected: unknown, source: unknown, index: unknown): unknown {
-        if (value === null) return null;
-        const kind = valueType(value);
-        if (kind === expected || (expected === "float" && kind === "integer")) return value;
+        const kind = mismatch(value, expected);
+        if (kind === null) return value;
         throw Object.assign(new Error("The kind of a SQL column changed."), {
           nativeType: kind,
           nativeSource: Number(source),
