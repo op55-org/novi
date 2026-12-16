@@ -207,6 +207,7 @@ export const POSTGRES: EngineDescriptor = {
     { name: "postgres (server)", open: openServer },
   ],
   keys: {
+    blankEpoch: [8_700_000_000_000, 8_700_000_000_000_000],
     changedGroups: ["text"],
     catalog: catalogTypes,
     spellings: [

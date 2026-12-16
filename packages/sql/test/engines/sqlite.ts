@@ -63,6 +63,7 @@ export const SQLITE: EngineDescriptor = {
   instances: [{ name: "sqlite", open }],
   // Times are text, as SQLite keeps them.
   keys: {
+    blankEpoch: ["bad", "bad"],
     catalog: (engine, table) => engine.raw("SELECT name,type FROM pragma_table_info(?)", [table]),
     spellings: [
       ["integer", "integer", "BIGINT", "INT"],

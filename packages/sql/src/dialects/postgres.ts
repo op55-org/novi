@@ -411,6 +411,17 @@ export const postgres: Dialect = {
     { baseType: "boolean", keepsKeyOnTransfer: true, pattern: "bool|boolean", group: "flag" },
   ],
   keyPresent(value, field, settings) {
+    const base = field.baseType;
+    const storage = field.temporalStorage;
+    if (storage === "iso-text")
+      return sql`${postgres.time.read(value, storage, { type: base === "date" ? "date" : "datetime", sourceZone: settings.sourceTimeZone }).sql} IS NOT NULL`;
+    if (storage === "epoch-ms" || storage === "epoch-seconds") {
+      const limit = param(
+        RESULT_READERS.EPOCH_LIMIT / (storage === "epoch-ms" ? 1 : 1000),
+        "number",
+      );
+      return sql`(${value} BETWEEN -${limit} AND ${limit})`;
+    }
     if (field.baseType === "decimal") {
       // With bounded precision both length and magnitude fit. The
       // stored reader already rules out its non-finite sentinels.
@@ -426,17 +437,6 @@ export const postgres: Dialect = {
       // rounds to infinity in a binary64 result (half an ulp past MAX).
       const overflow = param(String(BigInt(Number.MAX_VALUE) + (1n << 970n)), "text");
       return sql`(LENGTH(CAST(${value} AS text)) <= ${param(RESULT_READERS.MAX_NUMBER_TEXT, "integer")} AND ABS(${value}) < CAST(${overflow} AS numeric))`;
-    }
-    const base = field.baseType;
-    const storage = field.temporalStorage;
-    if (storage === "iso-text")
-      return sql`${postgres.time.read(value, storage, { type: base === "date" ? "date" : "datetime", sourceZone: settings.sourceTimeZone }).sql} IS NOT NULL`;
-    if (storage === "epoch-ms" || storage === "epoch-seconds") {
-      const limit = param(
-        RESULT_READERS.EPOCH_LIMIT / (storage === "epoch-ms" ? 1 : 1000),
-        "number",
-      );
-      return sql`(${value} BETWEEN -${limit} AND ${limit})`;
     }
     if (base !== "date" && base !== "datetime") return;
     // PostgreSQL's earliest day fits. Casting an arbitrary DATE to

@@ -1,0 +1,194 @@
+import { type BaseType, call, col, keyMatch, metadataFrom, type TemporalStorage } from "@novi/core";
+import { resolve } from "@novi/query";
+import { expect } from "vitest";
+import { compile, type SqlParam } from "../src/index.ts";
+import { POSTGRES } from "./engines/postgres.ts";
+import { type Engine, forEachEngine, run } from "./engines.ts";
+import { tableQuery } from "./fixtures.ts";
+import { info } from "./text-columns.ts";
+
+type Reading = [
+  name: string,
+  base: BaseType,
+  type: string,
+  storage: TemporalStorage,
+  blank: SqlParam,
+  ...visible: SqlParam[],
+];
+const zones = { reportTimeZone: "UTC", sourceTimeZone: "UTC" };
+
+async function check(engine: Engine, readings: Reading[]) {
+  const {
+    dialect,
+    descriptor: { schema, types },
+  } = engine;
+  const { keyTypes } = dialect;
+  const tables = ["key_a", "key_b"];
+  for (const table of tables) {
+    await engine.create(
+      table,
+      [["id", types.integer], ...readings.map(([name, , type]): [string, string] => [name, type])],
+      [0, 1, 2].map((i) => [i + 1, ...readings.map((r) => r[i + 4] ?? null)]),
+    );
+  }
+  for (const [name, base, type, storage] of readings) {
+    for (const [from, to] of [
+      ["key_a", "key_b"],
+      ["key_b", "key_a"],
+    ] as const) {
+      const key = { ...info(name, base, type), temporalStorage: storage };
+      // Configure just one end as well. Testing two identical readers
+      // alone would let a check of only the reference pass.
+      for (const plain of storage === "iso-text" ? [null, from, to] : [null]) {
+        const metadata = {
+          ...metadataFrom(
+            [from, to].map((table) => ({
+              name: table,
+              displayName: table,
+              schema,
+              columns: [
+                info("id", "integer", types.integer),
+                {
+                  ...key,
+                  temporalStorage: table === plain ? null : storage,
+                  foreignKey: table === from ? { schema, table: to, column: name } : null,
+                },
+              ],
+            })),
+          ),
+          keyTypes,
+        };
+        for (const explicit of [false, true]) {
+          const label = [
+            engine.name,
+            from,
+            storage,
+            plain,
+            type,
+            explicit ? "join" : "lookup",
+          ].join(" ");
+          const query = tableQuery(engine.id, from, {
+            fields: [col("id"), col(name), col("id", explicit ? { join: "j" } : { via: [name] })],
+            joins: explicit
+              ? [
+                  {
+                    alias: "j",
+                    strategy: "left",
+                    source: { type: "table", table: to, schema },
+                    on: call("=", [col(name), col(name, { join: "j" })]),
+                  },
+                ]
+              : [],
+          });
+          const resolved = resolve(query, metadata);
+          if (!keyMatch(key, key, keyTypes)) {
+            expect(
+              resolved.diagnostics.some((d) => d.severity === "error"),
+              label,
+            ).toBe(true);
+            continue;
+          }
+          const { request, decoding } = compile(resolved, dialect, { ...zones, weekStart: 1 });
+          expect(request.text, label).toContain("LEFT JOIN");
+          expect(request.text, label).not.toContain("not-a-date");
+          const rows = (await run(engine, request, decoding, zones)).sort(
+            ([a], [b]) => Number(a) - Number(b),
+          );
+          expect
+            .soft(
+              rows.map(([id, shown, matched]) => [
+                id,
+                plain === from
+                  ? typeof shown === "string"
+                  : typeof shown === "number" && Number.isFinite(new Date(shown).getTime()),
+                matched,
+              ]),
+              label,
+            )
+            .toEqual([
+              [1, plain === from, null],
+              [2, true, 2],
+              [3, true, 3],
+            ]);
+        }
+      }
+    }
+  }
+}
+
+forEachEngine(({ engines, descriptor: { types: t, keys }, it }) => {
+  it("matches only values shown by each configured time reader on both sides", async () => {
+    const [s, ms] = keys.blankEpoch ?? [null, null];
+    for (const engine of engines)
+      await check(engine, [
+        [
+          "iso_code",
+          "string",
+          t.text,
+          "iso-text",
+          "not-a-date",
+          "2025-01-02",
+          "2025-01-03T10:00:00Z",
+        ],
+        ["seconds_count", "integer", t.bigint, "epoch-seconds", s, 1700000000, 1700000001],
+        ["ms_count", "integer", t.bigint, "epoch-ms", ms, 1700000000000, 1700000000123],
+        ["a_day", "date", t.date, "date", null, "2025-01-02", "2025-01-03"],
+        [
+          "a_clock",
+          "datetime",
+          t.local,
+          "local",
+          null,
+          "2025-01-02 00:00:00",
+          "2025-01-03 10:00:00",
+        ],
+        [
+          "a_time",
+          "datetime",
+          t.instant,
+          "instant",
+          null,
+          "2025-01-02 00:00:00",
+          "2025-01-03 10:00:00",
+        ],
+      ]);
+  }, 60000);
+});
+
+forEachEngine(
+  ({ engines, it }) => {
+    it("keeps equal visible PostgreSQL epochs in integer, bigint and numeric", async () => {
+      for (const engine of engines) {
+        const readings: Reading[] = [];
+        for (const [type, base] of [
+          ["integer", "integer"],
+          ["bigint", "integer"],
+          ["numeric", "decimal"],
+        ] as const) {
+          readings.push(
+            [
+              `s_${type}`,
+              base,
+              type,
+              "epoch-seconds",
+              base === "decimal" ? 8_700_000_000_000 : null,
+              1700000000,
+              1700000001,
+            ],
+            [
+              `ms_${type}`,
+              base,
+              type,
+              "epoch-ms",
+              base === "decimal" ? 8_700_000_000_000_000 : null,
+              12345,
+              12346,
+            ],
+          );
+        }
+        await check(engine, readings);
+      }
+    }, 60000);
+  },
+  { of: [POSTGRES] },
+);

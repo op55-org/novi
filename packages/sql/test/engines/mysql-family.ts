@@ -300,6 +300,7 @@ function mysqlShape(rows: unknown[][]): PlanShape {
 
 /** Exact comparisons expected on both products. */
 export const FAMILY_KEYS: EngineDescriptor["keys"] = {
+  blankEpoch: [300_000_000_000, 300_000_000_000_000],
   async catalog(engine, table) {
     const rows = await engine.raw(
       "SELECT column_name,column_type,character_set_name,collation_name FROM information_schema.columns WHERE table_schema=? AND table_name=?",

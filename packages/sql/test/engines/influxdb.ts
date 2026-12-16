@@ -239,6 +239,7 @@ export const INFLUXDB: EngineDescriptor = {
   instances: [{ name: "influxdb", open: () => openInfluxdb() }],
   // Its tables hold one timestamp, `time`: other times are text, as SQLite keeps them.
   keys: {
+    blankEpoch: [300_000_000_000, 300_000_000_000_000],
     catalog: (engine, table) =>
       engine.raw(
         "SELECT column_name,data_type FROM information_schema.columns WHERE table_schema=$1 AND table_name=$2",

@@ -1390,13 +1390,16 @@ the first source. Change which column is the key, change one value
 between loads and compare the byte cap and the number of checks with
 and without a key.
 
-Use `keyPresent` for values the result reader shows as missing. Reuse
-`time.read` with the field's storage and zone, and the limits and parsers
-in `RESULT_READERS`. For times, `readableCalendar` gives the first and
+The compiler tests configured ISO and epoch readings with `time.read`
+and the result clock's limits. Use `keyPresent` when the engine needs
+a different test or can do it directly on the stored column. Reuse
+the limits and parsers in `RESULT_READERS`. For times, `readableCalendar` gives the first and
 last millisecond a zone can read. Check both columns unless stored equality alone
 guarantees identical readings. Test the projected value beside its
 label in both directions, including malformed text, an out-of-range
-number and each storage choice on the same physical type.
+number and each storage choice on the same physical type. The shared
+`key-readers.test.ts` exercises each descriptor. Supply `keys.blankEpoch`
+where non-null counts can produce a blank, in seconds and milliseconds.
 
 Use `keyGuard` to check live types where the engine can do so cheaply.
 Check its plan with both a single reference and a large join. For

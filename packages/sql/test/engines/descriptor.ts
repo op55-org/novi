@@ -33,6 +33,8 @@ export interface EngineDescriptor {
   types: ColumnTypes;
   /** Independent expectations for stored-column joins, including the SQL for text. */
   keys: {
+    /** Non-null whole counts (seconds, milliseconds) the reader shows as missing, where representable. */
+    blankEpoch?: [SqlParam, SqlParam];
     /** The spelling the connector's catalog query reports, by column name. */
     catalog(engine: Engine, table: string): Promise<unknown[][]>;
     /** Extra catalog and result spellings with their independent fixture group. */
