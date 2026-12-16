@@ -273,6 +273,47 @@ for (const engine of ["sqlite", "postgres"]) {
         });
         await check(report, null);
       }
+
+      // The builder lists all columns. Its own query does not change as
+      // another question underneath it gains the reserved spelling.
+      await change("rid");
+      const underlying = await save("All refunds", native("SELECT * FROM sold"));
+      await refresh(underlying);
+      await edit(id, built(underlying, {}));
+      await change("rid, refunds AS id_2");
+      await refresh(underlying);
+      await check(report, null);
+      const events = await runEvents(world.clients.admin, runRoutes.question, ask(id));
+      expect(events.find((e) => e.type === "error")?.error.message).toMatch(/id_2.*another name/i);
+    });
+
+    it("keeps every reservation when a lost name exceeds the ordinary key budget", async () => {
+      await change("rid, orders AS amount");
+      const id = await save("Amounts", native("SELECT * FROM sold"));
+      const result = await refresh(id);
+      const columns = result.columns.map(({ encoding: _, ...column }) => column);
+      const first = columns[0];
+      if (!first) throw Error("Missing test column");
+      first.retiredNames = Array.from({ length: 4096 }, (_, i) => i.toString(16).padStart(64, "0"));
+      await world.server.services.db
+        .update(questions)
+        .set({ resultColumns: columns })
+        .where(eq(questions.id, id));
+      const report = await total(id, "amount");
+      await check(report, 300);
+      await change("rid");
+      await refresh(id);
+      await change("rid,refunds AS amount");
+      const current = await refresh(id);
+      await check(report, null);
+      const replacement = current.columns[1]?.name;
+      if (!replacement) throw Error("Missing surviving amount");
+      await check(await total(id, replacement), 20);
+      const [row] = await world.server.services.db
+        .select({ stored: questions.resultColumns })
+        .from(questions)
+        .where(eq(questions.id, id));
+      expect(JSON.stringify(row?.stored).length).toBeLessThan(1024);
     });
   });
 }
