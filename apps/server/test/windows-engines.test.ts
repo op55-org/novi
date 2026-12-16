@@ -17,6 +17,7 @@ import {
   SQL_LANGUAGE,
   type StructuredQuery,
   type TableView,
+  type ViewWindow,
   visitorRoutes,
 } from "@novi/core";
 import mysql2 from "mysql2/promise";
@@ -787,5 +788,67 @@ for (const [engine, available] of [
       }
     },
     90000,
+  );
+}
+
+for (const [engine, available, nul] of [
+  ["sqlite", true, "'a'||char(0)||'b'"],
+  ["duckdb", true, "'a'||chr(0)||'b'"],
+  ["mariadb", !!mariadb.server, "CONCAT('a',CHAR(0 USING utf8mb4),'b')"],
+  ["clickhouse", !!clickhouse.url, "'a\\0b'"],
+] as const) {
+  it.skipIf(!available).each(["a", "x"])(
+    `keeps a NUL on both pivot axes beside %s on ${engine}`,
+    async (other) => {
+      const query = native(
+        engine,
+        `SELECT ${nul} AS d, ${nul} AS a, 2 AS v UNION ALL SELECT '${other}', '${other}', 1 UNION ALL SELECT '${other}', '${other}', 1 UNION ALL SELECT '${other}', '${other}', 1`,
+      );
+      const { whole, sealed } = await answers(query);
+      const value = "a\0b";
+      expect(
+        resultRows(whole)
+          .map((row) => row.a)
+          .sort(),
+      ).toEqual([value, other, other, other].sort());
+      const view: TableView = {
+        version: 1,
+        sort: [],
+        pivot: {
+          by: [{ kind: "value", column: "d" }],
+          across: { kind: "value", column: "a" },
+          sort: [],
+          maxKeys: 2,
+          acrossOrder: "asc",
+          totals: { row: true, columns: true },
+          aggregates: [{ name: "amount", of: { kind: "column", column: "v", function: "sum" } }],
+        },
+      };
+      let reading: string | null = null;
+      const read = async (window: ViewWindow) => {
+        const events = await runEvents(admin, runRoutes.queryWindow, {
+          body: { query, columns: sealed, view, window, reading },
+        });
+        const result = events.find((e) => e.type === "result");
+        const end = events.find((e) => e.type === "window");
+        if (!result || !end) throw new Error(JSON.stringify(events));
+        reading = end.reading.token;
+        return { rows: resultRows(result.result), next: end.next };
+      };
+      const axis = await read({ part: "across", keys: [], limit: 2, skip: 0, after: null });
+      const keys = axis.rows.map((row) => row.__key ?? null);
+      expect([...keys].sort()).toEqual([value, other].sort());
+      const i = keys.indexOf(value);
+      expect((await read({ part: "totals", keys })).rows[0]).toMatchObject({
+        [`__c${i}_0`]: 2,
+        __t0: 5,
+      });
+      const page = { part: "pivot" as const, keys, limit: 1, skip: 0, after: null };
+      const first = await read(page);
+      expect(first.next).toBeTruthy();
+      const second = await read({ ...page, after: first.next });
+      expect([...first.rows, ...second.rows].map((row) => row.__key)).toEqual(keys);
+      expect([...first.rows, ...second.rows][i]).toMatchObject({ [`__c${i}_0`]: 2, __t0: 2 });
+    },
   );
 }

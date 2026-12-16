@@ -380,8 +380,14 @@ export const sqlite: Dialect = {
   nativeColumns: {
     reference: "qualified",
     compatible: (type) => type === "integer",
-    checkValue: (value, type, source, index) =>
-      sql`novi_checked(${value}, ${param(type, "text")}, ${raw(String(source))}, ${raw(String(index))})`,
+    checkValue(value, type, source, index) {
+      const checked = sql`novi_checked(${value}, ${param(type, "text")}, ${raw(String(source))}, ${raw(String(index))})`;
+      // SQLite passes a text argument to a JS function up to its first NUL.
+      // Keep a verified string in SQLite until the driver's final projection.
+      return type === "string"
+        ? sql`CASE WHEN typeof(${value}) = 'text' THEN ${value} ELSE ${checked} END`
+        : checked;
+    },
     key: asciiName,
     synthetic: (name) => /:[0-9]+$/.test(name),
     describe: describeSelect,
