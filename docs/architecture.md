@@ -4417,8 +4417,11 @@ with the headings and totals.
 
 The page keeps one byte per cell in up to 32 blocks. Two bits hold
 membership capped at two for clicks. Six flag disagreements, one per
-measure. The grid holds the values. If a place is too long on opening,
-the grid shows the rows it read and the footer gives the reason.
+measure. The grid holds the values. If a place is too long the grid
+shows the rows through that place and the footer gives the reason.
+A grid revision has a fixed length. If a later block reaches a stop,
+the source keeps that block while the grid takes the shorter length
+on the same reading. Totals still cover the whole answer.
 
 **Herceg's conformance**
 

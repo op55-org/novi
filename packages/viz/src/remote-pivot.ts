@@ -324,6 +324,7 @@ function targetOf(column: string) {
 /** The vendored grid accepts only numbers and nulls. Keep disagreement out of missing text. */
 export class ReadingPivotModel extends RemotePivotModel {
   readonly #table: TableSource;
+  #waiting = 0;
   constructor(options: RemotePivotModelOptions & { source: TableSource }) {
     const table = options.source;
     super({
@@ -336,11 +337,25 @@ export class ReadingPivotModel extends RemotePivotModel {
             await this.#inView(request, signal);
           if (!table.pivot)
             throw new GridSourceError("unsupported-query", "This table cannot read a pivot.");
-          return table.pivot(request, signal);
+          const block = await table.pivot(request, signal);
+          // A grid revision has one fixed length. The source retains the
+          // terminal block through this handoff, including a short block.
+          if (
+            !signal.aborted &&
+            request.snapshot !== null &&
+            block.total < (this.status.total ?? 0)
+          )
+            this.refresh();
+          return block;
         },
       },
     });
     this.#table = table;
+  }
+
+  override get status() {
+    const status = super.status;
+    return { ...status, loading: Math.max(0, status.loading - this.#waiting) };
   }
 
   override cellAt(row: number, column: number) {
@@ -362,7 +377,9 @@ export class ReadingPivotModel extends RemotePivotModel {
   // that block is visible or focused. A jump or a new query drops the wait.
   #inView({ offset, limit }: PivotRequest, signal: AbortSignal) {
     return new Promise<void>((resolve, reject) => {
+      this.#waiting++;
       const finish = () => {
+        this.#waiting--;
         unsubscribe();
         signal.removeEventListener("abort", check);
       };

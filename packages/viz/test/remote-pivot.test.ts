@@ -488,6 +488,7 @@ it("asks for a sorted block only when it comes into view", async () => {
       await vi.waitFor(() => expect(model.textAt(0, 0)).toBe("1299"));
       const pages = () => server.asked.slice(start).filter((a) => a.window.part === "pivot");
       expect(pages()).toHaveLength(1);
+      expect(model.status.loading).toBe(0);
       model.focusCell(560, model.columnLayout[0]?.id ?? "");
       await vi.waitFor(() => expect(model.textAt(560, 0)).toBe("0739"));
       expect(pages()).toHaveLength(2);
@@ -495,5 +496,64 @@ it("asks for a sorted block only when it comes into view", async () => {
     }
   } finally {
     pair.close();
+  }
+});
+
+it("keeps a short page that stops inside a later block, with the same totals and reason", async () => {
+  const { columns } = makeResult([down, across, amount], []);
+  const server = new WindowsFixture({
+    columns,
+    cut: 1,
+    rows: ["A", "B", "C", "D", "E"].map((down) => ({ down, across: "East", amount: 1 })),
+  });
+  const reason = "These keys are too long. Filter the table.";
+  let stop: string | undefined;
+  let terminal = 0;
+  const source = tableSource({
+    columns,
+    onReading: (state) => {
+      stop = state.stop;
+    },
+    read: async (ask) => {
+      const answer = server.answer(ask);
+      if (server.asked.length > 15) throw new Error("The stop must not open a fresh reading.");
+      if (
+        ask.window.part === "pivot" &&
+        ask.window.skip === 0 &&
+        server.asked.at(-1)?.placeAt === 2
+      ) {
+        terminal++;
+        return { ...answer, next: null, stop: reason };
+      }
+      return answer;
+    },
+  });
+  const model = new ReadingPivotModel({
+    source,
+    blockSize: 2,
+    settleDelay: 0,
+    query: {
+      pivot: {
+        by: ["down"],
+        across: "across",
+        aggregate: [{ op: "sum", field: "amount", as: "amount" }],
+        totals: true,
+      },
+    },
+  });
+  try {
+    model.setViewport(800, 500);
+    await vi.waitFor(() => {
+      if (model.status.error) throw model.status.error;
+      expect(model.textAt(2, 0)).toBe("C");
+    });
+    expect(model.textAt(0, 0)).toBe("A");
+    expect(model.rowCount).toBe(3);
+    expect(model.totalsRow?.textAt(1)).toBe("5");
+    expect(terminal).toBe(1);
+    expect(stop).toBe(reason);
+    expect(server.asked.filter((a) => a.window.part === "totals")).toHaveLength(1);
+  } finally {
+    model.dispose();
   }
 });

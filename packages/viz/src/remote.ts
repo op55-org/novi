@@ -34,6 +34,7 @@ import {
   GridSourceError,
   type GridSourceErrorCode,
   type GroupPath,
+  type PivotWindow,
   type RemoteGridModelOptions,
   type RemoteGridRow,
   type RemotePivotModelOptions,
@@ -400,6 +401,9 @@ interface Reading {
   /** The most rows a window may skip past a place. Skip nothing until the first window says. */
   maxSkip: number;
   pivot?: PivotReading;
+  /** The last block while the grid takes a shorter length after a stop. */
+  tail?: PivotWindow;
+  stop?: string;
 }
 
 /**
@@ -532,7 +536,7 @@ export function tableSource(options: TableSourceOptions): TableSource {
       queueMicrotask(restart);
     }
     made += 1;
-    const reading: Reading = {
+    let reading: Reading = {
       token: null,
       fresh: freshen,
       lists: new Map(),
@@ -548,19 +552,24 @@ export function tableSource(options: TableSourceOptions): TableSource {
       pivot &&
       !freshen &&
       !ended &&
-      JSON.stringify(prior.pivot.sort) !== JSON.stringify(pivot.sort) &&
       JSON.stringify(pivotShape(prior.pivot)) === JSON.stringify(pivotShape(pivot))
     ) {
-      reading.token = latest.token;
-      reading.fresh = latest.fresh;
-      reading.maxSkip = latest.maxSkip;
-      reading.estimate = latest.estimate;
-      reading.pivot = {
-        ...prior,
-        pivot,
-        list: { total: prior.count, places: new Map() },
-        counts: new Map(),
-      };
+      if (JSON.stringify(prior.pivot.sort) === JSON.stringify(pivot.sort)) {
+        // A late stop changes the grid's length. Keep the reading through
+        // that change only, never through a Refresh of the answer.
+        if (latest.tail) reading = latest;
+      } else {
+        reading.token = latest.token;
+        reading.fresh = latest.fresh;
+        reading.maxSkip = latest.maxSkip;
+        reading.estimate = latest.estimate;
+        reading.pivot = {
+          ...prior,
+          pivot,
+          list: { total: prior.count, places: new Map() },
+          counts: new Map(),
+        };
+      }
     }
     latest = reading;
     freshen = false;
@@ -605,10 +614,11 @@ export function tableSource(options: TableSourceOptions): TableSource {
     reading.token = answer.reading.token;
     reading.estimate = answer.reading.estimate;
     reading.maxSkip = answer.reading.maxSkip;
+    const stop = answer.stop ?? reading.stop;
     if (reading === latest)
       options.onReading?.({
         reading: answer.reading,
-        ...(answer.stop === undefined ? {} : { stop: answer.stop }),
+        ...(stop === undefined ? {} : { stop }),
       });
     return answer;
   };
@@ -709,7 +719,8 @@ export function tableSource(options: TableSourceOptions): TableSource {
         if (what.part === "pivot") {
           if (answer.stop && answer.more) {
             if (approaching) throw refuse("window-refused", answer.stop);
-            if (!reading.pivot?.counts.size) list.total = end;
+            list.total = end;
+            reading.stop = answer.stop;
           }
           break;
         }
@@ -766,17 +777,30 @@ export function tableSource(options: TableSourceOptions): TableSource {
           ask(reading, view, window, signal),
         );
         const held = reading.pivot;
+        const tail = reading.tail;
+        if (tail && tail.offset === request.offset && request.limit >= tail.length) {
+          delete reading.tail;
+          return { ...tail, snapshot, revision: request.revision };
+        }
+        const remaining = () =>
+          Math.min(request.limit, Math.max(0, held.list.total - request.offset));
         const { results, got } = await page(
           reading,
           view,
           held.list,
-          request,
+          reading.stop ? { offset: request.offset, limit: remaining() } : request,
           { part: "pivot", keys: held.keys },
           signal,
         );
-        if (got !== Math.min(request.limit, Math.max(0, held.list.total - request.offset)))
+        // Another request can have met a stop while this block was in flight.
+        if (reading.stop && request.offset >= held.list.total)
+          return pivotPage(request, snapshot, held, []);
+        if (got !== remaining())
           throw refuse("snapshot-expired", "The rows of this pivot changed. Refresh the table.");
-        return pivotPage(request, snapshot, held, results);
+        const block = pivotPage(request, snapshot, held, results);
+        if (request.snapshot !== null && reading.stop && request.offset + got === held.list.total)
+          reading.tail = block;
+        return block;
       } catch (error) {
         // The grid can only release a snapshot it received.
         if (started !== undefined) readings.delete(started);
