@@ -1060,8 +1060,10 @@ schema, table and column. A SQL label or calculated field cannot. A
 run that sees an output disappear under an unchanged builder query
 retires its key unconditionally.
 
-The editor distinguishes matching labels by output position (for
-example, “amount, 2nd”). A generated key can carry a short hint for
+The builder and chart pickers distinguish matching labels by position
+in the full result (for example, “amount, 2nd”). Public link review
+shows the labels of a builder's issued keys while approval compares
+the keys themselves. A generated key can carry a short hint for
 the missing label. A key without one reads as “Missing column”.
 Even when exactly one matching label remains, the person chooses
 whether to use that output. Printing and reopening a formula cannot

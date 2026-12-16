@@ -48,6 +48,7 @@ import {
   type WeekStart,
 } from "@novi/core";
 import {
+  generatedName,
   isViewRefusal,
   type Listing,
   listingQuery,
@@ -1237,7 +1238,11 @@ function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
     "invalid-query",
     errors.diagnostics[0]?.message ?? "The query is not valid.",
     {
-      details: { diagnostics: errors.diagnostics as unknown as Json },
+      details: {
+        diagnostics: errors.diagnostics.map(({ missingColumn, ...diagnostic }) =>
+          missingColumn && !generatedName(missingColumn.name) ? { ...diagnostic, missingColumn } : diagnostic,
+        ) as unknown as Json,
+      },
     },
   );
 }

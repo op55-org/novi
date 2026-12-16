@@ -38,23 +38,35 @@ function ordinal(position: number): string {
   return `${position}${suffix}`;
 }
 
-/** Distinguish repeated choices by their position in the source. Keep
- * file headings and the original labels needed to identify a column intact. */
-export function distinguishChoices(columns: ScopeColumn[]): void {
+/** Distinguish matching headings by position in the complete source,
+ * before a picker filters its choices or a preview sorts its list. */
+export function choiceLabels(columns: readonly { name: string; displayName: string }[]): ReadonlyMap<string, string> {
+  const labels = new Map<string, string>();
   const taken = new Set<string>();
   const repeats = new Set<string>();
-  for (const { displayName } of columns) {
+  for (const { name, displayName } of columns) {
+    labels.set(name, displayName);
     if (taken.has(displayName)) repeats.add(displayName);
     taken.add(displayName);
   }
-  if (!repeats.size) return;
+  if (!repeats.size) return labels;
   for (const [index, column] of columns.entries()) {
     if (!repeats.has(column.displayName)) continue;
     const base = `${column.displayName}, ${ordinal(index + 1)}`;
     let label = base;
     for (let n = 2; taken.has(label); n++) label = `${base} (${n})`;
     taken.add(label);
-    column.choiceLabel = label;
+    labels.set(column.name, label);
+  }
+  return labels;
+}
+
+/** Preserve the headings used for files and for matching a missing column. */
+export function distinguishChoices(columns: ScopeColumn[]): void {
+  const labels = choiceLabels(columns);
+  for (const column of columns) {
+    const label = labels.get(column.name);
+    if (label !== undefined && label !== column.displayName) column.choiceLabel = label;
   }
 }
 
