@@ -13,8 +13,9 @@ import { freshDatabase, hasPostgres } from "./postgres.ts";
 import { sharing } from "./public-links.ts";
 import { createTestServer, ORIGIN } from "./server.ts";
 
+type Value = number | bigint | string;
 /** Two rows, in column order, from literals owned by the test. */
-export type Activity = Record<string, readonly [number | string, number | string]>;
+export type Activity = Record<string, readonly [Value, Value]>;
 const original: Activity = { rid: [1, 2], orders: [120, 180], returns: [8, 12] };
 /** Tables with names used by the compiler for sources, columns and loaded inputs. */
 export const aliasTables = ["n1", "n3", "t0", "d0", "c0", "i1"];

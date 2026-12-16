@@ -981,6 +981,14 @@ for (const engine of [
             expect.stringContaining('d0."orders"'),
             calls[0],
           ]);
+          await replace({ ...base, orders: [9007199254740993n, 2n] });
+          expect(result(await run(question))?.data).toEqual([["9007199254740995"]]);
+          const rows = await save("Orders", built(id, sql, { fields: [col("orders")] }));
+          expect((await download(rows)).trim().split("\r\n")).toEqual([
+            "orders",
+            "9007199254740993",
+            "2",
+          ]);
         } finally {
           spy.mockRestore();
           lease.release();
@@ -992,11 +1000,15 @@ for (const engine of [
     if (engine !== "influxdb") reads.push("repeated name");
     for (const read of reads) {
       const repeated = read === "repeated name";
-      for (const when of repeated ? ["before"] : ["before", "after", "undo"]) {
+      const changes = repeated ? ["before"] : ["before", "after", "undo"];
+      if (engine === "influxdb" && read === "legacy") changes.push("missing");
+      for (const when of changes) {
         const title =
-          when === "undo"
-            ? "reads by name during a change undone before verification"
-            : `refuses a change ${when} execution`;
+          when === "missing"
+            ? "refuses a name removed only during execution"
+            : when === "undo"
+              ? "reads by name during a change undone before verification"
+              : `refuses a change ${when} execution`;
         it(`${title} (${read})`, async (ctx) => {
           const legacy = read === "legacy";
           const source = world.sources.get(engine);
@@ -1026,15 +1038,21 @@ for (const engine of [
             // InfluxDB sorts fields by name. Move orders down one place
             // while keeping both its name and the number of columns.
             const moved: Activity =
-              engine === "influxdb" ? { aaa: returns, orders, rid } : { rid, returns, orders };
+              when === "missing"
+                ? { aaa: returns, rid, returns: orders }
+                : engine === "influxdb"
+                  ? { aaa: returns, orders, rid }
+                  : { rid, returns, orders };
             if (calls.length === 2 && when !== "after") await replace(moved);
             if (calls.length === 3 && when !== "before")
-              await replace(when === "undo" ? base : moved);
+              await replace(when === "undo" || when === "missing" ? base : moved);
             return real(req, opts);
           });
           try {
             const got = await run(total);
-            if (when === "undo") {
+            if (when === "missing") {
+              expect(failure(got)?.code).toBe("query-failed");
+            } else if (when === "undo") {
               expect(result(got)?.data ?? failure(got)).toEqual([[300]]);
             } else
               expect(failure(got) ?? result(got)?.data).toMatchObject({
@@ -1047,6 +1065,12 @@ for (const engine of [
               expect.stringMatching(/^WITH .*activity/s),
               calls[0],
             ]);
+            const first = spy.mock.calls[0]?.[1];
+            for (const [, options] of spy.mock.calls) {
+              expect(options.runId).toBe(first?.runId);
+              expect(options.place).toBe(first?.place);
+              expect(options.signal).toBe(first?.signal);
+            }
             if (!repeated) {
               expect(calls[1]).toContain(world.quote(engine, "orders"));
               const stored = await world.admin.ok(questionRoutes.get, { params: { id: sql } });
