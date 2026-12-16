@@ -19,6 +19,7 @@ import {
 import { expect, it } from "vitest";
 import { compile, viewEngine } from "../src/index.ts";
 import type { EngineDescriptor } from "./engines/descriptor.ts";
+import { INFLUXDB } from "./engines/influxdb.ts";
 import { decode, type Engine, forEachDialect, forEachEngine, type Value } from "./engines.ts";
 import { DATASOURCE, schemaOf } from "./fixtures.ts";
 
@@ -37,13 +38,13 @@ const column = (name: string, baseType: QueryColumn["baseType"], databaseType: s
   display: null,
   fingerprint: null,
 });
-function example(d: EngineDescriptor, wide = false) {
+function example(d: EngineDescriptor, wide = false, table?: string) {
   const measures = Array.from({ length: wide ? 6 : 1 }, (_, i) =>
     column(`v${i}`, "float", d.types.double),
   );
   const relation: RelationInfo = {
     schema: schemaOf(d.id),
-    name: wide ? "wide_pivot" : "pivot_states",
+    name: table ?? (wide ? "wide_pivot" : "pivot_states"),
     displayName: "Values",
     columns: [
       column("d", wide ? "boolean" : "string", wide ? d.types.boolean : d.types.text),
@@ -218,3 +219,52 @@ forEachEngine(({ engines, it: test }) => {
     }
   }, 120000);
 });
+
+// The SQL fixture writes InfluxDB strings in line protocol. Read both
+// groupings and use the exact strings returned as the cell parameters.
+forEachEngine(
+  ({ engines, it: test }) => {
+    test("carries a NUL on both axes with and without its prefix", async () => {
+      for (const engine of engines) {
+        for (const other of ["a", "x"]) {
+          const table = `pivot_nul_${other}`;
+          const { statement, pivot } = example(
+            { ...engine.descriptor, dialect: engine.dialect },
+            false,
+            table,
+          );
+          const { types } = engine.descriptor;
+          const value = "a\0b";
+          await engine.create(
+            table,
+            [
+              ["d", types.text],
+              ["a", types.text],
+              ["v0", types.double],
+            ],
+            [
+              [other, other, 1],
+              [value, value, 2],
+            ],
+          );
+          pivot.sort = [];
+          const read = async (window: ViewWindow) => {
+            const { request, columns } = statement(window);
+            const rows = await engine.raw(request.text, request.params, request.kinds);
+            return rows.map((row) =>
+              Object.fromEntries(columns.map((column, i) => [column.name, row[i]])),
+            );
+          };
+          const axis = await read({ ...page, part: "across", keys: [], limit: 64 });
+          const keys = axis.map((row) => String(row.__key));
+          expect(keys).toEqual([value, other].sort());
+          const body = await read({ ...page, keys, limit: 2 });
+          expect(body.map((row) => row.__key)).toEqual(keys);
+          const i = keys.indexOf(value);
+          expect(Number(body[i]?.[`__c${i}_0`])).toBe(2);
+        }
+      }
+    });
+  },
+  { of: [INFLUXDB] },
+);
