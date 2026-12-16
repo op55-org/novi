@@ -432,6 +432,9 @@ async function reportFor(id: string, header = false) {
     },
   });
   return async () => {
+    // A sync that is due runs first. Beside the report it can raise the
+    // source's metadata generation, and the report is then read again.
+    await server.services.jobs.runDue();
     const before = messages.length;
     await admin.ok(subscriptionRoutes.change, {
       params: { id: subscription.id },
