@@ -7,6 +7,7 @@ import type { Database, Executor } from "../db/database.ts";
 import { jobs } from "../db/schema.ts";
 import type { Clock } from "../platform/clock.ts";
 import type { Logger } from "../platform/logger.ts";
+import type { StopStep } from "../platform/stopping.ts";
 
 /**
  * Background work as rows of `jobs`, claimed by one server at a time with
@@ -108,7 +109,7 @@ export interface JobQueue {
   /** Starts polling. */
   start(pollMs?: number): void;
   /** Stops polling and waits for the job in hand to finish. */
-  stop(): Promise<void>;
+  stop(step?: StopStep): Promise<void>;
 }
 
 /** How long a claim holds a job before it counts as abandoned, unless renewed. */
@@ -167,6 +168,8 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
     [];
   const separate = new Map<string, number>();
   const active = new Set<Promise<number>>();
+  const current = new Map<string, string>();
+  const scheduling = new Set<string>();
   const busy = new Map<string | null, number>();
   let timer: NodeJS.Timeout | null = null;
   let running: Promise<unknown> = Promise.resolve();
@@ -311,6 +314,15 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
   async function runNext(kind?: string | null): Promise<boolean> {
     const job = await claim(kind);
     if (!job) return false;
+    current.set(job.id, handlers.has(job.kind) ? job.kind : "unregistered");
+    try {
+      return await runClaimed(job);
+    } finally {
+      current.delete(job.id);
+    }
+  }
+
+  async function runClaimed(job: typeof jobs.$inferSelect): Promise<boolean> {
     const token = job.claimToken;
     if (token === null) throw new Error("A claimed job has no claim token.");
     const attempt = job.attempts;
@@ -439,9 +451,12 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
       if (now < schedule.nextAt) continue;
       schedule.nextAt = now + schedule.everyMs;
       try {
+        scheduling.add(schedule.name);
         await schedule.task();
       } catch (error) {
         logger.warn("A schedule failed.", { schedule: schedule.name, error });
+      } finally {
+        scheduling.delete(schedule.name);
       }
     }
     // Poll on schedule even when every worker of one kind is occupied.
@@ -503,7 +518,14 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
       };
       tick();
     },
-    async stop() {
+    async stop(step) {
+      step?.(() => {
+        const pending = [
+          ...Array.from(current, ([id, kind]) => `job ${kind} ${id}`),
+          ...Array.from(scheduling, (name) => `schedule ${name}`),
+        ];
+        return pending.length ? pending : ["job runner"];
+      });
       stopped = true;
       if (timer) clearTimeout(timer);
       stopping.abort(new RunEnded("stopping", "The server stopped while it ran."));

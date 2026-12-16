@@ -27,7 +27,14 @@ import { dataAllows } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import { dashboardCards, fields, tables } from "../db/schema.ts";
 import { inTurns, visibleDashboard } from "./operations.ts";
-import { authorizeOnly, inTurn, type RunEnvironment, type RunSpec, runQuery } from "./run.ts";
+import {
+  authorizeOnly,
+  inTurn,
+  type RunEnvironment,
+  type RunSpec,
+  runQuery,
+  startingRun,
+} from "./run.ts";
 
 /**
  * Value lists for filter widgets: a field's values while building
@@ -519,6 +526,7 @@ export async function parameterValues(
   copy?: PublishedFilters,
 ): Promise<FilterValues> {
   // What to list is the request's own preparing: done in a turn of the person's, as a run's is.
+  env = startingRun(env);
   const planned = await inTurn(env, () =>
     planValues(env, dashboardId, parameterId, search, limit, others, copy),
   );

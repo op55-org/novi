@@ -239,6 +239,8 @@ export interface Places {
    * in the background, calling the listener when what it holds changes.
    */
   held(demand: SourceDemand): ByClass;
+  /** An older division cannot be used for new work after a limit change. */
+  revised?(id: string, revision: number): void;
   /** Sets what is called with a source's id when what this server holds there changed. */
   onChange(listener: (datasourceId: string) => void): void;
   /**
@@ -282,6 +284,13 @@ export class LocalPlaces implements Places {
   }
 
   held(demand: SourceDemand): ByClass {
+    const { running, waiting, limit } = demand;
+    // With no other class asking, questions can take every spare place.
+    // Do not divide a thousand occupied places again at every return.
+    if (!waiting.download && !waiting.maintenance) {
+      const spare = Math.max(0, limit - total(running));
+      return { ...running, question: running.question + Math.min(waiting.question, spare) };
+    }
     const caps = classCaps(demand.limit, this.#maintenancePerSource);
     const demands = demandsOf("local", demand, Date.now());
     const given = allocate(demand.limit, caps, demands);
@@ -296,6 +305,9 @@ export class LocalPlaces implements Places {
 
 /** One source's places as a shared server keeps them. */
 interface SharedSource {
+  /** The limit revision used by the last division, and the earliest now safe to use. */
+  revision: number;
+  required: number;
   demand: SourceDemand;
   /** What its rows say it holds, as last committed. */
   held: ByClass;
@@ -444,6 +456,8 @@ export class SharedPlaces implements Places {
       // A source it does not keep has no rows (`#forget`): nothing to hold, ask, or give back.
       if (total(demand.running) === 0 && total(demand.waiting) === 0) return noneByClass();
       source = {
+        revision: 0,
+        required: 0,
         demand,
         held: noneByClass(),
         target: noneByClass(),
@@ -474,6 +488,13 @@ export class SharedPlaces implements Places {
     const usable = this.#usable(source);
     source.told = usable;
     return usable;
+  }
+
+  revised(id: string, revision: number): void {
+    const source = this.#sources.get(id);
+    if (!source || source.revision >= revision) return;
+    source.required = revision;
+    this.#rebalance(id);
   }
 
   onChange(listener: (datasourceId: string) => void): void {
@@ -513,7 +534,8 @@ export class SharedPlaces implements Places {
   /** What the gate may use at a source now. */
   #usable(source: SharedSource): ByClass {
     const { running } = source.demand;
-    if (!this.#membership.current || this.#stopped) return { ...running };
+    if (!this.#membership.current || this.#stopped || source.revision < source.required)
+      return { ...running };
     // What it holds, up to its part when that shrank (it gives the rest back as its
     // statements end, rather than starting its own waiting runs on them), and up to what
     // ran at the snapshot of a rebalance under way; never less than what runs.
@@ -648,7 +670,7 @@ export class SharedPlaces implements Places {
       source.capOwner = null;
     };
     let written: ByClass | null = null;
-    let outcome: { held: ByClass; target: ByClass; wanted: ByClass } | null;
+    let outcome: { revision: number; held: ByClass; target: ByClass; wanted: ByClass } | null;
     try {
       outcome = await this.#db.transaction(
         async (tx) => {
@@ -661,6 +683,7 @@ export class SharedPlaces implements Places {
           const [row] = await tx
             .select({
               engine: dataSources.engine,
+              revision: dataSources.revision,
               statementLimit: dataSources.statementLimit,
               now: sql<string>`(extract(epoch from clock_timestamp()) * 1000)::float8`,
               // By the database's clock, in this statement: a server whose clocks did not
@@ -738,7 +761,18 @@ export class SharedPlaces implements Places {
           for (const c of WORK_CLASSES) {
             if (held[c] > running[c]) target[c] = Math.max(target[c], held[c]);
           }
-          source.contended = others.some((other) => other.wanted > other.held);
+          // After a decrease, statements allowed to finish can still exceed
+          // the limit. Even an uncontested place must be divided again at
+          // release until the other servers' holdings fit.
+          const used = noneByClass();
+          demands.forEach((entry, index) => {
+            used[entry.workClass] += holding[index] as number;
+          });
+          source.contended =
+            others.some((other) => other.wanted > other.held) ||
+            total(used) > limit ||
+            used.maintenance + used.download > caps.others ||
+            used.maintenance > caps.maintenance;
           written = held;
           for (const entry of mine) {
             const values = {
@@ -770,7 +804,7 @@ export class SharedPlaces implements Places {
                 });
             }
           }
-          return { held, target, wanted: wantedOf(demand) };
+          return { revision: row.revision, held, target, wanted: wantedOf(demand) };
         },
         // What it reads after taking the lock is what is committed then, whatever the
         // database's default isolation is.
@@ -793,6 +827,8 @@ export class SharedPlaces implements Places {
       source.published = noneByClass();
       return;
     }
+    source.revision = outcome.revision;
+    if (source.revision < source.required) source.again = true;
     source.held = outcome.held;
     source.target = outcome.target;
     source.published = outcome.wanted;
