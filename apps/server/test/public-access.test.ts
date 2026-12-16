@@ -22,7 +22,7 @@ import {
 } from "../src/db/schema.ts";
 import { loadUserSubject, type Subject } from "../src/identity/subject.ts";
 import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
-import { run } from "./support/cluster-runs.ts";
+import { opening, run } from "./support/cluster-runs.ts";
 import { answer, makeLink, sharing } from "./support/public-links.ts";
 import { TestClient } from "./support/server.ts";
 
@@ -152,25 +152,29 @@ for (const database of CLUSTER_DATABASES)
       }
       expect(on.source.received.length - before).toBe(1);
     });
-    it.runIf(database === "pglite")(
-      "keeps the link's turn separate from the maker's",
-      async () => {
-        const page = await visitor(0).ok(visit.page, {}, link.options);
-        const held = server(0).stage.hold((text) => text.includes('from "data_sources"'));
-        const pending = answer(visitor(0), link, page.publicationId, page.cards[0]?.id ?? "");
-        try {
-          await held.reached;
-          const turns = server(0).novi.services.pipeline.turns;
-          expect(turns.holding(`link:${link.id}`)).toBe(1);
-          expect(turns.holding(maker)).toBe(0);
-          expect((await run(on, 0, "admin", on.byRegion())).error).toBeNull();
-        } finally {
-          held.release();
-          await pending;
-        }
-      },
-      30000,
-    );
+    it("keeps the link's turn separate from the maker's", async () => {
+      const page = await visitor(0).ok(visit.page, {}, link.options);
+      const { hooks, turns } = server(0).novi.services.pipeline;
+      const arrived = opening();
+      const resume = opening();
+      // Pause this question inside its preparation turn. Holding a metadata
+      // read can also block the maker's request in a PGlite transaction.
+      hooks.add("afterAuthorize", async (view) => {
+        if (view.questionId !== target.id) return;
+        arrived.open();
+        await resume.promise;
+      });
+      const pending = answer(visitor(0), link, page.publicationId, page.cards[0]?.id ?? "");
+      try {
+        await Promise.race([arrived.promise, pending]);
+        expect(turns.holding(`link:${link.id}`)).toBe(1);
+        expect(turns.holding(maker)).toBe(0);
+        expect((await run(on, 0, "admin", on.byRegion())).error).toBeNull();
+      } finally {
+        resume.open();
+        await pending;
+      }
+    }, 30000);
 
     it("charges the link for its first grant and growth, and reports Busy for a full share or turn", async () => {
       const { memory, turns, limits } = server(0).novi.services.pipeline;
