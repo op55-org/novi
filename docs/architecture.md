@@ -5796,7 +5796,9 @@ including both copies of a repeated minute. Each server checks due times every 3
 A zone edit locks schedules in pages, settles due times on the old
 calendar through the instant of the edit and sets each next time from
 that instant in the new zone in the same transaction. A shared advisory
-lock on creation keeps an insert from missing a zone edit. A short transaction locks
+lock on creation keeps an insert from missing a zone edit. A sweep that
+finds pending calendar changes uses the setting's stored timestamp and
+the same locked update. A short transaction locks
 a due row with `SKIP LOCKED`, advances its cursor and enqueues a job
 deduplicated by subscription. A sending already in progress skips the
 next occurrence. The [running guide](running.md#email-and-subscriptions)

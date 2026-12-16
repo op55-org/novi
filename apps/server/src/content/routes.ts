@@ -215,7 +215,7 @@ export function registerContentRoutes(router: Router, services: Services): void 
         at,
       });
       if (body.reportTimeZone && changed.some((c) => c.setting === "reportTimeZone"))
-        await changeReportZone(services, tx, body.reportTimeZone, at);
+        await changeReportZone(services, tx);
       await audit(services, tx, actor, {
         action: "settings.update",
         entityType: "settings",

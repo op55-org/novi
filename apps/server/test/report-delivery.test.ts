@@ -28,6 +28,7 @@ import {
 import { recoveryLink } from "../src/identity/accounts.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
 import { createSecretBox } from "../src/platform/secret-box.ts";
+import { writeInstanceSettings } from "../src/services/settings.ts";
 import { reportMessage } from "../src/subscriptions/message.ts";
 import { type PictureRequest, Pictures } from "../src/subscriptions/pictures.ts";
 import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
@@ -1049,4 +1050,27 @@ test("recipient decisions return the reserved place without telling the owner wh
     expect((await admin.ok(routes.options, { body: spec.item })).failure).toBeNull();
     expect(await count()).toBe(used);
   }
+});
+
+test("a saved zone awaiting its first sweep uses the setting's own timestamp", async ({
+  clock,
+  db,
+  owner,
+  save,
+  services,
+  jobs,
+  relay,
+}) => {
+  clock.set(new Date("2026-03-02T09:00:50Z"));
+  await save({ people: [owner], schedule: { frequency: "daily", hour: 14, minute: 31 } });
+  // An installation can start with a setting saved but no matching sweep.
+  await writeInstanceSettings(
+    db,
+    { reportTimeZone: "Asia/Kolkata" },
+    { userId: owner, at: clock.now() },
+  );
+  clock.advance(20000);
+  await dueSubscriptions(services);
+  await jobs.runDue();
+  expect(relay.messages).toHaveLength(2);
 });

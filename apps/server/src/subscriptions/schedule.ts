@@ -1,9 +1,10 @@
 import { NoviError, nextOccurrence, REPORT_LIMITS, scheduleSchema } from "@novi/core";
-import { and, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { deliveries, jobs, sendings, subscriptions } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
+import { savedReportZone } from "../services/settings.ts";
 import type { Services } from "../services.ts";
 import { pauseReason, type Subscription } from "./items.ts";
 
@@ -97,8 +98,11 @@ export async function creatingSchedule(db: Executor) {
 
 /** Settle the old calendar through the edit, then start the new one at that same instant.
  * Page and group the writes so a large installation need not load every definition. */
-export async function changeReportZone(services: Services, db: Executor, zone: string, at: Date) {
+export async function changeReportZone(services: Services, db: Executor) {
   await db.execute(sql`select pg_advisory_xact_lock(${ZONE_LOCK})`);
+  const saved = await savedReportZone(db);
+  if (!saved) return;
+  const { zone, at } = saved;
   let after: string | undefined;
   for (;;) {
     const rows = await db
@@ -110,7 +114,7 @@ export async function changeReportZone(services: Services, db: Executor, zone: s
         ),
       })
       .from(subscriptions)
-      .where(after ? gt(subscriptions.id, after) : undefined)
+      .where(and(ne(subscriptions.zone, zone), after ? gt(subscriptions.id, after) : undefined))
       .orderBy(subscriptions.id)
       .limit(500)
       .for("update");
@@ -286,6 +290,17 @@ export async function finishSending(
 /** One catch-up at most, for the most recent occurrence within the grace period. */
 export async function dueSubscriptions(services: Services) {
   const { db } = services;
+  // An installation can come up with clocks from a different zone. Use
+  // the setting's timestamp and the same locked path as an online edit.
+  const saved = await savedReportZone(db);
+  if (saved) {
+    const [pending] = await db
+      .select({ id: subscriptions.id })
+      .from(subscriptions)
+      .where(ne(subscriptions.zone, saved.zone))
+      .limit(1);
+    if (pending) await transaction(db, (tx) => changeReportZone(services, tx));
+  }
   const abandoned = await db
     .select({ id: sendings.jobId })
     .from(sendings)
