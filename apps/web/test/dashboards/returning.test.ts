@@ -257,8 +257,9 @@ for (const fresh of [true, false])
       expect(app.router.state.location.pathname).toBe("/account");
     });
 
-    it("does not send a paused save after Leave without saving", async () => {
-      const { app, user, writes } = await open(fresh);
+    const pauseSave = async () => {
+      const state = await open(fresh);
+      const { app, user, writes } = state;
       onlineManager.setOnline(false);
       await user.click(save());
       await waitFor(() =>
@@ -270,6 +271,28 @@ for (const fresh of [true, false])
         ).toBe(true),
       );
       expect(writes()).toHaveLength(0);
+      return state;
+    };
+
+    it("on reconnect saves only the confirmed edit and leaves later typing in the editor", async () => {
+      const { app, api, user, writes } = await pauseSave();
+      const name = screen.getByRole("textbox", { name: "Name" });
+      const confirmed = fresh ? "Shop" : "Shop updated";
+      await user.type(name, " later");
+      await act(async () => {
+        onlineManager.setOnline(true);
+      });
+      await waitFor(() => expect(app.queryClient.isMutating()).toBe(0));
+      expect(writes()).toHaveLength(1);
+      expect(api.board.name).toBe(confirmed);
+      await screen.findByDisplayValue(`${confirmed} later`);
+      await user.click(save());
+      await screen.findByRole("button", { name: "Edit" });
+      expect(api.board.name).toBe(`${confirmed} later`);
+    });
+
+    it("does not send a paused save after Leave without saving", async () => {
+      const { app, user, writes } = await pauseSave();
       void app.router.navigate({ to: "/account" });
       const leave = await screen.findByRole("alertdialog", { name: "Leave without saving?" });
       await user.click(within(leave).getByRole("button", { name: "Leave" }));
