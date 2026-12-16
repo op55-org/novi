@@ -3052,6 +3052,8 @@ particular order, `someRows` ([Results](#results)).
 as running the same question, card, or query is. Most stream directly
 from the driver. When a final SQL column check is needed, batches wait
 encrypted in a private temporary file, unlinked before its first write.
+If unlinking fails, the download is refused before writing any values
+and the server tries to remove the empty file again after closing it.
 Each batch is bound to the download and its place in the file. Only
 after the check passes are the batches read back, one at a time. The
 download holds its place until the file closes, including on refusal,
