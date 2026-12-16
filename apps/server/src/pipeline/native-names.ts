@@ -102,7 +102,7 @@ export function nativeNames(
 ) {
   const previous = previousColumns(stored);
   const before = previous.map(label);
-  const same = knownColumns(stored) === previous && sameLayout(before, names);
+  const same = knownColumns(stored).length > 0 && sameLayout(before, names);
   const prior = counts(before);
   const current = counts(names);
   const changed = dialect && changedQualifications(before, names, dialect);
@@ -170,8 +170,15 @@ export function builderConflict(row: Owner, columns: QueryColumn[]): string | nu
 export function columnsAfterEdit(
   current: Pick<QuestionRow, "id" | "query" | "resultColumns">,
   described: QueryColumn[] | null,
+  cause: "edit" | "run" = "edit",
 ): StoredColumns {
   const stored = current.resultColumns;
+  const tracked =
+    current.query.type === "native" || !Array.isArray(stored) || !!stored[0]?.retiredNames?.length;
+  // A builder-only revision describes the author's selection. Editing it
+  // does not retire the other fields of the table. A run that observes
+  // an output disappearing under an unchanged query does.
+  if (described && !tracked && cause === "edit") return described;
   const book = history(current.id, stored);
   const previous = previousColumns(stored);
   const prior = counts(previous.map(label));
@@ -187,9 +194,9 @@ export function columnsAfterEdit(
     const pending = previous.map(({ retiredNames: _, ...c }) =>
       current.query.type === "native" ? c : { ...c, reportedName: c.name },
     );
-    return withReservations(pending, book.state(), true);
+    return withReservations(pending, book.state(), "pending");
   }
-  const resultColumns = withReservations(described, book.state());
+  const resultColumns = withReservations(described, book.state(), tracked ? "builder" : "known");
   const conflict = builderConflict({ id: current.id, resultColumns }, described);
   if (conflict) throw new NoviError("invalid-query", conflict);
   return resultColumns;

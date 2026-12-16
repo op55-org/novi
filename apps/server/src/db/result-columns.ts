@@ -43,12 +43,13 @@ export function reservations(stored: StoredColumns): Reservations {
   return { generation: 0, retiredNames: names.length > RESERVATION_LIMIT ? null : names };
 }
 
-/** A question with no history needs only its columns. */
+/** Keep a marker when leaving SQL, even if every ordinary name survives.
+ * A builder edit must keep tracking those names across later revisions. */
 export function withReservations(
   columns: QueryColumn[],
   state: Reservations,
-  pending = false,
+  layout: "known" | "pending" | "builder" = "known",
 ): StoredColumns {
-  if (!pending && !state.generation && state.retiredNames?.length === 0) return columns;
-  return { version: 2, ...state, columns, pending };
+  if (layout === "known" && !state.generation && state.retiredNames?.length === 0) return columns;
+  return { ...state, version: 2, columns, pending: layout === "pending" };
 }

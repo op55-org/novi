@@ -1047,7 +1047,10 @@ edit hides the columns until the next run, keeping the last layout
 privately to check which single names survived. The question carries
 its reservations across edits, restores and changes between SQL and
 the builder. Builders must give a conflicting output another name.
-Public copies respect the live question's reservations too.
+Public copies respect the live question's reservations too. Editing
+a builder that has never held SQL or a reservation can still change
+and restore a selection of table fields. A run that sees an output
+disappear under the same builder query retires its key.
 
 The editor distinguishes matching labels by output position (for
 example, “amount, 2nd”). A generated key can carry a short hint for

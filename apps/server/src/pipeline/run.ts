@@ -3218,7 +3218,7 @@ async function rememberColumns(context: RunContext): Promise<void> {
   const columns =
     question.query.type === "native"
       ? withReservations(described, need(context.reservations ?? null, "normalize"))
-      : columnsAfterEdit(question, described);
+      : columnsAfterEdit(question, described, "run");
   if (JSON.stringify(columns) === JSON.stringify(question.resultColumns)) return;
   await context.env.services.db
     .update(questions)

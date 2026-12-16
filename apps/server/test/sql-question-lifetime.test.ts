@@ -290,6 +290,48 @@ for (const engine of ["sqlite", "postgres"]) {
       expect(events.find((e) => e.type === "error")?.error.message).toMatch(/id_2.*another name/i);
     });
 
+    it("keeps a SQL name protected when its first builder still has the same output", async () => {
+      const sold = await save("Sold", native("SELECT orders AS amount FROM daily"));
+      const source = await save("Other sales", native("SELECT orders AS amount FROM daily"));
+      const other = await save("Other rows", native("SELECT rid FROM daily"));
+      await refresh(sold);
+      await refresh(source);
+      await refresh(other);
+      const report = await total(sold, "amount");
+      await check(report, 300);
+      await edit(sold, built(source, {}));
+      await check(report, 300);
+      await edit(sold, built(other, {}));
+      await check(report, null);
+      const restored = await world.clients.admin.call(questionRoutes.restoreVersion, {
+        params: { id: sold },
+        body: { revision: (await get(sold)).revision, version: 2 },
+      });
+      expect(restored.status).toBe(422);
+      await check(report, null);
+    });
+
+    it("retires a column that disappears during a saved builder run", async () => {
+      await change("rid,orders AS amount");
+      const source = await save("Sales rows", native("SELECT * FROM sold"));
+      await refresh(source);
+      const id = await save("All columns", built(source, {}));
+      const report = await total(id, "amount");
+      await check(report, 300);
+      await change("rid");
+      await refresh(source);
+      await refresh(id);
+      await check(report, null);
+      const other = await save("Refunds", native("SELECT refunds AS amount FROM daily"));
+      await refresh(other);
+      const saved = await world.clients.admin.call(questionRoutes.update, {
+        params: { id },
+        body: { query: built(other, {}), revision: (await get(id)).revision },
+      });
+      expect(saved.status).toBe(422);
+      await check(report, null);
+    });
+
     it("keeps every reservation when a lost name exceeds the ordinary key budget", async () => {
       await change("rid, orders AS amount");
       const id = await save("Amounts", native("SELECT * FROM sold"));
