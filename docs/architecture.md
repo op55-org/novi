@@ -3550,18 +3550,27 @@ each chosen to hold every value of the column exactly:
 | Binary | Its placeholder text, as a result shows it (`<12 bytes>`) | |
 | Anything else (JSON, an identifier, a list) | Its text, passed through, never compared | |
 
-Across inputs the builder considers whole numbers, text, booleans and
-dates, each with its own kind. Before the loaded type can identify a key,
-the source must declare that its reader keeps equal and unequal values
-apart. The editor and resolver check local fields as soon as their
-source is known. Each input, including saved SQL, is checked again
-with its own source's declarations. A SQLite integer qualifies when
-every non-null value arrives as a whole number. A numeric string can
-compare differently at the source, and a fractional value can be lost.
-An undeclared integer from a SQL question is checked on every row. SQLite flags can turn 1 and 2 into true, days
-can lose a time and text can hold blobs of the same length. These
-declarations cannot supply a key across sources. Join at the source or
-choose a column whose values survive loading.
+Across inputs the builder considers whole numbers, text, flags, days and
+times, each with its own kind. A source declares whether loading a type
+keeps equal and unequal keys apart, loses that distinction, or keeps it
+if every present value passes a named check. An estimate allows a
+checkable key. The plan traces each comparison back to the input columns
+it needs, including through saved questions. Other columns need no check.
+
+Each input runs its checks as it reads the rows. Where decoding could
+lose information the same statement supplies evidence before that loss.
+SQLite checks text against the original bytes, flags for 0 or 1, days
+for a date alone and integers for whole numbers. Counts of seconds and
+milliseconds must be whole, and an ISO instant must be written in UTC
+with three fractional digits and a trailing Z. Different readings cannot
+be compared as stored keys. MariaDB checks the number behind a flag.
+ClickHouse marks valid UTF-8 before converting its answer to JSON so
+malformed bytes cannot pass as a real replacement character.
+
+A verdict belongs to one column of one input. The ordered checks are
+part of the statement cache key. A failed or absent check leaves the
+column without an exact key type. Choose a conversion in a custom
+column to compare its converted values.
 
 The rest is resolved and compiled again using the loaded types and the
 combining engine's comparison groups. The same checks apply through

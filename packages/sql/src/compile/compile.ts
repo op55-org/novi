@@ -176,7 +176,12 @@ function compileStatement(
   const columns = outputColumns(resolved);
   const decoding: ColumnDecoding[] = columns.map((column, index) => {
     const time = select.columns[index]?.time;
-    return time === undefined ? { baseType: column.baseType } : { baseType: column.baseType, time };
+    const transferCheck = options.transferChecks?.[index];
+    return {
+      baseType: column.baseType,
+      ...(time === undefined ? {} : { time }),
+      ...(transferCheck ? { transferCheck } : {}),
+    };
   });
   return {
     ok: true,

@@ -591,6 +591,16 @@ export const clickhouse: Dialect = {
   },
   limit: limitClause,
   offset: offsetClause,
+  transferChecks: {
+    // The server sanitizes JSON text before the driver sees it. Tag
+    // valid bytes there, preserving a genuine replacement character.
+    utf8: {
+      project: (value) =>
+        sql`if(isNull(${value}), ${value}, if(isValidUTF8(${value}), concat(${param("v", "text")}, ${value}), ${param("", "text")}))`,
+      accepts: (value) => typeof value === "string" && value.startsWith("v"),
+      decode: (value) => value.slice(1),
+    },
+  },
   keyTypes: [
     {
       baseType: "float",
@@ -624,7 +634,7 @@ export const clickhouse: Dialect = {
     },
     {
       baseType: "string",
-      keepsKeyOnTransfer: true,
+      keepsKeyOnTransfer: "utf8",
       pattern: "(?:(?:Nullable|LowCardinality)\\(){0,2}(String)\\){0,2}",
       group: "text",
       text: true,

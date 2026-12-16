@@ -505,12 +505,8 @@ it("keeps a transferred integer key and refuses flags, days and text that can co
     });
     expect(own.data.at(-1)).toEqual([null, "Exact"]);
     const direct = query(field, [join(field, foreign, "m")]);
-    if (field !== "n") {
-      const rejected = await admin.call(questionRoutes.create, {
-        body: { name: `Invalid ${field}`, query: direct, collectionId: world.ids.shared },
-      });
-      expect(rejected.status).toBe(422);
-    }
+    // A checkable declaration is accepted before the values are read.
+    const savedDirect = await save(`Check ${field}`, direct);
     const combined = await save(`Both ${field}`, { ...direct, source: native });
     const projected = await save(`Transfer ${field}`, query(field, [join("id", foreign, "m")]));
     const passed = await runResult(admin, runRoutes.question, {
@@ -536,6 +532,13 @@ it("keeps a transferred integer key and refuses flags, days and text that can co
           .toMatch(/cannot be matched exactly/);
       }
     };
+    check(
+      "saved direct",
+      await runEvents(admin, runRoutes.question, {
+        params: { id: savedDirect.questionId },
+        body: { fresh: true },
+      }),
+    );
     for (const [route, q] of Object.entries(cases))
       check(route, await runEvents(admin, runRoutes.adHoc, { body: { query: q, fresh: true } }));
     check(

@@ -41,6 +41,7 @@ import {
   resolve,
   rowsOf,
   tooManyInputs,
+  transferChecks,
 } from "@novi/query";
 import { compile, type Dialect, type InputColumn, type NestedQuestion } from "@novi/sql";
 import { eq } from "drizzle-orm";
@@ -373,6 +374,11 @@ export async function compileCombined(context: RunContext): Promise<void> {
     const width = described.length + (position === null ? 0 : 1);
     const bound = Math.max(1, Math.floor(cap / width));
     const compiled = compile(resolved, input.dialect, {
+      transferChecks: transferChecks(described, input.planned.keys, {
+        keyTypes: input.dialect.keyTypes,
+        checkedTransfer: input.dialect.nativeColumns.checkedTransfer,
+        table: (ref) => source.metadata.get(ref)?.relation,
+      }),
       reportTimeZone: input.zones.report,
       sourceTimeZone: input.zones.source,
       weekStart: input.zones.weekStart,

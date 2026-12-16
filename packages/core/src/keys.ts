@@ -11,6 +11,7 @@ export function keyClassification(column: KeyColumn, types: KeyTypes | undefined
       return {
         losesKeyOnGrouping: false,
         keepsKeyOnTransfer: false,
+        timeChecks: undefined,
         group: baseType,
         text: baseType === "string",
         identity: undefined,
@@ -26,6 +27,7 @@ export function keyClassification(column: KeyColumn, types: KeyTypes | undefined
         group: rule.group,
         losesKeyOnGrouping: rule.losesKeyOnGrouping,
         keepsKeyOnTransfer: rule.keepsKeyOnTransfer,
+        timeChecks: rule.timeChecks,
         text: !!rule.text,
         identity: rule.identical ? (match[1] ?? match[0]) : undefined,
       };

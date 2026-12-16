@@ -734,10 +734,17 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     limit: limitClause,
     offset: offsetClause,
     // Its collations set case, accents, and trailing blanks aside.
+    transferChecks: {
+      flag: {
+        project: (_, stored) => stored,
+        accepts: (value) => value === 0 || value === 1 || value === 0n || value === 1n,
+      },
+    },
     keyTypes: [
       ...product.keyTypes,
       {
         baseType: "boolean",
+        keepsKeyOnTransfer: "flag",
         pattern: "tinyint\\(1\\)",
         group: "same",
         identical: true,

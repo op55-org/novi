@@ -115,6 +115,8 @@ export interface PlannedInput {
   position: string | null;
   /** How the rest uses each column of the input's answer, by name. */
   uses: ReadonlyMap<string, ColumnUse>;
+  /** Unchanged columns compared as stored keys after the transfer. */
+  keys: ReadonlySet<string>;
 }
 
 export type QueryPlan =
@@ -250,6 +252,7 @@ interface InputDraft {
   name: string;
   position: string | null;
   uses: Map<string, ColumnUse>;
+  keys: Set<string>;
 }
 
 const RANK: Readonly<Record<ColumnUse, number>> = { passed: 0, floored: 1, exact: 2 };
@@ -505,7 +508,7 @@ class Planner {
   }
 
   /** Adds an input, or finds the same one added before. */
-  add(draft: Omit<InputDraft, "id" | "uses">): InputDraft {
+  add(draft: Omit<InputDraft, "id" | "uses" | "keys">): InputDraft {
     const key = JSON.stringify([draft.datasourceId, draft.query, draft.position]);
     const found = this.#byKey.get(key);
     if (found !== undefined) return found;
@@ -513,6 +516,7 @@ class Planner {
       ...draft,
       id: `${INPUT_PREFIX}${this.inputs.length + 1}`,
       uses: new Map(),
+      keys: new Set(),
     };
     this.inputs.push(input);
     this.#byKey.set(key, input);
@@ -750,10 +754,11 @@ class Planner {
       }
       return [];
     };
-    const mark = (traces: readonly Traced[], use: ColumnUse) => {
+    const mark = (traces: readonly Traced[], use: ColumnUse, key = false) => {
       for (const trace of traces) {
         const input = this.inputs.find((each) => each.id === trace.input);
         if (input === undefined) continue;
+        if (key) input.keys.add(trace.column);
         const known = input.uses.get(trace.column) ?? "passed";
         if (RANK[use] >= RANK[known]) input.uses.set(trace.column, use);
       }
@@ -772,7 +777,7 @@ class Planner {
               ? "floored"
               : "exact";
           for (const arg of expr.args) {
-            if (arg.kind === "column") mark(traceOf(arg.column), columnUse);
+            if (arg.kind === "column") mark(traceOf(arg.column), columnUse, !!expr.keyPair);
             else visit(arg);
           }
           return;

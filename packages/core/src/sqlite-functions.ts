@@ -19,6 +19,7 @@ import { type ZoneClock, zoneClock, zoneClockSource } from "./zone-clock.ts";
  *
  * | Function | Gives |
  * | --- | --- |
+ * | `novi_key_text(value)` | Text as the driver sees it, or null for other storage or an embedded zero. |
  * | `novi_read_time(value, mode, zone)` | One for a value the raw date or local time reader accepts, otherwise null. |
  * | `novi_read_flag(value)`, `novi_read_number(value)` | One for a value the flag or number reader accepts, otherwise null. |
  * | `novi_checked(value, expected, source, index)` | A SQL output unchanged. A change of kind fails the query before any implicit conversion. |
@@ -209,6 +210,9 @@ export function sqliteFunctions(clock: ZoneClock, readers = RESULT_READERS): Sql
   return {
     valueType,
     scalar: {
+      novi_key_text(value: unknown) {
+        return typeof value === "string" && !value.includes("\0") ? value : null;
+      },
       novi_read_time(value: unknown, mode: unknown, zone: unknown) {
         if ((mode !== "date" && mode !== "source-local") || typeof zone !== "string") return null;
         return typeof readers.readTime(value, mode, zone, clock) === "number" ? 1 : null;

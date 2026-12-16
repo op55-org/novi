@@ -238,9 +238,10 @@ export const keyTypesSchema = z.array(
     identical: z.boolean().optional(),
     /** Grouping the displayed value can collapse different stored keys. */
     losesKeyOnGrouping: z.boolean().optional(),
-    /** Whether loading preserves equality, unconditionally or after
-     * checking that every non-null value was a whole number at the source. */
-    keepsKeyOnTransfer: z.union([z.boolean(), z.literal("whole-numbers")]).optional(),
+    /** True for an exact loading, or the engine's check required on every present value. */
+    keepsKeyOnTransfer: z.union([z.boolean(), z.string().min(1)]).optional(),
+    /** Checks for fields read as instants, by the configured storage. */
+    timeChecks: z.partialRecord(temporalStorageSchema, z.string().min(1)).optional(),
     text: z.boolean().optional(),
   }),
 );

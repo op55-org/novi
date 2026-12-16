@@ -83,6 +83,8 @@ const INPUT_TABLE = /^i[1-9][0-9]{0,3}$/;
 
 /** What statements need beyond the dialect and times. */
 export interface StatementOptions {
+  /** Checks of the final outputs used as stored keys in a combined question. */
+  transferChecks?: readonly (string | undefined)[];
   /** The row policy of a table, with user attributes already replaced by constants. */
   rowPolicy?: ((table: TableRef) => Expr | undefined) | undefined;
   /** Saved questions the query reads, by id. */
@@ -377,6 +379,14 @@ export class QueryCompiler {
   ): CompiledSelect {
     const questions = this.options.questions ?? {};
     const stages = withFiltersMoved(resolved, extra, questions);
+    if (final && this.options.transferChecks) {
+      stages.at(-1)?.outputs.forEach(({ column }, index) => {
+        const name = this.options.transferChecks?.[index];
+        const key = projection(column);
+        if (key && name && this.statement.dialect.transferChecks?.[name]?.project)
+          this.projectedKeys.add(key);
+      });
+    }
     for (const stage of stages) {
       const references = new Map<string, ScopeColumn>();
       for (const join of stage.joins) columnsRead(join.on, references);
@@ -1228,7 +1238,10 @@ export class QueryCompiler {
     const writeSelect = () => {
       const outputs = compiled.map((value, index) => {
         const shown = final ? dialect.output(value) : value.sql;
-        return sql`${shown} AS ${raw(outputAliases[index] as string)}`;
+        const check = final ? this.options.transferChecks?.[index] : undefined;
+        const project = check ? dialect.transferChecks?.[check]?.project : undefined;
+        const output = project ? project(shown, value.keyValue ?? storedColumn(value)) : shown;
+        return sql`${output} AS ${raw(outputAliases[index] as string)}`;
       });
       const all = join([...outputs, ...select], ", ");
       clauses[0] = distinct ? sql`SELECT DISTINCT ${all}` : sql`SELECT ${all}`;

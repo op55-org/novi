@@ -12,6 +12,7 @@ import type {
 } from "@novi/core";
 import { keyClassification, typeFamily } from "@novi/core";
 import { columnLabel, exprText, humanize } from "./display.ts";
+import { fieldTransfer } from "./keys.ts";
 import type { Binning, From, ResolvedExpr, ResolvedNamed, ScopeColumn } from "./resolved.ts";
 import { columnType } from "./types.ts";
 
@@ -146,6 +147,7 @@ function withOptional(
     binning?: Binning | undefined;
     field?: FieldOrigin | undefined;
     display?: FieldDisplay | null | undefined;
+    keyReading?: string | undefined;
     databaseType?: string | undefined;
     additive?: boolean | undefined;
     calculated?: boolean | undefined;
@@ -158,6 +160,7 @@ function withOptional(
   if (extra.binning) column.binning = extra.binning;
   if (extra.field) column.field = extra.field;
   if (extra.display) column.display = extra.display;
+  if (extra.keyReading) column.keyReading = extra.keyReading;
   if (extra.databaseType) column.databaseType = extra.databaseType;
   return column;
 }
@@ -182,6 +185,7 @@ export function describeBreakout(named: ResolvedNamed): QueryColumn {
       binning: binning ?? through?.binning,
       field: column?.field,
       display: column?.display,
+      keyReading: plain ? through?.keyReading : undefined,
       databaseType: plain ? through?.databaseType : undefined,
       calculated: !column || through?.calculated,
     },
@@ -268,6 +272,7 @@ export function describeField(
         binning: through?.binning,
         field: column.field,
         display: column.display,
+        keyReading: through?.keyReading,
         databaseType: through?.databaseType,
         calculated: through?.calculated,
       },
@@ -311,40 +316,68 @@ export function foreignKeyOf(
   return table?.columns.find((info) => info.name === field.column)?.foreignKey ?? undefined;
 }
 
-/** Descriptions for the rest of a combined question. Keep display and
- * expression metadata. A physical type is proof for a later comparison
- * only if the source's reader preserved equality when leaving the source.
+interface TransferSource extends Pick<MetadataProvider, "keyTypes" | "table"> {
+  checkedTransfer?: Partial<Record<BaseType, string>> | undefined;
+}
+
+/** What must hold for a column to serve as a key after loading.
  * An undeclared SQL output needs a check of every value at the source. */
+export function transferRule(
+  column: QueryColumn,
+  source: TransferSource,
+): boolean | string | undefined {
+  const origin = column.field;
+  const field = origin && source.table(origin)?.columns.find((info) => info.name === origin.column);
+  const stored = field ?? { baseType: column.baseType, databaseType: column.databaseType ?? null };
+  const rule = keyClassification(stored, source.keyTypes);
+  if (rule) {
+    if (
+      column.kind === "breakout" &&
+      (rule.losesKeyOnGrouping || stored.baseType !== column.baseType)
+    )
+      return false;
+    return field ? fieldTransfer(field, column.baseType, source.keyTypes) : rule.keepsKeyOnTransfer;
+  }
+  if (!origin && !column.databaseType && column.kind === "raw" && !column.calculated)
+    return source.checkedTransfer?.[column.baseType];
+}
+
+/** The name of the check an input needs, only for a key the rest compares. */
+export function transferChecks(
+  columns: readonly QueryColumn[],
+  keys: ReadonlySet<string>,
+  source: TransferSource,
+) {
+  return columns.map((column) => {
+    if (!keys.has(column.name)) return undefined;
+    const rule = transferRule(column, source);
+    return typeof rule === "string" ? rule : undefined;
+  });
+}
+
+/** A loaded type is evidence for a key only if this column passed its
+ * source's check on this load. The estimate runs before any rows arrive. */
 export function loadedColumns(
   columns: readonly QueryColumn[],
   loaded: readonly { databaseType: string }[],
-  source: Pick<MetadataProvider, "keyTypes" | "table"> & {
-    checkedTransfer?: readonly BaseType[] | undefined;
-    /** A statement estimate runs before the input. A real load requires evidence. */
-    kept?: readonly { wholeNumbers?: true }[] | "estimate" | undefined;
+  source: TransferSource & {
+    kept?: readonly { transferCheck?: string }[] | "estimate" | undefined;
   },
 ): QueryColumn[] {
   return columns.map((column, i) => {
-    const origin = column.field;
-    const field =
-      origin && source.table(origin)?.columns.find((info) => info.name === origin.column);
-    const stored = field ?? {
-      baseType: column.baseType,
-      databaseType: column.databaseType ?? null,
+    const rule = transferRule(column, source);
+    const exact =
+      rule === true ||
+      (typeof rule === "string" &&
+        (source.kept === "estimate" || source.kept?.[i]?.transferCheck === rule));
+    // The same instant can have different stored encodings. Even two
+    // lossless readings must agree on that encoding before a join.
+    const keyReading =
+      column.baseType === "datetime" && typeof rule === "string" ? rule : undefined;
+    return {
+      ...column,
+      ...(keyReading ? { keyReading } : {}),
+      databaseType: exact ? loaded[i]?.databaseType : undefined,
     };
-    const rule = keyClassification(stored, source.keyTypes);
-    const exact = rule
-      ? rule.keepsKeyOnTransfer &&
-        (rule.keepsKeyOnTransfer !== "whole-numbers" ||
-          source.kept === "estimate" ||
-          source.kept?.[i]?.wholeNumbers) &&
-        stored.baseType === column.baseType &&
-        !(rule.losesKeyOnGrouping && column.kind === "breakout")
-      : !origin &&
-        !column.databaseType &&
-        column.kind === "raw" &&
-        !column.calculated &&
-        source.checkedTransfer?.includes(column.baseType);
-    return { ...column, databaseType: exact ? loaded[i]?.databaseType : undefined };
   });
 }

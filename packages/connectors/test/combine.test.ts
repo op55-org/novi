@@ -875,3 +875,52 @@ describe("inputs from drivers, kept and combined", { timeout: 30_000 }, () => {
     }
   });
 });
+
+it("checks only key values on the read, with the same byte cap and a fresh verdict per column", async () => {
+  let calls = 0;
+  const transferChecks = {
+    sample: {
+      accepts(value: unknown) {
+        calls++;
+        return value !== "bad";
+      },
+    },
+  };
+  const read = (keys: boolean, maxBytes: number) => {
+    const decoding: ColumnDecoding = {
+      baseType: "string",
+      ...(keys ? { transferCheck: "sample" } : {}),
+    };
+    const { handle } = handleOf(
+      [
+        ["c0", "t"],
+        ["c1", "t"],
+      ],
+      [
+        [
+          ["ok", "bad"],
+          [null, "ok"],
+        ],
+      ],
+    );
+    return keep(handle, options([decoding, decoding], { transferChecks, maxBytes }));
+  };
+  const plain = await read(false, 1000);
+  expect(calls).toBe(0);
+  expect(plain.columns.map((c) => c.transferCheck)).toEqual([undefined, undefined]);
+  const checked = await read(true, 1000);
+  expect(checked.columns.map((c) => c.transferCheck)).toEqual(["sample", undefined]);
+  expect(calls).toBe(3);
+  for (const keys of [true, false]) expect((await read(keys, 1)).ended).toBe("bytes");
+});
+
+it("withholds a transfer check if conversion drops a present time", async () => {
+  const { handle } = handleOf([["c0", "t"]], [[[Date.UTC(10000, 0, 1)]]]);
+  const kept = await keep(
+    handle,
+    options([{ baseType: "datetime", transferCheck: "count" }], {
+      transferChecks: { count: { accepts: Number.isSafeInteger } },
+    }),
+  );
+  expect(kept.columns[0]?.transferCheck).toBeUndefined();
+});

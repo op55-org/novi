@@ -4,6 +4,7 @@ import {
   type ColumnDecoding,
   NoviError,
   RESULT_READERS,
+  type TransferCheck,
   zonedParts,
   zonedToEpoch,
 } from "@novi/core";
@@ -60,9 +61,8 @@ export interface KeptColumn {
   finer: boolean;
   /** Whether some value could not be read as the column's type, and is missing. */
   lossy: boolean;
-  /** Every present value arrived as a whole number. Text that parses
-   * as digits can still be a different key at a dynamically typed source. */
-  wholeNumbers?: true;
+  /** Only present if all values passed this check before their conversion. */
+  transferCheck?: string;
 }
 
 /**
@@ -119,6 +119,7 @@ export interface KeepOptions {
   maxBytes: number;
   /** What the compiler promises of each column, in order. */
   decodings: readonly ColumnDecoding[];
+  transferChecks?: Readonly<Record<string, TransferCheck>> | undefined;
   /** Each column as a person reads it, in order, for a refusal; the engine's name where absent. */
   labels?: readonly string[] | undefined;
   /** The zones the statement ran in: readings on a clock are on these. */
@@ -155,6 +156,7 @@ export async function keep(handle: RunHandle, options: KeepOptions): Promise<Kep
         options.decodings[index],
         options.zones,
         options.labels?.[index] ?? column.name,
+        options.transferChecks,
       ),
   );
   return readColumns(handle, keepers, options);
@@ -427,7 +429,8 @@ class Keeper implements ColumnReader {
   readonly #values: KeptValue[] = [];
   #finer = false;
   #lossy = false;
-  #integerText = false;
+  readonly #check: TransferCheck | undefined;
+  readonly #checkName: string | undefined;
 
   constructor(
     name: string,
@@ -435,7 +438,13 @@ class Keeper implements ColumnReader {
     decoding: ColumnDecoding | undefined,
     zones: { report: string; source: string },
     label: string,
+    checks: Readonly<Record<string, TransferCheck>> | undefined,
   ) {
+    this.#checkName = decoding?.transferCheck;
+    this.#check =
+      this.#checkName && checks && Object.hasOwn(checks, this.#checkName)
+        ? checks[this.#checkName]
+        : undefined;
     this.#name = name;
     this.#label = label;
     this.#databaseType = databaseType;
@@ -448,7 +457,15 @@ class Keeper implements ColumnReader {
 
   /** A value as it is kept; undefined where it cannot be read as the column's type. */
   read(value: DriverValue): KeptValue | undefined {
-    return value === null ? null : this.#read(value);
+    if (value === null) return null;
+    if (this.#check) {
+      if (!this.#check.accepts(value)) return;
+      if (typeof value === "string" && this.#check.decode) value = this.#check.decode(value);
+    }
+    const kept = this.#read(value);
+    // A non-null key can still be lost in conversion, for instance a
+    // reading outside the calendar supported by the combining engine.
+    return kept === null && this.#check ? undefined : kept;
   }
 
   /** Adds a value `read` gave; one it could not read is missing, and the column says so. */
@@ -476,7 +493,6 @@ class Keeper implements ColumnReader {
         if (typeof value === "number") {
           return Number.isInteger(value) ? BigInt(value).toString() : undefined;
         }
-        this.#integerText = true;
         const text = typeof value === "string" ? value.trim() : "";
         return INTEGER.test(text) && text.length <= MAX_VALUE_TEXT
           ? text.replace(/^\+/, "")
@@ -598,9 +614,7 @@ class Keeper implements ColumnReader {
       values: this.#values,
       finer: this.#finer,
       lossy: this.#lossy,
-      ...(this.#baseType === "integer" && !this.#integerText && !this.#lossy
-        ? { wholeNumbers: true as const }
-        : {}),
+      ...(this.#check && this.#checkName && !this.#lossy ? { transferCheck: this.#checkName } : {}),
     };
   }
 }

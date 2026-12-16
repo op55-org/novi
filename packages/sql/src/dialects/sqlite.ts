@@ -40,6 +40,22 @@ const CLOCK = "'%Y-%m-%d %H:%M:%f'";
 const clock = (value: Sql, ...modifiers: Sql[]): Sql =>
   sql`STRFTIME(${raw(CLOCK)}, ${join([value, ...modifiers], ", ")})`;
 
+const epochChecks = { "epoch-ms": "epoch-ms", "epoch-seconds": "epoch-seconds" };
+const epochKey = {
+  // The reader's multiplication can round an integral number of
+  // milliseconds out of a fraction. Require whole stored counts.
+  project: (shown: Sql, stored: Sql) =>
+    sql`CASE WHEN ${stored} IS NULL OR TYPEOF(${stored})=${param("integer", "text")} THEN ${shown} ELSE ZEROBLOB(${param(0, "integer")}) END`,
+  accepts: (value: unknown) =>
+    (typeof value === "number" || typeof value === "bigint") &&
+    Number.isSafeInteger(Number(value)) &&
+    Math.abs(Number(value)) <= RESULT_READERS.EPOCH_LIMIT,
+};
+
+function checkedText(value: Sql) {
+  return sql`CASE WHEN CAST(NOVI_KEY_TEXT(${value}) AS BLOB) IS CAST(${value} AS BLOB) THEN ${value} ELSE ZEROBLOB(${param(0, "integer")}) END`;
+}
+
 const integer = (value: Sql): Sql => sql`CAST(${value} AS INTEGER)`;
 
 const PARTS: Record<ClockPart, string> = {
@@ -341,16 +357,48 @@ export const sqlite: Dialect = {
   output: (value) => plainOutput(sqlite, value),
   limit: limitClause,
   offset: offsetClause,
+  transferChecks: {
+    "epoch-ms": epochKey,
+    "epoch-seconds": epochKey,
+    "iso-utc-ms": {
+      project: (_, stored) => checkedText(stored),
+      accepts: (value) =>
+        typeof value === "string" &&
+        /^\d{4}-/.test(value) &&
+        Number.isFinite(Date.parse(value)) &&
+        new Date(value).toISOString() === value,
+    },
+    "whole-numbers": {
+      accepts: (value) =>
+        typeof value === "bigint" || (typeof value === "number" && Number.isInteger(value)),
+    },
+    flag: { accepts: (value) => value === 0 || value === 1 || value === 0n || value === 1n },
+    text: {
+      // node:sqlite replaces malformed UTF-8 and reads only up to a
+      // zero byte. A round trip through the driver must preserve all
+      // bytes. Send a non-text value on failure so the check rejects it.
+      project: checkedText,
+      accepts: (value) => typeof value === "string",
+    },
+    day: {
+      // The displayed day has already lost any time of day.
+      project: (_, stored) => checkedText(stored),
+      accepts: (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value),
+    },
+  },
   keyTypes: [
     { baseType: "float", pattern: "REAL|DOUBLE|DOUBLE PRECISION|FLOAT", group: "double" },
     {
       baseType: "integer",
       keepsKeyOnTransfer: "whole-numbers",
+      timeChecks: epochChecks,
       pattern: ".*INT.*",
       group: "whole",
     },
     {
       baseType: "string",
+      keepsKeyOnTransfer: "text",
+      timeChecks: { "iso-text": "iso-utc-ms" },
       pattern: ".*(?:CHAR|TEXT|CLOB).*",
       group: "text",
       text: true,
@@ -358,17 +406,31 @@ export const sqlite: Dialect = {
     },
     {
       baseType: "boolean",
+      keepsKeyOnTransfer: "flag",
       pattern: "BOOLEAN|BOOL|INTEGER",
       group: "flag",
       losesKeyOnGrouping: true,
     },
-    { baseType: "date", pattern: "TEXT", group: "day", losesKeyOnGrouping: true },
+    {
+      baseType: "date",
+      keepsKeyOnTransfer: "day",
+      pattern: "TEXT",
+      group: "day",
+      losesKeyOnGrouping: true,
+    },
     // ISO text can contain a time after its date. A day groups all of those readings.
-    { baseType: "date", pattern: "DATE", group: "day", losesKeyOnGrouping: true },
+    {
+      baseType: "date",
+      keepsKeyOnTransfer: "day",
+      pattern: "DATE",
+      group: "day",
+      losesKeyOnGrouping: true,
+    },
     {
       baseType: "datetime",
       pattern: "DATETIME|TIMESTAMP",
       group: "datetime",
+      timeChecks: { ...epochChecks, "iso-text": "iso-utc-ms" },
       losesKeyOnGrouping: true,
     },
   ],
@@ -448,14 +510,19 @@ export const sqlite: Dialect = {
   nativeColumns: {
     reference: "qualified",
     compatible: (type) => type === "integer",
-    checkedTransfer: ["integer"],
+    checkedTransfer: { integer: "whole-numbers", string: "text" },
     checkValue: (value, type, source, index, databaseType) => {
       // A numeric affinity still admits text. SUM would quietly take its
       // numeric prefix, or zero. DECIMAL can store integers and reals.
       if (databaseType && type !== "integer" && type !== "float" && type !== "decimal")
         return value;
       const expected = type === "decimal" ? "float" : type;
-      return sql`novi_checked(${value}, ${param(expected, "text")}, ${raw(String(source))}, ${raw(String(index))})`;
+      const checked = sql`novi_checked(${value}, ${param(expected, "text")}, ${raw(String(source))}, ${raw(String(index))})`;
+      // Passing text through a JS function can replace invalid bytes
+      // before the transfer check has a chance to compare them.
+      return type === "string"
+        ? sql`CASE WHEN TYPEOF(${value})=${param("text", "text")} THEN ${value} ELSE ${checked} END`
+        : checked;
     },
     key: asciiName,
     synthetic: (name) => /:[0-9]+$/.test(name),

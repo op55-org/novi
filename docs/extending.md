@@ -1367,16 +1367,28 @@ repeat the grouping through a saved question. Check the counts and
 that no lookup, join suggestion or drill attributes a merged count to
 one label. Test an identity alias and a direct match as controls.
 
-Set `keepsKeyOnTransfer` only when reading and loading a stored column
-preserves equality. Use `"whole-numbers"` where this holds only when
-the driver hands over every non-null value as a whole number. The input
-reader records that fact during the same pass over the rows.
-Test values that display alike and differ in storage,
-including two byte strings of equal length in a text column. An undeclared
-SQL output needs a per-value check at the source (`nativeColumns.checkValue`
-and `checkedTransfer`). A combining engine supplies `Combiner.inputType`
-for the estimate and reports the physical types on loading. Test the
-join through a saved combined question and a subsequent grouping.
+Set `keepsKeyOnTransfer` to true if storage, decoding and loading always
+preserve equality. Leave it out or use false when they cannot. For a
+conditional guarantee, give the name of a check in the dialect's
+`transferChecks`. Use `timeChecks` by storage for configured times.
+Use the same check name for two time readers only when they encode a
+stored key the same way.
+
+The collector calls `accepts` for each non-null value of each requested
+key on the ordinary read. If decoding itself can merge two keys, supply
+`project` to preserve the evidence in that output of the same statement,
+and `decode` if the evidence needs removing. Preserve nulls. Test a
+genuine replacement character, invalid bytes that decode alike and an
+embedded zero. For dynamic SQL outputs supply `nativeColumns.checkValue`
+and `checkedTransfer`, preserving bytes until they have been checked.
+A combining engine supplies `Combiner.inputType` for the estimate and
+reports physical types on loading.
+
+Test both directions directly, through a saved target, through a saved
+combined question, in a subsequent join on its answer and back to
+the first source. Change which column is the key, change one value
+between loads and compare the byte cap and the number of checks with
+and without a key.
 
 Use `keyPresent` for values the result reader shows as missing. Reuse
 `time.read` with the field's storage and zone, and the limits and parsers

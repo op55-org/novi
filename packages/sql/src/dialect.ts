@@ -10,6 +10,7 @@ import type {
   TemporalStorage,
   TextDeparture,
   TimeUnit,
+  TransferCheck,
 } from "@novi/core";
 import type {
   ExpansionBuilder,
@@ -524,6 +525,11 @@ export interface TimeDialect {
 export interface Dialect extends RenderTarget {
   /** Exhaustive groups of stored types the engine can match exactly. */
   keyTypes: KeyTypes;
+  /** Per-value checks for input keys. A projection can preserve evidence
+   * that the source would discard before its driver sees the value. */
+  transferChecks?: Readonly<
+    Record<string, TransferCheck & { project?(shown: Sql, stored: Sql): Sql }>
+  >;
   /** Additional proof of the live column types, where the engine can still use a key index. */
   keyGuard?: (
     left: Sql,
@@ -828,7 +834,7 @@ export interface NativeColumns {
   /** Database type changes known to preserve how this dialect computes and decodes this kind. */
   compatible?: (type: BaseType, before: string, after: string) => boolean;
   /** Undeclared SQL kinds whose values checkValue verifies before transfer. */
-  checkedTransfer?: readonly BaseType[];
+  checkedTransfer?: Partial<Record<BaseType, string>>;
   /** Validate a dynamic output at each read where its declaration cannot guarantee its kind. */
   checkValue?: (
     value: Sql,

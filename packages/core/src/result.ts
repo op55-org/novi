@@ -88,6 +88,8 @@ export const queryColumnSchema = z.object({
   display: fieldDisplaySchema.optional(),
   /** A formula chosen by the author, distinct from a raw output of unknown type. */
   calculated: z.literal(true).optional(),
+  /** Which reading of a transferred time preserves its original key. */
+  keyReading: z.string().optional(),
   /** The type as the database names it, where known. */
   databaseType: z.string().optional(),
 });
@@ -117,7 +119,16 @@ export type ResultColumn = z.infer<typeof resultColumnSchema>;
  */
 export interface ColumnDecoding {
   baseType: BaseType;
+  /** A check of an input key. Its name and position are part of the statement cache key. */
+  transferCheck?: string;
   time?: "instant" | "report-local" | "source-local" | "date" | undefined;
+}
+
+/** A named test on the values handed over by the source, before any conversion. */
+export interface TransferCheck {
+  accepts(value: unknown): boolean;
+  /** Remove a source's evidence from a checked text value before loading it. */
+  decode?(text: string): string;
 }
 
 export const columnDataSchema = z.union([

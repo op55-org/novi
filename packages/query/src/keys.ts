@@ -29,6 +29,19 @@ export function keyField(column: ScopeColumn, metadata: MetadataProvider): Colum
   return source;
 }
 
+/** Loading a configured time compares instants only where that reading
+ * preserves the stored key. Other fields keep their physical type. */
+export function fieldTransfer(
+  field: ColumnInfo,
+  baseType: ColumnInfo["baseType"],
+  types: KeyTypes | undefined,
+) {
+  const rule = keyClassification(field, types);
+  if (baseType === "datetime" && field.temporalStorage)
+    return rule?.timeChecks?.[field.temporalStorage];
+  return field.baseType === baseType && rule?.keepsKeyOnTransfer;
+}
+
 /** A join needs only the comparison type and a name for a diagnostic. */
 export type JoinColumn = KeyColumn & {
   displayName: string;
@@ -36,6 +49,8 @@ export type JoinColumn = KeyColumn & {
   temporalStorage?: TemporalStorage | null;
   /** A known source reader can rule out a match before materialization. */
   transferable?: boolean;
+  /** The stored representation behind a loaded time. */
+  keyReading?: string | undefined;
 };
 
 /** Identity projections keep their field. Native outputs and materialized
@@ -54,11 +69,9 @@ export function joinColumn(
   // The first pass knows the local source's readers. Other inputs
   // supply their own proof when the plan resolves over loaded columns.
   if (combined) {
-    const key: JoinColumn = { baseType, displayName, databaseType: null };
+    const key: JoinColumn = { baseType, displayName, databaseType: null, transferable: true };
     if (column.field?.datasourceId === undefined && field && metadata.keyTypes)
-      key.transferable =
-        field.baseType === baseType &&
-        !!keyClassification(field, metadata.keyTypes)?.keepsKeyOnTransfer;
+      key.transferable = !!fieldTransfer(field, baseType, metadata.keyTypes);
     return key;
   }
   if (field) return field;
@@ -68,7 +81,7 @@ export function joinColumn(
     keyClassification({ baseType, databaseType }, metadata.keyTypes)?.losesKeyOnGrouping
   )
     return { baseType, displayName, databaseType: null };
-  return { baseType, databaseType, displayName };
+  return { baseType, databaseType, displayName, keyReading: output?.keyReading };
 }
 
 /** Scope and resolution distinguish an author's calculation from an
@@ -81,5 +94,14 @@ export function joinFits(
   if (left.stored === "calculation" || right.stored === "calculation")
     return compatible(left.baseType, right.baseType);
   if (left.stored?.transferable === false || right.stored?.transferable === false) return false;
+  if (left.stored?.keyReading !== right.stored?.keyReading) return false;
+  if (
+    !types &&
+    left.stored?.transferable &&
+    right.stored?.transferable &&
+    left.baseType === "datetime" &&
+    right.baseType === "datetime"
+  )
+    return true;
   return !!(left.stored && right.stored && keyMatch(left.stored, right.stored, types));
 }

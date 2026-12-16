@@ -246,6 +246,7 @@
       },
       {
         "baseType": "boolean",
+        "keepsKeyOnTransfer": "flag",
         "pattern": "tinyint\\(1\\)",
         "group": "same",
         "identical": true,
@@ -376,6 +377,7 @@
       { "baseType": "time", "pattern": "time(?:\\(\\d\\))?", "group": "time" },
       {
         "baseType": "boolean",
+        "keepsKeyOnTransfer": "flag",
         "pattern": "tinyint\\(1\\)",
         "group": "same",
         "identical": true,
@@ -438,11 +440,14 @@
       {
         "baseType": "integer",
         "keepsKeyOnTransfer": "whole-numbers",
+        "timeChecks": { "epoch-ms": "epoch-ms", "epoch-seconds": "epoch-seconds" },
         "pattern": ".*INT.*",
         "group": "whole"
       },
       {
         "baseType": "string",
+        "keepsKeyOnTransfer": "text",
+        "timeChecks": { "iso-text": "iso-utc-ms" },
         "pattern": ".*(?:CHAR|TEXT|CLOB).*",
         "group": "text",
         "text": true,
@@ -450,16 +455,34 @@
       },
       {
         "baseType": "boolean",
+        "keepsKeyOnTransfer": "flag",
         "pattern": "BOOLEAN|BOOL|INTEGER",
         "group": "flag",
         "losesKeyOnGrouping": true
       },
-      { "baseType": "date", "pattern": "TEXT", "group": "day", "losesKeyOnGrouping": true },
-      { "baseType": "date", "pattern": "DATE", "group": "day", "losesKeyOnGrouping": true },
+      {
+        "baseType": "date",
+        "keepsKeyOnTransfer": "day",
+        "pattern": "TEXT",
+        "group": "day",
+        "losesKeyOnGrouping": true
+      },
+      {
+        "baseType": "date",
+        "keepsKeyOnTransfer": "day",
+        "pattern": "DATE",
+        "group": "day",
+        "losesKeyOnGrouping": true
+      },
       {
         "baseType": "datetime",
         "pattern": "DATETIME|TIMESTAMP",
         "group": "datetime",
+        "timeChecks": {
+          "epoch-ms": "epoch-ms",
+          "epoch-seconds": "epoch-seconds",
+          "iso-text": "iso-utc-ms"
+        },
         "losesKeyOnGrouping": true
       }
     ],
@@ -715,7 +738,7 @@
       },
       {
         "baseType": "string",
-        "keepsKeyOnTransfer": true,
+        "keepsKeyOnTransfer": "utf8",
         "pattern": "(?:(?:Nullable|LowCardinality)\\(){0,2}(String)\\){0,2}",
         "group": "text",
         "text": true
