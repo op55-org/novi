@@ -12,7 +12,6 @@ import {
 import { eq } from "drizzle-orm";
 import type { QuestionRow } from "../content/items.ts";
 import { MAX_DEPTH } from "../db/question-reads.ts";
-import { knownColumns } from "../db/result-columns.ts";
 import { dataSources } from "../db/schema.ts";
 import { inspectAccess, lowestLevel } from "./authorize.ts";
 import type {
@@ -22,7 +21,7 @@ import type {
   SourceTableRef,
   TableScope,
 } from "./metadata.ts";
-import { builderConflict } from "./native-names.ts";
+import { availableColumns, builderConflict } from "./native-names.ts";
 import type { QueryScope } from "./scope.ts";
 
 /**
@@ -360,7 +359,7 @@ async function resolveNode(
       row,
       combined: false,
       resolved: null,
-      columns: knownColumns(row.resultColumns),
+      columns: availableColumns(row),
       reads: { tables: [], questions: [], bound: true },
     };
   }

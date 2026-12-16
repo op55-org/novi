@@ -3,8 +3,8 @@ import { sameExpr } from "@novi/query";
 import type { AccessChecker } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { Executor } from "../db/database.ts";
-import { knownColumns, reservations, withReservations } from "../db/result-columns.ts";
-import { publishedColumns, publishedKeys } from "../pipeline/native-names.ts";
+import { reservations, withReservations } from "../db/result-columns.ts";
+import { availableColumns, publishedColumns, publishedKeys } from "../pipeline/native-names.ts";
 import { digestOf } from "../pipeline/readings.ts";
 import { QueryScope, type StoredQuestion } from "../pipeline/scope.ts";
 
@@ -59,7 +59,7 @@ export class PublishedScope extends QueryScope {
     // placement and revision even when the saved question moved or was edited.
     const live = await super.stored(id);
     if (live && row.query.type === "native") {
-      const current = knownColumns(live.row.resultColumns);
+      const current = availableColumns(live.row);
       // The signed-in result may already have been stale when the link
       // was reviewed. Prefer the observation made for the review until
       // another signed-in reading changes what the saved question knows.
@@ -69,18 +69,14 @@ export class PublishedScope extends QueryScope {
         this.#copy.version === 2 &&
         this.#copy.remembered[id] !== digestOf(live.row.resultColumns)
       ) {
-        row.resultColumns = publishedColumns(
-          knownColumns(row.resultColumns),
-          current,
-          this.confirmed(id),
-        );
+        row.resultColumns = publishedColumns(availableColumns(row), current, this.confirmed(id));
       }
       // A copy can outlive an edit of the live SQL. Even then it must not
       // give a retired key to another output of the published statement.
-      row.resultColumns = publishedKeys(live.row, knownColumns(row.resultColumns));
+      row.resultColumns = publishedKeys(live.row, availableColumns(row));
     } else if (live) {
       row.resultColumns = withReservations(
-        knownColumns(row.resultColumns),
+        availableColumns(row),
         reservations(live.row.resultColumns),
       );
     }

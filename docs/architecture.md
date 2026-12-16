@@ -1069,9 +1069,10 @@ ordinary names stay reserved. SQL can still issue fresh keys. To use
 the builder then, save a new question. Comparing a layout takes work
 linear in the columns and the reserved digests, using a set for lookups.
 
+A saved layout that contains a reserved key is withheld as a whole,
+since removing one column could shift another column's position.
 A question built on one whose columns are unknown asks the person to
-run the SQL first. Clients never
-write columns. A structured question's stored columns are `describe()`'s,
+run the SQL first. Clients never write columns. A structured question's stored columns are `describe()`'s,
 refreshed the same way when a sync changed its tables. Runs never read
 them.
 

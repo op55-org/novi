@@ -29,8 +29,8 @@ export function previousColumns(stored: StoredColumns): QueryColumn[] {
   return stored.version === 2 ? stored.columns : [];
 }
 
-/** What the current revision can offer to a builder, a snapshot or a reader. */
-export function knownColumns(stored: StoredColumns): QueryColumn[] {
+/** Raw layout of the current revision. Readers use availableColumns to enforce reservations. */
+export function currentLayout(stored: StoredColumns): QueryColumn[] {
   if (!Array.isArray(stored) && stored.version === 2 && stored.pending) return [];
   return previousColumns(stored);
 }

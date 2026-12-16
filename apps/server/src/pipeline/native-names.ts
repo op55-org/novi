@@ -3,7 +3,7 @@ import { generatedName, legacyFallback } from "@novi/query";
 import { changedQualifications, type Dialect } from "@novi/sql";
 import type { QuestionRow } from "../content/items.ts";
 import {
-  knownColumns,
+  currentLayout,
   previousColumns,
   RESERVATION_LIMIT,
   type Reservations,
@@ -108,7 +108,7 @@ export function nativeNames(
 ) {
   const previous = previousColumns(stored);
   const before = previous.map(label);
-  const same = knownColumns(stored).length > 0 && sameLayout(before, names);
+  const same = currentLayout(stored).length > 0 && sameLayout(before, names);
   const prior = counts(before, dialect?.nativeColumns.key);
   const current = counts(names, dialect?.nativeColumns.key);
   const changed = dialect && changedQualifications(before, names, dialect);
@@ -152,10 +152,23 @@ export function nativeNames(
 
 type Owner = Pick<QuestionRow, "id" | "resultColumns">;
 
+/** A saved array can still contain a reserved key, for example after
+ * restoring a builder. Never hand it to another reader. Drop the whole
+ * layout on a conflict, since removing a column would shift positions. */
+export function availableColumns(row: Owner): QueryColumn[] {
+  const columns = currentLayout(row.resultColumns);
+  if (!columns.length) return [];
+  const first = columns[0];
+  if (Array.isArray(row.resultColumns) && !first?.retiredNames) return columns;
+  const book = history(row.id, row.resultColumns);
+  if (columns.some((c) => !book.issued(c.name) && book.blocked(c.name))) return [];
+  return first?.retiredNames ? columns.map(({ retiredNames: _, ...column }) => column) : columns;
+}
+
 /** A published reference can outlive the SQL and even a change to a builder. */
 export function publishedKeys(live: Owner, columns: QueryColumn[]) {
   const book = history(live.id, live.resultColumns);
-  const active = new Set(knownColumns(live.resultColumns).map((c) => c.name));
+  const active = new Set(availableColumns(live).map((c) => c.name));
   return columns.filter((c) => (book.issued(c.name) ? active.has(c.name) : !book.blocked(c.name)));
 }
 

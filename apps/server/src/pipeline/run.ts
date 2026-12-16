@@ -88,12 +88,7 @@ import { unseen, unseenSource } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
 import { isApplicationDatabaseError, momentaryFailure } from "../db/errors.ts";
-import {
-  knownColumns,
-  type Reservations,
-  type StoredColumns,
-  withReservations,
-} from "../db/result-columns.ts";
+import { type Reservations, type StoredColumns, withReservations } from "../db/result-columns.ts";
 import { dataSources, queryExecutionInputs, queryExecutions, questions } from "../db/schema.ts";
 import { languageNames, queryLanguage } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
@@ -139,7 +134,12 @@ import {
 } from "./hooks.ts";
 import { type MemoryPerson, MemoryRefusal } from "./memory.ts";
 import { type QuestionColumns, readKey } from "./metadata.ts";
-import { builderConflict, columnsAfterEdit, nativeNames } from "./native-names.ts";
+import {
+  availableColumns,
+  builderConflict,
+  columnsAfterEdit,
+  nativeNames,
+} from "./native-names.ts";
 import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
 import type { HookPoint } from "./pipeline.ts";
 import { holdsNumber, tablePolicy } from "./policies.ts";
@@ -1496,7 +1496,7 @@ function writtenColumns(
     sent.columns === null
       ? null
       : openColumns(context.env.services.secrets, sent.reader, statementOf(context), sent.columns);
-  const saved = context.question ? knownColumns(context.question.resultColumns) : null;
+  const saved = context.question ? availableColumns(context.question) : null;
   const columns = sealed ?? (saved !== null && saved.length > 0 ? saved : null);
   if (columns === null) {
     throw new NoviError(
