@@ -231,13 +231,15 @@ export const sqlite: Dialect = {
         case "date":
           return { sql: column, time: "date" };
         case "epoch-seconds":
-          // Multiplication alone silently reads arbitrary text as epoch zero.
+        case "epoch-ms": {
+          // Multiplication reads arbitrary text as zero. Passing text
+          // through unchanged lets the collector read it as an ISO date.
+          const epoch = storage === "epoch-ms" ? column : sql`${column} * 1000`;
           return {
-            sql: sql`CASE WHEN TYPEOF(${column}) IN ('integer', 'real') THEN ${column} * 1000 END`,
+            sql: sql`CASE WHEN TYPEOF(${column}) IN (${param("integer", "text")}, ${param("real", "text")}) THEN ${epoch} END`,
             time: "instant",
           };
-        case "epoch-ms":
-          return { sql: column, time: "instant" };
+        }
       }
     },
     // Instants and wall-clock times are text in SQLite, which sorts as its
@@ -385,7 +387,7 @@ export const sqlite: Dialect = {
     // Keep the common integer path inside SQLite. A declared type says
     // nothing about a particular row's storage class.
     if (base === "integer" || base === "float")
-      return sql`(TYPEOF(${value}) = 'integer' OR NOVI_READ_NUMBER(${value}) IS NOT NULL)`;
+      return sql`(TYPEOF(${value}) = ${param("integer", "text")} OR NOVI_READ_NUMBER(${value}) IS NOT NULL)`;
   },
   keyEquality: (field, key, base) => {
     const equal = storedEquality(field, key);

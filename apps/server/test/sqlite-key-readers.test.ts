@@ -74,6 +74,7 @@ it("uses the configured epoch reader for both ends of a SQLite lookup and join",
         [2, 1704067200123, 1704067201],
         [3, 9e99, 9e99],
         [4, "bad", "bad"],
+        [5, "2025-01-01", "2025-01-01"],
       ] as const)
         insert.run(id, ms, ms, ms, ms, s, s, s, s);
       db.exec("INSERT INTO targets SELECT * FROM refs");
@@ -102,8 +103,9 @@ it("uses the configured epoch reader for both ends of a SQLite lookup and join",
                 temporalStorage === "epoch-ms" ? 1704067200123 : 1704067201000,
                 null,
                 null,
+                null,
               ],
-              [1, 2, null, null],
+              [1, 2, null, null, null],
             ]);
       }
     }
@@ -159,3 +161,38 @@ it("matches only values the SQLite result reader shows, including a generated ke
     await world.stop();
   }
 }, 60000);
+
+it("reads ISO text in each SQLite declaration and never labels a bad date", async () => {
+  const world = await buildSampleWorld();
+  try {
+    const tables = await prepare(world, (db) =>
+      db.exec(`
+ CREATE TABLE refs(id INTEGER,d DATE,dt DATETIME,ts TIMESTAMP,n INTEGER);
+ CREATE TABLE targets(id INTEGER,d DATE,dt DATETIME,ts TIMESTAMP,n INTEGER);
+ INSERT INTO refs VALUES (1,'2025-02-03','2025-02-03','2025-02-03','2025-02-03'),(2,'2025-02-30','2025-02-30','2025-02-30','2025-02-30');
+ INSERT INTO targets SELECT * FROM refs;`),
+    );
+    for (const name of ["d", "dt", "ts", "n"]) {
+      for (const [table, target] of directions) {
+        const field = tables.find((t) => t.name === table)?.fields.find((f) => f.name === name);
+        if (!field) throw Error(name);
+        await world.clients.admin.ok(metadataRoutes.updateField, {
+          params: { id: field.id },
+          body: {
+            expected: field,
+            temporalStorage: "iso-text",
+            foreignKey: { schema: null, table: target, column: name },
+          },
+        });
+      }
+      for (const [table, target] of directions)
+        for (const data of await answers(world, table, target, name))
+          expect.soft(data, `${table}.${name}`).toEqual([
+            [Date.UTC(2025, 1, 3), null],
+            [1, null],
+          ]);
+    }
+  } finally {
+    await world.stop();
+  }
+}, 30000);
