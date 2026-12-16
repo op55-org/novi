@@ -91,8 +91,11 @@ export async function activityWorld() {
     const path = join(dir, "activity.sqlite");
     const sqlite = new DatabaseSync(path);
     clean.push(async () => sqlite.close());
+    // The alias queries join on c0. SQLite gives a column made from a literal no declared type.
     for (const table of aliasTables)
-      sqlite.exec(`CREATE TABLE "${table}" AS ${select("sqlite", amounts)}`);
+      sqlite.exec(
+        `CREATE TABLE "${table}" (c0 INTEGER PRIMARY KEY, c1 INTEGER); INSERT INTO "${table}" ${select("sqlite", amounts)}`,
+      );
     const other = join(dir, "lookup.sqlite");
     const lookup = new DatabaseSync(other);
     // Columns from literals have no declared SQLite type. Only rid must
