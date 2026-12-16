@@ -8,7 +8,9 @@ import {
   uploadRoutes,
 } from "@novi/core";
 import type { Context, Hono } from "hono";
+import { except } from "hono/combine";
 import { getCookie } from "hono/cookie";
+import { matchedRoutes } from "hono/route";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { z } from "zod";
 import { resolveSession, type SessionInfo, sessionCookieName } from "../identity/sessions.ts";
@@ -17,6 +19,7 @@ import type { Actor, RequestInfo, Services } from "../services.ts";
 import {
   BODY_CUT_SHORT,
   BODY_LIMIT_BYTES,
+  BodyTooLarge,
   bodyText,
   checkBodyLength,
   checkUnusedBody,
@@ -259,7 +262,24 @@ async function parseInput<R extends RouteContract>(
   } as RouteRequest<R>;
 }
 
+/** Install the API-wide header check and provide the routes that enforce each contract. */
 export function createRouter(app: Hono<AppEnv>, services: Services): Router {
+  const publicRoutes = new Set<string>();
+  // A part's declaration is checked with its reservation after sign-in. Elsewhere, if
+  // the API-wide check refuses before the route runs, report that route's actual limit.
+  app.use(
+    "/api/*",
+    except(uploadRoutes.part.path, async (c, next) => {
+      if ((declaredLength(c.req.raw) ?? 0) > BODY_LIMIT_BYTES) {
+        const isPublic = matchedRoutes(c).some(({ method, path }) =>
+          publicRoutes.has(`${method} ${path}`),
+        );
+        throw new BodyTooLarge(isPublic ? PUBLIC_BODY_LIMIT_BYTES : BODY_LIMIT_BYTES);
+      }
+      await next();
+    }),
+  );
+
   /** Mounts `run`, which reads the request itself, and checks its answer against the contract. */
   const mount = <R extends RouteContract>(
     contract: R,
@@ -333,6 +353,7 @@ export function createRouter(app: Hono<AppEnv>, services: Services): Router {
       if (contract.access !== "public") {
         throw new Error(`Route ${contract.path} is not public: mount it with route.`);
       }
+      publicRoutes.add(`${contract.method} ${contract.path}`);
       mount(contract, async (c) => {
         checkBodyLength(c.req.raw, PUBLIC_BODY_LIMIT_BYTES);
         await options?.beforeBody?.(c);

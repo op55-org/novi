@@ -94,15 +94,11 @@ async function prepareDatabase(runtime: Runtime): Promise<void> {
 }
 
 /**
- * How long Node's HTTP server waits for a request to arrive, for every
- * route: its headers within 15 seconds, and the whole of it, body
- * included, within 30, checked each second. A client that announces a body
- * and never sends it holds its connection that long and no longer, then is
- * answered `408` and closed: held connections cannot starve the server. A
- * request's body is at most 4 MB (the API's limit), which arrives within
- * the time over any link of 1.1 Mbit/s or more; the app takes no larger
- * uploads. The answer is not bounded by this: a long run streams for as
- * long as it runs.
+ * Node allows 15 seconds for headers and 30 for the entire request, checked
+ * each second. The largest body Novi accepts is 4 MiB (4,194,304 bytes),
+ * including a whole upload part. A request still waiting for input at the
+ * deadline gets a 408 and closes. Early answers have their own shorter
+ * allowance for discarding input. A long answer streams for as long as it runs.
  */
 export const HTTP_TIMING = {
   headersTimeout: 15_000,

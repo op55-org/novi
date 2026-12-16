@@ -17,7 +17,7 @@ import type { Executor } from "../db/database.ts";
 import { DB_NOW, interval } from "../db/now.ts";
 import { dataSources, syncedCopies, uploadSettings, uploads } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
-import { readBody } from "../http/body.ts";
+import { readBody, requestSize } from "../http/body.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { readInstanceSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
@@ -221,7 +221,10 @@ export async function part(
   const row = await own(services.db, user, id);
   const size = partSize(row.size, index);
   const wrong = () =>
-    new NoviError("invalid-request", "Send this part again with the expected size, at most 4 MB.");
+    new NoviError(
+      "invalid-request",
+      `Send this part again with the expected size, at most ${requestSize(UPLOAD_PART_BYTES)}.`,
+    );
   const { headers } = request;
   if (!size || headers.has("transfer-encoding") || Number(headers.get("content-length")) !== size)
     throw wrong();
