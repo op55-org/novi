@@ -1142,7 +1142,10 @@ covers. What most often needs care:
   without reading result rows. Preserve the rendered bindings. A driver
   that already plans each statement to learn its columns may take
   `describeOnly` and stop there. The pipeline compares full descriptions
-  before and after running. Declare `compatible` only for database types
+  before and after running. A saved display label without a recorded
+  name must match the description in its place. The compiler quotes it
+  by name if unique. Blank or repeated outputs need a checked column
+  list. Declare `compatible` only for database types
   of one base type that compute and decode alike. If expressions have
   no declared type, provide `checkValue` to check the value at its first
   use in SQL. Bind the expected kind and identify the source and column

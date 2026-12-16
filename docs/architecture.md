@@ -1087,9 +1087,11 @@ even unused duplicates can prevent the engine from reading the rows.
   name that shadows a requested one (SQLite and DuckDB), the compiler
   gives the common table expression a column list in the order just
   described. Only the positions found by name get the requested aliases.
-- A used blank or repeated name, or one stored without `reportedName`,
-  requires all the names in the same order, and an engine that can read
-  them by place. InfluxDB reports duplicates when describing SQL but
+- For columns saved without `reportedName`, the description must match
+  all the saved display labels in order. The statement reads a unique
+  label by name even then. This check writes nothing back.
+- A used blank or repeated name requires all the names in the same order
+  and an engine that can read them by place. InfluxDB reports duplicates when describing SQL but
   cannot read two values by the same key in one result row.
 - For every used output the base type and database type must match.
   PostgreSQL's `int2`, `int4` and `int8` can stand for one another, as

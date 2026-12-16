@@ -46,6 +46,10 @@ export function nativePrefix(
   return `nv${i}_`;
 }
 
+// Before exact labels were recorded, the display label is the candidate
+// name. The first description must confirm that entire saved layout.
+const label = (column: QueryColumn) => column.reportedName ?? column.displayName;
+
 /**
  * A column list renames every output by place. Use one only when a name
  * cannot identify a single output. With unqualified names, introduce the
@@ -63,16 +67,16 @@ export function bindNative(
     const column = (i: number) => raw(`${prefix}c${i}`);
     const seen = new Set<string>();
     const repeated = new Set<string>();
-    for (const { reportedName } of columns) {
-      if (reportedName === undefined) continue;
-      const key = rules.key(reportedName);
+    const labels = columns.map(label);
+    for (const name of labels) {
+      const key = rules.key(name);
       if (seen.has(key)) repeated.add(key);
       seen.add(key);
     }
     let positional = false;
     const select: Sql[] = [];
     for (const index of used) {
-      const name = columns[index]?.reportedName;
+      const name = labels[index];
       if (name?.includes("\u0000")) {
         throw new NoviError(
           "invalid-query",
@@ -109,8 +113,8 @@ export function bindNative(
     // the order just described, after checking each used name is unique.
     const layout = layouts?.get(id);
     if (layout || (rules.uniqueRequired && repeated.size)) {
-      const wanted = new Map([...used].map((i) => [columns[i]?.reportedName, i]));
-      const aliases = (layout ?? columns.map((c) => c.reportedName)).map((name, i) => {
+      const wanted = new Map([...used].map((i) => [labels[i], i]));
+      const aliases = (layout ?? labels).map((name, i) => {
         const index = wanted.get(name);
         return index === undefined ? raw(`${prefix}u${i}`) : column(index);
       });
@@ -179,7 +183,7 @@ export function changedColumn(
 ): QueryColumn | ChangedKind | "shape" | null {
   const { columns, positional, used } = read;
   const rules = dialect.nativeColumns;
-  const before = columns.map((c) => c.reportedName ?? c.displayName);
+  const before = columns.map(label);
   const names = found.map((c) => c.name);
   // A signed-in refresh can update kinds and drop missing columns. Only
   // the review remembers which side of a join kept the unqualified name.
@@ -191,10 +195,10 @@ export function changedColumn(
     byName.set(key, byName.has(key) ? null : column);
   }
   const same =
-    !positional ||
+    (!positional && !columns.some((c) => c.reportedName === undefined)) ||
     (before.length === names.length &&
       before.every((n, i) => n === names[i]) &&
-      rules.canPosition?.(names) !== false);
+      (!positional || rules.canPosition?.(names) !== false));
   for (const index of used) {
     const column = columns[index];
     const name = before[index];
@@ -233,15 +237,10 @@ export function needsAliases(
   if (read.positional) return false;
   const { key, synthetic, uniqueRequired } = dialect.nativeColumns;
   if (!uniqueRequired && !synthetic) return false;
-  if (
-    uniqueRequired &&
-    new Set(read.columns.map((c) => key(c.reportedName ?? c.displayName))).size !==
-      read.columns.length
-  )
-    return true;
+  const labels = read.columns.map(label);
+  if (uniqueRequired && new Set(labels.map(key)).size !== labels.length) return true;
   if (new Set(names.map(key)).size === names.length) return false;
   return (
-    !!uniqueRequired ||
-    (!!synthetic && [...read.used].some((i) => synthetic(read.columns[i]?.reportedName ?? "")))
+    !!uniqueRequired || (!!synthetic && [...read.used].some((i) => synthetic(labels[i] ?? "")))
   );
 }

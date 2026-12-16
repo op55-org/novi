@@ -810,63 +810,79 @@ for (const engine of [
         }
       });
     }
-    const reads = ["by place", "by name"];
+    const reads = ["legacy", "reported"];
     // A repeated name cannot be saved as a pair on a source with named JSON rows.
     if (engine !== "influxdb") reads.push("repeated name");
     for (const read of reads) {
-      it(`refuses a change between description and execution (${read})`, async (ctx) => {
-        const legacy = read === "by place";
-        const source = world.sources.get(engine);
-        if (!source) return ctx.skip();
-        const { id, replace } = source;
-        await replace(base);
-        const text = read === "repeated name" ? "SELECT *, rid AS rid FROM activity" : select;
-        const sql = await save("Nightly", native(id, text));
-        const original = await runResult(world.admin, runRoutes.question, ask(sql));
-        if (legacy) {
-          const resultColumns = original.columns.map(
-            ({ reportedName: _, encoding: _e, ...c }) => c,
-          );
-          await world.server.services.db
-            .update(questions)
-            .set({ resultColumns })
-            .where(eq(questions.id, sql));
-        }
-        const key = read === "repeated name" ? (original.columns[0]?.name ?? "") : "orders";
-        const total = await save("Orders", built(id, sql, sum(key)));
-        expect(result(await run(total))?.data).toEqual([[read === "repeated name" ? 3 : 300]]);
-        const lease = await world.server.services.connections.lease(id);
-        const real = lease.connection.run.bind(lease.connection);
-        const calls: string[] = [];
-        const spy = vi.spyOn(lease.connection, "run").mockImplementation(async (req, opts) => {
-          calls.push(String(req.text));
-          if (calls.length === 2)
-            await replace(
-              engine === "influxdb"
-                ? legacy
-                  ? { aaa: returns, rid, returns: orders }
-                  : { aaa: returns, ...base }
-                : { returns, rid, orders },
+      const repeated = read === "repeated name";
+      for (const when of repeated ? ["before"] : ["before", "after", "undo"]) {
+        const title =
+          when === "undo"
+            ? "reads by name during a change undone before verification"
+            : `refuses a change ${when} execution`;
+        it(`${title} (${read})`, async (ctx) => {
+          const legacy = read === "legacy";
+          const source = world.sources.get(engine);
+          if (!source) return ctx.skip();
+          const { id, replace } = source;
+          await replace(base);
+          const text = repeated ? "SELECT *, rid AS rid FROM activity" : select;
+          const sql = await save("Nightly", native(id, text));
+          const original = await runResult(world.admin, runRoutes.question, ask(sql));
+          if (legacy) {
+            const resultColumns = original.columns.map(
+              ({ reportedName: _, encoding: _e, ...c }) => c,
             );
-          return real(req, opts);
-        });
-        try {
-          const got = await run(total);
-          expect(failure(got) ?? result(got)?.data).toMatchObject({
-            code: "invalid-query",
-            message: expect.stringMatching(/Nightly.*changed while.*Run .*again/),
-            details: { questionId: sql },
+            await world.server.services.db
+              .update(questions)
+              .set({ resultColumns })
+              .where(eq(questions.id, sql));
+          }
+          const key = repeated ? (original.columns[0]?.name ?? "") : "orders";
+          const total = await save("Orders", built(id, sql, sum(key)));
+          expect(result(await run(total))?.data).toEqual([[repeated ? 3 : 300]]);
+          const lease = await world.server.services.connections.lease(id);
+          const real = lease.connection.run.bind(lease.connection);
+          const calls: string[] = [];
+          const spy = vi.spyOn(lease.connection, "run").mockImplementation(async (req, opts) => {
+            calls.push(String(req.text));
+            // InfluxDB sorts fields by name. Move orders down one place
+            // while keeping both its name and the number of columns.
+            const moved =
+              engine === "influxdb" ? { aaa: returns, orders, rid } : { rid, returns, orders };
+            if (calls.length === 2 && when !== "after") await replace(moved);
+            if (calls.length === 3 && when !== "before")
+              await replace(when === "undo" ? base : moved);
+            return real(req, opts);
           });
-          expect(calls).toEqual([
-            expect.stringContaining(text),
-            expect.stringMatching(/^WITH .*activity/s),
-            calls[0],
-          ]);
-        } finally {
-          spy.mockRestore();
-          lease.release();
-        }
-      });
+          try {
+            const got = await run(total);
+            if (when === "undo") {
+              expect(result(got)?.data ?? failure(got)).toEqual([[300]]);
+            } else
+              expect(failure(got) ?? result(got)?.data).toMatchObject({
+                code: "invalid-query",
+                message: expect.stringMatching(/Nightly.*changed while.*Run .*again/),
+                details: { questionId: sql },
+              });
+            expect(calls).toEqual([
+              expect.stringContaining(text),
+              expect.stringMatching(/^WITH .*activity/s),
+              calls[0],
+            ]);
+            if (!repeated) {
+              expect(calls[1]).toContain(world.quote(engine, "orders"));
+              const stored = await world.admin.ok(questionRoutes.get, { params: { id: sql } });
+              expect(stored.resultColumns.find((c) => c.name === "orders")?.reportedName).toBe(
+                legacy ? undefined : "orders",
+              );
+            }
+          } finally {
+            spy.mockRestore();
+            lease.release();
+          }
+        });
+      }
     }
   });
 }

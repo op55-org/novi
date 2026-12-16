@@ -180,7 +180,7 @@ forEachDialect(({ dialect }) => {
       const read = reading(
         built(dialect, "SELECT * FROM activity", original, undefined, legacy).native,
       );
-      expect(read.positional).toBe(legacy);
+      expect(read.positional).toBe(false);
       expect(changedColumn(read, [{ name: "returns" }], dialect)).toMatchObject({
         displayName: "orders",
       });
@@ -258,13 +258,13 @@ forEachEngine(({ engines, descriptor, it }) => {
       ).toEqual([1]);
     }
   });
-  it("checks legacy positions before use, including a column inserted in the middle", async () => {
+  it("checks the legacy layout but projects unique labels by name", async () => {
     for (const engine of engines) {
       for (const [name, select] of [["unchanged", "300 AS orders,20 AS returns"], ...variants]) {
         const { request, native } = built(dialect, `SELECT ${select}`, original, undefined, true);
         const read = reading(native);
-        expect(read.positional).toBe(true);
-        expect(request.text).toContain("(c0, c1) AS");
+        expect(read.positional).toBe(false);
+        expect(request.text).toContain(reference(dialect, "orders", 0));
         const changed = await check(engine, read);
         if (name === "unchanged") {
           expect(changed).toBeNull();
