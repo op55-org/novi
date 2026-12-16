@@ -39,8 +39,10 @@ export class Statement {
   readonly time: TimeOps;
   readonly diagnostics: Diagnostic[] = [];
   private aliases = 0;
+  readonly prefix: string;
 
-  constructor(dialect: Dialect, settings: TimeSettings, functions: FunctionRegistry) {
+  constructor(dialect: Dialect, settings: TimeSettings, functions: FunctionRegistry, prefix = "") {
+    this.prefix = prefix;
     this.dialect = dialect;
     this.settings = settings;
     this.functions = functions;
@@ -103,9 +105,14 @@ export class Statement {
     return raw("NULL");
   }
 
+  /** A compiler name in the namespace reserved for this statement. */
+  name(letter: string, index: number): string {
+    return `${this.prefix}${letter}${index}`;
+  }
+
   /** A fresh alias for a table or subquery: `t0`, `t1`… (or with another prefix). */
   alias(prefix = "t"): string {
-    return `${prefix}${this.aliases++}`;
+    return this.name(prefix, this.aliases++);
   }
 
   report(path: string, code: DiagnosticCode, message: string): void {

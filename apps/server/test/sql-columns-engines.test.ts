@@ -21,9 +21,9 @@ import {
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { questions } from "../src/db/schema.ts";
-import { type Activity, activityWorld } from "./support/activity.ts";
+import { type Activity, activityWorld, aliasTables } from "./support/activity.ts";
 import { answer, makeLink, refuseRepeatedLink } from "./support/public-links.ts";
-import { runEvents, runResult } from "./support/sample-world.ts";
+import { rawRequest, runEvents, runResult } from "./support/sample-world.ts";
 import { smtpServer } from "./support/smtp.ts";
 
 let relay: Awaited<ReturnType<typeof smtpServer>> | undefined;
@@ -389,7 +389,7 @@ async function withActivityStatements<T>(id: string, read: (sent: () => string[]
   }
 }
 
-async function reportFor(id: string) {
+async function reportFor(id: string, header = false) {
   const { server, admin } = world;
   const [channel] = await admin.ok(subscriptionRoutes.channels, {});
   if (!channel) throw Error("Missing email channel");
@@ -442,8 +442,12 @@ async function reportFor(id: string) {
       .split(/Content-Type: text\/csv/i)[1]
       ?.split("\r\n\r\n")[1]
       ?.split("\r\n--")[0];
-    if (!file) throw Error("Missing report CSV");
-    return Buffer.from(file, "base64").toString().trim().split("\r\n").slice(1);
+    if (!file) return undefined;
+    return Buffer.from(file, "base64")
+      .toString()
+      .trim()
+      .split("\r\n")
+      .slice(header ? 0 : 1);
   };
 }
 
@@ -461,12 +465,12 @@ const pivot: TableView = {
   },
 };
 
-async function pivotFor(id: string) {
+async function pivotFor(id: string, view = pivot) {
   const { revision } = await world.admin.ok(questionRoutes.get, { params: { id } });
   const part = (window: ViewWindow, reading: string | null) =>
     runEvents(world.admin, runRoutes.questionWindow, {
       params: { id },
-      body: { revision, view: pivot, window, reading },
+      body: { revision, view, window, reading },
     });
   const first = await part({ part: "across", keys: [], limit: 8, skip: 0, after: null }, null);
   const token = first.find((e) => e.type === "window")?.reading.token;
@@ -480,6 +484,186 @@ async function pivotFor(id: string) {
   };
 }
 
+async function download(id: string, format: "csv" | "jsonl" = "csv") {
+  const params = { id };
+  const { revision } = await world.admin.ok(questionRoutes.get, { params });
+  const response = await rawRequest(world.server, world.admin, runRoutes.downloadQuestion, {
+    params,
+    body: { revision, format },
+  });
+  return response.text();
+}
+
+it("writes each display label once in SQL and builder files, including reports", async () => {
+  const source = world.sources.get("sqlite");
+  if (!source) throw Error("Missing SQLite");
+  const sql = await save(
+    "Amounts",
+    native(source.id, 'SELECT 20 AS x,10 AS x,150 AS x_2, 12 AS ""'),
+  );
+  await runResult(world.admin, runRoutes.question, ask(sql));
+  const builder = await save("All amounts", built(source.id, sql, {}));
+  for (const id of [sql, builder]) {
+    expect.soft((await download(id)).trim()).toBe("x,x_3,x_2,column_4\r\n20,10,150,12");
+    expect
+      .soft((await download(id, "jsonl")).trim())
+      .toBe('{"x":20,"x_3":10,"x_2":150,"column_4":12}');
+    expect
+      .soft(await (await reportFor(id, true))())
+      .toEqual(["x,x_3,x_2,column_4", "20,10,150,12"]);
+  }
+});
+
+it("attaches exactly whole direct and checked files at the row limit", async () => {
+  const source = world.sources.get("sqlite");
+  if (!source) throw Error("Missing SQLite");
+  const { id, replace } = source;
+  await replace(base);
+  const sql = await save("Activity", native(id, select));
+  await runResult(world.admin, runRoutes.question, ask(sql));
+  const builder = await save("All rows", built(id, sql, {}));
+  const limits = world.server.services.pipeline.limits,
+    old = limits.downloadMaxRows;
+  try {
+    for (const question of [sql, builder]) {
+      const mail = await reportFor(question);
+      for (const limit of [3, 2, 1]) {
+        limits.downloadMaxRows = limit;
+        const lines = ["1,120,8", "2,180,12"];
+        expect((await download(question)).trim().split("\r\n").slice(1)).toEqual(
+          lines.slice(0, limit),
+        );
+        expect
+          .soft(await mail(), `${question === sql ? "direct" : "held"} at ${limit}`)
+          .toEqual(limit < 2 ? undefined : lines);
+      }
+    }
+  } finally {
+    limits.downloadMaxRows = old;
+  }
+});
+
+for (const engine of ["sqlite", "postgres"]) {
+  for (const editFirst of [false, true]) {
+    it(`keeps displaced pairs retired in ${engine} when the ${editFirst ? "SQL edit" : "database change"} comes first`, async (ctx) => {
+      const source = world.sources.get(engine);
+      if (!source) return ctx.skip();
+      const { id, replace } = source;
+      const text = "SELECT *, 150 AS id FROM activity";
+      // An address made while id_2 was a single approved output.
+      // Repeated outputs cannot themselves be published.
+      await replace({ rid, id_2: orders });
+      const sql = await save("Two ids", native(id, text));
+      const params = { id: sql };
+      const refresh = () => runResult(world.admin, runRoutes.question, ask(sql));
+      const edit = async (text: string) => {
+        const { revision } = await world.admin.ok(questionRoutes.get, { params });
+        await world.admin.ok(questionRoutes.update, {
+          params,
+          body: { revision, query: native(id, text) },
+        });
+      };
+      await refresh();
+      const report = await save("Second id", built(id, sql, sum("id_2")));
+      const guest = await published(report);
+      expect(await guest()).toMatchObject({ data: [[300]] });
+      await replace({ rid, id: orders });
+      const own = await refresh();
+      const resultColumns = own.columns.map(({ encoding: _, ...c }, i) => ({
+        ...c,
+        name: ["rid", "id", "id_2"][i] ?? "",
+      }));
+      await world.server.services.db
+        .update(questions)
+        .set({ resultColumns })
+        .where(eq(questions.id, sql));
+      expect(result(await run(report))?.data).toEqual([[300]]);
+      const change = () => edit(`${text} WHERE rid > 0`);
+      if (editFirst) await change();
+      await replace({ rid, id_2: returns });
+      if (!editFirst) {
+        await refresh();
+        expect(failure(await run(report))?.code).toBe("invalid-query");
+        await change();
+      }
+      for (const next of [undefined, text]) {
+        if (next) await edit(next);
+        expect((await world.admin.ok(questionRoutes.get, { params })).resultColumns).toEqual([]);
+        const current = await refresh();
+        const key = current.columns.find((c) => c.displayName === "id_2")?.name;
+        expect.soft(key).not.toBe("id_2");
+        expect.soft(await guest()).toBe("This question cannot be shown.");
+        expect.soft(failure(await run(report))).toMatchObject({
+          code: "invalid-query",
+          message: expect.stringMatching(/Two ids.*id_2.*Run .*again/),
+        });
+        if (!key) throw Error("Missing new output");
+        const chosen = await save("Current id", built(id, sql, sum(key)));
+        expect(result(await run(chosen))?.data).toEqual([[20]]);
+      }
+      // A second legacy pair must add to the reservation, not replace it.
+      await edit("SELECT *, 150 AS qty FROM activity");
+      await replace({ rid, qty: orders });
+      const second = await refresh();
+      const saved = await world.admin.ok(questionRoutes.get, { params });
+      expect(second.columns).toHaveLength(3);
+      const columns = saved.resultColumns.map((c, i) => ({
+        ...c,
+        name: ["rid", "qty", "qty_2"][i] ?? "",
+      }));
+      await world.server.services.db
+        .update(questions)
+        .set({ resultColumns: columns })
+        .where(eq(questions.id, sql));
+      const other = await save("Second quantity", built(id, sql, sum("qty_2")));
+      expect(result(await run(other))?.data).toEqual([[300]]);
+      await replace({ rid, qty_2: returns, id_2: returns });
+      await refresh();
+      await edit(select);
+      await edit(`${select} WHERE rid > 0`);
+      const latest = await refresh();
+      expect(latest.columns.map((c) => c.name)).not.toContain("id_2");
+      expect(latest.columns.map((c) => c.name)).not.toContain("qty_2");
+      for (const dependent of [report, other])
+        expect(failure(await run(dependent))?.code).toBe("invalid-query");
+      expect(await guest()).toBe("This question cannot be shown.");
+    });
+  }
+}
+
+for (const [engine, table] of [
+  ["postgres", 'U&"n\\0031"'],
+  ["pglite", "U&\"n!0031\" UESCAPE '!'"],
+  ["clickhouse", "`n\\x31`"],
+] as const) {
+  it(`keeps an escaped table name local to the SQL question on ${engine}`, async (ctx) => {
+    const source = world.sources.get(engine);
+    if (!source) return ctx.skip();
+    const { id } = source;
+    const left = await save("Returns", native(id, "SELECT 1 AS rid, 8 AS amount"));
+    const right = await save("Orders", native(id, `SELECT * FROM ${table}`));
+    await runResult(world.admin, runRoutes.question, ask(left));
+    const own = await runResult(world.admin, runRoutes.question, ask(right));
+    expect(resultRows(own).find((row) => Number(row.c0) === 1)?.c1).toBe(120);
+    const joined = await save(
+      "Joined",
+      built(id, left, {
+        joins: [
+          {
+            alias: "j",
+            source: on(right),
+            strategy: "inner",
+            on: call("=", [col("rid"), col("c0", { join: "j" })]),
+          },
+        ],
+        fields: [col("amount"), col("c1", { join: "j" })],
+      }),
+    );
+    const events = await run(joined);
+    expect(result(events)?.data ?? failure(events)).toEqual([[8], [120]]);
+  });
+}
+
 for (const engine of [
   "sqlite",
   "duckdb",
@@ -491,6 +675,87 @@ for (const engine of [
   "upload",
 ]) {
   describe(engine, () => {
+    it("keeps real tables distinct from generated names in every SQL input", async (ctx) => {
+      const source = world.sources.get(engine);
+      if (!source) return ctx.skip();
+      const { id } = source;
+      const left = await save(
+        "Returns",
+        native(id, "SELECT 1 AS rid, 8 AS returns UNION ALL SELECT 2 AS rid, 12 AS returns"),
+      );
+      await runResult(world.admin, runRoutes.question, ask(left));
+      const inputs = aliasTables.map((table) => `SELECT c0, c1 FROM ${table}`).join(" UNION ALL ");
+      const text = `SELECT c0 AS rid, MIN(c1) AS orders FROM (${inputs}) AS amounts GROUP BY c0`;
+      const right = await save("Orders", native(id, text));
+      const own = await runResult(world.admin, runRoutes.question, ask(right));
+      expect(
+        resultRows(own)
+          .map((row) => Number(row.orders))
+          .sort((a, b) => a - b),
+      ).toEqual(orders);
+      const join = (source: JoinSource): Stage => ({
+        joins: [
+          {
+            alias: "j",
+            source,
+            strategy: "inner",
+            on: call("=", [col("rid"), col("rid", { join: "j" })]),
+          },
+        ],
+        orderBy: [{ by: col("rid"), direction: "asc" }],
+      });
+      const joined = await save(
+        "Joined",
+        built(id, left, {
+          ...join(on(right)),
+          fields: [col("rid"), col("returns"), col("orders", { join: "j" })],
+        }),
+      );
+      const read = async (id: string) => {
+        const events = await run(id);
+        return result(events)?.data ?? failure(events);
+      };
+      expect.soft(await read(joined)).toEqual([rid, returns, orders]);
+      const both = await save(
+        "Both",
+        built(id, right, {
+          ...join(on(right)),
+          fields: [col("orders"), col("orders", { join: "j" })],
+        }),
+      );
+      expect.soft(await read(both)).toEqual([orders, orders]);
+      const nested = await save("Nested", built(id, joined, sum("j__orders")));
+      expect.soft(await read(nested)).toEqual([[300]]);
+      const combined = await save(
+        "Combined",
+        built(id, right, {
+          ...join({ type: "table", table: "reference", schema: null, datasourceId: world.peer }),
+          fields: [col("orders"), col("quantity", { join: "j" })],
+        }),
+      );
+      expect.soft(await read(combined)).toEqual([orders, [50, 60]]);
+      const file = await download(joined);
+      expect.soft(file.trim().split("\r\n").slice(1)).toEqual(["1,8,120", "2,12,180"]);
+      const guest = await published(joined);
+      expect.soft(await guest()).toMatchObject({ data: [rid, returns, orders] });
+      if (!pivot.pivot) throw Error("Missing pivot");
+      const parts = await pivotFor(joined, {
+        ...pivot,
+        pivot: {
+          ...pivot.pivot,
+          aggregates: [
+            { name: "orders", of: { kind: "column", function: "sum", column: "j__orders" } },
+          ],
+        },
+      });
+      const rows = result(await parts.rows()),
+        totals = result(await parts.totals());
+      expect(rows && resultRows(rows).map((row) => Number(row[pivotColumns.total(0)]))).toEqual(
+        orders,
+      );
+      expect(totals && Number(resultRows(totals)[0]?.[pivotColumns.total(0)])).toBe(300);
+    }, 60_000);
+
     it("checks a builder at public review, in a mailed CSV and in each pivot part", async (ctx) => {
       const source = world.sources.get(engine);
       if (!source) return ctx.skip(`No ${engine} server`);
@@ -710,69 +975,109 @@ for (const engine of [
             expect.stringContaining('d0."orders"'),
             calls[0],
           ]);
-        } finally {
-          spy.mockRestore();
-          lease.release();
-        }
-      });
-    }
-    const reads = ["by place", "by name"];
-    // A repeated name cannot be saved as a pair on a source with named JSON rows.
-    if (engine !== "influxdb") reads.push("repeated name");
-    for (const read of reads) {
-      it(`refuses a change between description and execution (${read})`, async (ctx) => {
-        const legacy = read === "by place";
-        const source = world.sources.get(engine);
-        if (!source) return ctx.skip();
-        const { id, replace } = source;
-        await replace(base);
-        const text = read === "repeated name" ? "SELECT *, rid AS rid FROM activity" : select;
-        const sql = await save("Nightly", native(id, text));
-        const original = await runResult(world.admin, runRoutes.question, ask(sql));
-        if (legacy) {
-          const resultColumns = original.columns.map(
-            ({ reportedName: _, encoding: _e, ...c }) => c,
-          );
-          await world.server.services.db
-            .update(questions)
-            .set({ resultColumns })
-            .where(eq(questions.id, sql));
-        }
-        const key = read === "repeated name" ? (original.columns[0]?.name ?? "") : "orders";
-        const total = await save("Orders", built(id, sql, sum(key)));
-        expect(result(await run(total))?.data).toEqual([[read === "repeated name" ? 3 : 300]]);
-        const lease = await world.server.services.connections.lease(id);
-        const real = lease.connection.run.bind(lease.connection);
-        const calls: string[] = [];
-        const spy = vi.spyOn(lease.connection, "run").mockImplementation(async (req, opts) => {
-          calls.push(String(req.text));
-          if (calls.length === 2)
-            await replace(
-              engine === "influxdb"
-                ? legacy
-                  ? { aaa: returns, rid, returns: orders }
-                  : { aaa: returns, ...base }
-                : { returns, rid, orders },
-            );
-          return real(req, opts);
-        });
-        try {
-          const got = await run(total);
-          expect(failure(got) ?? result(got)?.data).toMatchObject({
-            code: "invalid-query",
-            message: expect.stringMatching(/Nightly.*changed while.*Run .*again/),
-            details: { questionId: sql },
-          });
-          expect(calls).toEqual([
-            expect.stringContaining(text),
-            expect.stringMatching(/^WITH .*activity/s),
-            calls[0],
+          await replace({ ...base, orders: [9007199254740993n, 2n] });
+          expect(result(await run(question))?.data).toEqual([["9007199254740995"]]);
+          const rows = await save("Orders", built(id, sql, { fields: [col("orders")] }));
+          expect((await download(rows)).trim().split("\r\n")).toEqual([
+            "orders",
+            "9007199254740993",
+            "2",
           ]);
         } finally {
           spy.mockRestore();
           lease.release();
         }
       });
+    }
+    const reads = ["legacy", "reported"];
+    // A repeated name cannot be saved as a pair on a source with named JSON rows.
+    if (engine !== "influxdb") reads.push("repeated name");
+    for (const read of reads) {
+      const repeated = read === "repeated name";
+      const changes = repeated ? ["before"] : ["before", "after", "undo"];
+      if (engine === "influxdb" && read === "legacy") changes.push("missing");
+      for (const when of changes) {
+        const title =
+          when === "missing"
+            ? "refuses a name removed only during execution"
+            : when === "undo"
+              ? "reads by name during a change undone before verification"
+              : `refuses a change ${when} execution`;
+        it(`${title} (${read})`, async (ctx) => {
+          const legacy = read === "legacy";
+          const source = world.sources.get(engine);
+          if (!source) return ctx.skip();
+          const { id, replace } = source;
+          await replace(base);
+          const text = repeated ? "SELECT *, rid AS rid FROM activity" : select;
+          const sql = await save("Nightly", native(id, text));
+          const original = await runResult(world.admin, runRoutes.question, ask(sql));
+          if (legacy) {
+            const resultColumns = original.columns.map(
+              ({ reportedName: _, encoding: _e, ...c }) => c,
+            );
+            await world.server.services.db
+              .update(questions)
+              .set({ resultColumns })
+              .where(eq(questions.id, sql));
+          }
+          const key = repeated ? (original.columns[0]?.name ?? "") : "orders";
+          const total = await save("Orders", built(id, sql, sum(key)));
+          expect(result(await run(total))?.data).toEqual([[repeated ? 3 : 300]]);
+          const lease = await world.server.services.connections.lease(id);
+          const real = lease.connection.run.bind(lease.connection);
+          const calls: string[] = [];
+          const spy = vi.spyOn(lease.connection, "run").mockImplementation(async (req, opts) => {
+            calls.push(String(req.text));
+            // InfluxDB sorts fields by name. Move orders down one place
+            // while keeping both its name and the number of columns.
+            const moved: Activity =
+              when === "missing"
+                ? { aaa: returns, rid, returns: orders }
+                : engine === "influxdb"
+                  ? { aaa: returns, orders, rid }
+                  : { rid, returns, orders };
+            if (calls.length === 2 && when !== "after") await replace(moved);
+            if (calls.length === 3 && when !== "before")
+              await replace(when === "undo" || when === "missing" ? base : moved);
+            return real(req, opts);
+          });
+          try {
+            const got = await run(total);
+            if (when === "missing") {
+              expect(failure(got)?.code).toBe("query-failed");
+            } else if (when === "undo") {
+              expect(result(got)?.data ?? failure(got)).toEqual([[300]]);
+            } else
+              expect(failure(got) ?? result(got)?.data).toMatchObject({
+                code: "invalid-query",
+                message: expect.stringMatching(/Nightly.*changed while.*Run .*again/),
+                details: { questionId: sql },
+              });
+            expect(calls).toEqual([
+              expect.stringContaining(text),
+              expect.stringMatching(/^WITH .*activity/s),
+              calls[0],
+            ]);
+            const first = spy.mock.calls[0]?.[1];
+            for (const [, options] of spy.mock.calls) {
+              expect(options.runId).toBe(first?.runId);
+              expect(options.place).toBe(first?.place);
+              expect(options.signal).toBe(first?.signal);
+            }
+            if (!repeated) {
+              expect(calls[1]).toContain(world.quote(engine, "orders"));
+              const stored = await world.admin.ok(questionRoutes.get, { params: { id: sql } });
+              expect(stored.resultColumns.find((c) => c.name === "orders")?.reportedName).toBe(
+                legacy ? undefined : "orders",
+              );
+            }
+          } finally {
+            spy.mockRestore();
+            lease.release();
+          }
+        });
+      }
     }
   });
 }

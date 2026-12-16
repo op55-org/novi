@@ -1133,15 +1133,28 @@ covers. What most often needs care:
   cannot safely rename the outputs (`canPosition`). An engine that adds
   a qualifier to the second output of a repeated name needs
   `unqualifiedName` to recover the possible original spelling.
+  The compiler reserves aliases across all the embedded SQL, folding
+  case and applying `key`. It accounts for SQL Unicode escapes and, when
+  `identifierBackslash` is set, hex escapes in quoted identifiers.
+  Use the alias fragment passed to `describe`
+  for any derived table it needs. A driver must preserve the statement's
+  scope when planning it.
   `describe` must give the original column names in order, including
   duplicates, and the same base and database types as an ordinary run,
   without reading result rows. Preserve the rendered bindings. A driver
   that already plans each statement to learn its columns may take
   `describeOnly` and stop there. The pipeline compares full descriptions
-  before and after running. Declare `compatible` only for database types
-  of one base type that compute and decode alike. If expressions have
-  no declared type, provide `checkValue` to check the value at its first
-  use in SQL. Bind the expected kind and identify the source and column
+  before and after running. A saved display label without a recorded
+  name must match the description in its place. The compiler quotes it
+  by name if unique. Blank or repeated outputs need a checked column
+  list. Positional keys retire when their layout changes or the SQL is
+  edited. They stay reserved for the life of the question. Drivers return
+  the source labels exactly, regardless of reserved keys.
+  Declare `compatible` only for database types
+  of one base type that compute and decode alike. If a type is unknown
+  or unenforced, provide `checkValue` to check the value at its first
+  use in SQL. It receives the database type too, so it can pass through
+  values that need no check. Bind the expected kind and identify the source and column
   by compiler indices. Check the engine's own `names` in the compiler
   tests and exercise changed names and kinds in the server's table of
   paths (`sql-columns-engines.test.ts`).

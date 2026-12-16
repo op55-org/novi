@@ -474,6 +474,60 @@ describe("a view changed under saved SQL", () => {
     expect((await get(sql)).resultColumns[0]?.baseType).toBe("string");
   });
 
+  it("refuses text in a declared numeric SQL column before a sum can count its leading digits", async () => {
+    const db = new DatabaseSync(world.samplePath);
+    try {
+      db.exec(`CREATE TABLE quantities (whole INTEGER, approx REAL, price DECIMAL);
+        INSERT INTO quantities VALUES (120, 120, 120), (180, 180, 180)`);
+      for (const field of ["whole", "approx", "price"]) {
+        const id = await save(
+          "Quantities",
+          world.native(`SELECT ${field} AS orders FROM quantities`),
+        );
+        await run(id);
+        const report = await total(id);
+        expect(Number(resultRows(await run(report))[0]?.total)).toBe(300);
+        const update = db.prepare(`UPDATE quantities SET ${field} = ? WHERE rowid = 2`);
+        update.run(180.5);
+        if (field === "whole") {
+          expect(
+            await runError(world.clients.viewer, runRoutes.question, ask(report)),
+          ).toMatchObject({
+            code: "invalid-query",
+            message: expect.stringMatching(/orders.*now a floating-point number/),
+          });
+        } else {
+          const exact = await runResult(world.clients.viewer, runRoutes.question, ask(report));
+          expect(Number(resultRows(exact)[0]?.total)).toBe(300.5);
+        }
+        update.run("7 units");
+        expect(await runError(world.clients.viewer, runRoutes.question, ask(report))).toMatchObject(
+          {
+            code: "invalid-query",
+            message: expect.stringMatching(/Quantities.*orders.*now text/),
+            details: { questionId: id },
+          },
+        );
+        const response = await rawRequest(
+          world.server,
+          world.clients.viewer,
+          runRoutes.downloadQuestion,
+          {
+            params: { id: report },
+            body: { revision: 1, format: "csv" },
+          },
+        );
+        expect.soft(response.status, field).toBe(422);
+        expect
+          .soft(await response.text(), field)
+          .toMatch(/invalid-query.*Quantities.*orders.*now text/);
+      }
+    } finally {
+      db.exec("DROP TABLE IF EXISTS quantities");
+      db.close();
+    }
+  });
+
   it("refuses a late change of kind, including a value beyond the first batch", async () => {
     replace(
       "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2001) SELECT CASE WHEN i=2001 THEN '0008' ELSE i END AS orders FROM n",

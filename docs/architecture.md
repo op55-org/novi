@@ -1037,17 +1037,36 @@ their place and a digest of the ordered names. Their display labels
 stay readable. A real name shaped like an internal name
 (`__novi_` and 64 hexadecimal digits) gets a separate key. A saved
 pair such as `id` and `id_2` for two outputs called `id` keeps working
-by place while the ordered names hold. Once they change, Novi reserves
-the displaced keys by digest on the first remembered column. Even if
-a real `id_2` appears later it cannot inherit a reference to the second
-`id`. Affected references show as missing in the builder. Run the SQL
-question, give the outputs distinct aliases and select them again.
+by place while the ordered names and the SQL hold. A changed layout
+or a SQL edit retires keys that depended on position. Even if a real
+`id_2` appears later it gets a separate key and keeps its display label.
+Affected references show as missing in the builder. Run the SQL question,
+give the outputs distinct aliases and select them again.
+
+Retired names stay reserved for the life of the question. Each costs a
+digest on its first remembered column. While the columns are unknown,
+`result_columns` holds only a version and the digests. Editing, restoring
+and rerunning preserve these reservations. A public copy cannot reassign
+one either. Reclaiming a name would require checking every saved reference,
+including cards, filters, reports, public copies and restorable revisions,
+against concurrent edits.
 
 Changing the SQL clears its columns. A question built on one whose
 columns are unknown asks the person to run the SQL first. Clients never
 write columns. A structured question's stored columns are `describe()`'s,
 refreshed the same way when a sync changed its tables. Runs never read
 them.
+
+Each embedded statement must read the same tables it reads on its own.
+A common table expression can hide a database table in a later part
+of the statement, and on some engines even in its own definition.
+The compiler checks every rendered SQL fragment and every unqualified
+table read by the builder, including the ASCII names that Unicode and
+hex escapes can spell in quoted identifiers. If a short alias can occur there, it chooses
+the first unused prefix for the whole statement, including the aliases
+in descriptions. The choice depends only on the SQL and identifiers.
+The combining engine sees only loaded inputs. No SQL text from a
+question runs where the combining engine's input names are in scope.
 
 A question built on SQL selects just the outputs it reads, including
 those used by filters, joins, groups and sorts. The compiler quotes each
@@ -1081,9 +1100,11 @@ even unused duplicates can prevent the engine from reading the rows.
   name that shadows a requested one (SQLite and DuckDB), the compiler
   gives the common table expression a column list in the order just
   described. Only the positions found by name get the requested aliases.
-- A used blank or repeated name, or one stored without `reportedName`,
-  requires all the names in the same order, and an engine that can read
-  them by place. InfluxDB reports duplicates when describing SQL but
+- For columns saved without `reportedName`, the description must match
+  all the saved display labels in order. The statement reads a unique
+  label by name even then. This check writes nothing back.
+- A used blank or repeated name requires all the names in the same order
+  and an engine that can read them by place. InfluxDB reports duplicates when describing SQL but
   cannot read two values by the same key in one result row.
 - For every used output the base type and database type must match.
   PostgreSQL's `int2`, `int4` and `int8` can stand for one another, as
@@ -1092,10 +1113,11 @@ even unused duplicates can prevent the engine from reading the rows.
   The SQLite driver steps a prepared zero-row read of `sqlite_schema`
   before each statement. This refreshes even a view that reads no table
   and can otherwise keep its cached definition. SQLite expressions
-  without a declared type give no kind at zero rows. A scalar checks
-  each value the outer query uses before the engine can coerce it.
-  Missing values pass and a whole number can be read as a floating-point
-  number.
+  without a declared type give no kind at zero rows, and even columns
+  declared numeric can hold text. For both, a scalar checks each value
+  the outer query uses before the engine can coerce it. Missing values
+  pass. Whole numbers can stand for floating-point numbers, and a
+  decimal column may store whole or floating-point numbers.
 - The two descriptions must match in full, including unused outputs.
   None of the connection interfaces promises one database snapshot
   across these requests. A change made and undone between checks can
@@ -3017,9 +3039,13 @@ as running the same question, card, or query is. Most stream directly
 from the driver. When a final SQL column check is needed, batches wait
 encrypted in a private temporary file, unlinked before its first write.
 Each batch is bound to the download and its place in the file. Only
-after the check passes are the batches read back, one at a time. This
-needs temporary storage up to the size of the serialized rows plus
-encryption overhead and delays the first byte. In the web app a
+after the check passes are the batches read back, one at a time. The
+download holds its place until the file closes, including on refusal,
+cancellation or shutdown. The driver byte budget and a hard limit of
+1 GiB on the sealed file both apply. Exceeding either refuses the
+checked download before the first byte. See
+[temporary storage for downloads](running.md#temporary-storage-for-downloads).
+In the web app a
 dashboard's card and the question page offer the same "Download up to 1,000,000 rows" menu (CSV,
 JSON lines), its number the server's download limit as the instance's
 settings say it (`GET /api/v1/settings`, `limits.downloadRows`), and a
@@ -3030,9 +3056,12 @@ and a card's names the dashboard's and its question's; the server
 refuses it with `conflict` when one has changed, so what is downloaded
 is what was on screen.
 
-- `format` is `csv` (RFC 4180, UTF-8 with a byte order mark, headed by
-  display names) or `jsonl` (one object per row, keyed by column names).
-  The file is named after the question, or the card's title.
+- `format` is `csv` (RFC 4180, UTF-8 with a byte order mark) or `jsonl`
+  (one object per row). CSV headings, including a report's attachment,
+  and JSON keys use the labels on screen. Repeated labels take the
+  first available suffix starting at `_2`, reserving all the original
+  labels first. For example, `x, x, x_2` becomes `x, x_3, x_2`.
+  The file is named after the question or the card's title.
 - A table that reads on and that a person sorted downloads in the order on
   screen: the route takes its `sort` (and for SQL its answer's
   `sealedColumns`), and the file lists every row as the table's windows
@@ -3047,7 +3076,9 @@ is what was on screen.
 - Limits of their own: 1,000,000 rows (`NOVI_DOWNLOAD_MAX_ROWS`), about
   1 GB read, and 30 minutes (`NOVI_DOWNLOAD_TIMEOUT_SECONDS`) from its
   start to its client's reading of its last byte, not counting its waits
-  for a turn. The file ends at the row or byte limit, and before a row of
+  for a turn. The driver is asked for one extra row. A report can attach
+  a file ending exactly at the row limit if there are no more rows.
+  A direct stream ends at the row or byte limit, and before a row of
   more than 64 MB, which is never taken in: no value is made into text
   longer than the runtime can hold. A download holds a
   place of the download class at its data source (and its person's) until

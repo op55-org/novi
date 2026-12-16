@@ -11,6 +11,7 @@ import {
 } from "@novi/core";
 import { hasValue, sameExpr } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
+import type { StoredColumns } from "../db/result-columns.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { runQuery } from "../pipeline/run.ts";
 import { scopeFor } from "../pipeline/scope.ts";
@@ -20,7 +21,7 @@ import type { Services } from "../services.ts";
 export type NativeOutputs = Map<string, { query: NativeQuery; columns: QueryColumn[] }>;
 
 class Observe extends Error {
-  queries = new Map<string, { query: NativeQuery; name: string; keys: QueryColumn[] }>();
+  queries = new Map<string, { query: NativeQuery; name: string; keys: StoredColumns }>();
 }
 
 /** Only questions included in the authorized candidate can ask for a reading. */
@@ -28,6 +29,7 @@ export function requestOutputs(
   questions: Map<string, Publication["questions"][number]>,
   inputs: Map<string, Parameter[]>,
   values: PublicPreview["reviewValues"],
+  reviewKeys: ReadonlyMap<string, StoredColumns>,
   observed?: NativeOutputs,
 ) {
   const needed = new Observe();
@@ -41,7 +43,7 @@ export function requestOutputs(
     const parameters = inputs.get(id) ?? [];
     if (parameters.length) reviewInputs.push({ id, name, parameters });
     if (query.type === "native" && !sameExpr(observed?.get(id)?.query, query))
-      needed.queries.set(id, { query, name, keys: resultColumns });
+      needed.queries.set(id, { query, name, keys: reviewKeys.get(id) ?? resultColumns });
   }
   if (
     reviewInputs.some(({ id, parameters }) =>
@@ -73,7 +75,7 @@ async function observe(
   services: Services,
   subject: UserSubject,
   query: NativeQuery,
-  reviewKeys: readonly QueryColumn[],
+  reviewKeys: StoredColumns,
   signal: AbortSignal,
   values: ParameterValues,
 ): Promise<Observation> {

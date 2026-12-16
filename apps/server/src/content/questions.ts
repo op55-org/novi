@@ -33,9 +33,11 @@ import { authorizeQuery, canChangeQuery, canSeeData, queryAccess } from "../acce
 import { inIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
+import { knownColumns } from "../db/result-columns.ts";
 import { dataSources, questions, users } from "../db/schema.ts";
 import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
+import { columnsAfterEdit } from "../pipeline/native-names.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { requireWritableCollection } from "./collections.ts";
@@ -157,7 +159,7 @@ export async function describeQuestion(
     datasourceId: row.query.datasourceId,
     query: row.query,
     visualization: row.visualization,
-    resultColumns: row.resultColumns,
+    resultColumns: knownColumns(row.resultColumns),
     revision: row.revision,
     archived: isTrashed(facts.trash),
     createdBy: row.createdBy ? (names.get(row.createdBy) ?? null) : null,
@@ -634,7 +636,7 @@ export async function updateQuestion(
               ...reads,
               queryType: sent.type,
               datasourceId: sent.datasourceId,
-              resultColumns: described ?? [],
+              resultColumns: columnsAfterEdit(current, described),
             }
           : {}),
         ...(fields.visualization !== undefined ? { visualization: fields.visualization } : {}),

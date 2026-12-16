@@ -136,7 +136,8 @@ describe("a published dashboard built on saved SQL", () => {
       (columns ?? []).map(({ reportedName: _, ...column }) => column);
     const [link] = await db.select().from(publicLinks).where(eq(publicLinks.id, linkId));
     const [saved] = await db.select().from(questions).where(eq(questions.id, params.id));
-    if (!link || !saved) throw new Error("Missing the link or its SQL question");
+    if (!link || !saved || !Array.isArray(saved.resultColumns))
+      throw new Error("Missing the link or its SQL question");
     await db
       .update(publicLinks)
       .set({
@@ -153,7 +154,7 @@ describe("a published dashboard built on saved SQL", () => {
       .update(questions)
       .set({ resultColumns: unnamed(saved.resultColumns) })
       .where(eq(questions.id, params.id));
-    // By place is right while the places stand.
+    // The first description must match the saved display labels.
     expect(await guest()).toMatchObject({ data: [[300]] });
     world.server.clock.advance(61_000);
     view("SELECT returns, orders FROM daily");

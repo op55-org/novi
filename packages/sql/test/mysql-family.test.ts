@@ -16,6 +16,7 @@ import {
   mariadb,
   mysql,
   param,
+  raw,
   renderNative,
   sql,
   tryCompile,
@@ -57,7 +58,7 @@ forEachEngine(
         const { dialect } = engine;
         const fragment = sql`SELECT ${param(10, "integer")} AS x, ${param(20, "integer")} AS x
           FROM (SELECT 1 LIMIT 1) AS t /* LIMIT ? */ LIMIT ${param(1, "number")}`;
-        const { text, params } = dialect.nativeColumns.describe(fragment, dialect);
+        const { text, params } = dialect.nativeColumns.describe(fragment, dialect, raw("d0"));
         expect(text).toMatch(/LIMIT 1\) AS t .*\nLIMIT 0$/);
         expect(params).toEqual([10, 20]);
         expect(await engine.names(text, params)).toEqual(["x", "x"]);

@@ -307,8 +307,30 @@ UTF-8. A shortened message says it was cut and gives its original size
 in bytes. Only someone allowed to write native queries on a source may
 see the database's own query error.
 
-A download's file ends before a row of more than 64 MB, as it does at its
-limit of rows or bytes.
+### Temporary storage for downloads
+
+A download ends at its row limit or before a row larger than 64 MB.
+Direct streams also end at their byte limit. A download built on a SQL
+question that needs a final column check waits in a private file in the
+server's system temporary directory (Node's `os.tmpdir()`, usually
+`$TMPDIR` or `/tmp` on Unix). This includes emailed CSVs. Novi removes
+the directory entry before writing encrypted batches. The space stays
+in use until the file closes, even though no name is visible. It closes
+on completion, a failed check, cancellation or server shutdown.
+
+Allow **1 GiB per concurrent checked download**, including serialization
+and encryption overhead, plus filesystem overhead. A source allows
+downloads and maintenance together up to its statement limit less a
+quarter rounded down (reserve at least one place when the limit is two
+or more). A limit of 16 can therefore use up to 12 GiB, and a limit of
+one up to 1 GiB. Add the allowances for all active sources. There is no
+separate total disk quota. Servers share those places for a live source.
+For a synced copy allow that space on each server.
+
+Exceeding the byte limit refuses a checked download before the file
+starts and asks the person to choose fewer rows or columns. If temporary
+storage fills up, Novi asks them to try a smaller download or have an
+administrator check temporary storage.
 
 ### Engine hosts
 

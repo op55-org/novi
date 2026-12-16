@@ -3,6 +3,7 @@ import { sameExpr } from "@novi/query";
 import type { AccessChecker } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { Executor } from "../db/database.ts";
+import { knownColumns, reservations } from "../db/result-columns.ts";
 import { publishedColumns } from "../pipeline/native-names.ts";
 import { digestOf } from "../pipeline/readings.ts";
 import { QueryScope, type StoredQuestion } from "../pipeline/scope.ts";
@@ -64,15 +65,25 @@ export class PublishedScope extends QueryScope {
       if (
         live &&
         sameExpr(row.query, live.row.query) &&
+        Array.isArray(live.row.resultColumns) &&
         live.row.resultColumns.length &&
         this.#copy.version === 2 &&
         this.#copy.remembered[id] !== digestOf(live.row.resultColumns)
       ) {
         row.resultColumns = publishedColumns(
-          row.resultColumns,
+          knownColumns(row.resultColumns),
           live.row.resultColumns,
           this.confirmed(id),
         );
+      }
+      // A copy can outlive an edit of the live SQL. Even then it must not
+      // give a retired key to another output of the published statement.
+      if (live) {
+        const retired = new Set(reservations(live.row.resultColumns));
+        if (retired.size)
+          row.resultColumns = knownColumns(row.resultColumns).filter(
+            (c) => !retired.has(digestOf(c.name)),
+          );
       }
     }
     return { row, trashed: false };
