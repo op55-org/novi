@@ -84,11 +84,54 @@ function audience(review: UploadReview, impact: UploadImpact) {
   return [visible, linkHelp(impact.links)].filter(Boolean).join(" ");
 }
 
-/**
- * Names and counts are already limited to what the sender may see. A table
- * hundreds of questions use names a few of each kind and counts the rest,
- * so the decision stays on the screen; "Show all" names every one.
- */
+type NameList = { title: string; items: string[] };
+const PAGE_SIZE = 20;
+
+function Names({ title, items }: NameList) {
+  const [page, setPage] = useState(0);
+  const start = page * PAGE_SIZE;
+  const rows = items.slice(start, start + PAGE_SIZE);
+  return (
+    <div className="upload-names">
+      <strong>{title}</strong>
+      <ul aria-label={title}>
+        {rows.map((item, i) => (
+          <li key={start + i}>{item}</li>
+        ))}
+      </ul>
+      {items.length > PAGE_SIZE ? (
+        <div className="upload-controls">
+          <Button
+            size="compact"
+            aria-label={t("Previous · {title}", { title })}
+            disabled={!start}
+            onClick={() => setPage(page - 1)}
+          >
+            {t("Previous")}
+          </Button>
+          <span aria-live="polite">
+            {t("{from}–{to} of {total}", {
+              from: start + 1,
+              to: start + rows.length,
+              total: items.length,
+            })}
+          </span>
+          <Button
+            size="compact"
+            aria-label={t("Next · {title}", { title })}
+            disabled={start + rows.length >= items.length}
+            onClick={() => setPage(page + 1)}
+          >
+            {t("Next")}
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Keep the confirmation short. Only the lists below it are paged, never
+ * the record of uses sent back with the confirmation. */
 export function Impact({
   impact,
   showsAudience = false,
@@ -100,177 +143,147 @@ export function Impact({
   const list = new Intl.ListFormat(locale());
   const { links, possibleSql, readers } = impact;
   const names = links?.columns;
-  const readerCount = (readers?.names.length ?? 0) + (readers?.others ?? 0);
-  const lists = [
-    impact.columns,
-    impact.names,
-    impact.filters,
-    impact.policies,
-    impact.metadata,
-    links?.references ?? [],
-    readers?.names ?? [],
-    ...Object.values(names ?? {}),
-  ];
-  const renamed = links?.exposures?.filter(
-    ({ field, outputs, calculated }) => calculated || outputs.some((name) => name !== field),
-  );
-  const long =
-    Boolean(
-      links?.losses?.length ||
-        renamed?.length ||
-        possibleSql?.names.length ||
-        readers?.others ||
-        impact.others,
-    ) || lists.some((names) => names.length > NAMES_SHOWN);
-  const some = (names: string[]) =>
-    list.format(
-      all || names.length <= NAMES_SHOWN
-        ? names
-        : [
-            ...names.slice(0, NAMES_SHOWN),
-            t("{count} more", { count: names.length - NAMES_SHOWN }),
-          ],
-    );
-  const describe = (addresses: { count: number; references: string[] }) =>
-    addresses.references.length ? some(addresses.references) : String(addresses.count);
-  const sqlCount = (possibleSql?.names.length ?? 0) + (possibleSql?.others ?? 0);
+  const details: NameList[] = [];
+  const describe = (title: string, items: string[], count = items.length, countOnly = false) => {
+    if (!count) return null;
+    if (!countOnly && items.length && items.length <= NAMES_SHOWN)
+      return t("{title} · {names}.", { title, names: list.format(items) });
+    if (items.length) details.push({ title, items });
+    return t("{title} · {count}.", { title, count });
+  };
+  const addresses = (title: string, group?: { count: number; references: string[] }) =>
+    group && describe(title, group.references, group.count);
+  const columns = (title: string, fields: string[]) => {
+    if (fields.length <= NAMES_SHOWN) return list.format(fields);
+    details.push({ title, items: fields });
+    return t("{count} columns", { count: fields.length });
+  };
   const messages = [
     names?.shown.length
       ? t(
           "Links can show values from {columns}, even if you give the name to a different column.",
-          { columns: some(names.shown) },
+          {
+            columns: columns(t("Values links can show"), names.shown),
+          },
         )
       : null,
-    names?.used?.length ? t("Linked results use {columns}.", { columns: some(names.used) }) : null,
-    names?.choices?.length
-      ? t("Visitors can see values from {columns} in a filter.", { columns: some(names.choices) })
-      : null,
-    all && renamed?.length
-      ? renamed
-          .map(({ field, reference, outputs, calculated }) =>
-            t(
-              calculated
-                ? "{link} uses {field} to calculate {columns}."
-                : "{link} can show {field} as {columns}.",
-              {
-                link: reference,
-                field,
-                columns: some(outputs),
-              },
-            ),
-          )
-          .join(" ")
-      : null,
-    names?.possible?.length
-      ? t("Links may show values from {columns}, even under a different name.", {
-          columns: some(names.possible),
+    names?.used?.length
+      ? t("Linked results use {columns}.", {
+          columns: columns(t("Fields used by results"), names.used),
         })
       : null,
+    names?.choices?.length
+      ? t("Visitors can see values from {columns} in a filter.", {
+          columns: columns(t("Filter choices"), names.choices),
+        })
+      : null,
+    names?.gone.length
+      ? t("Links will lose {columns}.", {
+          columns: columns(t("Fields links will lose"), names.gone),
+        })
+      : null,
+    addresses(t("Public links that will show fewer columns"), links?.fewer),
+    addresses(t("Links where questions cannot be shown"), links?.broken),
+    addresses(t("Links with filters that will stop applying"), links?.filters),
+    describe(t("Questions and dashboards that may stop working"), impact.names),
+    describe(t("Dashboard filters that will stop applying"), impact.filters),
+    describe(t("Check row policies"), impact.policies),
+    describe(t("Check data model settings"), impact.metadata),
+    describe(t("Columns added, changed or removed"), impact.columns),
     names?.private.length
       ? names.private.length === 1
         ? t("The name {columns} stays private until the links are published again.", {
-            columns: some(names.private),
+            columns: list.format(names.private),
           })
-        : t("The names {columns} stay private until the links are published again.", {
-            columns: some(names.private),
+        : t("{columns} stay private until the links are published again.", {
+            columns: columns(t("Private columns"), names.private),
           })
       : null,
-    names?.gone.length ? t("Links will lose {columns}.", { columns: some(names.gone) }) : null,
+    links?.atRisk?.count || impact.sqlAtRisk ? t("SQL may stop answering.") : null,
+    addresses(t("Links at risk"), links?.atRisk),
+    addresses(t("An added column matches an approved SQL name"), links?.collisions),
+    addresses(t("SQL mentions a removed name"), links?.missingSql),
     names?.possibleGone?.length
-      ? t("SQL links may lose {columns}.", { columns: some(names.possibleGone) })
-      : null,
-    links?.fewer?.count
-      ? t("Public links that will show fewer columns · {links}.", { links: describe(links.fewer) })
-      : null,
-    all && links?.losses?.length
-      ? links.losses
-          .map((entry) =>
-            t("{link} loses {columns}.", { link: entry.reference, columns: some(entry.columns) }),
-          )
-          .join(" ")
-      : null,
-    links?.broken.count
-      ? t("Some questions cannot be shown with these columns. Affected links · {links}.", {
-          links: describe(links.broken),
+      ? t("SQL links may lose {columns}.", {
+          columns: columns(t("Fields SQL links may lose"), names.possibleGone),
         })
       : null,
-    links?.atRisk?.count
-      ? t("SQL may stop answering. Links at risk · {links}.", { links: describe(links.atRisk) })
-      : impact.sqlAtRisk
-        ? t("SQL may stop answering.")
-        : null,
-    links?.collisions?.count
-      ? t("An added column matches an approved SQL name · {links}.", {
-          links: describe(links.collisions),
-        })
-      : null,
-    links?.missingSql?.count
-      ? t("SQL mentions a removed name · {links}.", { links: describe(links.missingSql) })
-      : null,
-    links?.filters.count
-      ? t("Public links with filters that will stop applying: {links}.", {
-          links: describe(links.filters),
+    names?.possible?.length
+      ? t("Links may show values from {columns}, even under a different name.", {
+          columns: columns(t("Values links may show"), names.possible),
         })
       : null,
     links && (links.references.length || !showsAudience) && !links.uncertain.count
-      ? t("Public links · {links}.", { links: describe(links) })
-      : null,
-    links?.direct?.count && links.uncertain.count
-      ? t("Links that read or name this table · {links}.", { links: describe(links.direct) })
+      ? addresses(t("Public links"), links)
       : null,
     links?.uncertain.count
-      ? t("SQL may read this table on these links · {links}.", {
-          links: describe(links.uncertain),
-        })
+      ? addresses(t("Links that read or name this table"), links.direct)
       : null,
+    addresses(t("SQL may read this table on these links"), links?.uncertain),
     !showsAudience ? linkHelp(links) : null,
-    readers && readerCount
-      ? [
-          t("Questions and cards that read or name this table · {count}.", { count: readerCount }),
-          readers.names.length ? some(readers.names) + "." : null,
-        ]
-          .filter(Boolean)
-          .join(" ")
+    readers
+      ? describe(
+          t("Questions and cards that read or name this table"),
+          readers.names,
+          readers.names.length + readers.others,
+          true,
+        )
       : null,
-    possibleSql && sqlCount
-      ? [
-          t("Questions and cards that may read it through SQL · {count}.", { count: sqlCount }),
-          all && possibleSql.names.length ? some(possibleSql.names) + "." : null,
-        ]
-          .filter(Boolean)
-          .join(" ")
+    possibleSql
+      ? describe(
+          t("Questions and cards that may read it through SQL"),
+          possibleSql.names,
+          possibleSql.names.length + possibleSql.others,
+          true,
+        )
       : null,
-    impact.columns.length
-      ? t("Columns added, changed or removed: {columns}.", { columns: some(impact.columns) })
-      : null,
-    impact.names.length
-      ? t("Questions and dashboards that may stop working: {uses}.", { uses: some(impact.names) })
-      : null,
-    impact.filters.length
-      ? t("Dashboard filters that will stop applying: {uses}.", { uses: some(impact.filters) })
-      : null,
-    impact.policies.length
-      ? t("Check row policies for {groups}.", { groups: some(impact.policies) })
-      : null,
-    impact.metadata.length
-      ? t("Check data model settings for {fields}.", { fields: some(impact.metadata) })
-      : null,
-    impact.others ? t("Some affected uses are hidden.") : null,
     all && readers?.others
       ? t("Hidden questions and cards · {count}.", { count: readers.others })
       : null,
-    all && impact.others ? t("Other affected uses · {count}.", { count: impact.others }) : null,
+    impact.others ? t("Other affected uses · {count}.", { count: impact.others }) : null,
   ].filter(Boolean);
+  const mappings =
+    all &&
+    links?.exposures?.flatMap(({ reference, field, calculated, outputs }) =>
+      outputs
+        .filter((output) => calculated || field !== output)
+        .map((output) =>
+          calculated
+            ? t("{link} uses {field} to calculate {output}.", { link: reference, field, output })
+            : t("{link} can show {field} as {output}.", { link: reference, field, output }),
+        ),
+    );
+  if (mappings && mappings.length) details.push({ title: t("Linked outputs"), items: mappings });
+  if (all && links?.losses?.length)
+    details.push({
+      title: t("Lost outputs"),
+      items: links.losses.flatMap(({ reference, columns }) =>
+        columns.map((column) => t("{link} loses {column}.", { link: reference, column })),
+      ),
+    });
   return messages.length ? (
-    <Notice
-      action={
-        long ? (
-          <Button onClick={() => setAll(!all)}>{all ? t("Show less") : t("Show all")}</Button>
-        ) : undefined
-      }
-    >
-      {messages.join(" ")}
-    </Notice>
+    <>
+      <Notice
+        action={
+          details.length ||
+          readers?.others ||
+          links?.losses?.length ||
+          links?.exposures?.some(
+            ({ field, outputs, calculated }) =>
+              calculated || outputs.some((name) => name !== field),
+          ) ? (
+            <Button aria-expanded={all} onClick={() => setAll(!all)}>
+              {all ? t("Show less") : t("Show all")}
+            </Button>
+          ) : undefined
+        }
+      >
+        {messages.join(" ")}
+      </Notice>
+      {all
+        ? details.map((group) => <Names key={`${impact.signature}-${group.title}`} {...group} />)
+        : null}
+    </>
   ) : null;
 }
 

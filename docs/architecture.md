@@ -2450,6 +2450,8 @@ rows keeps the schema.
   no field. Link managers see references, output names and losses per
   address. Other senders see counts and the file's own column names.
   Tell them once, with the audience, who can identify the links.
+  Put losses before possible SQL readers. Page long lists of names
+  separately from the summary. Confirmation covers every page.
   Returning or reusing a name can show its values immediately under
   another name or in a filter. The person replacing the rows confirms
   that choice. If another missing field prevents tracing a question or

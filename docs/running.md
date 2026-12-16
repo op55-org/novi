@@ -1107,8 +1107,8 @@ the file, its audience is a possibility. Any column change can stop SQL
 from answering. Even an added column can make a name ambiguous in a
 join, change one side of a union, or repeat an approved name when
 `SELECT *` expands alongside an alias. File previews flag matching and
-removed names without running SQL. Use **Show all** for the names you
-can see. Check the SQL in **Share**. If a reader
+removed names without running SQL. Use **Show all** to check the names you
+can see. For long lists, use **Next** and **Previous** to read 20 at a time. Check the SQL in **Share**. If a reader
 changes, preview the file again before confirming.
 
 Give each record as many fields as the heading. Novi accepts one

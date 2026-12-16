@@ -600,22 +600,46 @@ it("removes only the revision and uses the sender confirmed", async () => {
   expect(api.wire.callsTo("DELETE", /uploaded-tables/)).toHaveLength(2);
 });
 
-it("names a few of many affected items, counts the rest, and names them all when asked", async () => {
+it("keeps four hundred names in a paged list below concrete losses and sends every use", async () => {
   const api = new Files(),
     user = userEvent.setup();
-  const names = Array.from({ length: 40 }, (_, i) => `Question ${i + 1}`);
-  api.table = { ...api.table, impact: { ...impact, names, filters: ["Sales · Total · Region"] } };
-  openApp("/upload?table=" + api.table.id, api);
+  const names = Array.from({ length: 400 }, (_, i) => `Question ${i + 1}`);
+  api.table = {
+    ...api.table,
+    impact: {
+      ...impact,
+      names,
+      filters: ["Sales · Total · Region"],
+      possibleSql: { names: ["Maybe"], others: 0 },
+    },
+  };
+  openApp(`/upload?table=${api.table.id}`, api);
   await user.click(await button("Remove table"));
   const notice = await screen.findByText(/may stop working/);
-  expect(notice.textContent).toBe(
-    "Questions and dashboards that may stop working: Question 1, Question 2, Question 3, Question 4, Question 5, Question 6, and 34 more. Dashboard filters that will stop applying: Sales · Total · Region.",
-  );
+  const summary = notice.textContent ?? "";
+  expect.soft(summary).toContain("400");
+  expect
+    .soft(summary.indexOf("Sales · Total · Region"))
+    .toBeLessThan(summary.indexOf("may read it through SQL"));
   await user.click(await button("Show all"));
-  expect(notice.textContent).toContain("Question 39, and Question 40.");
-  expect(notice.textContent).not.toContain("more.");
+  expect.soft(notice.textContent?.length).toBeLessThan(400);
+  const title = "Questions and dashboards that may stop working";
+  const list = screen.getByRole("list", { name: title });
+  const items = () =>
+    within(list)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent);
+  const all = [];
+  for (let page = 0; page < 20; page++) {
+    if (page) await user.click(await button(`Next · ${title}`));
+    expect(items()).toHaveLength(20);
+    all.push(...items());
+  }
+  expect(all).toEqual(names);
+  await user.click(await button(`Previous · ${title}`));
+  expect(items()[0]).toBe("Question 361");
   await user.click(await button("Show less"));
-  expect(notice.textContent).toContain("Question 6, and 34 more.");
+  expect(screen.queryByRole("list", { name: title })).toBeNull();
   // The removal still carries every use the server named, not only those on the screen.
   await user.click(await button("Remove table"));
   await waitFor(() => expect(api.status.stage).toBe("reading"));
@@ -919,11 +943,12 @@ it.each([true, false])(
     expect.soft(notice.textContent).not.toContain("SQL 1");
     await user.click(await button("Show all"));
     if (manager) {
-      expect(notice.textContent).toContain("SQL 8");
-      expect(notice.textContent).toContain("L0000001 can show qty as routes__qty");
-      expect(notice.textContent).toContain("L0000001 uses onlycount to calculate records");
+      expect(screen.getByText("SQL 8")).toBeTruthy();
+      expect(document.body.textContent).toContain("L0000001 can show qty as routes__qty");
+      expect(document.body.textContent).toContain("L0000001 uses onlycount to calculate records");
     } else {
-      expect(notice.textContent).not.toMatch(/routes__qty|records|L000000|SQL 1/);
+      expect(document.body.textContent).not.toMatch(/routes__qty|records|L000000|SQL 1/);
+      expect(notice.textContent).not.toContain("Some affected uses are hidden");
       expect(notice.textContent).toContain("Hidden questions and cards · 1");
       expect(notice.textContent).toContain("Other affected uses · 3");
     }
