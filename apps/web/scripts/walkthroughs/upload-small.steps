@@ -13,9 +13,10 @@
   eval=(() => { const height = matchMedia("(pointer: coarse)").matches ? 44 : 24; for (const arrow of document.querySelectorAll(".ui-select__scroll")) if (arrow.getBoundingClientRect().height !== height) throw Error("Unexpected scroll arrow height for this pointer."); })()
   press=Home
   wait=200
-  eval=(() => { const arrow = document.querySelector(".ui-select__viewport + .ui-select__scroll"); arrow.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" })); })()
-  wait=900
-  eval=(() => { const list = document.querySelector(".ui-select__viewport"); if (!(list.scrollTop && list.scrollTop + list.clientHeight >= list.scrollHeight - 1)) throw Error("Holding the scroll arrow must reach the last option."); })()
+  hold=.ui-select__viewport + .ui-select__scroll::900
+  eval=(() => { const list = document.querySelector(".ui-select__viewport"); if (!(list?.scrollTop && list.scrollTop + list.clientHeight >= list.scrollHeight - 1)) throw Error("Holding the scroll arrow must reach the last option without selecting it."); })()
+  hold=.ui-select__scroll:has(+ .ui-select__viewport)::900
+  eval=(() => { const list = document.querySelector(".ui-select__viewport"); if (list?.scrollTop !== 0 || list.querySelector('[data-state=checked]').textContent !== "Whole number") throw Error("Releasing the up arrow must keep the selected type."); })()
   press=Home
   click=role=option[name="Decimal"]
   expect=role=button[name="Create table"]

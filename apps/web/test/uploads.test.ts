@@ -316,6 +316,61 @@ it("drops a name on Escape, cancels stale previews, and discards the reservation
   app.unmount();
   await waitFor(() => expect(api.exists).toBe(false));
 });
+it.each(["down", "up"])(
+  "holding and releasing the %s arrow leaves the type and preview alone until a tap",
+  async (direction) => {
+    const api = new Files();
+    const user = userEvent.setup();
+    openApp("/upload", api);
+    await choose();
+    const select = await screen.findByRole("combobox", { name: "Type of City" });
+    await user.click(select);
+    const down = direction === "down";
+    if (!down) {
+      await user.click(await screen.findByRole("option", { name: "Whole number" }));
+      await screen.findByText(/won’t read/);
+      await user.click(select);
+    }
+    const count = down ? 1 : 2;
+    const list = await screen.findByRole("listbox");
+    const viewport = list.querySelector<HTMLElement>(".ui-select__viewport");
+    if (!viewport) throw Error("Missing list");
+    const edge = down ? "Date and time with zone" : "Text";
+    const option = screen.getByRole("option", { name: edge });
+    Object.defineProperties(viewport, {
+      scrollHeight: { value: 396 },
+      clientHeight: { value: 308 },
+    });
+    Object.defineProperty(
+      screen.getByRole("option", { name: down ? "Text" : "Whole number" }),
+      "offsetHeight",
+      { value: 44 },
+    );
+    viewport.scrollTop = down ? 0 : 88;
+    fireEvent.scroll(viewport);
+    const arrow = list.querySelector(".ui-select__scroll");
+    if (!arrow) throw Error("Missing arrow");
+    const touch = { pointerId: 3, pointerType: "touch" };
+    fireEvent.pointerDown(arrow, touch);
+    await waitFor(() =>
+      expect(down ? viewport.scrollTop >= 88 : viewport.scrollTop <= 0).toBe(true),
+    );
+    fireEvent.scroll(viewport);
+    expect(arrow.isConnected).toBe(false);
+    fireEvent.pointerUp(option, touch);
+    fireEvent.click(option, { detail: 1 });
+    expect.soft(select.textContent).toBe(down ? "Text" : "Whole number");
+    expect.soft(api.wire.callsTo("POST", /preview$/)).toHaveLength(count);
+    expect(list.isConnected).toBe(true);
+    const next = screen.getByRole("option", { name: edge });
+    fireEvent.pointerDown(next, { ...touch, pointerId: 4 });
+    fireEvent.pointerUp(next, { ...touch, pointerId: 4 });
+    fireEvent.click(next, { detail: 1 });
+    await waitFor(() => expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(count + 1));
+    expect(select.textContent).toBe(edge);
+  },
+);
+
 it("requires explicit consent for missing values and sends the chosen reading once", async () => {
   const api = new Files();
   const user = userEvent.setup();
@@ -483,16 +538,14 @@ it("gives a removal its own receipt while another file is ready", async () => {
   });
   const receipt = uploadRoutes.remove.response.parse(await removal.json());
   expect.soft(receipt.id).not.toBe(id);
-  expect
-    .soft(receipt)
-    .toMatchObject({
-      stage: "reading",
-      size: 0,
-      received: 0,
-      parts: [],
-      name: api.table.name,
-      fileName: "",
-    });
+  expect.soft(receipt).toMatchObject({
+    stage: "reading",
+    size: 0,
+    received: 0,
+    parts: [],
+    name: api.table.name,
+    fileName: "",
+  });
   expect(await (await api.fetch(path)).json()).toEqual(before);
 });
 

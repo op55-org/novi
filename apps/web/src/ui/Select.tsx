@@ -3,17 +3,11 @@ import "./input.css";
 import "./Select.css";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { Select as Primitive } from "radix-ui";
-import type { PointerEvent, ReactNode } from "react";
+import { type PointerEvent, type ReactNode, useRef } from "react";
 import { cx } from "./cx.ts";
 import { useFieldControl } from "./Field.tsx";
 import { useFloatingContainer } from "./floating.tsx";
 import { styleNonce } from "./styleNonce.ts";
-
-// Mounting the opposite arrow brings the focused option back into view.
-// Touch starts without the pointer move that normally hands focus to the list.
-function focusList(event: PointerEvent<HTMLDivElement>) {
-  event.currentTarget.closest<HTMLElement>('[role="listbox"]')?.focus({ preventScroll: true });
-}
 
 export interface SelectOption {
   value: string;
@@ -70,6 +64,19 @@ export function Select({
 }: SelectProps) {
   const field = useFieldControl({ id, "aria-describedby": describedBy, invalid, required });
   const container = useFloatingContainer();
+  // At the end of the list the arrow unmounts under a held pointer.
+  // The option beneath can then receive both the release and its click.
+  const scrolling = useRef(false);
+  function resetGesture() {
+    scrolling.current = false;
+  }
+  // Mounting the opposite arrow brings the focused option back into view.
+  // Touch starts without the pointer move that normally hands focus to the list.
+  function focusList(event: PointerEvent<HTMLDivElement>) {
+    scrolling.current = true;
+    event.currentTarget.closest<HTMLElement>('[role="listbox"]')?.focus({ preventScroll: true });
+  }
+
   return (
     <Primitive.Root
       value={value ?? undefined}
@@ -92,6 +99,16 @@ export function Select({
       <Primitive.Portal container={container}>
         <Primitive.Content
           className="ui-floating ui-select__content"
+          onPointerDownCapture={resetGesture}
+          onKeyDownCapture={resetGesture}
+          onPointerCancel={resetGesture}
+          onPointerUpCapture={(event) => {
+            if (scrolling.current) event.stopPropagation();
+          }}
+          onClickCapture={(event) => {
+            if (scrolling.current && event.detail) event.stopPropagation();
+            resetGesture();
+          }}
           position="popper"
           sideOffset={4}
           collisionPadding={8}
