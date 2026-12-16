@@ -1,8 +1,10 @@
 import {
   call,
   col,
+  dashboardRoutes,
   type JoinSource,
   type NativeQuery,
+  newId,
   pivotColumns,
   publicLinkRoutes,
   type Query,
@@ -958,6 +960,137 @@ for (const engine of [
         }
       }, 60_000);
     }
+    if (engine === "postgres" || engine === "clickhouse") {
+      it("uses two descriptions per distinct card over a single named SQL column", async (ctx) => {
+        const source = world.sources.get(engine);
+        if (!source) return ctx.skip();
+        const { id, replace } = source;
+        await replace(base);
+        const sql = await save("Activity", native(id, select));
+        await runResult(world.admin, runRoutes.question, ask(sql));
+        const board = await world.admin.ok(dashboardRoutes.create, {
+          body: { collectionId: ROOT_COLLECTION_ID, name: "Sales" },
+        });
+        const cards = [];
+        for (let i = 0; i < 20; i++) {
+          const questionId = await save(
+            "Orders",
+            built(id, sql, {
+              ...sum("orders"),
+              filters: [call(">", [col("rid"), { type: "literal", value: -i }])],
+            }),
+          );
+          cards.push({
+            id: newId(),
+            kind: "question" as const,
+            questionId,
+            tabId: null,
+            x: 0,
+            y: 4 * i,
+            w: 4,
+            h: 4,
+          });
+        }
+        await world.admin.ok(dashboardRoutes.save, {
+          params: { id: board.id },
+          body: {
+            name: "Sales",
+            revision: board.revision,
+            description: null,
+            tabs: [],
+            parameters: [],
+            cards,
+          },
+        });
+        await withActivityStatements(id, async (sent) => {
+          const events = await runEvents(world.admin, runRoutes.dashboard, {
+            params: { id: board.id },
+            body: { cardIds: cards.map((c) => c.id), fresh: true },
+          });
+          expect(events.filter((e) => e.type === "error")).toEqual([]);
+          expect(events.filter((e) => e.type === "result").map((e) => e.result.data)).toEqual(
+            Array.from({ length: 20 }, () => [[300]]),
+          );
+          const calls = sent();
+          expect(calls.filter((text) => text.startsWith("WITH "))).toHaveLength(20);
+          expect(calls.filter((text) => !text.startsWith("WITH "))).toHaveLength(40);
+        });
+      }, 60_000);
+    }
+    it("reads a unique measure by name beside used and unused repeats", async (ctx) => {
+      const source = world.sources.get(engine);
+      if (!source) return ctx.skip();
+      const { id, replace } = source;
+      const suffix = engine === "sqlite" ? "orders:1" : engine === "duckdb" ? "orders_1" : null;
+      for (const mode of ["mixed", "unused", "suffix"]) {
+        if (mode === "suffix" && !suffix) continue;
+        const label = mode === "suffix" && suffix ? suffix : "orders";
+        const first = { rid, [label]: orders, returns };
+        const moved = { rid, returns, [label]: orders };
+        await replace(first);
+        const sql = await save(
+          "Activity",
+          native(id, "SELECT *, rid AS category, rid AS category FROM activity"),
+        );
+        const own = await run(sql);
+        if (engine === "influxdb") {
+          expect(failure(own)?.code).toBe("query-failed");
+          return;
+        }
+        const category = result(own)?.columns.find((c) => c.reportedName === "category")?.name;
+        if (!category) throw Error("Missing category");
+        const mixed = mode === "mixed";
+        const aggregates = [
+          { name: "sales", displayName: "Sales", expr: call("sum", [col(label)]) },
+        ];
+        if (mixed)
+          aggregates.push({
+            name: "other",
+            displayName: "Other",
+            expr: call("sum", [col(category)]),
+          });
+        const report = await save("Totals", built(id, sql, { aggregations: aggregates }));
+        const lease = await world.server.services.connections.lease(id);
+        const real = lease.connection.run.bind(lease.connection);
+        let step = 0;
+        const spy = vi.spyOn(lease.connection, "run").mockImplementation(async (req, opts) => {
+          step++;
+          // An upload replaces the connection as well as the table.
+          if (engine !== "upload") {
+            if (step === 2) await replace(moved);
+            if (step === 3) await replace(first);
+          }
+          return real(req, opts);
+        });
+        try {
+          const events = await run(report);
+          const calls = spy.mock.calls.map(([req]) => String(req.text));
+          step = 0;
+          const file = await rawRequest(world.server, world.admin, runRoutes.downloadQuestion, {
+            params: { id: report },
+            body: { revision: 1, format: "csv" },
+          });
+          const csv = await file.text();
+          if (engine === "mariadb") {
+            expect.soft(failure(events)?.message, mode).toMatch(/distinct names/i);
+            expect.soft(calls, mode).toHaveLength(1);
+            expect.soft(file.status).toBe(422);
+            expect.soft(csv).toMatch(/distinct names/i);
+          } else {
+            expect
+              .soft(result(events)?.data ?? failure(events), mode)
+              .toEqual(mixed ? [[300], [3]] : [[300]]);
+            expect.soft(file.status).toBe(200);
+            expect.soft(csv, mode).toBe(mixed ? "Sales,Other\r\n300,3\r\n" : "Sales\r\n300\r\n");
+            expect.soft(calls).toHaveLength(3);
+            expect.soft(calls[1], mode).toContain(world.quote(engine, label));
+          }
+        } finally {
+          spy.mockRestore();
+          lease.release();
+        }
+      }
+    }, 60_000);
     if (engine === "upload") return;
     if (engine === "postgres" || engine === "pglite") {
       it("keeps an integer when its database type widens from int4 to int8", async (ctx) => {
