@@ -118,6 +118,7 @@ async function check(engine: Engine, readings: Reading[]) {
 
 forEachEngine(({ engines, descriptor: { types: t, keys }, it }) => {
   it("matches only values shown by each configured time reader on both sides", async () => {
+    const [day, clock, instant] = keys.blankCalendar ?? [null, null, null];
     const [s, ms] = keys.blankEpoch ?? [null, null];
     const extra: Reading[] = [];
     if (keys.visibleLargeEpoch) {
@@ -143,22 +144,22 @@ forEachEngine(({ engines, descriptor: { types: t, keys }, it }) => {
         ],
         ["seconds_count", "integer", t.bigint, "epoch-seconds", s, 1700000000, 1700000001],
         ["ms_count", "integer", t.bigint, "epoch-ms", ms, 1700000000000, 1700000000123],
-        ["a_day", "date", t.date, "date", null, "2025-01-02", "2025-01-03"],
+        ["a_day", "date", t.date, "date", day, "2025-01-02", "2025-01-03"],
         [
           "a_clock",
           "datetime",
-          t.local,
+          keys.clockType ?? t.local,
           "local",
-          null,
+          clock,
           "2025-01-02 00:00:00",
           "2025-01-03 10:00:00",
         ],
         [
           "a_time",
           "datetime",
-          t.instant,
+          keys.clockType ?? t.instant,
           "instant",
-          null,
+          instant,
           "2025-01-02 00:00:00",
           "2025-01-03 10:00:00",
         ],

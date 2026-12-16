@@ -1407,6 +1407,9 @@ label in both directions, including malformed text, an out-of-range
 number and each storage choice on the same physical type. The shared
 `key-readers.test.ts` exercises each descriptor. Supply `keys.blankEpoch`
 where non-null counts can produce a blank, in seconds and milliseconds.
+Use `keys.blankCalendar` for missing days, local times and instants the
+source can store. If the usual text fixture is not a time key, supply
+its declared type in `keys.clockType`.
 Set `keys.visibleLargeEpoch` if the engine returns a visible time even
 for counts beyond the result calendar. Adjacent counts must match only
 themselves, even when the engine displays the same time for both.

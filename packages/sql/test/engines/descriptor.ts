@@ -35,6 +35,10 @@ export interface EngineDescriptor {
   keys: {
     /** Non-null whole counts (seconds, milliseconds) the reader shows as missing, where representable. */
     blankEpoch?: [SqlParam, SqlParam];
+    /** A day, local time and instant that can be stored but read as missing. */
+    blankCalendar?: [SqlParam, SqlParam, SqlParam];
+    /** The physical time type where the general text fixture is not a key. */
+    clockType?: string;
     /** Whole counts beyond the result clock that the engine still displays as a time. */
     visibleLargeEpoch?: [number, number];
     /** The spelling the connector's catalog query reports, by column name. */
