@@ -23,6 +23,7 @@ import {
 import { type Clock, systemClock } from "../platform/clock.ts";
 import type { Logger } from "../platform/logger.ts";
 import type { SecretBox } from "../platform/secret-box.ts";
+import type { StopStep } from "../platform/stopping.ts";
 import { type EngineRun, SourceHosts } from "./engine-hosts.ts";
 import { copyNotFound } from "./sync-folder.ts";
 
@@ -115,7 +116,7 @@ export interface ConnectionManager {
    */
   service(options?: { onRequest?: () => void }): SyncedContext;
   /** Closes every pool at once. */
-  closeAll(): Promise<void>;
+  closeAll(step?: StopStep): Promise<void>;
 }
 
 /** The key secrets of data sources are sealed under: `{ entity: "datasource", id, field }`. */
@@ -483,9 +484,19 @@ export function createConnectionManager(deps: {
         serverCredentials: deps.synced?.serverCredentials === true,
       };
     },
-    async closeAll() {
+    async closeAll(step) {
       const ids = new Set([...current.keys(), ...retiring.keys()]);
-      await Promise.all([...ids].flatMap((id) => poolsOf(id).map((pool) => close(pool))));
+      const pending = new Set([...ids].flatMap((id) => poolsOf(id)));
+      step?.(() =>
+        Array.from(
+          pending,
+          (pool) =>
+            `data source ${pool.datasourceId} pool ${pool.generation} copy ${pool.copyGeneration}`,
+        ),
+      );
+      await Promise.all(
+        Array.from(pending, (pool) => close(pool).finally(() => pending.delete(pool))),
+      );
       for (const source of hosts.values()) source.close();
       hosts.clear();
     },

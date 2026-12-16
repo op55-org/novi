@@ -19,6 +19,7 @@ import {
   openDownload,
   type RunEnvironment,
   type RunSpec,
+  startingRun,
 } from "./run.ts";
 import { bytePieces, QUEUE_BYTES } from "./stream.ts";
 
@@ -404,7 +405,7 @@ export async function downloadQuestion(
   format: DownloadFormat,
   sorted: DownloadSort = {},
 ): Promise<Response> {
-  // What is read of the application database before the run is read in a turn of the person's.
+  env = startingRun(env);
   const name = await inTurn(env, async () => {
     await requireQuestionAt(
       env,
@@ -490,7 +491,7 @@ export async function downloadCard(
   format: DownloadFormat,
   sorted: DownloadSort = {},
 ): Promise<Response> {
-  // What is read of the application database before the run is read in a turn of the person's.
+  env = startingRun(env);
   const { spec, name } = await inTurn(env, async () => {
     const dashboard = await visibleDashboard(env, dashboardId);
     if (dashboard.revision !== revisions.dashboard) {

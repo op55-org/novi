@@ -18,7 +18,7 @@ import { DATABASE_LIMITS } from "./limits.ts";
  */
 
 /** The channels servers signal on. */
-export const SIGNAL_CHANNELS = ["novi_shares", "novi_executions"] as const;
+export const SIGNAL_CHANNELS = ["novi_shares", "novi_executions", "novi_limits"] as const;
 export type SignalChannel = (typeof SIGNAL_CHANNELS)[number];
 
 export interface Signals {

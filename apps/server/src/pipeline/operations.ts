@@ -22,6 +22,7 @@ import {
   type RunEnvironment,
   type RunSpec,
   runHeld,
+  startingRun,
   takeTurn,
 } from "./run.ts";
 import { errorEvent, type RunStream } from "./stream.ts";
@@ -63,20 +64,18 @@ async function runOne(
   await stream.emit(
     key === undefined ? { type: "started", runId } : { type: "started", runId, key },
   );
-  stream.state(slot, "waiting");
+
   try {
     const held = await runHeld(
       { ...env, progress: (state) => stream.state(slot, state) },
       { ...spec, runId },
     );
     try {
-      stream.state(slot, null);
       await stream.result(held.result, key, held.questionRevision ?? undefined);
     } finally {
       held.release();
     }
   } catch (error) {
-    stream.state(slot, null);
     await stream.emit(errorEvent(error, key));
   }
 }
@@ -297,10 +296,11 @@ async function runDraftCards(
       return;
     }
     // The card is judged in the turn its run then prepares in, so judging is part of its preparing.
+    const run = startingRun(env);
     let turn: Turn;
     let wires: CardWiring[];
     try {
-      turn = await takeTurn(env, "card");
+      turn = await takeTurn(run, "card");
     } catch (error) {
       await stream.emit(errorEvent(error, cardId));
       return;
@@ -316,7 +316,7 @@ async function runDraftCards(
     const common = { dashboardId, wiring, values, fresh: choices.fresh };
     try {
       await runOne(
-        { ...env, turn },
+        { ...run, turn },
         stream,
         card.query
           ? {

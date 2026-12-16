@@ -14,6 +14,7 @@ import { DEFAULT_WEB_DIST } from "./http/web.ts";
 import { ensureSetupLink, recoveryLink } from "./identity/accounts.ts";
 import { createLogger, type Logger } from "./platform/logger.ts";
 import { createSecretBox } from "./platform/secret-box.ts";
+import { reportingStop } from "./platform/stopping.ts";
 import { openRuntime, type Runtime } from "./runtime.ts";
 import { fileFailure, listenFailure, StartError, saysEnough, startStep } from "./starting.ts";
 
@@ -257,12 +258,16 @@ async function runServer(
     // 1. Runs and downloads are cancelled, so their streams end; new ones are refused.
     novi.cancel();
     // 2. No new connections; open ones close as their streams end, idle ones at once.
-    await closeListener(server, CLOSE_LISTENER_MS);
-    // 3. What it holds for the other servers: its claims, its places once its statements
-    // have ended, and its row.
-    await novi.close();
-    await signals?.close();
-    await runtime.close();
+    await reportingStop(logger, async (step) => {
+      step("HTTP listener");
+      await closeListener(server, CLOSE_LISTENER_MS);
+      // 3. What it holds for the other servers: its claims, its places once its statements
+      // have ended, and its row.
+      await novi.close(step);
+      step("PostgreSQL notification listener");
+      await signals?.close();
+      await runtime.close(step);
+    });
     logger.info("Novi stopped.", { durationMs: Math.round(performance.now() - began) });
     if (novi.services.pipeline.stops.open > 0) {
       logger.warn(

@@ -44,6 +44,30 @@ function busyUntil(until: number): void {
 }
 
 describe("a refusal of room", () => {
+  it("charges successful growth before the next wait for room", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+    const memory = new ResultMemory(100, 15_000, 10);
+    const busy = await memory.reserve("busy", 90, never);
+    const budget = new WaitBudget(1000);
+    const room = new ServerRoom(makings(memory, "reader", { budget }));
+    try {
+      expect(room.first()).toBe(true);
+      const first = room.ask(20);
+      await vi.advanceTimersByTimeAsync(800);
+      busy.shrink(80);
+      await first;
+      expect(budget.left).toBe(200);
+      const second = expect(room.ask(30)).rejects.toMatchObject({ why: "waited" });
+      await vi.advanceTimersByTimeAsync(201);
+      busy.release();
+      await second;
+    } finally {
+      room.release();
+      busy.release();
+      vi.useRealTimers();
+    }
+  });
+
   it("is a standstill's when a standstill chooses it after its run's deadline, before its wait's own end", async () => {
     const memory = new ResultMemory(100, 600_000, 10);
     const older = await holding(memory, "bo", 30);
