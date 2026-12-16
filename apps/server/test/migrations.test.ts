@@ -121,6 +121,32 @@ async function postgresBefore(url: string, tag: string | null) {
   return { url: target.toString(), query };
 }
 
+it("breaks an in-flight comparison against an old layout without losing its columns", async () => {
+  const { client, upgrade } = await databaseBefore("0042_question_column_reservations");
+  const saved = [{ name: "amount", displayName: "amount", baseType: "integer", kind: "raw", role: "measure" }];
+  for (const columns of [[], saved]) {
+    await client.query(
+      `INSERT INTO questions (id, collection_id, name, sort_key, query_type, query, visualization,
+         result_columns, revision, created_at, updated_at)
+       VALUES (gen_random_uuid(), $1, 'Sales', 'sales', 'native', '{}', '{}', $2::jsonb, 1, now(), now())`,
+      [ROOT_COLLECTION_ID, JSON.stringify(columns)],
+    );
+  }
+  await upgrade();
+  for (const columns of [[], saved]) {
+    const late = await client.query(
+      "UPDATE questions SET result_columns='[]' WHERE revision=1 AND result_columns=$1::jsonb RETURNING id",
+      [JSON.stringify(columns)],
+    );
+    expect(late.rows).toEqual([]);
+  }
+  const { rows } = await client.query("SELECT result_columns FROM questions");
+  expect(rows.map((r) => r.result_columns)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ columns: [], pending: false }),
+    expect.objectContaining({ columns: saved, pending: false }),
+  ]));
+});
+
 describe("encryption saved before verified was every engine's default", () => {
   it("keeps the choice each source was saved with", async () => {
     const { client, upgrade } = await databaseBefore("0010_saved_tls");

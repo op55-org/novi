@@ -20,8 +20,10 @@ vi.mock("node:fs", async (original) => {
         !String(args[0]).endsWith("/meta/_journal.json")
       )
         return value;
-      const journal = JSON.parse(value) as { entries: { idx: number }[] };
-      journal.entries = journal.entries.filter((e) => e.idx < 42);
+      const journal = JSON.parse(value) as { entries: { tag: string }[] };
+      const fence = journal.entries.findIndex((e) => e.tag === "0042_question_column_reservations");
+      if (fence < 1) throw Error("Missing migration for question column reservations");
+      journal.entries = journal.entries.slice(0, fence);
       return JSON.stringify(journal);
     },
   };
