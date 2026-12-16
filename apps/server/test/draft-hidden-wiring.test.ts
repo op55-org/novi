@@ -18,7 +18,15 @@ import {
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { authorizeWire } from "../src/access/query-access.ts";
-import { dashboardCards, dashboards, queryExecutions } from "../src/db/schema.ts";
+import {
+  auditEvents,
+  dashboardCards,
+  dashboards,
+  dashboardTabs,
+  queryExecutions,
+  questions,
+  revisions,
+} from "../src/db/schema.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { buildSampleWorld, rawRunEvents, type SampleWorld } from "./support/sample-world.ts";
 import type { TestClient } from "./support/server.ts";
@@ -353,17 +361,42 @@ describe("a stored filter, by someone who may not see every card", () => {
       })),
     };
   };
-  /** What is stored of a dashboard: its filters, and its card's wiring. */
-  const stored = async (on: { dashboardId: string; cardId: string }) => {
-    const [board] = await world.server.services.db
-      .select({ parameters: dashboards.parameters, revision: dashboards.revision })
-      .from(dashboards)
-      .where(eq(dashboards.id, on.dashboardId));
-    const [card] = await world.server.services.db
-      .select({ wiring: dashboardCards.wiring })
-      .from(dashboardCards)
-      .where(eq(dashboardCards.id, on.cardId));
-    return { parameters: board?.parameters, wiring: card?.wiring };
+  /** The whole stored dashboard, revision history and both kinds of Activity record. */
+  const stored = async ({ dashboardId: id }: { dashboardId: string }) => {
+    const db = world.server.services.db;
+    return {
+      dashboard: await db.select().from(dashboards).where(eq(dashboards.id, id)),
+      tabs: await db
+        .select()
+        .from(dashboardTabs)
+        .where(eq(dashboardTabs.dashboardId, id))
+        .orderBy(dashboardTabs.id),
+      cards: await db
+        .select()
+        .from(dashboardCards)
+        .where(eq(dashboardCards.dashboardId, id))
+        .orderBy(dashboardCards.id),
+      questions: await db
+        .select()
+        .from(questions)
+        .where(eq(questions.dashboardId, id))
+        .orderBy(questions.id),
+      revisions: await db
+        .select()
+        .from(revisions)
+        .where(eq(revisions.entityId, id))
+        .orderBy(revisions.id),
+      events: await db
+        .select()
+        .from(auditEvents)
+        .where(eq(auditEvents.entityId, id))
+        .orderBy(auditEvents.id),
+      executions: await db
+        .select()
+        .from(queryExecutions)
+        .where(eq(queryExecutions.dashboardId, id))
+        .orderBy(queryExecutions.id),
+    };
   };
   /** A save's answer and what it left, the dashboard's own ids named alike. */
   const saved = async (on: { dashboardId: string; cardId: string }, parameters: Parameter[]) => {
@@ -373,16 +406,16 @@ describe("a stored filter, by someone who may not see every card", () => {
       params: { id: on.dashboardId },
       body: await document(on, parameters),
     });
+    expect(await stored(on)).toEqual(before);
     return {
       status: result.status,
       error: result.status === 200 ? null : result.body,
       judged: judged.mock.calls.length,
-      unchanged: JSON.stringify(await stored(on)) === JSON.stringify(before),
     };
   };
   /** A draft run's answer, with the filter as the draft has it, the card sent without wiring. */
   const ran = async (on: { dashboardId: string; cardId: string }, parameters: Parameter[]) => {
-    const before = (await recorded(on.dashboardId)).length;
+    const before = await stored(on);
     judged.mockClear();
     const events = await rawRunEvents(who, runRoutes.dashboard, {
       params: { id: on.dashboardId },
@@ -394,12 +427,12 @@ describe("a stored filter, by someone who may not see every card", () => {
         },
       },
     });
+    expect(await stored(on)).toEqual(before);
     return {
       events: events
         .filter((event) => event.type !== "heartbeat")
         .map((event) => (event.type === "error" ? { error: event.error } : { type: event.type })),
       judged: judged.mock.calls.length,
-      recorded: (await recorded(on.dashboardId)).length - before,
     };
   };
 
@@ -416,7 +449,6 @@ describe("a stored filter, by someone who may not see every card", () => {
         status: 403,
         error: { error: { code: "forbidden", message: REFUSED, details: { parameterId: "p" } } },
         judged: 0,
-        unchanged: true,
       };
       expect(await saved(own, parameters)).toEqual(refusal);
       expect(await saved(unwired, parameters)).toEqual(refusal);
@@ -446,7 +478,7 @@ describe("a stored filter, by someone who may not see every card", () => {
           body: await document(on, [changed]),
         });
         expect(result.status).toBe(200);
-        expect((await stored(on)).wiring).toEqual(wiring);
+        expect((await stored(on)).cards[0]?.wiring).toEqual(wiring);
         // Back as it was, for the next case.
         await who.ok(dashboardRoutes.save, {
           params: { id: on.dashboardId },
@@ -464,9 +496,9 @@ describe("a stored filter, by someone who may not see every card", () => {
       body: await document(own, [filter, theirs]),
     });
     expect(result.status).toBe(200);
-    expect(await stored(own)).toEqual({
-      parameters: [filter, theirs],
-      wiring: [{ parameterId: filter.id, target: guess }],
+    expect(await stored(own)).toMatchObject({
+      dashboard: [{ parameters: [filter, theirs] }],
+      cards: [{ wiring: [{ parameterId: filter.id, target: guess }] }],
     });
     // Once stored, it is a stored filter like any other: a card they may not see may be wired to it since.
     expect(
@@ -497,7 +529,9 @@ describe("a stored filter, by someone who may not see every card", () => {
         })),
       },
     });
-    expect((await stored(own)).wiring).toEqual([{ parameterId: filter.id, target: guess }]);
+    expect((await stored(own)).cards[0]?.wiring).toEqual([
+      { parameterId: filter.id, target: guess },
+    ]);
   });
 
   it("refuses an agent's draft of it by the same rule, wired or not", async () => {
