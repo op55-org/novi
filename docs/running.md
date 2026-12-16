@@ -1093,7 +1093,8 @@ a file. Approval follows the name.
   use them under a different name, and a filter can offer them as choices
   even on a page that shows only IDs. If the question still needs
   another missing column, the values can appear when it returns.
-- A minimum, maximum, branch or fallback can show a field’s values.
+- A calculation can reveal part or all of a field. A sum over one row
+  can show the original number. A text change can keep a name readable.
   A count, condition, match or sort can use a field without showing it.
   For example, counting trips by city can show the city and use the
   trip number only for the count.

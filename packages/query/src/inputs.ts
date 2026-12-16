@@ -38,10 +38,10 @@ function trace(question?: Question) {
     if (expr.kind === "custom") return fields(query, stage, expr.definition);
     if (expr.kind === "call") {
       const unique = new Map<string, InputField>();
-      const values = expr.fn.valueArguments;
-      const returned = values === "all" ? "all" : values?.(expr);
+      const values = expr.fn.valueArguments ?? "all";
+      const returned = typeof values === "function" ? new Set(values(expr)) : values;
       for (const [index, arg] of expr.args.entries()) {
-        const pass = returned === "all" || !!returned?.includes(index);
+        const pass = returned === "all" || (returned !== "none" && returned.has(index));
         for (const field of fields(query, stage, arg)) collect(unique, field, pass);
       }
       return [...unique.values()];

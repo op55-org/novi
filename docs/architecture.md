@@ -2447,8 +2447,10 @@ rows keeps the schema.
   answer, including an empty projection, questions that lose outputs,
   and filters that stop applying. Trace each approved output's expression
   through joins, stages and saved questions to the fields it reads.
-  A function declares which arguments can supply its result unchanged.
-  A minimum, maximum, branch or fallback can return an input value.
+  Treat each argument as a possible source of visible values, even
+  through arithmetic or text changes, unless the function rules it out.
+  Literal conditions and fallbacks can rule out a branch. Keep its
+  dependencies when checking whether the question still works.
   Counts, conditions, matches, sorting and filtering use inputs without
   exposing those fields as outputs. Keep those uses distinct even when
   a calculation is the source of a filter's choices.
