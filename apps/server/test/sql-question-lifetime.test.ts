@@ -338,6 +338,60 @@ for (const engine of ["sqlite", "postgres"]) {
       await check(report, null);
     });
 
+    it("keeps an inherited name missing through an explicit selection, SQL and a restore", async () => {
+      const source = await save("Sales", native("SELECT 1 AS rid, 300 AS amount"));
+      await refresh(source);
+      const all = await save("All fields", built(source, {}));
+      const report = await total(all, "amount");
+      await check(report, 300);
+      await edit(all, built(source, { fields: [col("rid")] }));
+      expect(resultRows(await refresh(all))).toEqual([{ rid: 1 }]);
+      await check(report, null);
+      await edit(all, native("SELECT 1 AS rid, 20 AS amount"));
+      const current = await refresh(all);
+      await check(report, null);
+      const key = current.columns[1]?.name;
+      if (!key) throw Error("Missing new amount");
+      expect(key).not.toBe("amount");
+      await check(await total(all, key), 20);
+      const restore = await world.clients.admin.call(questionRoutes.restoreVersion, {
+        params: { id: all },
+        body: { revision: (await get(all)).revision, version: 1 },
+      });
+      expect(restore.status).toBe(422);
+      await check(report, null);
+    });
+
+    it("records saturation even when a builder keeps another ordinary field", async () => {
+      const sales = await save("Sales", native("SELECT 1 AS rid, 300 AS amount"));
+      const refunds = await save("Refunds", native("SELECT 1 AS rid, 20 AS amount"));
+      await refresh(sales);
+      await refresh(refunds);
+      const all = await save("All fields", built(sales, {}));
+      const report = await total(all, "amount");
+      await check(report, 300);
+      const columns = (await get(all)).resultColumns;
+      const retiredNames = Array.from({ length: 4096 }, (_, i) => i.toString(16).padStart(64, "0"));
+      const db = world.server.services.db;
+      await db.update(questions).set({
+        resultColumns: { version: 2, generation: 0, columns, pending: false, retiredNames },
+      }).where(eq(questions.id, all));
+      await edit(sales, native("SELECT 1 AS rid"));
+      await refresh(sales);
+      await refresh(all);
+      const [row] = await db.select({ stored: questions.resultColumns }).from(questions)
+        .where(eq(questions.id, all));
+      expect(row?.stored).toMatchObject({ retiredNames: null, columns: [{ name: "rid" }] });
+      expect((await get(all)).resultColumns).toEqual([]);
+      await check(report, null);
+      const replacement = await world.clients.admin.call(questionRoutes.update, {
+        params: { id: all },
+        body: { query: built(refunds, {}), revision: (await get(all)).revision },
+      });
+      expect(replacement.status).toBe(422);
+      await check(report, null);
+    });
+
     it("retires a column that disappears during a saved builder run", async () => {
       await change("rid,orders AS amount");
       const source = await save("Sales rows", native("SELECT * FROM sold"));
@@ -414,6 +468,74 @@ for (const engine of ["sqlite", "postgres"]) {
     });
   });
 }
+
+it("restores a table field to its own key but refuses the same spelling from another table", async () => {
+  const orders = { ...world.table("orders"), stages: [{ fields: [col("id"), col("status")] }] };
+  const id = await save("Orders", orders);
+  await edit(id, { ...orders, stages: [{ fields: [col("status")] }] });
+  expect((await refresh(id)).columns.map((c) => c.name)).toEqual(["status"]);
+  const changed = await world.clients.admin.call(questionRoutes.update, {
+    params: { id },
+    body: {
+      revision: (await get(id)).revision,
+      query: { ...world.table("customers"), stages: [{ fields: [col("id")] }] },
+    },
+  });
+  expect(changed.status).toBe(422);
+  await world.clients.admin.ok(questionRoutes.restoreVersion, {
+    params: { id },
+    body: { revision: (await get(id)).revision, version: 1 },
+  });
+  expect((await refresh(id)).columns.map((c) => c.name)).toEqual(["id", "status"]);
+});
+
+it.skipIf(!hasPostgres)("judges an old position by its issuing dialect on edit and restore", async () => {
+  const initial = { ...world.native("SELECT 20 AS amount"), datasourceId: remote };
+  const pair = world.native('SELECT 300 AS amount, 20 AS "AMOUNT"');
+  for (const restore of [false, true]) {
+    const id = await save("Amounts", initial);
+    await edit(id, pair);
+    const key = (await refresh(id)).columns[0]?.name;
+    if (!key) throw Error("Missing original measure");
+    expect(key).not.toBe("amount");
+    const total = (name: string, datasourceId: string) => save("Sales", {
+      ...world.table("daily"),
+      datasourceId,
+      source: { type: "question", questionId: id },
+      stages: [{ aggregations: [{ name: "sales", displayName: "Total sales", expr: call("sum", [col(name)]) }] }],
+    });
+    const report = await total(key, pair.datasourceId);
+    await check(report, 300);
+    if (restore)
+      await world.clients.admin.ok(questionRoutes.restoreVersion, {
+        params: { id },
+        body: { revision: (await get(id)).revision, version: 1 },
+      });
+    else await edit(id, initial);
+    const replacement = (await refresh(id)).columns[0]?.name;
+    if (!replacement) throw Error("Missing current measure");
+    expect(replacement).not.toBe(key);
+    await check(report, null);
+    await check(await total(replacement, remote), 20);
+  }
+});
+
+it("keeps a single name on moving between sources with the same identifier rules", async () => {
+  const { id: datasourceId } = await world.clients.admin.ok(datasourceRoutes.create, {
+    body: { name: "Other source", engine: "sqlite", settings: { path: world.samplePath }, access: "none", profiling: false },
+  });
+  await world.server.services.jobs.runDue();
+  const query = world.native("SELECT 300 AS amount");
+  const id = await save("Amounts", query);
+  await refresh(id);
+  await edit(id, world.native("SELECT 1 AS rid"));
+  await refresh(id);
+  await edit(id, query);
+  const key = (await refresh(id)).columns[0]?.name;
+  expect(key).not.toBe("amount");
+  await edit(id, { ...query, datasourceId });
+  expect((await refresh(id)).columns[0]?.name).toBe(key);
+});
 
 it("bounds the remembered state across repeated positional edits and a restore", async () => {
   const query = (n: number) =>
