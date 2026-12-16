@@ -1207,4 +1207,40 @@ describe("a click on a row read on", () => {
     expect(remoteCellClick(narrow, { rowIndex: 0, column: "amount" }, summary)).toBeUndefined();
     narrow.dispose();
   });
+
+  it("a group's click stands for its text as the answer holds it, not as the grid writes it", async () => {
+    const texts = [column("id", "integer", "f64"), column("name", "string", "string")];
+    // A null character, and the two pictures the grid writes one with.
+    const names = ["a\0b", "a␀b", "a␛b", "a␛␀b"];
+    const server = new WindowsFixture({
+      columns: texts,
+      rows: names.map((name, index) => ({ id: index + 1, name })),
+    });
+    const model = gridOver(server, texts, ["name", "id"]);
+    model.setQuery({ ...model.query, group: { by: ["name"], aggregate: [] } });
+    const rows = () => [...Array(model.rowCount).keys()];
+    await until(
+      () => model.rowCount === names.length && rows().every((at) => model.row(at).kind === "group"),
+    );
+    // The grid tells the four apart by what it writes, none of it a null character.
+    const written = rows().map((at) => {
+      const row = model.row(at);
+      return row.kind === "group" ? row.key[0] : undefined;
+    });
+    expect(new Set(written).size).toBe(names.length);
+    expect(written.some((key) => typeof key !== "string" || key.includes("\0"))).toBe(false);
+    const clicked = rows().map(
+      (rowIndex) => remoteCellClick(model, { rowIndex, column: "name" }, texts)?.values.name,
+    );
+    expect(new Set(clicked)).toEqual(new Set(names));
+    // A record of a group opened is clicked as the same text.
+    const first = model.row(0);
+    if (first.kind !== "group") throw new Error("Not a group.");
+    model.setExpanded(first.key, true);
+    await until(loaded(model, 1));
+    expect(remoteCellClick(model, { rowIndex: 1, column: "name" }, texts)?.values.name).toBe(
+      clicked[0],
+    );
+    model.dispose();
+  });
 });

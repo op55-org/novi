@@ -1227,9 +1227,11 @@ export function remoteCellClick(
   if (row.kind === "group") {
     const by = model.query.group?.by ?? [];
     for (const [level, value] of row.key.entries()) {
-      // A table groups by its columns' values only (`groupFields`).
+      // A table groups by its columns' values only (`groupFields`). The key
+      // is the text the grid writes (`visibleKey`); the click stands for
+      // the value the answer holds.
       const field = by[level];
-      if (typeof field === "string") values[field] = value;
+      if (typeof field === "string") values[field] = rawKey(value);
     }
     return { kind: "row", values };
   }
