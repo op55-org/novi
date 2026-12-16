@@ -427,6 +427,48 @@ it.each([
   server.rows.push(added);
   await expect(page(first.snapshot, offset)).rejects.toMatchObject({ code: "snapshot-expired" });
 });
+it("ends a reading before using two headings returned as the same key", async () => {
+  const { columns } = makeResult([down, across, amount], []);
+  const server = new WindowsFixture({
+    columns,
+    rows: [
+      { down: "A", across: "a", amount: 1 },
+      { down: "A", across: "a\0b", amount: 2 },
+    ],
+  });
+  const source = tableSource({
+    columns,
+    read: async (ask) => {
+      const answer = server.answer(ask);
+      if (ask.window.part === "across") answer.result.data[0] = ["a", "a"];
+      return answer;
+    },
+  });
+  await expect(
+    source.pivot?.(
+      {
+        snapshot: null,
+        offset: 0,
+        limit: 1,
+        revision: 1,
+        schemaVersion: source.schema.version,
+        query: {
+          version: 1,
+          source: "answer",
+          pivot: {
+            by: ["down"],
+            across: "across",
+            aggregate: [{ op: "sum", field: "amount", as: "amount" }],
+            totals: true,
+          },
+        },
+      },
+      new AbortController().signal,
+    ),
+  ).rejects.toMatchObject({ code: "snapshot-expired" });
+  expect(server.asked.map((a) => a.window.part)).toEqual(["across"]);
+});
+
 it("keeps a returned pivot page when the next place is too long", async () => {
   const reason = "The key is too long. Filter the table.";
   const { page } = reading(

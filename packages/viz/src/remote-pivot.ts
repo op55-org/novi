@@ -41,7 +41,7 @@ export interface PivotReading {
   records: bigint;
 }
 
-/** Every heading is present, but some records belong to none of them. */
+/** The headings overlap or leave records unaccounted for. */
 export class PivotHeadingMismatch extends GridSourceError {
   constructor() {
     super("snapshot-expired", "The headings of this pivot changed. Refresh the table.");
@@ -107,6 +107,10 @@ export async function openPivot(
       );
     after = answer.next;
   } while (more);
+  // Two keys can collapse to one label even when their counts would
+  // happen to add up. Never use that label twice as a cell parameter.
+  const across = keys.map((key) => keyOf(schema, pivot.across.column, key));
+  if (new Set(across).size !== keys.length) throw new PivotHeadingMismatch();
   const totals = (await ask({ part: "totals", keys })).result;
   const read = readRow(totals);
   const total = Number(count(read(0, names.rows)));
@@ -119,7 +123,6 @@ export async function openPivot(
     keys.length > acrossCount
   )
     changed();
-  const across = keys.map((key) => keyOf(schema, pivot.across.column, key));
   return {
     pivot,
     schema,
@@ -157,8 +160,8 @@ export function checkPivotPage(
     const members = count(read(row, names.members));
     let shown = 0n;
     for (let i = 0; i < held.keys.length; i++) shown += count(read(row, names.count(i)));
-    if (!members || shown > members) changed();
-    if (all && shown !== members) throw new PivotHeadingMismatch();
+    if (!members) changed();
+    if (shown > members || (all && shown !== members)) throw new PivotHeadingMismatch();
   }
 }
 
