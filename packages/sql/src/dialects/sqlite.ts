@@ -378,6 +378,10 @@ export const sqlite: Dialect = {
   },
   defaultTemporalStorage: "iso-text",
   nativeColumns: {
+    reference: "qualified",
+    compatible: (type) => type === "integer",
+    checkValue: (value, type, source, index) =>
+      sql`novi_checked(${value}, ${param(type, "text")}, ${raw(String(source))}, ${raw(String(index))})`,
     key: asciiName,
     synthetic: (name) => /:[0-9]+$/.test(name),
     describe: describeSelect,

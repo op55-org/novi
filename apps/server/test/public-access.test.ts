@@ -157,8 +157,8 @@ for (const database of CLUSTER_DATABASES)
       const { hooks, turns } = server(0).novi.services.pipeline;
       const arrived = opening();
       const resume = opening();
-      // Pause this question inside its preparation turn. Holding a metadata
-      // read can also block the maker's request in a PGlite transaction.
+      // Pause only this question. Holding a rebalance's metadata read
+      // would also block the maker's request on PGlite.
       hooks.add("afterAuthorize", async (view) => {
         if (view.questionId !== target.id) return;
         arrived.open();

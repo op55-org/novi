@@ -342,6 +342,9 @@ until an administrator reviews and publishes each one again.
   and tags before using any observation. An interruption requires a retry.
   SQL that fails or yields no columns prevents publication. An observation
   never edits the question or substitutes remembered columns for a failure.
+  Only the fresh result supplies names and kinds. Assign its builder keys
+  as on a signed-in rerun, so a review cannot move a saved reference to
+  another output.
   A variable shows its name, kind, field and alias when bound, type,
   operator, whether it takes multiple values, whether a value is required
   and its default. For each added
@@ -372,14 +375,24 @@ until an administrator reviews and publishes each one again.
   requests and triggers one fresh document read. Keep compatible choices
   by filter id. A failed read or another conflict waits for Reload.
   Saved queries resolve only inside the copy. Project live metadata onto
-  the approved fields before expanding builder queries, joins, filter
-  choices and inputs from other sources. SQL runs unchanged. Before
-  caching its answer, keep only the approved names as the engine reports
-  them. Refuse a repeated approved name or no matching names. These names
-  also distinguish cache entries. Check a SQL source's names before using
-  it as a derived table. A later signed-in reading of that same SQL and
-  tags may update the copy's knowledge of existing columns within this
-  limit. A visit never updates a question. A missing table can
+  approved fields before expanding builders, joins, filter choices and
+  inputs from other sources. Direct SQL runs intact and returns its
+  current kinds. Before caching or sending a result, keep only approved
+  outputs by exact reported name. Refuse an ambiguous match or no
+  matching names. On ClickHouse, adding or losing a qualified sibling
+  can move a name between joined tables, so the match is ambiguous
+  even if the name occurs once. For every SQL input, compare against
+  the names from review even after a refresh. Those names also
+  distinguish cache entries.
+  A builder on SQL starts with the columns observed at review. A later
+  signed-in run of the exact SQL and tags, even for a source in the
+  trash, can refresh kinds within those names. A shared builder key
+  must identify the same output. A changed or deleted saved query leaves
+  the published SQL and its columns in place. On a cache miss, check
+  the original SQL before and after the statement as for signed-in
+  runs. Even checked positions cannot authorize a repeated name. A
+  visitor sees only “This question cannot be shown.” on failure.
+  A visit never updates a question. A missing table can
   prevent one card from running while the others still answer.
 
 ## Queries
@@ -1018,42 +1031,123 @@ A native question's columns are known only from running it: a run of the
 saved question with no values for its tags stores them, for the revision of
 the query it ran, when they differ from those stored. Each keeps the exact
 name the driver reported (`reportedName`), even a blank or a duplicate,
-beside its unique name in Novi. A change of type in the database is known
-only when the SQL question itself runs again. Run it again without tag
-values to refresh the types. Changing the SQL clears its columns. A
-question built on one whose columns are unknown asks the person to run
-the SQL first. Clients never write columns. A structured question's
-stored columns are `describe()`'s, refreshed the same way when a sync
-changed its tables. Runs never read them.
+beside its unique name in Novi. A single reported name keeps its own
+spelling. Blank and repeated outputs get internal names derived from
+their place and a digest of the ordered names. Their display labels
+stay readable. A real name shaped like an internal name
+(`__novi_` and 64 hexadecimal digits) gets a separate key. A saved
+pair such as `id` and `id_2` for two outputs called `id` keeps working
+by place while the ordered names hold. Once they change, Novi reserves
+the displaced keys by digest on the first remembered column. Even if
+a real `id_2` appears later it cannot inherit a reference to the second
+`id`. Affected references show as missing in the builder. Run the SQL
+question, give the outputs distinct aliases and select them again.
+
+Changing the SQL clears its columns. A question built on one whose
+columns are unknown asks the person to run the SQL first. Clients never
+write columns. A structured question's stored columns are `describe()`'s,
+refreshed the same way when a sync changed its tables. Runs never read
+them.
 
 A question built on SQL selects just the outputs it reads, including
-those used by filters, joins, groups and sorts. The compiler qualifies
-and quotes each reported name before giving it an internal alias
-(`d0."orders" AS c0`). The names survive reordering, additions and
-removal of unused outputs. Selecting by name costs no extra statement.
-If binding the statement fails, the server can ask what the SQL returns
-now. A missing or ambiguous name gets a message naming the question and
-telling the person to run it again or ask its maintainer. An unrelated
-failure keeps its own error.
+those used by filters, joins, groups and sorts. The compiler quotes each
+reported name and normally qualifies it (`d0."orders" AS c0`). SQLite
+can take an unknown quoted word alone as text. ClickHouse can take a
+qualified reference as a column whose name contains the dot, so it reads
+the quoted name alone and gives it its internal alias in the enclosing
+column list, outside the scope of the other references. If a `b.orders` appears
+or disappears alongside `orders` on ClickHouse, the engine may have
+qualified one side of a join to disambiguate two outputs. Novi refuses the old
+`orders` reference even if the dot was intentional.
 
-Where a name cannot identify one output, the compiler gives the common
-table expression a column list. Examples include blank or repeated names,
-names the engine itself can make up for repeats, and stored columns
-without `reportedName`. Before trusting positions, the server asks for
-the output names without reading result rows (`describeNative`). The
-count and names in order must match, and so must the base types where
-both runs declare them. SQLite can infer an expression's type only from
-its values. Two outputs with identical names and types cannot be told
-apart this way. Give each a distinct alias in the SQL to make it safe
-to move independently. Two names an engine reads as one where Novi
-reads two fail with the engine's own error and never answer with the
-other's values: MariaDB compares column names ignoring case by its
-own tables, so a SQL question that returns both `i` and `İ`, or two
-names alike but for a final sigma, is refused there as a duplicate
-column until one is given another alias. Each check, including those
-on failure, runs once per distinct SQL question in the statement, on
-its connection and within its deadline. The graph admits at most 32
-saved questions.
+**Before and after a statement.** A cache hit serves the answer as it
+stands, without asking the source. The cache and shared execution key
+include each SQL question's ordered names, types, used places and how
+they are addressed. On a miss, the server describes each distinct SQL
+question whose outputs it needs, once before running and once after
+closing the cursor. The graph admits at most 32 saved questions. Both
+descriptions use the same rendered SQL, tags and bound values as the
+statement, on the same connection lease, inside the same authorization,
+source limit and deadline. Pivot parts, scheduled reports and their CSV
+attachments use these checks too. The descriptions ask for no result rows. Where a dialect
+replaces an outer limit with zero it drops only the bindings of the
+replaced clause. A count that reads no column needs no check unless
+even unused duplicates can prevent the engine from reading the rows.
+
+- A used name must appear exactly once, with its spelling and with no
+  other name the dialect reads as that one. Other outputs can move,
+  appear, disappear or change kind. Where duplicate outputs would make
+  the subquery fail (MariaDB and MySQL), or the engine could create a
+  name that shadows a requested one (SQLite and DuckDB), the compiler
+  gives the common table expression a column list in the order just
+  described. Only the positions found by name get the requested aliases.
+- A used blank or repeated name, or one stored without `reportedName`,
+  requires all the names in the same order, and an engine that can read
+  them by place. InfluxDB reports duplicates when describing SQL but
+  cannot read two values by the same key in one result row.
+- For every used output the base type and database type must match.
+  PostgreSQL's `int2`, `int4` and `int8` can stand for one another, as
+  can SQLite's declared integer spellings. Other differences in a
+  reported database type require a fresh run, even some widenings.
+  The SQLite driver steps a prepared zero-row read of `sqlite_schema`
+  before each statement. This refreshes even a view that reads no table
+  and can otherwise keep its cached definition. SQLite expressions
+  without a declared type give no kind at zero rows. A scalar checks
+  each value the outer query uses before the engine can coerce it.
+  Missing values pass and a whole number can be read as a floating-point
+  number.
+- The two descriptions must match in full, including unused outputs.
+  None of the connection interfaces promises one database snapshot
+  across these requests. A change made and undone between checks can
+  escape them. When a name stays and its meaning changes, the answer
+  follows the name. Two outputs with identical names and types can
+  trade places undetected. Give each a distinct alias to make moving
+  them safe.
+
+The server withholds the answer, including inputs to a question over
+several sources and downloads, until the checks pass. A person who can
+see the question gets its name, what changed
+and how to refresh it or ask its maintainer. A visitor gets only the
+ordinary refusal. A check that passes leaves an unrelated database
+failure to the usual error handling. Each request passes the run's
+source place to the engine so it can give it back while waiting for a
+host. An interruption at either check or during execution keeps the
+engine's message to run the question again.
+
+Only a run of the SQL question itself without tag values can teach
+Novi its columns. A sync reads metadata and a visit writes nothing.
+Running arbitrary saved SQL at sync time could be expensive and needs
+a person authorized to run it. Automatic refresh would need that
+person, a fresh run through the pipeline with the ordinary limits,
+an unchanged revision and remembered columns, and the same name
+reservation rules. Until then, run the saved SQL to refresh its types
+before retrying dependent dashboards.
+
+**Cost of checking one saved SQL question.** Warm median time in
+milliseconds on one machine, including driver calls and consuming every
+batch. The statement sums `orders` for two rows (120 and 180). The
+small source is `SELECT * FROM activity`. The wide one has eight nested
+inline views of 64 columns each. The innermost adds 63 expressions
+`orders + i`, and each outer view adds one to each expression, passing
+`orders` through. An engine can discard the 63 expressions in the sum
+but must determine the types of all of them for each description.
+
+| Engine | Small, statement alone | Small, both checks included | Wide, statement alone | Wide, both checks included |
+| --- | ---: | ---: | ---: | ---: |
+| SQLite | 0.256 | 0.619 | 1.053 | 3.173 |
+| DuckDB | 1.913 | 4.917 | 10.259 | 29.271 |
+| PGlite | 1.112 | 3.441 | 2.871 | 8.547 |
+| PostgreSQL | 0.843 | 2.609 | 1.909 | 5.876 |
+| MariaDB | 0.323 | 0.927 | 1.536 | 4.168 |
+| ClickHouse | 2.960 | 8.385 | 13.609 | 129.770 |
+| InfluxDB | 1.179 | 1.820 | 14.583 | 26.205 |
+
+The comparison replays the requests from a fresh builder run on its
+leased connection, with and without the two descriptions. Each pair
+alternates which runs first. After five warm-up pairs, 41 measured
+pairs all returned 300. Timings exclude HTTP, application database,
+admission and compilation in Novi. Remote round trips, source load
+and planning costs vary. Cache hits incur none of these source calls.
 
 ### Parameters
 
@@ -2875,9 +2969,14 @@ A result a limit cut carries `truncated`, and where its rows come in no
 particular order, `someRows` ([Results](#results)).
 
 **Downloads** (`pipeline/download.ts`) are authorized and filtered exactly
-as running the same question, card, or query is, and written from the
-driver as they are read. In the web app a dashboard's card and the
-question page offer the same "Download up to 1,000,000 rows" menu (CSV,
+as running the same question, card, or query is. Most stream directly
+from the driver. When a final SQL column check is needed, batches wait
+encrypted in a private temporary file, unlinked before its first write.
+Each batch is bound to the download and its place in the file. Only
+after the check passes are the batches read back, one at a time. This
+needs temporary storage up to the size of the serialized rows plus
+encryption overhead and delays the first byte. In the web app a
+dashboard's card and the question page offer the same "Download up to 1,000,000 rows" menu (CSV,
 JSON lines), its number the server's download limit as the instance's
 settings say it (`GET /api/v1/settings`, `limits.downloadRows`), and a
 table cut short offers all its rows: the question
@@ -3925,7 +4024,8 @@ missing.
   refused as expired. A window and a download in its order read every
   sealed column by the same rule as a question built on SQL. A column
   moved keeps its heading, and an added column is left out. A missing
-  name or a failed check of positions ends the reading as out of date.
+  or repeated name, a kind change or a failed check of positions ends
+  the reading as out of date.
   Refresh runs the SQL again.
 - A place is compiled as the order's keys compared with its values, key by
   key, each in its key's direction with missing values last (`k1 > v1 OR

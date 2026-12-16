@@ -128,6 +128,24 @@ describe("the zone clock", () => {
 const instant = () => Date.UTC(2026, 6, 1);
 
 describe("the other SQLite functions", () => {
+  it("checks an expression before coercion without rounding a large integer", () => {
+    for (const functions of [SQLITE_FUNCTIONS, functionsFromSource()]) {
+      const check = functions.scalar.novi_checked as (...args: unknown[]) => unknown;
+      expect(check(null, "integer", 2n, 3n)).toBeNull();
+      expect(check(9007199254740993n, "integer", 2n, 3n)).toBe(9007199254740993n);
+      expect(check(5n, "float", 2n, 3n)).toBe(5n);
+      expect(check("0008", "string", 2n, 3n)).toBe("0008");
+      for (const value of ["0008", "not known", 120.5, new Uint8Array([2])]) {
+        expect(() => check(value, "integer", 2n, 3n)).toThrow(
+          expect.objectContaining({
+            nativeType: functions.valueType(value),
+            nativeSource: 2,
+            nativeColumn: 3,
+          }),
+        );
+      }
+    }
+  });
   const call = (name: string, ...args: unknown[]) =>
     (scalar[name] as (...values: unknown[]) => unknown)(...args);
 

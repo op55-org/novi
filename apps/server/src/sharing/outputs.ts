@@ -20,7 +20,7 @@ import type { Services } from "../services.ts";
 export type NativeOutputs = Map<string, { query: NativeQuery; columns: QueryColumn[] }>;
 
 class Observe extends Error {
-  queries = new Map<string, { query: NativeQuery; name: string }>();
+  queries = new Map<string, { query: NativeQuery; name: string; keys: QueryColumn[] }>();
 }
 
 /** Only questions included in the authorized candidate can ask for a reading. */
@@ -35,13 +35,13 @@ export function requestOutputs(
   for (const [
     id,
     {
-      snapshot: { query, name },
+      snapshot: { query, name, resultColumns },
     },
   ] of questions) {
     const parameters = inputs.get(id) ?? [];
     if (parameters.length) reviewInputs.push({ id, name, parameters });
     if (query.type === "native" && !sameExpr(observed?.get(id)?.query, query))
-      needed.queries.set(id, { query, name });
+      needed.queries.set(id, { query, name, keys: resultColumns });
   }
   if (
     reviewInputs.some(({ id, parameters }) =>
@@ -73,6 +73,7 @@ async function observe(
   services: Services,
   subject: UserSubject,
   query: NativeQuery,
+  reviewKeys: readonly QueryColumn[],
   signal: AbortSignal,
   values: ParameterValues,
 ): Promise<Observation> {
@@ -93,6 +94,7 @@ async function observe(
         source: { type: "query", query },
         values,
         rowLimit: 1,
+        reviewKeys,
         fresh: true,
       },
     );
@@ -132,9 +134,9 @@ export async function withOutputs<T>(
   } catch (error) {
     if (!(error instanceof Observe)) throw error;
     const observed: NativeOutputs = new Map();
-    for (const [id, { query, name }] of error.queries) {
+    for (const [id, { query, name, keys }] of error.queries) {
       signal.throwIfAborted();
-      const result = await observe(services, subject, query, signal, values?.[id] ?? {});
+      const result = await observe(services, subject, query, keys, signal, values?.[id] ?? {});
       if (result.kind === "interrupted") throw result.error;
       if (result.kind === "failed")
         throw new NoviError(

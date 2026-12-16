@@ -333,6 +333,13 @@ if (server.url === null || server.token === null) {
       });
     });
 
+    it("reports both labels of a join with repeated names to a description", async () => {
+      const text = "SELECT * FROM customers c JOIN orders o ON c.id = o.customer_id";
+      const result = await connection.run({ ...sql(text), describeOnly: true }, options());
+      expect(result.columns.filter((c) => c.name === "id")).toHaveLength(2);
+      expect((await result.batches[Symbol.asyncIterator]().next()).done).toBe(true);
+    });
+
     it("reads a statement's strings and comments as DataFusion does", async () => {
       // A semicolon inside a string, a `$$` string, an `E''` string, or a comment is not a second statement.
       expect(await rows("SELECT 'a;b' AS a, $$c;d$$ AS b, E'e\\'f;' AS c /* ; */ -- ;")).toEqual([

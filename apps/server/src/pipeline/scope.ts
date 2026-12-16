@@ -32,6 +32,11 @@ export class QueryScope {
     this.checker = checker;
   }
 
+  /** Reported names reviewed for a saved question. A public run without its copy can read none. */
+  confirmed(_id: string): readonly string[] | undefined {
+    return this.checker.link ? [] : undefined;
+  }
+
   /** A private scope may narrow a table before the query library expands all fields. */
   project(_id: string, relation: RelationInfo): RelationInfo {
     return relation;

@@ -186,6 +186,7 @@ export function singleKeyOrder(table: RelationInfo): string[] {
 
 /** Engines that keep duplicate names in a subquery, and distinguish case in quoted names. */
 export const namedColumns: Dialect["nativeColumns"] = {
+  reference: "qualified",
   key: (name) => name,
   describe: (text, dialect) => render(sql`SELECT * FROM (\n${text}\n) AS d0 LIMIT 0`, dialect),
 };

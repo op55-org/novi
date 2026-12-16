@@ -799,6 +799,7 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
     },
     defaultTemporalStorage: "local",
     nativeColumns: {
+      reference: "qualified",
       key: (name) => name.toLowerCase(),
       uniqueRequired: true,
       describe: describeSelect,

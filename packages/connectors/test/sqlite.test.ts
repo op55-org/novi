@@ -27,6 +27,49 @@ describe("SQLite specifics", () => {
     }
   };
 
+  it("sees replaced views after a failed check and after a successful read without tables", async () => {
+    const dir = mkdtempSync(join(root, "checked-"));
+    const file = join(dir, "orders.sqlite");
+    const writer = new DatabaseSync(file);
+    writer.exec("PRAGMA journal_mode=WAL; CREATE VIEW activity AS SELECT '0008' AS orders");
+    const connection = await sqliteDriver().connect({ path: file, maxConnections: 1 }, context);
+    const read = async () =>
+      collect(
+        await connection.run(
+          {
+            kind: "sql",
+            text: "SELECT sum(novi_checked(orders, ?, 0, 0)) FROM activity",
+            params: ["integer"],
+          },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
+        ),
+        limits,
+      );
+    try {
+      await expect(read()).rejects.toMatchObject({
+        code: "invalid-query",
+        details: { nativeType: "string" },
+      });
+      writer.exec("DROP VIEW activity; CREATE VIEW activity AS SELECT 300 AS orders");
+      expect(valueAt((await read()).columns[0]?.data ?? [], 0)).toBe(300);
+      // This view never opens a table, even when stepped to completion.
+      for (const [last, sum] of [
+        [3, 6],
+        [6, 21],
+        [9, 45],
+      ] as const) {
+        writer.exec(`DROP VIEW activity; CREATE VIEW activity AS
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<${last})
+          SELECT i AS orders FROM n`);
+        expect(valueAt((await read()).columns[0]?.data ?? [], 0)).toBe(sum);
+      }
+    } finally {
+      await connection.close();
+      writer.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("types expressions from their values", async () => {
     const result = await run(
       "SELECT count(*) AS n, avg(total) AS mean, 'x' || 1 AS text, NULL AS missing FROM orders",
