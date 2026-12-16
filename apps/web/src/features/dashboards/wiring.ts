@@ -40,12 +40,7 @@ export interface TargetChoice {
  */
 export type WiredLike = { field: FieldOrigin; datasourceId: string } | { tag: string };
 
-/** A target as one key, for comparing and for a select's values. */
-export function targetKey(target: ParameterTarget): string {
-  return target.type === "tag"
-    ? `tag:${target.name}`
-    : `column:${target.stage}:${JSON.stringify(target.column)}`;
-}
+export { targetKey } from "@novi/core";
 
 /** Whether two targets are the same. */
 export function sameTarget(a: ParameterTarget, b: ParameterTarget): boolean {

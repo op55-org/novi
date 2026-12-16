@@ -6,11 +6,12 @@ import {
   type CardWiring,
   type ChangedDashboard,
   type CollectionAudience,
+  checkDashboardDocument,
+  checkDashboardWires,
   type Dashboard,
   type DashboardDocument,
   type DashboardDraftRun,
   type DraftRunCard,
-  MAX_DASHBOARD_BYTES,
   NoviError,
   nameSortKey,
   newId,
@@ -20,6 +21,7 @@ import {
   parameterAsks,
   type Query,
   type QueryColumn,
+  targetKey,
 } from "@novi/core";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import {
@@ -47,7 +49,6 @@ import { dashboardCards, dashboards, dashboardTabs, questions, users } from "../
 import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { columnsAfterEdit } from "../pipeline/native-names.ts";
-import { targetKey } from "../pipeline/parameters.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { requireWritableCollection } from "./collections.ts";
@@ -61,13 +62,7 @@ import {
   questionTrash,
   trashWords,
 } from "./placement.ts";
-import {
-  authorizeQueryChange,
-  canSeeQuestion,
-  checkQuestionSize,
-  kilobytes,
-  moveQuestionIn,
-} from "./questions.ts";
+import { authorizeQueryChange, canSeeQuestion, moveQuestionIn } from "./questions.ts";
 import { questionReads } from "./reads.ts";
 import { writeDashboardRevision, writePlacedRevision, writeQuestionRevision } from "./revisions.ts";
 import { type DraftSave, savePrepared, type WithinChange } from "./save.ts";
@@ -618,133 +613,6 @@ export async function createDashboardWith(
   return describeDashboard(services, accessFor(services, actor.subject), row);
 }
 
-/** Checks a document's own consistency: its size, ids, tabs, parameters, and wiring. */
-function checkDocument(document: DashboardDocument): void {
-  const invalid = (message: string) => new NoviError("invalid-request", message);
-  const { questions: _questions, ...own } = document;
-  checkDashboardBytes(own);
-  const tabIds = new Set(document.tabs.map((tab) => tab.id));
-  if (tabIds.size !== document.tabs.length) throw invalid("Two tabs have the same id.");
-  const cardIds = checkCardIds(document.cards);
-  for (const id of cardIds) if (tabIds.has(id)) throw invalid("A card and a tab have the same id.");
-  for (const card of document.cards) {
-    if (card.x + card.w > 24) throw invalid("A card reaches past the 24th column.");
-    if (
-      document.tabs.length === 0
-        ? card.tabId !== null
-        : card.tabId === null || !tabIds.has(card.tabId)
-    ) {
-      throw invalid(
-        document.tabs.length === 0
-          ? "A card names a tab, but the dashboard has none."
-          : "Every card must be on one of the dashboard's tabs.",
-      );
-    }
-  }
-  checkFilters(document.parameters);
-  const parameterIds = new Set(document.parameters.map((parameter) => parameter.id));
-  const wirings = document.cards.flatMap((card) =>
-    card.kind === "question" ? [card.wiring ?? []] : [],
-  );
-  checkWires(parameterIds, wirings);
-  checkRepeatedWires(wirings);
-}
-
-/**
- * Refuses a dashboard whose own parts (its cards, tabs, and filters: the
- * questions of its own are held to their own bound) take more than
- * `MAX_DASHBOARD_BYTES` as JSON.
- */
-function checkDashboardBytes(own: unknown): void {
-  const bytes = Buffer.byteLength(JSON.stringify(own), "utf8");
-  if (bytes <= MAX_DASHBOARD_BYTES) return;
-  throw new NoviError(
-    "invalid-request",
-    `This dashboard is too large to save: its cards, tabs, and filters take ${kilobytes(bytes)}, and a dashboard can take up to ${kilobytes(MAX_DASHBOARD_BYTES)}. Split it, or remove some cards.`,
-  );
-}
-
-/** Refuses cards that share an id; their ids. */
-function checkCardIds(cards: readonly { id: string }[]): Set<string> {
-  const ids = new Set(cards.map((card) => card.id));
-  if (ids.size !== cards.length) {
-    throw new NoviError("invalid-request", "Two cards have the same id.");
-  }
-  return ids;
-}
-
-/**
- * Holds a dashboard's draft, as a run takes it, to the bounds a save holds
- * its document to, by the save's own checks and in its words, before
- * anything of it is judged or run: its size (the cards and filters, each
- * query of the draft held to a question's bound apart, as the save holds
- * the questions of the dashboard's own), its cards' ids, its filters, and
- * its wires to filters it has.
- */
-function checkDraft(draft: DashboardDraftRun): void {
-  checkDashboardBytes({
-    parameters: draft.parameters,
-    cards: draft.cards.map(({ query: _query, ...card }) => card),
-  });
-  for (const card of draft.cards) {
-    if (card.query !== undefined) checkQuestionSize(null, { query: card.query });
-  }
-  checkCardIds(draft.cards);
-  checkFilters(draft.parameters);
-  checkWires(
-    new Set(draft.parameters.map((parameter) => parameter.id)),
-    draft.cards.map((card) => card.wiring),
-  );
-  checkRepeatedWires(draft.cards.map((card) => card.wiring));
-}
-
-/** Refuses filters that share an id or a name in the address. */
-function checkFilters(parameters: readonly Parameter[]): void {
-  const invalid = (message: string) => new NoviError("invalid-request", message);
-  const ids = new Set(parameters.map((parameter) => parameter.id));
-  if (ids.size !== parameters.length) throw invalid("Two filters have the same id.");
-  const slugs = new Set(parameters.map((parameter) => parameter.slug));
-  if (slugs.size !== parameters.length)
-    throw invalid("Two filters have the same name in the address.");
-}
-
-/**
- * Refuses a card wired to one filter twice at the same target (`targetKey`:
- * the same tag, or the same column at the same step); one filter on two
- * targets of a card stays. Held to what a save or a draft sends, so
- * wiring stored before, on a card the sender may not see, refuses nobody.
- */
-function checkRepeatedWires(wirings: readonly (readonly CardWiring[])[]): void {
-  for (const wiring of wirings) {
-    const seen = new Set(
-      wiring.map((wire) => JSON.stringify([wire.parameterId, targetKey(wire.target)])),
-    );
-    if (seen.size !== wiring.length) {
-      throw new NoviError(
-        "invalid-request",
-        "A card is wired to the same filter twice in the same place.",
-      );
-    }
-  }
-}
-
-/** Refuses wiring to a filter the dashboard does not have. */
-function checkWires(
-  parameterIds: ReadonlySet<string>,
-  wirings: readonly (readonly CardWiring[])[],
-): void {
-  for (const wiring of wirings) {
-    for (const wire of wiring) {
-      if (!parameterIds.has(wire.parameterId)) {
-        throw new NoviError(
-          "invalid-request",
-          "A card is wired to a filter the dashboard does not have.",
-        );
-      }
-    }
-  }
-}
-
 /** Refuses a save whose new or changed wires the saver may not make; see `saveDashboard`. */
 async function checkWiring(
   services: Services,
@@ -938,7 +806,7 @@ export async function draftRunJudge(
     current = await loadDashboard(services.db, checker, target.id);
     await requireCurrent(checker, current, null, "edit");
   } else await requireWritableCollection(checker, target.collectionId);
-  checkDraft(draft);
+  checkDashboardDocument(draft);
   const storedCards = current
     ? await services.db
         .select()
@@ -1031,25 +899,16 @@ async function ownedChanges(
   restoring: boolean,
 ): Promise<OwnedChange[]> {
   const listed = document.questions ?? [];
-  const invalid = (message: string) => new NoviError("invalid-request", message);
-  const shown = new Set(
-    document.cards.flatMap((card) => (card.kind === "question" ? [card.questionId] : [])),
-  );
-  const ids = new Set(listed.map((question) => question.id));
-  if (ids.size !== listed.length)
-    throw invalid("Two of the dashboard's questions have the same id.");
-  for (const question of listed) {
-    if (!shown.has(question.id)) {
-      throw invalid(
-        `The question “${question.name}” belongs to the dashboard but no card shows it.`,
-      );
-    }
-  }
   if (listed.length === 0) return [];
   const rows = await services.db
     .select()
     .from(questions)
-    .where(inIds(questions.id, [...ids]));
+    .where(
+      inIds(
+        questions.id,
+        listed.map((question) => question.id),
+      ),
+    );
   const stored = new Map(rows.map((row) => [row.id, row]));
   const changes: OwnedChange[] = [];
   for (const input of listed) {
@@ -1061,7 +920,6 @@ async function ownedChanges(
     if (row && row.dashboardId !== dashboardId) throw ownIdTaken(input.name);
     if (row && !(await canSeeQuestion(services, checker, row))) throw unseen("question");
     if (!row && input.revision !== undefined) throw unseen("question");
-    checkQuestionSize(input.name, { query: input.query, visualization: input.visualization });
     const queryChanged = !row || !sameJson(row.query, input.query);
     const changed =
       queryChanged ||
@@ -1183,7 +1041,7 @@ async function prepareSave(
   document: DashboardDocument,
   restoring = false,
 ): Promise<PreparedSave> {
-  checkDocument(document);
+  checkDashboardDocument(document);
 
   const storedCards =
     current === null
@@ -1264,7 +1122,7 @@ async function prepareSave(
   });
 
   // The document as it will be stored, hidden cards' wiring included, holds together.
-  checkWires(
+  checkDashboardWires(
     parameterIds,
     rows.map((card) => card.wiring ?? []),
   );

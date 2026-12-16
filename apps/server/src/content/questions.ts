@@ -1,6 +1,9 @@
 import {
   AUTO_VISUALIZATION,
   type ChangedQuestion,
+  checkQuestionSize,
+  documentBytes,
+  kilobytes,
   MAX_QUESTION_BYTES,
   NoviError,
   nameSortKey,
@@ -248,41 +251,17 @@ export const UNSEEN_CHANGE =
   "An agent changes only what it may see, and this reads data its token may not read.";
 
 /**
- * Refuses a question whose query and drawing take more than
- * `MAX_QUESTION_BYTES`, naming it by `name` (null for one a dashboard's
- * draft holds without one). Only for someone who may see the question: it
- * reads what is stored with what was sent.
- */
-export function checkQuestionSize(
-  name: string | null,
-  parts: { query: Query; visualization?: Visualization | undefined },
-): void {
-  const bytes = Buffer.byteLength(JSON.stringify(parts), "utf8");
-  if (bytes <= MAX_QUESTION_BYTES) return;
-  const question = name === null ? "A question of this dashboard" : `The question “${name}”`;
-  throw new NoviError(
-    "invalid-request",
-    `${question} is too large to save: its query and chart settings take ${kilobytes(bytes)}, and a question can take up to ${kilobytes(MAX_QUESTION_BYTES)}. Make it smaller.`,
-  );
-}
-
-/**
  * Refuses chart settings sent by someone who may not see the question
  * they change, held to `MAX_QUESTION_BYTES` alone: nothing stored is read
  * for the check or named in its words. With the query stored, the
  * question may then take up to twice the limit.
  */
 function checkSentChart(visualization: Visualization): void {
-  if (Buffer.byteLength(JSON.stringify(visualization), "utf8") <= MAX_QUESTION_BYTES) return;
+  if (documentBytes(visualization) <= MAX_QUESTION_BYTES) return;
   throw new NoviError(
     "invalid-request",
     `These chart settings are too large to save: chart settings can take up to ${kilobytes(MAX_QUESTION_BYTES)}. Make them smaller.`,
   );
-}
-
-/** A size in kilobytes, as messages say it. */
-export function kilobytes(bytes: number): string {
-  return `${Math.ceil(bytes / 1024).toLocaleString("en")} KB`;
 }
 
 /**

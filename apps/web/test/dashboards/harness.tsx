@@ -3,6 +3,7 @@ import {
   type CardInput,
   type CollectionNode,
   call,
+  checkDashboardDocument,
   col,
   type Dashboard,
   type DashboardDocument,
@@ -14,7 +15,6 @@ import {
   errorCodeSchema,
   type FieldOrigin,
   type FilterValues,
-  idSchema,
   type Me,
   NoviError,
   type OwnedQuestion,
@@ -30,6 +30,7 @@ import {
   runRoutes,
   type StructuredQuery,
   type TableMetadata,
+  targetKey,
 } from "@novi/core";
 import type { FixtureRow, FixtureTarget, WindowsFixture } from "@novi/viz/fixtures";
 import { createMemoryHistory } from "@tanstack/react-router";
@@ -456,7 +457,15 @@ export class FakeDashboardApi {
       return this.streamCards(parsed.data, signal, preview[1]);
     }
     const dashboardRun = /^POST \/api\/v1\/dashboards\/([^/]+)\/run$/.exec(route);
-    if (dashboardRun) return this.streamCards(body ?? {}, signal);
+    if (dashboardRun) {
+      const parsed = runRoutes.dashboard.body?.safeParse(body ?? {});
+      if (!parsed?.success)
+        return Response.json(
+          { error: { code: "invalid-request", message: "The request is not valid." } },
+          { status: 400 },
+        );
+      return this.streamCards(parsed.data, signal);
+    }
     const cardWindow = /^POST \/api\/v1\/dashboards\/([^/]+)\/cards\/([^/]+)\/window$/.exec(route);
     if (cardWindow?.[1] && cardWindow[2]) {
       const [dashboardId, cardId] = [cardWindow[1], cardWindow[2]];
@@ -591,9 +600,9 @@ export class FakeDashboardApi {
   /**
    * A run of the editor's draft, refused as the server refuses it: whole,
    * for someone who may not save the dashboard or a value for a filter
-   * the draft does not have; a card alone, for a wire to a filter the
-   * draft does not have, or a wire that is not the saved card's own to a
-   * filter in `unwirable`. A card runs its question, or the draft's query
+   * the draft does not have, or a document that fails its own checks.
+   * A wire the person cannot make fails just its card.
+   * A card runs its question, or the draft's query
    * of it (recorded in `queryRuns`).
    */
   private streamDraft(
@@ -612,16 +621,18 @@ export class FakeDashboardApi {
       { type: "done" },
     ];
     const filters = new Map(draft.parameters.map((each) => [each.id, each]));
-    for (const id of cardIds) {
-      const query = draft.cards.find((each) => each.id === id)?.query;
-      if (query) this.queryRuns.push(query);
-    }
     const events = (): RunEvent[] => {
       if (creatingIn ? !this.canCreate(creatingIn) : !this.board.actions.edit) {
         return whole(
           "forbidden",
           "You can see this dashboard but not change it. Ask an administrator for edit access.",
         );
+      }
+      try {
+        checkDashboardDocument(draft);
+      } catch (error) {
+        if (error instanceof NoviError) return whole(error.code, error.message);
+        throw error;
       }
       const kept = creatingIn ? null : this.storedFilterRefused(draft.parameters);
       if (kept !== null) {
@@ -652,33 +663,28 @@ export class FakeDashboardApi {
           saved.wiring.some(
             (each) =>
               each.parameterId === wire.parameterId &&
-              JSON.stringify(each.target) === JSON.stringify(wire.target),
+              targetKey(each.target) === targetKey(wire.target),
           ) &&
           this.board.parameters.find((each) => each.id === wire.parameterId)?.type ===
             filters.get(wire.parameterId)?.type;
-        const stray = card.wiring.find((wire) => !filters.has(wire.parameterId));
         const refused = card.wiring.find(
           (wire) => this.unwirable.has(wire.parameterId) && !own(wire),
         );
-        if (stray || refused) {
-          const name = filters.get(refused?.parameterId ?? "")?.name ?? "";
+        if (refused) {
+          const name = filters.get(refused.parameterId)?.name ?? "";
           list.push({
             type: "error",
             key: id,
-            error: stray
-              ? {
-                  code: "invalid-request",
-                  message: "A card is wired to a filter the dashboard does not have.",
-                }
-              : {
-                  code: "forbidden",
-                  message: `You may not filter this card by “${name}”: that needs permission to query what its question reads. Ask an administrator for it.`,
-                  details: { parameterId: refused?.parameterId ?? "" },
-                },
+            error: {
+              code: "forbidden",
+              message: `You may not filter this card by “${name}”: that needs permission to query what its question reads. Ask an administrator for it.`,
+              details: { parameterId: refused.parameterId },
+            },
           });
           continue;
         }
         if (card.query) {
+          this.queryRuns.push(card.query);
           list.push({ type: "result", key: id, result: this.answerQuery(card.query) });
           continue;
         }
@@ -1111,14 +1117,10 @@ export class FakeDashboardApi {
       return ok(this.board);
     }
     if (route === `PUT /api/v1/dashboards/${DASHBOARD_ID}`) {
-      const { draftId, ...document } = body;
-      if (draftId !== undefined && !idSchema.safeParse(draftId).success) {
-        return refuse(400, "invalid-request", "The request is not valid: draftId (body).");
-      }
-      return this.saveFromPage(
-        document as unknown as DashboardDocument,
-        typeof draftId === "string" ? draftId : undefined,
-      );
+      const parsed = dashboardRoutes.save.body?.safeParse(body);
+      if (!parsed?.success) return refuse(400, "invalid-request", "The request is not valid.");
+      const { draftId, ...document } = parsed.data;
+      return this.saveFromPage(document, draftId);
     }
     void method;
     return refuse(404, "not-found", `The fake has no ${route}.`);
@@ -1184,6 +1186,12 @@ export class FakeDashboardApi {
     if (!creatingIn && document.revision !== this.board.revision) {
       return refuse(409, "conflict", "Someone saved this dashboard after you opened it.");
     }
+    try {
+      checkDashboardDocument(document);
+    } catch (error) {
+      if (error instanceof NoviError) return refuse(400, error.code, error.message);
+      throw error;
+    }
     const kept = creatingIn ? null : this.storedFilterRefused(document.parameters);
     if (kept !== null) {
       return refuse(403, "forbidden", STORED_FILTER_REFUSED, { parameterId: kept });
@@ -1194,9 +1202,6 @@ export class FakeDashboardApi {
     );
     const owned = new Map<string, Question>();
     for (const input of document.questions ?? []) {
-      if (!shownIds.has(input.id)) {
-        return refuse(422, "invalid-request", `No card shows the question “${input.name}”.`);
-      }
       const stored = this.questions.get(input.id);
       if (stored && (creatingIn || stored.dashboardId !== DASHBOARD_ID)) {
         return refuse(422, "invalid-request", "That question is not the dashboard's own.");

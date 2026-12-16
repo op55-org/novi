@@ -529,6 +529,17 @@ export const parameterTargetSchema = z.discriminatedUnion("type", [
 ]);
 export type ParameterTarget = z.infer<typeof parameterTargetSchema>;
 
+/** A target as one string: the same for the same tag, or the same column at the same step. */
+export function targetKey(target: ParameterTarget): string {
+  if (target.type === "tag") return JSON.stringify(["tag", target.name]);
+  const column = target.column;
+  return JSON.stringify(
+    column.type === "custom"
+      ? ["custom", target.stage, column.name]
+      : ["column", target.stage, column.name, column.join ?? null, column.via ?? null],
+  );
+}
+
 /** "order_status" as a person reads it: "Order status". */
 export function humanName(name: string): string {
   const words = name.replace(/_+/g, " ").trim();

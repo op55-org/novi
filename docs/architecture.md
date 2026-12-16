@@ -5235,10 +5235,11 @@ too, for scheduled reports, and titles a chart's items the same way.
   Escape restores the name the editor showed when the field took focus.
   Save sends the whole document and its draft id to `POST /api/v1/dashboards`.
   The route checks the fields of a blank dashboard or a whole document
-  according to the keys sent. It locks and decides the draft before
-  writing anything, then makes revision one, its cards, tabs and own
-  questions, and finishes the draft
-  in one transaction. A second create gets the
+  according to the keys sent. The server and the web app's test server
+  use `checkDashboardDocument` in core to check each save and preview
+  as a whole. The save locks and decides the draft before writing anything,
+  then makes revision one, its cards, tabs and own questions, and finishes
+  the draft in one transaction. A second create gets the
   [saved-draft refusal](#drafts-and-publishing), even if it uses the same
   card ids. No empty dashboard is left behind.
 - **The dashboard's own questions.** A question made on a dashboard
