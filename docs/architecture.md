@@ -2283,7 +2283,8 @@ rows keeps the schema.
   address. Other senders see counts and the file's own column names.
   Returning or reusing a name can show its values immediately under
   another name or in a filter. The person replacing the rows confirms
-  that choice.
+  that choice. If another missing field prevents tracing a question or
+  choice list, count returning inputs of that copy as possible exposures.
 - Check stored SQL names with the same rule that rejects a repeated
   approved name on a visit. A preview runs no source statement. It
   cannot predict expansion of a star, an alias or a computed table.

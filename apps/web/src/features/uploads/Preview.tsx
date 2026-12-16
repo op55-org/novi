@@ -148,7 +148,7 @@ export function Impact({
           .join(" ")
       : null,
     names?.possible?.length
-      ? t("SQL may show values from {columns}, even under a different name.", {
+      ? t("Links may show values from {columns}, even under a different name.", {
           columns: some(names.possible),
         })
       : null,

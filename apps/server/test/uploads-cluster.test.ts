@@ -182,10 +182,11 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
     const sent = await sendPart(1, id, body, person);
     expect(sent?.status).toBe(200);
     await client.ok(routes.finish, { params });
-    const { token } = await client.ok(routes.preview, { params, body: { header: true } });
+    const { token, impact } = await client.ok(routes.preview, { params, body: { header: true } });
     return {
       id,
       n,
+      impact,
       confirm: (index: number, name: string) =>
         c.client(index, person).call(routes.confirm, { params, body: { name, token } }),
     };
@@ -893,7 +894,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
         } else if (lost && !joined)
           expect.soft(actual, label).toBe("This question cannot be shown.");
         else {
-          if (typeof actual === "string") throw Error(label + " " + actual);
+          if (typeof actual === "string") throw Error(`${label} ${actual}`);
           for (const output of sql ? ["destination"] : outputs) {
             const index = actual.columns.findIndex((c) => c.name === output);
             expect.soft(index >= 0, label).toBe(!lost);
@@ -907,6 +908,49 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
       await admin.ok(publicLinkRoutes.stop, { params: { id: link.id }, body: { linkRevision: 1 } });
     }
   }, 120000);
+  it("does not promise privacy when one field returns before the question can answer again", async () => {
+    const admin = c.client(0, "admin");
+    await sharing(admin);
+    const name = "Depots";
+    const made = await prepare(1);
+    expect((await made.confirm(0, name)).status).toBe(200);
+    await jobs();
+    const table = (await admin.ok(routes.mine, { query: {} })).tables.find((t) => t.name === name);
+    const { source } = await admin.ok(routes.permissions, {});
+    const host = c.servers[0];
+    if (!table || !source || !host) throw Error("Missing upload");
+    const { id } = await admin.ok(questionRoutes.create, {
+      body: {
+        name,
+        collectionId: ROOT_COLLECTION_ID,
+        query: {
+          version: 1,
+          type: "structured",
+          datasourceId: source,
+          source: { type: "table", schema: null, table: name },
+          stages: [{ fields: [col("region"), col("n")] }],
+        },
+      },
+    });
+    const link = await makeLink(admin, { kind: "question", id });
+    const guest = new TestClient(host.novi);
+    const { publicationId } = await guest.ok(visitorRoutes.page, {}, link.options);
+    const visit = () => answer(guest, link, publicationId, publicationId);
+    const replace = async (revision: number, body: string) => {
+      const draft = await prepare(0, { id: table.id, revision, mode: "replace" }, "admin", body);
+      expect((await draft.confirm(1, name)).status).toBe(200);
+      await jobs();
+      return draft.impact.links?.columns;
+    };
+    await replace(1, "other\nHere");
+    expect(await visit()).toBe("This question cannot be shown.");
+    const partial = await replace(2, "region,notes\nWest,Private");
+    expect.soft(partial).toMatchObject({ possible: ["region"], private: ["notes"] });
+    expect(await visit()).toBe("This question cannot be shown.");
+    await replace(3, "region,n\nWest,9");
+    expect(await visit()).toMatchObject({ data: [["West"], [9]] });
+    await admin.ok(publicLinkRoutes.stop, { params: { id: link.id }, body: { linkRevision: 1 } });
+  }, 60000);
   it("does not count a builder the visitor already refuses for an unapproved output as a loss", async () => {
     const admin = c.client(0, "admin");
     await sharing(admin);

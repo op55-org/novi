@@ -804,7 +804,7 @@ it.each([true, false])(
       .not.toMatch(/administrator can tell you|Hidden uses|other uses are hidden|2 public links/i);
     expect.soft(notice.textContent).toMatch(/Links will show values from qty.*different column/);
     expect.soft(notice.textContent).toContain("Visitors can see values from region in a filter.");
-    expect.soft(notice.textContent).toContain("SQL may show values from place");
+    expect.soft(notice.textContent).toContain("Links may show values from place");
     expect.soft(notice.textContent).toMatch(/Links will lose.*city/);
     expect.soft(notice.textContent).toMatch(/SQL may stop answering/);
     expect.soft(notice.textContent).toContain("Questions and cards that read or name this table");

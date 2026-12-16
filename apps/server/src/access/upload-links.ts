@@ -112,6 +112,7 @@ export async function uploadLinks(
       const comparison = await uploadUses(services, db, source, table.name, proposed, names, copy);
       const questions = new Map(copy.questions.map((q) => [q.id, q.snapshot.query]));
       const { cards, parameters } = publishedLayout(row);
+      let unresolved = false;
       for (const card of cards) {
         if (card.kind !== "question") continue;
         const query = questions.get(card.questionId);
@@ -122,6 +123,7 @@ export async function uploadLinks(
           broken: failed,
         } = await comparison.read(query, undefined, card.questionId);
         broken ||= failed;
+        unresolved ||= !future.valid;
         const kept = new Set(future.outputs.map((output) => output.name));
         for (const { name, fields } of prior.outputs) {
           if (name !== null && future.valid && !kept.has(name)) missing.add(name);
@@ -145,12 +147,18 @@ export async function uploadLinks(
           if (!parameter) continue;
           const wire = await comparison.read(query, { type: parameter.type, target });
           filters ||= wire.broken;
-          if (listsTargets(parameter))
-            for (const { fields } of wire.future.outputs)
-              for (const field of fields)
-                if (fromFile(field) && candidates.has(field.column)) choices.add(field.column);
+          if (!listsTargets(parameter)) continue;
+          unresolved ||= !wire.future.valid;
+          for (const { fields } of wire.future.outputs)
+            for (const field of fields)
+              if (fromFile(field) && candidates.has(field.column)) choices.add(field.column);
         }
       }
+      // A second missing field can prevent tracing this one until a later
+      // upload. The same publication can then answer without a fresh review.
+      if (unresolved && candidates.size)
+        for (const { name } of copy.inputs[table.id] ?? [])
+          if (candidates.has(name)) possible.add(name);
       for (const [field, outputs] of visible)
         exposures.push({ reference: linkReference(row.number), field, outputs: [...outputs] });
       if (broken) add(summary.broken);

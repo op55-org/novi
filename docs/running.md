@@ -1039,7 +1039,8 @@ a file. Approval follows the name.
   `branch` to the approved name `city`, visitors can see the branches
   under `city`. A join can show them as `routes__city`, a calculation can
   use them under a different name, and a filter can offer them as choices
-  even on a page that shows only IDs.
+  even on a page that shows only IDs. If the question still needs
+  another missing column, the values can appear when it returns.
 - Check possible SQL uses too. A file preview can only promise privacy
   when no approved output or filter can show those values.
 - Removing columns can leave a link with fewer columns or prevent a
