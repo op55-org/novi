@@ -85,6 +85,20 @@ export async function bodyText(c: Context<AppEnv>, limit: number): Promise<strin
   }
 }
 
+/** Keep a small form byte-exact for both multipart and URL-encoded fields. */
+export async function bodyForm(c: Context<AppEnv>, limit: number): Promise<FormData | null> {
+  const bytes = new Uint8Array(limit);
+  try {
+    const size = await readBody(c.req.raw, limit, (chunk, offset) => bytes.set(chunk, offset));
+    return await new Response(bytes.subarray(0, size), {
+      headers: { "content-type": c.req.header("content-type") ?? "" },
+    }).formData();
+  } catch (error) {
+    if (error instanceof BodyTooLarge) throw error;
+    return null;
+  }
+}
+
 /** Whether the Node adapter's request (`env.incoming`) was ended before its body was read. */
 function requestGone(env: unknown): boolean {
   if (typeof env !== "object" || env === null || !("incoming" in env)) return false;

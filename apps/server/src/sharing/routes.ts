@@ -1,5 +1,6 @@
 import { publicLinkRoutes as links, visitorRoutes } from "@novi/core";
 import {
+  checkPublicLink,
   mayManageLinks,
   openPublicLink,
   publicSettings,
@@ -51,14 +52,17 @@ export function registerSharing(router: Router, services: Services) {
   router.publicRoute(visitorRoutes.page, async (ctx) => publicPage(services, await visit(ctx)), {
     session: false,
   });
+  const beforeBody = async (c: PublicHandlerContext<typeof visitorRoutes.run>["c"]) => {
+    await checkPublicLink(services, c.req.header("x-novi-link") ?? "", c.get("request").ipAddress);
+  };
   router.publicRoute(
     visitorRoutes.run,
     async (ctx) => publicRun(services, await visit(ctx), ctx.body, ctx.c.req.raw.signal),
-    { session: false },
+    { session: false, beforeBody },
   );
   router.publicRoute(
     visitorRoutes.values,
     async (ctx) => publicValues(services, await visit(ctx), ctx.body, ctx.c.req.raw.signal),
-    { session: false },
+    { session: false, beforeBody },
   );
 }

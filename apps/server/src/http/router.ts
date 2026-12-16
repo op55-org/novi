@@ -83,7 +83,7 @@ export interface Router {
   publicRoute<R extends RouteContract>(
     contract: R,
     handler: (context: PublicHandlerContext<R>) => Promise<RouteResponse<R> | Response>,
-    options?: { session: false },
+    options?: { session: false; beforeBody?: (c: Context<AppEnv>) => Promise<void> },
   ): void;
   /**
    * Mounts a route whose answer is a stream (`contract.stream`), of access
@@ -335,6 +335,7 @@ export function createRouter(app: Hono<AppEnv>, services: Services): Router {
       }
       mount(contract, async (c) => {
         checkBodyLength(c.req.raw, PUBLIC_BODY_LIMIT_BYTES);
+        await options?.beforeBody?.(c);
         const input = await parseInput(contract, c, PUBLIC_BODY_LIMIT_BYTES);
         const auth = options?.session === false ? null : await authenticate(services, c);
         return handler({

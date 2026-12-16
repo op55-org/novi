@@ -268,8 +268,8 @@ async function count(services: Services, kind: keyof typeof VISITOR_LIMITS, key:
   }
 }
 
-/** The sole way a visitor becomes a subject. Even malformed secrets do the digest lookup and live checks. */
-export async function openPublicLink(services: Services, token: string, address: string | null) {
+/** Check the bearer without holding a published copy while the visitor sends a body. */
+export async function checkPublicLink(services: Services, token: string, address: string | null) {
   const { db } = services;
   const ip = addressKey(address);
   const digest = hashToken(token);
@@ -284,6 +284,13 @@ export async function openPublicLink(services: Services, token: string, address:
     throw new NoviError("not-found", CLOSED_LINK);
   };
   if (!row || !maker || !policy.enabled || state !== "works") return refuse();
+  return { row, maker, ip, refuse };
+}
+
+/** The sole way a visitor becomes a subject. Check access as it stands when the body is complete. */
+export async function openPublicLink(services: Services, token: string, address: string | null) {
+  const { db } = services;
+  const { row, maker, ip, refuse } = await checkPublicLink(services, token, address);
   const attempt = await count(services, "address", JSON.stringify([row.id, ip]));
   try {
     await count(services, "link", row.id);

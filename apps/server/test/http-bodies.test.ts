@@ -7,6 +7,7 @@ import {
   authRoutes,
   collectionRoutes,
   dashboardRoutes,
+  newId,
   ROOT_COLLECTION_ID,
   routeUrl,
   runRoutes,
@@ -15,7 +16,9 @@ import {
   visitorRoutes,
 } from "@novi/core";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { deliveries } from "../src/db/schema.ts";
 import { syncedEngine } from "../src/engines.ts";
+import { hashToken } from "../src/platform/tokens.ts";
 import { createHttpServer } from "../src/start.ts";
 import { makeToken, turnOnAgents } from "./support/agents.ts";
 import { documentOf } from "./support/dashboards.ts";
@@ -132,6 +135,12 @@ it.each([
   ["signed-in route", collectionRoutes.create, 401],
   ["stream route", runRoutes.adHoc, 401],
   ["agents' endpoint", mcp, 401],
+  ["visitor with no link", visitorRoutes.run, 404],
+  [
+    "one-click unsubscribe with an unknown bearer",
+    { method: "POST", path: `/unsubscribe?token=${"x".repeat(43)}` },
+    404,
+  ],
 ] as const)("refuses an open body unread on the %s", async (_, route, status) => {
   for (const length of [undefined, 1024]) {
     expect(await send(route, { length })).toMatchObject({
@@ -154,6 +163,7 @@ it("refuses a declared oversize body before waiting for a session or bearer", as
   for (const [route, length] of [
     [runRoutes.adHoc, 4 * MiB + 1],
     [visitorRoutes.values, 64 * 1024 + 1],
+    [{ method: "POST", path: "/unsubscribe" }, 4097],
   ] as const) {
     const answer = await send(route, { length });
     expect(answer).toMatchObject({ status: 400, read: "false", connection: "close" });
@@ -235,6 +245,32 @@ it("answers 413 past 1 MiB for a live agent token or immediately at the declarat
     text: tooLarge,
     read: "false",
   });
+});
+
+it("bounds a one-click form at 4096 bytes after checking its bearer", async () => {
+  const token = "t".repeat(43);
+  await server.services.db.insert(deliveries).values({
+    id: newId(),
+    jobId: newId(),
+    subscriptionId: newId(),
+    userId: (await admin.me()).user.id,
+    tokenHash: hashToken(token),
+    startedAt: server.clock.now(),
+  });
+  const route = { method: "POST", path: `/unsubscribe?token=${token}` };
+  const headers = { "content-type": "application/x-www-form-urlencoded" };
+  const over = await send(route, {
+    headers,
+    body: "List-Unsubscribe=One-Click&pad=".padEnd(4097, "x"),
+  });
+  expect(over).toMatchObject({ status: 400, read: "true", connection: "close" });
+  expect(JSON.parse(over.text)).toMatchObject({ error: { message: tooLarge } });
+  expect(await send(route, { headers, length: 4097 })).toMatchObject({
+    status: 400,
+    read: "false",
+    text: over.text,
+  });
+  expect(JSON.stringify(server.logs.lines)).not.toContain(token);
 });
 
 it("requires the reserved length before reading a file part and takes that exact part", async () => {
