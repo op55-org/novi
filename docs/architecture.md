@@ -1192,7 +1192,9 @@ each card by a *target*: a column in the input scope of one stage of a
 structured query (it becomes a filter in that stage, so a date filter on a
 question grouped by month goes where the date still exists), or a template
 tag of a native one. A SQL field filter must agree with the dashboard
-on the comparison as well as the type. A value tag only takes the value.
+on the comparison as well as the type. The editor marks a mismatch and
+keeps the wire so changing the comparison back restores the selection.
+A value tag only takes the value.
 The widget, settings and review use the same rule for lists and multiple
 selection. Number comparisons other than equality take typed bounds.
 Text patterns can take several typed values without listing field values.

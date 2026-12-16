@@ -562,6 +562,53 @@ describe("placing a question on a dashboard that has filters", () => {
   useBoxes(1200, 800);
 
   const status = parameter("Status", "text", { id: "status" });
+
+  it("marks an incompatible SQL wire without saying the column is gone", async () => {
+    const api = new FakeDashboardApi();
+    const saved = QUESTIONS.orders.question;
+    const sql = question(saved.id, "Orders", {
+      type: "native",
+      version: 1,
+      language: "sql",
+      datasourceId: saved.datasourceId,
+      text: "select id from orders where {{state}}",
+      tags: [
+        {
+          name: "state",
+          kind: "field-filter",
+          type: "text",
+          field: { schema: null, table: "orders", column: "status" },
+        },
+      ],
+    });
+    api.questions.set(sql.id, sql);
+    api.board = dashboard({
+      parameters: [status],
+      cards: [
+        questionCard(
+          shownOf(sql),
+          { x: 0, y: 0, w: 6, h: 4 },
+          {
+            id: ORDERS,
+            questionId: sql.id,
+            wiring: [{ parameterId: status.id, target: { type: "tag", name: "state" } }],
+          },
+        ),
+      ],
+    });
+    const { user } = await editing(api);
+    await user.click(screen.getByRole("button", { name: /^Status/ }));
+    const settings = within(await screen.findByRole("dialog", { name: "Status" }));
+    const choices = () => settings.getByRole("combobox", { name: "Orders" });
+    await waitFor(() => expect(choices().textContent).toContain("{{state}}"));
+    await user.click(settings.getByRole("combobox", { name: "Condition" }));
+    await user.click(await screen.findByRole("option", { name: "Is not" }));
+    expect(choices().textContent).toContain("No longer matches");
+    await user.click(settings.getByRole("combobox", { name: "Condition" }));
+    await user.click(await screen.findByRole("option", { name: "Is" }));
+    expect(choices().textContent).toContain("{{state}}");
+  });
+
   /** A question of orders that is on no card yet. */
   const revenue = {
     ...question("0193b000-0000-7000-8000-00000000a010", "Revenue", QUESTIONS.orders.question.query),
