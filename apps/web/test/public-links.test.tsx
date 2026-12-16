@@ -6,12 +6,14 @@ import {
   newId,
   type PublicLink,
   type PublicPage,
+  type PublicPreview,
   visitorRoutes as visit,
 } from "@novi/core";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../src/api/index.ts";
+import { operatorsOf } from "../src/features/dashboards/filterbar/words.ts";
 import { PublicView } from "../src/features/public/PublicView.tsx";
 import { FakeNovi, me, openApp } from "./admin/harness.tsx";
 import { column, resultOf } from "./dashboards/harness.tsx";
@@ -109,6 +111,7 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
   const links = Array.isArray(existing) ? existing : existing ? [existing] : [];
   let sequence = Math.max(0, ...links.map((l) => Number.parseInt(l.reference.slice(1), 36)));
   const state = {
+    controls: manage.preview.response.parse(preview).contents.controls,
     actor: me().user.id,
     revision: 1,
     seal: preview.seal,
@@ -159,14 +162,17 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
         return refuse(400, "invalid-request", "Choose values to review the SQL.", { reviewInputs });
       const bound = values ? newId().replaceAll("-", "").repeat(2) : seal;
       if (values) reviewed.set(bound, binding(values));
-      return ok({
-        ...preview,
-        reviewValues: values,
-        revision: state.revision,
-        seal: bound,
-        link: link ? identity(link) : null,
-        queries: preview.queries.map((q) => ({ ...q, before: link ? "select 1" : null })),
-      });
+      return ok(
+        manage.preview.response.parse({
+          ...preview,
+          contents: { ...preview.contents, controls: state.controls },
+          reviewValues: values,
+          revision: state.revision,
+          seal: bound,
+          link: link ? identity(link) : null,
+          queries: preview.queries.map((q) => ({ ...q, before: link ? "select 1" : null })),
+        }),
+      );
     }
     if (link && path === manage.stop.path.replace(":id", link.id)) {
       if (body?.linkRevision !== link.revision)
@@ -269,6 +275,57 @@ describe("public links in Share", () => {
       body: JSON.stringify({ ...sent, reviewValues: { [target.id]: { region: "Other" } } }),
     });
     expect(changed.status).toBe(409);
+  });
+  it("distinguishes every comparison with or without defaults and names the control flags", async () => {
+    const { state } = await share();
+    const controls: PublicPreview["contents"]["controls"] = [];
+    const expected: string[] = [];
+    for (const type of ["text", "number", "date"] as const) {
+      for (const { value: operator, label } of operatorsOf(type)) {
+        const id = `${type}-${operator}`;
+        const parameter = { id, slug: id, name: id, type, operator };
+        controls.push({ parameter, cards: [name], fields: [] });
+        expected.push(label);
+      }
+    }
+    for (const operator of ["equals", "not-equals"] as const) {
+      controls.push({
+        parameter: {
+          id: operator,
+          slug: operator,
+          name: "City",
+          type: "text",
+          operator,
+          multiple: true,
+          required: true,
+          default: ["Leeds", "Truro"],
+          values: { source: "targets" },
+        },
+        cards: [name],
+        fields: ["orders.city"],
+      });
+    }
+    state.controls = controls;
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    const summary = await screen.findByText("What this link shows");
+    fireEvent.click(summary);
+    const contents = summary.closest("details");
+    if (!contents) throw Error("Missing contents");
+    const labels = Array.from(contents.querySelectorAll("b"), (b) => b.textContent);
+    for (const [i, label] of expected.entries()) {
+      const heading = labels.find((text) => text?.startsWith(`${controls[i]?.parameter.name} · `));
+      expect.soft(heading).toMatch(new RegExp(` · ${label}$`));
+    }
+    expect(labels.filter((text) => text?.startsWith("City · "))).toEqual([
+      "City · Category or text · Is · Required · Multiple values",
+      "City · Category or text · Is not · Required · Multiple values",
+    ]);
+    for (const list of within(contents).getAllByRole("list", { name: "Default for City" }))
+      expect(
+        within(list)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent),
+      ).toEqual(["Leeds", "Truro"]);
   });
   it("shows filter defaults, targets, fields and fixed choices in the contents", async () => {
     await share();

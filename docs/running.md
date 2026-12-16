@@ -1811,8 +1811,9 @@ and messages.
    Open **What this link shows** to check every destination, column and
    question, including the SQL and questions used as sources. Check this
    even when taking over a link without changes. Check each filter’s kind,
-   default, the cards it affects and its fixed choices or the fields that
-   supply them. For SQL, check the text and each variable’s field, type,
+   comparison, defaults and affected cards. Check whether a value is
+   required or several are allowed, and read the fixed choices or the
+   fields that supply them. For SQL, check the text and each variable’s field, type,
    comparison and default. Check every value used for the review before
    confirming. On replacement, compare the old and proposed queries.
    Anyone with the address can see answers as the publisher and change

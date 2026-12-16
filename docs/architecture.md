@@ -325,7 +325,8 @@ until an administrator reviews and publishes each one again.
   addresses when a destination changes. Every review, including a
   takeover without edits, has one disclosure for all included cards,
   destinations, output names, queries, sources and visitor controls.
-  Derive the controls from the visitor layout. Show their kinds, defaults,
+  Derive controls from the visitor layout. Show the kind, comparison in
+  the filter bar’s words, required and multiple settings, all defaults,
   affected cards and either the fixed choices or the fields that supply
   them. The comparison above the disclosure covers changes alone. Keep the
   builder sentences and SQL variable descriptions drawn from the
