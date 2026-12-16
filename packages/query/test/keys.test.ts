@@ -1,6 +1,7 @@
 import { BASE_TYPES, call, col, lit, metadataFrom } from "@novi/core";
 import { expect, it } from "vitest";
 import {
+  addJoin,
   joinCondition,
   joinSides,
   outputColumns,
@@ -206,5 +207,67 @@ it("distinguishes a calculated column from an alias of an unclassified number", 
     const result = resolve(query, metadata);
     if (calculated) expect(result.diagnostics).toEqual([]);
     else expect(result.diagnostics[0]?.message).toMatch(/exactly/);
+  }
+});
+
+it("suggests exactly the usable local links after a join to another source", () => {
+  const elsewhere = "0193a000-0000-7000-8000-000000000002";
+  const source = { type: "table", schema: "public", table: "products" } as const;
+  for (const [base, type, kept] of [
+    ["integer", "int8", true],
+    ["float", "float8", false],
+    ["decimal", "numeric", false],
+    ["datetime", "timestamp", false],
+    ["string", "uuid", true],
+  ] as const) {
+    const id = column("id", "integer", { databaseType: "int8" });
+    const metadata = {
+      ...metadataFrom(
+        [
+          {
+            ...orders,
+            columns: [
+              id,
+              column("k", base, {
+                databaseType: type,
+                foreignKey: { schema: "public", table: "products", column: "code" },
+              }),
+            ],
+          },
+          { ...products, columns: [column("code", base, { databaseType: type })] },
+        ],
+        {},
+        { [elsewhere]: { name: "Another", tables: [{ ...products, columns: [id] }] } },
+      ),
+      keyTypes: [
+        { baseType: "integer" as const, pattern: "int8", group: "whole" },
+        { baseType: base, pattern: type, group: type },
+      ],
+    };
+    const ctx = { metadata };
+    for (const other of [false, true]) {
+      const query = ordersQuery({
+        joins: other
+          ? [
+              {
+                source: { ...source, datasourceId: elsewhere },
+                strategy: "left",
+                alias: "f",
+                on: call("=", [col("id"), col("id", { join: "f" })]),
+              },
+            ]
+          : [],
+      });
+      const sides = joinSides(query, 0, { source }, ctx);
+      const left = sides?.left[0]?.columns.find((c) => c.name === "k"),
+        right = sides?.right[0];
+      if (!left || !right) throw Error(type);
+      const fits = !other || kept;
+      expect.soft(sides?.fits(left, right), type).toBe(fits);
+      expect.soft(!!joinCondition(query, 0, source, ctx), type).toBe(fits);
+      const result = addJoin(query, 0, { source, strategy: "left" }, ctx);
+      expect.soft(!!result.refused, type).toBe(!fits);
+      expect.soft(resolve(result.query, metadata).diagnostics, type).toEqual([]);
+    }
   }
 });

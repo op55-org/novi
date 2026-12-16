@@ -46,6 +46,8 @@ export interface ScopeEntry {
   /** Its display name with where it comes from ("Product → Category"). */
   label: string;
   baseType: BaseType;
+  /** A local foreign key that can suggest the other side of a join. */
+  target?: FieldRef | undefined;
   /** The stored type for pairing columns of a join. */
   stored?: KeyColumn | "calculation" | undefined;
   semanticType: string | null;
@@ -178,8 +180,13 @@ function inputName(resolved: ResolvedQuery, stage: ResolvedStage): string {
 
 function entry(column: ScopeColumn, metadata?: MetadataProvider, combined = false): ScopeEntry[] {
   if (column.visibility === "hidden") return [];
+  const target =
+    metadata && !column.field?.datasourceId && !column.field?.via
+      ? keyField(column, metadata)?.foreignKey
+      : undefined;
   return [
     {
+      ...(target ? { target } : {}),
       ref: column.ref,
       ...(metadata ? { stored: joinColumn(column, metadata, combined) } : {}),
       name: column.name,
