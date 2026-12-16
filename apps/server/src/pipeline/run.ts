@@ -705,11 +705,8 @@ export async function checkOnly(env: RunEnvironment, spec: RunSpec): Promise<Sou
   }
 }
 
-/** One column of a download: its names, and how its values are written. */
+/** One column of a download: its heading and how its values are written. */
 export interface DownloadColumn {
-  /** As queries name it (structured), or as the engine reported it (SQL). */
-  name: string;
-  /** As people read it: a structured query's display name, else `name`. */
   displayName: string;
   baseType: BaseType;
   /** For a temporal column, how its numbers are read (`ColumnDecoding.time`); `auto` without one. */
@@ -882,8 +879,7 @@ export async function openDownload(
       const baseType = decoding?.baseType ?? column.baseType;
       const temporal = baseType === "date" ? "date" : baseType === "datetime" ? "auto" : null;
       return {
-        name: described?.name ?? column.name,
-        displayName: described?.displayName ?? column.name,
+        displayName: described?.displayName ?? nativeName(column.name, index),
         baseType,
         time: decoding?.time ?? temporal,
       };

@@ -2996,9 +2996,12 @@ and a card's names the dashboard's and its question's; the server
 refuses it with `conflict` when one has changed, so what is downloaded
 is what was on screen.
 
-- `format` is `csv` (RFC 4180, UTF-8 with a byte order mark, headed by
-  display names) or `jsonl` (one object per row, keyed by column names).
-  The file is named after the question, or the card's title.
+- `format` is `csv` (RFC 4180, UTF-8 with a byte order mark) or `jsonl`
+  (one object per row). CSV headings, including a report's attachment,
+  and JSON keys use the labels on screen. Repeated labels take the
+  first available suffix starting at `_2`, reserving all the original
+  labels first. For example, `x, x, x_2` becomes `x, x_3, x_2`.
+  The file is named after the question or the card's title.
 - A table that reads on and that a person sorted downloads in the order on
   screen: the route takes its `sort` (and for SQL its answer's
   `sealedColumns`), and the file lists every row as the table's windows

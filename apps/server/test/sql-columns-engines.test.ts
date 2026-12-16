@@ -395,7 +395,7 @@ async function withActivityStatements<T>(id: string, read: (sent: () => string[]
   }
 }
 
-async function reportFor(id: string) {
+async function reportFor(id: string, header = false) {
   const { server, admin } = world;
   const [channel] = await admin.ok(subscriptionRoutes.channels, {});
   if (!channel) throw Error("Missing email channel");
@@ -446,7 +446,11 @@ async function reportFor(id: string) {
       ?.split("\r\n\r\n")[1]
       ?.split("\r\n--")[0];
     if (!file) throw Error("Missing report CSV");
-    return Buffer.from(file, "base64").toString().trim().split("\r\n").slice(1);
+    return Buffer.from(file, "base64")
+      .toString()
+      .trim()
+      .split("\r\n")
+      .slice(header ? 0 : 1);
   };
 }
 
@@ -492,6 +496,26 @@ async function download(id: string, format: "csv" | "jsonl" = "csv") {
   });
   return response.text();
 }
+
+it("writes each display label once in SQL and builder files, including reports", async () => {
+  const source = world.sources.get("sqlite");
+  if (!source) throw Error("Missing SQLite");
+  const sql = await save(
+    "Amounts",
+    native(source.id, 'SELECT 20 AS x,10 AS x,150 AS x_2, 12 AS ""'),
+  );
+  await runResult(world.admin, runRoutes.question, ask(sql));
+  const builder = await save("All amounts", built(source.id, sql, {}));
+  for (const id of [sql, builder]) {
+    expect.soft((await download(id)).trim()).toBe("x,x_3,x_2,column_4\r\n20,10,150,12");
+    expect
+      .soft((await download(id, "jsonl")).trim())
+      .toBe('{"x":20,"x_3":10,"x_2":150,"column_4":12}');
+    expect
+      .soft(await (await reportFor(id, true))())
+      .toEqual(["x,x_3,x_2,column_4", "20,10,150,12"]);
+  }
+});
 
 for (const engine of ["sqlite", "postgres"]) {
   for (const editFirst of [false, true]) {

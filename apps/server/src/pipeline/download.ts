@@ -7,7 +7,7 @@ import {
   REPORT_LIMITS,
   type ViewSort,
 } from "@novi/core";
-import type { ParameterWiring } from "@novi/query";
+import { fileColumnNames, type ParameterWiring } from "@novi/query";
 import { and, eq } from "drizzle-orm";
 import { dashboardCards } from "../db/schema.ts";
 import { requireQuestionAt, visibleDashboard } from "./operations.ts";
@@ -54,7 +54,7 @@ import { bytePieces, QUEUE_BYTES } from "./stream.ts";
  *   read it as UTF-8), headed by display names. A cell that a spreadsheet
  *   would read as a formula (it starts with `=`, `+`, `-`, `@`, a tab, or a
  *   carriage return) gets a leading `'`, unless it is a plain number.
- * - **JSON lines**: one object per row, keyed by the columns' names; a
+ * - **JSON lines**: one object per row, keyed by unique display labels; a
  *   number sent as digits is written as a JSON number with those digits.
  * - **Failures.** A refusal before the first row answers as any route does.
  *   After that, a failure, the time limit, or a client that reads nothing
@@ -120,20 +120,10 @@ function csvCell(text: string | null): string {
 const CSV: FileFormat = {
   extension: "csv",
   contentType: "text/csv; charset=utf-8",
-  head: (columns) => `﻿${columns.map((column) => csvCell(column.displayName)).join(",")}\r\n`,
+  head: (columns) => `﻿${fileColumnNames(columns, csvCell).join(",")}\r\n`,
   row: (values, columns) =>
     `${columns.map((column, index) => csvCell(exact(values[index] ?? null, column)?.text ?? null)).join(",")}\r\n`,
 };
-
-/** Column names made unique, so each is one key of a row's object. */
-function uniqueNames(columns: readonly DownloadColumn[]): string[] {
-  const seen = new Map<string, number>();
-  return columns.map((column) => {
-    const count = (seen.get(column.name) ?? 0) + 1;
-    seen.set(column.name, count);
-    return count === 1 ? column.name : `${column.name}_${count}`;
-  });
-}
 
 function jsonLines(): FileFormat {
   let keys: string[] = [];
@@ -141,7 +131,7 @@ function jsonLines(): FileFormat {
     extension: "jsonl",
     contentType: "application/jsonl; charset=utf-8",
     head: (columns) => {
-      keys = uniqueNames(columns).map((name) => JSON.stringify(name));
+      keys = fileColumnNames(columns, (name) => JSON.stringify(name));
       return "";
     },
     row: (values, columns) => {
