@@ -242,9 +242,12 @@ export function Impact({
       : null,
     impact.others ? t("Other affected uses · {count}.", { count: impact.others }) : null,
   ].filter(Boolean);
-  const mappings =
-    all &&
-    links?.exposures?.flatMap(({ reference, field, calculated, outputs }) =>
+  const mapped = links?.exposures?.filter(
+    ({ field, outputs, calculated }) => calculated || outputs.some((name) => name !== field),
+  );
+  const expandable = details.length || readers?.others || links?.losses?.length || mapped?.length;
+  if (all && mapped?.length) {
+    const mappings = mapped.flatMap(({ reference, field, calculated, outputs }) =>
       outputs
         .filter((output) => calculated || field !== output)
         .map((output) =>
@@ -253,7 +256,8 @@ export function Impact({
             : t("{link} can show {field} as {output}.", { link: reference, field, output }),
         ),
     );
-  if (mappings && mappings.length) details.push({ title: t("Linked outputs"), items: mappings });
+    details.push({ title: t("Linked outputs"), items: mappings });
+  }
   if (all && links?.losses?.length)
     details.push({
       title: t("Lost outputs"),
@@ -265,13 +269,7 @@ export function Impact({
     <>
       <Notice
         action={
-          details.length ||
-          readers?.others ||
-          links?.losses?.length ||
-          links?.exposures?.some(
-            ({ field, outputs, calculated }) =>
-              calculated || outputs.some((name) => name !== field),
-          ) ? (
+          expandable ? (
             <Button aria-expanded={all} onClick={() => setAll(!all)}>
               {all ? t("Show less") : t("Show all")}
             </Button>

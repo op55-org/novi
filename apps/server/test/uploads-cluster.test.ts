@@ -898,16 +898,14 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
             },
           });
           if (manager && show)
-            expect
-              .soft(links?.exposures, label)
-              .toEqual([
-                {
-                  reference: link.reference,
-                  field: "region",
-                  outputs,
-                  ...(calculated ? { calculated: true } : {}),
-                },
-              ]);
+            expect.soft(links?.exposures, label).toEqual([
+              {
+                reference: link.reference,
+                field: "region",
+                outputs,
+                ...(calculated ? { calculated: true } : {}),
+              },
+            ]);
           if (manager && lost && joined)
             expect
               .soft(links?.losses, label)
