@@ -448,7 +448,7 @@ async function reportFor(id: string, header = false) {
       .split(/Content-Type: text\/csv/i)[1]
       ?.split("\r\n\r\n")[1]
       ?.split("\r\n--")[0];
-    if (!file) throw Error("Missing report CSV");
+    if (!file) return undefined;
     return Buffer.from(file, "base64")
       .toString()
       .trim()
@@ -517,6 +517,35 @@ it("writes each display label once in SQL and builder files, including reports",
     expect
       .soft(await (await reportFor(id, true))())
       .toEqual(["x,x_3,x_2,column_4", "20,10,150,12"]);
+  }
+});
+
+it("attaches exactly whole direct and checked files at the row limit", async () => {
+  const source = world.sources.get("sqlite");
+  if (!source) throw Error("Missing SQLite");
+  const { id, replace } = source;
+  await replace(base);
+  const sql = await save("Activity", native(id, select));
+  await runResult(world.admin, runRoutes.question, ask(sql));
+  const builder = await save("All rows", built(id, sql, {}));
+  const limits = world.server.services.pipeline.limits,
+    old = limits.downloadMaxRows;
+  try {
+    for (const question of [sql, builder]) {
+      const mail = await reportFor(question);
+      for (const limit of [3, 2, 1]) {
+        limits.downloadMaxRows = limit;
+        const lines = ["1,120,8", "2,180,12"];
+        expect((await download(question)).trim().split("\r\n").slice(1)).toEqual(
+          lines.slice(0, limit),
+        );
+        expect
+          .soft(await mail(), `${question === sql ? "direct" : "held"} at ${limit}`)
+          .toEqual(limit < 2 ? undefined : lines);
+      }
+    }
+  } finally {
+    limits.downloadMaxRows = old;
   }
 });
 

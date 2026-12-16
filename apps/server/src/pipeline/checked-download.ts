@@ -31,7 +31,7 @@ export async function checkedDownload(
   const binding = (i: number) => ({ entity: "download", id, field: String(i) });
   let file: FileHandle | undefined;
   const sizes: number[] = [];
-  let end: RunEnd = { complete: false, cut: "stopped" };
+  let end: RunEnd;
   try {
     const opened = await open(path, "wx+", 0o600).catch(() => {
       throw unavailable();
@@ -41,7 +41,9 @@ export async function checkedDownload(
       throw unavailable();
     });
     let count = 0;
-    while (count < maxRows) {
+    // The driver is asked for one extra row. A batch ending exactly at
+    // the cap still needs its next step to tell a complete file from a cut.
+    for (;;) {
       checkpoint();
       const step = await rows.next();
       if (step.done) {
@@ -49,14 +51,20 @@ export async function checkedDownload(
         break;
       }
       const batch = step.value.slice(0, maxRows - count);
-      count += batch.length;
-      const sealed = secrets.sealBytes(serialize(batch), binding(sizes.length));
-      await opened.writeFile(sealed).catch(() => {
-        throw unavailable();
-      });
-      sizes.push(sealed.length);
+      if (batch.length) {
+        count += batch.length;
+        const sealed = secrets.sealBytes(serialize(batch), binding(sizes.length));
+        await opened.writeFile(sealed).catch(() => {
+          throw unavailable();
+        });
+        sizes.push(sealed.length);
+      }
+      if (step.value.length > batch.length) {
+        await rows.return?.();
+        end = { complete: false, cut: "rows" };
+        break;
+      }
     }
-    if (count >= maxRows) await rows.return?.();
     await verify();
     async function* replay(): AsyncGenerator<DriverValue[][], RunEnd> {
       let offset = 0;
