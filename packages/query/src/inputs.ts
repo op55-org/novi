@@ -1,5 +1,14 @@
-import type { FieldOrigin, Parameter, ParameterTarget, Query } from "@novi/core";
+import type {
+  FieldOrigin,
+  NativeQuery,
+  NativeSyntax,
+  Parameter,
+  ParameterTarget,
+  Query,
+} from "@novi/core";
 import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
+
+import { lex } from "./template.ts";
 
 type Question = (id: string) => ResolvedQuery | null | undefined;
 
@@ -88,4 +97,38 @@ export function choiceSource(query: Query, target: ParameterTarget) {
     type: "field" as const,
     field: { datasourceId: query.datasourceId, schema, table, column },
   };
+}
+
+/** A field filter binds a table. An identifier can be an alias, and even
+ * a statement without the identifier can compute the name at execution. */
+export function sqlTableUse(
+  { text, tags }: Pick<NativeQuery, "text" | "tags">,
+  syntax: NativeSyntax | undefined,
+  table: string,
+) {
+  const identifiers = new Set<string>();
+  let start = 0;
+  function plain(end: number) {
+    const words = text.slice(start, end).replaceAll(/\{\{[^}]*\}\}/gu, " ");
+    for (const word of words.toLowerCase().match(/[\p{L}\p{N}_$]+/gu) ?? []) identifiers.add(word);
+  }
+  if (syntax) {
+    lex(text, syntax, (kind, from, to) => {
+      plain(from);
+      if (kind === "identifier") {
+        const quote = text.charAt(from);
+        identifiers.add(
+          text
+            .slice(from + 1, to - 1)
+            .replaceAll(quote + quote, quote)
+            .toLowerCase(),
+        );
+      }
+      start = to;
+    });
+    plain(text.length);
+  }
+  const names = (name: string) => identifiers.has(name.toLowerCase());
+  const bound = tags.some((tag) => tag.kind === "field-filter" && tag.field?.table === table);
+  return { kind: bound ? "field" : names(table) ? "identifier" : "possible", names } as const;
 }

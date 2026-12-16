@@ -1097,12 +1097,13 @@ file's column names. Ask an administrator to identify the links.
 
 Check questions, cards and links that read or name the table. SQL can
 use the same name for something else. Other SQL might build the name
-or take it from a variable. Even these possible readers may stop
-answering when you remove a column or change its type. Use **Show all**
-for the names you can see. File previews
-do not run SQL. A new column can repeat the name of an approved SQL
-output, for example when `SELECT *` expands alongside an alias. The
-question can stop answering. Check the SQL in **Share**. If a reader
+or take it from a variable. When only a name suggests a link reads
+the file, its audience is a possibility. Any column change can stop SQL
+from answering. Even an added column can make a name ambiguous in a
+join, change one side of a union, or repeat an approved name when
+`SELECT *` expands alongside an alias. File previews flag matching and
+removed names without running SQL. Use **Show all** for the names you
+can see. Check the SQL in **Share**. If a reader
 changes, preview the file again before confirming.
 
 Give each record as many fields as the heading. Novi accepts one

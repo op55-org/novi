@@ -101,6 +101,9 @@ export const impactSchema = z.strictObject({
         .array(z.strictObject({ reference: z.string(), columns: z.array(z.string()) }))
         .optional(),
       atRisk: addresses.optional(),
+      collisions: addresses.optional(),
+      missingSql: addresses.optional(),
+      mayRead: z.boolean().optional(),
       direct: addresses.optional(),
       columns: z
         .strictObject({
@@ -116,6 +119,7 @@ export const impactSchema = z.strictObject({
     .optional(),
   readers: uses.optional(),
   possibleSql: uses.optional(),
+  sqlAtRisk: z.boolean().optional(),
   filters: z.array(z.string()),
   policies: z.array(z.string()),
   metadata: z.array(z.string()),

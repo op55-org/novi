@@ -71,7 +71,7 @@ function audience(review: UploadReview, impact: UploadImpact) {
         : t("anyone with one of {count} public links", { count }),
     );
   const groups = new Intl.ListFormat(locale()).format(people);
-  return impact.links?.uncertain.count
+  return impact.links?.mayRead || impact.links?.uncertain.count
     ? t("Rows may be visible to {groups}.", { groups })
     : t("Rows visible to {groups}.", { groups });
 }
@@ -181,10 +181,17 @@ export function Impact({
         })
       : null,
     links?.atRisk?.count
-      ? t(
-          "SQL may stop answering on these links · {links}. Check for missing, changed or repeated columns.",
-          { links: describe(links.atRisk) },
-        )
+      ? t("SQL may stop answering. Links at risk · {links}.", { links: describe(links.atRisk) })
+      : impact.sqlAtRisk
+        ? t("SQL may stop answering.")
+        : null,
+    links?.collisions?.count
+      ? t("An added column matches an approved SQL name · {links}.", {
+          links: describe(links.collisions),
+        })
+      : null,
+    links?.missingSql?.count
+      ? t("SQL mentions a removed name · {links}.", { links: describe(links.missingSql) })
       : null,
     links?.filters.count
       ? t("Public links with filters that will stop applying: {links}.", {

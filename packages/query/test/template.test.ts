@@ -5,6 +5,7 @@ import {
   lex,
   sqlName,
   sqlTableName,
+  sqlTableUse,
   templateFromStatement,
   templateTags,
   textPlace,
@@ -30,6 +31,41 @@ const plain: NativeSyntax = {
   executableComments: false,
   placeholders: { question: true, dollarNumber: false, named: [] },
 };
+
+it("distinguishes an explicit field from an identifier or a computed table", () => {
+  const named = sqlTableUse(
+    { text: 'select 4 as Routes, "CITY" as place', tags: [] },
+    plain,
+    "Routes",
+  );
+  expect(named.kind).toBe("identifier");
+  expect(named.names("city")).toBe(true);
+  expect(named.names("cities")).toBe(false);
+  expect(
+    sqlTableUse({ text: "select 'Routes', {{Routes}} -- Routes", tags: [] }, plain, "Routes").kind,
+  ).toBe("possible");
+  expect(
+    sqlTableUse({ text: "select * from query_table('Ro'||'utes')", tags: [] }, plain, "Routes")
+      .kind,
+  ).toBe("possible");
+  expect(
+    sqlTableUse(
+      {
+        text: "select * from data where {{city}}",
+        tags: [
+          {
+            kind: "field-filter",
+            name: "city",
+            type: "text",
+            field: { schema: null, table: "Routes", column: "city" },
+          },
+        ],
+      },
+      plain,
+      "Routes",
+    ).kind,
+  ).toBe("field");
+});
 
 const names = (text: string, syntax: NativeSyntax = plain) => templateTags(text, syntax).names;
 

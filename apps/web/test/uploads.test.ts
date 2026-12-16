@@ -1,6 +1,7 @@
 import {
   fileChoicesSchema,
   fileProblem,
+  impactSchema,
   UPLOAD_PART_BYTES,
   type UploadImpact,
   type UploadStatus,
@@ -122,7 +123,7 @@ class Files {
         next: null,
       });
     if (path === tablePath + this.table.id && !this.removed) {
-      if (method === "GET") return ok({ ...this.table });
+      if (method === "GET") return ok(uploadRoutes.manage.response.parse(this.table));
       if (method === "DELETE") {
         const remove = uploadRoutes.remove.body?.parse(body);
         if (
@@ -207,10 +208,11 @@ class Files {
       const count = type === "text" ? 0 : 1;
       const blocked = !!(edit?.omit || (count && !edit?.emptyInvalid));
       const token = newId();
+      const reviewed = impactSchema.parse(row.target ? this.table.impact : impact);
       this.reviews.set(row.id, {
         blocked,
         token,
-        impact: row.target ? this.table.impact : impact,
+        impact: reviewed,
         canQuery: this.shell.isAdmin,
       });
       return ok({
@@ -218,7 +220,7 @@ class Files {
         timeZone: "UTC",
         canQuery: this.shell.isAdmin,
         groups: ["Planning"],
-        impact: row.target ? this.table.impact : impact,
+        impact: reviewed,
         problem: blocked ? "Choose a type." : null,
         values: [[choices.header === false ? "City" : "<city>"]],
         problems: [{ count, examples: count ? ["<city>"] : [], ambiguous: false }],
@@ -786,6 +788,59 @@ it("asks before recovering an inherited draft and never discards it in the other
   expect(api.exists).toBe(true);
   expect(api.wire.callsTo("DELETE", /uploads/)).toHaveLength(0);
 });
+
+it.each([true, false])(
+  "warns once for saved SQL without a link only on a column change (changed %s)",
+  async (changed) => {
+    const api = new Files();
+    api.table.impact = {
+      ...impact,
+      columns: changed ? ["region"] : [],
+      possibleSql: { names: ["Destination"], others: 0 },
+      ...(changed ? { sqlAtRisk: true } : {}),
+    };
+    openApp(`/upload?table=${api.table.id}`, api);
+    await userEvent.setup().click(await button("Replace rows"));
+    await choose();
+    await screen.findByText(/may read it through SQL/);
+    expect(screen.queryAllByText(/SQL may stop answering/)).toHaveLength(+changed);
+  },
+);
+
+it.each([true, false])(
+  "warns once about SQL and identifies the affected links only for a manager (%s)",
+  async (manager) => {
+    const api = new Files();
+    api.shell.isAdmin = manager;
+    const none = { count: 0, references: [] };
+    const one = { count: 1, references: manager ? ["L0000001"] : [] };
+    api.table.impact = {
+      ...impact,
+      columns: ["region"],
+      sqlAtRisk: true,
+      links: {
+        ...one,
+        direct: one,
+        uncertain: none,
+        atRisk: one,
+        broken: none,
+        filters: none,
+        collisions: one,
+        missingSql: one,
+        mayRead: true,
+      },
+    };
+    openApp(`/upload?table=${api.table.id}`, api);
+    await userEvent.setup().click(await button("Replace rows"));
+    await choose();
+    await screen.findByText(/administrators, Planning, and anyone with the public link/);
+    expect.soft(screen.queryByText(/Rows may be visible/)).toBeTruthy();
+    expect.soft(document.body.textContent?.match(/SQL may stop answering/g)).toHaveLength(1);
+    expect.soft(document.body.textContent).toContain("approved SQL name");
+    expect.soft(document.body.textContent).toContain("removed name");
+    expect.soft(document.body.textContent?.includes("L0000001")).toBe(manager);
+  },
+);
 
 it.each([true, false])(
   "names public access and limits references to link managers (admin %s)",

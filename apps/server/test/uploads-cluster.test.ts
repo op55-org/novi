@@ -320,11 +320,13 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
     const check = await preview("admin", "n\n7");
     expect(check.impact.links?.broken.references).toEqual([explicit.reference]);
     expect(check.impact.links?.atRisk?.references).toEqual([sqlLink.reference, possible.reference]);
+    expect.soft(check.impact.links?.missingSql?.references).toEqual([sqlLink.reference]);
     expect(check.impact.links?.uncertain.references).toEqual([possible.reference]);
     await admin.ok(routes.discard, { params: check.params });
     const gain = await preview("analyst", "region,n,internal_note\nSouth,4,secret");
     expect(gain.impact.links).toMatchObject({
       count: 4,
+      atRisk: { count: 2, references: [] },
       broken: { count: 0 },
       uncertain: { count: 1, references: [] },
     });
@@ -562,7 +564,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
       ["lost", "region\nWest", "West", null, "FBFFRRRR-", [], [], ["n"]],
       ["returns", "region,n\nWest,95", "West", 95, "----RRRR-", ["n"], [], []],
       ["renamed", "branch,n\nSouth,8", "South", 8, "---------", ["region"], [], []],
-      ["alias", "region,n,extra,private_note\nEast,4,6,new", "East", 4, "-------R-", [], [], []],
+      ["alias", "region,n,extra,private_note\nEast,4,6,new", "East", 4, "----RRRR-", [], [], []],
       ["all replaced", "other\nNorth", null, null, "BBBBRRRR-", [], [], ["region", "n"]],
     ] as const;
     let revision = 1;
@@ -605,6 +607,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
         if (person === "admin") expect.soft(impact.possibleSql?.names).toContain("Computed");
         expect.soft(impact.links, step).toMatchObject({
           count: links.length + other,
+          collisions: { count: step === "alias" ? 1 : step === "returns" ? 4 : 0 },
           columns: {
             shown,
             private: privateNames,
@@ -876,7 +879,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
             filters: { count: +(lost && filter) },
             fewer: { count: +(lost && joined) },
             uncertain: { count: +sql },
-            atRisk: { count: +(sql && lost) },
+            atRisk: { count: +(sql && step !== "reuse") },
             columns: {
               shown: show ? ["region"] : [],
               choices: kind === "filter" && !lost ? ["region"] : [],
