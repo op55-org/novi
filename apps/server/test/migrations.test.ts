@@ -123,9 +123,15 @@ async function postgresBefore(url: string, tag: string | null) {
 
 it("breaks an in-flight comparison against an old layout without losing its columns", async () => {
   const { client, upgrade } = await databaseBefore("0042_question_column_reservations");
-  const saved = { name: "amount", displayName: "amount", baseType: "integer", kind: "raw", role: "measure" };
+  const saved = {
+    name: "amount",
+    displayName: "amount",
+    baseType: "integer",
+    kind: "raw",
+    role: "measure",
+  };
   const retiredNames = ["a".repeat(64)];
-  const full = Array.from({length: 4097}, (_, i) => i.toString(16).padStart(64, "0"));
+  const full = Array.from({ length: 4097 }, (_, i) => i.toString(16).padStart(64, "0"));
   const layouts = [[], [saved], [{ ...saved, retiredNames }], [{ ...saved, retiredNames: full }]];
   for (const columns of layouts) {
     await client.query(
@@ -143,13 +149,17 @@ it("breaks an in-flight comparison against an old layout without losing its colu
     );
     expect(late.rows).toEqual([]);
   }
-  const { rows } = await client.query<{ result_columns: unknown }>("SELECT result_columns FROM questions");
-  expect(rows.map((r) => r.result_columns)).toEqual(expect.arrayContaining([
-    expect.objectContaining({ columns: [], pending: false, retiredNames: [] }),
-    expect.objectContaining({ columns: [saved], pending: false, retiredNames: [] }),
-    expect.objectContaining({ columns: [saved], pending: false, retiredNames }),
-    expect.objectContaining({ columns: [saved], pending: false, retiredNames: null }),
-  ]));
+  const { rows } = await client.query<{ result_columns: unknown }>(
+    "SELECT result_columns FROM questions",
+  );
+  expect(rows.map((r) => r.result_columns)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ columns: [], pending: false, retiredNames: [] }),
+      expect.objectContaining({ columns: [saved], pending: false, retiredNames: [] }),
+      expect.objectContaining({ columns: [saved], pending: false, retiredNames }),
+      expect.objectContaining({ columns: [saved], pending: false, retiredNames: null }),
+    ]),
+  );
 });
 
 describe("encryption saved before verified was every engine's default", () => {

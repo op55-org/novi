@@ -714,8 +714,7 @@ class Planner {
     if (node.join !== undefined && first.aliases.has(node.join)) {
       return { type: "column", name: joinedName(node.join, node.name) };
     }
-    if (node.via !== undefined)
-      return { type: "column", name: joinedName(...node.via, node.name) };
+    if (node.via !== undefined) return { type: "column", name: joinedName(...node.via, node.name) };
     return node;
   }
 

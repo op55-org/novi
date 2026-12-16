@@ -247,7 +247,8 @@ export function MemberSetting({ control, path, current, context }: ControlProps<
     label:
       context.series.find((series) => (series.settingKey ?? series.key) === name)?.label ??
       context.labels.get(name) ??
-      columnHint(name) ?? t("Missing column"),
+      columnHint(name) ??
+      t("Missing column"),
   }));
   return (
     <SettingRow {...rowProps(control, path, context)}>
@@ -283,7 +284,10 @@ export function ColumnSetting({ control, path, current, context }: ControlProps<
   const columns = offeredColumns(control, panelState(context));
   const options = [
     ...(control.min === 0 ? [{ value: NONE, label: t("None") }] : []),
-    ...columns.map((column) => ({ value: column.name, label: context.labels.get(column.name) ?? column.displayName })),
+    ...columns.map((column) => ({
+      value: column.name,
+      label: context.labels.get(column.name) ?? column.displayName,
+    })),
   ];
   const choose = (value: string) => context.set(path, value === NONE ? null : value);
   const value = chosen === null ? (control.min === 0 ? NONE : null) : chosen;
@@ -419,7 +423,10 @@ export function ColumnListSetting({
           {rest.length > 0 && chosen.length < control.max ? (
             <AddColumn
               label={row.label}
-              options={rest.map((column) => ({ value: column.name, label: context.labels.get(column.name) ?? column.displayName }))}
+              options={rest.map((column) => ({
+                value: column.name,
+                label: context.labels.get(column.name) ?? column.displayName,
+              }))}
               onAdd={(name) => put([...chosen, name])}
             />
           ) : null}

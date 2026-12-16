@@ -376,13 +376,18 @@ for (const engine of ["sqlite", "postgres"]) {
       const columns = (await get(all)).resultColumns;
       const retiredNames = Array.from({ length: 4096 }, (_, i) => i.toString(16).padStart(64, "0"));
       const db = world.server.services.db;
-      await db.update(questions).set({
-        resultColumns: { version: 2, generation: 0, columns, pending: false, retiredNames },
-      }).where(eq(questions.id, all));
+      await db
+        .update(questions)
+        .set({
+          resultColumns: { version: 2, generation: 0, columns, pending: false, retiredNames },
+        })
+        .where(eq(questions.id, all));
       await edit(sales, native("SELECT 1 AS rid"));
       await refresh(sales);
       await refresh(all);
-      const [row] = await db.select({ stored: questions.resultColumns }).from(questions)
+      const [row] = await db
+        .select({ stored: questions.resultColumns })
+        .from(questions)
         .where(eq(questions.id, all));
       expect(row?.stored).toMatchObject({ retiredNames: null, columns: [{ name: "rid" }] });
       expect((await get(all)).resultColumns).toEqual([]);
@@ -492,40 +497,56 @@ it("restores a table field to its own key but refuses the same spelling from ano
   expect((await refresh(id)).columns.map((c) => c.name)).toEqual(["id", "status"]);
 });
 
-it.skipIf(!hasPostgres)("judges an old position by its issuing dialect on edit and restore", async () => {
-  const initial = { ...world.native("SELECT 20 AS amount"), datasourceId: remote };
-  const pair = world.native('SELECT 300 AS amount, 20 AS "AMOUNT"');
-  for (const restore of [false, true]) {
-    const id = await save("Amounts", initial);
-    await edit(id, pair);
-    const key = (await refresh(id)).columns[0]?.name;
-    if (!key) throw Error("Missing original measure");
-    expect(key).not.toBe("amount");
-    const total = (name: string, datasourceId: string) => save("Sales", {
-      ...world.table("daily"),
-      datasourceId,
-      source: { type: "question", questionId: id },
-      stages: [{ aggregations: [{ name: "sales", displayName: "Total sales", expr: call("sum", [col(name)]) }] }],
-    });
-    const report = await total(key, pair.datasourceId);
-    await check(report, 300);
-    if (restore)
-      await world.clients.admin.ok(questionRoutes.restoreVersion, {
-        params: { id },
-        body: { revision: (await get(id)).revision, version: 1 },
-      });
-    else await edit(id, initial);
-    const replacement = (await refresh(id)).columns[0]?.name;
-    if (!replacement) throw Error("Missing current measure");
-    expect(replacement).not.toBe(key);
-    await check(report, null);
-    await check(await total(replacement, remote), 20);
-  }
-});
+it.skipIf(!hasPostgres)(
+  "judges an old position by its issuing dialect on edit and restore",
+  async () => {
+    const initial = { ...world.native("SELECT 20 AS amount"), datasourceId: remote };
+    const pair = world.native('SELECT 300 AS amount, 20 AS "AMOUNT"');
+    for (const restore of [false, true]) {
+      const id = await save("Amounts", initial);
+      await edit(id, pair);
+      const key = (await refresh(id)).columns[0]?.name;
+      if (!key) throw Error("Missing original measure");
+      expect(key).not.toBe("amount");
+      const total = (name: string, datasourceId: string) =>
+        save("Sales", {
+          ...world.table("daily"),
+          datasourceId,
+          source: { type: "question", questionId: id },
+          stages: [
+            {
+              aggregations: [
+                { name: "sales", displayName: "Total sales", expr: call("sum", [col(name)]) },
+              ],
+            },
+          ],
+        });
+      const report = await total(key, pair.datasourceId);
+      await check(report, 300);
+      if (restore)
+        await world.clients.admin.ok(questionRoutes.restoreVersion, {
+          params: { id },
+          body: { revision: (await get(id)).revision, version: 1 },
+        });
+      else await edit(id, initial);
+      const replacement = (await refresh(id)).columns[0]?.name;
+      if (!replacement) throw Error("Missing current measure");
+      expect(replacement).not.toBe(key);
+      await check(report, null);
+      await check(await total(replacement, remote), 20);
+    }
+  },
+);
 
 it("keeps a single name on moving between sources with the same identifier rules", async () => {
   const { id: datasourceId } = await world.clients.admin.ok(datasourceRoutes.create, {
-    body: { name: "Other source", engine: "sqlite", settings: { path: world.samplePath }, access: "none", profiling: false },
+    body: {
+      name: "Other source",
+      engine: "sqlite",
+      settings: { path: world.samplePath },
+      access: "none",
+      profiling: false,
+    },
   });
   await world.server.services.jobs.runDue();
   const query = world.native("SELECT 300 AS amount");
@@ -541,12 +562,22 @@ it("keeps a single name on moving between sources with the same identifier rules
 });
 
 it("counts the entire old family before retiring any positions on an edit", async () => {
-  const id = await save("Amounts", world.native('SELECT 20 AS amount, 10 AS amount, 300 AS "AMOUNT"'));
+  const id = await save(
+    "Amounts",
+    world.native('SELECT 20 AS amount, 10 AS amount, 300 AS "AMOUNT"'),
+  );
   const chosen = (await refresh(id)).columns[2]?.name;
   if (!chosen) throw Error("Missing third amount");
   const report = await save("Sales", {
-    ...world.table("orders"), source: { type: "question", questionId: id },
-    stages: [{ aggregations: [{ name: "sales", displayName: "Total sales", expr: call("sum", [col(chosen)]) }] }],
+    ...world.table("orders"),
+    source: { type: "question", questionId: id },
+    stages: [
+      {
+        aggregations: [
+          { name: "sales", displayName: "Total sales", expr: call("sum", [col(chosen)]) },
+        ],
+      },
+    ],
   });
   await check(report, 300);
   await edit(id, world.native('SELECT 20 AS "AMOUNT"'));
@@ -558,18 +589,29 @@ const charts = createVisualizationRegistry(builtinVisualizations());
 
 async function chart(id: string) {
   const result = await refresh(id);
-  return (await drawVisualization(charts, result, (await get(id)).visualization, {
-    mode: "static", theme: "light", locale: "en-US", timeZone: "UTC", width: 640, height: 360,
-  })).drawing;
+  return (
+    await drawVisualization(charts, result, (await get(id)).visualization, {
+      mode: "static",
+      theme: "light",
+      locale: "en-US",
+      timeZone: "UTC",
+      width: 640,
+      height: 360,
+    })
+  ).drawing;
 }
 
 async function saveNumber(query: Query, value: string) {
-  return (await world.clients.admin.ok(questionRoutes.create, {
-    body: {
-      name: "Sales", collectionId: world.ids.shared, query,
-      visualization: { type: "number", settings: { value } },
-    },
-  })).id;
+  return (
+    await world.clients.admin.ok(questionRoutes.create, {
+      body: {
+        name: "Sales",
+        collectionId: world.ids.shared,
+        query,
+        visualization: { type: "number", settings: { value } },
+      },
+    })
+  ).id;
 }
 
 it("draws the second amount after saving a draft and copying an edited question", async () => {
@@ -612,7 +654,9 @@ it("asks again when the SQL, place or layout behind a draft chart choice does no
   const sql = world.native("SELECT 20 AS amount, 300 AS amount");
   const key = await draft(sql);
   const swapped = world.native("SELECT 300 AS amount, 20 AS amount");
-  await expect(chart(await saveNumber(swapped, key))).rejects.toMatchObject({ code: "unsupported" });
+  await expect(chart(await saveNumber(swapped, key))).rejects.toMatchObject({
+    code: "unsupported",
+  });
   await expect(chart(await saveNumber(sql, key.replace("p1_", "p0_")))).rejects.toMatchObject({
     code: "unsupported",
   });
@@ -621,7 +665,9 @@ it("asks again when the SQL, place or layout behind a draft chart choice does no
   const star = world.native("SELECT 20 AS amount, 300 AS amount, * FROM changing_sales");
   const selected = await draft(star);
   sqlite.exec("DROP VIEW changing_sales; CREATE VIEW changing_sales AS SELECT 1 AS id, 2 AS extra");
-  await expect(chart(await saveNumber(star, selected))).rejects.toMatchObject({ code: "unsupported" });
+  await expect(chart(await saveNumber(star, selected))).rejects.toMatchObject({
+    code: "unsupported",
+  });
 });
 
 it("keeps generated keys out of publication review and a missing builder's diagnostics", async () => {
@@ -633,7 +679,9 @@ it("keeps generated keys out of publication review and a missing builder's diagn
   const key = (await refresh(source)).columns[0]?.name;
   if (!key || key === "amount") throw Error("Expected a replacement key");
   const built = (questionId: string, stage: Stage): Query => ({
-    ...world.table("orders"), source: { type: "question", questionId }, stages: [stage],
+    ...world.table("orders"),
+    source: { type: "question", questionId },
+    stages: [stage],
   });
   const all = await save("All sales", built(source, {}));
   await refresh(all);
@@ -648,7 +696,10 @@ it("keeps generated keys out of publication review and a missing builder's diagn
   await refresh(source);
   const events = await runEvents(world.clients.admin, runRoutes.question, ask(report));
   const error = events.find((e) => e.type === "error")?.error;
-  expect(error).toMatchObject({ code: "invalid-query", message: expect.stringMatching(/amount.*missing/i) });
+  expect(error).toMatchObject({
+    code: "invalid-query",
+    message: expect.stringMatching(/amount.*missing/i),
+  });
   expect(JSON.stringify(error)).not.toContain("__novi_");
 });
 
@@ -656,16 +707,30 @@ it("selects either long repeated heading through nested joins and sums it in a C
   const label = "𝑥".repeat(80);
   const keys = await save("Keys", world.native("SELECT id AS rid FROM orders ORDER BY id LIMIT 1"));
   await refresh(keys);
-  let right = await save("Amounts", world.native(`SELECT id AS rid, 300 AS "${label}", 20 AS "${label}" FROM orders ORDER BY id LIMIT 1`));
+  let right = await save(
+    "Amounts",
+    world.native(
+      `SELECT id AS rid, 300 AS "${label}", 20 AS "${label}" FROM orders ORDER BY id LIMIT 1`,
+    ),
+  );
   for (const alias of ["department_report_amounts", "a".repeat(64), "b".repeat(64)]) {
     const measures = (await refresh(right)).columns.slice(1);
     right = await save("Joined", {
-      ...world.table("orders"), source: { type: "question", questionId: keys },
-      stages: [{
-        joins: [{ alias, source: { type: "question", questionId: right }, strategy: "inner",
-          on: call("=", [col("rid"), col("rid", { join: alias })]) }],
-        fields: [col("rid"), ...measures.map((c) => col(c.name, { join: alias }))],
-      }],
+      ...world.table("orders"),
+      source: { type: "question", questionId: keys },
+      stages: [
+        {
+          joins: [
+            {
+              alias,
+              source: { type: "question", questionId: right },
+              strategy: "inner",
+              on: call("=", [col("rid"), col("rid", { join: alias })]),
+            },
+          ],
+          fields: [col("rid"), ...measures.map((c) => col(c.name, { join: alias }))],
+        },
+      ],
     });
     const result = await refresh(right);
     expect(result.data.slice(1)).toEqual([[300], [20]]);
@@ -677,8 +742,15 @@ it("selects either long repeated heading through nested joins and sums it in a C
   }
   for (const [index, { name }] of (await refresh(right)).columns.slice(1).entries()) {
     const sum = await save("Sum", {
-      ...world.table("orders"), source: { type: "question", questionId: right },
-      stages: [{ aggregations: [{ name: "sales", displayName: "Total sales", expr: call("sum", [col(name)]) }] }],
+      ...world.table("orders"),
+      source: { type: "question", questionId: right },
+      stages: [
+        {
+          aggregations: [
+            { name: "sales", displayName: "Total sales", expr: call("sum", [col(name)]) },
+          ],
+        },
+      ],
     });
     await check(sum, index === 0 ? 300 : 20);
   }

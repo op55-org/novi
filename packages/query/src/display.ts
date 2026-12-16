@@ -40,7 +40,9 @@ function ordinal(position: number): string {
 
 /** Distinguish matching headings by position in the complete source,
  * before a picker filters its choices or a preview sorts its list. */
-export function choiceLabels(columns: readonly { name: string; displayName: string }[]): ReadonlyMap<string, string> {
+export function choiceLabels(
+  columns: readonly { name: string; displayName: string }[],
+): ReadonlyMap<string, string> {
   const labels = new Map<string, string>();
   const taken = new Set<string>();
   const repeats = new Set<string>();

@@ -324,7 +324,8 @@ class Resolver {
     from: ScopeColumn["from"],
     prefix?: string,
   ): ScopeColumn[] {
-    const outputName = (name: string) => (from.kind === "join" ? joinedName(from.alias, name) : name);
+    const outputName = (name: string) =>
+      from.kind === "join" ? joinedName(from.alias, name) : name;
     const ref = (name: string): ColumnExpr =>
       from.kind === "join" ? { type: "column", name, join: from.alias } : { type: "column", name };
     if (relation.type === "table") {

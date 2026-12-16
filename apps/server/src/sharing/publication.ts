@@ -110,7 +110,7 @@ function reviewLabels(snapshot: Publication["questions"][number]["snapshot"], ou
   if (snapshot.query.type === "native" || !outputs.some(generatedName)) return outputs;
   const labels = choiceLabels(snapshot.resultColumns);
   return outputs.map((name) =>
-    generatedName(name) ? labels.get(name) ?? columnHint(name) ?? "Missing column" : name,
+    generatedName(name) ? (labels.get(name) ?? columnHint(name) ?? "Missing column") : name,
   );
 }
 
@@ -216,12 +216,16 @@ export function reviewQueries(
         changes.push(`“${title}” returns distinct column names`);
       }
       if (!outputs.length) changes.push(`“${title}” cannot show any columns`);
-      else if (!previous) changes.push(`Shows ${title} · ${reviewLabels(q.snapshot, outputs).join(", ")}`);
+      else if (!previous)
+        changes.push(`Shows ${title} · ${reviewLabels(q.snapshot, outputs).join(", ")}`);
       else if (added.length)
         changes.push(
           `Shows ${added.length === 1 ? "a column" : "columns"} added to ${title} · ${reviewLabels(q.snapshot, added).join(", ")}`,
         );
-      if (removed.length) changes.push(`Stops showing columns of ${title} · ${reviewLabels(old?.snapshot ?? q.snapshot, removed).join(", ")}`);
+      if (removed.length)
+        changes.push(
+          `Stops showing columns of ${title} · ${reviewLabels(old?.snapshot ?? q.snapshot, removed).join(", ")}`,
+        );
     }
     const difference = old && compareVersions(old.snapshot, q.snapshot, names);
     for (const word of difference?.changes ?? [])

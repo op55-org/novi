@@ -1,4 +1,10 @@
-import { type Json, MAX_IDENTIFIER_LENGTH, NoviError, type Query, type QueryColumn } from "@novi/core";
+import {
+  type Json,
+  MAX_IDENTIFIER_LENGTH,
+  NoviError,
+  type Query,
+  type QueryColumn,
+} from "@novi/core";
 import { blankColumn, columnHint, generatedName, legacyFallback } from "@novi/query";
 import { changedQualifications, type Dialect } from "@novi/sql";
 import { eq } from "drizzle-orm";
@@ -76,12 +82,25 @@ const prefixOf = (id: string) => `__novi_${digestOf(id).slice(0, 32)}_`;
 function selectedField(query: Query, column: QueryColumn): string | null {
   const field = column.field;
   if (
-    !field || query.type !== "structured" || query.source.type !== "table" ||
-    column.kind !== "raw" || column.calculated || column.unit || column.binning || field.via ||
-    field.table !== query.source.table || field.schema !== query.source.schema ||
+    !field ||
+    query.type !== "structured" ||
+    query.source.type !== "table" ||
+    column.kind !== "raw" ||
+    column.calculated ||
+    column.unit ||
+    column.binning ||
+    field.via ||
+    field.table !== query.source.table ||
+    field.schema !== query.source.schema ||
     field.column !== column.name
-  ) return null;
-  return digestOf(field.datasourceId ?? query.datasourceId, field.schema, field.table, field.column);
+  )
+    return null;
+  return digestOf(
+    field.datasourceId ?? query.datasourceId,
+    field.schema,
+    field.table,
+    field.column,
+  );
 }
 
 function history(id: string, stored: StoredColumns) {
@@ -114,8 +133,11 @@ function history(id: string, stored: StoredColumns) {
     state(): Reservations {
       return {
         generation: this.generation,
-        retiredNames: retired && Array.from(retired, ([key, field]): string | [string, string] =>
-          field === null ? key : [key, field]),
+        retiredNames:
+          retired &&
+          Array.from(retired, ([key, field]): string | [string, string] =>
+            field === null ? key : [key, field],
+          ),
       };
     },
   };
@@ -126,7 +148,9 @@ const label = (c: QueryColumn) => c.reportedName ?? c.displayName;
 function positional(column: QueryColumn, labels: Map<string, number>) {
   const real = label(column);
   return (
-    blankColumn(real) || labels.get(real) !== 1 || (column.name !== real && !generatedName(column.name))
+    blankColumn(real) ||
+    labels.get(real) !== 1 ||
+    (column.name !== real && !generatedName(column.name))
   );
 }
 
@@ -190,7 +214,9 @@ export function nativeNames(
     if (real === undefined || !Number.isSafeInteger(generation)) return undefined;
     binding ??= digestOf(sign(), names);
     const token = `${prefix}g${generation}p${index}_`;
-    const hint = [...(blankColumn(real) ? `column_${index + 1}` : columnHint(real) ?? "")].slice(0, 72).join("");
+    const hint = [...(blankColumn(real) ? `column_${index + 1}` : (columnHint(real) ?? ""))]
+      .slice(0, 72)
+      .join("");
     let salt = 0;
     let key: string;
     do {
@@ -200,14 +226,19 @@ export function nativeNames(
   }
   // Only a new question can import a key. An edited or restored
   // question must consult its own history even when it has no outputs.
-  const choices = settings && Array.isArray(stored) && !stored.length
-    ? chartChoices(settings, issue)
-    : undefined;
+  const choices =
+    settings && Array.isArray(stored) && !stored.length ? chartChoices(settings, issue) : undefined;
   let issued = false;
   const keys = names.map((real, index) => {
-    const priorKey = same ? previous[index]?.name : keep.get(real) ?? choices?.get(index);
+    const priorKey = same ? previous[index]?.name : (keep.get(real) ?? choices?.get(index));
     if (priorKey && (book.issued(priorKey) || !book.blocked(priorKey))) return priorKey;
-    if (real.length <= MAX_IDENTIFIER_LENGTH && !blankColumn(real) && current.get(real) === 1 && !generatedName(real) && !book.blocked(real))
+    if (
+      real.length <= MAX_IDENTIFIER_LENGTH &&
+      !blankColumn(real) &&
+      current.get(real) === 1 &&
+      !generatedName(real) &&
+      !book.blocked(real)
+    )
       return real;
     if (!issued) {
       if (!Number.isSafeInteger(++book.generation))
@@ -269,7 +300,9 @@ export async function columnsForSave(
 ): Promise<StoredColumns> {
   let previousKey: Dialect["nativeColumns"]["key"] | null | undefined;
   if (current.query.type === "native" && previousColumns(current.resultColumns).length) {
-    const [source] = await tx.select({ engine: dataSources.engine }).from(dataSources)
+    const [source] = await tx
+      .select({ engine: dataSources.engine })
+      .from(dataSources)
       .where(eq(dataSources.id, current.query.datasourceId));
     previousKey = (source && engines.get(source.engine)?.dialect?.nativeColumns.key) ?? null;
   }
@@ -293,7 +326,8 @@ export function columnsAfterEdit(
   const pending: QueryColumn[] = [];
   for (const [i, c] of previous.entries()) {
     if (
-      (current.query.type === "native" && (previousKey === null || positional(c, prior) || legacyFallback(c, i))) ||
+      (current.query.type === "native" &&
+        (previousKey === null || positional(c, prior) || legacyFallback(c, i))) ||
       (retained && !retained.has(c.name))
     ) {
       book.retire(c.name, next === "run" ? null : selectedField(current.query, c));
@@ -302,13 +336,20 @@ export function columnsAfterEdit(
       // candidate for a single name, even when the question issues keys
       // by generation and need not store individual retired digests.
       const { retiredNames: _, ...column } = c;
-      pending.push({ ...column, reportedName: current.query.type === "native" ? label(c) : c.name });
+      pending.push({
+        ...column,
+        reportedName: current.query.type === "native" ? label(c) : c.name,
+      });
     }
   }
   if (!described) {
     return withReservations(pending, book.state(), "pending");
   }
-  const resultColumns = withReservations(described, book.state(), Array.isArray(stored) ? "known" : "saved");
+  const resultColumns = withReservations(
+    described,
+    book.state(),
+    Array.isArray(stored) ? "known" : "saved",
+  );
   // The run checked its inputs and outputs before execution. It can
   // itself saturate the history. Store the loss and its layout together
   // so further readers see the new reservation even for surviving names.

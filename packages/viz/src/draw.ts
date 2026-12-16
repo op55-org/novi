@@ -1,4 +1,11 @@
-import { columnHint, COLUMN_SETTINGS_KEY, type Json, NoviError, type ResultSet, zonedParts } from "@novi/core";
+import {
+  COLUMN_SETTINGS_KEY,
+  columnHint,
+  type Json,
+  NoviError,
+  type ResultSet,
+  zonedParts,
+} from "@novi/core";
 import { ChartError, type MeasureText, type OmissionReport, renderToSVG } from "herceg";
 import { fitSizeKeys } from "./charts/common.ts";
 import { columnNamed } from "./columns.ts";
@@ -335,11 +342,18 @@ function staleMessage(stale: readonly StaleSetting[], context: VizContext): stri
   return stale
     .map((entry) =>
       entry.reason === "gone"
-        ? say(GONE, { setting: say(entry.label), column: entry.savedName ?? columnHint(entry.column) ?? say("Missing column") })
+        ? say(GONE, {
+            setting: say(entry.label),
+            column: entry.savedName ?? columnHint(entry.column) ?? say("Missing column"),
+          })
         : say(entry.otherLabel === undefined ? UNFIT : SHARED, {
             setting: say(entry.label),
             ...(entry.otherLabel !== undefined ? { other: say(entry.otherLabel) } : {}),
-            column: entry.savedName ?? entry.columnLabel ?? columnHint(entry.column) ?? say("Missing column"),
+            column:
+              entry.savedName ??
+              entry.columnLabel ??
+              columnHint(entry.column) ??
+              say("Missing column"),
           }),
     )
     .join(" ");

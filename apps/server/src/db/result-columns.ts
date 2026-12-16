@@ -13,7 +13,10 @@ const history = z.strictObject({
 // A bare digest reserves it unconditionally. Both count as one name.
 const digest = digests.element;
 const reservationsSchema = history.extend({
-  retiredNames: z.array(z.union([digest, z.tuple([digest, digest])])).max(RESERVATION_LIMIT).nullable(),
+  retiredNames: z
+    .array(z.union([digest, z.tuple([digest, digest])]))
+    .max(RESERVATION_LIMIT)
+    .nullable(),
 });
 
 /** The high water mark of generated names and the digests of retired ordinary names. */
@@ -24,7 +27,11 @@ export const storedColumnsSchema = z.union([
   resultColumnsSchema,
   z.strictObject({ version: z.literal(1), retiredNames: digests }),
   history.extend({ version: z.literal(2), columns: resultColumnsSchema, pending: z.boolean() }),
-  reservationsSchema.extend({ version: z.literal(3), columns: resultColumnsSchema, pending: z.boolean() }),
+  reservationsSchema.extend({
+    version: z.literal(3),
+    columns: resultColumnsSchema,
+    pending: z.boolean(),
+  }),
 ]);
 
 /** The private result_columns document, compared as a whole when a run saves columns. */

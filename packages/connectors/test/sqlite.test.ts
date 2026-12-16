@@ -171,7 +171,10 @@ describe("SQLite specifics", () => {
   });
 
   it("keeps exact digits when a wide integer shares an expression with a fraction", async () => {
-    for (const values of [["9223372036854775807", "0.5"], ["0.5", "9223372036854775807"]]) {
+    for (const values of [
+      ["9223372036854775807", "0.5"],
+      ["0.5", "9223372036854775807"],
+    ]) {
       const result = await run(`SELECT ${values[0]} AS value UNION ALL SELECT ${values[1]}`);
       expect(result.columns[0]?.baseType).toBe("unknown");
       expect(result.columns[0]?.data).toEqual(values);

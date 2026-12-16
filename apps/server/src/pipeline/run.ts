@@ -1241,7 +1241,9 @@ function invalidQuery(graph: SourceGraph, bound: Bound): NoviError | null {
     {
       details: {
         diagnostics: errors.diagnostics.map(({ missingColumn, ...diagnostic }) =>
-          missingColumn && !generatedName(missingColumn.name) ? { ...diagnostic, missingColumn } : diagnostic,
+          missingColumn && !generatedName(missingColumn.name)
+            ? { ...diagnostic, missingColumn }
+            : diagnostic,
         ) as unknown as Json,
       },
     },
@@ -2905,7 +2907,11 @@ function nativeColumns(collected: Collected, context: RunContext): ResultColumn[
     context.question?.resultColumns ?? context.spec.reviewKeys?.columns ?? [],
     context.dialect,
     context.question?.id ?? context.spec.reviewKeys?.id ?? "",
-    () => context.env.services.secrets.digest("sql-output", digestOf(need(context.bound, "load").query)),
+    () =>
+      context.env.services.secrets.digest(
+        "sql-output",
+        digestOf(need(context.bound, "load").query),
+      ),
     context.question?.visualization.settings,
   );
   context.reservations = state;
@@ -3236,7 +3242,8 @@ async function rememberColumns(context: RunContext): Promise<void> {
   // Take the database release fence too. A migration can start while
   // the source is answering, before this request learns the layout.
   await transaction(context.env.services.db, async (tx) => {
-    await tx.update(questions)
+    await tx
+      .update(questions)
       .set({ resultColumns: columns })
       // Two runs of the same revision may have learned different names.
       .where(

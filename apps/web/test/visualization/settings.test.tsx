@@ -62,10 +62,18 @@ describe("the settings panel", () => {
 
   it("offers repeated headings by their places in the result and stores the chosen key", async () => {
     const keys = [1, 2].map((i) => `__novi_${"a".repeat(32)}_g1p${i}_${"b".repeat(32)}_amount`);
-    const result = fixtures.makeResult([
-      { name: "item", baseType: "text" },
-      ...keys.map((name) => ({ name, displayName: "amount", baseType: "integer" as const, role: "measure" as const })),
-    ], [["sales", 20, 300]]);
+    const result = fixtures.makeResult(
+      [
+        { name: "item", baseType: "string" },
+        ...keys.map((name) => ({
+          name,
+          displayName: "amount",
+          baseType: "integer" as const,
+          role: "measure" as const,
+        })),
+      ],
+      [["sales", 20, 300]],
+    );
     const user = userEvent.setup();
     renderWithRegistry(<Page result={result} type="number" />);
     await user.click(await screen.findByLabelText(/^Number$/));

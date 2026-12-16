@@ -577,7 +577,7 @@ describe("a view changed under saved SQL", () => {
           limits.maxResultBytes = saved;
           expect(page.truncated).toBe(cut);
           expect(page.columns[0]?.baseType).toBe(mixed ? "unknown" : "float");
-          const values = Array.from({ length: count }, (_, i) => i + 1 === row ? value : 1);
+          const values = Array.from({ length: count }, (_, i) => (i + 1 === row ? value : 1));
           expect(resultRows(page)).toEqual(values.map((v) => ({ orders: mixed ? String(v) : v })));
           // The files and the aggregate read the entire input, including rows past a page cut.
           const all = [...values.map(String), ...(cut ? ["1"] : [])];
@@ -593,9 +593,12 @@ describe("a view changed under saved SQL", () => {
           }
           const actual = await read(id);
           expect(actual.csv).toEqual([200, `orders\r\n${all.join("\r\n")}\r\n`]);
-          expect(actual.jsonl).toEqual([200, all.map((v, i) =>
-            `{"orders":${mixed && i + 1 === row ? JSON.stringify(v) : v}}\n`,
-          ).join("")]);
+          expect(actual.jsonl).toEqual([
+            200,
+            all
+              .map((v, i) => `{"orders":${mixed && i + 1 === row ? JSON.stringify(v) : v}}\n`)
+              .join(""),
+          ]);
         }
       } finally {
         limits.maxResultBytes = saved;
@@ -607,11 +610,19 @@ describe("a view changed under saved SQL", () => {
       const { id, sum } = await build(sql);
       const result = await read(id);
       const pad = "x".padStart(BATCH_BYTES);
-      expect(result.rows).toEqual([{ orders: 1, note: pad }, { orders: 0.5, note: "end" }]);
+      expect(result.rows).toEqual([
+        { orders: 1, note: pad },
+        { orders: 0.5, note: "end" },
+      ]);
       expect(result.csv).toEqual([200, `orders,note\r\n1,${pad}\r\n0.5,end\r\n`]);
-      expect(result.jsonl).toEqual([200, `{"orders":1,"note":"${pad}"}\n{"orders":0.5,"note":"end"}\n`]);
+      expect(result.jsonl).toEqual([
+        200,
+        `{"orders":1,"note":"${pad}"}\n{"orders":0.5,"note":"end"}\n`,
+      ]);
       expect(await read(sum)).toEqual({
-        rows: [{ total: 1.5 }], error: undefined, csv: [200, "Total orders\r\n1.5\r\n"],
+        rows: [{ total: 1.5 }],
+        error: undefined,
+        csv: [200, "Total orders\r\n1.5\r\n"],
         jsonl: [200, '{"Total orders":1.5}\n'],
       });
     });

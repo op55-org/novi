@@ -1,5 +1,6 @@
 // A joined field can carry the join alias before the issued key.
-const generated = /(?:^|__)__novi_(?:[a-f0-9]{64}|(?:join_|[a-f0-9]{32}_(?:g\d+p\d+_)?)[a-f0-9]{32}_([\s\S]*))$/;
+const generated =
+  /(?:^|__)__novi_(?:[a-f0-9]{64}|(?:join_|[a-f0-9]{32}_(?:g\d+p\d+_)?)[a-f0-9]{32}_([\s\S]*))$/;
 
 /** A SQL output key in Novi's namespace, including keys saved without a label. */
 export function generatedName(name: string): boolean {
