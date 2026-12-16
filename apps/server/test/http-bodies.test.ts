@@ -8,10 +8,12 @@ import {
   collectionRoutes,
   dashboardRoutes,
   newId,
+  publicLinkRoutes,
   ROOT_COLLECTION_ID,
   routeUrl,
   runRoutes,
   settingsRoutes,
+  UPLOAD_PART_BYTES,
   uploadRoutes,
   visitorRoutes,
 } from "@novi/core";
@@ -22,6 +24,8 @@ import { hashToken } from "../src/platform/tokens.ts";
 import { createHttpServer } from "../src/start.ts";
 import { makeToken, turnOnAgents } from "./support/agents.ts";
 import { documentOf } from "./support/dashboards.ts";
+import { receive, wireRequest } from "./support/http-sender.ts";
+import { makeLink, sharing } from "./support/public-links.ts";
 import { createTestServer, ORIGIN, type TestClient, type TestServer } from "./support/server.ts";
 
 let server: TestServer;
@@ -343,3 +347,60 @@ it("refuses an interrupted read without logging a fault or any body text", async
   expect(lines.filter((line) => line.level === "error")).toEqual([]);
   expect(JSON.stringify(lines)).not.toContain("private fragment");
 });
+
+it.each(["after writing", "while writing"] as const)(
+  "delivers the whole early answer to a sender reading %s",
+  async (read) => {
+    const board = await admin.ok(dashboardRoutes.create, {
+      body: { name: "By month", collectionId: ROOT_COLLECTION_ID },
+    });
+    const save = {
+      ...dashboardRoutes.save,
+      path: routeUrl(dashboardRoutes.save.path, { id: board.id }),
+    };
+    const dashboard = Buffer.from(JSON.stringify(documentOf(board)).padStart(3 * MiB));
+    await sharing(admin);
+    const link = await makeLink(admin, { kind: "dashboard", id: board.id });
+    await admin.ok(publicLinkRoutes.stop, { params: { id: link.id }, body: { linkRevision: 1 } });
+    const { id } = await admin.ok(uploadRoutes.begin, {
+      body: { fileName: "rows.csv", size: UPLOAD_PART_BYTES },
+    });
+    const part = { method: "PUT", path: routeUrl(uploadRoutes.part.path, { id, part: 0 }) };
+    const bytes = Buffer.alloc(UPLOAD_PART_BYTES, 32);
+    const signed = { cookie: admin.cookie };
+
+    // Three together fit even the per-person limit on part receivers.
+    async function check(name: string, request: Buffer, expected: string) {
+      const replies = [await receive(port, request, read)];
+      replies.push(
+        ...(await Promise.all(Array.from({ length: 3 }, () => receive(port, request, read)))),
+      );
+      const counts: Record<string, number> = {};
+      for (const reply of replies) counts[reply] = (counts[reply] ?? 0) + 1;
+      expect.soft(counts, name).toEqual({ [expected]: 4 });
+    }
+
+    await check("declared dashboard", wireRequest(save, dashboard), "401 unauthenticated");
+    await check(
+      "chunked dashboard",
+      wireRequest(save, dashboard, { chunked: true }),
+      "401 unauthenticated",
+    );
+    await check("unsigned part", wireRequest(part, bytes), "401 unauthenticated");
+    await check(
+      "closed link",
+      wireRequest(visitorRoutes.run, Buffer.alloc(65536, 32), { link: link.token }),
+      "404 not-found",
+    );
+    await check("agents", wireRequest(mcp, Buffer.alloc(MiB, 32)), "401 bearer");
+    await check(
+      "too large",
+      wireRequest(save, Buffer.alloc(4 * MiB + 1, 32), signed),
+      "400 invalid-request",
+    );
+    const stored = wireRequest(part, bytes, signed);
+    const receipt = `200 received ${bytes.length}`;
+    expect(await receive(port, stored, read)).toBe(receipt);
+    await check("stored part", stored, receipt);
+  },
+);
