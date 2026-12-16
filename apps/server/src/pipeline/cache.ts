@@ -54,8 +54,18 @@ export interface CacheKeyParts {
   maxRows: number;
   maxBytes: number;
   decodings: readonly ColumnDecoding[] | null;
-  /** SQL questions named by a refusal, and the ordered names and types any position depends on. */
-  native?: { id: string; columns?: string[][] }[] | undefined;
+  /** Direct SQL is projected before caching. Different approvals cannot share it. */
+  confirmed?: readonly string[];
+  /** SQL questions and the names, kinds and used places checked on a miss. */
+  native?:
+    | {
+        id: string;
+        columns: string[][];
+        used: number[];
+        positional: boolean;
+        confirmed?: readonly string[] | undefined;
+      }[]
+    | undefined;
   /**
    * `combining` for an input of a question over several data sources,
    * whose values are kept exactly rather than collected; absent otherwise,

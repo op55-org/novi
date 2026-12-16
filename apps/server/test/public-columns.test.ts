@@ -1,11 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
-import { EngineInterrupted } from "@novi/connectors";
+import { EngineInterrupted, EngineRestarted } from "@novi/connectors";
 import {
   call,
   col,
   dashboardRoutes,
   newId,
   publicLinkRoutes,
+  type Query,
   questionRoutes,
   runRoutes,
   visitorRoutes,
@@ -15,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { syncDatasource } from "../src/datasources/sync.ts";
 import { publicLinks, questions } from "../src/db/schema.ts";
 import { documentOf } from "./support/dashboards.ts";
-import { answer, makeLink, sharing } from "./support/public-links.ts";
+import { answer, makeLink, refuseRepeatedLink, sharing } from "./support/public-links.ts";
 import { buildSampleWorld, runError, runResult, type SampleWorld } from "./support/sample-world.ts";
 
 describe("a published dashboard built on saved SQL", () => {
@@ -182,28 +183,34 @@ describe("a published dashboard built on saved SQL", () => {
     expect(await changed()).toBe(_ === "removing a column");
   });
 
-  it("asks to retry an interrupted review without reporting lost SQL outputs", async () => {
-    const { admin } = world.clients;
-    const { id } = await admin.ok(questionRoutes.create, {
-      body: {
-        name: "Activity",
-        collectionId: world.ids.shared,
-        query: world.native("SELECT 3 AS units"),
-      },
-    });
-    const lease = vi.spyOn(world.server.services.connections, "lease");
-    try {
-      lease.mockRejectedValueOnce(new EngineInterrupted());
-      const error = await admin.fails(
-        publicLinkRoutes.preview,
-        { body: { kind: "question", id } },
-        "query-failed",
-      );
-      expect(error.message).toBe("This query was stopped. Run the question again.");
-    } finally {
-      lease.mockRestore();
-    }
-  });
+  it.each([
+    ["interrupted", new EngineInterrupted()],
+    ["restarted", new EngineRestarted()],
+  ] as const)(
+    "asks to retry a review when the engine is %s without reporting lost SQL outputs",
+    async (_, failure) => {
+      const { admin } = world.clients;
+      const { id } = await admin.ok(questionRoutes.create, {
+        body: {
+          name: "Activity",
+          collectionId: world.ids.shared,
+          query: world.native("SELECT 3 AS units"),
+        },
+      });
+      const lease = vi.spyOn(world.server.services.connections, "lease");
+      try {
+        lease.mockRejectedValueOnce(failure);
+        const error = await admin.fails(
+          publicLinkRoutes.preview,
+          { body: { kind: "question", id } },
+          "query-failed",
+        );
+        expect(error.message).toBe(failure.message);
+      } finally {
+        lease.mockRestore();
+      }
+    },
+  );
 
   it("publishes new SQL source columns without needing a separate signed-in run", async () => {
     const { target } = await publish();
@@ -287,6 +294,27 @@ describe("a published dashboard built on saved SQL", () => {
       expect(await read()).toMatchObject({ data: expected });
     },
   );
+
+  it("refuses a repeated SQL name on a public builder even at its checked place", async () => {
+    const admin = world.clients.admin;
+    const create = async (name: string, query: Query) =>
+      (
+        await admin.ok(questionRoutes.create, {
+          body: { name, collectionId: world.ids.shared, query },
+        })
+      ).id;
+    const sql = await create("Two amounts", world.native("SELECT 10 AS amount, 20 AS amount"));
+    const signed = (id: string) =>
+      runResult(admin, runRoutes.question, { params: { id }, body: { fresh: true } });
+    const key = (await signed(sql)).columns[1]?.name ?? "";
+    const id = await create("Second amount", {
+      ...world.table("orders"),
+      source: { type: "question", questionId: sql },
+      stages: [{ fields: [col(key)] }],
+    });
+    expect((await signed(id)).data).toEqual([[20]]);
+    await refuseRepeatedLink(admin, id);
+  });
 
   it("refuses a confirmed name repeated by the engine", async () => {
     const { admin } = world.clients;

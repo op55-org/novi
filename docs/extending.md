@@ -1122,15 +1122,29 @@ covers. What most often needs care:
   ranges of the stored column), truncation and arithmetic in a zone, and
   `instantAs` when a column of a type without a zone holds instants and an
   instant must be bound as its reading to compare with it as stored.
-- **Columns of SQL questions** (`nativeColumns`). Give quoted names that
+- **Columns of SQL questions** (`nativeColumns`). Set `reference` to
+  `qualified` when the engine reads the table alias and quoted column
+  separately. Use `unqualified` when the engine reads a qualification
+  as part of a name and refuses an unknown quoted word. Check both
+  `x` and `d0.x` together with `c0` and `c1`. Give quoted names that
   the engine treats alike the same `key`. Declare names a subquery can
   make up for a duplicate (`synthetic`), whether even unused duplicates
   require a column list (`uniqueRequired`), and any case where that list
-  cannot safely rename the outputs (`canPosition`). `describe` must give
-  the original column names in order, including duplicates, without
-  reading result rows. A driver that already plans each statement to
-  learn its columns may take `describeOnly` and stop there. Check this
-  with the engine's own `names` in the compiler tests.
+  cannot safely rename the outputs (`canPosition`). An engine that adds
+  a qualifier to the second output of a repeated name needs
+  `unqualifiedName` to recover the possible original spelling.
+  `describe` must give the original column names in order, including
+  duplicates, and the same base and database types as an ordinary run,
+  without reading result rows. Preserve the rendered bindings. A driver
+  that already plans each statement to learn its columns may take
+  `describeOnly` and stop there. The pipeline compares full descriptions
+  before and after running. Declare `compatible` only for database types
+  of one base type that compute and decode alike. If expressions have
+  no declared type, provide `checkValue` to check the value at its first
+  use in SQL. Bind the expected kind and identify the source and column
+  by compiler indices. Check the engine's own `names` in the compiler
+  tests and exercise changed names and kinds in the server's table of
+  paths (`sql-columns-engines.test.ts`).
 - **Time types of hand-written questions** (`nativeTimes`): every
   date-and-time type the driver reports for a column of a statement's
   result, as a pattern of its name, and whether it holds instants or

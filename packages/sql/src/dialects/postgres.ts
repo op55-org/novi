@@ -475,7 +475,11 @@ export const postgres: Dialect = {
     placeholders: { question: false, dollarNumber: true, named: [] },
   },
   defaultTemporalStorage: "instant",
-  nativeColumns: namedColumns,
+  nativeColumns: {
+    ...namedColumns,
+    compatible: (type, before, after) =>
+      type === "integer" && /^int[248]$/.test(before) && /^int[248]$/.test(after),
+  },
   nativeTimes: [
     { pattern: /^timestamptz$/, time: "instant" },
     { pattern: /^timestamp$/, time: "source-local" },

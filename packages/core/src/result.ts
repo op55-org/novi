@@ -63,6 +63,8 @@ export const queryColumnSchema = z.object({
   name: z.string(),
   /** The driver's original name, including blanks and duplicates, where recorded for a native query. */
   reportedName: z.string().optional(),
+  /** On the first remembered SQL column, digests of builder names reserved for lost positions. */
+  retiredNames: z.array(z.string().length(64)).optional(),
   /** What people see: the field's display name, or one made from the expression. */
   displayName: z.string(),
   baseType: baseTypeSchema,

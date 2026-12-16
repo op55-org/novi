@@ -3,6 +3,7 @@ import { sameExpr } from "@novi/query";
 import type { AccessChecker } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { Executor } from "../db/database.ts";
+import { publishedColumns } from "../pipeline/native-names.ts";
 import { digestOf } from "../pipeline/readings.ts";
 import { QueryScope, type StoredQuestion } from "../pipeline/scope.ts";
 
@@ -35,6 +36,9 @@ export class PublishedScope extends QueryScope {
       });
     }
   }
+  override confirmed(id: string): readonly string[] {
+    return this.#copy.version === 2 ? (this.#copy.outputs[id] ?? []) : [];
+  }
   override project(id: string, relation: RelationInfo): RelationInfo {
     const fields = new Map(relation.columns.map((c) => [c.name, c]));
     const approved = this.#copy.version === 2 ? this.#copy.inputs[id] : undefined;
@@ -64,9 +68,10 @@ export class PublishedScope extends QueryScope {
         this.#copy.version === 2 &&
         this.#copy.remembered[id] !== digestOf(live.row.resultColumns)
       ) {
-        const allowed = new Set(this.#copy.outputs[id]);
-        row.resultColumns = live.row.resultColumns.filter((c) =>
-          allowed.has(c.reportedName ?? c.name),
+        row.resultColumns = publishedColumns(
+          row.resultColumns,
+          live.row.resultColumns,
+          this.confirmed(id),
         );
       }
     }

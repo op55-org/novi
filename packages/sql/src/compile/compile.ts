@@ -41,7 +41,9 @@ export interface CompiledQuery {
   columns: QueryColumn[];
   /** How each column's driver values are to be read. */
   decoding: ColumnDecoding[];
-  /** SQL questions this statement reads. Check every positional read before execution. */
+  /** Rebind using the current ordered labels on engines requiring aliases for duplicates. */
+  aliases?: (layouts: ReadonlyMap<string, readonly string[]>) => CompiledQuery["request"];
+  /** SQL questions to describe and check before and after execution. */
   native?: NativeRead[];
 }
 
@@ -130,7 +132,8 @@ function compileStatement(
   const select = compiler.query(resolved, true, maxRows);
   if (statement.diagnostics.length > 0) return { ok: false, diagnostics: statement.diagnostics };
 
-  const { ctes, reads } = bindNative(compiler.native, dialect);
+  const sources = compiler.native;
+  const { ctes, reads } = bindNative(sources, dialect);
   const body = ctes.length > 0 ? sql`WITH ${join(ctes, ",\n")}\n${select.sql}` : select.sql;
   const rendered = render(body, dialect);
   const count = rendered.params.length;
@@ -169,6 +172,20 @@ function compileStatement(
   return {
     ok: true,
     ...(reads.length ? { native: reads } : {}),
+    ...(reads.length && (dialect.nativeColumns.uniqueRequired || dialect.nativeColumns.synthetic)
+      ? {
+          aliases(layouts: ReadonlyMap<string, readonly string[]>) {
+            const current = bindNative(sources, dialect, layouts);
+            const { text, params, kinds } = render(
+              sql`WITH ${join(current.ctes, ",\n")}\n${select.sql}`,
+              dialect,
+            );
+            if (bytes !== null && new TextEncoder().encode(text).length > bytes)
+              throw new NoviError("invalid-query", STATEMENT_TOO_LARGE);
+            return { kind: "sql" as const, text, params, kinds };
+          },
+        }
+      : {}),
     request: { kind: "sql", text: rendered.text, params: rendered.params, kinds: rendered.kinds },
     columns,
     decoding,

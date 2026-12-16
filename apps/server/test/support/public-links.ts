@@ -6,6 +6,7 @@ import {
   runEventSchema,
   visitorRoutes as visit,
 } from "@novi/core";
+import { expect } from "vitest";
 import type { TestClient } from "./server.ts";
 
 /** Enable or suspend all public pages, preserving frame sites. */
@@ -26,6 +27,18 @@ export async function makeLink(
     body: { target, seal, revision, reviewValues, label: "Website", lifetime: 60, ends: null },
   });
   return { ...link, preview, options: { headers: { "x-novi-link": link.token } } };
+}
+
+/** Repeated names can be reviewed, but no address can be issued for them. */
+export async function refuseRepeatedLink(admin: TestClient, id: string) {
+  const target = { kind: "question" as const, id };
+  const { seal, revision } = await admin.ok(manage.preview, { body: target });
+  const error = await admin.fails(
+    manage.make,
+    { body: { target, seal, revision, label: "Website", lifetime: 60, ends: null } },
+    "invalid-query",
+  );
+  expect(error.message).toContain("more than once");
 }
 
 /** Read a visitor's answer just as a browser does, including streamed failures. */

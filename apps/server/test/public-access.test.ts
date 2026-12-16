@@ -156,8 +156,8 @@ for (const database of CLUSTER_DATABASES)
       "keeps the link's turn separate from the maker's",
       async () => {
         const page = await visitor(0).ok(visit.page, {}, link.options);
-        // Hold the run's source read. A background transaction also reads
-        // data_sources and holding it would block every request on PGlite.
+        // Hold the visitor's load. A rebalance also reads data_sources,
+        // but holding its transaction would block the maker on PGlite.
         const held = server(0).stage.hold(
           (text) => text.includes('from "data_sources"') && text.includes('"metadata_generation"'),
         );

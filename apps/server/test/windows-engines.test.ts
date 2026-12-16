@@ -752,17 +752,17 @@ for (const [engine, available] of [
           const result = await read(),
             label = `${engine}, ${kind}, ${fields}`;
           if (kind === "repeated" && engine === "clickhouse") {
-            // ClickHouse qualifies the field from * on a collision. Only
-            // the literal retains the approved name.
+            // Here the literal keeps its name, but the same qualification
+            // can move an approved name to the other side of a join.
             const raw = await runResult(admin, runRoutes.question, {
               params: { id: ids.repeated },
               body: { fresh: true },
             });
             expect(raw.columns.filter((c) => c.reportedName === "internal_note")).toHaveLength(1);
             expect(raw.columns.some((c) => c.reportedName?.endsWith(".internal_note"))).toBe(true);
-            if (typeof result === "string") throw Error(label);
-            expect(Number(resultRows(result)[0]?.internal_note)).toBe(8);
-            expect(Object.values(resultRows(result)[0] ?? {}).map(Number)).not.toContain(987654);
+            const key = raw.columns.find((c) => c.reportedName === "internal_note")?.name;
+            expect(key && Number(resultRows(raw)[0]?.[key])).toBe(8);
+            expect(result, label).toBe("This question cannot be shown.");
             continue;
           }
           if (kind === "repeated" || (lost && kind === "named")) {
@@ -779,14 +779,6 @@ for (const [engine, available] of [
             label,
           ).not.toContain("internal_note");
           const row = Object.values(resultRows(result)[0] ?? {});
-          // SQL sources can still hold the signed-in run's type. Their
-          // value conversion is independent of the name approval.
-          if (retyped && kind === "sqlSource") {
-            expect(row.length, label).toBe(2);
-            expect(Number(row[0]), label).toBe(4);
-            expect(row.map(Number), label).not.toContain(987654);
-            continue;
-          }
           expect(
             row.map((v) => (v === "five" ? v : Number(v))),
             label,

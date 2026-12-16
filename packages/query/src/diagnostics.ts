@@ -64,6 +64,8 @@ export interface Diagnostic {
   message: string;
   /** Errors make the query impossible to run; warnings do not. */
   severity: "error" | "warning";
+  /** The saved source of a missing column, for an actionable refusal after access is decided. */
+  missingColumn?: { questionId: string; name: string };
 }
 
 /** A step of a path into a query document: a property name or an array index. */

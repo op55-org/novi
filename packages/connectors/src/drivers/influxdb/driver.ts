@@ -812,6 +812,9 @@ class InfluxdbConnection implements Connection {
           readAhead: () => ({ rows: 0, bytes: 0 }),
         };
       }
+      // A description has no named rows. Preserve repeats for the binder,
+      // including ones the outer projection never reads.
+      if (language === SQL_LANGUAGE) uniqueColumns(described);
       readers = described.map((column) => valueReader(column.type));
       lease.sent = true;
       response = await untilStopped(
@@ -890,8 +893,7 @@ class InfluxdbConnection implements Connection {
 
   /**
    * The statement's columns, by planning it without running it
-   * (`DESCRIBE`). Rows arrive named by column, so two columns of one name
-   * cannot be told apart, and are refused.
+   * (`DESCRIBE`). Keep duplicates until a run needs to read the rows.
    */
   async #describe(
     text: string,
@@ -900,9 +902,7 @@ class InfluxdbConnection implements Connection {
   ): Promise<PlanColumn[]> {
     const response = await this.#query(`DESCRIBE ${text}`, params, lease.controller.signal);
     const rows = await readAll(response);
-    return uniqueColumns(
-      rows.map((row) => ({ name: String(row.column_name), type: String(row.data_type) })),
-    );
+    return rows.map((row) => ({ name: String(row.column_name), type: String(row.data_type) }));
   }
 
   /**
@@ -1047,7 +1047,7 @@ function influxqlWords(text: string, count: number): string[] | undefined {
 }
 
 /** Refuses two columns of one name: rows arrive named by column, so they could not be told apart. */
-function uniqueColumns(columns: PlanColumn[]): PlanColumn[] {
+function uniqueColumns<T extends readonly PlanColumn[]>(columns: T): T {
   const seen = new Set<string>();
   for (const column of columns) {
     if (seen.has(column.name)) {
