@@ -126,3 +126,17 @@ it("a filter unwired in the draft cannot list the saved column", async () => {
   await defaults.findByRole("combobox");
   expect(requests()).toEqual([]);
 });
+
+it("a new targets filter asks its wired field before it has a saved filter id", async () => {
+  const { user, edit, requests } = openStatus(undefined);
+  const existing = await edit();
+  await user.click(existing.getByRole("button", { name: "Remove filter" }));
+  await user.click(screen.getByRole("button", { name: "Add a filter" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Category or text" }));
+  const drawer = within(await screen.findByRole("dialog", { name: "Status" }));
+  await user.click(drawer.getByText("None"));
+  const defaults = within(await screen.findByRole("dialog", { name: "Default" }));
+  await defaults.findByText("Paid");
+  expect(defaults.getAllByRole("checkbox")).toHaveLength(2);
+  expect(requests()).toEqual([`/api/v1/fields/${statusField.id}/values`]);
+});
