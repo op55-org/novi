@@ -1033,11 +1033,19 @@ their place and a digest of the ordered names. Their display labels
 stay readable. A real name shaped like an internal name
 (`__novi_` and 64 hexadecimal digits) gets a separate key. A saved
 pair such as `id` and `id_2` for two outputs called `id` keeps working
-by place while the ordered names hold. Once they change, Novi reserves
-the displaced keys by digest on the first remembered column. Even if
-a real `id_2` appears later it cannot inherit a reference to the second
-`id`. Affected references show as missing in the builder. Run the SQL
-question, give the outputs distinct aliases and select them again.
+by place while the ordered names and the SQL hold. A changed layout
+or a SQL edit retires keys that depended on position. Even if a real
+`id_2` appears later it gets a separate key and keeps its display label.
+Affected references show as missing in the builder. Run the SQL question,
+give the outputs distinct aliases and select them again.
+
+Retired names stay reserved for the life of the question. Each costs a
+digest on its first remembered column. While the columns are unknown,
+`result_columns` holds only a version and the digests. Editing, restoring
+and rerunning preserve these reservations. A public copy cannot reassign
+one either. Reclaiming a name would require checking every saved reference,
+including cards, filters, reports, public copies and restorable revisions,
+against concurrent edits.
 
 Changing the SQL clears its columns. A question built on one whose
 columns are unknown asks the person to run the SQL first. Clients never

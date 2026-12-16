@@ -28,6 +28,7 @@ import type { QuestionRow } from "../content/items.ts";
 import { querySentence } from "../content/query-sentence.ts";
 import { authorizeQueryChange } from "../content/questions.ts";
 import { dashboardSnapshot, questionSnapshot } from "../content/revisions.ts";
+import { knownColumns, type StoredColumns } from "../db/result-columns.ts";
 import { queryLanguage } from "../engines.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { digestOf } from "../pipeline/readings.ts";
@@ -221,6 +222,7 @@ export async function publication(
   const questionParameters: Publication["questionParameters"] = [];
   const required = new Map<string, Publication["questionParameters"]>();
   const remembered: Candidate["remembered"] = {};
+  const reviewKeys = new Map<string, StoredColumns>();
   const inputs: Candidate["inputs"] = {};
   const outputs: Candidate["outputs"] = {};
   const questions = new Map<string, Publication["questions"][number]>();
@@ -234,8 +236,11 @@ export async function publication(
     resolved: SourceGraph["root"]["resolved"],
   ) => {
     if (questions.has(q.id)) return;
-    const columns: QueryColumn[] = resolved ? outputColumns(resolved) : q.resultColumns;
+    const columns: QueryColumn[] = resolved
+      ? outputColumns(resolved)
+      : knownColumns(q.resultColumns);
     if (q.query.type === "native" && native !== "list") {
+      reviewKeys.set(q.id, q.resultColumns);
       const query = q.query;
       const source = graph.sources.get(query.datasourceId);
       const engine = source && services.engines.get(source.engine);
@@ -368,7 +373,7 @@ export async function publication(
           "Give each required SQL variable a default or connect it to a dashboard filter before publishing.",
         );
     }
-    requestOutputs(questions, required, reviewValues, native);
+    requestOutputs(questions, required, reviewValues, reviewKeys, native);
   }
   const document = {
     questionParameters,

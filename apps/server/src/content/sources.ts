@@ -32,7 +32,8 @@ const COLUMNS = {
   description: questions.description,
   // Read as it is stored and checked per row, so one this version cannot read is left out alone.
   query: sql<unknown>`${questions.query}`,
-  columnCount: sql<number>`jsonb_array_length(${questions.resultColumns})`,
+  columnCount: sql<number>`case when jsonb_typeof(${questions.resultColumns}) = 'array'
+    then jsonb_array_length(${questions.resultColumns}) else 0 end`,
   archivedAt: questions.archivedAt,
 };
 

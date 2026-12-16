@@ -493,6 +493,94 @@ async function download(id: string, format: "csv" | "jsonl" = "csv") {
   return response.text();
 }
 
+for (const engine of ["sqlite", "postgres"]) {
+  for (const editFirst of [false, true]) {
+    it(`keeps displaced pairs retired in ${engine} when the ${editFirst ? "SQL edit" : "database change"} comes first`, async (ctx) => {
+      const source = world.sources.get(engine);
+      if (!source) return ctx.skip();
+      const { id, replace } = source;
+      const text = "SELECT *, 150 AS id FROM activity";
+      // An address made while id_2 was a single approved output.
+      // Repeated outputs cannot themselves be published.
+      await replace({ rid, id_2: orders });
+      const sql = await save("Two ids", native(id, text));
+      const params = { id: sql };
+      const refresh = () => runResult(world.admin, runRoutes.question, ask(sql));
+      const edit = async (text: string) => {
+        const { revision } = await world.admin.ok(questionRoutes.get, { params });
+        await world.admin.ok(questionRoutes.update, {
+          params,
+          body: { revision, query: native(id, text) },
+        });
+      };
+      await refresh();
+      const report = await save("Second id", built(id, sql, sum("id_2")));
+      const guest = await published(report);
+      expect(await guest()).toMatchObject({ data: [[300]] });
+      await replace({ rid, id: orders });
+      const own = await refresh();
+      const resultColumns = own.columns.map(({ encoding: _, ...c }, i) => ({
+        ...c,
+        name: ["rid", "id", "id_2"][i] ?? "",
+      }));
+      await world.server.services.db
+        .update(questions)
+        .set({ resultColumns })
+        .where(eq(questions.id, sql));
+      expect(result(await run(report))?.data).toEqual([[300]]);
+      const change = () => edit(`${text} WHERE rid > 0`);
+      if (editFirst) await change();
+      await replace({ rid, id_2: returns });
+      if (!editFirst) {
+        await refresh();
+        expect(failure(await run(report))?.code).toBe("invalid-query");
+        await change();
+      }
+      for (const next of [undefined, text]) {
+        if (next) await edit(next);
+        expect((await world.admin.ok(questionRoutes.get, { params })).resultColumns).toEqual([]);
+        const current = await refresh();
+        const key = current.columns.find((c) => c.displayName === "id_2")?.name;
+        expect.soft(key).not.toBe("id_2");
+        expect.soft(await guest()).toBe("This question cannot be shown.");
+        expect.soft(failure(await run(report))).toMatchObject({
+          code: "invalid-query",
+          message: expect.stringMatching(/Two ids.*id_2.*Run .*again/),
+        });
+        if (!key) throw Error("Missing new output");
+        const chosen = await save("Current id", built(id, sql, sum(key)));
+        expect(result(await run(chosen))?.data).toEqual([[20]]);
+      }
+      // A second legacy pair must add to the reservation, not replace it.
+      await edit("SELECT *, 150 AS qty FROM activity");
+      await replace({ rid, qty: orders });
+      const second = await refresh();
+      const saved = await world.admin.ok(questionRoutes.get, { params });
+      expect(second.columns).toHaveLength(3);
+      const columns = saved.resultColumns.map((c, i) => ({
+        ...c,
+        name: ["rid", "qty", "qty_2"][i] ?? "",
+      }));
+      await world.server.services.db
+        .update(questions)
+        .set({ resultColumns: columns })
+        .where(eq(questions.id, sql));
+      const other = await save("Second quantity", built(id, sql, sum("qty_2")));
+      expect(result(await run(other))?.data).toEqual([[300]]);
+      await replace({ rid, qty_2: returns, id_2: returns });
+      await refresh();
+      await edit(select);
+      await edit(`${select} WHERE rid > 0`);
+      const latest = await refresh();
+      expect(latest.columns.map((c) => c.name)).not.toContain("id_2");
+      expect(latest.columns.map((c) => c.name)).not.toContain("qty_2");
+      for (const dependent of [report, other])
+        expect(failure(await run(dependent))?.code).toBe("invalid-query");
+      expect(await guest()).toBe("This question cannot be shown.");
+    });
+  }
+}
+
 for (const engine of [
   "sqlite",
   "duckdb",
@@ -848,7 +936,7 @@ for (const engine of [
             calls.push(String(req.text));
             // InfluxDB sorts fields by name. Move orders down one place
             // while keeping both its name and the number of columns.
-            const moved =
+            const moved: Activity =
               engine === "influxdb" ? { aaa: returns, orders, rid } : { rid, returns, orders };
             if (calls.length === 2 && when !== "after") await replace(moved);
             if (calls.length === 3 && when !== "before")

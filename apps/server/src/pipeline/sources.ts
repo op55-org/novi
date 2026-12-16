@@ -12,6 +12,7 @@ import {
 import { eq } from "drizzle-orm";
 import type { QuestionRow } from "../content/items.ts";
 import { MAX_DEPTH } from "../db/question-reads.ts";
+import { knownColumns } from "../db/result-columns.ts";
 import { dataSources } from "../db/schema.ts";
 import { inspectAccess, lowestLevel } from "./authorize.ts";
 import type {
@@ -348,7 +349,7 @@ async function resolveNode(
       row,
       combined: false,
       resolved: null,
-      columns: row.resultColumns,
+      columns: knownColumns(row.resultColumns),
       reads: { tables: [], questions: [], bound: true },
     };
   }

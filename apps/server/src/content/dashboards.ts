@@ -42,9 +42,11 @@ import { inIds, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
 import type { QuestionReads } from "../db/question-reads.ts";
+import { knownColumns } from "../db/result-columns.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, users } from "../db/schema.ts";
 import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
+import { columnsAfterEdit } from "../pipeline/native-names.ts";
 import { targetKey } from "../pipeline/parameters.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -298,7 +300,7 @@ function describeCard(
       queryType: row.queryType,
       datasourceId: row.query.datasourceId,
       visualization: row.visualization,
-      resultColumns: row.resultColumns,
+      resultColumns: knownColumns(row.resultColumns),
       ownedByDashboard: owned,
       canEdit: canEdit && editing === "as-granted",
       revision: row.revision,
@@ -404,7 +406,7 @@ export async function draftCards(
         queryType: row.queryType,
         datasourceId: row.query.datasourceId,
         visualization: row.visualization,
-        resultColumns: row.resultColumns,
+        resultColumns: knownColumns(row.resultColumns),
         ownedByDashboard: dashboardId !== null && row.dashboardId === dashboardId,
         canEdit,
         revision: row.revision,
@@ -1548,8 +1550,6 @@ async function writeOwned(
   const userId = actor.subject.userId;
   for (const change of owned) {
     const { input } = change;
-    const columns = (fallback: QueryColumn[]) =>
-      change.queryChanged ? (change.resultColumns ?? []) : fallback;
     if (!change.stored) {
       const [made] = await tx
         .insert(questions)
@@ -1565,7 +1565,7 @@ async function writeOwned(
           query: input.query,
           ...(change.reads ?? {}),
           visualization: input.visualization,
-          resultColumns: columns([]),
+          resultColumns: change.resultColumns ?? [],
           revision: 1,
           createdBy: userId,
           updatedBy: userId,
@@ -1607,7 +1607,9 @@ async function writeOwned(
         query: input.query,
         ...(change.reads ?? {}),
         visualization: input.visualization,
-        resultColumns: columns(locked.resultColumns),
+        resultColumns: change.queryChanged
+          ? columnsAfterEdit(locked, change.resultColumns)
+          : locked.resultColumns,
         archivedAt: null,
         archivedBy: null,
         revision: sql`${questions.revision} + 1`,

@@ -1,5 +1,12 @@
 import { NoviError, type QueryColumn } from "@novi/core";
 import { changedQualifications, type Dialect } from "@novi/sql";
+import type { QuestionRow } from "../content/items.ts";
+import {
+  knownColumns,
+  reservations,
+  type StoredColumns,
+  withReservations,
+} from "../db/result-columns.ts";
 import { digestOf } from "./readings.ts";
 
 /** Distinct from labels shown to people, even for a SQL alias in this namespace. */
@@ -54,14 +61,11 @@ export function publishedColumns(
  * positional identity only while that very list stands. Once it changes
  * even a later run that brings back the spelling must not reuse it.
  */
-export function nativeNames(
-  names: string[],
-  previous: readonly QueryColumn[],
-  dialect: Dialect | null,
-) {
+export function nativeNames(names: string[], stored: StoredColumns, dialect: Dialect | null) {
+  const previous = knownColumns(stored);
   const before = previous.map((c) => c.reportedName ?? c.displayName);
   const same = sameLayout(before, names);
-  const retired = new Set(previous[0]?.retiredNames);
+  const retired = new Set(reservations(stored));
 
   const current = counts(names);
   const siblings = new Map<string, string[]>();
@@ -79,9 +83,9 @@ export function nativeNames(
     for (const column of previous) {
       const label = column.reportedName ?? column.displayName;
       if (
-        generatedName(column.name)
-          ? column.name === label
-          : column.name !== label || !label.trim() || prior.get(label) !== 1
+        !label.trim() ||
+        prior.get(label) !== 1 ||
+        (generatedName(column.name) ? column.name === label : column.name !== label)
       ) {
         retired.add(digestOf(column.name));
       }
@@ -110,4 +114,19 @@ export function nativeNames(
     return name;
   });
   return { keys, retired: [...retired] };
+}
+
+/**
+ * Editing the SQL invalidates every position even if there is no intervening
+ * run. Take the reservations from the locked row, never a revision being
+ * restored or columns supplied by a client.
+ */
+export function columnsAfterEdit(
+  current: Pick<QuestionRow, "query" | "resultColumns">,
+  described: QueryColumn[] | null,
+): StoredColumns {
+  const stored = current.resultColumns;
+  const retired =
+    current.query.type === "native" ? nativeNames([], stored, null).retired : reservations(stored);
+  return withReservations(described ?? [], retired);
 }

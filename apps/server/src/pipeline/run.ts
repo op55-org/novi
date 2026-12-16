@@ -88,6 +88,12 @@ import { unseen, unseenSource } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
 import { isApplicationDatabaseError, momentaryFailure } from "../db/errors.ts";
+import {
+  knownColumns,
+  reservations,
+  type StoredColumns,
+  withReservations,
+} from "../db/result-columns.ts";
 import { dataSources, queryExecutionInputs, queryExecutions, questions } from "../db/schema.ts";
 import { languageNames, queryLanguage } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
@@ -226,7 +232,7 @@ export type RunSource = { type: "question"; questionId: string } | { type: "quer
 /** One run, as an operation describes it. */
 export interface RunSpec {
   /** A publication observes fresh SQL. Use the saved keys solely to prevent assigning one to another output. */
-  reviewKeys?: readonly QueryColumn[];
+  reviewKeys?: StoredColumns;
   /** Only a public card sets this. SQL is sent intact, then projected before sharing the result. */
   confirmed?: readonly string[];
   kind: RunKind;
@@ -1483,7 +1489,7 @@ function writtenColumns(
     sent.columns === null
       ? null
       : openColumns(context.env.services.secrets, sent.reader, statementOf(context), sent.columns);
-  const saved = context.question?.resultColumns ?? null;
+  const saved = context.question ? knownColumns(context.question.resultColumns) : null;
   const columns = sealed ?? (saved !== null && saved.length > 0 ? saved : null);
   if (columns === null) {
     throw new NoviError(
@@ -3193,10 +3199,10 @@ async function rememberColumns(context: RunContext): Promise<void> {
   if (!question || !result || context.error) return;
   if (context.spec.source.type !== "question" || context.spec.window !== undefined) return;
   if (Object.keys(context.bound?.tagValues ?? {}).length > 0) return;
-  const columns = result.columns.map(
-    ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
+  const columns = withReservations(
+    result.columns.map(({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column),
+    context.retiredNames ?? reservations(question.resultColumns),
   );
-  if (columns[0] && context.retiredNames) columns[0].retiredNames = context.retiredNames;
   if (JSON.stringify(columns) === JSON.stringify(question.resultColumns)) return;
   await context.env.services.db
     .update(questions)
