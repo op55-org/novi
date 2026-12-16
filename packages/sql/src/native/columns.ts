@@ -1,4 +1,5 @@
 import { type BaseType, NoviError, type QueryColumn } from "@novi/core";
+import { legacyFallback } from "@novi/query";
 import type { Dialect } from "../dialect.ts";
 import { ident, join, raw, render, type Sql, sql } from "../sql.ts";
 
@@ -222,6 +223,7 @@ export function changedColumn(
     const column = columns[index];
     const name = before[index];
     if (!column || name === undefined) return "shape";
+    if (legacyFallback(column, index)) return column;
     const named = byName.get(rules.key(name));
     if (
       named === undefined ||

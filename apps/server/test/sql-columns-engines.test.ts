@@ -1,4 +1,5 @@
 import {
+  type CardInput,
   call,
   col,
   dashboardRoutes,
@@ -607,15 +608,20 @@ for (const engine of ["sqlite", "postgres"]) {
       await edit("SELECT *, 150 AS qty FROM activity");
       await replace({ rid, qty: orders });
       const second = await refresh();
-      const saved = await world.admin.ok(questionRoutes.get, { params });
+      const [saved] = await world.server.services.db
+        .select({ stored: questions.resultColumns })
+        .from(questions)
+        .where(eq(questions.id, sql));
+      if (!saved || Array.isArray(saved.stored) || saved.stored.version !== 2)
+        throw Error("Missing reservations");
       expect(second.columns).toHaveLength(3);
-      const columns = saved.resultColumns.map((c, i) => ({
+      const columns = saved.stored.columns.map((c, i) => ({
         ...c,
         name: ["rid", "qty", "qty_2"][i] ?? "",
       }));
       await world.server.services.db
         .update(questions)
-        .set({ resultColumns: columns })
+        .set({ resultColumns: { ...saved.stored, columns } })
         .where(eq(questions.id, sql));
       const other = await save("Second quantity", built(id, sql, sum("qty_2")));
       expect(result(await run(other))?.data).toEqual([[300]]);
@@ -971,7 +977,7 @@ for (const engine of [
         const board = await world.admin.ok(dashboardRoutes.create, {
           body: { collectionId: ROOT_COLLECTION_ID, name: "Sales" },
         });
-        const cards = [];
+        const cards: CardInput[] = [];
         for (let i = 0; i < 20; i++) {
           const questionId = await save(
             "Orders",

@@ -33,7 +33,11 @@ const COLUMNS = {
   // Read as it is stored and checked per row, so one this version cannot read is left out alone.
   query: sql<unknown>`${questions.query}`,
   columnCount: sql<number>`case when jsonb_typeof(${questions.resultColumns}) = 'array'
-    then jsonb_array_length(${questions.resultColumns}) else 0 end`,
+    then jsonb_array_length(${questions.resultColumns})
+    when ${questions.resultColumns}->>'version' = '2'
+      and ${questions.resultColumns}->>'pending' = 'false'
+      and jsonb_typeof(${questions.resultColumns}->'columns') = 'array'
+    then jsonb_array_length(${questions.resultColumns}->'columns') else 0 end`,
   archivedAt: questions.archivedAt,
 };
 

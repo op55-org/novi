@@ -1,16 +1,17 @@
 import { NoviError, type QueryColumn } from "@novi/core";
+import { generatedName, legacyFallback } from "@novi/query";
 import { changedQualifications, type Dialect } from "@novi/sql";
 import type { QuestionRow } from "../content/items.ts";
 import {
   knownColumns,
+  previousColumns,
+  RESERVATION_LIMIT,
+  type Reservations,
   reservations,
   type StoredColumns,
   withReservations,
 } from "../db/result-columns.ts";
 import { digestOf } from "./readings.ts";
-
-/** Distinct from labels shown to people, even for a SQL alias in this namespace. */
-export const generatedName = (name: string) => /^__novi_[a-f0-9]{64}$/.test(name);
 
 function counts(list: readonly string[]) {
   const map = new Map<string, number>();
@@ -55,78 +56,141 @@ export function publishedColumns(
   return live.filter((c) => keys.has(c.name) && allowed.has(c.reportedName ?? c.name));
 }
 
-/**
- * Keep a real name for its sole output. A place gets an identity tied to
- * the ordered names, in a namespace escaped for real names. Keep an old
- * positional identity only while that very list stands. Once it changes
- * even a later run that brings back the spelling must not reuse it.
- */
-export function nativeNames(names: string[], stored: StoredColumns, dialect: Dialect | null) {
-  const previous = knownColumns(stored);
-  const before = previous.map((c) => c.reportedName ?? c.displayName);
-  const same = sameLayout(before, names);
-  const retired = new Set(reservations(stored));
+// A question may pass another question's key through a builder. Only the
+// issuing question can retire whole generations without listing their keys.
+const prefixOf = (id: string) => `__novi_${digestOf(id).slice(0, 32)}_`;
 
-  const current = counts(names);
-  const siblings = new Map<string, string[]>();
-  const unqualify = dialect?.nativeColumns.unqualifiedName;
-  if (unqualify)
-    for (const name of names) {
-      const base = unqualify(name);
-      if (!base) continue;
-      const group = siblings.get(base) ?? [];
-      group.push(name);
-      siblings.set(base, group);
-    }
-  if (!same) {
-    const prior = counts(before);
-    for (const column of previous) {
-      const label = column.reportedName ?? column.displayName;
-      if (
-        !label.trim() ||
-        prior.get(label) !== 1 ||
-        (generatedName(column.name) ? column.name === label : column.name !== label)
-      ) {
-        retired.add(digestOf(column.name));
-      }
-    }
-    if (dialect)
-      for (const name of changedQualifications(before, names, dialect)) retired.add(digestOf(name));
-  }
-  const shape = digestOf(names);
-  const keys = names.map((real, index) => {
-    const unique = real.trim() !== "" && current.get(real) === 1;
-    let name = same ? previous[index]?.name : undefined;
-    if (!name) {
-      if (unique && !generatedName(real) && (!retired.size || !retired.has(digestOf(real))))
-        name = real;
-      else {
-        const identity = unique
-          ? ["name", real, siblings.get(real)?.sort() ?? []]
-          : ["place", shape, index];
-        let salt = 0;
-        do {
-          name = `__novi_${digestOf(identity, salt++)}`;
-        } while (current.has(name) || (retired.size && retired.has(digestOf(name))));
-      }
-    }
-
-    return name;
-  });
-  return { keys, retired: [...retired] };
+function history(id: string, stored: StoredColumns) {
+  const prefix = prefixOf(id);
+  const { generation, retiredNames } = reservations(stored);
+  let retired = retiredNames === null ? null : new Set(retiredNames);
+  const issued = (name: string) => name.startsWith(prefix) && generatedName(name);
+  return {
+    prefix,
+    issued,
+    generation,
+    blocked: (name: string) =>
+      retired === null || (retired.size > 0 && retired.has(digestOf(name))),
+    retire(name: string) {
+      if (retired === null || issued(name)) return;
+      retired.add(digestOf(name));
+      if (retired.size > RESERVATION_LIMIT) retired = null;
+    },
+    state(): Reservations {
+      return { generation: this.generation, retiredNames: retired && [...retired] };
+    },
+  };
 }
 
-/**
- * Editing the SQL invalidates every position even if there is no intervening
- * run. Take the reservations from the locked row, never a revision being
- * restored or columns supplied by a client.
- */
+const label = (c: QueryColumn) => c.reportedName ?? c.displayName;
+
+function positional(column: QueryColumn, labels: Map<string, number>) {
+  const real = label(column);
+  return (
+    !real.trim() || labels.get(real) !== 1 || (column.name !== real && !generatedName(column.name))
+  );
+}
+
+/** A name must stay single on both sides of every refresh. A position
+ * must keep the entire layout and the SQL. Decide all retirements before
+ * assigning keys, including where the last retirement fills the budget. */
+export function nativeNames(
+  names: string[],
+  stored: StoredColumns,
+  dialect: Dialect | null,
+  id: string,
+) {
+  const previous = previousColumns(stored);
+  const before = previous.map(label);
+  const same = knownColumns(stored) === previous && sameLayout(before, names);
+  const prior = counts(before);
+  const current = counts(names);
+  const changed = dialect && changedQualifications(before, names, dialect);
+  const keep = new Map<string, string>();
+  const book = history(id, stored);
+  for (const [i, c] of previous.entries()) {
+    const real = label(c);
+    if (
+      legacyFallback(c, i) ||
+      changed?.has(real) ||
+      (positional(c, prior) ? !same : current.get(real) !== 1)
+    ) {
+      book.retire(c.name);
+    } else if (!same) keep.set(real, c.name);
+  }
+  const shape = digestOf(names);
+  let issued = false;
+  const keys = names.map((real, index) => {
+    const priorKey = same ? previous[index]?.name : keep.get(real);
+    if (priorKey && (book.issued(priorKey) || !book.blocked(priorKey))) return priorKey;
+    if (real.trim() && current.get(real) === 1 && !generatedName(real) && !book.blocked(real))
+      return real;
+    if (!issued) {
+      if (!Number.isSafeInteger(++book.generation))
+        throw new NoviError(
+          "invalid-query",
+          "Save this SQL as a new question to assign column names.",
+        );
+      issued = true;
+    }
+    let salt = 0;
+    let key: string;
+    const hint = [...(real.trim() ? real : `column_${index + 1}`)].slice(0, 80).join("");
+    do {
+      key = `${book.prefix}${digestOf(book.generation, shape, index, salt++).slice(0, 32)}_${hint}`;
+    } while (current.has(key));
+    return key;
+  });
+  return { keys, state: book.state() };
+}
+
+type Owner = Pick<QuestionRow, "id" | "resultColumns">;
+
+/** A published reference can outlive the SQL and even a change to a builder. */
+export function publishedKeys(live: Owner, columns: QueryColumn[]) {
+  const book = history(live.id, live.resultColumns);
+  const active = new Set(knownColumns(live.resultColumns).map((c) => c.name));
+  return columns.filter((c) => (book.issued(c.name) ? active.has(c.name) : !book.blocked(c.name)));
+}
+
+/** A builder can inherit new columns without an edit. Check before offering
+ * them to another query as well as when saving or running the builder itself. */
+export function builderConflict(row: Owner, columns: QueryColumn[]): string | null {
+  const book = history(row.id, row.resultColumns);
+  const conflict = columns.find((c) => book.issued(c.name) || book.blocked(c.name));
+  if (!conflict) return null;
+  if (reservations(row.resultColumns).retiredNames === null)
+    return "This question has used up its column names. Save it as a new question.";
+  return `“${conflict.displayName}” has a name reserved for a missing column. Give that column another name.`;
+}
+
+/** Use the locked question's history even when restoring an old revision.
+ * A SQL edit breaks positions immediately. Keep single names pending until
+ * the next run can tell which survived. */
 export function columnsAfterEdit(
-  current: Pick<QuestionRow, "query" | "resultColumns">,
+  current: Pick<QuestionRow, "id" | "query" | "resultColumns">,
   described: QueryColumn[] | null,
 ): StoredColumns {
   const stored = current.resultColumns;
-  const retired =
-    current.query.type === "native" ? nativeNames([], stored, null).retired : reservations(stored);
-  return withReservations(described ?? [], retired);
+  const book = history(current.id, stored);
+  const previous = previousColumns(stored);
+  const prior = counts(previous.map(label));
+  const retained = described && new Set(described.map((c) => c.name));
+  for (const [i, c] of previous.entries()) {
+    if (
+      (current.query.type === "native" && (positional(c, prior) || legacyFallback(c, i))) ||
+      (retained && !retained.has(c.name))
+    )
+      book.retire(c.name);
+  }
+  if (!described) {
+    const pending = previous.map(({ retiredNames: _, ...c }) =>
+      current.query.type === "native" ? c : { ...c, reportedName: c.name },
+    );
+    return withReservations(pending, book.state(), true);
+  }
+  const resultColumns = withReservations(described, book.state());
+  const conflict = builderConflict({ id: current.id, resultColumns }, described);
+  if (conflict) throw new NoviError("invalid-query", conflict);
+  return resultColumns;
 }

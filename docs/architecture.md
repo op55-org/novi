@@ -1031,28 +1031,35 @@ A native question's columns are known only from running it: a run of the
 saved question with no values for its tags stores them, for the revision of
 the query it ran, when they differ from those stored. Each keeps the exact
 name the driver reported (`reportedName`), even a blank or a duplicate,
-beside its unique name in Novi. A single reported name keeps its own
-spelling. Blank and repeated outputs get internal names derived from
-their place and a digest of the ordered names. Their display labels
-stay readable. A real name shaped like an internal name
-(`__novi_` and 64 hexadecimal digits) gets a separate key. A saved
-pair such as `id` and `id_2` for two outputs called `id` keeps working
-by place while the ordered names and the SQL hold. A changed layout
-or a SQL edit retires keys that depended on position. Even if a real
-`id_2` appears later it gets a separate key and keeps its display label.
-Affected references show as missing in the builder. Run the SQL question,
-give the outputs distinct aliases and select them again.
+beside its unique name in Novi. A single nonblank name can keep its spelling
+while it stays single. Novi cannot detect another expression taking
+over a name that stays single through every observation. A blank or a
+repeated name gets a key for its position. A saved pair such as `id`
+and `id_2` for two outputs called `id` can keep those keys while the
+layout and SQL hold. Without a recorded label even a matching
+`column_2` in second place could stand for a blank. Run the SQL
+question and choose that column again.
 
-Retired names stay reserved for the life of the question. Each costs a
-digest on its first remembered column. While the columns are unknown,
-`result_columns` holds only a version and the digests. Editing, restoring
-and rerunning preserve these reservations. A public copy cannot reassign
-one either. Reclaiming a name would require checking every saved reference,
-including cards, filters, reports, public copies and restorable revisions,
-against concurrent edits.
+A key retires when its output disappears, its name becomes ambiguous,
+or its position matters and the layout or SQL changes. A name that
+comes back gets a fresh key even if the same output survived. A SQL
+edit hides the columns until the next run, keeping the last layout
+privately to check which single names survived. The question carries
+its reservations across edits, restores and changes between SQL and
+the builder. Builders must give a conflicting output another name.
+Public copies respect the live question's reservations too.
 
-Changing the SQL clears its columns. A question built on one whose
-columns are unknown asks the person to run the SQL first. Clients never
+The version 2 `result_columns` document keeps one generation number
+for all keys issued in this question's namespace. A run issuing keys
+advances it once. Ordinary names and keys outside that namespace cost
+one SHA-256 digest each for the life of the question, up to 4,096
+digests (256 KiB of hex plus JSON punctuation). On overflow all
+ordinary names stay reserved. SQL can still issue fresh keys. To use
+the builder then, save a new question. Comparing a layout takes work
+linear in the columns and the reserved digests, using a set for lookups.
+
+A question built on one whose columns are unknown asks the person to
+run the SQL first. Clients never
 write columns. A structured question's stored columns are `describe()`'s,
 refreshed the same way when a sync changed its tables. Runs never read
 them.

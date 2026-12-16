@@ -560,6 +560,16 @@ describe("a published dashboard built on saved SQL", () => {
     expect((await admin.ok(questionRoutes.get, { params: { id } })).resultColumns).toEqual([]);
   });
 
+  it("refuses a published report when an edit retires its source name", async () => {
+    const { params, run, revision, guest } = await publish(true);
+    await world.clients.admin.ok(questionRoutes.update, {
+      params,
+      body: { revision, query: world.native("select 0 as private_value") },
+    });
+    await run();
+    expect(await guest()).toBe("This question cannot be shown.");
+  });
+
   it.each(["edited", "trashed", "deleted"])(
     "keeps the published SQL when the source question is %s",
     async (action) => {
@@ -568,7 +578,7 @@ describe("a published dashboard built on saved SQL", () => {
       if (action === "edited") {
         await admin.ok(questionRoutes.update, {
           params,
-          body: { revision, query: world.native("select 0 as private_value") },
+          body: { revision, query: world.native("select 0 as orders") },
         });
         await run();
       } else if (action === "trashed") {

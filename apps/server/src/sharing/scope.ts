@@ -3,8 +3,8 @@ import { sameExpr } from "@novi/query";
 import type { AccessChecker } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { Executor } from "../db/database.ts";
-import { knownColumns, reservations } from "../db/result-columns.ts";
-import { publishedColumns } from "../pipeline/native-names.ts";
+import { knownColumns, reservations, withReservations } from "../db/result-columns.ts";
+import { publishedColumns, publishedKeys } from "../pipeline/native-names.ts";
 import { digestOf } from "../pipeline/readings.ts";
 import { QueryScope, type StoredQuestion } from "../pipeline/scope.ts";
 
@@ -57,34 +57,32 @@ export class PublishedScope extends QueryScope {
     if (!row) return undefined;
     // Only the columns of this exact SQL are live. Keep the published query,
     // placement and revision even when the saved question moved or was edited.
-    if (row.query.type === "native") {
-      const live = await super.stored(id);
+    const live = await super.stored(id);
+    if (live && row.query.type === "native") {
+      const current = knownColumns(live.row.resultColumns);
       // The signed-in result may already have been stale when the link
       // was reviewed. Prefer the observation made for the review until
       // another signed-in reading changes what the saved question knows.
       if (
-        live &&
         sameExpr(row.query, live.row.query) &&
-        Array.isArray(live.row.resultColumns) &&
-        live.row.resultColumns.length &&
+        current.length &&
         this.#copy.version === 2 &&
         this.#copy.remembered[id] !== digestOf(live.row.resultColumns)
       ) {
         row.resultColumns = publishedColumns(
           knownColumns(row.resultColumns),
-          live.row.resultColumns,
+          current,
           this.confirmed(id),
         );
       }
       // A copy can outlive an edit of the live SQL. Even then it must not
       // give a retired key to another output of the published statement.
-      if (live) {
-        const retired = new Set(reservations(live.row.resultColumns));
-        if (retired.size)
-          row.resultColumns = knownColumns(row.resultColumns).filter(
-            (c) => !retired.has(digestOf(c.name)),
-          );
-      }
+      row.resultColumns = publishedKeys(live.row, knownColumns(row.resultColumns));
+    } else if (live) {
+      row.resultColumns = withReservations(
+        knownColumns(row.resultColumns),
+        reservations(live.row.resultColumns),
+      );
     }
     return { row, trashed: false };
   }

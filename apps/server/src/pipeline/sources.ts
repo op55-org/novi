@@ -22,6 +22,7 @@ import type {
   SourceTableRef,
   TableScope,
 } from "./metadata.ts";
+import { builderConflict } from "./native-names.ts";
 import type { QueryScope } from "./scope.ts";
 
 /**
@@ -364,11 +365,21 @@ async function resolveNode(
     };
   }
   const resolved = await metadata.resolve(query, columns, "all", options, others);
+  const outputs = outputColumns(resolved);
+  const conflict = builderConflict(row, outputs);
+  // Authorize all the underlying reads before reporting the invalid name.
+  if (conflict)
+    resolved.diagnostics.push({
+      severity: "error",
+      path: "stages",
+      code: "invalid-name",
+      message: conflict,
+    });
   return {
     row,
     combined: isCombined({ datasourceId: query.datasourceId, root: resolved, questions: planned }),
     resolved,
-    columns: outputColumns(resolved),
+    columns: conflict ? [] : outputs,
     reads: readsOf(resolved, query.datasourceId),
   };
 }

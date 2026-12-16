@@ -48,6 +48,7 @@ import {
   type WeekStart,
 } from "@novi/core";
 import {
+  generatedName,
   isViewRefusal,
   type Listing,
   listingQuery,
@@ -90,7 +91,7 @@ import type { PoolLease } from "../datasources/connections.ts";
 import { isApplicationDatabaseError, momentaryFailure } from "../db/errors.ts";
 import {
   knownColumns,
-  reservations,
+  type Reservations,
   type StoredColumns,
   withReservations,
 } from "../db/result-columns.ts";
@@ -139,7 +140,7 @@ import {
 } from "./hooks.ts";
 import { type MemoryPerson, MemoryRefusal } from "./memory.ts";
 import { type QuestionColumns, readKey } from "./metadata.ts";
-import { generatedName, nativeNames } from "./native-names.ts";
+import { builderConflict, columnsAfterEdit, nativeNames } from "./native-names.ts";
 import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
 import type { HookPoint } from "./pipeline.ts";
 import { holdsNumber, tablePolicy } from "./policies.ts";
@@ -232,7 +233,7 @@ export type RunSource = { type: "question"; questionId: string } | { type: "quer
 /** One run, as an operation describes it. */
 export interface RunSpec {
   /** A publication observes fresh SQL. Use the saved keys solely to prevent assigning one to another output. */
-  reviewKeys?: StoredColumns;
+  reviewKeys?: { id: string; columns: StoredColumns };
   /** Only a public card sets this. SQL is sent intact, then projected before sharing the result. */
   confirmed?: readonly string[];
   kind: RunKind;
@@ -413,7 +414,7 @@ export interface RunContext {
   fromCache: boolean;
   result: ResultSet | null;
   /** Names that must not be reassigned on the next run of this SQL revision. */
-  retiredNames?: string[];
+  reservations?: Reservations;
   /** For a download: the rows written. */
   downloaded: number | null;
   /**
@@ -1109,6 +1110,10 @@ async function authorize(context: RunContext): Promise<void> {
   context.access = await authorized(context, graph, bound, (access) =>
     openWindowReading(context, access),
   );
+  if (context.question && graph.root.resolved) {
+    const conflict = builderConflict(context.question, outputColumns(graph.root.resolved));
+    if (conflict) throw new NoviError("invalid-query", conflict);
+  }
   // A listing reads what its query reads and its column, which may be of another table (through
   // foreign keys): both are decided, and the tables of both are authorized for the run.
   const listing = context.spec.listing;
@@ -2882,12 +2887,13 @@ function nativeName(name: string, index: number): string {
 
 /** Names used in a result are the same ones a saved question will remember. */
 function nativeColumns(collected: Collected, context: RunContext): ResultColumn[] {
-  const { keys, retired } = nativeNames(
+  const { keys, state } = nativeNames(
     collected.columns.map((c) => c.name),
-    context.question?.resultColumns ?? context.spec.reviewKeys ?? [],
+    context.question?.resultColumns ?? context.spec.reviewKeys?.columns ?? [],
     context.dialect,
+    context.question?.id ?? context.spec.reviewKeys?.id ?? "",
   );
-  if (retired.length) context.retiredNames = retired;
+  context.reservations = state;
   return collected.columns.map((column, index) => {
     const name = keys[index];
     if (name === undefined) throw Error("Missing native column name");
@@ -3200,10 +3206,13 @@ async function rememberColumns(context: RunContext): Promise<void> {
   if (!question || !result || context.error) return;
   if (context.spec.source.type !== "question" || context.spec.window !== undefined) return;
   if (Object.keys(context.bound?.tagValues ?? {}).length > 0) return;
-  const columns = withReservations(
-    result.columns.map(({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column),
-    context.retiredNames ?? reservations(question.resultColumns),
+  const described = result.columns.map(
+    ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
   );
+  const columns =
+    question.query.type === "native"
+      ? withReservations(described, need(context.reservations ?? null, "normalize"))
+      : columnsAfterEdit(question, described);
   if (JSON.stringify(columns) === JSON.stringify(question.resultColumns)) return;
   await context.env.services.db
     .update(questions)

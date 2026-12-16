@@ -1,4 +1,4 @@
-import type { Expr, Join, JoinSource, NativeSyntax, Stage } from "@novi/core";
+import type { Expr, Join, JoinSource, NativeSyntax, QueryColumn, Stage } from "@novi/core";
 import { sqlName } from "./template.ts";
 
 /**
@@ -204,4 +204,14 @@ export function tableNames(
     labels.set(id, words);
   }
   return (table: ListedTable) => labels.get(identity(table)) ?? describe(table);
+}
+
+/** A SQL output key in Novi's namespace, including keys saved without a label. */
+export function generatedName(name: string): boolean {
+  return /^__novi_(?:[a-f0-9]{64}$|[a-f0-9]{32}_[a-f0-9]{32}_)/.test(name);
+}
+
+/** Without a recorded label this spelling could stand for a blank, even if it now matches. */
+export function legacyFallback(column: QueryColumn, index: number): boolean {
+  return column.reportedName === undefined && column.displayName === `column_${index + 1}`;
 }

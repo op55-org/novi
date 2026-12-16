@@ -1155,9 +1155,14 @@ covers. What most often needs care:
   before and after running. A saved display label without a recorded
   name must match the description in its place. The compiler quotes it
   by name if unique. Blank or repeated outputs need a checked column
-  list. Positional keys retire when their layout changes or the SQL is
-  edited. They stay reserved for the life of the question. Drivers return
-  the source labels exactly, regardless of reserved keys.
+  list. A key belongs to one output for the life of the question. A
+  missing or ambiguous name retires its key, as does a SQL or layout
+  change for a position. Only a name that stays single can change
+  owners without detection. Keep the question's generation and its
+  reservations across edits, restores and changes to a builder. Past
+  4,096 reserved digests every ordinary name is reserved, and SQL can
+  still issue keys in a fresh generation. Drivers return the source
+  labels exactly, regardless of reserved keys.
   Declare `compatible` only for database types
   of one base type that compute and decode alike. If a type is unknown
   or unenforced, provide `checkValue` to check the value at its first
