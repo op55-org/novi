@@ -681,7 +681,12 @@ for (const engine of [
       const { id } = source;
       const left = await save(
         "Returns",
-        native(id, "SELECT 1 AS rid, 8 AS returns UNION ALL SELECT 2 AS rid, 12 AS returns"),
+        native(
+          id,
+          engine === "sqlite"
+            ? "SELECT rid, CASE rid WHEN 1 THEN 8 ELSE 12 END AS returns FROM reference"
+            : "SELECT 1 AS rid, 8 AS returns UNION ALL SELECT 2 AS rid, 12 AS returns",
+        ),
       );
       await runResult(world.admin, runRoutes.question, ask(left));
       const inputs = aliasTables.map((table) => `SELECT c0, c1 FROM ${table}`).join(" UNION ALL ");
