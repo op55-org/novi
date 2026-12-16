@@ -152,6 +152,19 @@ describe("SQLite specifics", () => {
       expect(result.truncated).toBe(true);
       expect(result.columns.map((c) => c.baseType)).toEqual(["integer", "integer", "string"]);
       expect(result.columns.map((c) => valueAt(c.data, 0))).toEqual([120, 1, "a"]);
+      const declared = await collect(
+        await connection.run(
+          {
+            kind: "sql",
+            text: "SELECT id, 'a' AS note FROM orders WHERE id=1 UNION ALL SELECT 'x',printf('%300s','x')",
+            params: [],
+          },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000, maxBytes: 16 },
+        ),
+        { ...limits, maxBytes: 16 },
+      );
+      expect(declared.truncated).toBe(true);
+      expect(declared.columns.map((c) => valueAt(c.data, 0))).toEqual([1, "a"]);
     } finally {
       await connection.close();
     }
