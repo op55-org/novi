@@ -6,7 +6,7 @@ import { syncedEngine } from "../apps/server/src/engines.ts";
 import { createTestServer, ORIGIN } from "../apps/server/test/support/server.ts";
 import { runRequests } from "../apps/web/test/requests.ts";
 import { uploadedFiles } from "../packages/connectors/src/index.ts";
-import { EVERYONE_GROUP_ID, uploadRoutes } from "../packages/core/src/index.ts";
+import { EVERYONE_GROUP_ID, publicLinkRoutes, questionRoutes, ROOT_COLLECTION_ID, uploadRoutes } from "../packages/core/src/index.ts";
 
 const file = "City\nYork!";
 const start = { fileName: "Rows.csv", size: Buffer.byteLength(file) };
@@ -89,7 +89,7 @@ export async function uploadRequests(root) {
     );
     while (await server.services.jobs.runNext()) {}
     const { tables } = await sender.ok(uploadRoutes.mine, { query: {} });
-    return await runRequests(
+    const uploads=await runRequests(
       [
         step("permissions", { actor: "admin" }),
         ...["$a", "$b", "$c"].map((key) => ({ ...begin, capture: { [key]: "id" } })),
@@ -132,8 +132,42 @@ export async function uploadRequests(root) {
       send,
       { $table: tables[0].id },
     );
+    while (await server.services.jobs.runNext()) {}
+    return {uploads,reviews:await publicReviews(admin)};
   } finally {
     await server.stop();
     await rm(folder, { recursive: true, force: true });
   }
+}
+
+// Reuse this installation's uploaded source for real SQL observations.
+// Only the supplied values and statuses travel to the web tests.
+async function publicReviews(admin) {
+  const policy=await admin.ok(publicLinkRoutes.settings,{});
+  await admin.ok(publicLinkRoutes.configure,{body:{...policy, enabled:true}});
+  const {source}=await admin.ok(uploadRoutes.permissions,{});
+  const {id}=await admin.ok(questionRoutes.create,{body:{
+    name:"Monthly orders",collectionId:ROOT_COLLECTION_ID,query:{
+      type:"native",version:1,language:"sql",datasourceId:source,text:"select {{region}} as region",
+      tags:[{name:"region",type:"text",kind:"value",required:true}],
+    },
+  }});
+  const target={kind:"question",id};
+  const requests=[];
+  for(const values of [{},{region:[]},{region:"  "},{region:"North",extra:"South"},{region:"North"}]){
+    const reviewValues={[id]:values};
+    const {status,body}=await admin.call(publicLinkRoutes.preview,{body:{...target,reviewValues}});
+    const entry={values,status};
+    if(status===200) {
+      const {revision,seal}=body;
+      const edit=await admin.ok(questionRoutes.update,{params:{id},body:{revision,description:"Regions"}});
+      await admin.ok(questionRoutes.update,{params:{id},body:{revision:edit.revision,description:null}});
+      const published=await admin.call(publicLinkRoutes.make,{body:{
+        target,seal,revision,reviewValues,ends:null,label:"Review",lifetime:60,
+      }});
+      entry.afterRevert=published.status;
+    }
+    requests.push(entry);
+  }
+  return requests;
 }

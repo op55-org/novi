@@ -342,8 +342,9 @@ until an administrator reviews and publishes each one again.
   the transaction. Before running anything, ask for required variables
   without defaults, grouped by question. A dashboard must wire them to
   filters. Show the administrator every review value, including each item
-  of a multiple selection, and bind them into the seal. They are neither
-  saved nor used as visitor defaults.
+  of a multiple selection, and bind them into the seal. Check the exact
+  keys by question and require each value. An empty list cannot satisfy a
+  required input. Review values are neither saved nor used as visitor defaults.
   Rebuild and authorize the graph in another snapshot. Match the exact SQL
   and tags before using any observation. An interruption requires a retry.
   SQL that fails or yields no columns prevents publication. An observation
@@ -2514,8 +2515,9 @@ holds the collection tree lock against concurrent content edits, even
 for a replacement that only adds columns. A failed upload keeps its
 decision with the revisions of the content, sources, access rules, people
 and addresses it depended on. A status request checks current management
-access and compares those revisions and the UTC day. It resolves the
-impact again only on a change, then stores that reading for other servers.
+access and compares the decision version, those revisions and the UTC day.
+It resolves the impact again only on a change, then stores that reading
+for other servers.
 Appends require matching names and types in any order, including the number
 of decimal places. A mismatch prevents adding rows and leaves the schema
 alone. A replacement with the same named columns and types keeps the

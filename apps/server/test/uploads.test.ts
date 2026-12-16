@@ -541,6 +541,24 @@ it("reviews filter-only uses, policies, saved fields and dependents and rechecks
     stage: "failed",
     impact: { filters: ["Overview · Offices · Region"] },
   });
+  // Keep the revision and day, but store the unversioned shape of the same failure.
+  const db=server.services.db;
+  const [receipt]=await db.select().from(uploads).where(eq(uploads.id,draft.id));
+  if(!receipt?.plan.impact?.links || !receipt.plan.receiptRevision) throw Error("Missing decision");
+  const legacy=receipt.plan;
+  legacy.receiptRevision=receipt.plan.receiptRevision.replace(/^\d+:/,"");
+  if(legacy.impact?.links){
+    delete legacy.impact.links.mayRead;
+    delete legacy.impact.links.atRisk;
+    delete legacy.impact.links.columns?.used;
+  }
+  await db.update(uploads).set({plan:legacy}).where(eq(uploads.id,draft.id));
+  const recompute=vi.spyOn(server.services.secrets,"digest");
+  try{
+    expect((await admin.ok(routes.status,{params:draft})).impact).toEqual(failed.impact);
+    expect((await admin.ok(routes.status,{params:draft})).impact).toEqual(failed.impact);
+    expect(recompute.mock.calls.filter(([purpose])=>purpose==="upload-impact")).toHaveLength(1);
+  } finally {recompute.mockRestore();}
   const managed = await admin.ok(routes.manage, { params });
   if (!managed) throw Error();
   expect(managed.revision).toBe(1);

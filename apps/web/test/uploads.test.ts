@@ -39,6 +39,7 @@ const impact: UploadImpact = {
 };
 const fileBytes = UPLOAD_PART_BYTES + 1;
 const conflict = () => refuse(409, "conflict", "Check the table again.");
+const changedUses=(current:UploadImpact)=>refuse(409,"conflict","Check the table again.",{impact:impactSchema.parse(current)});
 const invalid = () => refuse(400, "invalid-request", "Check the file.");
 
 /** Reservations by id and a table, with independent upload and row permissions. */
@@ -126,12 +127,8 @@ class Files {
       if (method === "GET") return ok(uploadRoutes.manage.response.parse(this.table));
       if (method === "DELETE") {
         const remove = uploadRoutes.remove.body?.parse(body);
-        if (
-          !remove ||
-          remove.revision !== this.table.revision ||
-          !sameExpr(remove.impact, this.table.impact)
-        )
-          return conflict();
+        if (!remove || remove.revision !== this.table.revision) return conflict();
+        if (!sameExpr(remove.impact,this.table.impact)) return changedUses(this.table.impact);
         if (this.pendingChange())
           return refuse(
             429,
@@ -177,7 +174,7 @@ class Files {
       if (row.stage !== "reading" && row.stage !== "done") this.drafts.delete(row.id);
       return ok({ ok: true });
     }
-    if (method === "GET") return ok({ ...row });
+    if (method === "GET") return ok(uploadRoutes.status.response.parse(row));
     if (method === "PUT") {
       const index = Number(path.split("/").at(-1));
       if (!row.parts.includes(index)) {
@@ -242,13 +239,9 @@ class Files {
       });
     }
     if (path.endsWith("/confirm") && review && body?.token === review.token && !review.blocked) {
-      if (
-        review.canQuery !== this.shell.isAdmin ||
-        (row.target &&
-          (!sameExpr(review.impact, this.table.impact) ||
-            row.target.revision !== this.table.revision))
-      )
-        return conflict();
+      if (row.target && !sameExpr(review.impact,this.table.impact))
+        return changedUses(this.table.impact);
+      if (review.canQuery !== this.shell.isAdmin) return conflict();
       if (
         !row.target &&
         !this.removed &&
@@ -712,6 +705,22 @@ it("retires a stale confirmation even when permissions changed without a revised
   fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(2));
   expect((await button("Create table")).hasAttribute("disabled")).toBe(false);
+});
+it("remembers a nested decision and returns the current fields on a conflict",async()=>{
+  const api=new Files(),user=userEvent.setup();
+  const none={count:0,references:[]};
+  const columns={shown:[],private:[],gone:[],used:["City"]};
+  api.table.impact={...impact,links:{count:1,references:[],broken:none,filters:none,uncertain:none,columns}};
+  openApp("/upload?table="+api.table.id,api);
+  await user.click(await button("Replace rows"));
+  await choose();
+  await screen.findByText(/Linked results use City\./);
+  columns.used.push("Fare");
+  await user.click(await button("Replace rows"));
+  await screen.findByText(/Linked results use City and Fare\./);
+  expect(api.status.stage).toBe("ready");
+  expect((await button("Replace rows")).hasAttribute("disabled")).toBe(true);
+  expect(api.wire.callsTo("POST",/confirm$/)).toHaveLength(1);
 });
 it("shows changed uses instead of confirming a stale replacement again", async () => {
   const api = new Files(),

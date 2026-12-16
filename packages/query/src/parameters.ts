@@ -14,7 +14,7 @@ import type {
   StructuredQuery,
   TemplateTag,
 } from "@novi/core";
-import { call, dateRangeSchema, parameterOperator, typeFamily } from "@novi/core";
+import { call, dateRangeSchema, NoviError, parameterOperator, typeFamily } from "@novi/core";
 import type { Diagnostic } from "./diagnostics.ts";
 import { buildFilter } from "./filters.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
@@ -247,6 +247,28 @@ export function hasValue(value: ParameterValue | undefined): boolean {
   if (typeof value === "string") return value.trim() !== "";
   if (Array.isArray(value)) return value.length > 0;
   return true;
+}
+
+/** A SQL review needs exactly the requested variables, by question. Missing
+ * values ask for input before a stale set of keys can be accepted. */
+export function reviewValuesError(
+  reviewInputs: {id:string; name:string; parameters:Parameter[]}[],
+  values: Record<string,ParameterValues> | undefined,
+) {
+  const needed=new Map(reviewInputs.map(({id,parameters})=>[id,parameters]));
+  for (const [id,parameters] of needed) {
+    const supplied=values?.[id];
+    if(!supplied || parameters.some(p=>!Object.hasOwn(supplied,p.id)|| !hasValue(supplied[p.id])))
+      return new NoviError("invalid-request", "Choose values to review the SQL.", {
+        details: { reviewInputs },
+      });
+  }
+  for (const [id, supplied] of Object.entries(values ?? {})) {
+    const parameters = needed.get(id);
+    if (!parameters || Object.keys(supplied).some((key) => !parameters.some((p) => p.id === key)))
+      return new NoviError("conflict", "The variables changed. Review the page again.");
+  }
+  return null;
 }
 
 /** What a parameter needs to make a filter. */
