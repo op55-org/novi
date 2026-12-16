@@ -5296,8 +5296,16 @@ too, for scheduled reports, and titles a chart's items the same way.
   a stored card's wiring is compared with only for someone who may see
   its question, so no answer tells how a card someone may not see is
   wired. A card the draft holds as saved keeps its saved answer when
-  editing begins. The value routes read the saved document. A filter's
-  default is chosen from the values of the first column it is wired to.
+  editing begins.
+- **Choosing filter values.** The filter bar, the default picker and
+  subscription settings use the same choices. A fixed list offers only
+  its options, with their labels, without a request. A default outside
+  the list stays visible for the editor to clear or replace before saving.
+  A free-form filter requests no list. A filter with `targets` uses the
+  dashboard's values route with the other filters' values. For a filter
+  added or changed in the editor, including changes to its wiring or a
+  wired question's query, the editor asks the first wired field it can
+  identify, with the person's own access.
 - **Loading.** Cards in view run first, in one stream of the dashboard's
   run route; cards within a window's height of it follow in batches of
   four, one stream at a time, so a dashboard of many cards never starts

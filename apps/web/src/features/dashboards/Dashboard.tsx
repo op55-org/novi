@@ -76,7 +76,7 @@ import { isShared, reaches } from "../collections/audience.ts";
 import { invalidateContent } from "../collections/dialogs.tsx";
 import { type MovedAlong, ShareDialog } from "../collections/ShareDialog.tsx";
 import { DrillMenu, type MenuReturn, menuReturn } from "../drills/index.ts";
-import { fieldValuesSource, useReportZone, type ValuesSource } from "../filters/index.ts";
+import { useReportZone } from "../filters/index.ts";
 import { History } from "../history/History.tsx";
 import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
 import { downloadRun, downloadSortOf, tableReads } from "../runs/index.ts";
@@ -159,7 +159,7 @@ import {
   DashboardRunner,
   type PlannedCard,
 } from "./runs.ts";
-import { savedValuesSource } from "./saved-values.ts";
+import { filterValuesSource, outsideList } from "./saved-values.ts";
 import { cardShape, phoneHeight } from "./shape.ts";
 import {
   clearStashedEdit,
@@ -1464,29 +1464,21 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   latestTab.current = tabId;
 
   // -- Values lists for the filters --
-  const sourceFor = useCallback(
-    (parameter: Parameter): ValuesSource | null => {
-      if (!parameter.values) return null;
-      const savedParameter = parametersById.get(parameter.id);
-      if (savedParameter && !editing) {
-        return savedValuesSource(dashboard.id, parameter, runValues);
-      }
-      // While editing, a filter not saved yet lists the values of the first field it is wired to.
-      for (const card of questionCards) {
-        const wire = card.wiring.find((each) => each.parameterId === parameter.id);
-        const entry = cardQuestions.byId.get(card.questionId);
-        if (!wire || !entry?.metadata) continue;
-        const choice = targetsFor(entry.question, entry.metadata, parameter.type).find(
-          (each) => JSON.stringify(each.target) === JSON.stringify(wire.target),
-        );
-        const field = choice?.field ? entry.metadata.field(choice.field) : undefined;
-        const source = fieldValuesSource(field);
-        if (source) return { ...source, whole: true };
-      }
-      return null;
-    },
-    [parametersById, editing, runValues, dashboard.id, questionCards, cardQuestions.byId],
-  );
+  const sourceFor = (parameter: Parameter) =>
+    filterValuesSource(
+      dashboard.id,
+      parameter,
+      runValues,
+      editing
+        ? {
+            saved: lastRead,
+            cards: questionCards,
+            questions: cardQuestions.byId,
+            unsaved,
+          }
+        : undefined,
+    );
+  const invalidDefault = editing && draft.parameters.find((p) => outsideList(p, p.default));
 
   // -- Sharing --
   const subscribe = useSubscriptionEntry("dashboard", dashboard.id);
@@ -1642,7 +1634,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       <Button
         variant="primary"
         loading={save.isPending}
-        disabled={!dirty}
+        disabled={!dirty || !!invalidDefault}
         onClick={() =>
           save.mutate({
             draft: state.present,
@@ -1845,6 +1837,14 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
                 )}
                 <div className="dash__actions">{actionsBar}</div>
               </header>
+              {invalidDefault && panelFilter?.id !== invalidDefault.id ? (
+                <Notice role="alert" tone="danger">
+                  {t(
+                    "The default for {name} is not in the list. Choose another value or clear it.",
+                    { name: invalidDefault.name },
+                  )}
+                </Notice>
+              ) : null}
               {history ? (
                 <History
                   target={{ kind: "dashboard", id: dashboard.id }}

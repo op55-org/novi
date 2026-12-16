@@ -22,6 +22,7 @@ import { Drawer } from "../Drawer.tsx";
 import { cardTitle, type QuestionCard } from "../document.ts";
 import type { EditorAction } from "../editor.ts";
 import { slugFor } from "../filters.ts";
+import { outsideList } from "../saved-values.ts";
 import { type TargetChoice, targetKey } from "../wiring.ts";
 import { FilterControl } from "./FilterControl.tsx";
 import { operatorsOf, valueWords } from "./words.ts";
@@ -170,7 +171,14 @@ export function FilterSettings({
       >
         {t("Required")}
       </Switch>
-      <Field label={t("Default")}>
+      <Field
+        label={t("Default")}
+        error={
+          outsideList(parameter, parameter.default)
+            ? t("This default is not in the list. Choose another value or clear it.")
+            : undefined
+        }
+      >
         <Popover open={defaultOpen} onOpenChange={setDefaultOpen}>
           <PopoverTrigger asChild>
             <button

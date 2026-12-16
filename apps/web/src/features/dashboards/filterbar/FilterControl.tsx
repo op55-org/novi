@@ -19,6 +19,7 @@ import {
   type ValuesSource,
 } from "../../filters/index.ts";
 import { numberValue } from "../filters.ts";
+import { outsideList } from "../saved-values.ts";
 import { QUICK_RANGES } from "./words.ts";
 
 export interface FilterControlProps {
@@ -42,6 +43,7 @@ export interface FilterControlProps {
  * quick range or yes and no), so typing never starts a run per keystroke.
  */
 export function FilterControl(props: FilterControlProps) {
+  if (props.source && "options" in props.source) return <ListControl {...props} />;
   switch (props.parameter.type) {
     case "date-range":
       return <RangeControl {...props} />;
@@ -63,10 +65,12 @@ export function FilterControl(props: FilterControlProps) {
 /** The buttons under a control: Clear, then the action that takes the value. */
 function Actions({
   canClear,
+  disabled,
   onClear,
   applyLabel,
 }: {
   canClear: boolean;
+  disabled?: boolean;
   onClear: () => void;
   applyLabel: string;
 }) {
@@ -77,7 +81,7 @@ function Actions({
           {t("Clear")}
         </Button>
       ) : null}
-      <Button type="submit" size="compact" variant="primary">
+      <Button type="submit" size="compact" variant="primary" disabled={disabled}>
         {applyLabel}
       </Button>
     </div>
@@ -97,10 +101,13 @@ function ListControl({
 }: FilterControlProps) {
   const [chosen, setChosen] = useState<ChosenValue[]>(listOf(value));
   const operator = parameter.operator ?? "equals";
-  const listed = operator === "equals" || operator === "not-equals";
+  const listed =
+    (source && "options" in source) || operator === "equals" || operator === "not-equals";
+  const invalid = outsideList(parameter, chosen.map(String));
   const numeric = parameter.type === "number";
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (invalid) return;
     // Numbers keep the text they were typed or listed as: no digit is read through a double.
     const typed = numeric
       ? chosen.flatMap((item) => {
@@ -120,7 +127,17 @@ function ListControl({
         label={parameter.name}
         single={!parameter.multiple}
       />
-      <Actions canClear={hasValue(value)} onClear={() => onApply(null)} applyLabel={applyLabel} />
+      {invalid ? (
+        <p className="dash-filter__error" role="alert">
+          {t("The selection includes a value outside the list. Clear it or choose again.")}
+        </p>
+      ) : null}
+      <Actions
+        disabled={invalid}
+        canClear={hasValue(value)}
+        onClear={() => onApply(null)}
+        applyLabel={applyLabel}
+      />
     </form>
   );
 }

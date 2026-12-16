@@ -31,7 +31,7 @@ import {
   useToast,
 } from "../../ui/index.ts";
 import { FilterBar } from "../dashboards/filterbar/FilterBar.tsx";
-import { savedValuesSource } from "../dashboards/saved-values.ts";
+import { filterValuesSource } from "../dashboards/saved-values.ts";
 import { Recipients } from "./Recipients.tsx";
 import { When } from "./Schedule.tsx";
 
@@ -242,7 +242,7 @@ function Editor({
                 timeZone={preview.data?.zone ?? data.zone}
                 sourceFor={(p) =>
                   spec.item.kind === "dashboard"
-                    ? savedValuesSource(spec.item.id, p, spec.parameters)
+                    ? filterValuesSource(spec.item.id, p, spec.parameters)
                     : null
                 }
               />

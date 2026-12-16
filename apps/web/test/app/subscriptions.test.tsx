@@ -125,6 +125,25 @@ it("only shows the current name search and next delivery, even after a late answ
   await user.keyboard("{Escape}");
   expect(api.callsTo("POST", /subscriptions$/)).toHaveLength(0);
 });
+it("offers a fixed list by label without asking for dashboard or field values", async () => {
+  const { api, user, item } = example();
+  api.reports.parameters.set(item.id, [
+    {
+      name: "Status",
+      slug: "status",
+      id: "status",
+      type: "text",
+      values: { source: "list", options: [{ value: "Paid", label: "Paid orders" }] },
+    },
+  ]);
+  openTab(api, "/account");
+  await user.click(await button("Edit"));
+  await user.click(await button("Status"));
+  await user.click(await screen.findByRole("radio", { name: "Paid orders" }));
+  await user.click(await button("Apply"));
+  expect(api.callsTo("POST", /\/values$/)).toHaveLength(0);
+  expect(api.callsTo("GET", /\/values/)).toHaveLength(0);
+});
 it("offers saved dashboard choices using the other draft values when editing", async () => {
   const { api, user, item, row } = example();
   api.reports.parameters.set(

@@ -351,6 +351,8 @@ export class FakeDashboardApi {
   };
   /** The values each filter offers, by parameter id. */
   filterValues = new Map<string, FilterValues>();
+  /** Fields whose lists the person may read. */
+  fieldValues = new Map<string, FilterValues>();
   /** Set to make the next save find someone else's save first. */
   theirs: Dashboard | null = null;
   /** Answers the dashboard itself with this instead, when set. */
@@ -859,9 +861,17 @@ export class FakeDashboardApi {
         ? ok(found)
         : refuse(404, "not-found", "There is no such question, or you do not have access to it.");
     }
+    const field = /^GET \/api\/v1\/fields\/([^/]+)\/values$/.exec(route);
+    if (field?.[1]) {
+      const list = this.fieldValues.get(field[1]);
+      return list ? ok(list) : refuse(403, "forbidden", "You may not list this field's values.");
+    }
     const values = /^POST \/api\/v1\/dashboards\/[^/]+\/parameters\/([^/]+)\/values$/.exec(route);
     if (values?.[1]) {
-      const list = this.filterValues.get(values[1]);
+      if (this.refuseDashboard) return this.refuseDashboard;
+      const list = this.board.parameters.some((p) => p.id === values[1])
+        ? this.filterValues.get(values[1])
+        : undefined;
       if (!list) return refuse(404, "not-found", "No values for that filter.");
       const search = typeof body.search === "string" ? body.search.toLowerCase() : "";
       return ok({

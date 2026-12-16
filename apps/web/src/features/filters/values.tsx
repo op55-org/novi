@@ -25,8 +25,10 @@ import { Button, Checkbox, ListFailure, matches, Skeleton } from "../../ui/index
 /** A value chosen or typed. */
 export type ChosenValue = string | number | boolean;
 
-/** Where the values come from: a field's values route, or a dashboard filter's. */
-export interface ValuesSource {
+/** A complete fixed list, or a field's or dashboard filter's values route. */
+export type ValuesSource = RemoteValues | { source: "list"; options: readonly ListedValue[] };
+
+interface RemoteValues {
   /** Names the list for the cache: the same key gives the same values. */
   key: readonly unknown[];
   /** Asks for the values containing `search` (all when absent), at most `limit`. */
@@ -54,7 +56,7 @@ export function fewValues(field: Field | undefined): boolean {
 }
 
 /** A field's values, from the field values route (needs `query` on its table). */
-export function fieldValuesSource(field: Field | undefined): ValuesSource | null {
+export function fieldValuesSource(field: Field | undefined): RemoteValues | null {
   if (field === undefined) return null;
   return {
     key: ["field-values", field.id],
@@ -87,6 +89,16 @@ export interface ValuesProps {
 
 /** The values chosen or typed for a list ("is one of", "is none of"), or the one value of a filter that takes one. */
 export function ValuesEditor(props: ValuesProps) {
+  const { source } = props;
+  if (source && "options" in source) {
+    return <Checklist {...props} options={source.options} someFailed={false} />;
+  }
+  return <RequestedValues {...props} source={source} />;
+}
+
+type RequestedProps = Omit<ValuesProps, "source"> & { source: RemoteValues | null };
+
+function RequestedValues(props: RequestedProps) {
   const { source } = props;
   const listed = source?.whole === true;
   const all = useQuery({
@@ -221,7 +233,7 @@ function TypedValues({
   single,
   why,
   retry,
-}: ValuesProps & {
+}: RequestedProps & {
   why: string | undefined;
   retry?: { run: () => void; busy: boolean } | undefined;
 }) {
