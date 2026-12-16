@@ -1057,7 +1057,8 @@ Each embedded statement must read the same tables it reads on its own.
 A common table expression can hide a database table in a later part
 of the statement, and on some engines even in its own definition.
 The compiler checks every rendered SQL fragment and every unqualified
-table read by the builder. If a short alias can occur there, it chooses
+table read by the builder, including the ASCII names that Unicode and
+hex escapes can spell in quoted identifiers. If a short alias can occur there, it chooses
 the first unused prefix for the whole statement, including the aliases
 in descriptions. The choice depends only on the SQL and identifiers.
 The combining engine sees only loaded inputs. No SQL text from a

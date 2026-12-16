@@ -1134,7 +1134,9 @@ covers. What most often needs care:
   a qualifier to the second output of a repeated name needs
   `unqualifiedName` to recover the possible original spelling.
   The compiler reserves aliases across all the embedded SQL, folding
-  case and applying `key`. Use the alias fragment passed to `describe`
+  case and applying `key`. It accounts for SQL Unicode escapes and, when
+  `identifierBackslash` is set, hex escapes in quoted identifiers.
+  Use the alias fragment passed to `describe`
   for any derived table it needs. A driver must preserve the statement's
   scope when planning it.
   `describe` must give the original column names in order, including

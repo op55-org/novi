@@ -39,7 +39,26 @@ export function nativePrefix(
     for (const [prefix] of text.matchAll(/nv\d+_/g)) taken.add(prefix);
   };
   for (const table of tables) reserve(table);
-  for (const source of sources) reserve(render(source.text, dialect).text);
+  for (const source of sources) {
+    const { text } = render(source.text, dialect);
+    reserve(text);
+    // A quoted name can spell an ASCII alias without writing it literally.
+    // U&"..." permits any non-hex escape marker, doubled for itself. Only
+    // a doubled v can split the inside of the prefix nv<number>_.
+    if (/u&"/i.test(text)) {
+      const decoded = text.replace(/[^0-9a-f](?:\+00)?00([0-7][0-9a-f])/giu, (_, hex: string) =>
+        String.fromCharCode(Number.parseInt(hex, 16)),
+      );
+      reserve(decoded.replaceAll("vv", "v"));
+    }
+    if (dialect.syntax.identifierBackslash && text.includes("\\")) {
+      reserve(
+        text.replace(/\\x([0-9a-f]{2})/gi, (_, hex: string) =>
+          String.fromCharCode(Number.parseInt(hex, 16)),
+        ),
+      );
+    }
+  }
   if (!clash) return "";
   let i = 0;
   while (taken.has(`nv${i}_`)) i++;

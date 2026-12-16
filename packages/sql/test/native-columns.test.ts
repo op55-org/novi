@@ -131,6 +131,12 @@ forEachDialect(({ dialect }) => {
     }
   });
 
+  it("reserves escaped spellings of short aliases and fallback prefixes", () => {
+    const text = String.raw`SELECT * FROM U&"n\0031", U&"n!00760_n!0031" UESCAPE '!', U&"nvv1_nv0031" UESCAPE 'v'`;
+    const { request } = built(dialect, text, original);
+    expect(request.text.replace(text, "")).not.toMatch(/\b(?:nv[01]_)?n1\b/i);
+  });
+
   it("quotes every reported name and refuses NUL", () => {
     for (const name of hostile) {
       const { request } = built(dialect, "SELECT 1", [name]);

@@ -637,6 +637,39 @@ for (const engine of ["sqlite", "postgres"]) {
   }
 }
 
+for (const [engine, table] of [
+  ["postgres", 'U&"n\\0031"'],
+  ["pglite", "U&\"n!0031\" UESCAPE '!'"],
+  ["clickhouse", "`n\\x31`"],
+] as const) {
+  it(`keeps an escaped table name local to the SQL question on ${engine}`, async (ctx) => {
+    const source = world.sources.get(engine);
+    if (!source) return ctx.skip();
+    const { id } = source;
+    const left = await save("Returns", native(id, "SELECT 1 AS rid, 8 AS amount"));
+    const right = await save("Orders", native(id, `SELECT * FROM ${table}`));
+    await runResult(world.admin, runRoutes.question, ask(left));
+    const own = await runResult(world.admin, runRoutes.question, ask(right));
+    expect(resultRows(own).find((row) => Number(row.c0) === 1)?.c1).toBe(120);
+    const joined = await save(
+      "Joined",
+      built(id, left, {
+        joins: [
+          {
+            alias: "j",
+            source: on(right),
+            strategy: "inner",
+            on: call("=", [col("rid"), col("c0", { join: "j" })]),
+          },
+        ],
+        fields: [col("amount"), col("c1", { join: "j" })],
+      }),
+    );
+    const events = await run(joined);
+    expect(result(events)?.data ?? failure(events)).toEqual([[8], [120]]);
+  });
+}
+
 for (const engine of [
   "sqlite",
   "duckdb",
