@@ -864,8 +864,8 @@ it.each([true, false])(
     openApp(`/upload?table=${api.table.id}`, api);
     await userEvent.setup().click(await button("Replace rows"));
     await choose();
-    await screen.findByText(/administrators, Planning, and anyone with the public link/);
-    expect.soft(screen.queryByText(/Rows may be visible/)).toBeTruthy();
+    await screen.findByText(/Rows visible to administrators and Planning\./);
+    expect.soft(screen.queryByText(/Results from this file may be visible to anyone with the public link/)).toBeTruthy();
     expect.soft(document.body.textContent?.match(/SQL may stop answering/g)).toHaveLength(1);
     expect.soft(document.body.textContent).toContain("approved SQL name");
     expect.soft(document.body.textContent).toContain("removed name");
@@ -910,6 +910,22 @@ it.each([true, false])(
   },
 );
 
+it("distinguishes a count's missing input and linked results from visible rows", async()=>{
+  const api = new Files(), user=userEvent.setup();
+  const none={count:0,references:[]};
+  const one={count:1,references:[]};
+  api.table.impact={...impact,columns:["city"],links:{...one,broken:one,direct:one,filters:none,uncertain:none,
+    columns:{shown:[],private:[],gone:["city"]}}};
+  openApp("/upload?table="+api.table.id,api);
+  await user.click(await button("Replace rows"));
+  await choose();
+  const notice=await screen.findByText(/Links will lose/);
+  expect(notice.textContent).toContain("Links will lose the input city.");
+  expect(notice.textContent).not.toContain("show fewer columns");
+  expect(document.body.textContent).toContain("Linked results visible to anyone with the public link.");
+  expect(document.body.textContent).not.toMatch(/Rows visible to [^.]*anyone with/);
+});
+
 it.each([true, false])(
   "names public access and limits references to link managers (admin %s)",
   async (manager) => {
@@ -931,7 +947,7 @@ it.each([true, false])(
           direct: { count: 1, references: manager ? ["L0000001"] : [] },
           exposures: manager
             ? [
-                { reference: "L0000001", field: "qty", outputs: ["routes__qty"] },
+                { reference: "L0000001", field: "qty", outputs: ["qty","routes__qty"] },
                 {
                   reference: "L0000001",
                   field: "onlycount",
@@ -959,7 +975,7 @@ it.each([true, false])(
     openApp("/upload?table=" + api.table.id, api);
     await user.click(await button("Replace rows"));
     await choose();
-    await screen.findByText(/administrators, Planning, and anyone with one of 2 public links/);
+    await screen.findByText(/Results from this file may be visible to anyone with one of 2 public links/);
     expect
       .soft(screen.queryAllByText(/An administrator can identify the links/))
       .toHaveLength(manager ? 0 : 1);
@@ -985,6 +1001,7 @@ it.each([true, false])(
     await user.click(await button("Show all"));
     if (manager) {
       expect(screen.getByText("SQL 8")).toBeTruthy();
+      expect(document.body.textContent).toContain("L0000001 can show qty as qty.");
       expect(document.body.textContent).toContain("L0000001 can show qty as routes__qty");
       expect(document.body.textContent).toContain("L0000001 uses onlycount to calculate records");
     } else {

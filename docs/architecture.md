@@ -2464,8 +2464,11 @@ rows keeps the schema.
   a calculation is the source of a filter's choices.
   Trace a filter's choices through the same target as the visitor's list,
   even when the field does not appear in the answer. A fixed list reads
-  no field. Link managers see references, output names and losses per
-  address. Other senders see counts and the file's own column names.
+  no field. Separate missing inputs from lost outputs and the audience
+  of linked results from the audience of rows. Link managers see references
+  and losses per address. For a calculation or a renamed output, show
+  the whole mapping, including a matching name on a self-join.
+  Other senders see counts and the file's own column names.
   Tell them once, with the audience, who can identify the links.
   Put losses before possible SQL readers. Page long lists of names
   separately from the summary. Confirmation covers every page.
@@ -2493,10 +2496,10 @@ rows keeps the schema.
   access intact. Field settings and keys are named when they lose the
   fields they refer to, and a key when the column at either end stays
   and holds another kind of value. A sender sees names only for uses
-  they may read and a count for the rest. The screen names six of each
-  kind and counts the others until "Show all" is chosen, so a table that
-  hundreds of questions use still shows its decision without scrolling;
-  what is confirmed is every use the server named.
+  they may read and a count for the rest. Each summary list shows up to
+  six names or a count. Reader lists always start with a count. "Show all"
+  includes the names available to the sender, twenty per page. Confirmation
+  covers every use the server named.
 - Publication changes no saved query or dashboard wiring. Their revision
   histories record edits to those documents and have no entry for a file
   replacement.
