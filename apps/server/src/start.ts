@@ -1,3 +1,4 @@
+import { IncomingMessage, ServerResponse } from "node:http";
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
 import { createConnectContext } from "@novi/connectors";
 import { isNoviError, NoviError } from "@novi/core";
@@ -10,6 +11,7 @@ import { claimSyncFolder } from "./datasources/sync-folder.ts";
 import { databaseFailure, SchemaError } from "./db/database.ts";
 import type { Signals } from "./db/signals.ts";
 import type { EngineDefinition } from "./engines.ts";
+import { createRemainderHandler } from "./http/remainder.ts";
 import { DEFAULT_WEB_DIST } from "./http/web.ts";
 import { ensureSetupLink, recoveryLink } from "./identity/accounts.ts";
 import { createLogger, type Logger } from "./platform/logger.ts";
@@ -116,7 +118,20 @@ export function createHttpServer(
   fetch: NoviApp["app"]["fetch"],
   timing: HttpTiming = HTTP_TIMING,
 ): ServerType {
-  return createAdaptorServer({ fetch, serverOptions: { ...timing } });
+  const finish = createRemainderHandler();
+  return createAdaptorServer({
+    serverOptions: { ...timing },
+    // Novi bounds unfinished input here instead of racing the adapter's own cleanup.
+    autoCleanupIncoming: false,
+    async fetch(request, env) {
+      try {
+        return await fetch(request, env);
+      } finally {
+        if (env.incoming instanceof IncomingMessage && env.outgoing instanceof ServerResponse)
+          finish(request, env.incoming, env.outgoing);
+      }
+    },
+  });
 }
 
 /** Listens on the configured host and port; resolves once it does. */

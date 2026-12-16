@@ -75,7 +75,7 @@ interface Answer {
   connection: string | undefined;
 }
 
-/** Unless asked to finish, never send the final chunk. The server must answer and close first. */
+/** Unless asked to finish, never send the final chunk. Stop sending only once the whole answer arrives. */
 function send(
   route: { method: string; path: string },
   options: {
@@ -119,8 +119,8 @@ function send(
           read: res.headers["x-body-read"]?.toString(),
           connection: res.headers.connection,
         };
-        if (options.finish) resolve(answer);
-        else req.once("close", () => resolve(answer));
+        if (!options.finish) req.destroy();
+        resolve(answer);
       });
     });
     const bytes = Buffer.isBuffer(options.body)
@@ -150,7 +150,7 @@ it.each([
     expect(await send(route, { length })).toMatchObject({
       status,
       read: "false",
-      connection: "close",
+      connection: "keep-alive",
     });
   }
 });
@@ -159,7 +159,7 @@ it("refuses a member's open body unread on an administrator's route", async () =
   expect(await send(settingsRoutes.update, { client: member })).toMatchObject({
     status: 403,
     read: "false",
-    connection: "close",
+    connection: "keep-alive",
   });
 });
 
@@ -170,7 +170,7 @@ it("refuses a declared oversize body before waiting for a session or bearer", as
     [{ method: "POST", path: "/unsubscribe" }, 4097],
   ] as const) {
     const answer = await send(route, { length });
-    expect(answer).toMatchObject({ status: 400, read: "false", connection: "close" });
+    expect(answer).toMatchObject({ status: 400, read: "false", connection: "keep-alive" });
     expect(JSON.parse(answer.text)).toMatchObject({ error: { message: tooLarge } });
   }
 });
@@ -193,7 +193,7 @@ it("accepts exactly 64 KiB in public and refuses the first byte past it", async 
     read: "true",
   });
   const over = await send(authRoutes.signIn, { body: `${"é".repeat(limit / 2)}!` });
-  expect(over).toMatchObject({ status: 400, read: "true", connection: "close" });
+  expect(over).toMatchObject({ status: 400, read: "true", connection: "keep-alive" });
   expect(JSON.parse(over.text)).toMatchObject({ error: { message: tooLarge } });
   expect(await send(authRoutes.signIn, { length: limit + 1 })).toMatchObject({
     status: 400,
@@ -231,7 +231,7 @@ it("saves a dashboard sent in chunks by a signed-in person", async () => {
 it("refuses over 4 MiB while reading a signed-in request or immediately at its declaration", async () => {
   const size = 4 * MiB + 1;
   const over = await send(collectionRoutes.create, { client: admin, body: Buffer.alloc(size, 32) });
-  expect(over).toMatchObject({ status: 400, read: "true", connection: "close" });
+  expect(over).toMatchObject({ status: 400, read: "true", connection: "keep-alive" });
   expect(JSON.parse(over.text)).toMatchObject({ error: { message: tooLarge } });
   expect(await send(collectionRoutes.create, { client: admin, length: size })).toMatchObject({
     status: 400,
@@ -243,7 +243,12 @@ it("refuses over 4 MiB while reading a signed-in request or immediately at its d
 it("answers 413 past 1 MiB for a live agent token or immediately at the declaration", async () => {
   const headers = { authorization: bearer };
   const over = await send(mcp, { headers, body: Buffer.alloc(MiB + 1, 32) });
-  expect(over).toMatchObject({ status: 413, text: tooLarge, read: "true", connection: "close" });
+  expect(over).toMatchObject({
+    status: 413,
+    text: tooLarge,
+    read: "true",
+    connection: "keep-alive",
+  });
   expect(await send(mcp, { length: MiB + 1 })).toMatchObject({
     status: 413,
     text: tooLarge,
@@ -287,7 +292,7 @@ it("bounds a one-click form at 4096 bytes after checking its bearer", async () =
     headers,
     body: "List-Unsubscribe=One-Click&pad=".padEnd(4097, "x"),
   });
-  expect(over).toMatchObject({ status: 400, read: "true", connection: "close" });
+  expect(over).toMatchObject({ status: 400, read: "true", connection: "keep-alive" });
   expect(JSON.parse(over.text)).toMatchObject({ error: { message: tooLarge } });
   expect(await send(route, { headers, length: 4097 })).toMatchObject({
     status: 400,
@@ -306,7 +311,7 @@ it("requires the reserved length before reading a file part and takes that exact
   expect(await send(route, { body })).toMatchObject({ status: 401, read: "false" });
   for (const length of [undefined, body.length + 1]) {
     const answer = await send(route, { client: admin, body, length });
-    expect(answer).toMatchObject({ status: 400, read: "false", connection: "close" });
+    expect(answer).toMatchObject({ status: 400, read: "false", connection: "keep-alive" });
     expect(answer.text).toContain("expected size");
   }
   const saved = await send(route, { client: admin, body, length: body.length, finish: true });

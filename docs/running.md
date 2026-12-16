@@ -1991,6 +1991,16 @@ terminates TLS in front of it.
   30 seconds in all for the request to arrive. It limits each body as it
   arrives to 64 KiB on public API routes, 4 KiB on `/unsubscribe`, 1 MiB
   on `/mcp`, and 4 MiB on signed-in API routes, including each upload part.
+- Novi can answer before the body finishes arriving, for example when a
+  session has ended or a file part is already stored. Closing immediately
+  can lose that answer while the sender is still writing. After sending
+  it, each server lets up to 16 such requests finish at once. It discards
+  up to 4 MiB (4,194,304 bytes) more per request for up to five seconds,
+  still within the whole request's 30 seconds. A full group uses 16 sockets
+  and timers and can pass 64 MiB through the server's network buffers.
+  Novi keeps no copy of that input. It closes on excess bytes, expiry or
+  the next sender while all places are taken. These bounds apply only to
+  finishing early answers and place no general limit on connections.
 - Do not buffer responses under `/api/`: a running question answers as a
   stream, a line at a time. Novi sends a line every few seconds while a
   database works, so an idle timeout of a minute or more is enough.

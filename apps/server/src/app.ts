@@ -1,4 +1,3 @@
-import { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { createSyncedKindRegistry } from "@novi/connectors";
 import { isNoviError, NoviError, newId, uploadRoutes } from "@novi/core";
@@ -215,10 +214,6 @@ export function createApp(deps: AppDependencies): NoviApp {
       userAgent: c.req.header("user-agent") ?? null,
     });
     await next();
-    // Flush an early answer, then close instead of waiting for the rest of the request.
-    if (c.env?.incoming instanceof IncomingMessage && !c.env.incoming.complete) {
-      c.res.headers.set("Connection", "close");
-    }
     c.res.headers.set("X-Request-Id", requestId);
     if (c.req.path.startsWith("/api/")) c.res.headers.set("Cache-Control", "no-store");
     const auth = await c.get("auth")?.catch(() => null);

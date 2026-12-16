@@ -13,12 +13,14 @@ export function wireRequest(
     "Host: novi.test",
     `Origin: ${ORIGIN}`,
     "X-Novi-Request: 1",
-    "Content-Type: application/json",
+    route.method === "PUT" && route.path.includes("/uploads/")
+      ? "Content-Type: application/octet-stream"
+      : "Content-Type: application/json",
     options.chunked ? "Transfer-Encoding: chunked" : `Content-Length: ${body.length}`,
   ];
   if (options.cookie) headers.push(`Cookie: ${options.cookie}`);
   if (options.link) headers.push(`X-Novi-Link: ${options.link}`);
-  const parts = [Buffer.from(`${headers.join("\r\n")}\r\n\r\n`)];
+  const parts: Buffer[] = [Buffer.from(`${headers.join("\r\n")}\r\n\r\n`)];
   if (options.chunked) {
     for (let i = 0; i < body.length; i += 65536) {
       const part = body.subarray(i, i + 65536);
@@ -42,6 +44,7 @@ function answer(bytes: string) {
     return;
   if (/^www-authenticate: Bearer resource_metadata="[^"]+"$/im.test(head))
     return `${status} bearer`;
+  if (status === "401" && !/^x-body-read: false$/im.test(head)) return "read before refusing";
   const json = JSON.parse(body);
   return status === "200"
     ? `200 received ${json.received}`
@@ -70,9 +73,13 @@ export function receive(port: number, bytes: Buffer, read: "after writing" | "wh
       });
     }
     if (read === "while writing") listen();
+    else socket.pause();
     socket.write(bytes, () => {
       written = true;
-      if (read === "after writing") listen();
+      if (read === "after writing") {
+        listen();
+        socket.resume();
+      }
       if (result) socket.end();
     });
     socket.on("error", (error: NodeJS.ErrnoException) => {
