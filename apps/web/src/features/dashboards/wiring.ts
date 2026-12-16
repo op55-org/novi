@@ -8,7 +8,14 @@ import type {
   Question,
   ResultColumn,
 } from "@novi/core";
-import { filterTargets, sameColumnAcross, sameExpr, sameField, tagFits, type ParameterSpec } from "@novi/query";
+import {
+  filterTargets,
+  type ParameterSpec,
+  sameColumnAcross,
+  sameExpr,
+  sameField,
+  tagFits,
+} from "@novi/query";
 import { t } from "../../i18n/index.ts";
 import type { QuestionMetadata } from "../questions/metadata.ts";
 import { numberValue } from "./filters.ts";

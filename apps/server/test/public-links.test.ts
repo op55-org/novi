@@ -1,8 +1,8 @@
 import {
   ADMIN_GROUP_ID,
-  call,
   dashboardRoutes as boards,
   CLOSED_LINK,
+  call,
   col,
   custom,
   datasourceRoutes,
@@ -221,8 +221,10 @@ describe("a published copy", () => {
           '"public.orders".region',
         ]);
       expect(review.contents.controls[0]?.cards).toEqual([
-        "Stock (card 1) · Region", "Stock (card 2) · Region",
-        "Stock (card 3) · Region", "Stock (card 4) · Region",
+        "Stock (card 1) · Region",
+        "Stock (card 2) · Region",
+        "Stock (card 3) · Region",
+        "Stock (card 4) · Region",
       ]);
     }
     expect(same.changes).toEqual([]);
@@ -231,31 +233,67 @@ describe("a published copy", () => {
   });
 
   it("keeps two calculated lists and two paths to the same field apart", async () => {
-    const {admin,ids}=w;
-    const {id:questionId}=await admin.ok(questionRoutes.create,{body:{
-      name:"Regions and buyers",collectionId:ids.shared,query:{
-        ...w.orders(),stages:[{
-          joins:[{alias:"buyer",source:{type:"table",schema:"public",table:"customers"},strategy:"left",on:call("=",[col("customer_id"),col("id",{join:"buyer"})])}],
-          fields:[col("id")],
-          custom:[
-            ...["lower","upper"].map(fn=>({name:fn,expr:call(fn,[col("region")])})),
-            {name:"constant",expr:call("coalesce",[lit("fixed"),col("region")])},
+    const { admin, ids } = w;
+    const { id: questionId } = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "Regions and buyers",
+        collectionId: ids.shared,
+        query: {
+          ...w.orders(),
+          stages: [
+            {
+              joins: [
+                {
+                  alias: "buyer",
+                  source: { type: "table", schema: "public", table: "customers" },
+                  strategy: "left",
+                  on: call("=", [col("customer_id"), col("id", { join: "buyer" })]),
+                },
+              ],
+              fields: [col("id")],
+              custom: [
+                ...["lower", "upper"].map((fn) => ({ name: fn, expr: call(fn, [col("region")]) })),
+                { name: "constant", expr: call("coalesce", [lit("fixed"), col("region")]) },
+              ],
+            },
           ],
-        }],
-      }
-    }});
-    const {id}=await admin.ok(boards.create,{body:{name:"Kinds of choices",collectionId:ids.shared}});
-    const params={id};
-    const doc=documentOf(await admin.ok(boards.get,{params}));
-    await admin.ok(boards.save,{params,body:{...doc,
-      parameters:[{id:"area",name:"Area",slug:"area",type:"text",values:{source:"targets"}}],
-      cards:[custom("lower"),custom("upper"),col("name",{via:["customer_id"]}),col("name",{join:"buyer"}),custom("lower"),custom("constant")].map((column,i)=>({
-        id:newId(),kind:"question" as const,questionId,tabId:null,x:0,y:i*6,w:8,h:6,
-        wiring:[{parameterId:"area",target:{type:"column" as const,stage:0,column}}],
-      }))
-    }});
-    const review=await admin.ok(manage.preview,{body:{kind:"dashboard",id}});
-    const area=review.contents.controls[0];
+        },
+      },
+    });
+    const { id } = await admin.ok(boards.create, {
+      body: { name: "Kinds of choices", collectionId: ids.shared },
+    });
+    const params = { id };
+    const doc = documentOf(await admin.ok(boards.get, { params }));
+    await admin.ok(boards.save, {
+      params,
+      body: {
+        ...doc,
+        parameters: [
+          { id: "area", name: "Area", slug: "area", type: "text", values: { source: "targets" } },
+        ],
+        cards: [
+          custom("lower"),
+          custom("upper"),
+          col("name", { via: ["customer_id"] }),
+          col("name", { join: "buyer" }),
+          custom("lower"),
+          custom("constant"),
+        ].map((column, i) => ({
+          id: newId(),
+          kind: "question" as const,
+          questionId,
+          tabId: null,
+          x: 0,
+          y: i * 6,
+          w: 8,
+          h: 6,
+          wiring: [{ parameterId: "area", target: { type: "column" as const, stage: 0, column } }],
+        })),
+      },
+    });
+    const review = await admin.ok(manage.preview, { body: { kind: "dashboard", id } });
+    const area = review.contents.controls[0];
     expect(area?.fields).toEqual([
       "public.orders.region · Lower (lowercase Region)",
       "public.orders.region · Upper (uppercase Region)",
@@ -268,27 +306,56 @@ describe("a published copy", () => {
   });
 
   it("keeps identically named outputs of two saved SQL questions apart", async () => {
-    const {admin,ids}=w;
-    const wrappers=[];
-    for (const [name,text] of [["Dispatches","select region from public.orders"],["Deliveries","select upper(region) as region from public.orders"]] as const) {
-      const {id}=await admin.ok(questionRoutes.create,{body:{name,collectionId:ids.shared,query:w.native(text)}});
-      await runResult(admin,runRoutes.question,{params:{id},body:{}});
-      const wrapper=await admin.ok(questionRoutes.create,{body:{
-        name:`By region · ${name}`,collectionId:ids.shared,query:{...w.orders(),source:{type:"question",questionId:id}},
-      }});
+    const { admin, ids } = w;
+    const wrappers = [];
+    for (const [name, text] of [
+      ["Dispatches", "select region from public.orders"],
+      ["Deliveries", "select upper(region) as region from public.orders"],
+    ] as const) {
+      const { id } = await admin.ok(questionRoutes.create, {
+        body: { name, collectionId: ids.shared, query: w.native(text) },
+      });
+      await runResult(admin, runRoutes.question, { params: { id }, body: {} });
+      const wrapper = await admin.ok(questionRoutes.create, {
+        body: {
+          name: `By region · ${name}`,
+          collectionId: ids.shared,
+          query: { ...w.orders(), source: { type: "question", questionId: id } },
+        },
+      });
       wrappers.push(wrapper.id);
     }
-    const {id}=await admin.ok(boards.create,{body:{name:"Places",collectionId:ids.shared}});
-    const params={id};
-    const doc=documentOf(await admin.ok(boards.get,{params}));
-    await admin.ok(boards.save,{params,body:{...doc,
-      parameters:[{id:"area",name:"Area",slug:"area",type:"text",values:{source:"targets"}}],
-      cards:wrappers.map((questionId,i)=>({
-        id:newId(),kind:"question" as const,questionId,tabId:null,x:0,y:i*6,w:8,h:6,
-        wiring:[{parameterId:"area",target:{type:"column" as const,stage:0,column:col("region")}}],
-      }))
-    }});
-    const review=await admin.ok(manage.preview,{body:{kind:"dashboard",id}});
+    const { id } = await admin.ok(boards.create, {
+      body: { name: "Places", collectionId: ids.shared },
+    });
+    const params = { id };
+    const doc = documentOf(await admin.ok(boards.get, { params }));
+    await admin.ok(boards.save, {
+      params,
+      body: {
+        ...doc,
+        parameters: [
+          { id: "area", name: "Area", slug: "area", type: "text", values: { source: "targets" } },
+        ],
+        cards: wrappers.map((questionId, i) => ({
+          id: newId(),
+          kind: "question" as const,
+          questionId,
+          tabId: null,
+          x: 0,
+          y: i * 6,
+          w: 8,
+          h: 6,
+          wiring: [
+            {
+              parameterId: "area",
+              target: { type: "column" as const, stage: 0, column: col("region") },
+            },
+          ],
+        })),
+      },
+    });
+    const review = await admin.ok(manage.preview, { body: { kind: "dashboard", id } });
     expect(review.omitted).toEqual([]);
     expect(review.contents.controls[0]?.fields).toEqual([
       expect.stringMatching(/Dispatches → region/i),
@@ -353,7 +420,11 @@ describe("a published copy", () => {
     for (const { contents } of [same, link.preview]) {
       expect.soft(contents.cards.map((c) => c.title)).toEqual(["Dispatches", url]);
       expect.soft(contents.controls).toEqual([
-        { parameter: page.parameters[0], cards: ["Dispatches · Region"], fields: ["public.orders.region"] },
+        {
+          parameter: page.parameters[0],
+          cards: ["Dispatches · Region"],
+          fields: ["public.orders.region"],
+        },
         { parameter: page.parameters[1], cards: [], fields: [] },
       ]);
     }
@@ -376,8 +447,8 @@ describe("a published copy", () => {
         card = next.cards[0];
       if (!region || !service || card?.kind !== "question") throw Error("Missing control");
       if (change === "name") region.name = "Area";
-      if (change === "required") region.required=true;
-      if (change === "multiple") region.multiple=true;
+      if (change === "required") region.required = true;
+      if (change === "multiple") region.multiple = true;
       if (change === "default") region.default = "APAC";
       if (change === "comparison") region.operator = "not-equals";
       if (change === "options")
@@ -396,22 +467,57 @@ describe("a published copy", () => {
   });
 
   it("refuses to wire Is to an Is not SQL field filter on save", async () => {
-    const {admin,ids}=w;
-    const q=await admin.ok(questionRoutes.create,{body:{
-      name:"Outside region",collectionId:ids.shared,query:{
-        type:"native",version:1,language:"sql",datasourceId:ids.source,
-        text:"select id from public.orders where {{area}}",
-        tags:[{name:"area",kind:"field-filter",type:"text",operator:"not-equals",field:{schema:"public",table:"orders",column:"region"}}],
-      }
-    }});
-    const {id}=await admin.ok(boards.create,{body:{name:"Elsewhere",collectionId:ids.shared}});
-    const params={id};
-    const doc=documentOf(await admin.ok(boards.get,{params}));
-    const save=(operator:"equals"|"not-equals")=>admin.call(boards.save,{params,body:{
-      ...doc,parameters:[{id:"area",name:"Area",slug:"area",type:"text",operator,default:"EMEA"}],
-      cards:[{id:newId(),kind:"question",questionId:q.id,tabId:null,x:0,y:0,w:8,h:6,
-        wiring:[{parameterId:"area",target:{type:"tag",name:"area"}}]}]
-    }});
+    const { admin, ids } = w;
+    const q = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "Outside region",
+        collectionId: ids.shared,
+        query: {
+          type: "native",
+          version: 1,
+          language: "sql",
+          datasourceId: ids.source,
+          text: "select id from public.orders where {{area}}",
+          tags: [
+            {
+              name: "area",
+              kind: "field-filter",
+              type: "text",
+              operator: "not-equals",
+              field: { schema: "public", table: "orders", column: "region" },
+            },
+          ],
+        },
+      },
+    });
+    const { id } = await admin.ok(boards.create, {
+      body: { name: "Elsewhere", collectionId: ids.shared },
+    });
+    const params = { id };
+    const doc = documentOf(await admin.ok(boards.get, { params }));
+    const save = (operator: "equals" | "not-equals") =>
+      admin.call(boards.save, {
+        params,
+        body: {
+          ...doc,
+          parameters: [
+            { id: "area", name: "Area", slug: "area", type: "text", operator, default: "EMEA" },
+          ],
+          cards: [
+            {
+              id: newId(),
+              kind: "question",
+              questionId: q.id,
+              tabId: null,
+              x: 0,
+              y: 0,
+              w: 8,
+              h: 6,
+              wiring: [{ parameterId: "area", target: { type: "tag", name: "area" } }],
+            },
+          ],
+        },
+      });
     expect((await save("equals")).status).toBe(400);
     expect((await save("not-equals")).status).toBe(200);
   });

@@ -33,7 +33,7 @@ export function publishedLayout({
   publicationId: string;
 }): Pick<NonNullable<Publication["dashboard"]>, "name" | "cards" | "parameters" | "tabs"> {
   const { dashboard, target } = copy;
-  if (dashboard) return {...dashboard, parameters: dashboard.parameters.map(controlParameter)};
+  if (dashboard) return { ...dashboard, parameters: dashboard.parameters.map(controlParameter) };
   const q = copy.questions.find((q) => q.id === target.id)?.snapshot;
   if (!q) throw invalid();
   const parameters = copy.questionParameters.map(controlParameter);

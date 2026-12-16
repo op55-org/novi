@@ -39,7 +39,8 @@ const impact: UploadImpact = {
 };
 const fileBytes = UPLOAD_PART_BYTES + 1;
 const conflict = () => refuse(409, "conflict", "Check the table again.");
-const changedUses=(current:UploadImpact)=>refuse(409,"conflict","Check the table again.",{impact:impactSchema.parse(current)});
+const changedUses = (current: UploadImpact) =>
+  refuse(409, "conflict", "Check the table again.", { impact: impactSchema.parse(current) });
 const invalid = () => refuse(400, "invalid-request", "Check the file.");
 
 /** Reservations by id and a table, with independent upload and row permissions. */
@@ -128,7 +129,7 @@ class Files {
       if (method === "DELETE") {
         const remove = uploadRoutes.remove.body?.parse(body);
         if (!remove || remove.revision !== this.table.revision) return conflict();
-        if (!sameExpr(remove.impact,this.table.impact)) return changedUses(this.table.impact);
+        if (!sameExpr(remove.impact, this.table.impact)) return changedUses(this.table.impact);
         if (this.pendingChange())
           return refuse(
             429,
@@ -239,7 +240,7 @@ class Files {
       });
     }
     if (path.endsWith("/confirm") && review && body?.token === review.token && !review.blocked) {
-      if (row.target && !sameExpr(review.impact,this.table.impact))
+      if (row.target && !sameExpr(review.impact, this.table.impact))
         return changedUses(this.table.impact);
       if (review.canQuery !== this.shell.isAdmin) return conflict();
       if (
@@ -370,7 +371,10 @@ it.each(
     const touch = {
       pointerId: gesture === "click without pointer id" ? 0 : 3,
       isPrimary: true,
-      pointerType: gesture === "mouse" || gesture==="reopen with mouse held" || gesture.endsWith("outside") ? "mouse" : "touch",
+      pointerType:
+        gesture === "mouse" || gesture === "reopen with mouse held" || gesture.endsWith("outside")
+          ? "mouse"
+          : "touch",
     };
     fireEvent.pointerDown(arrow, touch);
     await waitFor(() =>
@@ -378,26 +382,26 @@ it.each(
     );
     fireEvent.scroll(viewport);
     expect(arrow.isConnected).toBe(false);
-    if(gesture.startsWith("reopen") || gesture.endsWith("outside")) {
-      fireEvent.keyDown(list,{key:"Escape",code:"Escape"});
-      await waitFor(()=>expect(list.isConnected).toBe(false));
-      if(gesture==="release outside") fireEvent.pointerUp(document.body,touch);
-      if(gesture==="cancel outside") fireEvent.pointerCancel(document.body,touch);
-      if(gesture.endsWith("outside")){
+    if (gesture.startsWith("reopen") || gesture.endsWith("outside")) {
+      fireEvent.keyDown(list, { key: "Escape", code: "Escape" });
+      await waitFor(() => expect(list.isConnected).toBe(false));
+      if (gesture === "release outside") fireEvent.pointerUp(document.body, touch);
+      if (gesture === "cancel outside") fireEvent.pointerCancel(document.body, touch);
+      if (gesture.endsWith("outside")) {
         // The next press can start on the trigger and drag to an option.
         // No new pointerdown will reach the list to clear a stale hold.
-        fireEvent.pointerDown(select,{...touch,button:0,clientY:20});
-        const choice=await screen.findByRole("option",{name:edge});
-        fireEvent.pointerMove(choice,{...touch,clientY:100});
-        fireEvent.pointerUp(choice,{...touch,clientY:100});
-        await waitFor(()=>expect(api.wire.callsTo("POST",/preview$/)).toHaveLength(count+1));
+        fireEvent.pointerDown(select, { ...touch, button: 0, clientY: 20 });
+        const choice = await screen.findByRole("option", { name: edge });
+        fireEvent.pointerMove(choice, { ...touch, clientY: 100 });
+        fireEvent.pointerUp(choice, { ...touch, clientY: 100 });
+        await waitFor(() => expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(count + 1));
         expect(select.textContent).toBe(edge);
         return;
       }
-      fireEvent.keyDown(select,{key:"ArrowDown"});
-      list=await screen.findByRole("listbox");
-      option=screen.getByRole("option",{name:"Decimal"});
-      fireEvent.pointerMove(option,touch);
+      fireEvent.keyDown(select, { key: "ArrowDown" });
+      list = await screen.findByRole("listbox");
+      option = screen.getByRole("option", { name: "Decimal" });
+      fireEvent.pointerMove(option, touch);
     }
     if (gesture === "Shift" || gesture === "ArrowDown") fireEvent.keyDown(list, { key: gesture });
     const other = { pointerId: 5, pointerType: "touch", isPrimary: false };
@@ -414,16 +418,17 @@ it.each(
     else {
       fireEvent.pointerUp(option, touch);
       if (gesture === "second release before click") fireEvent.pointerUp(list, other);
-      if (gesture==="pen before compatibility click") {
-        const pen={pointerId:22,pointerType:"pen",isPrimary:true};
-        fireEvent.pointerDown(list,pen);
-        fireEvent.pointerUp(list,pen);
+      if (gesture === "pen before compatibility click") {
+        const pen = { pointerId: 22, pointerType: "pen", isPrimary: true };
+        fireEvent.pointerDown(list, pen);
+        fireEvent.pointerUp(list, pen);
       }
-      if(gesture==="click with pointer id"){
+      if (gesture === "click with pointer id") {
         // A layout change can put a different option under the same pointer.
-        const otherOption=screen.getByRole("option",{name:"Decimal"});
-        fireEvent(otherOption,new PointerEvent("click",{...touch,detail:1,bubbles:true}));
-      } else if (gesture !== "keyboard" && gesture !== "no click") fireEvent.click(option, { detail: 1 });
+        const otherOption = screen.getByRole("option", { name: "Decimal" });
+        fireEvent(otherOption, new PointerEvent("click", { ...touch, detail: 1, bubbles: true }));
+      } else if (gesture !== "keyboard" && gesture !== "no click")
+        fireEvent.click(option, { detail: 1 });
     }
     expect.soft(select.textContent).toBe(down ? "Text" : "Whole number");
     expect.soft(api.wire.callsTo("POST", /preview$/)).toHaveLength(count);
@@ -434,7 +439,7 @@ it.each(
       const tap = { ...touch, pointerId: gesture === "cancel" ? 3 : 4 };
       fireEvent.pointerDown(next, tap);
       fireEvent.pointerUp(next, tap);
-      if(tap.pointerType!=="mouse") fireEvent.click(next, { detail: 1 });
+      if (tap.pointerType !== "mouse") fireEvent.click(next, { detail: 1 });
     }
     await waitFor(() => expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(count + 1));
     expect(select.textContent).toBe(edge);
@@ -717,12 +722,16 @@ it("retires a stale confirmation even when permissions changed without a revised
   await waitFor(() => expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(2));
   expect((await button("Create table")).hasAttribute("disabled")).toBe(false);
 });
-it("remembers a nested decision and returns the current fields on a conflict",async()=>{
-  const api=new Files(),user=userEvent.setup();
-  const none={count:0,references:[]};
-  const columns={shown:[],private:[],gone:[],used:["City"]};
-  api.table.impact={...impact,links:{count:1,references:[],broken:none,filters:none,uncertain:none,columns}};
-  openApp("/upload?table="+api.table.id,api);
+it("remembers a nested decision and returns the current fields on a conflict", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  const none = { count: 0, references: [] };
+  const columns = { shown: [], private: [], gone: [], used: ["City"] };
+  api.table.impact = {
+    ...impact,
+    links: { count: 1, references: [], broken: none, filters: none, uncertain: none, columns },
+  };
+  openApp("/upload?table=" + api.table.id, api);
   await user.click(await button("Replace rows"));
   await choose();
   await screen.findByText(/Linked results use City\./);
@@ -731,7 +740,7 @@ it("remembers a nested decision and returns the current fields on a conflict",as
   await screen.findByText(/Linked results use City and Fare\./);
   expect(api.status.stage).toBe("ready");
   expect((await button("Replace rows")).hasAttribute("disabled")).toBe(true);
-  expect(api.wire.callsTo("POST",/confirm$/)).toHaveLength(1);
+  expect(api.wire.callsTo("POST", /confirm$/)).toHaveLength(1);
 });
 it("shows changed uses instead of confirming a stale replacement again", async () => {
   const api = new Files(),
@@ -911,7 +920,11 @@ it.each([true, false])(
     await userEvent.setup().click(await button("Replace rows"));
     await choose();
     await screen.findByText(/Rows visible to administrators and Planning\./);
-    expect.soft(screen.queryByText(/Results from this file may be visible to anyone with the public link/)).toBeTruthy();
+    expect
+      .soft(
+        screen.queryByText(/Results from this file may be visible to anyone with the public link/),
+      )
+      .toBeTruthy();
     expect.soft(document.body.textContent?.match(/SQL may stop answering/g)).toHaveLength(1);
     expect.soft(document.body.textContent).toContain("approved SQL name");
     expect.soft(document.body.textContent).toContain("removed name");
@@ -956,19 +969,32 @@ it.each([true, false])(
   },
 );
 
-it("distinguishes a count's missing input and linked results from visible rows", async()=>{
-  const api = new Files(), user=userEvent.setup();
-  const none={count:0,references:[]};
-  const one={count:1,references:[]};
-  api.table.impact={...impact,columns:["city"],links:{...one,broken:one,direct:one,filters:none,uncertain:none,
-    columns:{shown:[],private:[],gone:["city"]}}};
-  openApp("/upload?table="+api.table.id,api);
+it("distinguishes a count's missing input and linked results from visible rows", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  const none = { count: 0, references: [] };
+  const one = { count: 1, references: [] };
+  api.table.impact = {
+    ...impact,
+    columns: ["city"],
+    links: {
+      ...one,
+      broken: one,
+      direct: one,
+      filters: none,
+      uncertain: none,
+      columns: { shown: [], private: [], gone: ["city"] },
+    },
+  };
+  openApp("/upload?table=" + api.table.id, api);
   await user.click(await button("Replace rows"));
   await choose();
-  const notice=await screen.findByText(/Links will lose/);
+  const notice = await screen.findByText(/Links will lose/);
   expect(notice.textContent).toContain("Links will lose the input city.");
   expect(notice.textContent).not.toContain("show fewer columns");
-  expect(document.body.textContent).toContain("Linked results visible to anyone with the public link.");
+  expect(document.body.textContent).toContain(
+    "Linked results visible to anyone with the public link.",
+  );
   expect(document.body.textContent).not.toMatch(/Rows visible to [^.]*anyone with/);
 });
 
@@ -993,7 +1019,7 @@ it.each([true, false])(
           direct: { count: 1, references: manager ? ["L0000001"] : [] },
           exposures: manager
             ? [
-                { reference: "L0000001", field: "qty", outputs: ["qty","routes__qty"] },
+                { reference: "L0000001", field: "qty", outputs: ["qty", "routes__qty"] },
                 {
                   reference: "L0000001",
                   field: "onlycount",
@@ -1021,7 +1047,9 @@ it.each([true, false])(
     openApp("/upload?table=" + api.table.id, api);
     await user.click(await button("Replace rows"));
     await choose();
-    await screen.findByText(/Results from this file may be visible to anyone with one of 2 public links/);
+    await screen.findByText(
+      /Results from this file may be visible to anyone with one of 2 public links/,
+    );
     expect
       .soft(screen.queryAllByText(/An administrator can identify the links/))
       .toHaveLength(manager ? 0 : 1);

@@ -83,10 +83,10 @@ export function publicationChoices(document: Document) {
 }
 
 type ChoiceField = { path: string; source: string };
-type ChoiceFields = Map<string, ChoiceField & {card:string}>;
-type WireReview = { label:string; fields: Map<string,ChoiceField> };
+type ChoiceFields = Map<string, ChoiceField & { card: string }>;
+type WireReview = { label: string; fields: Map<string, ChoiceField> };
 
-const wireKey = (cardId:string, parameterId:string, target:ParameterTarget) =>
+const wireKey = (cardId: string, parameterId: string, target: ParameterTarget) =>
   JSON.stringify([cardId, parameterId, targetKey(target)]);
 
 // Different sources may themselves have the same name.
@@ -125,42 +125,49 @@ export function reviewQueries(
       (board === before?.dashboard ? prior : current).get(card.questionId)?.snapshot.name,
   };
   const layout = publishedLayout({ copy: after, publicationId: after.target.id });
-  const titles = new Map<string,string>();
-  const counts=new Map<string,number>();
+  const titles = new Map<string, string>();
+  const counts = new Map<string, number>();
   for (const card of layout.cards) {
-    if (card.kind!=="question") continue;
-    const title=card.overrides?.title ?? current.get(card.questionId)?.snapshot.name ?? "";
-    titles.set(card.id,title);
-    counts.set(title,(counts.get(title)??0)+1);
+    if (card.kind !== "question") continue;
+    const title = card.overrides?.title ?? current.get(card.questionId)?.snapshot.name ?? "";
+    titles.set(card.id, title);
+    counts.set(title, (counts.get(title) ?? 0) + 1);
   }
-  for (const [i,card] of layout.cards.entries()) {
-    const title=titles.get(card.id);
-    if(title!==undefined && counts.get(title)!==1) titles.set(card.id,`${title} (card ${i+1})`);
+  for (const [i, card] of layout.cards.entries()) {
+    const title = titles.get(card.id);
+    if (title !== undefined && counts.get(title) !== 1)
+      titles.set(card.id, `${title} (card ${i + 1})`);
   }
-  const controls = layout.parameters.map(parameter=>({
-    parameter,cards:[] as string[], fields:new Map<string,ChoiceField & {card:string}>(),
+  const controls = layout.parameters.map((parameter) => ({
+    parameter,
+    cards: [] as string[],
+    fields: new Map<string, ChoiceField & { card: string }>(),
   }));
-  const byId=new Map(controls.map(control=>[control.parameter.id,control]));
-  for(const card of layout.cards) {
-    if(card.kind!=="question") continue;
-    const title=titles.get(card.id)??"";
-    for(const {parameterId,target} of card.wiring??[]) {
-      const control=byId.get(parameterId);
-      if(!control) continue;
-      const info=choices.get(wireKey(card.id,parameterId,target));
-      control.cards.push(`${title} · ${info?.label??filterDestination(target).label}`);
-      for (const [id,field] of info?.fields??[]) {
-        if (!control.fields.has(id)) control.fields.set(id,{...field,card:title});
+  const byId = new Map(controls.map((control) => [control.parameter.id, control]));
+  for (const card of layout.cards) {
+    if (card.kind !== "question") continue;
+    const title = titles.get(card.id) ?? "";
+    for (const { parameterId, target } of card.wiring ?? []) {
+      const control = byId.get(parameterId);
+      if (!control) continue;
+      const info = choices.get(wireKey(card.id, parameterId, target));
+      control.cards.push(`${title} · ${info?.label ?? filterDestination(target).label}`);
+      for (const [id, field] of info?.fields ?? []) {
+        if (!control.fields.has(id)) control.fields.set(id, { ...field, card: title });
       }
     }
   }
   const contents: PublicPreview["contents"] = {
-    controls: controls.map(({parameter,cards,fields})=>({parameter,cards,fields:choiceNames(fields)})),
+    controls: controls.map(({ parameter, cards, fields }) => ({
+      parameter,
+      cards,
+      fields: choiceNames(fields),
+    })),
     cards:
       after.dashboard?.cards.map((card) => {
         if (card.kind === "question")
           return {
-            title: titles.get(card.id)??"",
+            title: titles.get(card.id) ?? "",
             questionId: card.questionId,
           };
         if (card.kind === "link")
@@ -310,25 +317,28 @@ export async function publication(
     questionId: string,
   ) {
     if (native === "list") return;
-    const {label,direct}=filterDestination(target,graph.root.resolved);
-    const names=new Map<string,ChoiceField>();
-    choices.set(wireKey(cardId,parameter.id,target),{label,fields:names});
+    const { label, direct } = filterDestination(target, graph.root.resolved);
+    const names = new Map<string, ChoiceField>();
+    choices.set(wireKey(cardId, parameter.id, target), { label, fields: names });
     if (!listsTargets(parameter)) return;
-    const role=direct?null:[questionId,targetKey(target)];
+    const role = direct ? null : [questionId, targetKey(target)];
     for (const { fields } of publishedFields(graph, { target })) {
       for (const field of fields) {
-        if(field.role!=="value") continue;
-        const {datasourceId,schema,table,column}=field;
-        names.set(JSON.stringify([datasourceId,schema,table,column,role]),{
-          path:direct?fieldPath(field):`${fieldPath(field)} · ${label}`,
-          source:graph.sources.get(datasourceId)?.name??"",
+        if (field.role !== "value") continue;
+        const { datasourceId, schema, table, column } = field;
+        names.set(JSON.stringify([datasourceId, schema, table, column, role]), {
+          path: direct ? fieldPath(field) : `${fieldPath(field)} · ${label}`,
+          source: graph.sources.get(datasourceId)?.name ?? "",
         });
       }
       if (!names.size && target.type === "column") {
         // A constant, a count or a saved SQL output can supply choices
         // without a known field whose values the list can show.
-        const id=graph.root.query.datasourceId;
-        names.set(JSON.stringify([id,role]),{path:label,source:graph.sources.get(id)?.name??""});
+        const id = graph.root.query.datasourceId;
+        names.set(JSON.stringify([id, role]), {
+          path: label,
+          source: graph.sources.get(id)?.name ?? "",
+        });
       }
     }
   }
@@ -355,7 +365,7 @@ export async function publication(
         if (!board && q.id === target.id) {
           if (tag.kind === "field-filter" && tag.field) parameter.values = { source: "targets" };
           questionParameters.push(parameter);
-          recordWire(parameter, { type: "tag", name: parameter.id }, graph, q.id,q.id);
+          recordWire(parameter, { type: "tag", name: parameter.id }, graph, q.id, q.id);
         }
         return parameter;
       });
@@ -450,7 +460,7 @@ export async function publication(
       inspect(graph);
       for (const wire of wires) {
         inspect(wire.graph);
-        recordWire(wire.parameter, wire.target, wire.graph, card?.id??id,id);
+        recordWire(wire.parameter, wire.target, wire.graph, card?.id ?? id, id);
       }
       if (card) cards.push(card);
     } catch (error) {

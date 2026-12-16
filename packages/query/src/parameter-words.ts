@@ -110,7 +110,12 @@ export function dayWords(text: string, locale = "en"): string {
  * part as every filter's time is (`finestTimeParts`): "Dec 5, 2026, 1:45 PM",
  * "Dec 5, 2026, 1:45:30.250 PM".
  */
-function instantWords(epochMs: number, timeZone: string, locale: string, repeated: boolean): string {
+function instantWords(
+  epochMs: number,
+  timeZone: string,
+  locale: string,
+  repeated: boolean,
+): string {
   return new Intl.DateTimeFormat(locale, {
     year: "numeric",
     month: "short",
@@ -142,8 +147,9 @@ export function rangeWords(
     const instant = isDateOnly(text.trim()) ? null : parseTime(text, timeZone);
     if (instant === null) return dayWords(day, locale);
     // A backward change repeats the stretch on both sides of the transition.
-    const repeated = clockChangesNear(instant,timeZone).some(({at,before,after}) =>
-      instant >= at - (before-after) && instant < at + (before-after),
+    const repeated = clockChangesNear(instant, timeZone).some(
+      ({ at, before, after }) =>
+        instant >= at - (before - after) && instant < at + (before - after),
     );
     if (!repeated && startOf(instant, "day", timeZone) === instant) return dayWords(day, locale);
     return instantWords(instant, timeZone, locale, repeated);

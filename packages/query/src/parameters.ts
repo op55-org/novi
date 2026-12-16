@@ -198,8 +198,10 @@ export function applyParameters(
         );
         continue;
       }
-      if (!tagFits(parameter,tag)) {
-        diagnostics.push(problem(path,`Match the type and comparison of ${parameter.name} to {{${tag.name}}}.`));
+      if (!tagFits(parameter, tag)) {
+        diagnostics.push(
+          problem(path, `Match the type and comparison of ${parameter.name} to {{${tag.name}}}.`),
+        );
         continue;
       }
       if (given || parameter.default !== undefined) tagValues[target.name] = value;
@@ -252,13 +254,16 @@ export function hasValue(value: ParameterValue | undefined): boolean {
 /** A SQL review needs exactly the requested variables, by question. Missing
  * values ask for input before a stale set of keys can be accepted. */
 export function reviewValuesError(
-  reviewInputs: {id:string; name:string; parameters:Parameter[]}[],
-  values: Record<string,ParameterValues> | undefined,
+  reviewInputs: { id: string; name: string; parameters: Parameter[] }[],
+  values: Record<string, ParameterValues> | undefined,
 ) {
-  const needed=new Map(reviewInputs.map(({id,parameters})=>[id,parameters]));
-  for (const [id,parameters] of needed) {
-    const supplied=values?.[id];
-    if(!supplied || parameters.some(p=>!Object.hasOwn(supplied,p.id)|| !hasValue(supplied[p.id])))
+  const needed = new Map(reviewInputs.map(({ id, parameters }) => [id, parameters]));
+  for (const [id, parameters] of needed) {
+    const supplied = values?.[id];
+    if (
+      !supplied ||
+      parameters.some((p) => !Object.hasOwn(supplied, p.id) || !hasValue(supplied[p.id]))
+    )
       return new NoviError("invalid-request", "Choose values to review the SQL.", {
         details: { reviewInputs },
       });

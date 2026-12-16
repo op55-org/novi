@@ -1,4 +1,4 @@
-import { type Parameter, parameterOperator, type ParameterTarget } from "@novi/core";
+import { type Parameter, type ParameterTarget, parameterOperator } from "@novi/core";
 import { filterOptions, hasValue } from "@novi/query";
 import { ArrowLeft, ArrowRight, Trash2 } from "lucide-react";
 import { useState } from "react";

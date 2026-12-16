@@ -45,8 +45,8 @@ export function requestOutputs(
     if (query.type === "native" && !sameExpr(observed?.get(id)?.query, query))
       needed.queries.set(id, { query, name, keys: reviewKeys.get(id) ?? resultColumns });
   }
-  const error=reviewValuesError(reviewInputs,values);
-  if(error) throw error;
+  const error = reviewValuesError(reviewInputs, values);
+  if (error) throw error;
   if (!needed.queries.size) return;
   if (observed) throw new NoviError("conflict", "The SQL changed. Review the page again.");
   throw needed;

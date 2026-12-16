@@ -3,7 +3,7 @@ import "./input.css";
 import "./Select.css";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { Select as Primitive } from "radix-ui";
-import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, type PointerEvent as ReactPointerEvent, useEffect, useRef } from "react";
 import { cx } from "./cx.ts";
 import { useFieldControl } from "./Field.tsx";
 import { useFloatingContainer } from "./floating.tsx";
@@ -71,36 +71,40 @@ export function Select({
   const content = useRef<HTMLDivElement>(null);
   const held = useRef(new Map<number, AbortController>());
   const released = useRef(new Map<number, Element>());
-  useEffect(()=>{
+  useEffect(() => {
     const watches = held.current;
-    return ()=> {
+    return () => {
       for (const watch of watches.values()) watch.abort();
     };
-  },[]);
+  }, []);
 
   // Either arrow or the whole popup can disappear before release. Follow
   // the press on its document for exactly as long as that pointer is down.
   function focusList(event: ReactPointerEvent<HTMLDivElement>) {
-    const {pointerId}=event;
-    const owner=event.currentTarget.ownerDocument;
-    const watch=new AbortController();
-    const options={capture:true, signal:watch.signal};
+    const { pointerId } = event;
+    const owner = event.currentTarget.ownerDocument;
+    const watch = new AbortController();
+    const options = { capture: true, signal: watch.signal };
     held.current.set(pointerId, watch);
-    const end=(other:PointerEvent)=>{
-      if(other.pointerId!==pointerId) return false;
+    const end = (other: PointerEvent) => {
+      if (other.pointerId !== pointerId) return false;
       watch.abort();
       held.current.delete(pointerId);
       return true;
     };
-    owner.addEventListener("pointerdown",end,options);
-    owner.addEventListener("pointercancel",end,options);
-    owner.addEventListener("pointerup",up=>{
-      if(!end(up)) return;
-      const item=optionAt(up.target);
-      if(!item || !content.current?.contains(item)) return;
-      released.current.set(pointerId,item);
-      up.stopPropagation();
-    },options);
+    owner.addEventListener("pointerdown", end, options);
+    owner.addEventListener("pointercancel", end, options);
+    owner.addEventListener(
+      "pointerup",
+      (up) => {
+        if (!end(up)) return;
+        const item = optionAt(up.target);
+        if (!item || !content.current?.contains(item)) return;
+        released.current.set(pointerId, item);
+        up.stopPropagation();
+      },
+      options,
+    );
     // Mounting the opposite arrow brings a focused option back into view.
     event.currentTarget.closest<HTMLElement>('[role="listbox"]')?.focus({ preventScroll: true });
   }
@@ -133,9 +137,9 @@ export function Select({
           className="ui-floating ui-select__content"
           onPointerDownCapture={(event) => {
             // A cancelled click must never consume a fresh tap.
-            const item=optionAt(event.target);
-            for(const [id,prior] of released.current)
-              if(id===event.pointerId || prior===item) released.current.delete(id);
+            const item = optionAt(event.target);
+            for (const [id, prior] of released.current)
+              if (id === event.pointerId || prior === item) released.current.delete(id);
           }}
           onClickCapture={(event) => {
             if (!event.detail) return;
@@ -145,7 +149,7 @@ export function Select({
             const id =
               "pointerId" in click && typeof click.pointerId === "number" && click.pointerId > 0
                 ? click.pointerId
-                : [...released.current].find(([,item])=>item===optionAt(click.target))?.[0];
+                : [...released.current].find(([, item]) => item === optionAt(click.target))?.[0];
             if (id !== undefined && released.current.delete(id)) event.stopPropagation();
           }}
           position="popper"

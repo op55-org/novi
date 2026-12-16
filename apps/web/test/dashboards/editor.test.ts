@@ -407,14 +407,22 @@ describe("filters", () => {
   });
 
   it("drops the list and multiple selection when changing a number to More than", () => {
-    const amount = parameter("Amount","number",{multiple:true, values:{source:"targets"},default:[2,3]});
-    const state = initialEditor(dashboard({parameters:[amount]}));
-    const next = run(state,{type:"change-parameter",id:amount.id,change:{operator:"greater-than",default:undefined}});
+    const amount = parameter("Amount", "number", {
+      multiple: true,
+      values: { source: "targets" },
+      default: [2, 3],
+    });
+    const state = initialEditor(dashboard({ parameters: [amount] }));
+    const next = run(state, {
+      type: "change-parameter",
+      id: amount.id,
+      change: { operator: "greater-than", default: undefined },
+    });
     const changed = next.present.parameters[0];
     expect(changed?.operator).toBe("greater-than");
     expect(changed?.multiple).toBeUndefined();
     expect(changed?.values).toBeUndefined();
-    expect(run(next,{type:"undo"}).present.parameters).toEqual([amount]);
+    expect(run(next, { type: "undo" }).present.parameters).toEqual([amount]);
   });
 
   it("merges typing a filter's name into one step", () => {

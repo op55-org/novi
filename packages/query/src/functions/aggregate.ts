@@ -108,7 +108,8 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
   }),
   aggregate({
     name: "sum-if",
-    valueArguments: ({ args }) => args[1]?.kind === "literal" && args[1].value !== true ? [] : [0],
+    valueArguments: ({ args }) =>
+      args[1]?.kind === "literal" && args[1].value !== true ? [] : [0],
     displayName: "Sum where",
     description: "The sum of a value over the rows where a condition holds.",
     params: [param("value", "number"), param("condition", "boolean")],

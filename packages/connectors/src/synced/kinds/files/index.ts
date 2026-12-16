@@ -15,14 +15,18 @@ export function uploadedColumn(column: FileReading["columns"][number]) {
 
 // Keep the file's positions intact. The writer reads each file by name into this declaration.
 function declaration(reading: FileReading | undefined, order?: string[]): SyncedColumn[] {
-  const columns = (reading?.columns ?? []).filter(c=>!c.omit).map(stored);
+  const columns = (reading?.columns ?? []).filter((c) => !c.omit).map(stored);
   if (!order) return columns;
-  const byName = new Map(columns.map(c=>[c.name,c]));
-  const invalid = () => new NoviError("unsupported","The column order does not match the uploaded file. Check the file again.");
-  if (order.length!==columns.length) throw invalid();
-  return order.map(name=>{
-    const column=byName.get(name);
-    if(!column) throw invalid();
+  const byName = new Map(columns.map((c) => [c.name, c]));
+  const invalid = () =>
+    new NoviError(
+      "unsupported",
+      "The column order does not match the uploaded file. Check the file again.",
+    );
+  if (order.length !== columns.length) throw invalid();
+  return order.map((name) => {
+    const column = byName.get(name);
+    if (!column) throw invalid();
     byName.delete(name);
     return column;
   });

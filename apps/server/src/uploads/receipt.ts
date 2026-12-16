@@ -23,7 +23,7 @@ import type { Services } from "../services.ts";
 import type { Upload } from "./files.ts";
 
 // Advance when the meaning of a cached upload decision changes independently of its inputs.
-const RECEIPT_VERSION=2;
+const RECEIPT_VERSION = 2;
 
 /** Only for a receipt. A confirmation always resolves everything afresh.
  * Aggregate revisions in the database, without reading any documents.
@@ -47,7 +47,7 @@ export async function receiptRevision(services: Services, db: Executor, user: Us
     })
     .from(uploads)
     .limit(1);
-  const digest=services.secrets.digest(
+  const digest = services.secrets.digest(
     "upload-receipt",
     JSON.stringify([
       revision,

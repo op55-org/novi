@@ -55,14 +55,18 @@ const kinds = builtinSignInProviders()
   }));
 
 let failed = false;
-const {uploads,reviews}=await uploadRequests(root);
+const { uploads, reviews } = await uploadRequests(root);
 for (const { file, value, what } of [
   {
     file: "apps/web/test/upload-requests.json",
     value: uploads,
     what: "upload requests",
   },
-  { file:"apps/web/test/public-review-requests.json",value:reviews,what:"publication reviews" },
+  {
+    file: "apps/web/test/public-review-requests.json",
+    value: reviews,
+    what: "publication reviews",
+  },
   { file: "apps/web/test/admin/engines.json", value: engines, what: "engines" },
   { file: "apps/web/test/admin/sign-in-kinds.json", value: kinds, what: "sign-in provider kinds" },
   { file: "packages/sql/test/engines/registered.json", value: registered, what: "engines" },

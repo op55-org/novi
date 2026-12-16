@@ -64,8 +64,8 @@ export async function account(
     if (row.mode === "replace") changedColumns.push(...next.keys());
     if (row.mode === "replace" && !changedColumns.length) {
       // Positional SQL sees the table's order, even after several replacements.
-      const order = first.plan.columnOrder ?? existing.map(c=>c.name);
-      if (order.some((name,i)=>incoming[i]?.name!==name)) columnOrder=order;
+      const order = first.plan.columnOrder ?? existing.map((c) => c.name);
+      if (order.some((name, i) => incoming[i]?.name !== name)) columnOrder = order;
     }
     if (row.mode === "append" && next.size)
       problem ??= `Leave out “${next.keys().next().value}”. The table has no such column.`;

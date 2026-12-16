@@ -72,9 +72,10 @@ function audience(review: UploadReview, impact: UploadImpact) {
   const groups = new Intl.ListFormat(locale()).format([t("administrators"), ...review.groups]);
   const rows = t("Rows visible to {groups}.", { groups });
   if (!count) return rows;
-  const visitors = count === 1
-    ? t("anyone with the public link")
-    : t("anyone with one of {count} public links", { count });
+  const visitors =
+    count === 1
+      ? t("anyone with the public link")
+      : t("anyone with one of {count} public links", { count });
   const results =
     impact.links?.mayRead || impact.links?.uncertain.count
       ? t("Results from this file may be visible to {visitors}.", { visitors })
@@ -254,10 +255,10 @@ export function Impact({
   if (all && mapped?.length) {
     const mappings = mapped.flatMap(({ reference, field, calculated, outputs }) =>
       outputs.map((output) =>
-          calculated
-            ? t("{link} uses {field} to calculate {output}.", { link: reference, field, output })
-            : t("{link} can show {field} as {output}.", { link: reference, field, output }),
-        ),
+        calculated
+          ? t("{link} uses {field} to calculate {output}.", { link: reference, field, output })
+          : t("{link} can show {field} as {output}.", { link: reference, field, output }),
+      ),
     );
     details.push({ title: t("Linked outputs"), items: mappings });
   }

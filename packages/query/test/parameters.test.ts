@@ -7,9 +7,9 @@ import {
   filterTargets,
   listsTargets,
   parameterFilter,
-  reviewValuesError,
   resolve,
   resolveRelativeTimes,
+  reviewValuesError,
   valueWords,
 } from "../src/index.ts";
 import { DATASOURCE, metadata, ordersQuery } from "./fixtures.ts";
@@ -22,17 +22,24 @@ const parameter = (extra: Partial<Parameter> & Pick<Parameter, "type">): Paramet
 });
 
 it("requires a supplied value even for a SQL variable named constructor", () => {
-  const inputs=[{id:"question",name:"Records",parameters:[
-    parameter({id:"constructor",type:"text",required:true}),
-  ]}];
-  expect(reviewValuesError(inputs,{question:{}})?.code).toBe("invalid-request");
-  expect(reviewValuesError(inputs,{question:{constructor:"Ada"}})).toBeNull();
+  const inputs = [
+    {
+      id: "question",
+      name: "Records",
+      parameters: [parameter({ id: "constructor", type: "text", required: true })],
+    },
+  ];
+  expect(reviewValuesError(inputs, { question: {} })?.code).toBe("invalid-request");
+  expect(reviewValuesError(inputs, { question: { constructor: "Ada" } })).toBeNull();
 });
 
 it("identifies both occurrences of an absolute range boundary in a repeated hour", () => {
-  const words = (from: string) => valueWords(
-    parameter({type:"date-range"}), {type:"absolute", from, to:null}, "America/New_York",
-  );
+  const words = (from: string) =>
+    valueWords(
+      parameter({ type: "date-range" }),
+      { type: "absolute", from, to: null },
+      "America/New_York",
+    );
   expect(words("2026-11-01T05:30:00Z")).toContain("GMT-04:00");
   expect(words("2026-11-01T06:30:00Z")).toContain("GMT-05:00");
   expect(words("2026-11-01T07:30:00Z")).not.toContain("GMT");
@@ -40,13 +47,13 @@ it("identifies both occurrences of an absolute range boundary in a repeated hour
 
 it("only reads target choices for comparisons with a list", () => {
   const reads = (spec: Pick<Parameter, "type" | "operator">) =>
-    listsTargets(parameter({ ...spec, values: {source:"targets"} }));
-  expect(reads({type:"number"})).toBe(true);
-  expect(reads({type:"text", operator:"not-equals"})).toBe(true);
-  expect(reads({type:"number", operator:"greater-than"})).toBe(false);
-  expect(reads({type:"number", operator:"between"})).toBe(false);
-  expect(reads({type:"text", operator:"starts-with"})).toBe(false);
-  expect(reads({type:"text", operator:"contains"})).toBe(false);
+    listsTargets(parameter({ ...spec, values: { source: "targets" } }));
+  expect(reads({ type: "number" })).toBe(true);
+  expect(reads({ type: "text", operator: "not-equals" })).toBe(true);
+  expect(reads({ type: "number", operator: "greater-than" })).toBe(false);
+  expect(reads({ type: "number", operator: "between" })).toBe(false);
+  expect(reads({ type: "text", operator: "starts-with" })).toBe(false);
+  expect(reads({ type: "text", operator: "contains" })).toBe(false);
 });
 
 describe("filterTargets", () => {
@@ -329,19 +336,33 @@ describe("applyParameters", () => {
   };
 
   it("refuses a wire that would reverse the comparison, even without a value", () => {
-    const query = {...native, tags:[{
-      name:"status", kind:"field-filter" as const, type:"text" as const,
-      operator:"not-equals" as const, field:{schema:"public", table:"orders",column:"status"},
-    }]};
-    const target = {type:"tag" as const, name:"status"};
-    const attempts:ParameterValues[]=[{}, {p1:"Paid"}];
+    const query = {
+      ...native,
+      tags: [
+        {
+          name: "status",
+          kind: "field-filter" as const,
+          type: "text" as const,
+          operator: "not-equals" as const,
+          field: { schema: "public", table: "orders", column: "status" },
+        },
+      ],
+    };
+    const target = { type: "tag" as const, name: "status" };
+    const attempts: ParameterValues[] = [{}, { p1: "Paid" }];
     for (const values of attempts) {
-      const result=applyParameters(query,[{parameter:parameter({type:"text"}),target}],values);
-      expect(result.diagnostics.map(d=>d.code)).toEqual(["invalid-parameter"]);
+      const result = applyParameters(
+        query,
+        [{ parameter: parameter({ type: "text" }), target }],
+        values,
+      );
+      expect(result.diagnostics.map((d) => d.code)).toEqual(["invalid-parameter"]);
       expect(result.tagValues).toEqual({});
     }
-    const matching=parameter({type:"text",operator:"not-equals"});
-    expect(applyParameters(query,[{parameter:matching,target}],{p1:"Paid"}).tagValues).toEqual({status:"Paid"});
+    const matching = parameter({ type: "text", operator: "not-equals" });
+    expect(
+      applyParameters(query, [{ parameter: matching, target }], { p1: "Paid" }).tagValues,
+    ).toEqual({ status: "Paid" });
   });
 
   it("refuses wiring to a target the query does not have", () => {

@@ -1,6 +1,18 @@
 import { call, col, custom, lit } from "@novi/core";
 import { expect, it } from "vitest";
-import { BUILTIN_FUNCTIONS, createFunctionRegistry, define, param, choiceFields, outputFields, resolve, rowFields, withFilterTargets, filterDestination, fieldPath } from "../src/index.ts";
+import {
+  BUILTIN_FUNCTIONS,
+  choiceFields,
+  createFunctionRegistry,
+  define,
+  fieldPath,
+  filterDestination,
+  outputFields,
+  param,
+  resolve,
+  rowFields,
+  withFilterTargets,
+} from "../src/index.ts";
 import { DATASOURCE, metadata, ordersQuery, QUESTION } from "./fixtures.ts";
 
 const field = (table: string, column: string, role: "value" | "used" = "value") => ({
@@ -12,16 +24,23 @@ const field = (table: string, column: string, role: "value" | "used" = "value") 
 });
 
 it("names the step, saved output, SQL variable and segments of a filter path", () => {
-  const query = {...ordersQuery({},{}),source:{type:"question" as const,questionId:QUESTION}};
-  const destination=(stage:number)=>{
-    const target = {type:"column" as const,column:col("sum_total"),stage};
-    return filterDestination(target,resolve(withFilterTargets(query,[target]),metadata));
+  const query = {
+    ...ordersQuery({}, {}),
+    source: { type: "question" as const, questionId: QUESTION },
+  };
+  const destination = (stage: number) => {
+    const target = { type: "column" as const, column: col("sum_total"), stage };
+    return filterDestination(target, resolve(withFilterTargets(query, [target]), metadata));
   };
   expect(destination(0).label).toBe("Step 1 · Revenue by category → Sum of Total");
   expect(destination(1).label).toBe("Step 2 · Sum of Total");
-  expect(filterDestination({type:"tag",name:"city"}).label).toBe("{{city}}");
-  expect(fieldPath({schema:null,table:"public.orders",column:"region"})).toBe('"public.orders".region');
-  expect(fieldPath({schema:"public",table:"orders",column:"region"})).toBe("public.orders.region");
+  expect(filterDestination({ type: "tag", name: "city" }).label).toBe("{{city}}");
+  expect(fieldPath({ schema: null, table: "public.orders", column: "region" })).toBe(
+    '"public.orders".region',
+  );
+  expect(fieldPath({ schema: "public", table: "orders", column: "region" })).toBe(
+    "public.orders.region",
+  );
 });
 
 it("traces renamed outputs through joins, multiple inputs, custom columns and stages", () => {
@@ -139,60 +158,96 @@ it("separates returned branches and fallbacks from conditions and computed argum
 });
 
 const identity = define({
-  name: "identity", displayName:"Identity", category:"text", description:"Returns the word.",
-  params:[param("word","string")], returns:"same", expandsTo:["coalesce"],
-  expand:(expr,build)=> build.call("coalesce", [...expr.args, ...expr.args]),
+  name: "identity",
+  displayName: "Identity",
+  category: "text",
+  description: "Returns the word.",
+  params: [param("word", "string")],
+  returns: "same",
+  expandsTo: ["coalesce"],
+  expand: (expr, build) => build.call("coalesce", [...expr.args, ...expr.args]),
 });
 const functions = createFunctionRegistry([...BUILTIN_FUNCTIONS, identity]);
 const word = col("status");
 const amount = col("quantity");
-const positive = call(">", [amount,lit(0)]);
+const positive = call(">", [amount, lit(0)]);
 it.each([
-  [call("identity",[word]), "value"],
-  [call("concat",[word]), "value"],
-  [call("substring",[word,lit(1),lit(3)]), "value"],
-  [call("upper",[word]), "value"],
-  [call("round",[amount]), "value"],
-  [call("bin",[amount],{width:1}), "value"],
-  [call("to-text",[amount]), "value"],
-  [call("time-bucket",[col("created_at")],{unit:"month"}), "value"],
-  [call("starts-with",[word,lit("a")]), "used"],
-  [call("not",[positive]), "used"],
+  [call("identity", [word]), "value"],
+  [call("concat", [word]), "value"],
+  [call("substring", [word, lit(1), lit(3)]), "value"],
+  [call("upper", [word]), "value"],
+  [call("round", [amount]), "value"],
+  [call("bin", [amount], { width: 1 }), "value"],
+  [call("to-text", [amount]), "value"],
+  [call("time-bucket", [col("created_at")], { unit: "month" }), "value"],
+  [call("starts-with", [word, lit("a")]), "used"],
+  [call("not", [positive]), "used"],
   [positive, "used"],
-  [call("case",[lit(false),word,lit("other")]), "used"],
-  [call("case",[lit(true),lit("first"),lit(true),word,word]), "used"],
-  [call("case",[lit(false),lit("first"),word]), "value"],
-  [call("coalesce",[lit("fixed"),word]), "used"],
-  [call("coalesce",[lit(""),word]), "used"],
-  [call("coalesce",[lit(null),word]), "value"],
-] as const)("traces %j as a possible value or only a dependency in both results and choices", (expr, role)=>{
-  const query=ordersQuery({custom:[{name:"label",expr}],fields:[custom("label")]});
-  const target={type:"column" as const,stage:0,column:custom("label")};
-  const result=resolve(query,metadata,{functions});
-  const wired=resolve(withFilterTargets(query,[target]),metadata,{functions});
-  expect([...result.diagnostics,...wired.diagnostics].filter(d=>d.severity==="error")).toEqual([]);
-  const fields=outputFields(result)[0]?.fields;
-  expect(fields?.map(f=>f.role)).toEqual([role]);
-  expect(choiceFields(wired,target)).toEqual(fields);
-});
+  [call("case", [lit(false), word, lit("other")]), "used"],
+  [call("case", [lit(true), lit("first"), lit(true), word, word]), "used"],
+  [call("case", [lit(false), lit("first"), word]), "value"],
+  [call("coalesce", [lit("fixed"), word]), "used"],
+  [call("coalesce", [lit(""), word]), "used"],
+  [call("coalesce", [lit(null), word]), "value"],
+] as const)(
+  "traces %j as a possible value or only a dependency in both results and choices",
+  (expr, role) => {
+    const query = ordersQuery({ custom: [{ name: "label", expr }], fields: [custom("label")] });
+    const target = { type: "column" as const, stage: 0, column: custom("label") };
+    const result = resolve(query, metadata, { functions });
+    const wired = resolve(withFilterTargets(query, [target]), metadata, { functions });
+    expect(
+      [...result.diagnostics, ...wired.diagnostics].filter((d) => d.severity === "error"),
+    ).toEqual([]);
+    const fields = outputFields(result)[0]?.fields;
+    expect(fields?.map((f) => f.role)).toEqual([role]);
+    expect(choiceFields(wired, target)).toEqual(fields);
+  },
+);
 
-it.each([false,true])("keeps the input of a conditional sum with a literal %s test", (take) => {
-  const resolved=resolve(ordersQuery({
-    aggregations:[{name:"amount",expr:call("sum-if",[amount,lit(take)])}],
-  }),metadata);
+it.each([false, true])("keeps the input of a conditional sum with a literal %s test", (take) => {
+  const resolved = resolve(
+    ordersQuery({
+      aggregations: [{ name: "amount", expr: call("sum-if", [amount, lit(take)]) }],
+    }),
+    metadata,
+  );
   expect(resolved.diagnostics).toEqual([]);
-  expect(outputFields(resolved)[0]?.fields).toEqual([field("orders","quantity",take?"value":"used")]);
+  expect(outputFields(resolved)[0]?.fields).toEqual([
+    field("orders", "quantity", take ? "value" : "used"),
+  ]);
 });
 
 it("carries possible aggregate values through a later stage, excluding counts and conditions", () => {
-  const names = ["min","max","sum","avg","median","stddev","variance","percentile","count","count-distinct","approx-distinct","count-if","share","sum-if"];
-  const condition=col("active",{via:["user_id"]});
+  const names = [
+    "min",
+    "max",
+    "sum",
+    "avg",
+    "median",
+    "stddev",
+    "variance",
+    "percentile",
+    "count",
+    "count-distinct",
+    "approx-distinct",
+    "count-if",
+    "share",
+    "sum-if",
+  ];
+  const condition = col("active", { via: ["user_id"] });
   const resolved = resolve(
     ordersQuery(
       {
         aggregations: names.map((name) => ({
           name: name.replace("-", "_"),
-          expr: call(name, name==="sum-if"? [amount,condition]: [name==="share"||name==="count-if"?condition:amount],name==="percentile"?{p:0}:undefined),
+          expr: call(
+            name,
+            name === "sum-if"
+              ? [amount, condition]
+              : [name === "share" || name === "count-if" ? condition : amount],
+            name === "percentile" ? { p: 0 } : undefined,
+          ),
         })),
       },
       { fields: names.map((name) => col(name.replace("-", "_"))) },
@@ -200,8 +255,10 @@ it("carries possible aggregate values through a later stage, excluding counts an
     metadata,
   );
   expect(resolved.diagnostics).toEqual([]);
-  expect(outputFields(resolved).map(o=>o.fields.map(f=>f.role))).toEqual([
-    ...Array.from({length:8},()=>["value"]), ...Array.from({length:5},()=>["used"]), ["value","used"]
+  expect(outputFields(resolved).map((o) => o.fields.map((f) => f.role))).toEqual([
+    ...Array.from({ length: 8 }, () => ["value"]),
+    ...Array.from({ length: 5 }, () => ["used"]),
+    ["value", "used"],
   ]);
 });
 
