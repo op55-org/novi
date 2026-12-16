@@ -1303,8 +1303,11 @@ overrides text collations with the deterministic database default.
 The catalog reflects the last sync. A dialect can check live types
 (`keyGuard`). DuckDB checks the bound types and PostgreSQL checks the
 numeric kinds on both sides, so a whole number changed to a double
-cannot match on those paths. Other changes can still give a wrong
-answer or a database error. [Sync after changing a type](running.md#type-changes-and-indexes-for-links)
+cannot match on those paths. PostgreSQL type and operator errors ask
+for a sync if a column changed. A statement's result describes its
+outputs. It need not include either column of a join condition, so it
+cannot reliably detect a type change there. Other changes can still
+give a wrong answer or a database error. [Sync after changing a type](running.md#type-changes-and-indexes-for-links)
 before resuming reads.
 
 `@novi/sql` turns a resolved query into SQL and parameters for a dialect.

@@ -163,9 +163,8 @@ const TEXT_TYPE =
   /^(?:(?:var)?char|(?:tiny|medium|long)?text|enum|set)\b(?:.*\bcharacter set (\w+))?(?:.*\bcollate (\w+))?/i;
 
 /**
- * Binary collations without padding, under which stored text is equal
- * exactly when its characters are: MariaDB's `_nopad_bin` collations and
- * MySQL's `utf8mb4_0900_bin`. Other `_bin` collations ignore trailing spaces.
+ * Only MariaDB's `_nopad_bin` suffix selects direct equality here.
+ * Other collations keep the exact comparison, including trailing spaces.
  */
 const NO_PAD_BINARY = /_nopad_bin$/i;
 

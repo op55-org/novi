@@ -32,6 +32,9 @@ it.skipIf(!hasPostgres)(
         INSERT INTO accounts VALUES ('f9e87800-683f-4b28-9733-87d5685255aa',9007199254740993,9007199254740992,9007199254740993,
         true,'2020-01-01','2020-01-01 00:00:00','12:01','{}','ABC','1 day','f9e87800-683f-4b28-9733-87d5685255aa',42);
         CREATE TABLE payments AS SELECT * FROM accounts;
+CREATE TABLE shifted(id integer,txt text);
+INSERT INTO shifted VALUES (1,'1');
+CREATE TABLE others AS SELECT * FROM shifted;
 CREATE TABLE refs(id integer, day date,tm timestamp,stamp timestamptz, amount numeric);
 INSERT INTO refs VALUES (1,'300000-01-01','290000-01-01','290000-01-01 00:00:00+00','1e400'),
 (2,'2025-01-01','2025-01-01','2025-01-01 00:00:00+00',42),
@@ -125,7 +128,7 @@ UPDATE targets SET amount=1::numeric(500,410) WHERE id=4`);
         (
           await admin.ok(metadataRoutes.tableList, { params: { id }, query: { checkKeys: "true" } })
         ).tables.find((t) => t.name === "payments")?.keyIssues?.fields ?? [];
-      const change = async (statement: string) => {
+      const change = async (statement: string, sync = true) => {
         const connection = new pg.Client({ connectionString: database.url });
         await connection.connect();
         try {
@@ -133,9 +136,33 @@ UPDATE targets SET amount=1::numeric(500,410) WHERE id=4`);
         } finally {
           await connection.end();
         }
+        if (!sync) return;
         await admin.ok(datasourceRoutes.sync, { params: { id } });
         await server.services.jobs.runDue();
       };
+      const txt = tables.find((t) => t.name === "shifted")?.fields.find((f) => f.name === "txt");
+      if (!txt) throw Error();
+      await admin.ok(metadataRoutes.updateField, {
+        params: { id: txt.id },
+        body: { expected: txt, foreignKey: { schema: "public", table: "others", column: "txt" } },
+      });
+      const shifted: StructuredQuery = {
+        ...query,
+        source: { type: "table", schema: "public", table: "shifted" },
+        stages: [{ fields: [col("id", { via: ["txt"] })] }],
+      };
+      for (const table of ["others", "shifted"]) {
+        await change(
+          table === "others"
+            ? "ALTER TABLE others ALTER COLUMN txt TYPE bigint USING txt::bigint"
+            : "ALTER TABLE shifted ALTER COLUMN txt TYPE bigint USING txt::bigint",
+          false,
+        );
+        const error = await runError(admin, runRoutes.adHoc, {
+          body: { query: shifted, fresh: true },
+        });
+        expect.soft(error.message).toMatch(/sync.*data source/i);
+      }
       for (const [statement, reason] of [
         ["ALTER TABLE accounts ALTER COLUMN num TYPE double precision", /exactly/],
         ["ALTER TABLE accounts DROP COLUMN num", /column is missing/],
