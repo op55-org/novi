@@ -328,7 +328,9 @@ until an administrator reviews and publishes each one again.
   Derive controls from the visitor layout. Show the kind, comparison in
   the filter bar’s words, required and multiple settings, all defaults,
   affected cards and either the fixed choices or the fields that supply
-  them. The comparison above the disclosure covers changes alone. Keep the
+  them. Keep distinct fields by source, schema, table and column. Qualify
+  matching paths with the data source and, if needed, the card title.
+  The comparison above the disclosure covers changes alone. Keep the
   builder sentences and SQL variable descriptions drawn from the
   authorized queries for future comparisons.
   List the approved output names, including each addition on replacement.

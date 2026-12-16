@@ -3,6 +3,7 @@ import {
   dashboardRoutes as boards,
   CLOSED_LINK,
   col,
+  datasourceRoutes,
   EVERYONE_GROUP_ID,
   historyRoutes,
   publicLinkRoutes as manage,
@@ -135,6 +136,88 @@ describe("a published copy", () => {
       server.logs.lines,
     ])
       expect(JSON.stringify(output).includes(token)).toBe(false);
+  });
+
+  it("names matching choice fields by data source and counts the same field only once", async () => {
+    const { admin, server, ids } = w;
+    const original = server.fake.tables;
+    server.fake.tables = [
+      ...original,
+      { schema: null, name: "public.orders", columns: [{ name: "region", baseType: "string" }] },
+    ];
+    const source = await admin.ok(datasourceRoutes.create, {
+      body: {
+        name: "Warehouse",
+        engine: "fake",
+        settings: { host: "shop", database: "shop", password: "right" },
+        access: "view",
+      },
+    });
+    await server.services.jobs.runDue();
+    server.fake.tables = original;
+    const dotted = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "Dotted",
+        collectionId: ids.shared,
+        query: {
+          ...w.orders(),
+          datasourceId: source.id,
+          source: { type: "table", schema: null, table: "public.orders" },
+        },
+      },
+    });
+    const more = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "Stock",
+        collectionId: ids.shared,
+        query: { ...w.orders(), datasourceId: source.id },
+      },
+    });
+    const { id } = await admin.ok(boards.create, {
+      body: { name: "Both", collectionId: ids.shared },
+    });
+    const params = { id };
+    const doc = documentOf(await admin.ok(boards.get, { params }));
+    await admin.ok(boards.save, {
+      params,
+      body: {
+        ...doc,
+        parameters: [
+          { id: "area", slug: "area", type: "text", name: "Area", values: { source: "targets" } },
+        ],
+        cards: [ids.ordersQuestion, more.id, ids.ordersQuestion, dotted.id].map(
+          (questionId, i) => ({
+            id: newId(),
+            kind: "question",
+            questionId,
+            overrides: questionId === dotted.id ? { title: "Outlet" } : {},
+            tabId: null,
+            x: 0,
+            y: i * 6,
+            w: 8,
+            h: 6,
+            wiring: [
+              { parameterId: "area", target: { type: "column", stage: 0, column: col("region") } },
+            ],
+          }),
+        ),
+      },
+    });
+    const target = { kind: "dashboard" as const, id };
+    const link = await makeLink(admin, target);
+    const same = await admin.ok(manage.preview, { body: { ...target, linkId: link.id } });
+    for (const review of [link.preview, same]) {
+      expect
+        .soft(review.contents.controls[0]?.fields)
+        .toEqual([
+          "Shop · public.orders.region",
+          "Warehouse · public.orders.region · Stock",
+          "Warehouse · public.orders.region · Outlet",
+        ]);
+    }
+    expect(same.changes).toEqual([]);
+    const page = await server.client().ok(visit.page, {}, link.options);
+    expect(JSON.stringify(page)).not.toMatch(/Warehouse|public.orders.region/);
   });
 
   it("reviews every visitor control and refuses changes to its name, kind, default, cards or choices", async () => {
