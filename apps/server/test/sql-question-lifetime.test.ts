@@ -3,13 +3,16 @@ import {
   call,
   col,
   datasourceRoutes,
+  metadataFrom,
   type Query,
   questionRoutes,
   resultRows,
   runRoutes,
   type Stage,
+  type StructuredQuery,
   visitorRoutes,
 } from "@novi/core";
+import { replacePart, scope, sentence, suggestName } from "@novi/query";
 import { eq } from "drizzle-orm";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -355,4 +358,59 @@ it("bounds the remembered state across repeated positional edits and a restore",
     .from(questions)
     .where(eq(questions.id, id));
   expect(Buffer.byteLength(JSON.stringify(stored?.columns))).toBeLessThan(1024);
+});
+
+it("names both choices and lets someone replace a missing measure deliberately", async () => {
+  const sql = (text: string) => world.native(`SELECT ${text} FROM daily`);
+  const id = await save("Sales and refunds", sql("orders AS amount, refunds AS amount"));
+  const key = (await refresh(id)).columns[0]?.name;
+  if (!key) throw Error("Missing sales column");
+  const query: StructuredQuery = {
+    ...world.table("daily"),
+    source: { type: "question", questionId: id },
+    stages: [{ aggregations: [{ name: "sales", expr: call("sum", [col(key)]) }] }],
+  };
+  const report = await save("Sales", query);
+  const choices = async () => {
+    const current = await get(id);
+    const metadata = metadataFrom([], {
+      [id]: { name: current.name, columns: current.resultColumns },
+    });
+    const measure = sentence(query, metadata).find((part) => part.kind === "measure");
+    if (!measure?.ref) throw Error("Missing editable measure");
+    const entries = scope(query, 0, "aggregations", metadata).flatMap((group) => group.columns);
+    return { metadata, measure, ref: measure.ref, entries };
+  };
+  const first = await choices();
+  expect.soft(first.entries.map((c) => c.displayName)).toEqual(["amount, 1st", "amount, 2nd"]);
+  expect.soft(first.measure.text).toBe("Sum of amount, 1st");
+  expect.soft(suggestName(call("sum", [col(key)]))).toBe("sum_amount");
+  expect(resultRows(await refresh(report))).toEqual([{ sales: 300 }]);
+  for (const fields of [
+    "refunds AS amount, orders AS amount",
+    "refunds AS refunds, orders AS amount",
+  ]) {
+    await edit(id, sql(fields));
+    await refresh(id);
+    await check(report, null);
+    const { measure, entries, ref, metadata } = await choices();
+    expect.soft(measure.text).toBe("Sum of amount (missing)");
+    expect.soft(measure.diagnostics[0]?.message).toMatch(/amount.*missing.*choose/i);
+    expect.soft(measure.diagnostics[0]?.message).not.toContain("__novi_");
+    if (fields.startsWith("refunds AS amount")) {
+      expect.soft(entries.map((c) => c.label)).toEqual(["amount, 1st", "amount, 2nd"]);
+      continue;
+    }
+    expect(entries.map((c) => c.label)).toEqual(["refunds", "amount"]);
+    const choice = entries.find((c) => c.displayName === "amount");
+    if (choice?.ref.type !== "column") throw Error("Missing replacement");
+    const change = replacePart(
+      query,
+      ref,
+      { name: "sales", displayName: "Total sales", expr: call("sum", [choice.ref]) },
+      { metadata },
+    );
+    await edit(report, change.query);
+    await check(report, 300);
+  }
 });
