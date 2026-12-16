@@ -161,6 +161,7 @@ UPDATE targets SET amount=1::numeric(500,410) WHERE id=4`);
         const error = await runError(admin, runRoutes.adHoc, {
           body: { query: shifted, fresh: true },
         });
+        expect.soft(error.details?.databaseCode).toBe(table === "others" ? "42883" : "42804");
         expect.soft(error.message).toMatch(/sync.*data source/i);
       }
       for (const [statement, reason] of [

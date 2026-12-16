@@ -85,7 +85,46 @@ forEachEngine(
         await engine.raw("INSERT INTO targets VALUES (2,'4')", []);
         for (const join of [false, true]) {
           const request = lookup(engine, "integer", "INTEGER", join);
+          expect(request.text).toContain("COLLATE BINARY");
+          expect(request.text).toContain("NOVI_READ_NUMBER");
           expect(await labels(engine, request)).toEqual([[1, null]]);
+        }
+        await engine.raw("DROP TABLE refs", []);
+        await engine.raw("DROP TABLE targets", []);
+      }
+    });
+    it("compares readable SQLite flags by storage even when case or blanks fold", async () => {
+      for (const engine of engines) {
+        await engine.create(
+          "refs",
+          [
+            ["id", "INTEGER"],
+            ["ref", "BOOLEAN COLLATE NOCASE"],
+          ],
+          [
+            [1, "Y"],
+            [2, "y "],
+            [3, "y"],
+            [4, 1],
+          ],
+        );
+        await engine.create(
+          "targets",
+          [
+            ["label", "INTEGER"],
+            ["code", "BOOLEAN COLLATE RTRIM"],
+          ],
+          [[77, "y"]],
+        );
+        for (const join of [false, true]) {
+          const request = lookup(engine, "boolean", "BOOLEAN", join);
+          expect(request.text).toContain("NOVI_READ_FLAG");
+          expect(await labels(engine, request)).toEqual([
+            [1, null],
+            [2, null],
+            [3, 77],
+            [4, null],
+          ]);
         }
         await engine.raw("DROP TABLE refs", []);
         await engine.raw("DROP TABLE targets", []);

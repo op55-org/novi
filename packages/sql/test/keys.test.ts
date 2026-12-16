@@ -554,8 +554,10 @@ forEachEngine(({ engines, descriptor: d, it }) => {
             const outer = resolve(query, over);
             const changed =
               id === "twice" &&
-              !!d.keys.changedGroups?.some(
-                (type) => type === a.type || type === `${a.base}:${a.type}`,
+              !!d.keys.changedGroups?.some((type) =>
+                typeof type === "string"
+                  ? type === a.type
+                  : type[0] === a.base && type[1] === a.type,
               );
             expect(
               scope(query, 0, "fields", over).some((g) => g.via?.[0] === "alias"),
