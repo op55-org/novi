@@ -1278,10 +1278,24 @@ The compiler carries the original value alongside its display value
 through these steps and omits it from the final result. Unit changes,
 bins and groupings that merge distinct stored keys lose the link.
 For example, SQLite can read distinct ISO timestamps in a DATE
-column as one calendar day. A grouping or DISTINCT on ordinary text in
-SQLite, DuckDB or PostgreSQL can put A and a into one group. The count
-uses the database's collation. Without proof that this collation keeps
-keys apart, a grouped value cannot identify one of those labels.
+column as one calendar day.
+
+For text, a grouping or DISTINCT can put A and a into one group.
+Each grouping uses the question's own rules. Adding a lookup cannot
+change its groups or counts. Where the order is unknown or can fold
+different keys together, look up the label before grouping.
+
+| Where the grouping runs | Evidence that preserves the link |
+| --- | --- |
+| SQLite | A table column with its default binary order or an explicit BINARY collation |
+| DuckDB | A table column whose default or declared order is binary, C or POSIX |
+| PostgreSQL | A deterministic collation on that column in the catalog |
+| MySQL and MariaDB | The dialect reads the text by code point even under a folding collation |
+
+Sync records a column's evidence in the field's catalog details.
+SQLite and DuckDB retain declarations in the table definition.
+A view or an unrecognized definition there supplies no proof.
+Sync after changing a column's collation.
 A calculated output is marked so an explicit conversion can use the
 expression rules (`compatible`) even through another question.
 

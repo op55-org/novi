@@ -1360,12 +1360,18 @@ Declare `losesKeyOnGrouping` for a type whose displayed value can
 merge distinct keys, such as nanoseconds read as milliseconds or an
 integer read as true or false. This includes DISTINCT. For text, prove
 that grouping uses exact equality from the declared collation or from
-the dialect's grouping expression. If the driver cannot tell whether
-the collation folds, declare the loss. Test A, a and B with three labels
+the dialect's grouping expression. If this depends on the column, set
+`losesKeyOnGrouping` to `"collation"` and report `exactGrouping: true`
+on each introspected column whose own collation proves it. No proof
+ends the link. Sync keeps this alongside the field's other catalog
+details. Test A, a and B with three labels
 under a folding collation. Group by the code alone with a count, then
 repeat the grouping through a saved question. Check the counts and
 that no lookup, join suggestion or drill attributes a merged count to
-one label. Test an identity alias and a direct match as controls.
+one label. Repeat with a deterministic order and compare the groups
+and counts with and without a lookup. Test an identity alias and a
+direct match as controls. Change just the collation, sync again and
+check that the column follows the changed declaration.
 
 Set `keepsKeyOnTransfer` to true if storage, decoding and loading always
 preserve equality. Leave it out or use false when they cannot. For a

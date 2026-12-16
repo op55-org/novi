@@ -1,8 +1,10 @@
 import { randomBytes } from "node:crypto";
+import { datasourceRoutes } from "@novi/core";
 import pg from "pg";
 import { type DatabaseHandle, openPostgresDatabase } from "../../src/db/database.ts";
 import type { Logger } from "../../src/platform/logger.ts";
 import { POSTGRES_URL } from "./cluster.ts";
+import type { TestClient } from "./server.ts";
 
 /**
  * Real sessions on the PostgreSQL server of the run, for tests of what
@@ -117,4 +119,28 @@ export function watch<T>(promise: Promise<T>): { promise: Promise<T>; settled: (
   });
   watched.catch(() => {});
   return { promise: watched, settled: () => settled };
+}
+
+/** Register one of the test databases as a query source. */
+export async function addPostgres(client: TestClient, address: string, name: string) {
+  const url = new URL(address);
+  return (
+    await client.ok(datasourceRoutes.create, {
+      body: {
+        name,
+        engine: "postgres",
+        settings: {
+          host: url.hostname,
+          port: Number(url.port),
+          database: url.pathname.slice(1),
+          user: decodeURIComponent(url.username),
+          password: decodeURIComponent(url.password),
+          tls: "disable",
+        },
+        timeZone: null,
+        access: "none",
+        profiling: false,
+      },
+    })
+  ).id;
 }

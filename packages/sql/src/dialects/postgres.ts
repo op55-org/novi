@@ -392,7 +392,7 @@ export const postgres: Dialect = {
       pattern: "text|(?:character varying|varchar)(?:\\(\\d+\\))?",
       group: "text",
       text: true,
-      losesKeyOnGrouping: true,
+      losesKeyOnGrouping: "collation",
     },
     { baseType: "string", keepsKeyOnTransfer: true, pattern: "uuid", group: "uuid" },
     { baseType: "binary", pattern: "bytea", group: "bytes" },

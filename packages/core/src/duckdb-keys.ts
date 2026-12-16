@@ -17,7 +17,7 @@ export const DUCKDB_KEY_TYPES: KeyTypes = [
     pattern: "VARCHAR",
     group: "text",
     text: true,
-    losesKeyOnGrouping: true,
+    losesKeyOnGrouping: "collation",
   },
   { baseType: "string", keepsKeyOnTransfer: true, pattern: "UUID", group: "uuid" },
   { baseType: "binary", pattern: "BLOB", group: "bytes" },

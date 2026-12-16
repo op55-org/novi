@@ -72,6 +72,7 @@ export function toRelationInfo(
         displayName: field.displayName,
         baseType: field.baseType,
         databaseType: field.databaseType,
+        ...(field.exactGrouping ? { exactGrouping: field.exactGrouping } : {}),
         semanticType: field.semanticType,
         temporalStorage: field.temporalStorage,
         primaryKey: field.primaryKey,

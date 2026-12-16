@@ -80,10 +80,11 @@ export const foundTableSchema = z.strictObject({
 export type FoundTable = z.infer<typeof foundTableSchema>;
 
 /**
- * The same for a field: its comment, how it stores times, and its declared
- * key with whether the database checks it (absent when not recorded).
+ * For a field, its comment, time storage, proof of exact grouping,
+ * and the declared key with whether the database checks it.
  */
 export const foundFieldSchema = z.strictObject({
+  exactGrouping: z.literal(true).optional(),
   description: z.string().nullable().optional(),
   temporalStorage: temporalStorageSchema.nullable().optional(),
   foreignKey: fieldRefSchema.extend({ enforced: z.boolean().optional() }).nullable().optional(),

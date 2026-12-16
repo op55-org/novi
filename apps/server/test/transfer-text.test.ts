@@ -14,32 +14,9 @@ import pg from "pg";
 import { expect, inject, it } from "vitest";
 import { builtinEngines } from "../src/engines.ts";
 import { checkTransfer } from "./support/key-transfer.ts";
-import { freshDatabase, hasPostgres } from "./support/postgres.ts";
+import { addPostgres, freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { runResult } from "./support/sample-world.ts";
-import { createTestServer, ORIGIN, type TestClient } from "./support/server.ts";
-
-async function add(client: TestClient, address: string, name: string) {
-  const url = new URL(address);
-  return (
-    await client.ok(datasourceRoutes.create, {
-      body: {
-        name,
-        engine: "postgres",
-        settings: {
-          host: url.hostname,
-          port: Number(url.port),
-          database: url.pathname.slice(1),
-          user: decodeURIComponent(url.username),
-          password: decodeURIComponent(url.password),
-          tls: "disable",
-        },
-        timeZone: null,
-        access: "none",
-        profiling: false,
-      },
-    })
-  ).id;
-}
+import { createTestServer, ORIGIN } from "./support/server.ts";
 
 it.runIf(hasPostgres)(
   "joins an uploaded code to a SQLite table and to PostgreSQL over HTTP",
@@ -80,7 +57,7 @@ it.runIf(hasPostgres)(
           },
         })
       ).id;
-      const postgres = await add(admin, database.url, "Remote");
+      const postgres = await addPostgres(admin, database.url, "Remote");
       const data = "k\nGB\nUS\n";
       const size = Buffer.byteLength(data);
       const { id } = await admin.ok(uploadRoutes.begin, { body: { fileName: "codes.csv", size } });
@@ -160,8 +137,8 @@ INSERT INTO clean VALUES (1,'GB','alice@demo.example','f9e87800-683f-4b28-9733-8
         await client.end();
       }
       const admin = await server.setupAdmin();
-      const a = await add(admin, database.url, "One"),
-        b = await add(admin, database.url, "Two");
+      const a = await addPostgres(admin, database.url, "One"),
+        b = await addPostgres(admin, database.url, "Two");
       await server.services.jobs.runDue();
       const refs = { datasourceId: a, schema: "public", table: "refs" },
         dest = { datasourceId: b, schema: "public", table: "dest" };

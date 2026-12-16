@@ -1,14 +1,16 @@
-import { call, col, metadataFrom, type Stage } from "@novi/core";
+import { call, col, keyMatch, metadataFrom, type Stage } from "@novi/core";
 import { drills, joinCondition, joinSides, outputColumns, resolve, scope } from "@novi/query";
 import { expect } from "vitest";
 import { compile } from "../src/index.ts";
 import { DUCKDB } from "./engines/duckdb.ts";
 import { POSTGRES } from "./engines/postgres.ts";
 import { SQLITE } from "./engines/sqlite.ts";
-import { type Engine, forEachEngine } from "./engines.ts";
+import { type Engine, forEachEngine, run } from "./engines.ts";
 import { nativeTable, tableQuery } from "./fixtures.ts";
 import { lookup } from "./key-lookup.ts";
 import { info } from "./text-columns.ts";
+
+const groupedId = "0193a000-0000-7000-8000-000000000002";
 
 async function checkGroups(e: Engine, fold: string, folds: boolean, collate?: () => Promise<void>) {
   const { schema, types } = e.descriptor;
@@ -78,12 +80,14 @@ async function checkGroups(e: Engine, fold: string, folds: boolean, collate?: ()
           expect(groups.map((row) => Number(row[1])).sort()).toEqual([1, 2]);
       }
       const saved = {
-        ...metadataFrom(tables, { saved: { name: "By code", columns: outputColumns(inner) } }),
+        ...metadataFrom(tables, {
+          [groupedId]: { name: "By code", columns: outputColumns(inner) },
+        }),
         keyTypes: e.dialect.keyTypes,
       };
       const next = (stage: Stage) => ({
         ...tableQuery(e.id, "refs", stage),
-        source: { type: "question" as const, questionId: "saved" },
+        source: { type: "question" as const, questionId: groupedId },
       });
       const target = { type: "table" as const, schema, table: "targets" };
       const via = next({ fields: [col("ref"), col("label", { via: ["ref"] })] });
@@ -104,6 +108,9 @@ async function checkGroups(e: Engine, fold: string, folds: boolean, collate?: ()
         right = sides?.right.find((c) => c.name === "code");
       if (!left || !right) throw Error("missing sides");
       expect.soft(sides?.fits(left, right)).toBe(false);
+      const message = resolve(via, saved).diagnostics[0]?.message;
+      expect.soft(message).toMatch(/before grouping/i);
+      expect.soft(message).not.toMatch(/administrator/i);
       for (const query of [via, join]) {
         expect.soft(resolve(query, saved).diagnostics[0]?.message).toMatch(/exactly/);
         expect
@@ -151,3 +158,102 @@ forEachEngine(
   },
   { of: [POSTGRES] },
 );
+
+forEachEngine(({ engines, it, descriptor: d }) => {
+  it("adding a lookup after grouping preserves the groups and counts", async () => {
+    for (const engine of engines) {
+      const { schema, types } = d;
+      const { keyTypes } = engine.dialect;
+      const text = info("code", "string", types.text);
+      const asText = !!keyMatch(text, text, keyTypes);
+      const code = asText ? text : info("code", "integer", types.integer);
+      const [a, b, c] = asText ? (["A", "a", "B"] as const) : ([1, 2, 3] as const);
+      const target = { schema, table: "names", column: "code" };
+      const field = { ...code, exactGrouping: true as const, foreignKey: target };
+      const tables = [
+        { schema, name: "sales", displayName: "Sales", columns: [field] },
+        {
+          schema,
+          name: "names",
+          displayName: "Names",
+          columns: [code, info("label", "integer", types.integer)],
+        },
+      ];
+      const metadata = { ...metadataFrom(tables), keyTypes };
+      const type = asText ? types.text : types.integer;
+      await engine.create("sales", [["code", type]], [[a], [a], [b], [c]]);
+      await engine.create(
+        "names",
+        [
+          ["code", type],
+          ["label", types.integer],
+        ],
+        [
+          [a, 11],
+          [b, 22],
+          [c, 33],
+        ],
+      );
+      for (const counted of [true, false]) {
+        const stage: Stage = {
+          breakouts: [{ name: "code", expr: col("code") }],
+          ...(counted ? { aggregations: [{ name: "n", expr: call("count", []) }] } : {}),
+        };
+        const columns = [col("code"), ...(counted ? [col("n")] : [])];
+        const grouped = resolve(tableQuery(engine.id, "sales", stage), metadata);
+        expect(grouped.diagnostics).toEqual([]);
+        const saved = {
+          ...metadataFrom(tables, {
+            [groupedId]: { name: "By code", columns: outputColumns(grouped) },
+          }),
+          keyTypes,
+        };
+        const read = async (withLabel: boolean) => {
+          const query = {
+            ...tableQuery(engine.id, "sales", {
+              fields: withLabel ? [...columns, col("label", { via: ["code"] })] : columns,
+            }),
+            source: { type: "question" as const, questionId: groupedId },
+          };
+          if (withLabel) {
+            expect(scope(query, 0, "fields", saved).some((group) => group.kind === "via")).toBe(
+              true,
+            );
+            expect(
+              joinCondition(
+                query,
+                0,
+                { type: "table", schema, table: "names" },
+                { metadata: saved },
+              ),
+            ).toBeDefined();
+          }
+          const resolved = resolve(query, saved);
+          expect(resolved.diagnostics).toEqual([]);
+          const { request, decoding } = compile(resolved, engine.dialect, {
+            reportTimeZone: "UTC",
+            questions: { [groupedId]: { type: "structured", resolved: grouped } },
+            weekStart: 1,
+          });
+          expect(request.text).toMatch(/GROUP BY|DISTINCT/);
+          expect(request.text.includes("LEFT JOIN")).toBe(withLabel);
+          const rows = await run(engine, request, decoding, {
+            reportTimeZone: "UTC",
+            sourceTimeZone: "UTC",
+          });
+          return rows.sort(([x], [y]) => (String(x) < String(y) ? -1 : 1));
+        };
+        const bare = await read(false);
+        const withLabel = await read(true);
+        expect(withLabel.map((row) => row.slice(0, -1))).toEqual(bare);
+        expect(withLabel).toEqual(
+          [
+            [a, ...(counted ? [2] : []), 11],
+            [c, ...(counted ? [1] : []), 33],
+            [b, ...(counted ? [1] : []), 22],
+          ].sort(([x], [y]) => (String(x) < String(y) ? -1 : 1)),
+        );
+      }
+    }
+  }, 60000);
+});

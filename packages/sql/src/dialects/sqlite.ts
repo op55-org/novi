@@ -402,7 +402,7 @@ export const sqlite: Dialect = {
       pattern: ".*(?:CHAR|TEXT|CLOB).*",
       group: "text",
       text: true,
-      losesKeyOnGrouping: true,
+      losesKeyOnGrouping: "collation",
     },
     {
       baseType: "boolean",

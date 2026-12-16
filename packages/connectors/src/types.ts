@@ -391,6 +391,8 @@ export interface IntrospectedColumn {
   name: string;
   /** The type as the database names it. */
   databaseType: string;
+  /** The catalog proves that grouping this text column preserves exact equality. */
+  exactGrouping?: true;
   baseType: BaseType;
   /** For temporal columns, how the time is stored. */
   temporalStorage: TemporalStorage | null;

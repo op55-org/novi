@@ -121,6 +121,8 @@ export const fieldSchema = z.object({
   description: z.string().nullable(),
   /** The type as the database names it (`timestamp with time zone`, `varchar(255)`). */
   databaseType: z.string(),
+  /** Sync verified that the column's collation keeps distinct text keys apart. */
+  exactGrouping: z.literal(true).optional(),
   baseType: baseTypeSchema,
   semanticType: semanticTypeSchema.nullable(),
   /** For temporal fields, and for numbers and text an admin says hold times. */
@@ -236,8 +238,8 @@ export const keyTypesSchema = z.array(
     pattern: z.string(),
     group: z.string(),
     identical: z.boolean().optional(),
-    /** Grouping the displayed value can collapse different stored keys. */
-    losesKeyOnGrouping: z.boolean().optional(),
+    /** Whether grouping can collapse distinct keys, or relies on the column's own collation. */
+    losesKeyOnGrouping: z.union([z.boolean(), z.literal("collation")]).optional(),
     /** True for an exact loading, or the engine's check required on every present value. */
     keepsKeyOnTransfer: z.union([z.boolean(), z.string().min(1)]).optional(),
     /** Checks for fields read as instants, by the configured storage. */
@@ -258,6 +260,8 @@ export const columnInfoSchema = z.object({
    * declared comparison groups. Null where it is not known.
    */
   databaseType: z.string().nullable(),
+  /** The source has proved that this column groups text exactly. */
+  exactGrouping: z.literal(true).optional(),
   semanticType: semanticTypeSchema.nullable(),
   temporalStorage: temporalStorageSchema.nullable(),
   /**

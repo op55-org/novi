@@ -1,7 +1,7 @@
 import type { ColumnInfo, KeyTypes } from "./metadata.ts";
 
 /** What matters about a key before any display or time conversion. */
-export type KeyColumn = Pick<ColumnInfo, "baseType" | "databaseType">;
+export type KeyColumn = Pick<ColumnInfo, "baseType" | "databaseType" | "exactGrouping">;
 
 /** The first declared comparison group for a stored type. */
 export function keyClassification(column: KeyColumn, types: KeyTypes | undefined) {
@@ -9,7 +9,7 @@ export function keyClassification(column: KeyColumn, types: KeyTypes | undefined
   if (!types) {
     if (["integer", "string", "date", "boolean"].includes(baseType))
       return {
-        losesKeyOnGrouping: false,
+        losesKeyOnGrouping: baseType === "string" && !column.exactGrouping,
         keepsKeyOnTransfer: false,
         timeChecks: undefined,
         group: baseType,
@@ -25,7 +25,8 @@ export function keyClassification(column: KeyColumn, types: KeyTypes | undefined
     if (match)
       return {
         group: rule.group,
-        losesKeyOnGrouping: rule.losesKeyOnGrouping,
+        losesKeyOnGrouping:
+          rule.losesKeyOnGrouping === "collation" ? !column.exactGrouping : rule.losesKeyOnGrouping,
         keepsKeyOnTransfer: rule.keepsKeyOnTransfer,
         timeChecks: rule.timeChecks,
         text: !!rule.text,

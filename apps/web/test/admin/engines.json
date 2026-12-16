@@ -104,7 +104,7 @@
         "pattern": "text|(?:character varying|varchar)(?:\\(\\d+\\))?",
         "group": "text",
         "text": true,
-        "losesKeyOnGrouping": true
+        "losesKeyOnGrouping": "collation"
       },
       { "baseType": "string", "keepsKeyOnTransfer": true, "pattern": "uuid", "group": "uuid" },
       { "baseType": "binary", "pattern": "bytea", "group": "bytes" },
@@ -451,7 +451,7 @@
         "pattern": ".*(?:CHAR|TEXT|CLOB).*",
         "group": "text",
         "text": true,
-        "losesKeyOnGrouping": true
+        "losesKeyOnGrouping": "collation"
       },
       {
         "baseType": "boolean",
@@ -591,7 +591,7 @@
         "pattern": "VARCHAR",
         "group": "text",
         "text": true,
-        "losesKeyOnGrouping": true
+        "losesKeyOnGrouping": "collation"
       },
       { "baseType": "string", "keepsKeyOnTransfer": true, "pattern": "UUID", "group": "uuid" },
       { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
@@ -1165,7 +1165,7 @@
         "pattern": "VARCHAR",
         "group": "text",
         "text": true,
-        "losesKeyOnGrouping": true
+        "losesKeyOnGrouping": "collation"
       },
       { "baseType": "string", "keepsKeyOnTransfer": true, "pattern": "UUID", "group": "uuid" },
       { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
@@ -1334,7 +1334,7 @@
         "pattern": "VARCHAR",
         "group": "text",
         "text": true,
-        "losesKeyOnGrouping": true
+        "losesKeyOnGrouping": "collation"
       },
       { "baseType": "string", "keepsKeyOnTransfer": true, "pattern": "UUID", "group": "uuid" },
       { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
@@ -1398,7 +1398,7 @@
         "pattern": "VARCHAR",
         "group": "text",
         "text": true,
-        "losesKeyOnGrouping": true
+        "losesKeyOnGrouping": "collation"
       },
       { "baseType": "string", "keepsKeyOnTransfer": true, "pattern": "UUID", "group": "uuid" },
       { "baseType": "binary", "pattern": "BLOB", "group": "bytes" },
