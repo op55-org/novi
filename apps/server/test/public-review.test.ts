@@ -221,6 +221,14 @@ describe("what the publication comparison covers", () => {
     }
   });
 
+  it.each(["required","multiple"] as const)("binds the dashboard filter's %s setting on its own", (setting) => {
+    const changed=structuredClone(before);
+    const control=changed.dashboard?.parameters[0];
+    if(!control) throw Error("Missing control");
+    control[setting]=!control[setting];
+    expect(digestOf(publicationChoices(changed))).not.toBe(digestOf(publicationChoices(before)));
+  });
+
   it("hashes every decision: taking one out of the comparison changes this list", () => {
     // The walk above holds what is added to the hash. This holds what is there.
     const choices = publicationChoices(before);

@@ -9,7 +9,7 @@ import {
   type PublicPage,
   publicPageSchema,
 } from "@novi/core";
-import { parameterFilter } from "@novi/query";
+import { controlParameter, parameterFilter } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
 import type { openPublicLink } from "../access/public-links.ts";
 import { type RunEnvironment, type RunSpec, runHeld } from "../pipeline/run.ts";
@@ -33,10 +33,10 @@ export function publishedLayout({
   publicationId: string;
 }): Pick<NonNullable<Publication["dashboard"]>, "name" | "cards" | "parameters" | "tabs"> {
   const { dashboard, target } = copy;
-  if (dashboard) return dashboard;
+  if (dashboard) return {...dashboard, parameters: dashboard.parameters.map(controlParameter)};
   const q = copy.questions.find((q) => q.id === target.id)?.snapshot;
   if (!q) throw invalid();
-  const parameters = copy.questionParameters;
+  const parameters = copy.questionParameters.map(controlParameter);
   const card: Card = {
     id: publicationId,
     questionId: target.id,

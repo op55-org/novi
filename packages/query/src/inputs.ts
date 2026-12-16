@@ -6,6 +6,7 @@ import type {
   ParameterTarget,
   Query,
 } from "@novi/core";
+import { filterOptions } from "./parameters.ts";
 import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
 import { lex } from "./template.ts";
 
@@ -152,11 +153,7 @@ export function choiceFields(
 
 /** Only target-backed controls that list values request a field from the source. */
 export function listsTargets(parameter: Parameter) {
-  return (
-    parameter.values?.source === "targets" &&
-    parameter.type !== "date" &&
-    parameter.type !== "date-range"
-  );
+  return parameter.values?.source === "targets" && filterOptions(parameter).list;
 }
 
 /** A list reads one stage of a builder, or the field bound to a SQL filter.

@@ -17,7 +17,7 @@ import {
   runRoutes,
   type CardQuestion as ShownQuestion,
 } from "@novi/core";
-import { applyParameters, canDrill, type Drill, drills, type ParameterWiring } from "@novi/query";
+import { applyParameters, canDrill, type Drill, drills, type ParameterSpec, type ParameterWiring } from "@novi/query";
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
@@ -568,12 +568,12 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   }, [focusCard, editing, phone]);
 
   const targetsByCard = useCallback(
-    (type: Parameter["type"]): Map<string, readonly TargetChoice[]> => {
+    (parameter: ParameterSpec): Map<string, readonly TargetChoice[]> => {
       const map = new Map<string, readonly TargetChoice[]>();
       for (const card of draft.cards) {
         if (card.kind !== "question" || !card.question.available) continue;
         const entry = cardQuestions.byId.get(card.questionId);
-        if (entry) map.set(card.id, targetsFor(entry.question, entry.metadata, type));
+        if (entry) map.set(card.id, targetsFor(entry.question, entry.metadata, parameter));
       }
       return map;
     },
@@ -599,7 +599,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const timeZone = useReportZone(useAnswerZone(runner, questionCards));
 
   const addFilter = (type: Parameter["type"]) => {
-    const targets = targetsByCard(type);
+    const targets = targetsByCard({type});
     const taken = new Map(
       questionCards.map((card) => [
         card.id,
@@ -846,7 +846,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       const parameter = parameters.find((each) => each.id === wire.parameterId);
       // Without its metadata nothing can be judged here; the save judges every wire.
       if (!parameter || (owned.query.type === "structured" && !added.metadata)) return true;
-      return targetsFor(added.question, added.metadata, parameter.type).some((choice) =>
+      return targetsFor(added.question, added.metadata, parameter).some((choice) =>
         sameTarget(choice.target, wire.target),
       );
     };
@@ -1093,7 +1093,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     wiring.flatMap((wire) => {
       const parameter = parametersById.get(wire.parameterId);
       if (!parameter) return [];
-      const choice = targetsFor(entry.question, entry.metadata, parameter.type).find(
+      const choice = targetsFor(entry.question, entry.metadata, parameter).find(
         (each) => JSON.stringify(each.target) === JSON.stringify(wire.target),
       );
       return [{ parameter, field: choice?.field }];
@@ -1476,7 +1476,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         const wire = card.wiring.find((each) => each.parameterId === parameter.id);
         const entry = cardQuestions.byId.get(card.questionId);
         if (!wire || !entry?.metadata) continue;
-        const choice = targetsFor(entry.question, entry.metadata, parameter.type).find(
+        const choice = targetsFor(entry.question, entry.metadata, parameter).find(
           (each) => JSON.stringify(each.target) === JSON.stringify(wire.target),
         );
         const field = choice?.field ? entry.metadata.field(choice.field) : undefined;
@@ -1940,7 +1940,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
                 parameters={draft.parameters}
                 saved={savedIds.has(panelFilter.id)}
                 cards={questionCards}
-                targets={targetsByCard(panelFilter.type)}
+                targets={targetsByCard(panelFilter)}
                 failures={cardFailures}
                 onRetry={() => cardQuestions.retry()}
                 error={saveErrors.get(panelFilter.id)}

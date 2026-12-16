@@ -9,7 +9,7 @@ import {
   type Query,
   type QueryColumn,
 } from "@novi/core";
-import { filterTargets, outputColumns, parameterFits, withFilterTargets } from "@novi/query";
+import { filterTargets, outputColumns, parameterFits, tagFits, withFilterTargets } from "@novi/query";
 import type { Executor } from "../db/database.ts";
 import { inspectAccess, lowestLevel } from "../pipeline/authorize.ts";
 import { targetKey } from "../pipeline/parameters.ts";
@@ -154,6 +154,8 @@ export async function authorizeWire(
         `${named} takes ${TAKES[parameter.type]}, and {{${tag.name}}} takes ${TAKES[tag.type]}.`,
       );
     }
+    if (!tagFits(parameter, tag))
+      throw refuse(`Choose the same comparison for ${named} and {{${tag.name}}}.`);
     return authorizeWired(services, checker, query, parameter);
   }
   const stage = query.type === "structured" ? query.stages[target.stage] : undefined;

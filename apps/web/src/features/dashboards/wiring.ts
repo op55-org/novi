@@ -4,12 +4,11 @@ import type {
   FieldOrigin,
   Parameter,
   ParameterTarget,
-  ParameterType,
   ParameterValue,
   Question,
   ResultColumn,
 } from "@novi/core";
-import { filterTargets, sameColumnAcross, sameExpr, sameField } from "@novi/query";
+import { filterTargets, sameColumnAcross, sameExpr, sameField, tagFits, type ParameterSpec } from "@novi/query";
 import { t } from "../../i18n/index.ts";
 import type { QuestionMetadata } from "../questions/metadata.ts";
 import { numberValue } from "./filters.ts";
@@ -53,7 +52,7 @@ export function sameTarget(a: ParameterTarget, b: ParameterTarget): boolean {
 }
 
 /**
- * The targets a filter of `type` can be wired to on a card's question: the
+ * The targets a filter can be wired to on a card's question: the
  * columns `filterTargets` offers for a structured question (by step), or
  * the SQL variables of that type for one written in SQL. A field filter
  * names its field, so a filter on that field wires to it as it does to
@@ -62,12 +61,12 @@ export function sameTarget(a: ParameterTarget, b: ParameterTarget): boolean {
 export function targetsFor(
   question: Question,
   metadata: QuestionMetadata | undefined,
-  type: ParameterType,
+  parameter: ParameterSpec,
 ): TargetChoice[] {
   const query = question.query;
   if (query.type === "native") {
     return query.tags
-      .filter((tag) => tag.type === type)
+      .filter((tag) => tagFits(parameter, tag))
       .map((tag): TargetChoice => {
         const field = tag.kind === "field-filter" ? tag.field : undefined;
         return {
@@ -83,7 +82,7 @@ export function targetsFor(
   }
   if (!metadata) return [];
   const steps = query.stages.length;
-  return filterTargets(query, metadata.provider, type).map((entry) => ({
+  return filterTargets(query, metadata.provider, parameter.type).map((entry) => ({
     target: { type: "column", stage: entry.stage, column: entry.column },
     label:
       steps > 1 && entry.stage > 0
@@ -246,13 +245,13 @@ export function wiringForQuestion(
     const likes = wired.flatMap(({ entry, wiring }): WiredLike[] => {
       const wire = wiring.find((each) => each.parameterId === parameter.id);
       if (!wire) return [];
-      const choice = targetsFor(entry.question, entry.metadata, parameter.type).find((each) =>
+      const choice = targetsFor(entry.question, entry.metadata, parameter).find((each) =>
         sameTarget(each.target, wire.target),
       );
       const like = choice ? likeOf(choice) : null;
       return like ? [like] : [];
     });
-    const offered = targetsFor(added.question, added.metadata, parameter.type);
+    const offered = targetsFor(added.question, added.metadata, parameter);
     const mine = likes
       .map((like) => targetFor(offered, like))
       .find((choice) => choice !== undefined);

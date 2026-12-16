@@ -12,6 +12,7 @@ import type {
   ParameterValues,
   Query,
   StructuredQuery,
+  TemplateTag,
 } from "@novi/core";
 import { call, dateRangeSchema, parameterOperator, typeFamily } from "@novi/core";
 import type { Diagnostic } from "./diagnostics.ts";
@@ -96,6 +97,33 @@ export interface ParameterWiring {
   target: ParameterTarget;
 }
 
+/** SQL value tags only receive a value. A field filter also supplies the comparison. */
+export function tagFits(parameter: ParameterSpec, tag: TemplateTag): boolean {
+  if (parameter.type !== tag.type) return false;
+  if (tag.kind !== "field-filter") return true;
+  const comparison = (p: ParameterSpec) =>
+    p.type === "date-range" && p.operator === "equals" ? "between" : parameterOperator(p);
+  return comparison(parameter) === comparison(tag);
+}
+
+/** Which settings the filter's comparison can offer. Text can also take several typed patterns. */
+export function filterOptions(parameter: ParameterSpec) {
+  const operator = parameterOperator(parameter);
+  const list =
+    (parameter.type === "text" && (operator === "equals" || operator === "not-equals")) ||
+    (parameter.type === "number" && operator === "equals");
+  return { list, several: list || parameter.type === "text" };
+}
+
+/** Leave out settings that do not apply to the control shown to the reader. */
+export function controlParameter(parameter: Parameter): Parameter {
+  const { list, several } = filterOptions(parameter);
+  const result = { ...parameter };
+  if (!list) delete result.values;
+  if (!several) delete result.multiple;
+  return result;
+}
+
 export interface AppliedParameters {
   query: Query;
   /**
@@ -160,13 +188,18 @@ export function applyParameters(
         );
         continue;
       }
-      if (!query.tags.some((tag) => tag.name === target.name)) {
+      const tag = query.tags.find((tag) => tag.name === target.name);
+      if (!tag) {
         diagnostics.push(
           problem(
             path,
             `${parameter.name} is wired to the variable {{${target.name}}}, which the question does not have.`,
           ),
         );
+        continue;
+      }
+      if (!tagFits(parameter,tag)) {
+        diagnostics.push(problem(path,`Match the type and comparison of ${parameter.name} to {{${tag.name}}}.`));
         continue;
       }
       if (given || parameter.default !== undefined) tagValues[target.name] = value;

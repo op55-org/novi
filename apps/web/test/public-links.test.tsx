@@ -287,6 +287,17 @@ describe("public links in Share", () => {
     const { state } = await share();
     const controls: PublicPreview["contents"]["controls"] = [];
     const expected: string[] = [];
+    expect(operatorsOf("text").map(op=>[op.value,op.label])).toEqual([
+      ["equals","Is"],["not-equals","Is not"],["contains","Contains"],["starts-with","Starts with"]
+    ]);
+    expect(operatorsOf("number").map(op=>[op.value,op.label])).toEqual([
+      ["equals","Equal to"],["between","Between"],["greater-than","More than"],["less-than","Less than"]
+    ]);
+    expect(operatorsOf("date").map(op=>[op.value,op.label])).toEqual([
+      ["equals","On"],["greater-than","After"],["less-than","Before"]
+    ]);
+    expect(operatorsOf("date-range")).toEqual([]);
+    expect(operatorsOf("boolean")).toEqual([]);
     for (const type of ["text", "number", "date"] as const) {
       for (const { value: operator, label } of operatorsOf(type)) {
         const id = `${type}-${operator}`;
@@ -333,6 +344,20 @@ describe("public links in Share", () => {
           .getAllByRole("listitem")
           .map((item) => item.textContent),
       ).toEqual(["Leeds", "Truro"]);
+  });
+  it("advertises only the settings the comparison offers in the filter bar", async () => {
+    const {state}=await share();
+    state.controls=[{
+      parameter:{id:"qty",slug:"qty",name:"Quantity",type:"number",operator:"greater-than",
+        multiple:true,values:{source:"list",options:[{value:3}]}},
+      cards:["Orders · Quantity"],fields:[],
+    }];
+    fireEvent.click(await screen.findByRole("button",{name:"Make a link"}));
+    const summary=await screen.findByText("What this link shows");
+    fireEvent.click(summary);
+    const text=summary.closest("details")?.textContent;
+    expect(text).toContain("More than");
+    expect(text).not.toMatch(/Multiple values|Fixed choices/);
   });
   it("shows filter defaults, targets, fields and fixed choices in the contents", async () => {
     await share();

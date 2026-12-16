@@ -318,6 +318,27 @@ describe("a published copy", () => {
     }
   });
 
+  it("refuses to wire Is to an Is not SQL field filter on save", async () => {
+    const {admin,ids}=w;
+    const q=await admin.ok(questionRoutes.create,{body:{
+      name:"Outside region",collectionId:ids.shared,query:{
+        type:"native",version:1,language:"sql",datasourceId:ids.source,
+        text:"select id from public.orders where {{area}}",
+        tags:[{name:"area",kind:"field-filter",type:"text",operator:"not-equals",field:{schema:"public",table:"orders",column:"region"}}],
+      }
+    }});
+    const {id}=await admin.ok(boards.create,{body:{name:"Elsewhere",collectionId:ids.shared}});
+    const params={id};
+    const doc=documentOf(await admin.ok(boards.get,{params}));
+    const save=(operator:"equals"|"not-equals")=>admin.call(boards.save,{params,body:{
+      ...doc,parameters:[{id:"area",name:"Area",slug:"area",type:"text",operator,default:"EMEA"}],
+      cards:[{id:newId(),kind:"question",questionId:q.id,tabId:null,x:0,y:0,w:8,h:6,
+        wiring:[{parameterId:"area",target:{type:"tag",name:"area"}}]}]
+    }});
+    expect((await save("equals")).status).toBe(400);
+    expect((await save("not-equals")).status).toBe(200);
+  });
+
   it("opens the same address after replacing and then retiring the installation key", async () => {
     const { admin, server, ids } = w;
     const link = await makeLink(admin, { kind: "question", id: ids.ordersQuestion });

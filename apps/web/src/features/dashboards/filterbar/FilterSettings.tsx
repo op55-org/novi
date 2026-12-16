@@ -1,5 +1,5 @@
-import type { Parameter, ParameterTarget } from "@novi/core";
-import { hasValue } from "@novi/query";
+import { type Parameter, parameterOperator, type ParameterTarget } from "@novi/core";
+import { filterOptions, hasValue } from "@novi/query";
 import { ArrowLeft, ArrowRight, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { t } from "../../../i18n/index.ts";
@@ -81,8 +81,7 @@ export function FilterSettings({
       ...(merge ? { merge } : {}),
     });
   const operators = operatorsOf(parameter.type);
-  const operator = parameter.operator ?? (parameter.type === "date-range" ? "between" : "equals");
-  const listed = operator === "equals" || operator === "not-equals";
+  const operator = parameterOperator(parameter);
   const defaultWords = valueWords(parameter, parameter.default ?? null, timeZone);
 
   return (
@@ -156,7 +155,7 @@ export function FilterSettings({
           />
         </Field>
       ) : null}
-      {(parameter.type === "text" || parameter.type === "number") && listed ? (
+      {filterOptions(parameter).several ? (
         <Switch
           checked={parameter.multiple === true}
           onCheckedChange={(multiple) => change({ multiple, default: undefined })}
