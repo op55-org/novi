@@ -12,7 +12,7 @@ import type {
 } from "@novi/core";
 import { foreignKeyOf, tableColumn, underlyingColumn } from "./columns.ts";
 import { columnLabel, foreignKeyLabel, humanize } from "./display.ts";
-import { type KeyColumn, keyField, keyMatch } from "./keys.ts";
+import { joinColumn, type KeyColumn, keyField, keyMatch } from "./keys.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import type { ResolvedQuery, ResolvedStage, ScopeColumn } from "./resolved.ts";
 
@@ -47,7 +47,7 @@ export interface ScopeEntry {
   label: string;
   baseType: BaseType;
   /** The stored type for pairing columns of a join. */
-  stored?: KeyColumn | undefined;
+  stored?: KeyColumn | "calculation" | undefined;
   semanticType: string | null;
   /** `details` columns are offered but left out of a table's default columns. */
   visibility: "visible" | "details";
@@ -96,6 +96,8 @@ export function scopeOf(
   metadata: MetadataProvider,
   options: Pick<ResolveOptions, "buildableOnly"> = {},
 ): ScopeGroup[] {
+  if (resolved.keyTypes && metadata.keyTypes !== resolved.keyTypes)
+    metadata = { ...metadata, keyTypes: resolved.keyTypes };
   const offered = (relation: RelationInfo | undefined) =>
     !options.buildableOnly || relation?.buildable !== false;
   const stage = resolved.stages[stageIndex];
@@ -114,7 +116,8 @@ export function scopeOf(
     ];
   }
   const inJoins = typeof point === "object" && point.clause === "joins";
-  const offer = (column: ScopeColumn) => entry(column, inJoins ? metadata : undefined);
+  const combined = inJoins && !!stage.joins[point.index]?.combined;
+  const offer = (column: ScopeColumn) => entry(column, inJoins ? metadata : undefined, combined);
   const source = resolved.source;
   const inputOffered = stageIndex > 0 || source.type !== "table" || offered(source.relation);
   const groups: ScopeGroup[] = [
@@ -173,12 +176,12 @@ function inputName(resolved: ResolvedQuery, stage: ResolvedStage): string {
   return "Source";
 }
 
-function entry(column: ScopeColumn, metadata?: MetadataProvider): ScopeEntry[] {
+function entry(column: ScopeColumn, metadata?: MetadataProvider, combined = false): ScopeEntry[] {
   if (column.visibility === "hidden") return [];
   return [
     {
       ref: column.ref,
-      ...(metadata ? { stored: keyField(column, metadata) } : {}),
+      ...(metadata ? { stored: joinColumn(column, metadata, combined) } : {}),
       name: column.name,
       displayName: column.displayName,
       label: columnLabel(column),

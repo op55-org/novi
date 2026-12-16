@@ -27,6 +27,7 @@ import {
   type SampleWorld,
 } from "./support/sample-world.ts";
 import type { TestClient } from "./support/server.ts";
+import { readField } from "./support/tables.ts";
 
 /**
  * A run of a dashboard's draft (`runRoutes.dashboard` with `draft`): the
@@ -522,7 +523,10 @@ describe("each wire the draft holds that is not the stored card's own", () => {
     const email = world.ids.fields["customers.email"] ?? "";
     await world.clients.admin.ok(metadataRoutes.updateField, {
       params: { id: email },
-      body: { visibility: "hidden" },
+      body: {
+        expected: await readField(world.clients.admin, world.ids.source, email),
+        visibility: "hidden",
+      },
     });
     try {
       const cardId = newId();
@@ -546,7 +550,10 @@ describe("each wire the draft holds that is not the stored card's own", () => {
     } finally {
       await world.clients.admin.ok(metadataRoutes.updateField, {
         params: { id: email },
-        body: { visibility: "visible" },
+        body: {
+          expected: await readField(world.clients.admin, world.ids.source, email),
+          visibility: "visible",
+        },
       });
     }
   });

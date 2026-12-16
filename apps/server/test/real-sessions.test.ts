@@ -31,7 +31,7 @@ import {
   watch,
 } from "./support/postgres.ts";
 import { createTestServer, makeGroup, type TestClient, type TestServer } from "./support/server.ts";
-import { tablesWithFields } from "./support/tables.ts";
+import { readField, tablesWithFields } from "./support/tables.ts";
 
 /**
  * What only concurrent sessions show, on a PostgreSQL server: PGlite runs
@@ -127,11 +127,12 @@ describe.skipIf(!hasPostgres)(`sync and edits ${ON_REAL_SESSIONS}`, () => {
     };
   }
 
-  it("keeps an administrator's edit made while a page is written", async () => {
+  it("refuses an edit based on a description a concurrent sync changed", async () => {
     server.fake.tables = [{ schema: "a", name: "orders", columns: columns(["Key", "State"]) }];
     const id = await addSource("Edited during a page");
     await syncDatasource(server.services, id);
     const field = await fieldIds(id);
+    const shown = await readField(admin, id, field.status);
     // The database's comments change, so the next page writes both fields.
     server.fake.tables = [{ schema: "a", name: "orders", columns: columns(["Key 2", "State 2"]) }];
 
@@ -139,19 +140,19 @@ describe.skipIf(!hasPostgres)(`sync and edits ${ON_REAL_SESSIONS}`, () => {
     const edit = watch(
       admin.call(metadataRoutes.updateField, {
         params: { id: field.status },
-        body: { description: "Where the order is" },
+        body: { expected: shown, description: "Where the order is" },
       }),
     );
     // The edit waits for the page (two sessions waiting), or it has finished: either way, go on.
     await session.settledOrWaiting(edit.settled, 2);
     await page.release();
-    expect((await edit.promise).status).toBe(200);
+    expect((await edit.promise).status).toBe(409);
 
     const [row] = await server.services.db
       .select({ description: fields.description, edited: fields.edited })
       .from(fields)
       .where(eq(fields.id, field.status));
-    expect(row).toEqual({ description: "Where the order is", edited: ["description"] });
+    expect(row).toEqual({ description: "State 2", edited: [] });
   });
 
   it("does not hold up a run recording an execution on the source while a page is written", async () => {
@@ -176,12 +177,13 @@ describe.skipIf(!hasPostgres)(`sync and edits ${ON_REAL_SESSIONS}`, () => {
     await page.release();
   });
 
-  it("keeps both of two edits to one field made at once, so sync keeps the semantic type", async () => {
+  it("refuses the second concurrent edit and keeps both edits once made from the saved values", async () => {
     server.fake.tables = [{ schema: "a", name: "orders", columns: columns(["Key", "State"]) }];
     const id = await addSource("Two edits");
     await syncDatasource(server.services, id);
     const field = await fieldIds(id);
 
+    const shown = await readField(admin, id, field.status);
     // The first edit has read the field and waits to write it, at a lock on its row this
     // session holds; the second is made meanwhile.
     await session.query("begin");
@@ -189,20 +191,24 @@ describe.skipIf(!hasPostgres)(`sync and edits ${ON_REAL_SESSIONS}`, () => {
     const describing = watch(
       admin.call(metadataRoutes.updateField, {
         params: { id: field.status },
-        body: { description: "Where the order is" },
+        body: { expected: shown, description: "Where the order is" },
       }),
     );
     expect(await session.settledOrWaiting(describing.settled, 1)).toBe(false);
     const typing = watch(
       admin.call(metadataRoutes.updateField, {
         params: { id: field.status },
-        body: { semanticType: "name" },
+        body: { expected: shown, semanticType: "name" },
       }),
     );
     await session.settledOrWaiting(typing.settled, 2);
     await session.query("commit");
     expect((await describing.promise).status).toBe(200);
-    expect((await typing.promise).status).toBe(200);
+    expect((await typing.promise).status).toBe(409);
+    await admin.ok(metadataRoutes.updateField, {
+      params: { id: field.status },
+      body: { expected: await readField(admin, id, field.status), semanticType: "name" },
+    });
 
     const read = async () => {
       const orders = (await tablesWithFields(admin, id)).find(
@@ -240,15 +246,20 @@ describe.skipIf(!hasPostgres)(`sync and edits ${ON_REAL_SESSIONS}`, () => {
         ...each,
         columns: columns([`Key ${round}`, `State ${round}`]),
       }));
+      const snapshot = (await tablesWithFields(admin, id))
+        .flatMap((t) => t.fields)
+        .filter((f) => f.name === "status");
       const edits: Promise<void>[] = [];
       server.fake.beforePage = () => {
         for (let n = 0; n < 6; n++) {
           const fieldId = statusFields[(round * 7 + n * 11) % statusFields.length] as string;
+          const shown = snapshot.find((f) => f.id === fieldId);
+          if (!shown) throw Error();
           edits.push(
             admin
               .call(metadataRoutes.updateField, {
                 params: { id: fieldId },
-                body: { description: `r${round} n${n}` },
+                body: { expected: shown, description: `r${round} n${n}` },
               })
               .then((answer) => {
                 statuses.push(answer.status);
@@ -261,7 +272,8 @@ describe.skipIf(!hasPostgres)(`sync and edits ${ON_REAL_SESSIONS}`, () => {
     }
     delete server.fake.beforePage;
     delete server.fake.pageSize;
-    expect(statuses.filter((status) => status !== 200)).toEqual([]);
+    expect(statuses.length).toBeGreaterThan(0);
+    expect(statuses.filter((status) => status !== 200 && status !== 409)).toEqual([]);
     expect(await deadlocks(session)).toBe(before);
   });
 });

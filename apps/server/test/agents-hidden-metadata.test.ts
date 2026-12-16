@@ -1,5 +1,13 @@
+import { DatabaseSync } from "node:sqlite";
 import type { Client } from "@modelcontextprotocol/client";
-import { call, col, metadataRoutes, runRoutes, type StructuredQuery } from "@novi/core";
+import {
+  call,
+  col,
+  datasourceRoutes,
+  metadataRoutes,
+  runRoutes,
+  type StructuredQuery,
+} from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { buildSampleWorld, runEvents, type SampleWorld } from "./support/sample-world.ts";
@@ -101,6 +109,7 @@ describe("a key to a table the person may not see", () => {
         await tool(client, "check_query", { query: through("customer_id") }),
       );
       const none = JSON.stringify(await tool(client, "check_query", { query: through("status") }));
+      expect.soft(key).toContain("Ask an administrator to check the data model");
       expect(key).not.toMatch(/customers/i);
       expect(said(key, "Customer ID")).toBe(said(none, "Status"));
       // describe_table tells no key there either.
@@ -135,8 +144,55 @@ describe("a key to a table the person may not see", () => {
         ok: boolean;
       };
       expect(checked.ok).toBe(true);
+      const described = await tool(client, "describe_table", { tableId: orders });
+      expect(described).toMatchObject({
+        data: {
+          table: {
+            fields: expect.arrayContaining([
+              expect.objectContaining({
+                name: "customer_id",
+                foreignKey: expect.objectContaining({ usable: true }),
+              }),
+            ]),
+          },
+        },
+      });
     } finally {
       await client.close();
     }
   });
+});
+
+it("marks an incompatible visible link unusable in the table and the agent's description", async () => {
+  const { admin, analyst } = world.clients;
+  const db = new DatabaseSync(world.samplePath);
+  try {
+    db.exec("ALTER TABLE orders ADD COLUMN customer_code TEXT REFERENCES customers(id)");
+  } finally {
+    db.close();
+  }
+  await admin.ok(datasourceRoutes.sync, { params: { id: world.ids.source } });
+  await world.server.services.jobs.runDue();
+  const table = await admin.ok(metadataRoutes.table, { params: { id: orders } });
+  expect(table.keyIssues?.fields).toContain(
+    table.fields.find((f) => f.name === "customer_code")?.id,
+  );
+  const client = await connect(world.server, (await makeToken(analyst, ["data:read"])).secret);
+  try {
+    const described = await tool(client, "describe_table", { tableId: orders });
+    expect(described).toMatchObject({
+      data: {
+        table: {
+          fields: expect.arrayContaining([
+            expect.objectContaining({
+              name: "customer_code",
+              foreignKey: expect.objectContaining({ usable: false }),
+            }),
+          ]),
+        },
+      },
+    });
+  } finally {
+    await client.close();
+  }
 });

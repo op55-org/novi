@@ -233,7 +233,7 @@ export function preview(
             )
         : [];
       if (linkId && !previous) throw new NoviError("not-found", "This link has been stopped.");
-      const { copy, preview } = await publication(
+      const { copy, preview, choices } = await publication(
         snapshot,
         subject,
         target,
@@ -243,7 +243,7 @@ export function preview(
       );
       return {
         ...preview,
-        ...reviewQueries(previous?.copy, copy),
+        ...reviewQueries(previous?.copy, copy, choices),
         link: previous
           ? {
               id: previous.id,

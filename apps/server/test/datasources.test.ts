@@ -14,7 +14,7 @@ import type { FakeTable } from "./support/fake-driver.ts";
 import { openGatedDatabase } from "./support/gate.ts";
 import { runError } from "./support/sample-world.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
-import { tablesWithFields } from "./support/tables.ts";
+import { readField, tablesWithFields } from "./support/tables.ts";
 
 const PASSWORD = "s3cr3t-pässword";
 
@@ -272,7 +272,12 @@ describe("sync", () => {
     });
     const edited = await admin.ok(metadataRoutes.updateField, {
       params: { id: status.id },
-      body: { displayName: "Order status", semanticType: null, visibility: "details" },
+      body: {
+        expected: status,
+        displayName: "Order status",
+        semanticType: null,
+        visibility: "details",
+      },
     });
     expect(edited).toMatchObject({
       displayName: "Order status",
@@ -417,7 +422,7 @@ describe("putting edits back", () => {
     const status = orders.fields.find((field) => field.name === "status")!;
     const restored = await admin.ok(metadataRoutes.updateField, {
       params: { id: status.id },
-      body: { reset: ["displayName", "semanticType", "visibility"] },
+      body: { expected: status, reset: ["displayName", "semanticType", "visibility"] },
     });
     expect(restored).toMatchObject({
       displayName: "Status",
@@ -428,25 +433,30 @@ describe("putting edits back", () => {
 
     const created = orders.fields.find((field) => field.name === "created_at")!;
     const customer = orders.fields.find((field) => field.name === "customer_id")!;
-    await admin.ok(metadataRoutes.updateField, {
+    const withTime = await admin.ok(metadataRoutes.updateField, {
       params: { id: created.id },
-      body: { temporalStorage: "local", display: { format: { time: "%Y-%m-%d" } } },
+      body: {
+        expected: created,
+        temporalStorage: "local",
+        display: { format: { time: "%Y-%m-%d" } },
+      },
     });
-    await admin.ok(metadataRoutes.updateField, {
+    const withKey = await admin.ok(metadataRoutes.updateField, {
       params: { id: customer.id },
       body: {
+        expected: customer,
         foreignKey: { schema: "hr", table: "salaries", column: "id" },
         semanticType: "category",
       },
     });
     const storage = await admin.ok(metadataRoutes.updateField, {
       params: { id: created.id },
-      body: { reset: ["temporalStorage", "display"] },
+      body: { expected: withTime, reset: ["temporalStorage", "display"] },
     });
     expect(storage).toMatchObject({ temporalStorage: "instant", display: null, edited: [] });
     const key = await admin.ok(metadataRoutes.updateField, {
       params: { id: customer.id },
-      body: { reset: ["foreignKey", "semanticType"] },
+      body: { expected: withKey, reset: ["foreignKey", "semanticType"] },
     });
     expect(key).toMatchObject({
       foreignKey: { schema: "public", table: "customers", column: "id", declaredBy: "database" },
@@ -496,7 +506,14 @@ describe("putting edits back", () => {
     for (const [id, foreignKey, said] of refused) {
       const error = await admin.fails(
         metadataRoutes.updateField,
-        { params: { id }, body: { foreignKey, displayName: "Renamed with it" } },
+        {
+          params: { id },
+          body: {
+            expected: id === customer.id ? customer : status,
+            foreignKey,
+            displayName: "Renamed with it",
+          },
+        },
         "invalid-request",
       );
       expect(error.message).toBe(said);
@@ -511,7 +528,10 @@ describe("putting edits back", () => {
     // Whole numbers and decimals compare, and a text refers to a text.
     const kept = await admin.ok(metadataRoutes.updateField, {
       params: { id: customer.id },
-      body: { foreignKey: { schema: "hr", table: "salaries", column: "amount" } },
+      body: {
+        expected: customer,
+        foreignKey: { schema: "hr", table: "salaries", column: "amount" },
+      },
     });
     expect(kept.foreignKey).toMatchObject({
       table: "salaries",
@@ -520,16 +540,19 @@ describe("putting edits back", () => {
     });
     const text = await admin.ok(metadataRoutes.updateField, {
       params: { id: status.id },
-      body: { foreignKey: { schema: "public", table: "customers", column: "country" } },
+      body: {
+        expected: status,
+        foreignKey: { schema: "public", table: "customers", column: "country" },
+      },
     });
     expect(text.foreignKey).toMatchObject({ table: "customers", column: "country" });
     await admin.ok(metadataRoutes.updateField, {
       params: { id: customer.id },
-      body: { reset: ["foreignKey"] },
+      body: { expected: kept, reset: ["foreignKey"] },
     });
     await admin.ok(metadataRoutes.updateField, {
       params: { id: status.id },
-      body: { foreignKey: null },
+      body: { expected: text, foreignKey: null },
     });
   });
 
@@ -901,7 +924,10 @@ describe("what people see", () => {
     if (!customer) throw Error();
     await admin.ok(metadataRoutes.updateField, {
       params: { id: customer.id },
-      body: { foreignKey: { schema: "hr", table: "salaries", column: "id" } },
+      body: {
+        expected: await readField(admin, sourceId, customer.id),
+        foreignKey: { schema: "hr", table: "salaries", column: "id" },
+      },
     });
     server.fake.tables = [
       ORDERS,
@@ -926,7 +952,7 @@ describe("what people see", () => {
     expect(shown?.foreignKey).toBeNull();
     await admin.ok(metadataRoutes.updateField, {
       params: { id: customer.id },
-      body: { reset: ["foreignKey"] },
+      body: { expected: await readField(admin, sourceId, customer.id), reset: ["foreignKey"] },
     });
     expect(await issues(member)).toBeUndefined();
   });

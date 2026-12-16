@@ -209,34 +209,34 @@
     "keyTypes": [
       {
         "baseType": "integer",
-        "pattern": "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))?(?: unsigned)?",
-        "group": "number"
+        "pattern": "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))?",
+        "group": "signed"
+      },
+      {
+        "baseType": "integer",
+        "pattern": "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))? unsigned",
+        "group": "unsigned"
       },
       {
         "baseType": "decimal",
         "pattern": "decimal\\(\\d+,\\s*\\d+\\)(?: unsigned)?",
-        "group": "number"
+        "group": "same",
+        "identical": true
       },
       {
         "baseType": "string",
-        "pattern": "(?:varchar\\(\\d+\\)|(?:tiny|medium|long)?text)(?: character set \\w+ collate \\w+)?",
+        "pattern": "(?:varchar\\(\\d+\\)|(?:tiny|medium|long)?text) character set utf8mb4 collate \\w+",
         "group": "text",
         "text": true
       },
       {
         "baseType": "boolean",
-        "pattern": "tinyint\\(1\\)|bit\\(1\\)",
+        "pattern": "tinyint\\(1\\)",
         "group": "same",
-        "identical": true
+        "identical": true,
+        "losesKeyOnGrouping": true
       },
-      { "baseType": "date", "pattern": "date", "group": "day" },
-      {
-        "baseType": "datetime",
-        "pattern": "(?:timestamp|datetime)(?:\\(\\d\\))?",
-        "group": "same",
-        "identical": true
-      },
-      { "baseType": "time", "pattern": "time(?:\\(\\d\\))?", "group": "time" },
+      { "baseType": "boolean", "pattern": "bit\\(1\\)", "group": "same", "identical": true },
       { "baseType": "binary", "pattern": "varbinary\\(\\d+\\)", "group": "bytes" }
     ],
     "languages": [{ "id": "sql", "displayName": "SQL" }]
@@ -343,12 +343,6 @@
         "group": "text",
         "text": true
       },
-      {
-        "baseType": "boolean",
-        "pattern": "tinyint\\(1\\)|bit\\(1\\)",
-        "group": "same",
-        "identical": true
-      },
       { "baseType": "date", "pattern": "date", "group": "day" },
       {
         "baseType": "datetime",
@@ -357,6 +351,14 @@
         "identical": true
       },
       { "baseType": "time", "pattern": "time(?:\\(\\d\\))?", "group": "time" },
+      {
+        "baseType": "boolean",
+        "pattern": "tinyint\\(1\\)",
+        "group": "same",
+        "identical": true,
+        "losesKeyOnGrouping": true
+      },
+      { "baseType": "boolean", "pattern": "bit\\(1\\)", "group": "same", "identical": true },
       { "baseType": "binary", "pattern": "varbinary\\(\\d+\\)", "group": "bytes" }
     ],
     "languages": [{ "id": "sql", "displayName": "SQL" }]
@@ -407,8 +409,14 @@
       { "baseType": "integer", "pattern": ".*INT.*", "group": "whole" },
       { "baseType": "string", "pattern": ".*(?:CHAR|TEXT|CLOB).*", "group": "text", "text": true },
       { "baseType": "boolean", "pattern": "BOOLEAN|BOOL|INTEGER", "group": "flag" },
-      { "baseType": "date", "pattern": "DATE|TEXT", "group": "day" },
-      { "baseType": "datetime", "pattern": "DATETIME|TIMESTAMP", "group": "datetime" }
+      { "baseType": "date", "pattern": "TEXT", "group": "day" },
+      { "baseType": "date", "pattern": "DATE", "group": "day", "losesKeyOnGrouping": true },
+      {
+        "baseType": "datetime",
+        "pattern": "DATETIME|TIMESTAMP",
+        "group": "datetime",
+        "losesKeyOnGrouping": true
+      }
     ],
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
@@ -509,7 +517,12 @@
       { "baseType": "time", "pattern": "TIME", "group": "time" },
       {
         "baseType": "datetime",
-        "pattern": "TIMESTAMP(?:_NS|_MS|_S)?|TIMESTAMPTZ|TIMESTAMP WITH TIME ZONE",
+        "pattern": "TIMESTAMPTZ|TIMESTAMP WITH TIME ZONE",
+        "group": "instant"
+      },
+      {
+        "baseType": "datetime",
+        "pattern": "TIMESTAMP(?:_NS|_MS|_S)?",
         "group": "same",
         "identical": true
       },
@@ -761,27 +774,24 @@
       "resumesListing": true
     },
     "keyTypes": [
-      { "baseType": "float", "pattern": "double precision|float8", "group": "double" },
       { "baseType": "integer", "pattern": "smallint|integer|bigint|int[248]", "group": "whole" },
       {
         "baseType": "decimal",
-        "pattern": "(?:numeric|decimal)(?:\\(\\d+,\\s*\\d+\\))?",
+        "pattern": "(?:numeric|decimal)\\(\\d+,\\s*\\d+\\)",
         "group": "same",
         "identical": true
-      },
-      {
-        "baseType": "string",
-        "pattern": "(?:character varying|varchar)(?:\\(\\d+\\))?",
-        "group": "text",
-        "text": true
       },
       { "baseType": "boolean", "pattern": "boolean|bool", "group": "flag" },
       { "baseType": "date", "pattern": "date", "group": "day" },
       {
         "baseType": "datetime",
-        "pattern": "timestamp|timestamp without time zone|timestamptz|timestamp with time zone",
-        "group": "same",
-        "identical": true
+        "pattern": "timestamp|timestamp without time zone",
+        "group": "local"
+      },
+      {
+        "baseType": "datetime",
+        "pattern": "timestamptz|timestamp with time zone",
+        "group": "instant"
       }
     ],
     "languages": [{ "id": "sql", "displayName": "SQL" }]
@@ -882,6 +892,7 @@
       { "baseType": "date", "pattern": "Utf8", "group": "day" },
       {
         "baseType": "datetime",
+        "losesKeyOnGrouping": true,
         "pattern": "Timestamp\\(ns(?:, [^)]*)?\\)",
         "group": "same",
         "identical": true
@@ -1043,7 +1054,12 @@
       { "baseType": "time", "pattern": "TIME", "group": "time" },
       {
         "baseType": "datetime",
-        "pattern": "TIMESTAMP(?:_NS|_MS|_S)?|TIMESTAMPTZ|TIMESTAMP WITH TIME ZONE",
+        "pattern": "TIMESTAMPTZ|TIMESTAMP WITH TIME ZONE",
+        "group": "instant"
+      },
+      {
+        "baseType": "datetime",
+        "pattern": "TIMESTAMP(?:_NS|_MS|_S)?",
         "group": "same",
         "identical": true
       },
@@ -1194,7 +1210,12 @@
       { "baseType": "time", "pattern": "TIME", "group": "time" },
       {
         "baseType": "datetime",
-        "pattern": "TIMESTAMP(?:_NS|_MS|_S)?|TIMESTAMPTZ|TIMESTAMP WITH TIME ZONE",
+        "pattern": "TIMESTAMPTZ|TIMESTAMP WITH TIME ZONE",
+        "group": "instant"
+      },
+      {
+        "baseType": "datetime",
+        "pattern": "TIMESTAMP(?:_NS|_MS|_S)?",
         "group": "same",
         "identical": true
       },
@@ -1240,7 +1261,12 @@
       { "baseType": "time", "pattern": "TIME", "group": "time" },
       {
         "baseType": "datetime",
-        "pattern": "TIMESTAMP(?:_NS|_MS|_S)?|TIMESTAMPTZ|TIMESTAMP WITH TIME ZONE",
+        "pattern": "TIMESTAMPTZ|TIMESTAMP WITH TIME ZONE",
+        "group": "instant"
+      },
+      {
+        "baseType": "datetime",
+        "pattern": "TIMESTAMP(?:_NS|_MS|_S)?",
         "group": "same",
         "identical": true
       },

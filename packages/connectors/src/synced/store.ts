@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { constants, copyFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import type { DuckDBConnection, DuckDBInstance, DuckDBValue } from "@duckdb/node-api";
-import { isNoviError, type Json, NoviError } from "@novi/core/engine";
+import { DUCKDB_KEY_TYPES, isNoviError, type Json, keyMatch, NoviError } from "@novi/core/engine";
+import { duckdbColumnType } from "../drivers/duckdb/types.ts";
 import { messageOf } from "../errors.ts";
 import { loadFile } from "./delimited.ts";
 import { copyNames, RESERVED_PREFIX } from "./names.ts";
@@ -12,6 +13,7 @@ import type {
   Replaces,
   SyncedColumn,
   SyncedKey,
+  SyncedRelation,
   SyncedRow,
   SyncedTable,
   SyncedValue,
@@ -315,6 +317,42 @@ export function storedType(column: Pick<SyncedColumn, "type" | "scale">): string
     case "json":
       return "JSON";
   }
+}
+
+/** Check the whole declaration before a deletion, including a declaration
+ * widened by an open table while its rows were read. A service can omit a
+ * related table entirely, in which case there is no lookup or pruning. */
+function relationComparisons(tables: readonly SyncedTable[]) {
+  const byName = new Map(tables.map((t) => [t.name, t]));
+  const comparisons = new Map<SyncedRelation, (source: string) => string>();
+  const kind = (column: SyncedColumn) => {
+    const databaseType = storedType(column);
+    return { databaseType, baseType: duckdbColumnType(databaseType).baseType };
+  };
+  for (const table of tables) {
+    for (const relation of table.relations ?? []) {
+      const other = byName.get(relation.table);
+      if (!other) continue;
+      const a = table.columns.find((c) => c.name === relation.column);
+      const b = other.columns.find((c) => c.name === relation.references);
+      const form = a && b && keyMatch(kind(a), kind(b), DUCKDB_KEY_TYPES);
+      if (!form || !a || !b)
+        throw new NoviError(
+          "invalid-query",
+          `The link from ${table.name}.${relation.column} (${a ? storedType(a) : "missing"}) to ${other.name}.${relation.references} (${b ? storedType(b) : "missing"}) cannot be matched exactly. Check the source's column types and sync again.`,
+        );
+      comparisons.set(relation, (source) => {
+        const field = `${source}.${quote(a.name)}`,
+          key = `r.${quote(b.name)}`;
+        if (form === "text") return `${field} COLLATE "binary" = ${key} COLLATE "binary"`;
+        const equal = `${field} = ${key}`;
+        return ["number", "date", "instant", "local"].includes(b.type)
+          ? `${equal} AND isfinite(${key})`
+          : equal;
+      });
+    }
+  }
+  return comparisons;
 }
 
 const sameType = (a: SyncedColumn, b: SyncedColumn) => storedType(a) === storedType(b);
@@ -968,6 +1006,7 @@ export class WorkingCopy {
   }
 
   async #declare(tables: readonly SyncedTable[]): Promise<void> {
+    relationComparisons(tables);
     this.#tables = copyNames(tables.map((table) => table.name));
     this.#columns = new Map(
       tables.map((table) => [table.name, copyNames(table.columns.map((column) => column.name))]),
@@ -2109,12 +2148,14 @@ export class WorkingCopy {
       .map((state) => state.table)
       .filter((table) => table.splitBy === undefined);
     const byName = new Map(tables.map((table) => [table.name, table]));
+    const matches = relationComparisons(tables);
     // Rows whose owner is gone go with it; a row that names no owner stays.
     for (const table of tables) {
       for (const relation of table.relations ?? []) {
-        if (!relation.owner || !byName.has(relation.table)) continue;
+        const match = matches.get(relation);
+        if (!relation.owner || !match) continue;
         await this.#run(
-          `DELETE FROM ${this.#mainTable(table.name)} t WHERE t.${quote(relation.column)} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${this.#mainTable(relation.table)} r WHERE r.${quote(relation.references)} = t.${quote(relation.column)})`,
+          `DELETE FROM ${this.#mainTable(table.name)} t WHERE t.${quote(relation.column)} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${this.#mainTable(relation.table)} r WHERE ${match("t")})`,
         );
       }
     }
@@ -2124,12 +2165,13 @@ export class WorkingCopy {
         const relation = (table.relations ?? []).find((each) => each.column === column.lookup?.via);
         const related = relation ? byName.get(relation.table) : undefined;
         const source = related?.columns.find((each) => each.name === column.lookup?.column);
-        if (!relation || !related || !source) {
+        const match = relation && matches.get(relation);
+        if (!match || !related || !source) {
           await this.#run(`UPDATE ${this.#mainTable(table.name)} SET ${quote(column.name)} = NULL`);
           continue;
         }
         await this.#run(
-          `UPDATE ${this.#mainTable(table.name)} SET ${quote(column.name)} = (SELECT CAST(r.${quote(source.name)} AS ${storedType(column)}) FROM ${this.#mainTable(related.name)} r WHERE r.${quote(relation.references)} = ${this.#mainTable(table.name)}.${quote(relation.column)} LIMIT 1)`,
+          `UPDATE ${this.#mainTable(table.name)} SET ${quote(column.name)} = (SELECT CAST(r.${quote(source.name)} AS ${storedType(column)}) FROM ${this.#mainTable(related.name)} r WHERE ${match(this.#mainTable(table.name))} LIMIT 1)`,
         );
       }
     }

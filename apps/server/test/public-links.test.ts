@@ -2,6 +2,7 @@ import {
   ADMIN_GROUP_ID,
   dashboardRoutes as boards,
   CLOSED_LINK,
+  col,
   EVERYONE_GROUP_ID,
   historyRoutes,
   publicLinkRoutes as manage,
@@ -136,6 +137,91 @@ describe("a published copy", () => {
       expect(JSON.stringify(output).includes(token)).toBe(false);
   });
 
+  it("reviews every visitor control and refuses changes to its name, kind, default, cards or choices", async () => {
+    const { admin, ids } = w;
+    const { id } = await admin.ok(boards.create, {
+      body: { name: "Regions", collectionId: ids.shared },
+    });
+    const params = { id };
+    const target = { kind: "dashboard" as const, id };
+    const box = { tabId: null, x: 0, y: 0, w: 8, h: 6 };
+    const doc = documentOf(await admin.ok(boards.get, { params }));
+    const wired = {
+      id: "where",
+      slug: "where",
+      type: "text" as const,
+      name: "Region",
+      default: "EMEA",
+      values: { source: "targets" as const },
+    };
+    const fixed = {
+      id: "how",
+      slug: "how",
+      type: "text" as const,
+      name: "Service",
+      default: "fast",
+      values: {
+        source: "list" as const,
+        options: [{ label: "Express", value: "fast" }, { value: "slow" }],
+      },
+    };
+    const url = "https://example.org/orders";
+    let board = await admin.ok(boards.save, {
+      params,
+      body: {
+        ...doc,
+        parameters: [wired, fixed],
+        cards: [
+          {
+            ...box,
+            id: newId(),
+            kind: "question",
+            overrides: { title: "Dispatches" },
+            questionId: ids.ordersQuestion,
+            wiring: [
+              { parameterId: "where", target: { type: "column", stage: 0, column: col("region") } },
+            ],
+          },
+          { ...box, id: newId(), kind: "link", url, x: 8 },
+        ],
+      },
+    });
+    const link = await makeLink(admin, target);
+    const review = () => admin.ok(manage.preview, { body: { ...target, linkId: link.id } });
+    const same = await review();
+    expect(same.changes).toEqual([]);
+    const page = await w.server.client().ok(visit.page, {}, link.options);
+    for (const { contents } of [same, link.preview]) {
+      expect.soft(contents.cards.map((c) => c.title)).toEqual(["Dispatches", url]);
+      expect.soft(contents.controls).toEqual([
+        { parameter: page.parameters[0], cards: ["Dispatches"], fields: ["public.orders.region"] },
+        { parameter: page.parameters[1], cards: [], fields: [] },
+      ]);
+    }
+    for (const change of ["name", "default", "options", "source", "cards", "clear", "kind"]) {
+      const { seal, revision } = await review();
+      const next = documentOf(board);
+      const region = next.parameters[0],
+        service = next.parameters[1],
+        card = next.cards[0];
+      if (!region || !service || card?.kind !== "question") throw Error("Missing control");
+      if (change === "name") region.name = "Area";
+      if (change === "default") region.default = "APAC";
+      if (change === "options")
+        service.values = { source: "list", options: [{ value: "fast" }, { value: "overnight" }] };
+      if (change === "source") region.values = { source: "list", options: [{ value: "APAC" }] };
+      if (change === "cards") card.wiring = [];
+      if (change === "clear") Object.assign(region, { default: undefined, values: undefined });
+      if (change === "kind") region.type = "number";
+      board = await admin.ok(boards.save, { params, body: next });
+      const stale = await admin.call(manage.publish, {
+        params: { id: link.id },
+        body: { target, revision, seal, linkRevision: 1 },
+      });
+      expect(stale.status, change).toBe(409);
+    }
+  });
+
   it("opens the same address after replacing and then retiring the installation key", async () => {
     const { admin, server, ids } = w;
     const link = await makeLink(admin, { kind: "question", id: ids.ordersQuestion });
@@ -240,6 +326,14 @@ describe("a published copy", () => {
     expect(link.preview.queries[0]?.after).toMatch(/minimum.*value.*number.*required/i);
     expect(JSON.stringify(page)).not.toMatch(/public.orders|select id|field-filter/);
     expect(JSON.stringify(page)).not.toContain(id);
+    expect(link.preview.contents.controls).toEqual([
+      {
+        parameter: page.parameters[0],
+        cards: ["Regional orders"],
+        fields: ["public.orders.region"],
+      },
+      { parameter: page.parameters[1], cards: ["Regional orders"], fields: [] },
+    ]);
     expect(page.parameters).toMatchObject([
       { id: "region", values: { source: "targets" } },
       { id: "minimum", required: true },

@@ -1,11 +1,21 @@
-import { col, datasourceRoutes, metadataRoutes, runRoutes, type StructuredQuery } from "@novi/core";
+import {
+  call,
+  col,
+  datasourceRoutes,
+  fieldSchema,
+  metadataRoutes,
+  questionRoutes,
+  ROOT_COLLECTION_ID,
+  runRoutes,
+  type StructuredQuery,
+} from "@novi/core";
 import pg from "pg";
 import { expect, it } from "vitest";
 import { builtinEngines } from "../src/engines.ts";
 import { freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { runError, runResult } from "./support/sample-world.ts";
-import { createTestServer } from "./support/server.ts";
-import { tablesWithFields } from "./support/tables.ts";
+import { createTestServer, type TestClient } from "./support/server.ts";
+import { readField, tablesWithFields } from "./support/tables.ts";
 
 it.skipIf(!hasPostgres)(
   "tries all 144 PostgreSQL key pairs and runs every saved lookup",
@@ -54,7 +64,10 @@ it.skipIf(!hasPostgres)(
           attempts.push(pair);
           const response = await admin.call(metadataRoutes.updateField, {
             params: { id: left.id },
-            body: { foreignKey: { schema: "public", table: "accounts", column: right.name } },
+            body: {
+              expected: left,
+              foreignKey: { schema: "public", table: "accounts", column: right.name },
+            },
           });
           const allowed =
             left.name === right.name
@@ -62,6 +75,7 @@ it.skipIf(!hasPostgres)(
               : ["num → deci", "deci → num"].includes(pair);
           expect.soft(response.status, pair).toBe(allowed ? 200 : 400);
           if (response.status !== 200) continue;
+          Object.assign(left, fieldSchema.parse(response.body));
           const query: StructuredQuery = {
             type: "structured",
             version: 1,
@@ -81,12 +95,16 @@ it.skipIf(!hasPostgres)(
       }
       expect(attempts).toHaveLength(144);
       expect(failures).toEqual([]);
+      await checkNamedKey(admin, id);
       const num = tables.find((t) => t.name === "payments")?.fields.find((f) => f.name === "num");
       if (!num) throw Error();
-      const point = (column: string) =>
+      const point = async (column: string) =>
         admin.ok(metadataRoutes.updateField, {
           params: { id: num.id },
-          body: { foreignKey: { schema: "public", table: "accounts", column } },
+          body: {
+            expected: await readField(admin, id, num.id),
+            foreignKey: { schema: "public", table: "accounts", column },
+          },
         });
       await point("num");
       const query: StructuredQuery = {
@@ -139,3 +157,64 @@ it.skipIf(!hasPostgres)(
   },
   90000,
 );
+
+// The stored UUID behind the builder's first column and the SQL author's
+// k0 are distinct references. The same UUID printed as text is not a key.
+async function checkNamedKey(admin: TestClient, datasourceId: string) {
+  const native = await admin.ok(questionRoutes.create, {
+    body: {
+      name: "Codes",
+      collectionId: ROOT_COLLECTION_ID,
+      query: {
+        type: "native",
+        language: "sql",
+        version: 1,
+        datasourceId,
+        text: "SELECT guid AS k0, txt AS printed, answer + 1 AS label FROM accounts",
+        tags: [],
+      },
+    },
+  });
+  await runResult(admin, runRoutes.question, { params: { id: native.id }, body: {} });
+  const codes = await admin.ok(questionRoutes.create, {
+    body: {
+      name: "References",
+      collectionId: ROOT_COLLECTION_ID,
+      query: {
+        type: "structured",
+        version: 1,
+        datasourceId,
+        source: { type: "table", schema: "public", table: "payments" },
+        stages: [
+          {
+            custom: [{ name: "code", expr: col("guid") }],
+            fields: [{ type: "custom", name: "code" }],
+          },
+        ],
+      },
+    },
+  });
+  const query = (name: string): StructuredQuery => ({
+    type: "structured",
+    version: 1,
+    datasourceId,
+    source: { type: "question", questionId: codes.id },
+    stages: [
+      {
+        joins: [
+          {
+            alias: "r",
+            source: { type: "question", questionId: native.id },
+            strategy: "inner",
+            on: call("=", [col("code"), col(name, { join: "r" })]),
+          },
+        ],
+        fields: [col("answer", { via: ["code"] }), col("label", { join: "r" })],
+      },
+    ],
+  });
+  const result = await runResult(admin, runRoutes.adHoc, { body: { query: query("k0") } });
+  expect(result.data).toEqual([[42], [43]]);
+  const error = await runError(admin, runRoutes.adHoc, { body: { query: query("printed") } });
+  expect(error.message).toMatch(/cannot be matched exactly/);
+}

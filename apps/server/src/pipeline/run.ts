@@ -88,6 +88,12 @@ import { unseen, unseenSource } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
 import { isApplicationDatabaseError, momentaryFailure } from "../db/errors.ts";
+import {
+  knownColumns,
+  reservations,
+  type StoredColumns,
+  withReservations,
+} from "../db/result-columns.ts";
 import { dataSources, queryExecutionInputs, queryExecutions, questions } from "../db/schema.ts";
 import { languageNames, queryLanguage } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
@@ -226,7 +232,7 @@ export type RunSource = { type: "question"; questionId: string } | { type: "quer
 /** One run, as an operation describes it. */
 export interface RunSpec {
   /** A publication observes fresh SQL. Use the saved keys solely to prevent assigning one to another output. */
-  reviewKeys?: readonly QueryColumn[];
+  reviewKeys?: StoredColumns;
   /** Only a public card sets this. SQL is sent intact, then projected before sharing the result. */
   confirmed?: readonly string[];
   kind: RunKind;
@@ -699,11 +705,8 @@ export async function checkOnly(env: RunEnvironment, spec: RunSpec): Promise<Sou
   }
 }
 
-/** One column of a download: its names, and how its values are written. */
+/** One column of a download: its heading and how its values are written. */
 export interface DownloadColumn {
-  /** As queries name it (structured), or as the engine reported it (SQL). */
-  name: string;
-  /** As people read it: a structured query's display name, else `name`. */
   displayName: string;
   baseType: BaseType;
   /** For a temporal column, how its numbers are read (`ColumnDecoding.time`); `auto` without one. */
@@ -778,7 +781,8 @@ export async function openDownload(
   const lingering: Promise<unknown>[] = [];
   let release: (() => void) | null = null;
   let pool: PoolLease | null = null;
-  /** A combined answer's memory or a checked file, held until its file has been read, or the download ends. */
+  let closeFile: (() => Promise<void>) | null = null;
+  /** A combined answer's memory, held until its file has been read, or the download ends. */
   let answer: (() => void) | null = null;
   const letGo = () => {
     const held = answer;
@@ -786,6 +790,9 @@ export async function openDownload(
     held?.();
   };
   const giveBack = () => {
+    // A place also bounds temporary storage until the file is closed.
+    if (closeFile) lingering.push(closeFile());
+    closeFile = null;
     const place = release;
     const leased = pool;
     release = null;
@@ -864,9 +871,10 @@ export async function openDownload(
           checked.verify,
           services.secrets,
           statement.maxRows,
+          limits.downloadMaxBytes,
           () => checkWork(context, signal),
         );
-        answer = buffered.close;
+        closeFile = buffered.close;
         handle = buffered.handle;
       } else handle = checked;
     }
@@ -876,8 +884,7 @@ export async function openDownload(
       const baseType = decoding?.baseType ?? column.baseType;
       const temporal = baseType === "date" ? "date" : baseType === "datetime" ? "auto" : null;
       return {
-        name: described?.name ?? column.name,
-        displayName: described?.displayName ?? column.name,
+        displayName: described?.displayName ?? nativeName(column.name, index),
         baseType,
         time: decoding?.time ?? temporal,
       };
@@ -1483,7 +1490,7 @@ function writtenColumns(
     sent.columns === null
       ? null
       : openColumns(context.env.services.secrets, sent.reader, statementOf(context), sent.columns);
-  const saved = context.question?.resultColumns ?? null;
+  const saved = context.question ? knownColumns(context.question.resultColumns) : null;
   const columns = sealed ?? (saved !== null && saved.length > 0 ? saved : null);
   if (columns === null) {
     throw new NoviError(
@@ -3193,10 +3200,10 @@ async function rememberColumns(context: RunContext): Promise<void> {
   if (!question || !result || context.error) return;
   if (context.spec.source.type !== "question" || context.spec.window !== undefined) return;
   if (Object.keys(context.bound?.tagValues ?? {}).length > 0) return;
-  const columns = result.columns.map(
-    ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
+  const columns = withReservations(
+    result.columns.map(({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column),
+    context.retiredNames ?? reservations(question.resultColumns),
   );
-  if (columns[0] && context.retiredNames) columns[0].retiredNames = context.retiredNames;
   if (JSON.stringify(columns) === JSON.stringify(question.resultColumns)) return;
   await context.env.services.db
     .update(questions)

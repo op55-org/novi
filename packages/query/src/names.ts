@@ -35,6 +35,34 @@ export function uniqueName(base: string, taken: ReadonlySet<string>): string {
   }
 }
 
+/**
+ * One key per display label in a file. Reserve all the original spellings
+ * first, including later ones. Compare as written because protecting a CSV
+ * cell against formulas can turn two different labels into the same name.
+ */
+export function fileColumnNames(
+  columns: readonly { displayName: string }[],
+  write: (label: string) => string = (label) => label,
+): string[] {
+  const taken = new Set(columns.map((c) => write(c.displayName)));
+  const next = new Map<string, number>();
+  return columns.map(({ displayName }) => {
+    const base = write(displayName);
+    let n = next.get(base);
+    if (n === undefined) {
+      next.set(base, 2);
+      return base;
+    }
+    let name: string;
+    do {
+      name = write(`${displayName}_${n++}`);
+    } while (taken.has(name));
+    next.set(base, n);
+    taken.add(name);
+    return name;
+  });
+}
+
 /** The part of a name an expression contributes: a column's name, a function's slug. */
 function exprSlug(expr: Expr): string {
   switch (expr.type) {

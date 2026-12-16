@@ -1,4 +1,6 @@
 /** Runtime imports of engine hosts. Opening one needs no API, dashboard, or route schemas. */
+
+export * from "./duckdb-keys.ts";
 export {
   type ErrorBody,
   errorBodySchema,
@@ -7,6 +9,7 @@ export {
   NoviError,
 } from "./errors.ts";
 export type * from "./index.ts";
+export * from "./keys.ts";
 export { withHiddenCharactersAs } from "./names.ts";
 export { SQL_LANGUAGE } from "./query.ts";
 export { SQLITE_FUNCTIONS } from "./sqlite-functions.ts";

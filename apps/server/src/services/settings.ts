@@ -12,6 +12,7 @@ import {
   type SettingChange,
   type SettingsRead,
   tileAddressIssues,
+  timeZoneSchema,
 } from "@novi/core";
 import { eq, inArray, sql } from "drizzle-orm";
 import type { Config } from "../config.ts";
@@ -57,6 +58,15 @@ export async function readBaseMap(db: Executor, config: Config): Promise<BaseMap
 const storedSettings = instanceSettingsSchema.extend({
   baseMap: baseMapSchema.nullable().catch(null),
 });
+
+/** Recover the effective instant when a server starts with outstanding calendar changes. */
+export async function savedReportZone(db: Executor) {
+  const [row] = await db
+    .select({ zone: settings.value, at: settings.updatedAt })
+    .from(settings)
+    .where(eq(settings.key, KEYS.reportTimeZone));
+  return row && { zone: timeZoneSchema.parse(row.zone), at: row.at };
+}
 
 /** The instance's settings with defaults for absent keys. */
 export async function readInstanceSettings(executor: Executor): Promise<InstanceSettings> {

@@ -163,6 +163,13 @@ export const CLICKHOUSE: EngineDescriptor = {
   schema: OWN_SCHEMA,
   instances: [{ name: "clickhouse", open }],
   keys: {
+    catalog: (engine, table) =>
+      engine.raw(`DESCRIBE TABLE ${quote(OWN_SCHEMA)}.${quote(table)}`, []),
+    spellings: [
+      ["string", "text", "LowCardinality(String)", "LowCardinality(Nullable(String))"],
+      ["string", null, "JSON"],
+      ["integer", null, "IPv4"],
+    ],
     doubles: true,
     numbers: "signed",
     separate: ["UInt256", "Int256"],

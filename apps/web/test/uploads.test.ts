@@ -46,20 +46,23 @@ class Files {
   allowed = true;
   peer = false;
   table = { id: newId(), name: "Places", revision: 1, impact };
-  status: UploadStatus = {
-    id: newId(),
-    name: "Rows",
-    fileName: "Rows.csv",
-    size: 0,
-    received: 0,
-    parts: [],
-    stage: "sending",
-    target: null,
-    table: null,
-    error: null,
-    rows: 0,
-    choices: {},
-  };
+  status = this.fresh();
+  fresh(): UploadStatus {
+    return {
+      id: newId(),
+      name: "Rows",
+      fileName: "Rows.csv",
+      size: 0,
+      received: 0,
+      parts: [],
+      stage: "sending",
+      target: null,
+      table: null,
+      error: null,
+      rows: 0,
+      choices: {},
+    };
+  }
   drafts = new Map<string, UploadStatus>();
   reviews = new Map<
     string,
@@ -134,8 +137,7 @@ class Files {
             "rate-limited",
             "Other files are being uploaded. Wait for one to finish and try again.",
           );
-        this.status.stage = "reading";
-        this.status.size = 0;
+        this.status = { ...this.fresh(), stage: "reading", name: this.table.name, fileName: "" };
         this.exists = true;
         this.removed = true;
         return ok({ ...this.status });
@@ -159,17 +161,8 @@ class Files {
       )
         return refuse(429, "rate-limited", "Finish or cancel an upload.");
       const row: UploadStatus = {
-        ...this.status,
-        id: newId(),
-        stage: "sending",
-        received: 0,
-        parts: [],
-        target: null,
-        choices: {},
+        ...this.fresh(),
         name: sent.fileName.replace(/\.csv$/i, ""),
-        rows: 0,
-        table: null,
-        error: null,
       };
       this.status = row;
       this.exists = true;
@@ -323,6 +316,61 @@ it("drops a name on Escape, cancels stale previews, and discards the reservation
   app.unmount();
   await waitFor(() => expect(api.exists).toBe(false));
 });
+it.each(["down", "up"])(
+  "holding and releasing the %s arrow leaves the type and preview alone until a tap",
+  async (direction) => {
+    const api = new Files();
+    const user = userEvent.setup();
+    openApp("/upload", api);
+    await choose();
+    const select = await screen.findByRole("combobox", { name: "Type of City" });
+    await user.click(select);
+    const down = direction === "down";
+    if (!down) {
+      await user.click(await screen.findByRole("option", { name: "Whole number" }));
+      await screen.findByText(/won’t read/);
+      await user.click(select);
+    }
+    const count = down ? 1 : 2;
+    const list = await screen.findByRole("listbox");
+    const viewport = list.querySelector<HTMLElement>(".ui-select__viewport");
+    if (!viewport) throw Error("Missing list");
+    const edge = down ? "Date and time with zone" : "Text";
+    const option = screen.getByRole("option", { name: edge });
+    Object.defineProperties(viewport, {
+      scrollHeight: { value: 396 },
+      clientHeight: { value: 308 },
+    });
+    Object.defineProperty(
+      screen.getByRole("option", { name: down ? "Text" : "Whole number" }),
+      "offsetHeight",
+      { value: 44 },
+    );
+    viewport.scrollTop = down ? 0 : 88;
+    fireEvent.scroll(viewport);
+    const arrow = list.querySelector(".ui-select__scroll");
+    if (!arrow) throw Error("Missing arrow");
+    const touch = { pointerId: 3, pointerType: "touch" };
+    fireEvent.pointerDown(arrow, touch);
+    await waitFor(() =>
+      expect(down ? viewport.scrollTop >= 88 : viewport.scrollTop <= 0).toBe(true),
+    );
+    fireEvent.scroll(viewport);
+    expect(arrow.isConnected).toBe(false);
+    fireEvent.pointerUp(option, touch);
+    fireEvent.click(option, { detail: 1 });
+    expect.soft(select.textContent).toBe(down ? "Text" : "Whole number");
+    expect.soft(api.wire.callsTo("POST", /preview$/)).toHaveLength(count);
+    expect(list.isConnected).toBe(true);
+    const next = screen.getByRole("option", { name: edge });
+    fireEvent.pointerDown(next, { ...touch, pointerId: 4 });
+    fireEvent.pointerUp(next, { ...touch, pointerId: 4 });
+    fireEvent.click(next, { detail: 1 });
+    await waitFor(() => expect(api.wire.callsTo("POST", /preview$/)).toHaveLength(count + 1));
+    expect(select.textContent).toBe(edge);
+  },
+);
+
 it("requires explicit consent for missing values and sends the chosen reading once", async () => {
   const api = new Files();
   const user = userEvent.setup();
@@ -469,6 +517,36 @@ it("refuses stale starts and keeps completed files through discard", () => {
   api.status.stage = "done";
   api.answer({ path: root + "/" + api.status.id, method: "DELETE", body: undefined });
   expect(api.exists).toBe(true);
+});
+
+it("gives a removal its own receipt while another file is ready", async () => {
+  const api = new Files();
+  const file = new Blob(["Region\nNorth"]);
+  const started = await api.fetch(root, {
+    method: "POST",
+    body: JSON.stringify({ fileName: "Rows.csv", size: file.size }),
+  });
+  const { id } = uploadRoutes.begin.response.parse(await started.json());
+  const path = `${root}/${id}`;
+  await api.fetch(`${path}/parts/0`, { method: "PUT", body: file });
+  const ready = await api.fetch(`${path}/finish`, { method: "POST", body: "{}" });
+  const before = uploadRoutes.finish.response.parse(await ready.json());
+  expect(before.stage).toBe("ready");
+  const removal = await api.fetch(tablePath + api.table.id, {
+    method: "DELETE",
+    body: JSON.stringify({ revision: api.table.revision, impact }),
+  });
+  const receipt = uploadRoutes.remove.response.parse(await removal.json());
+  expect.soft(receipt.id).not.toBe(id);
+  expect.soft(receipt).toMatchObject({
+    stage: "reading",
+    size: 0,
+    received: 0,
+    parts: [],
+    name: api.table.name,
+    fileName: "",
+  });
+  expect(await (await api.fetch(path)).json()).toEqual(before);
 });
 
 it("removes only the revision and uses the sender confirmed", async () => {
@@ -695,11 +773,23 @@ it.each([true, false])(
           references: manager ? ["L0000001", "L0000002"] : [],
           broken: none,
           filters: none,
-          uncertain: none,
-          columns: { shown: ["qty"], private: ["note"], gone: ["city"] },
+          uncertain: { count: 1, references: manager ? ["L0000002"] : [] },
+          direct: { count: 1, references: manager ? ["L0000001"] : [] },
+          exposures: manager
+            ? [{ reference: "L0000001", field: "qty", outputs: ["routes__qty"] }]
+            : [],
+          columns: {
+            shown: ["qty"],
+            choices: ["region"],
+            possible: ["place"],
+            private: ["note"],
+            gone: ["city"],
+          },
           atRisk: { count: 1, references: manager ? ["L0000001"] : [] },
           fewer: none,
         },
+        readers: manager ? { names: ["Counts"], others: 0 } : { names: [], others: 1 },
+        others: manager ? 0 : 3,
         possibleSql: manager ? { names, others: 0 } : { names: [], others: 8 },
       },
     };
@@ -707,17 +797,29 @@ it.each([true, false])(
     await user.click(await button("Replace rows"));
     await choose();
     await screen.findByText(/administrators, Planning, and anyone with one of 2 public links/);
-    const notice = await screen.findByText(/8 SQL questions may read this table/);
-    expect(notice.textContent?.includes("L0000001")).toBe(manager);
-    expect(notice.textContent?.includes("An administrator can tell you which")).toBe(!manager);
-    expect(notice.textContent).toMatch(/Links will show.*qty/);
-    expect(notice.textContent).toMatch(/note stays private/);
-    expect(notice.textContent).toMatch(/Links will lose.*city/);
-    expect(notice.textContent).toMatch(/SQL may stop working/);
-    expect(notice.textContent).not.toContain("SQL 1");
+    const notice = await screen.findByText(/note stays private/);
+    expect.soft(notice.textContent?.includes("L0000001")).toBe(manager);
+    expect
+      .soft(notice.textContent)
+      .not.toMatch(/administrator can tell you|Hidden uses|other uses are hidden|2 public links/i);
+    expect.soft(notice.textContent).toMatch(/Links will show values from qty.*different column/);
+    expect.soft(notice.textContent).toContain("Visitors can see values from region in a filter.");
+    expect.soft(notice.textContent).toContain("Links may show values from place");
+    expect.soft(notice.textContent).toMatch(/Links will lose.*city/);
+    expect.soft(notice.textContent).toMatch(/SQL may stop answering/);
+    expect.soft(notice.textContent).toContain("Questions and cards that read or name this table");
+    expect
+      .soft(notice.textContent)
+      .toContain("Questions and cards that may read it through SQL · 8");
+    expect.soft(notice.textContent).not.toContain("SQL 1");
+    await user.click(await button("Show all"));
     if (manager) {
-      await user.click(await button("Show all"));
       expect(notice.textContent).toContain("SQL 8");
+      expect(notice.textContent).toContain("L0000001 shows qty as routes__qty");
+    } else {
+      expect(notice.textContent).not.toMatch(/routes__qty|L000000|SQL 1/);
+      expect(notice.textContent).toContain("Hidden questions and cards · 1");
+      expect(notice.textContent).toContain("Other affected uses · 3");
     }
   },
 );

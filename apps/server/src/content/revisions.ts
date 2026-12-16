@@ -14,6 +14,7 @@ import { unseen } from "../access/checker.ts";
 import { inIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { writeDepths } from "../db/question-reads.ts";
+import { knownColumns } from "../db/result-columns.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, revisions } from "../db/schema.ts";
 import type { Services } from "../services.ts";
 import { queueHistoryPrune } from "./history.ts";
@@ -39,7 +40,7 @@ export function questionSnapshot(row: QuestionRow): QuestionSnapshot {
     dashboardId: row.dashboardId,
     query: row.query,
     visualization: row.visualization,
-    resultColumns: row.resultColumns,
+    resultColumns: knownColumns(row.resultColumns),
     archived: row.archivedAt !== null,
   });
 }

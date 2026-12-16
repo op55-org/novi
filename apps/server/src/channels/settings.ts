@@ -66,12 +66,11 @@ export async function messagePlace(services: Services, signal?: AbortSignal) {
   for (;;) {
     signal?.throwIfAborted();
     try {
-      await takeAttempt(
+      return await takeAttempt(
         services,
         { name: "outgoing-message", max: REPORT_LIMITS.perMinute, windowMs: 60000 },
         "installation",
       );
-      return;
     } catch (e) {
       if (e instanceof NoviError && e.code === "rate-limited") {
         if (signal) {

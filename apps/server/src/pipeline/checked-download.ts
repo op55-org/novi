@@ -23,15 +23,23 @@ export async function checkedDownload(
   verify: () => Promise<void>,
   secrets: SecretBox,
   maxRows: number,
+  maxBytes: number,
   checkpoint: () => void,
 ) {
+  const gib = maxBytes / 2 ** 30;
+  const limit = Number.isInteger(gib) ? `${gib} GiB` : `${maxBytes} bytes`;
+  const tooLarge = () =>
+    new NoviError(
+      "query-too-large",
+      `This download exceeds the limit of ${limit} for checking its columns. Choose fewer rows or columns.`,
+    );
   const rows = handle.batches[Symbol.asyncIterator]();
   const id = randomUUID();
   const path = join(tmpdir(), `novi-download-${id}`);
   const binding = (i: number) => ({ entity: "download", id, field: String(i) });
   let file: FileHandle | undefined;
   const sizes: number[] = [];
-  let end: RunEnd = { complete: false, cut: "stopped" };
+  let end: RunEnd;
   try {
     const opened = await open(path, "wx+", 0o600).catch(() => {
       throw unavailable();
@@ -41,22 +49,35 @@ export async function checkedDownload(
       throw unavailable();
     });
     let count = 0;
-    while (count < maxRows) {
+    let bytes = 0;
+    // The driver is asked for one extra row. A batch ending exactly at
+    // the cap still needs its next step to tell a complete file from a cut.
+    for (;;) {
       checkpoint();
       const step = await rows.next();
       if (step.done) {
         end = step.value;
+        if (!end.complete && end.cut === "bytes") throw tooLarge();
         break;
       }
       const batch = step.value.slice(0, maxRows - count);
-      count += batch.length;
-      const sealed = secrets.sealBytes(serialize(batch), binding(sizes.length));
-      await opened.writeFile(sealed).catch(() => {
-        throw unavailable();
-      });
-      sizes.push(sealed.length);
+      if (batch.length) {
+        count += batch.length;
+        const sealed = secrets.sealBytes(serialize(batch), binding(sizes.length));
+        // The driver's estimate excludes serialization and sealing overhead.
+        bytes += sealed.length;
+        if (bytes > maxBytes) throw tooLarge();
+        await opened.writeFile(sealed).catch(() => {
+          throw unavailable();
+        });
+        sizes.push(sealed.length);
+      }
+      if (step.value.length > batch.length) {
+        await rows.return?.();
+        end = { complete: false, cut: "rows" };
+        break;
+      }
     }
-    if (count >= maxRows) await rows.return?.();
     await verify();
     async function* replay(): AsyncGenerator<DriverValue[][], RunEnd> {
       let offset = 0;
@@ -65,7 +86,11 @@ export async function checkedDownload(
         const sealed = Buffer.allocUnsafe(size);
         let read = 0;
         while (read < size) {
-          const { bytesRead } = await opened.read(sealed, read, size - read, offset + read);
+          const { bytesRead } = await opened
+            .read(sealed, read, size - read, offset + read)
+            .catch(() => {
+              throw unavailable();
+            });
           if (!bytesRead) throw unavailable();
           read += bytesRead;
         }
@@ -76,9 +101,7 @@ export async function checkedDownload(
     }
     return {
       handle: { ...handle, batches: replay() },
-      close: () => {
-        void opened.close().catch(() => undefined);
-      },
+      close: () => opened.close(),
     };
   } catch (error) {
     await rows.return?.().catch(() => undefined);

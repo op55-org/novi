@@ -1,5 +1,6 @@
 import type {
   BaseType,
+  FieldOrigin,
   Join,
   KeyTypes,
   NativeSyntax,
@@ -517,10 +518,24 @@ export interface TimeDialect {
 export interface Dialect extends RenderTarget {
   /** Exhaustive groups of stored types the engine can match exactly. */
   keyTypes: KeyTypes;
+  /** Additional proof of the live column types, where the engine can still use a key index. */
+  keyGuard?: (
+    left: Sql,
+    right: Sql,
+    field: { baseType: BaseType; databaseType: string | null },
+    key: { baseType: BaseType; databaseType: string | null },
+    origin?: FieldOrigin,
+  ) => Sql | undefined;
   /** An exact comparison that keeps an implicit conversion off the target key. */
-  keyEquality?: (left: Sql, right: Sql, field: BaseType, key: BaseType) => Sql | undefined;
+  keyEquality?: (
+    left: Sql,
+    right: Sql,
+    field: BaseType,
+    key: BaseType,
+    sourceZone: string,
+  ) => Sql | undefined;
   /** Exact equality where the order by bytes is unnecessary or unavailable. */
-  keyText?: (field: Sql, key: Sql) => Sql;
+  keyText?: (field: Sql, key: Sql, fieldType: string, keyType: string) => Sql;
   /** Its id, as drivers name it (`postgres`, `sqlite`). */
   id: string;
   displayName: string;
@@ -805,8 +820,14 @@ export interface NativeColumns {
   reference: "qualified" | "unqualified";
   /** Database type changes known to preserve how this dialect computes and decodes this kind. */
   compatible?: (type: BaseType, before: string, after: string) => boolean;
-  /** Validate a dynamically typed output at each read when a description cannot give its kind. */
-  checkValue?: (value: Sql, type: BaseType, source: number, index: number) => Sql;
+  /** Validate a dynamic output at each read where its declaration cannot guarantee its kind. */
+  checkValue?: (
+    value: Sql,
+    type: BaseType,
+    source: number,
+    index: number,
+    databaseType?: string,
+  ) => Sql;
   /** Names with the same key cannot be told apart, even quoted. */
   key(name: string): string;
   /** Names the engine might invent while making a subquery's names unique. */
@@ -818,7 +839,7 @@ export interface NativeColumns {
   /** Whether a column list can safely rename these outputs by position. */
   canPosition?: (names: string[]) => boolean;
   /** One statement giving the original names in order without reading any rows. */
-  describe(text: Sql, dialect: Dialect): RenderedSql & { describeOnly?: true };
+  describe(text: Sql, dialect: Dialect, alias: Sql): RenderedSql & { describeOnly?: true };
 }
 
 /** How the values of one kind of date-and-time type a driver reports read (`Dialect.nativeTimes`). */

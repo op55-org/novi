@@ -6,6 +6,7 @@ import {
   fieldEditSchema,
   fieldRefSchema,
   fieldSchema,
+  fieldStateSchema,
   fieldVisibilitySchema,
   type RelationInfo,
   type TableWithFields,
@@ -216,6 +217,7 @@ export const metadataRoutes = {
     access: "admin",
     params: idParamsSchema,
     body: z.strictObject({
+      expected: fieldStateSchema,
       displayName: placeNameSchema("The field's name").optional(),
       description: descriptionSchema.optional(),
       semanticType: semanticTypeSchema.nullable().optional(),

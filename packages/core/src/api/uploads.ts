@@ -88,6 +88,15 @@ export const impactSchema = z.strictObject({
       filters: addresses,
       uncertain: addresses,
       fewer: addresses.optional(),
+      exposures: z
+        .array(
+          z.strictObject({
+            reference: z.string(),
+            field: z.string(),
+            outputs: z.array(z.string()),
+          }),
+        )
+        .optional(),
       losses: z
         .array(z.strictObject({ reference: z.string(), columns: z.array(z.string()) }))
         .optional(),
@@ -96,6 +105,7 @@ export const impactSchema = z.strictObject({
       columns: z
         .strictObject({
           shown: z.array(z.string()),
+          choices: z.array(z.string()).optional(),
           private: z.array(z.string()),
           gone: z.array(z.string()),
           possible: z.array(z.string()).optional(),

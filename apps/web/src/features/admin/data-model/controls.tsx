@@ -1,8 +1,11 @@
+import { FIELD_EDITS, type FieldState } from "@novi/core";
+import { databaseName } from "@novi/query";
 import { RotateCcw } from "lucide-react";
 import { useId, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import { Button, InlineTextField, LinkButton, Spinner } from "../../../ui/index.ts";
 import { type PendingSave, useModelSaves } from "./saves.tsx";
+import { meaningLabel, storageChoices, visibilityChoices } from "./words.ts";
 
 /**
  * The controls of the data model screen: text edited in place, the mark of
@@ -55,7 +58,9 @@ export function InlineText({
   describedBy,
   maxLength,
 }: InlineTextProps) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<{ text: string; save: typeof onSave; start: string } | null>(
+    null,
+  );
   const [refused, setRefused] = useState<string | null>(null);
   const errorId = useId();
   const shown = textOf(value, pending);
@@ -65,17 +70,17 @@ export function InlineText({
   const save = (typed: string) => {
     setDraft(null);
     const text = typed.trim();
-    if (text === shown.trim() && !failed) {
+    if (text === (draft?.start ?? shown).trim() && !failed) {
       setRefused(null);
       return;
     }
     if (text === "" && requiredMessage) {
-      setDraft(typed);
+      setDraft({ text: typed, save: draft?.save ?? onSave, start: draft?.start ?? shown });
       setRefused(requiredMessage);
       return;
     }
     setRefused(null);
-    onSave(text);
+    (draft?.save ?? onSave)(text);
   };
 
   const invalid = refused !== null || failed;
@@ -83,7 +88,7 @@ export function InlineText({
     <div className="dm-inline" data-look={look}>
       <div className="dm-inline__control">
         <InlineTextField
-          value={draft ?? shown}
+          value={draft?.text ?? shown}
           aria-label={label}
           aria-describedby={
             [invalid ? errorId : null, describedBy].filter(Boolean).join(" ") || undefined
@@ -95,7 +100,9 @@ export function InlineText({
           multiline={multiline}
           autoComplete={multiline ? undefined : "off"}
           spellCheck={multiline ? undefined : look === "text"}
-          onChange={setDraft}
+          onChange={(text) =>
+            setDraft({ text, save: draft?.save ?? onSave, start: draft?.start ?? shown })
+          }
           onSave={save}
           onDrop={() => {
             setDraft(null);
@@ -150,6 +157,32 @@ export function EditedMark({ edited, what, busy = false, onPutBack }: EditedMark
   );
 }
 
+/** Show only the saved properties that differ from the draft's starting point. */
+function savedValues(before: FieldState, current: FieldState): string {
+  const key = current.foreignKey;
+  const text = {
+    displayName: current.displayName,
+    description: current.description ?? t("No description"),
+    visibility: visibilityChoices().find((option) => option.value === current.visibility)?.label,
+    semanticType: meaningLabel(current.semanticType),
+    temporalStorage: current.temporalStorage
+      ? storageChoices()[current.temporalStorage].label
+      : t("No time setting"),
+    foreignKey: key
+      ? `${databaseName({ schema: key.schema, name: key.table })} → ${key.column}`
+      : t("No link"),
+    display: current.display ? JSON.stringify(current.display) : t("Default format"),
+  };
+  const values = FIELD_EDITS.filter(
+    (k) =>
+      JSON.stringify(before[k]) !== JSON.stringify(current[k]) ||
+      before.edited?.includes(k) !== current.edited?.includes(k),
+  ).map((k) => text[k]);
+  if (!values.length || before.databaseType !== current.databaseType)
+    values.push(current.databaseType);
+  return t("Saved now — {values}", { values: values.join(" · ") });
+}
+
 /** Why a change was not saved, with a way to try again or keep what was saved. */
 export function SaveError({ save, id }: { save: PendingSave | undefined; id?: string }) {
   const saves = useModelSaves();
@@ -159,8 +192,11 @@ export function SaveError({ save, id }: { save: PendingSave | undefined; id?: st
     <div className="dm-error" role="alert" id={id}>
       <span>
         {error instanceof Error ? error.message : t("Novi could not save this.")}{" "}
+        {save.current && save.target.kind === "field"
+          ? savedValues(save.target.expected, save.current)
+          : null}{" "}
         <Button size="compact" variant="quiet" onClick={() => saves.retry(save)}>
-          {t("Try again")}
+          {save.current ? t("Save my change") : t("Try again")}
         </Button>
         <Button size="compact" variant="quiet" onClick={() => saves.discard(save)}>
           {t("Keep what was saved")}

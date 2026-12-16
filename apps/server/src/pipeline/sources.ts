@@ -12,6 +12,7 @@ import {
 import { eq } from "drizzle-orm";
 import type { QuestionRow } from "../content/items.ts";
 import { MAX_DEPTH } from "../db/question-reads.ts";
+import { knownColumns } from "../db/result-columns.ts";
 import { dataSources } from "../db/schema.ts";
 import { inspectAccess, lowestLevel } from "./authorize.ts";
 import type {
@@ -61,7 +62,7 @@ export const MAX_TABLE_READS = 256;
 /** What a resolved query reads directly. */
 export interface Reads {
   /** Tables: its source, its joins, and those reached through foreign keys, once per read, each with its data source. */
-  tables: SourceTableRef[];
+  tables: (SourceTableRef & { link?: true })[];
   /** Saved questions it reads as a source or joins, once per read. */
   questions: string[];
   /** Whether everything it names was found; when not, what it reads cannot be decided. */
@@ -158,10 +159,18 @@ export async function resolveSources(
     for (const id of ids) {
       if (sources.has(id)) continue;
       const [row] = await scope.db
-        .select({ id: dataSources.id, name: dataSources.name, engine: dataSources.engine })
+        .select({
+          id: dataSources.id,
+          name: dataSources.name,
+          engine: dataSources.engine,
+          settingsVersion: dataSources.settingsVersion,
+          metadataGeneration: dataSources.metadataGeneration,
+          grantsRevision: dataSources.grantsRevision,
+        })
         .from(dataSources)
         .where(eq(dataSources.id, id));
       if (row === undefined) continue;
+      await scope.checker.report?.access?.source(scope.checker, row);
       sources.set(id, {
         ...row,
         metadata: scope.metadata(id),
@@ -203,6 +212,7 @@ export async function resolveSources(
         details: { questionId: row.id },
       });
     }
+    scope.checker.report?.access?.question(row.id, row.revision);
     visiting.add(id);
     let height = 0;
     for (const child of questionsRead(row.query)) {
@@ -266,6 +276,7 @@ export async function resolveSources(
   }
   for (const table of reads.tables) read.add(table.datasourceId);
   for (const id of [...sources.keys()]) if (!read.has(id)) sources.delete(id);
+  scope.checker.report?.access?.requireSources(read);
 
   const graph: SourceGraph = {
     datasourceId,
@@ -348,7 +359,7 @@ async function resolveNode(
       row,
       combined: false,
       resolved: null,
-      columns: row.resultColumns,
+      columns: knownColumns(row.resultColumns),
       reads: { tables: [], questions: [], bound: true },
     };
   }
@@ -391,12 +402,17 @@ export function readsOf(resolved: ResolvedQuery, datasourceId: string): Reads {
   // A failed link still names its table in a diagnostic. Never expose it
   // to a reader who could not follow that link if it worked.
   for (const target of resolved.refusedTargets ?? [])
-    reads.tables.push({ datasourceId, schema: target.schema, table: target.name });
+    reads.tables.push({ link: true, datasourceId, schema: target.schema, table: target.name });
   for (const stage of resolved.stages) {
     for (const join of stage.joins) add(join.source);
     // Keys are followed from the query's own source, to a table of that source.
     for (const via of stage.via) {
-      reads.tables.push({ datasourceId, schema: via.table.schema, table: via.table.table });
+      reads.tables.push({
+        link: true,
+        datasourceId,
+        schema: via.table.schema,
+        table: via.table.table,
+      });
     }
   }
   return reads;

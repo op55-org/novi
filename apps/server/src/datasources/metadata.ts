@@ -4,9 +4,13 @@ import {
   type FieldDisplay,
   type FieldEdit,
   type FieldRef,
+  type FieldState,
   type FieldVisibility,
   fieldEditSchema,
+  fieldStateSchema,
+  jsonSchema,
   NoviError,
+  sameFieldState,
   type TableAccess,
   type TableEdit,
   type TableMetadata,
@@ -29,7 +33,7 @@ import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { describeField } from "./field.ts";
-import { keyColumn, keyIssues, sourceKeyTypes } from "./keys.ts";
+import { keyColumn, keyIssues, sourceKeyTypes, storedKeys } from "./keys.ts";
 import { humanize, inferSemanticType } from "./naming.ts";
 
 /**
@@ -335,35 +339,16 @@ export async function tablesWithFields(
     services.db,
     visible.map((entry) => entry.row.id),
   );
-  // The tables their foreign keys name, and which of those the subject may see.
-  const targets = new Set<string>();
-  for (const list of byTable.values()) {
-    for (const field of list) {
-      const reference = describeField(field).foreignKey;
-      if (reference) targets.add(JSON.stringify([reference.schema, reference.table]));
+  // A vanished column is as unavailable to a reader as a missing
+  // table. An administrator still sees the reference to repair it.
+  const seen = new Set<string>();
+  if (!checker.isAdmin && [...byTable.values()].some((list) => list.some((f) => f.foreignKey))) {
+    const ids = visible.map(({ row }) => row.id);
+    for (const { field, target, column } of await storedKeys(services.db, datasourceId, { ids })) {
+      if (!target || !column || !(await seenAccess(checker, { ...target, datasourceId }))) continue;
+      const ref = describeField(field).foreignKey;
+      if (ref) seen.add(JSON.stringify([ref.schema, ref.table, ref.column]));
     }
-  }
-  const named =
-    targets.size === 0
-      ? []
-      : await services.db
-          .select()
-          .from(tables)
-          .where(
-            and(
-              eq(tables.datasourceId, datasourceId),
-              eq(tables.active, true),
-              inTexts(
-                tables.name,
-                [...targets].map((key) => (JSON.parse(key) as [string | null, string])[1]),
-              ),
-            ),
-          );
-  // Administrators can mend a saved reference even after its table disappears.
-  const seen = new Set<string>(checker.isAdmin ? targets : []);
-  for (const row of named) {
-    const key = JSON.stringify([row.schema, row.name]);
-    if (targets.has(key) && (await seenAccess(checker, row))) seen.add(key);
   }
   const order = new Map<string, number>(ids.map((id, index) => [id, index]));
   names.forEach((name, index) => {
@@ -377,7 +362,7 @@ export async function tablesWithFields(
     .map(({ row, access }) =>
       shownTo(
         describeTable(row, byTable.get(row.id) ?? [], access, checker, services.secrets),
-        seen,
+        checker.isAdmin ? undefined : seen,
       ),
     );
 }
@@ -398,7 +383,7 @@ function namedIn(names: readonly TableName[]) {
 
 /** One active table the subject may see, with its fields. */
 export async function tableWithFields(
-  services: Pick<Services, "db" | "secrets">,
+  services: Pick<Services, "db" | "secrets" | "engines">,
   checker: AccessChecker,
   tableId: string,
 ): Promise<TableMetadata> {
@@ -411,6 +396,10 @@ export async function tableWithFields(
   if (!row || !(await checker.hasAnyDataAccess(row.datasourceId))) throw unseenTable();
   const [table] = await tablesWithFields(services, checker, row.datasourceId, { ids: [tableId] });
   if (!table) throw unseenTable();
+  if (table.fields.some((field) => field.foreignKey)) {
+    const issues = await keyIssues(services, checker, row.datasourceId, [tableId]);
+    table.keyIssues = issues.get(tableId);
+  }
   return table;
 }
 
@@ -419,13 +408,15 @@ export async function tableWithFields(
  * see is left out, so it does not name that table. (What all its rows tell
  * is left out where their rows are limited, by `describeTable`.)
  */
-function shownTo(table: TableMetadata, visible: ReadonlySet<string>): TableMetadata {
+function shownTo(table: TableMetadata, visible: ReadonlySet<string> | undefined): TableMetadata {
+  if (!visible) return table;
   return {
     ...table,
     fields: table.fields.map((field) => {
       const reference = field.foreignKey;
       const hidden =
-        reference !== null && !visible.has(JSON.stringify([reference.schema, reference.table]));
+        reference !== null &&
+        !visible.has(JSON.stringify([reference.schema, reference.table, reference.column]));
       return hidden ? { ...field, foreignKey: null } : field;
     }),
   };
@@ -667,6 +658,7 @@ export async function updateField(
   input: {
     displayName?: string;
     description?: string | null;
+    expected: FieldState;
     semanticType?: string | null;
     visibility?: FieldVisibility;
     display?: FieldDisplay | null;
@@ -675,7 +667,7 @@ export async function updateField(
     reset?: FieldEdit[];
   },
 ): Promise<Field> {
-  const { reset = [], ...changes } = input;
+  const { expected, reset = [], ...changes } = input;
   const { foreignKey, ...rest } = changes;
   const changed = Object.keys(changes);
   // Read under the source's lock, so neither a sync nor another edit committed meanwhile is undone.
@@ -690,6 +682,13 @@ export async function updateField(
     }
     const [current] = await tx.select().from(fields).where(eq(fields.id, id));
     if (!current?.active) throw new NoviError("not-found", "There is no such field.");
+    const state = fieldStateSchema.parse(describeFieldForAdmin(current));
+    if (!sameFieldState(expected, state))
+      throw new NoviError(
+        "conflict",
+        "This field changed. Check the saved values before saving again.",
+        { details: { current: jsonSchema.parse(state) } },
+      );
     if (foreignKey) await requireKeyTarget(tx, owner.datasourceId, current, foreignKey, services);
     const edited = nextEdits(current.edited, changed, reset);
     const [updated] = await tx

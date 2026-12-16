@@ -21,7 +21,13 @@ import {
   typeFamily,
   valueAt,
 } from "@novi/core";
-import { type Listing, type ParameterWiring, parameterFilter } from "@novi/query";
+import {
+  choiceSource,
+  type Listing,
+  listsTargets,
+  type ParameterWiring,
+  parameterFilter,
+} from "@novi/query";
 import { and, eq, isNull } from "drizzle-orm";
 import { dataAllows } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
@@ -393,16 +399,14 @@ interface ListPlan {
 
 /** How one wire of a card is listed, or null when it lists nothing. */
 function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
-  const { question, parameter, target, search, wanted } = wire;
-  const query = question.query;
-  if (target.type === "tag") {
-    if (query.type !== "native") return null;
-    const tag = query.tags.find((candidate) => candidate.name === target.name);
-    if (tag?.kind !== "field-filter" || tag.field === undefined) return null;
-    const table = { schema: tag.field.schema, name: tag.field.table };
-    const column = tag.field.column;
+  const { question, parameter, search, wanted } = wire;
+  const choice = choiceSource(question.query, wire.target);
+  if (!choice) return null;
+  if (choice.type === "field") {
+    const { schema, table: name, column, datasourceId } = choice.field;
+    const table = { schema, name };
     const values = distinctValuesQuery(
-      query.datasourceId,
+      datasourceId,
       table,
       col(column),
       searchFilter(col(column), null, search),
@@ -410,7 +414,7 @@ function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
     return {
       key: JSON.stringify(values),
       list: async (time) =>
-        (await fromProfileOf(env, query.datasourceId, table, column, "view", search)) ??
+        (await fromProfileOf(env, datasourceId, table, column, "view", search)) ??
         listByRunning(
           time,
           { kind: "parameter-values", origin: "saved", dashboardId: wire.dashboardId },
@@ -419,7 +423,7 @@ function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
         ),
     };
   }
-  if (query.type !== "structured") return null;
+  const { query, target } = choice;
   if (query.stages[target.stage] === undefined) {
     return {
       key: JSON.stringify([question.id, parameter.id, target.stage]),
@@ -597,8 +601,7 @@ async function planValues(
       truncated: matching.length > wanted,
     };
   }
-  if (parameter.values?.source !== "targets") return nothing;
-  if (parameter.type === "date" || parameter.type === "date-range") return nothing;
+  if (!listsTargets(parameter)) return nothing;
 
   // Its own value does not narrow its choices.
   const values = Object.fromEntries(Object.entries(others).filter(([id]) => id !== parameterId));

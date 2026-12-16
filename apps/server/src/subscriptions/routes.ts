@@ -1,12 +1,12 @@
 import { NoviError, newId, nextOccurrence, REPORT_LIMITS, subscriptionRoutes } from "@novi/core";
 import { and, eq, gt, ilike, sql } from "drizzle-orm";
 import type { Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import { deliveryAccess, maySubscribe, nameable } from "../access/subscriptions.ts";
 import type { Executor } from "../db/database.ts";
 import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
 import { channelConfigs, groups, subscriptionStops, subscriptions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
+import { bodyForm, checkBodyLength } from "../http/body.ts";
 import type { AppEnv, Router } from "../http/router.ts";
 import { addressKey, takeAttempt } from "../identity/rate-limit.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -22,7 +22,7 @@ import {
   validateSpec,
 } from "./items.ts";
 import { listSubscriptions, targetItem } from "./list.ts";
-import { queueSending } from "./schedule.ts";
+import { creatingSchedule, queueSending } from "./schedule.ts";
 
 const missing = () =>
   new NoviError("not-found", "This subscription is unavailable. Check your account.");
@@ -78,13 +78,7 @@ async function byLink(
 ) {
   return transaction(services.db, async (db) => {
     const access = await deliveryAccess(db, token, subject, undo);
-    const [row] = await db
-      .select()
-      .from(subscriptions)
-      .where(eq(subscriptions.id, access.row.subscriptionId))
-      .for("update");
-    if (!row) throw missing();
-    if (!(await recipients(db, row.spec, undefined, access.row.userId)).length) throw missing();
+    const row = access.row.subscription;
     await optOut(services, db, row, access.row.userId, undo);
     return { name: row.spec.item.kind, canUndo: access.canUndo };
   });
@@ -92,11 +86,15 @@ async function byLink(
 
 /** Mail clients send a form without a session or origin. Only the bearer grants this single operation. */
 export function mountOneClick(app: Hono<AppEnv>, services: Services) {
-  app.post("/unsubscribe", bodyLimit({ maxSize: 4096 }), async (c) => {
+  const limit = 4096;
+  app.post("/unsubscribe", async (c) => {
+    checkBodyLength(c.req.raw, limit);
     await limitStops(services, c.get("request").ipAddress);
     const token = c.req.query("token");
     if (token?.length !== 43) throw missing();
-    const fields = await c.req.formData().catch(() => null);
+    // Check the bearer before waiting for a form, then again in the transaction.
+    await deliveryAccess(services.db, token, null, false);
+    const fields = await bodyForm(c, limit);
     if (fields?.get("List-Unsubscribe") !== "One-Click") throw missing();
     await byLink(services, token, null, false);
     return c.body(null, 204);
@@ -231,6 +229,7 @@ export function registerSubscriptions(router: Router, services: Services) {
           throw missing();
         checkRevision(before, edit.revision);
       } else {
+        await creatingSchedule(tx);
         await tx
           .select({ id: users.id })
           .from(users)

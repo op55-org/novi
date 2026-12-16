@@ -18,7 +18,7 @@ import {
   turnOnAgents,
 } from "./support/agents.ts";
 import { buildSampleWorld, type SampleWorld } from "./support/sample-world.ts";
-import { listedTables } from "./support/tables.ts";
+import { listedTables, readField } from "./support/tables.ts";
 
 /**
  * What results hold. With metadata only (the default), no rows leave
@@ -88,7 +88,11 @@ beforeAll(async () => {
   });
   await admin.ok(metadataRoutes.updateField, {
     params: { id: world.ids.fields["orders.status"] ?? "" },
-    body: { description: `Status. ${HOSTILE}`, displayName: `Status ${HOSTILE}` },
+    body: {
+      expected: await readField(admin, world.ids.source, world.ids.fields["orders.status"] ?? ""),
+      description: `Status. ${HOSTILE}`,
+      displayName: `Status ${HOSTILE}`,
+    },
   });
 
   const collection = await admin.ok(collectionRoutes.create, {

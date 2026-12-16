@@ -17,6 +17,7 @@ import {
 } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { changePerson, type TestClient } from "./support/server.ts";
+import { readField } from "./support/tables.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 let world: World;
@@ -321,8 +322,11 @@ it("identifies only the access that decides this person's answer", async () => {
   const table = await admin.ok(metadataRoutes.table, { params: { id: ids.orders } });
   const field = table.fields.find((field) => field.name === "region");
   if (!field) throw new Error("Orders needs its region");
-  const setField = (visibility: "hidden" | "visible") =>
-    admin.ok(metadataRoutes.updateField, { params: { id: field.id }, body: { visibility } });
+  const setField = async (visibility: "hidden" | "visible") =>
+    admin.ok(metadataRoutes.updateField, {
+      params: { id: field.id },
+      body: { expected: await readField(admin, ids.source, field.id), visibility },
+    });
   const everyone = original.grants.filter((grant) => grant.groupId !== ids.sales);
   const limited: DataGrant[] = [
     ...original.grants,

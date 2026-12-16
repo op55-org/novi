@@ -321,7 +321,7 @@ async function walk(viewport) {
   assert.equal(await page.locator(".sharing__summary details[open]").count(), 0);
   await queries.first().locator("summary").click();
   assert.equal(await queries.locator("strong").count(), 6);
-  assert.match(await queries.innerText(), /orders/i);
+  assert.match((await queries.allInnerTexts()).join("\n"), /orders/i);
   await shot(page, "review");
   await button(page, "Make public link").click();
   await button(page, "Copy").waitFor();
@@ -504,9 +504,16 @@ async function walk(viewport) {
   assert.ok((await takeover.textContent()).includes(reference));
   const contents = takeover.locator("details").filter({ hasText: "What this link shows" });
   await contents.locator("summary").click();
-  assert.match(await contents.innerText(), /Go · https:\/\/example.com/);
-  assert.match(await contents.innerText(), /Orders by month/);
-  assert.match(await contents.innerText(), /select count\(\*\) as order_count from orders/);
+  const visibleContents = (await contents.allInnerTexts()).join("\n");
+  assert.match(visibleContents, /Go · https:\/\/example.com/);
+  assert.match(visibleContents, /Orders by month/);
+  assert.match(visibleContents, /Status · Category or text/);
+  assert.match(
+    visibleContents,
+    /Filters Orders, Revenue, Average order, Orders by month, Revenue by channel/,
+  );
+  assert.match(visibleContents, /Choices from orders\.status/);
+  assert.match(visibleContents, /select count\(\*\) as order_count from orders/);
   await contents.getByText("order_count", { exact: true }).waitFor();
   await shot(page, "takeover");
   await contents.locator("summary").click();
@@ -564,7 +571,7 @@ async function walk(viewport) {
   await button(sqlReview, "Review SQL").click();
   await sqlReview.getByText(/Region · East/).waitFor();
   await sqlReview.getByText("What this link shows").click();
-  assert.match(await sqlReview.innerText(), /select \{\{place\}\} as region/);
+  assert.match((await sqlReview.allInnerTexts()).join("\n"), /select \{\{place\}\} as region/);
   await measure(page, "review-sql");
   await shot(page, "review-sql");
   await button(sqlReview, "Cancel").click();
@@ -582,7 +589,7 @@ async function walk(viewport) {
       assert.doesNotMatch(words, /Only administrators/);
       assert.ok(words.includes(uploadLink.reference));
       assert.match(words, expected);
-      assert.match(words, /Questions and cards that read this table/);
+      assert.match(words, /Questions and cards that read or name this table/);
       await shot(page, "upload-review");
     }
     await button(page, action).click();

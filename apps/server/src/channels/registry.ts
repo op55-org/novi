@@ -10,6 +10,8 @@ export interface DeliveryPerson {
 
 /** Opened for a sending and closed even on cancellation. */
 export interface Sending {
+  /** A fresh encoded-size allowance, charged in reading order until the first omission. */
+  budget?(open: string): (part: Report["parts"][number]) => boolean;
   send(
     target: string,
     delivery: { id: string; report: Report; token: string; origin: string },

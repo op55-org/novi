@@ -13,6 +13,32 @@ import { mysqlFamily } from "./mysql-family.ts";
 export const mysql = mysqlFamily({
   id: "mysql",
   displayName: "MySQL",
+  // Keep both operands in one representation. For UTF-8 the conversion
+  // in keyText is the identity. Do not rely on padding rules alone.
+  keyTypes: [
+    {
+      baseType: "integer",
+      pattern: "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))?",
+      group: "signed",
+    },
+    {
+      baseType: "integer",
+      pattern: "(?:tiny|small|medium|big)?int(?:\\(\\d+\\))? unsigned",
+      group: "unsigned",
+    },
+    {
+      baseType: "decimal",
+      pattern: "decimal\\(\\d+,\\s*\\d+\\)(?: unsigned)?",
+      group: "same",
+      identical: true,
+    },
+    {
+      baseType: "string",
+      pattern: "(?:varchar\\(\\d+\\)|(?:tiny|medium|long)?text) character set utf8mb4 collate \\w+",
+      group: "text",
+      text: true,
+    },
+  ],
   matches: (text, pattern) => sql`REGEXP_LIKE(${text}, ${quoted(pattern)}, 'c')`,
   firstMatch: (text, pattern) => sql`REGEXP_SUBSTR(${text}, ${quoted(pattern)}, 1, 1, 'c')`,
   // DECIMAL holds 65 digits, at most 30 of them after the point.

@@ -11,7 +11,14 @@ import {
   float,
   int,
 } from "./descriptor.ts";
-import { createWith, PARSERS, PG_TYPES, POSTGRES_TIMES, postgresPlan } from "./postgres.ts";
+import {
+  catalogTypes,
+  createWith,
+  PARSERS,
+  PG_TYPES,
+  POSTGRES_TIMES,
+  postgresPlan,
+} from "./postgres.ts";
 import { onPostgres, POSTGRES_SETTINGS, STAND_INS } from "./redshift-stand-ins.ts";
 
 /** Runs `text` with `values`, and gives the rows as arrays read by `PARSERS`. */
@@ -122,10 +129,27 @@ export const REDSHIFT: EngineDescriptor = {
   schema: OWN_SCHEMA,
   instances: [{ name: "redshift", open }],
   keys: {
-    doubles: true,
+    catalog: catalogTypes,
+    spellings: [
+      ["integer", "integer", "int2", "int4", "int8"],
+      ["integer", null, "oid"],
+      ["boolean", "flag", "bool"],
+      ["float", null, "float4", "float8"],
+      [
+        "string",
+        null,
+        "character varying(1024)",
+        "character varying(20)",
+        "character varying",
+        "varchar",
+        "bpchar",
+      ],
+      ["decimal", null, "numeric", "decimal"],
+      ["datetime", "timestamp", "timestamp without time zone"],
+      ["datetime", "timestamptz", "timestamp with time zone"],
+    ],
+    refused: ["string"],
     numbers: "whole",
-    text: (a, b) =>
-      `(COLLATE(${a}, 'case_sensitive') = COLLATE(${b}, 'case_sensitive') AND OCTET_LENGTH(${a}) = OCTET_LENGTH(${b}))`,
   },
   types: {
     integer: "integer",

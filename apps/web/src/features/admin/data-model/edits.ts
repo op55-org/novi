@@ -1,7 +1,7 @@
 import {
   FIELD_EDITS,
-  type Field,
   type FieldEdit,
+  type FieldState,
   type metadataRoutes,
   type RouteInput,
   TABLE_EDITS,
@@ -16,7 +16,10 @@ import {
  */
 
 export type TableChange = NonNullable<RouteInput<typeof metadataRoutes.updateTable>["body"]>;
-export type FieldChange = NonNullable<RouteInput<typeof metadataRoutes.updateField>["body"]>;
+export type FieldChange = Omit<
+  NonNullable<RouteInput<typeof metadataRoutes.updateField>["body"]>,
+  "expected"
+>;
 
 const touches = <K extends string>(change: { reset?: K[] | undefined }, key: K, value: unknown) =>
   value !== undefined || change.reset?.includes(key) === true;
@@ -40,7 +43,7 @@ export function undoTableChange(table: TableMetadata, change: TableChange): Tabl
 }
 
 /** The change that undoes `change` on `field` as it was before it. */
-export function undoFieldChange(field: Field, change: FieldChange): FieldChange {
+export function undoFieldChange(field: FieldState, change: FieldChange): FieldChange {
   const edited = field.edited ?? [];
   const undo: FieldChange = {};
   const reset: FieldEdit[] = [];

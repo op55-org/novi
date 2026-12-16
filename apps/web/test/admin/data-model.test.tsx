@@ -150,7 +150,7 @@ describe("the data model", () => {
     await user.keyboard(" of the order");
     await user.tab();
     await waitFor(() => expect(api.callsTo("PATCH", /fields\//)).toHaveLength(1));
-    expect(api.callsTo("PATCH", /fields\//)[0]?.body).toEqual({
+    expect(api.callsTo("PATCH", /fields\//)[0]?.body).toMatchObject({
       displayName: "Status of the order",
     });
   });
@@ -163,13 +163,13 @@ describe("the data model", () => {
     await user.click(await screen.findByRole("combobox", { name: "Meaning of Status" }));
     await user.click(await screen.findByRole("option", { name: "Email address" }));
     await waitFor(() => expect(api.callsTo("PATCH", /fields\//)).toHaveLength(1));
-    expect(api.callsTo("PATCH", /fields\//)[0]?.body).toEqual({ semanticType: "email" });
+    expect(api.callsTo("PATCH", /fields\//)[0]?.body).toMatchObject({ semanticType: "email" });
     expect(fieldOf(api, source.id, "status")?.edited).toEqual(["semanticType"]);
 
     // It was sync's before, so Undo puts it back to what sync found.
     await user.click(await screen.findByRole("button", { name: "Undo" }));
     await waitFor(() => expect(api.callsTo("PATCH", /fields\//)).toHaveLength(2));
-    expect(api.callsTo("PATCH", /fields\//)[1]?.body).toEqual({ reset: ["semanticType"] });
+    expect(api.callsTo("PATCH", /fields\//)[1]?.body).toMatchObject({ reset: ["semanticType"] });
     await waitFor(() =>
       expect(
         (screen.getByRole("combobox", { name: "Meaning of Status" }) as HTMLElement).textContent,
@@ -221,7 +221,7 @@ describe("the data model", () => {
     // Customers has one key: choosing the table chooses it.
     await user.click(await screen.findByRole("option", { name: /^Customers/ }));
     await waitFor(() => expect(api.callsTo("PATCH", /fields\//)).toHaveLength(1));
-    expect(api.callsTo("PATCH", /fields\//)[0]?.body).toEqual({
+    expect(api.callsTo("PATCH", /fields\//)[0]?.body).toMatchObject({
       foreignKey: { schema: "public", table: "customers", column: "id" },
       semanticType: "foreign-key",
     });
@@ -252,10 +252,15 @@ describe("the data model", () => {
       ],
       { schema: "public", displayName: "Order lines" },
     );
-    const notes = table(source.id, "notes", [field("text", { displayName: "Text" })], {
-      schema: "public",
-      displayName: "Notes",
-    });
+    const notes = table(
+      source.id,
+      "notes",
+      [field("text", { displayName: "Text", baseType: "string", databaseType: "text" })],
+      {
+        schema: "public",
+        displayName: "Notes",
+      },
+    );
     api.seed(source, [customers, orders, lines, notes]);
     openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
     await user.click(await screen.findByRole("button", { name: "More about Customer ID" }));
@@ -263,11 +268,7 @@ describe("the data model", () => {
 
     await user.click(points());
     await user.click(await screen.findByRole("option", { name: /^Notes/ }));
-    expect(
-      await screen.findByText(
-        "Notes has no key to point to. Mark one of its fields as a key first.",
-      ),
-    ).toBeTruthy();
+    expect(await screen.findByText("No column in Notes matches exactly.")).toBeTruthy();
 
     await user.click(points());
     await user.click(await screen.findByRole("option", { name: /^Order lines/ }));
@@ -279,7 +280,7 @@ describe("the data model", () => {
     await user.click(key);
     await user.click(await screen.findByRole("option", { name: "Line" }));
     await waitFor(() => expect(api.callsTo("PATCH", /fields\//)).toHaveLength(1));
-    expect(api.callsTo("PATCH", /fields\//)[0]?.body).toEqual({
+    expect(api.callsTo("PATCH", /fields\//)[0]?.body).toMatchObject({
       foreignKey: { schema: "public", table: "order_lines", column: "line" },
       semanticType: "foreign-key",
     });
@@ -302,19 +303,16 @@ describe("the data model", () => {
       ],
       { schema: "public", displayName: "Codes" },
     );
+    customers.fields = customers.fields.filter((f) => f.primaryKey);
     api.seed(source, [customers, orders, codes]);
     openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
     await user.click(await screen.findByRole("button", { name: "More about Status" }));
     const points = () => screen.getByRole("combobox", { name: "What Status points to" });
 
-    // Customers' only key is a number; Status holds text.
+    // Every active column of Customers holds a number.
     await user.click(points());
     await user.click(await screen.findByRole("option", { name: /^Customers/ }));
-    expect(
-      await screen.findByText(
-        "Status cannot point to Customers. No key matches its stored values exactly.",
-      ),
-    ).toBeTruthy();
+    expect(await screen.findByText("No column in Customers matches exactly.")).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: /^Key of Customers/ })).toBeNull();
     expect(api.callsTo("PATCH", /fields\//)).toHaveLength(0);
 
@@ -322,7 +320,7 @@ describe("the data model", () => {
     await user.click(points());
     await user.click(await screen.findByRole("option", { name: /^Codes/ }));
     await waitFor(() => expect(api.callsTo("PATCH", /fields\//)).toHaveLength(1));
-    expect(api.callsTo("PATCH", /fields\//)[0]?.body).toEqual({
+    expect(api.callsTo("PATCH", /fields\//)[0]?.body).toMatchObject({
       foreignKey: { schema: "public", table: "codes", column: "code" },
       semanticType: "foreign-key",
     });
@@ -336,7 +334,7 @@ describe("the data model", () => {
       const response = await api.fetch(`http://novi.test/api/v1/fields/${status?.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ foreignKey }),
+        body: JSON.stringify({ expected: status, foreignKey }),
       });
       return { status: response.status, body: await response.json() };
     };
@@ -389,7 +387,7 @@ describe("the data model", () => {
     await user.click(screen.getByRole("combobox", { name: "Where Status is shown" }));
     await user.click(await screen.findByRole("option", { name: "Hidden" }));
     await waitFor(() => expect(api.callsTo("PATCH", /fields\//)).toHaveLength(2));
-    expect(api.callsTo("PATCH", /fields\//)[1]?.body).toEqual({ visibility: "hidden" });
+    expect(api.callsTo("PATCH", /fields\//)[1]?.body).toMatchObject({ visibility: "hidden" });
     expect(await screen.findByText("Hiding does not restrict access.")).toBeTruthy();
   });
 
@@ -703,7 +701,7 @@ it.each(["retyped", "missing column", "missing table", "declared"] as const)(
     const user = userEvent.setup();
     openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
     await user.click(await screen.findByRole("button", { name: "More about Customer ID" }));
-    await screen.findByText("Links to fix (1)");
+    await screen.findAllByText("Links to fix (1)");
     await screen.findByText("Check link");
     const notice = await screen.findByText(/Customer ID.*customers.*id.*(exactly|missing)/i);
     expect(notice.textContent).toMatch(
@@ -729,13 +727,16 @@ it("does not offer or save a UUID key for ordinary text", async () => {
   await user.click(await screen.findByRole("button", { name: "More about Status" }));
   await user.click(screen.getByRole("combobox", { name: "What Status points to" }));
   await user.click(await screen.findByRole("option", { name: /^Customers/ }));
-  await screen.findByText(/Status cannot point to Customers/);
+  await screen.findByText(/No column in Customers matches exactly/);
   expect(api.callsTo("PATCH", /fields\//)).toHaveLength(0);
   const status = orders.fields.find((f) => f.name === "status");
   const response = await api.fetch(`http://novi.test/api/v1/fields/${status?.id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ foreignKey: { schema: "public", table: "customers", column: "id" } }),
+    body: JSON.stringify({
+      expected: status,
+      foreignKey: { schema: "public", table: "customers", column: "id" },
+    }),
   });
   expect(response.status).toBe(400);
 });
@@ -774,4 +775,48 @@ it("repoints a broken declared key to the remaining exact column", async () => {
     }),
   );
   await waitFor(() => expect(screen.queryByText("Check link")).toBeNull());
+});
+
+it("offers a compatible text column beside an incompatible primary key", async () => {
+  const { api, source, orders } = shop();
+  const user = userEvent.setup();
+  openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+  await user.click(await screen.findByRole("button", { name: "More about Status" }));
+  await user.click(screen.getByRole("combobox", { name: "What Status points to" }));
+  await user.click(await screen.findByRole("option", { name: /^Customers/ }));
+  await waitFor(() => expect(fieldOf(api, source.id, "status")?.foreignKey?.column).toBe("name"));
+});
+
+it("keeps the open table's link warnings when the list is filtered and refuses a stale clear", async () => {
+  const { api, source, orders, customers } = shop();
+  const ref = orders.fields.find((f) => f.name === "customer_id");
+  if (!ref) throw Error();
+  ref.foreignKey = { schema: "public", table: "customers", column: "gone", declaredBy: "admin" };
+  ref.edited = ["foreignKey"];
+  api.seed(source, [orders, customers]);
+  const user = userEvent.setup();
+  openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+  const toggle = await screen.findByRole("button", { name: "More about Customer ID" });
+  await screen.findByText("Check link");
+  await user.type(screen.getByRole("searchbox", { name: "Search tables" }), "customers");
+  await waitFor(() => expect(screen.queryByRole("link", { name: /^Orders/ })).toBeNull());
+  await screen.findByRole("link", { name: /^Customers/ });
+  expect.soft(screen.queryByText("Check link")).toBeTruthy();
+  expect.soft(screen.queryByText("Links to fix (1)")).toBeTruthy();
+  await user.click(toggle);
+  const clear = await screen.findByRole("button", { name: "Clear link" });
+  ref.foreignKey = { ...ref.foreignKey, column: "id" };
+  await user.click(clear);
+  await screen.findByText(/This field changed/);
+  expect(screen.getByRole("alert").textContent).toContain("public.customers → id");
+  expect(fieldOf(api, source.id, "customer_id")?.foreignKey?.column).toBe("id");
+  expect(
+    screen.getByRole("combobox", { name: "What Customer ID points to" }).textContent,
+  ).toContain("Nothing");
+  await user.click(screen.getByRole("button", { name: "Keep what was saved" }));
+  await waitFor(() =>
+    expect(
+      screen.getByRole("combobox", { name: "What Customer ID points to" }).textContent,
+    ).toContain("Customers"),
+  );
 });

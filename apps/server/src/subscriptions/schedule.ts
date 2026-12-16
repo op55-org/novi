@@ -1,10 +1,10 @@
-import { NoviError, nextOccurrence, REPORT_LIMITS } from "@novi/core";
-import { and, eq, isNull, lte, ne, or } from "drizzle-orm";
+import { NoviError, nextOccurrence, REPORT_LIMITS, scheduleSchema } from "@novi/core";
+import { and, eq, gt, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { deliveries, jobs, sendings, subscriptions } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
-import { readInstanceSettings } from "../services/settings.ts";
+import { savedReportZone } from "../services/settings.ts";
 import type { Services } from "../services.ts";
 import { pauseReason, type Subscription } from "./items.ts";
 
@@ -62,18 +62,13 @@ async function occurrence(services: Services, db: Executor, row: Subscription, r
 }
 
 /** Both the sweep and the finishing worker hold the schedule lock before consuming an overlap. */
-async function advance(
-  services: Services,
-  db: Executor,
-  row: Subscription,
-  now: Date,
-  zone: string,
-) {
-  if (row.zone === zone && row.nextAt > now) return;
+async function advance(services: Services, db: Executor, row: Subscription, now: Date) {
+  if (row.nextAt > now) return;
+  const zone = row.zone;
   const schedule = row.spec.schedule;
   const nextAt = new Date(nextOccurrence(schedule, zone, now.getTime()));
   await db.update(subscriptions).set({ nextAt, zone }).where(eq(subscriptions.id, row.id));
-  if (row.zone !== zone || (await pauseReason(db, row))) return;
+  if (await pauseReason(db, row)) return;
   if (row.jobId) return occurrence(services, db, row, skipped);
   const cutoff = now.getTime() - REPORT_LIMITS.lateMs;
   let due = row.nextAt.getTime();
@@ -92,8 +87,66 @@ async function advance(
   await queueSending(services, db, row, new Date(due));
 }
 
+// Existing schedules serialize on their own rows. Only creation can slip
+// past a zone change without an existing row to lock.
+const ZONE_LOCK = 7366840132;
+
+/** Hold the installation zone from reading it through inserting a schedule. */
+export async function creatingSchedule(db: Executor) {
+  await db.execute(sql`select pg_advisory_xact_lock_shared(${ZONE_LOCK})`);
+}
+
+/** Settle the old calendar through the edit, then start the new one at that same instant.
+ * Page and group the writes so a large installation need not load every definition. */
+export async function changeReportZone(services: Services, db: Executor) {
+  await db.execute(sql`select pg_advisory_xact_lock(${ZONE_LOCK})`);
+  const saved = await savedReportZone(db);
+  if (!saved) return;
+  const { zone, at } = saved;
+  let after: string | undefined;
+  for (;;) {
+    const rows = await db
+      .select({
+        id: subscriptions.id,
+        next: subscriptions.nextAt,
+        schedule: sql`${subscriptions.spec}->'schedule'`.mapWith((value) =>
+          scheduleSchema.parse(value),
+        ),
+      })
+      .from(subscriptions)
+      .where(and(ne(subscriptions.zone, zone), after ? gt(subscriptions.id, after) : undefined))
+      .orderBy(subscriptions.id)
+      .limit(500)
+      .for("update");
+    if (!rows.length) return;
+    const times = new Map<string, string>();
+    const instants: string[] = [];
+    for (const { id, schedule, next } of rows) {
+      if (next <= at) {
+        const [due] = await db.select().from(subscriptions).where(eq(subscriptions.id, id));
+        if (due) await advance(services, db, due, at);
+      }
+      const key = JSON.stringify(schedule);
+      const time =
+        times.get(key) ?? new Date(nextOccurrence(schedule, zone, at.getTime())).toISOString();
+      times.set(key, time);
+      instants.push(time);
+      after = id;
+    }
+    await db.execute(sql`update ${subscriptions} set zone=${zone},next_at=times.at
+      from unnest(${sql.param(rows.map((row) => row.id))}::uuid[],${sql.param(instants)}::timestamptz[]) as times(id,at)
+      where ${subscriptions.id}=times.id`);
+  }
+}
+
 /** Reasons with no handoff. Delivery outcomes themselves come from the durable receipts. */
 export interface Unsent {
+  /** Each fault is counted once per recipient, including partial dashboard answers. */
+  definition: number;
+  query: number;
+  drawing: number;
+  /** Readings that failed altogether, so have no relay receipt. */
+  unread: number;
   denied: number;
   stopped: number;
   unconfirmed: number;
@@ -132,11 +185,22 @@ export async function finishSending(
     .from(deliveries)
     .where(eq(deliveries.jobId, jobId));
   const delivered = receipts.filter((r) => r.outcome === "sent").length;
-  const failed = receipts.filter((r) => r.outcome === "failed").length;
-  const unknown = receipts.length - delivered - failed;
-  const { denied, stopped, unconfirmed, problem } = unsent;
-  const total = Math.max(sending.recipients, receipts.length + denied + stopped + unconfirmed);
-  const left = total - receipts.length - denied - stopped - unconfirmed;
+  const refused = receipts.filter((r) => r.outcome === "failed").length;
+  const unknown = receipts.length - delivered - refused;
+  const { denied, stopped, unconfirmed, problem, definition, query, drawing, unread } = unsent;
+  const failed = refused + unread;
+  const remedies = [
+    definition
+      ? "The report no longer matches the item. Check its questions and edit the subscription."
+      : null,
+    query ? "A question could not run. Open it in Novi and check its data source." : null,
+    drawing ? "A chart could not be drawn. Check the chart in Novi." : null,
+  ];
+  const total = Math.max(
+    sending.recipients,
+    receipts.length + denied + stopped + unconfirmed + unread,
+  );
+  const left = total - receipts.length - denied - stopped - unconfirmed - unread;
   const empty = stopped + unconfirmed === total && !problem;
   const summary = unsent.late
     ? missed
@@ -145,8 +209,9 @@ export async function finishSending(
       : `${delivered} of ${total} sent.`;
   const ownerResult = [
     summary,
+    ...remedies,
     unknown ? "A message may have arrived without confirmation." : null,
-    !delivered && (failed || problem)
+    !delivered && (refused || problem)
       ? "Delivery failed. Ask an administrator to check delivery."
       : null,
     unsent.timeout ? "Sending ran out of time. Choose fewer recipients or questions." : null,
@@ -155,11 +220,12 @@ export async function finishSending(
     .join(" ");
   const result = [
     summary,
+    ...remedies,
     empty && !unsent.late ? "Nobody is left to receive this report." : null,
     denied ? `${denied} could not open the item.` : null,
     stopped ? `${stopped} stopped receiving.` : null,
     unconfirmed ? `${unconfirmed} have no confirmed destination.` : null,
-    failed ? `${failed} not reached.` : null,
+    refused ? `${refused} not reached.` : null,
     unknown ? `${unknown} not confirmed. A message may have arrived.` : null,
     unsent.timeout ? `${left} could not be sent in time.` : null,
     problem,
@@ -183,15 +249,24 @@ export async function finishSending(
       stopped,
       unconfirmed,
       failed,
+      definition,
+      query,
+      drawing,
+      refused,
       unknown,
       left,
     },
   });
   if (!row) return;
   const now = services.clock.now();
-  await advance(services, db, row, now, (await readInstanceSettings(db)).reportTimeZone);
+  await advance(services, db, row, now);
+  const fault = failed || unknown || problem || unsent.timeout;
   const failures =
-    ending !== "finished" || unsent.late ? row.failures : delivered || empty ? 0 : row.failures + 1;
+    ending !== "finished" || unsent.late
+      ? row.failures
+      : delivered || !fault
+        ? 0
+        : row.failures + 1;
   const pause = failures >= REPORT_LIMITS.failures && !row.paused && ending === "finished";
   await db
     .update(subscriptions)
@@ -215,6 +290,17 @@ export async function finishSending(
 /** One catch-up at most, for the most recent occurrence within the grace period. */
 export async function dueSubscriptions(services: Services) {
   const { db } = services;
+  // An installation can come up with clocks from a different zone. Use
+  // the setting's timestamp and the same locked path as an online edit.
+  const saved = await savedReportZone(db);
+  if (saved) {
+    const [pending] = await db
+      .select({ id: subscriptions.id })
+      .from(subscriptions)
+      .where(ne(subscriptions.zone, saved.zone))
+      .limit(1);
+    if (pending) await transaction(db, (tx) => changeReportZone(services, tx));
+  }
   const abandoned = await db
     .select({ id: sendings.jobId })
     .from(sendings)
@@ -224,14 +310,17 @@ export async function dueSubscriptions(services: Services) {
     await transaction(db, (tx) =>
       finishSending(services, tx, id, {
         denied: 0,
+        query: 0,
+        drawing: 0,
+        definition: 0,
+        unread: 0,
         stopped: 0,
         unconfirmed: 0,
         problem: "Sending stopped before it finished. Try again.",
       }),
     );
   const now = services.clock.now();
-  const zone = (await readInstanceSettings(db)).reportTimeZone;
-  const due = or(lte(subscriptions.nextAt, now), ne(subscriptions.zone, zone));
+  const due = lte(subscriptions.nextAt, now);
   const rows = await db.select({ id: subscriptions.id }).from(subscriptions).where(due);
   for (const { id } of rows)
     await transaction(db, async (tx) => {
@@ -240,6 +329,6 @@ export async function dueSubscriptions(services: Services) {
         .from(subscriptions)
         .where(and(eq(subscriptions.id, id), due))
         .for("update", { skipLocked: true });
-      if (row) await advance(services, tx, row, now, zone);
+      if (row) await advance(services, tx, row, now);
     });
 }

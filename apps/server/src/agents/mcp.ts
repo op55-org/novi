@@ -15,10 +15,16 @@ import {
   NoviError,
 } from "@novi/core";
 import type { Context, Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { RELEASE } from "../db/database.ts";
-import { BODY_CUT_SHORT, bodyText } from "../http/body.ts";
+import {
+  BODY_CUT_SHORT,
+  BodyTooLarge,
+  bodyText,
+  checkBodyLength,
+  checkUnusedBody,
+  declaredLength,
+} from "../http/body.ts";
 import type { AppEnv } from "../http/router.ts";
 import {
   actingThrough,
@@ -331,8 +337,6 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
 
   /** Whether agents may connect now; read for every request, so turning them off is at once. */
   const settingsNow = () => readAgentSettings(services.db);
-  /** The settings read for a request by the first of its handlers, for the others. */
-  const settingsOf = new WeakMap<Request, AgentSettings>();
 
   /**
    * The challenge for a request without credentials (RFC 6750: no error
@@ -363,22 +367,19 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
     });
   };
 
-  app.use("/mcp", async (c, next) => {
+  app.all("/mcp", async (c) => {
+    try {
+      return await answer(c);
+    } catch (error) {
+      if (error instanceof BodyTooLarge) return c.text(error.message, 413);
+      throw error;
+    }
+  });
+
+  async function answer(c: Context<AppEnv>) {
     const settings = await settingsNow();
     if (!settings.enabled) return c.text("Not found", 404);
-    settingsOf.set(c.req.raw, settings);
-    return next();
-  });
-  app.use(
-    "/mcp",
-    bodyLimit({
-      maxSize: MCP_BODY_LIMIT_BYTES,
-      onError: (c) => c.text("The request is too large.", 413),
-    }),
-  );
-
-  app.all("/mcp", async (c) => {
-    const settings = settingsOf.get(c.req.raw) ?? (await settingsNow());
+    checkBodyLength(c.req.raw, MCP_BODY_LIMIT_BYTES);
     const origin = c.req.header("origin");
     if (origin !== undefined && origin !== services.config.site.origin) {
       return c.text("Requests from other sites' pages are not accepted here.", 403);
@@ -406,8 +407,8 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
     const verified = await actingThrough(services, live);
     if (!verified) return challenge(c, invalid);
 
-    let body: unknown;
-    if (c.req.method === "POST") {
+    let text: string | null | undefined;
+    if (c.req.method === "POST" || declaredLength(c.req.raw) === null) {
       const held = reading.get(live.id) ?? 0;
       if (held >= MCP_BODIES_AT_ONCE) {
         return c.text("Too many requests with this token at once. Wait, then try again.", 429, {
@@ -415,14 +416,17 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
         });
       }
       reading.set(live.id, held + 1);
-      let text: string | null;
       try {
-        text = await bodyText(c);
+        if (c.req.method === "POST") text = await bodyText(c, MCP_BODY_LIMIT_BYTES);
+        else await checkUnusedBody(c, MCP_BODY_LIMIT_BYTES);
       } finally {
         const left = (reading.get(live.id) ?? 1) - 1;
         if (left > 0) reading.set(live.id, left);
         else reading.delete(live.id);
       }
+    }
+    let body: unknown;
+    if (text !== undefined) {
       if (text === null) return c.text(BODY_CUT_SHORT, 400);
       try {
         body = JSON.parse(text);
@@ -486,7 +490,7 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
       authInfo,
       ...(body === undefined ? {} : { parsedBody: body }),
     });
-  });
+  }
 
   // Nothing is under the endpoint's path: never the app's page.
   app.all("/mcp/*", (c) => c.text("Not found", 404));

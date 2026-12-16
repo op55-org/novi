@@ -324,16 +324,20 @@ until an administrator reviews and publishes each one again.
   copy in history's words. Show link destinations as text, including both
   addresses when a destination changes. Every review, including a
   takeover without edits, has one disclosure for all included cards,
-  destinations, output names, queries and sources. The comparison
-  above it covers changes alone. Keep the builder sentences and SQL variable
-  descriptions drawn from the authorized queries for future comparisons.
+  destinations, output names, queries, sources and visitor controls.
+  Derive the controls from the visitor layout. Show their kinds, defaults,
+  affected cards and either the fixed choices or the fields that supply
+  them. The comparison above the disclosure covers changes alone. Keep the
+  builder sentences and SQL variable descriptions drawn from the
+  authorized queries for future comparisons.
   List the approved output names, including each addition on replacement.
   Review and confirmation each discover SQL names with one fresh
   single-row run per distinct SQL question through the pipeline, outside
   the transaction. Before running anything, ask for required variables
   without defaults, grouped by question. A dashboard must wire them to
-  filters. Review values are shown to the administrator and bound into
-  the seal. They are neither saved nor used as visitor defaults.
+  filters. Show the administrator every review value, including each item
+  of a multiple selection, and bind them into the seal. They are neither
+  saved nor used as visitor defaults.
   Rebuild and authorize the graph in another snapshot. Match the exact SQL
   and tags before using any observation. An interruption requires a retry.
   SQL that fails or yields no columns prevents publication. An observation
@@ -593,7 +597,7 @@ engine Novi supports, or it is refused. R1 to R4 are about times and are in
 | Rule | Says |
 | --- | --- |
 | R5. A missing value is not anything | Comparisons with a missing value are false and their negations true (truth table below). `= null` asks whether a value is missing and `!= null` whether it is present. A list that holds a missing value matches a missing value in `in` and `not-in`. |
-| R6. A function means the same everywhere | A function a dialect cannot write with the same meaning is not offered for it (`supportedFunctions`). `round` halves away from zero and takes negative digits; `variance` and `stddev` are the sample statistics, computed without cancelling; `to-number` reads one grammar; matching that ignores case uses Unicode's simple case folding; `lower` and `upper` map each character to one; `substring` counts a start before the first character as positions before it, as SQL does, and takes no characters for a length below none. A quotient is a double on every engine, computed alike: each operand is first rounded to a double, then divided, so where an operand has more than 15 digits the answer may be a few units in its last place from the exact quotient, the same everywhere (`9007199254740993 ÷ 3` is `3002399751580330.5`, where the exact quotient `3002399751580331` is itself a double; `quotients.test.ts`). A double compared with a number is compared with the double nearest the number, as a list of choices is (`9007199254740993` equals the stored double `9007199254740992`); a whole number or a decimal is compared with a number exactly, so a choice that is no value of the column's type (a fraction against whole numbers, a number past the type's range) matches nothing and the rest of a list still applies (`lists.test.ts`). What may differ between engines is stated, and nothing else: the last places of a sum or an average of doubles (each within `n · 2^-53 · Σ\|x\|` of the exact one), and since a sum is the engine's own, a formula built on a sum at the range's edge can differ by far more than its last places (`[MAX, 2^960, -MAX]` sums to `9.7e288` on SQLite and to 0 on the others, and a margin built on it is 1 on one and missing on the others); the last place of a median or a percentile between two values, and whether one whose step between them leaves the range is missing or finite (Aggregates of doubles, below); where a double leaves the range in arithmetic for each row or in a running sum, an engine that fails there fails the question with the one message for a number too large, where the others give missing, since guarding it would cost past the budget (Numbers past what an engine holds, below); which of missing or the answer over the finite values an aggregate gives for a group holding an infinity (the table there); the order of text; and the few clock changes ClickHouse reads by its own clock ([Data sources](#data-sources)). |
+| R6. A function means the same everywhere | A function a dialect cannot write with the same meaning is not offered for it (`supportedFunctions`). `round` halves away from zero and takes negative digits; `variance` and `stddev` are the sample statistics, computed without cancelling; `to-number` reads one grammar; matching that ignores case uses Unicode's simple case folding; `lower` and `upper` map each character to one; `substring` counts a start before the first character as positions before it, as SQL does, and takes no characters for a length below none. A quotient is a double on every engine, computed alike: each operand is first rounded to a double, then divided, so where an operand has more than 15 digits the answer may be a few units in its last place from the exact quotient, the same everywhere (`9007199254740993 ÷ 3` is `3002399751580330.5`, where the exact quotient `3002399751580331` is itself a double; `quotients.test.ts`). An exact whole number used in equality or a list of choices can match a double only if that double represents it exactly (`9007199254740993` cannot match `9007199254740992`). Fractional choices and ordered comparisons use the nearest double. a whole number or a decimal is compared with a number exactly, so a choice that is no value of the column's type (a fraction against whole numbers, a number past the type's range) matches nothing and the rest of a list still applies (`lists.test.ts`). What may differ between engines is stated, and nothing else: the last places of a sum or an average of doubles (each within `n · 2^-53 · Σ\|x\|` of the exact one), and since a sum is the engine's own, a formula built on a sum at the range's edge can differ by far more than its last places (`[MAX, 2^960, -MAX]` sums to `9.7e288` on SQLite and to 0 on the others, and a margin built on it is 1 on one and missing on the others); the last place of a median or a percentile between two values, and whether one whose step between them leaves the range is missing or finite (Aggregates of doubles, below); where a double leaves the range in arithmetic for each row or in a running sum, an engine that fails there fails the question with the one message for a number too large, where the others give missing, since guarding it would cost past the budget (Numbers past what an engine holds, below); which of missing or the answer over the finite values an aggregate gives for a group holding an infinity (the table there); the order of text; and the few clock changes ClickHouse reads by its own clock ([Data sources](#data-sources)). |
 | R7. Nothing makes the compiler do unbounded work | Limits below, each refused with a message the person can act on. |
 
 R5, for a condition `c` on a value that may be missing:
@@ -1033,17 +1037,36 @@ their place and a digest of the ordered names. Their display labels
 stay readable. A real name shaped like an internal name
 (`__novi_` and 64 hexadecimal digits) gets a separate key. A saved
 pair such as `id` and `id_2` for two outputs called `id` keeps working
-by place while the ordered names hold. Once they change, Novi reserves
-the displaced keys by digest on the first remembered column. Even if
-a real `id_2` appears later it cannot inherit a reference to the second
-`id`. Affected references show as missing in the builder. Run the SQL
-question, give the outputs distinct aliases and select them again.
+by place while the ordered names and the SQL hold. A changed layout
+or a SQL edit retires keys that depended on position. Even if a real
+`id_2` appears later it gets a separate key and keeps its display label.
+Affected references show as missing in the builder. Run the SQL question,
+give the outputs distinct aliases and select them again.
+
+Retired names stay reserved for the life of the question. Each costs a
+digest on its first remembered column. While the columns are unknown,
+`result_columns` holds only a version and the digests. Editing, restoring
+and rerunning preserve these reservations. A public copy cannot reassign
+one either. Reclaiming a name would require checking every saved reference,
+including cards, filters, reports, public copies and restorable revisions,
+against concurrent edits.
 
 Changing the SQL clears its columns. A question built on one whose
 columns are unknown asks the person to run the SQL first. Clients never
 write columns. A structured question's stored columns are `describe()`'s,
 refreshed the same way when a sync changed its tables. Runs never read
 them.
+
+Each embedded statement must read the same tables it reads on its own.
+A common table expression can hide a database table in a later part
+of the statement, and on some engines even in its own definition.
+The compiler checks every rendered SQL fragment and every unqualified
+table read by the builder, including the ASCII names that Unicode and
+hex escapes can spell in quoted identifiers. If a short alias can occur there, it chooses
+the first unused prefix for the whole statement, including the aliases
+in descriptions. The choice depends only on the SQL and identifiers.
+The combining engine sees only loaded inputs. No SQL text from a
+question runs where the combining engine's input names are in scope.
 
 A question built on SQL selects just the outputs it reads, including
 those used by filters, joins, groups and sorts. The compiler quotes each
@@ -1077,9 +1100,11 @@ even unused duplicates can prevent the engine from reading the rows.
   name that shadows a requested one (SQLite and DuckDB), the compiler
   gives the common table expression a column list in the order just
   described. Only the positions found by name get the requested aliases.
-- A used blank or repeated name, or one stored without `reportedName`,
-  requires all the names in the same order, and an engine that can read
-  them by place. InfluxDB reports duplicates when describing SQL but
+- For columns saved without `reportedName`, the description must match
+  all the saved display labels in order. The statement reads a unique
+  label by name even then. This check writes nothing back.
+- A used blank or repeated name requires all the names in the same order
+  and an engine that can read them by place. InfluxDB reports duplicates when describing SQL but
   cannot read two values by the same key in one result row.
 - For every used output the base type and database type must match.
   PostgreSQL's `int2`, `int4` and `int8` can stand for one another, as
@@ -1088,10 +1113,11 @@ even unused duplicates can prevent the engine from reading the rows.
   The SQLite driver steps a prepared zero-row read of `sqlite_schema`
   before each statement. This refreshes even a view that reads no table
   and can otherwise keep its cached definition. SQLite expressions
-  without a declared type give no kind at zero rows. A scalar checks
-  each value the outer query uses before the engine can coerce it.
-  Missing values pass and a whole number can be read as a floating-point
-  number.
+  without a declared type give no kind at zero rows, and even columns
+  declared numeric can hold text. For both, a scalar checks each value
+  the outer query uses before the engine can coerce it. Missing values
+  pass. Whole numbers can stand for floating-point numbers, and a
+  decimal column may store whole or floating-point numbers.
 - The two descriptions must match in full, including unused outputs.
   None of the connection interfaces promises one database snapshot
   across these requests. A change made and undone between checks can
@@ -1244,8 +1270,32 @@ milliseconds. The dialect can keep a conversion on the referencing field
 (`keyEquality`) or specify exact text equality (`keyText`). Otherwise
 text uses the dialect's byte order and other pairs use equality with the
 dialect's test for missing values where needed. A direct comparison that
-has no exact form stops the question. Conversions in a custom column,
-filters and formulas use the expression rules (`compatible`).
+has no exact form stops the question. A saved SQL question supplies the
+reported database type for each output. An unknown type stops the match.
+Selections and identity aliases keep the source type through nested
+questions. A grouping keeps a link only if grouping preserves the key.
+The compiler carries the original value alongside its display value
+through these steps and omits it from the final result. Unit changes,
+bins and groupings that merge distinct stored keys lose the link.
+For example, SQLite can read distinct ISO timestamps in a DATE
+column as one calendar day.
+A calculated output is marked so an explicit conversion can use the
+expression rules (`compatible`) even through another question.
+
+Missing values, including infinite PostgreSQL and DuckDB dates and
+timestamps and unreadable SQLite ISO dates and times, never match.
+Where equality makes one presence test enough, PostgreSQL can
+filter the target before merging. DuckDB checks whether a time is
+finite on the reference so it can probe the target's index. SQLite
+compares the storage classes without affinity under BINARY. PostgreSQL
+overrides text collations with the deterministic database default.
+
+The catalog reflects the last sync. A dialect can check live types
+(`keyGuard`). DuckDB checks the bound types and PostgreSQL checks the
+numeric kinds on both sides, so a whole number changed to a double
+cannot match on those paths. Other changes can still give a wrong
+answer or a database error. [Sync after changing a type](running.md#type-changes-and-indexes-for-links)
+before resuming reads.
 
 `@novi/sql` turns a resolved query into SQL and parameters for a dialect.
 
@@ -1931,6 +1981,19 @@ list checks both ends of each link in that part. A broken link to a table
 outside the reader's access contributes only to a count. An administrator
 can see stored references even to tables that are gone. A target named by
 a failed lookup still counts among the reads checked for access.
+When a target table or column disappears, only administrators can see
+the saved reference. Other readers get the same request to have an
+administrator check the data model as for a hidden target. A table read
+by id carries its own link issues, independent of any list. The agents' `describe_table`
+marks each visible link with `usable`.
+
+A field PATCH includes `expected`, the identity, stored type, editable
+values and edit marks the administrator saw. Under the source lock the
+server compares that snapshot with the current field. A difference
+returns a conflict with the current values. The draft keeps its snapshot
+through a background read. A successful save advances other edits in the
+same queue only when based on that same snapshot. Undo uses the field
+returned by the save.
 
 A sync never overwrites an edit: every change to a source's tables
 and fields (a sync's page, an edit, putting a property back) holds the
@@ -2026,6 +2089,13 @@ asks its questions there.
   DuckDB driver over the copy, its dialect DuckDB's. Questions on it go
   through the [pipeline](#running-a-query) unchanged: access rules, row
   policies, limits, the cache, downloads. Its tables have no schema.
+- **Relations.** The store checks every pair of columns it will compare
+  against DuckDB's key groups before changing any declared table, and
+  again before finishing, since an open column can widen during a pull.
+  Lookups and owner checks use the stored values, with binary text and
+  finite numbers and times. An incompatible pair stops publication.
+  When the service omits a related table entirely there is no comparison.
+  Its labels are missing and its owners cannot cause deletions.
 - **The copy.** A sync writes a working copy (`work-<claim>.duckdb`),
   never a file a question reads: only files named `work-` are ever opened
   for writing. It begins as a copy of the published file, which a pull
@@ -2347,8 +2417,8 @@ rows keeps the schema.
   in the query and the type rules of the filter bar. The same wiring
   drives cross-filtering by click. For SQL, Novi checks declared field
   filters. Replacements, appends and removal list questions and cards
-  that read this table, including SQL that names it in a field filter or
-  as a complete identifier. The source's lexer recognizes quoted names,
+  that read or name this table, including SQL that names it in a field
+  filter or as a complete identifier. The source's lexer recognizes quoted names,
   ignores strings and comments and allows a schema before the name.
   Uploaded files use case-insensitive identifiers. This is a name check,
   not SQL dependency analysis. A column or alias can have the same name.
@@ -2365,17 +2435,23 @@ rows keeps the schema.
 - For a schema change use the visitor's saved query, projection and
   compiler with the proposed metadata. Report questions that cannot
   answer, including an empty projection, questions that lose outputs,
-  and filters that stop applying. Show link managers the references and
-  lost outputs per address. Everyone sees counts and the file's own
-  column names. Report names that links will show again, names that
-  stay private until publication, and names that disappear. Renaming
-  another field onto an approved name can show its values immediately.
-  The person replacing the rows confirms that choice.
+  and filters that stop applying. Trace each approved output's expression
+  through joins, stages and saved questions to the fields it reads.
+  Trace a filter's choices through the same target as the visitor's list,
+  even when the field does not appear in the answer. A fixed list reads
+  no field. Link managers see references, output names and losses per
+  address. Other senders see counts and the file's own column names.
+  Returning or reusing a name can show its values immediately under
+  another name or in a filter. The person replacing the rows confirms
+  that choice. If another missing field prevents tracing a question or
+  choice list, count returning inputs of that copy as possible exposures.
 - Check stored SQL names with the same rule that rejects a repeated
   approved name on a visit. A preview runs no source statement. It
   cannot predict expansion of a star, an alias or a computed table.
-  Flag possible exposure and loss separately. Warn that SQL can fail
-  when an added name matches a confirmed output or an input changes.
+  Count possible exposure and loss separately, including fields SQL can
+  return under a different name. Warn that even SQL computing a table
+  name may stop answering when an input goes or changes type, or when
+  an added name matches a confirmed output.
   File changes and link writes take opposing locks on upload settings
   through commit.
 - Row policies are resolved on both schemas. The sender's own effective
@@ -2963,9 +3039,13 @@ as running the same question, card, or query is. Most stream directly
 from the driver. When a final SQL column check is needed, batches wait
 encrypted in a private temporary file, unlinked before its first write.
 Each batch is bound to the download and its place in the file. Only
-after the check passes are the batches read back, one at a time. This
-needs temporary storage up to the size of the serialized rows plus
-encryption overhead and delays the first byte. In the web app a
+after the check passes are the batches read back, one at a time. The
+download holds its place until the file closes, including on refusal,
+cancellation or shutdown. The driver byte budget and a hard limit of
+1 GiB on the sealed file both apply. Exceeding either refuses the
+checked download before the first byte. See
+[temporary storage for downloads](running.md#temporary-storage-for-downloads).
+In the web app a
 dashboard's card and the question page offer the same "Download up to 1,000,000 rows" menu (CSV,
 JSON lines), its number the server's download limit as the instance's
 settings say it (`GET /api/v1/settings`, `limits.downloadRows`), and a
@@ -2976,9 +3056,12 @@ and a card's names the dashboard's and its question's; the server
 refuses it with `conflict` when one has changed, so what is downloaded
 is what was on screen.
 
-- `format` is `csv` (RFC 4180, UTF-8 with a byte order mark, headed by
-  display names) or `jsonl` (one object per row, keyed by column names).
-  The file is named after the question, or the card's title.
+- `format` is `csv` (RFC 4180, UTF-8 with a byte order mark) or `jsonl`
+  (one object per row). CSV headings, including a report's attachment,
+  and JSON keys use the labels on screen. Repeated labels take the
+  first available suffix starting at `_2`, reserving all the original
+  labels first. For example, `x, x, x_2` becomes `x, x_3, x_2`.
+  The file is named after the question or the card's title.
 - A table that reads on and that a person sorted downloads in the order on
   screen: the route takes its `sort` (and for SQL its answer's
   `sealedColumns`), and the file lists every row as the table's windows
@@ -2993,7 +3076,9 @@ is what was on screen.
 - Limits of their own: 1,000,000 rows (`NOVI_DOWNLOAD_MAX_ROWS`), about
   1 GB read, and 30 minutes (`NOVI_DOWNLOAD_TIMEOUT_SECONDS`) from its
   start to its client's reading of its last byte, not counting its waits
-  for a turn. The file ends at the row or byte limit, and before a row of
+  for a turn. The driver is asked for one extra row. A report can attach
+  a file ending exactly at the row limit if there are no more rows.
+  A direct stream ends at the row or byte limit, and before a row of
   more than 64 MB, which is never taken in: no value is made into text
   longer than the runtime can hold. A download holds a
   place of the download class at its data source (and its person's) until
@@ -3446,6 +3531,12 @@ each chosen to hold every value of the column exactly:
 | Time of day | `TIME`, floored likewise | As above |
 | Binary | Its placeholder text, as a result shows it (`<12 bytes>`) | |
 | Anything else (JSON, an identifier, a list) | Its text, passed through, never compared | |
+
+When matching columns across inputs, the builder first admits the
+kinds guaranteed by transfer (whole numbers, plain text, booleans and
+dates, each with its own kind). The rest is resolved and compiled again
+using the loaded types and the combining engine's comparison groups.
+A saved question on another source follows the same checks as a table.
 
 A value the column's type cannot hold (a date that is no day: a 13th
 month, 30 February, an hour of 25, a 60th second; a time of day may be
@@ -5950,8 +6041,12 @@ compiled, up to one attachment budget in the job's memory.
 
 The server uses the visualization registry's static light drawing and
 notices. It rasterizes SVG with the packaged Atkinson Hyperlegible Next
-fonts and system fonts disabled. Grids and pivots use the same Herceg
-models as the app. Each of two sending slots has at most one drawing
+fonts and system fonts disabled. The server reads the two fonts' Unicode
+character maps once. A label or visible glyph outside their coverage
+selects a text table so the reader's mail program can supply its fonts.
+Grids and pivots use the same Herceg models as the app, including the
+model's group and measure titles and totals. A cell over 4 KiB becomes
+an omission notice before the worker sends the table back. Each of two sending slots has at most one drawing
 worker. It accepts results and settings, checks the static markup again
 before rasterizing, and limits drawings to 8 MiB of SVG and 1216 by
 1920 pixels. The sending caches up to 10 MiB of output by a digest of
@@ -5965,13 +6060,20 @@ and displayed host come from one parsed URL. The channel isolates the
 label's writing direction from the destination, formats the content
 and supplies a way to stop receiving. Email uses
 one relay connection per sending and reconnects on a disconnect.
+Its counter charges the formatted alternatives and attachments as
+each part arrives. Collection stops on the first part that cannot fit.
 
 ### Scheduling and several servers
 
 `nextOccurrence` in core uses the report zone and the same clock rules
 as the rest of Novi for calendar schedules. Hourly matches actual minutes,
 including both copies of a repeated minute. Each server checks due times every 30 seconds.
-Changing the zone computes a fresh next time. A short transaction locks
+A zone edit locks schedules in pages, settles due times on the old
+calendar through the instant of the edit and sets each next time from
+that instant in the new zone in the same transaction. A shared advisory
+lock on creation keeps an insert from missing a zone edit. A sweep that
+finds pending calendar changes uses the setting's stored timestamp and
+the same locked update. A short transaction locks
 a due row with `SKIP LOCKED`, advances its cursor and enqueues a job
 deduplicated by subscription. A sending already in progress skips the
 next occurrence. The [running guide](running.md#email-and-subscriptions)
@@ -5980,7 +6082,15 @@ describes missed times and limits.
 The worker checks the job attempt and unexpired lease on the database
 clock under a shared lock before recording a handoff and again before
 recording its completion. It checks the subscription revision and current
-audience before sending. No database lock spans the relay exchange.
+audience before sending. Each attempt takes its minute allowance before
+reading and returns it if the reading ends without a handoff. The
+opening and run scopes record the questions and data sources
+they actually reach, including joins and dependencies. The handoff checks
+the active subject and address, collection access, item and question
+revisions, grants and policies, and source connection, metadata and grant
+versions together at repeatable read. A change discards the message and
+allows one fresh reading. A retry or takeover reads for itself. No database
+lock spans the relay exchange.
 The delivery is unique by job and user. A successor skips a finished
 delivery and retries an unfinished one with its original id. Writing the
 retry's token digest before that handoff prevents a third attempt even
@@ -6300,7 +6410,8 @@ answers any request. In order:
 
 1. Agents turned off: the path, and its metadata, answer as paths that do
    not exist (`404`).
-2. A body over 1 MB: `413`. An `Origin` that is not the site's own: `403`.
+2. A declared length over 1 MiB gets `413`. An `Origin` other than the
+   site's own gets `403`.
 3. A bearer token, read apart from sessions: the session cookie is never
    read here, and a bearer token is never read on `/api`. None: `401`
    with `WWW-Authenticate: Bearer resource_metadata="…"`. One that is not a
@@ -6311,8 +6422,9 @@ answers any request. In order:
    /64), and a live token is never refused by that limit.
 4. The request counts against the [requests a minute](#requests-a-minute):
    past them, `429`, before the body is read. A token's bodies are read
-   at most 8 at once on a server (`429` past them), and a body must
-   arrive within the server's bound on a request (30 seconds, `408`).
+   at most 8 at once on a server (`429` past them). The reader refuses
+   a body as soon as it passes 1 MiB (`413`). The whole request must
+   arrive within 30 seconds (`408`).
 5. One JSON-RPC message: a batch (a JSON array) is refused whole with
    `400`, as every revision served says a POST's body is a single
    message. A request without `MCP-Protocol-Version` is refused with
@@ -6367,7 +6479,8 @@ logged by its kind alone.
 | --- | --- |
 | SQL injection | The compiler quotes every identifier and binds every value; uploaded table and column names use the copy store’s quoted identifiers; native tags bind as parameters. The one name written as a literal is a time zone on InfluxDB, whose SQL takes a zone in no parameter: what is written is the name from Node's own list of zones that the zone resolves to, as a function's unit is a word Novi holds, never the text supplied, and is checked again to be of letters, digits, `/`, `_`, `+`, and `-`. |
 | Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
-| Requests that never finish arriving | Node's HTTP server answers `408` and closes a request whose headers have not arrived in 15 seconds, or whose whole (body included) has not in 30, checked each second, on every route; the server reads such a request as refused (`http/body.ts`), never as its own fault, so stalling fills no error log; the API's bodies are at most 4 MB, which arrive in that time over any link of 1.1 Mbit/s or more, and [uploaded files](#uploaded-files) arrive in parts of at most that size. A token holds at most 8 bodies being read at once on a server (`429` past them). Answers are not bounded so: a run streams as long as it runs. |
+| Large request bodies | `http/body.ts` checks the declared length without opening the stream. After the route checks the required session, administrator access or bearer, one reader counts bytes before decoding JSON, parsing a form or writing a file. Public API routes take at most 64 KiB, `/unsubscribe` 4 KiB, `/mcp` 1 MiB and signed-in API routes 4 MiB. Each [upload part](#uploaded-files) must declare and deliver its reserved size, at most 4 MiB. An early answer closes the connection if the request is still arriving. |
+| Requests that never finish arriving | Node checks every second and answers `408` if the headers have not arrived in 15 seconds or the whole request in 30. An interrupted read is a refusal and fills no error log. These limits cover arrival only. A run streams as long as it runs. Limit open connections per address [at the proxy](running.md#behind-a-proxy). |
 | Learning of a data source or table from its id | Access is decided before either is looked for: one that is not there and one the person (or the token) may not use answer alike, in the pipeline, the tables' metadata, and the tools. |
 | Learning of what one may not see from a list | Lists hold only what the person may see, decided in their statements and judged again after reading; a part holds the next things they may see and gives a cursor only when another follows, so what it holds and where it stops depend on nothing else; a cursor is sealed with the installation's key, padded to one length, and bound to its list and its person. |
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
@@ -6409,7 +6522,8 @@ as another failed card. Visitors see neither SQL diagnostics nor technical
 details of chart failures. See [operating limits](running.md#public-links).
 
 The API ignores cookies. A POST needs the site's origin and request header
-and takes at most 64 KiB. No CORS preflight is granted. A visitor can
+and takes at most 64 KiB. Novi checks the link before reading the body
+and again before loading the published copy. No CORS preflight is granted. A visitor can
 supply filter values only, never SQL, a query, wiring or a table window.
 The page and data responses use `Cache-Control: no-store` to keep private
 answers out of browser and proxy caches, `X-Robots-Tag: noindex, nofollow`

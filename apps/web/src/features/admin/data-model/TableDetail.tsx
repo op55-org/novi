@@ -166,6 +166,11 @@ export function TableDetail({ datasourceId, table, keyTypes, issues }: TableDeta
           <h3 className="dm-fields__title" id={`${id}-fields`}>
             {t("Fields")}
           </h3>
+          {issues ? (
+            <span className="dm-unsaved-mark">
+              {t("Links to fix ({count})", { count: issues.fields.length + issues.hidden })}
+            </span>
+          ) : null}
           <span className="app-item-meta">{t("{count} fields", { count: fields.length })}</span>
         </div>
         <div className="dm-fields__columns" aria-hidden>
