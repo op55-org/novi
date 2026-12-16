@@ -1,7 +1,9 @@
 import { NoviError, type Query, type QueryColumn } from "@novi/core";
 import { generatedName, legacyFallback } from "@novi/query";
 import { changedQualifications, type Dialect } from "@novi/sql";
+import { eq } from "drizzle-orm";
 import type { QuestionRow } from "../content/items.ts";
+import type { Executor } from "../db/database.ts";
 import {
   currentLayout,
   previousColumns,
@@ -11,6 +13,8 @@ import {
   type StoredColumns,
   withReservations,
 } from "../db/result-columns.ts";
+import { dataSources } from "../db/schema.ts";
+import type { EngineRegistry } from "../engines.ts";
 import { digestOf } from "./readings.ts";
 
 // Count all possible owners under the dialect's identifier rules, but
@@ -212,6 +216,29 @@ export function builderConflict(row: Owner, columns: QueryColumn[]): string | nu
   return `“${conflict.displayName}” has a name reserved for a missing column. Give that column another name by creating a custom column and omitting the original, or save a new question.`;
 }
 
+/** Resolve the issuing dialect before crossing a source boundary.
+ * In particular, two old positions can have distinct spellings in
+ * the new dialect. The destination cannot decide which one survived. */
+export async function columnsForSave(
+  tx: Executor,
+  engines: EngineRegistry,
+  current: Owner,
+  described: QueryColumn[] | null,
+  next: Query,
+): Promise<StoredColumns> {
+  let previousKey: Dialect["nativeColumns"]["key"] | null | undefined;
+  if (
+    current.query.type === "native" &&
+    (next.type !== "native" || current.query.datasourceId !== next.datasourceId) &&
+    previousColumns(current.resultColumns).length
+  ) {
+    const [source] = await tx.select({ engine: dataSources.engine }).from(dataSources)
+      .where(eq(dataSources.id, current.query.datasourceId));
+    previousKey = (source && engines.get(source.engine)?.dialect?.nativeColumns.key) ?? null;
+  }
+  return columnsAfterEdit(current, described, next, previousKey);
+}
+
 /** Use the locked question's history even when restoring an old revision.
  * A SQL edit breaks positions immediately. Keep single names pending until
  * the next run can tell which survived. */
@@ -219,23 +246,29 @@ export function columnsAfterEdit(
   current: Owner,
   described: QueryColumn[] | null,
   next: Query | "run",
+  previousKey?: Dialect["nativeColumns"]["key"] | null,
 ): StoredColumns {
   const stored = current.resultColumns;
   const book = history(current.id, stored);
   const previous = previousColumns(stored);
-  const prior = counts(previous.map(label));
+  const prior = counts(previous.map(label), previousKey ?? undefined);
   const retained = described && new Set(described.map((c) => c.name));
+  const pending: QueryColumn[] = [];
   for (const [i, c] of previous.entries()) {
     if (
-      (current.query.type === "native" && (positional(c, prior) || legacyFallback(c, i))) ||
+      (current.query.type === "native" && (previousKey === null || positional(c, prior) || legacyFallback(c, i))) ||
       (retained && !retained.has(c.name))
-    )
+    ) {
       book.retire(c.name, next === "run" ? null : selectedField(current.query, c));
+    } else if (!described) {
+      // Pending layouts are private. A lost position must not become a
+      // candidate for a single name, even when the question issues keys
+      // by generation and need not store individual retired digests.
+      const { retiredNames: _, ...column } = c;
+      pending.push({ ...column, reportedName: current.query.type === "native" ? label(c) : c.name });
+    }
   }
   if (!described) {
-    const pending = previous.map(({ retiredNames: _, ...c }) =>
-      current.query.type === "native" ? c : { ...c, reportedName: c.name },
-    );
     return withReservations(pending, book.state(), "pending");
   }
   const resultColumns = withReservations(described, book.state(), Array.isArray(stored) ? "known" : "saved");

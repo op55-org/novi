@@ -1047,8 +1047,10 @@ question and choose that column again.
 A key retires when its output disappears, its name becomes ambiguous,
 or its position matters and the layout or SQL changes. A name that
 comes back gets a fresh key even if the same output survived. A SQL
-edit hides the columns until the next run, keeping the last layout
-privately to check which single names survived. The question carries
+edit hides the columns until the next run, keeping candidates for
+single names privately. On a move or restore across sources, the
+issuing dialect determines which old outputs relied on position.
+Uncertain positions end with the move. The question carries
 its reservations across edits, restores and changes between SQL and
 the builder. Builders must give a conflicting output another name.
 Public copies respect the live question's reservations too. Removing

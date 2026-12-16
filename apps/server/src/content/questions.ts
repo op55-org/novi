@@ -36,7 +36,7 @@ import { isUnreadableDocument } from "../db/documents.ts";
 import { dataSources, questions, users } from "../db/schema.ts";
 import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
-import { availableColumns, columnsAfterEdit } from "../pipeline/native-names.ts";
+import { availableColumns, columnsForSave } from "../pipeline/native-names.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { requireWritableCollection } from "./collections.ts";
@@ -635,7 +635,7 @@ export async function updateQuestion(
               ...reads,
               queryType: sent.type,
               datasourceId: sent.datasourceId,
-              resultColumns: columnsAfterEdit(current, described, sent),
+              resultColumns: await columnsForSave(tx, services.engines, current, described, sent),
             }
           : {}),
         ...(fields.visualization !== undefined ? { visualization: fields.visualization } : {}),

@@ -45,7 +45,7 @@ import type { QuestionReads } from "../db/question-reads.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, users } from "../db/schema.ts";
 import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
-import { availableColumns, columnsAfterEdit } from "../pipeline/native-names.ts";
+import { availableColumns, columnsForSave } from "../pipeline/native-names.ts";
 import { targetKey } from "../pipeline/parameters.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -1607,7 +1607,7 @@ async function writeOwned(
         ...(change.reads ?? {}),
         visualization: input.visualization,
         resultColumns: change.queryChanged
-          ? columnsAfterEdit(locked, change.resultColumns, input.query)
+          ? await columnsForSave(tx, services.engines, locked, change.resultColumns, input.query)
           : locked.resultColumns,
         archivedAt: null,
         archivedBy: null,
