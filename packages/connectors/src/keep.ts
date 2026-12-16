@@ -195,6 +195,8 @@ export async function holdRows(handle: RunHandle, options: HoldOptions): Promise
 
 /** One column's reader for `readColumns`. */
 interface ColumnReader {
+  /** The string it keeps excludes bytes added solely to validate a transfer. */
+  readonly decodesText?: boolean;
   /** A value as it is kept; undefined where it cannot be read as the column's type. */
   read(value: DriverValue): KeptValue | undefined;
   add(kept: KeptValue | undefined): void;
@@ -271,9 +273,11 @@ async function readColumns(
             ended = "bytes";
             break batch;
           }
-          const kept = (keepers[c] as ColumnReader).read(value);
+          const reader = keepers[c] as ColumnReader;
+          const kept = reader.read(value);
           values.push(kept);
-          rowBytes += Math.max(valueBytes(value), heldBytes(kept ?? null));
+          const charged = reader.decodesText && typeof kept === "string" ? kept : value;
+          rowBytes += Math.max(valueBytes(charged), heldBytes(kept ?? null));
         }
         if (bytes + batchBytes + rowBytes > options.maxBytes) {
           ended = "bytes";
@@ -429,6 +433,7 @@ class Keeper implements ColumnReader {
   readonly #values: KeptValue[] = [];
   #finer = false;
   #lossy = false;
+  readonly decodesText: boolean;
   readonly #check: TransferCheck | undefined;
   readonly #checkName: string | undefined;
 
@@ -445,6 +450,7 @@ class Keeper implements ColumnReader {
       this.#checkName && checks && Object.hasOwn(checks, this.#checkName)
         ? checks[this.#checkName]
         : undefined;
+    this.decodesText = !!this.#check?.decode;
     this.#name = name;
     this.#label = label;
     this.#databaseType = databaseType;

@@ -3618,7 +3618,8 @@ An ISO instant must be written in UTC with three fractional digits and
 a trailing Z. Different readings cannot be compared as stored keys.
 MariaDB checks the number behind a flag.
 ClickHouse marks valid UTF-8 before converting its answer to JSON so
-malformed bytes cannot pass as a real replacement character.
+malformed bytes cannot pass as a real replacement character. The mark
+is removed before counting the input's bytes.
 
 A verdict belongs to one column of one input. The ordered checks are
 part of the statement cache key. A failed or absent check leaves the

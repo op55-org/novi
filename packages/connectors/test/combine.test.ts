@@ -914,6 +914,40 @@ it("checks only key values on the read, with the same byte cap and a fresh verdi
   for (const keys of [true, false]) expect((await read(keys, 1)).ended).toBe("bytes");
 });
 
+it("charges checked text at the byte cap without its transport marker", async () => {
+  const value = "界".repeat(32);
+  for (const checked of [false, true]) {
+    for (const maxBytes of [98, 99]) {
+      const { handle } = handleOf([["code", "text"]], [[[checked ? `v${value}` : value]]]);
+      const kept = await keep(
+        handle,
+        options(
+          [
+            {
+              baseType: "string",
+              ...(checked ? { transferCheck: "tagged" } : {}),
+            },
+          ],
+          {
+            maxBytes,
+            transferChecks: {
+              tagged: {
+                accepts: (v) => typeof v === "string" && v.startsWith("v"),
+                decode: (v) => v.slice(1),
+              },
+            },
+          },
+        ),
+      );
+      expect.soft(kept.ended).toBe(maxBytes === 99 ? "all" : "bytes");
+      if (maxBytes === 99) {
+        expect.soft(kept.bytes).toBe(99);
+        expect.soft(kept.columns[0]?.values).toEqual([value]);
+      }
+    }
+  }
+});
+
 it("withholds a transfer check if conversion drops a present time", async () => {
   const { handle } = handleOf([["c0", "t"]], [[[Date.UTC(10000, 0, 1)]]]);
   const kept = await keep(
