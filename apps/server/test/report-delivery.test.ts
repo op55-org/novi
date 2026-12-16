@@ -2,27 +2,35 @@ import {
   authRoutes,
   groupRoutes,
   newId,
+  questionRoutes,
   REPORT_LIMITS,
   subscriptionRoutes as routes,
   type SubscriptionSpec,
+  settingsRoutes,
   userRoutes,
 } from "@novi/core";
 import { eq } from "drizzle-orm";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { accessFor } from "../src/access/checker.ts";
+import { ReportAccess } from "../src/access/report.ts";
 import { reportSubject } from "../src/access/subscriptions.ts";
 import { emailMessage } from "../src/channels/email-message.ts";
 import {
   auditEvents,
   dashboardCards,
+  dashboards,
   dashboardTabs,
   deliveries,
   jobs as jobRows,
+  queryExecutions,
   questions,
   rateLimits,
 } from "../src/db/schema.ts";
+import { recoveryLink } from "../src/identity/accounts.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
+import * as download from "../src/pipeline/download.ts";
 import { createSecretBox } from "../src/platform/secret-box.ts";
+import { writeInstanceSettings } from "../src/services/settings.ts";
 import { reportMessage } from "../src/subscriptions/message.ts";
 import { type PictureRequest, Pictures } from "../src/subscriptions/pictures.ts";
 import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
@@ -442,7 +450,7 @@ test("dashboard text, label destinations and date ranges survive delivery", asyn
     });
   const { signal } = new AbortController();
   const pictures = new Pictures(signal);
-  const report = await reportMessage(
+  const { report } = await reportMessage(
     services,
     person,
     {
@@ -626,7 +634,7 @@ test("a failed drawing speaks for itself beside a successful answer", async ({
     }
   }
   const pictures = new MissingDrawing(signal);
-  const report = await reportMessage(
+  const { report } = await reportMessage(
     services,
     person,
     { ...spec, item: { kind: "dashboard", id: ids.dashboard } },
@@ -713,4 +721,401 @@ test("an edited schedule that comes due before the first handoff ends also skips
     .where(eq(auditEvents.action, "subscription.send"));
   expect(events.filter((e) => String(e.details.result).includes("Skipped"))).toHaveLength(1);
   expect(relay.messages).toHaveLength(2);
+});
+
+test("a departed, deleted or unknown stop link gives one response", async ({
+  admin,
+  server,
+  save,
+  send,
+  db,
+  reader,
+  owner,
+  spec,
+  services,
+}) => {
+  const id = await save({ people: [reader] });
+  await send(id);
+  const [receipt] = await db.select().from(deliveries);
+  if (!receipt) throw new Error();
+  const token = Buffer.from(services.secrets.digest("unsubscribe", receipt.id), "hex").toString(
+    "base64url",
+  );
+  const response = async (key: string) => {
+    const { status, body, headers } = await server
+      .client()
+      .call(routes.unsubscribe, { body: { token: key, undo: false } });
+    headers.delete("x-request-id");
+    return { status, body, headers: Object.fromEntries(headers) };
+  };
+  const unknown = await response("x".repeat(43));
+  expect(unknown.status).toBe(404);
+  await admin.ok(routes.save, {
+    body: { edit: { id, revision: 1 }, spec: { ...spec, people: [owner] } },
+  });
+  expect.soft(await response(token)).toEqual(unknown);
+  await admin.ok(routes.change, { params: { id }, body: { revision: 2, action: "stop" } });
+  expect(await response(token)).toEqual(unknown);
+});
+
+for (const [when, from, to, hour, minute, expected] of [
+  ["2026-03-02T09:00:50Z", "UTC", "Asia/Kolkata", 14, 31, 1],
+  ["2026-03-02T09:00:50Z", "Asia/Kolkata", "UTC", 9, 1, 1],
+  ["2026-03-02T09:01:10Z", "UTC", "Asia/Kolkata", 14, 31, 0],
+  ["2026-03-02T09:01:10Z", "Asia/Kolkata", "UTC", 14, 31, 1],
+  ["2026-03-02T23:59:50Z", "UTC", "Asia/Tokyo", 9, 0, 1],
+  ["2026-03-08T06:59:50Z", "UTC", "America/New_York", 2, 30, 1],
+] as const)
+  test(`zone change ${from} to ${to} at ${when} settles the promised minute`, async ({
+    admin,
+    clock,
+    save,
+    services,
+    jobs,
+    relay,
+    owner,
+  }) => {
+    const zone = async (reportTimeZone: string) => {
+      const { revision } = await admin.ok(settingsRoutes.get, {});
+      await admin.ok(settingsRoutes.update, { body: { revision, reportTimeZone } });
+    };
+    clock.set(new Date(Date.parse(when) - 30000));
+    await zone(from);
+    const schedule = { frequency: "daily" as const, hour, minute };
+    await save({ people: [owner], schedule });
+    const preview = () => admin.ok(routes.preview, { body: schedule });
+    const previous = await preview();
+    clock.advance(30000);
+    await zone(to);
+    const current = await preview();
+    clock.advance(20000);
+    expect(
+      Number(
+        Date.parse(previous.nextAt) <= Date.parse(when) ||
+          Date.parse(current.nextAt) <= clock.now().getTime(),
+      ),
+    ).toBe(expected);
+    await dueSubscriptions(services);
+    await dueSubscriptions(services);
+    await jobs.runDue();
+    expect(relay.messages).toHaveLength(1 + expected);
+  });
+
+test("two zone changes between sweeps settle an overlap while delivery is in flight", async ({
+  admin,
+  clock,
+  save,
+  send,
+  db,
+  options,
+  owner,
+}) => {
+  const id = await save({
+    people: [owner],
+    schedule: { frequency: "daily", hour: 14, minute: 31 },
+  });
+  options.received = async () => {
+    for (const reportTimeZone of ["Asia/Kolkata", "UTC"]) {
+      clock.advance(40000);
+      const { revision } = await admin.ok(settingsRoutes.get, {});
+      await admin.ok(settingsRoutes.update, { body: { revision, reportTimeZone } });
+    }
+  };
+  await send(id);
+  const events = await db
+    .select()
+    .from(auditEvents)
+    .where(eq(auditEvents.action, "subscription.send"));
+  expect(events.map((e) => e.details.result)).toContainEqual(expect.stringMatching(/Skipped/));
+});
+test("missing SQL tables count as statement failures and pause with a safe remedy", async ({
+  analyst,
+  admin,
+  save,
+  send,
+  db,
+  native,
+  ids,
+}) => {
+  const me = (await analyst.me()).user.id;
+  const q = await analyst.ok(questionRoutes.create, {
+    body: {
+      name: "History",
+      collectionId: ids.shared,
+      query: native("select n from old_quarter"),
+      visualization: { type: "table", settings: {} },
+    },
+  });
+  const item = { kind: "question" as const, id: q.id };
+  const id = await save({ people: [me], item }, analyst);
+  for (let i = 0; i < 5; i++) await send(id);
+  for (const list of [
+    await analyst.ok(routes.list, { query: {} }),
+    await admin.ok(routes.all, { query: {} }),
+  ]) {
+    const [row] = list.subscriptions;
+    expect(row?.result).toMatch(/could not run/i);
+    expect(row?.result).not.toMatch(/could not open|old_quarter/i);
+    expect(row?.paused).toMatch(/five/i);
+  }
+  expect((await analyst.ok(routes.options, { body: item })).failure).toMatch(/could not run/i);
+  const events = await db
+    .select()
+    .from(auditEvents)
+    .where(eq(auditEvents.action, "subscription.send"));
+  expect(events).toHaveLength(5);
+  for (const event of events)
+    expect(event.details).toMatchObject({ denied: 0, failed: 1, query: 1 });
+});
+
+test("a private recipient outcome never marks an item failed for its owner", async ({
+  admin,
+  save,
+  send,
+  spec,
+  clients,
+}) => {
+  const reader = (await clients.nobody.me()).user.id;
+  const id = await save({ people: [reader] });
+  for (let i = 0; i < 5; i++) await send(id);
+  expect((await admin.ok(routes.list, { query: {} })).subscriptions[0]).toMatchObject({
+    result: "0 of 1 sent.",
+    paused: null,
+  });
+  expect((await admin.ok(routes.status, {})).failed).toEqual([]);
+  expect((await admin.ok(routes.options, { body: spec.item })).failure).toBeNull();
+  expect((await admin.ok(routes.all, { query: {} })).subscriptions[0]?.result).toMatch(
+    /could not open/,
+  );
+});
+
+test("a removed filter is a definition fault before any rows are read", async ({
+  admin,
+  db,
+  save,
+  send,
+  owner,
+  ids,
+  relay,
+}) => {
+  const id = await save({
+    people: [owner],
+    item: { kind: "dashboard", id: ids.dashboard },
+    parameters: { status: "Paid" },
+  });
+  await db.update(dashboards).set({ parameters: [] }).where(eq(dashboards.id, ids.dashboard));
+  await send(id);
+  expect(relay.messages).toHaveLength(1);
+  expect((await admin.ok(routes.all, { query: {} })).subscriptions[0]?.result).toMatch(
+    /edit the subscription/i,
+  );
+  expect(
+    (await db.select().from(auditEvents).where(eq(auditEvents.action, "subscription.send")))[0]
+      ?.details,
+  ).toMatchObject({ denied: 0, definition: 1 });
+  expect(
+    await db.select().from(queryExecutions).where(eq(queryExecutions.context, "subscription")),
+  ).toHaveLength(0);
+});
+
+test("a drawing failure has its own safe count and remedy", async ({
+  admin,
+  db,
+  save,
+  send,
+  owner,
+}) => {
+  const drawing = vi
+    .spyOn(Pictures.prototype, "answer")
+    .mockRejectedValue(new Error("private error"));
+  try {
+    await send(await save({ people: [owner] }));
+  } finally {
+    drawing.mockRestore();
+  }
+  const [event] = await db
+    .select()
+    .from(auditEvents)
+    .where(eq(auditEvents.action, "subscription.send"));
+  expect(event?.details).toMatchObject({ denied: 0, failed: 1, drawing: 1 });
+  const [row] = (await admin.ok(routes.list, { query: {} })).subscriptions;
+  expect(row?.result).toMatch(/could not be drawn/i);
+  expect(row?.result).not.toContain("private error");
+});
+
+test("an email that cannot fit stops reading and drawing the remaining cards", async ({
+  db,
+  owner,
+  save,
+  send,
+  ids,
+  relay,
+}) => {
+  const picture = vi.spyOn(Pictures.prototype, "answer").mockResolvedValue({
+    kind: "picture",
+    title: "Report",
+    summary: "",
+    description: "",
+    content: Buffer.alloc(8 * 1024 * 1024),
+  });
+  try {
+    await send(await save({ people: [owner], item: { kind: "dashboard", id: ids.dashboard } }));
+    expect(picture).toHaveBeenCalledTimes(1);
+    expect(
+      await db.select().from(queryExecutions).where(eq(queryExecutions.context, "subscription")),
+    ).toHaveLength(1);
+    expect(relay.messages[1]).toMatch(/did not fit/);
+  } finally {
+    picture.mockRestore();
+  }
+});
+for (const proof of ["invitation", "replacement invitation", "password reset", "recovery"] as const)
+  test(`an edited address needs its own evidence after ${proof}`, async ({
+    admin,
+    server,
+    services,
+    save,
+    send,
+    relay,
+  }) => {
+    const { groups } = await admin.ok(groupRoutes.list, {});
+    const group = groups.find((g) => g.name === "Viewers");
+    if (!group) throw new Error();
+    const { user, invitation } = await admin.ok(userRoutes.create, {
+      body: { name: "Invited", email: "original@example.org", groupIds: [group.id] },
+    });
+    const email = "replacement@example.org";
+    await changePerson(admin, user.id, { email });
+    const params = { id: user.id };
+    const link =
+      proof === "invitation"
+        ? invitation
+        : proof === "replacement invitation"
+          ? await admin.ok(userRoutes.invite, { params })
+          : proof === "password reset"
+            ? await admin.ok(userRoutes.passwordReset, { params })
+            : await recoveryLink(services, email);
+    const password = "a good password";
+    if (proof === "invitation") {
+      expect(
+        (
+          await server.client().call(authRoutes.completeLink, {
+            body: { token: link?.url.split("#token=")[1] ?? "", password },
+          })
+        ).status,
+      ).toBe(404);
+      const id = await save({ people: [user.id] });
+      await send(id);
+      expect(relay.messages).toHaveLength(1);
+      return;
+    }
+    await server.client().ok(authRoutes.completeLink, {
+      body: { token: link?.url.split("#token=")[1] ?? "", password },
+    });
+    const id = await save({ people: [user.id] });
+    await send(id);
+    expect(relay.messages).toHaveLength(proof === "replacement invitation" ? 2 : 1);
+    await server.client().ok(authRoutes.signIn, { body: { email, password } });
+    await send(id);
+    expect(relay.messages).toHaveLength(proof === "replacement invitation" ? 3 : 2);
+  });
+
+test("recipient decisions return the reserved place without telling the owner which one", async ({
+  admin,
+  viewer,
+  reader,
+  clients,
+  save,
+  send,
+  db,
+  spec,
+}) => {
+  const denied = (await clients.nobody.me()).user.id;
+  const invited = await admin.ok(userRoutes.create, {
+    body: { email: "pending@example.org", name: "Pending" },
+  });
+  const count = async () =>
+    (await db.select().from(rateLimits)).find((r) => r.key.startsWith("outgoing-message:"))?.count;
+  const used = await count();
+  expect(used).toBe(1);
+  for (const person of [denied, invited.user.id, reader]) {
+    const id = await save({ people: [person] });
+    if (person === reader)
+      await viewer.ok(routes.change, { params: { id }, body: { action: "leave", revision: 1 } });
+    await send(id);
+    const list = await admin.ok(routes.list, { query: {} });
+    expect(list.subscriptions.find((s) => s.id === id)).toMatchObject({
+      result: "0 of 1 sent.",
+      paused: null,
+    });
+    expect((await admin.ok(routes.status, {})).failed).toEqual([]);
+    expect((await admin.ok(routes.options, { body: spec.item })).failure).toBeNull();
+    expect(await count()).toBe(used);
+  }
+});
+
+test("a saved zone awaiting its first sweep uses the setting's own timestamp", async ({
+  clock,
+  db,
+  owner,
+  save,
+  services,
+  jobs,
+  relay,
+}) => {
+  clock.set(new Date("2026-03-02T09:00:50Z"));
+  await save({ people: [owner], schedule: { frequency: "daily", hour: 14, minute: 31 } });
+  // An installation can start with a setting saved but no matching sweep.
+  await writeInstanceSettings(
+    db,
+    { reportTimeZone: "Asia/Kolkata" },
+    { userId: owner, at: clock.now() },
+  );
+  clock.advance(20000);
+  await dueSubscriptions(services);
+  await jobs.runDue();
+  expect(relay.messages).toHaveLength(2);
+});
+
+test("refuses a question when the run did not record its source access", async ({
+  save,
+  send,
+  reader,
+  relay,
+}) => {
+  const capture = vi.spyOn(ReportAccess.prototype, "source").mockResolvedValue(undefined);
+  try {
+    await send(await save({ people: [reader] }));
+    expect(relay.messages).toHaveLength(1);
+  } finally {
+    capture.mockRestore();
+  }
+});
+
+test("a failed CSV statement counts as a query fault beside a delivered answer", async ({
+  admin,
+  save,
+  send,
+  reader,
+  relay,
+  db,
+}) => {
+  const attachment = vi
+    .spyOn(download, "subscriptionCsv")
+    .mockRejectedValue(new Error("secret statement text"));
+  try {
+    await send(await save({ people: [reader], csv: true }));
+    expect(relay.messages).toHaveLength(2);
+    expect(relay.messages[1]).not.toContain("secret statement text");
+    const [row] = (await admin.ok(routes.list, { query: {} })).subscriptions;
+    expect(row?.result).toMatch(/check its data source/i);
+    expect(row?.result).not.toContain("secret statement text");
+    const [event] = await db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "subscription.send"));
+    expect(event?.details).toMatchObject({ delivered: 1, query: 1, denied: 0 });
+  } finally {
+    attachment.mockRestore();
+  }
 });

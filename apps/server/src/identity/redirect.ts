@@ -418,7 +418,7 @@ async function signInThrough(
         const plan = await planSignIn(tx, rules, identity, { lock: true });
         if (!plan.admitted) return refused(plan.failure, plan.byAddress);
         const userId = await applyPlan(services, tx, rules, identity, plan, request);
-        await confirmDeliveryAddress(tx, userId, plan.verifiedEmail ?? identity.email);
+        await confirmDeliveryAddress(tx, userId, plan.verifiedEmail);
         const started = await createSession(
           services,
           tx,

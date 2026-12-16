@@ -23,10 +23,12 @@ export function scheduleWords(s: Schedule) {
 /** Preview the same instant the server queues, in the installation's own zone. */
 export function When({
   schedule: s,
+  zone,
   preview,
   change,
 }: {
   schedule: Schedule;
+  zone: string;
   preview?: { nextAt: string; zone: string };
   change: (s: Schedule) => void;
 }) {
@@ -113,9 +115,8 @@ export function When({
         </div>
       ) : null}
       <span className="reports__detail">
-        {next
-          ? t("Next delivery {next} · {zone}", { next, zone: preview?.zone ?? "" })
-          : t("Checking next delivery…")}
+        {next ? t("Next delivery {next}", { next }) : t("Checking next delivery…")}
+        {t(" · Schedule time zone · {zone}", { zone: preview?.zone ?? zone })}
       </span>
     </>
   );

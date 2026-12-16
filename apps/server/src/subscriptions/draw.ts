@@ -1,4 +1,3 @@
-import { fileURLToPath } from "node:url";
 import { NoviError, REPORT_LIMITS } from "@novi/core";
 import {
   builtinVisualizations,
@@ -10,20 +9,15 @@ import {
   gridModelOptions,
   noticeTexts,
   pivotModelOptions,
+  TABLE_VISUALIZATION,
   toHercegTable,
   upgradeSettings,
 } from "@novi/viz";
 import { Resvg } from "@resvg/resvg-js";
 import { createGridModel } from "herceg/grid/model";
 import { createPivotGridModel } from "herceg/grid/pivot";
-
+import { canDraw, coveredText, fontCoverage, fontFiles } from "./fonts.ts";
 import type { Answer, PictureRequest } from "./pictures.ts";
-
-const fontFiles = ["latin", "latin-ext"].map((part) =>
-  fileURLToPath(
-    new URL(`../../fonts/atkinson-hyperlegible-next-${part}-wght-normal.ttf`, import.meta.url),
-  ),
-);
 
 const registry = createVisualizationRegistry(builtinVisualizations());
 const font = "Atkinson Hyperlegible Next";
@@ -42,7 +36,10 @@ export function rasterize(svg: string) {
 }
 
 /** Build a drawing from a result that was authorized for this recipient. */
-export async function draw({ title, result, choice, locale }: PictureRequest): Promise<Answer> {
+export async function draw(
+  { title, result, choice, locale }: PictureRequest,
+  coverage = fontCoverage(),
+): Promise<Answer> {
   const context = {
     theme: "light" as const,
     locale,
@@ -52,7 +49,8 @@ export async function draw({ title, result, choice, locale }: PictureRequest): P
     mode: "static" as const,
   };
   const drawn = await drawVisualization(registry, result, choice, context);
-  const { drawing, type } = drawn;
+  const { type } = drawn;
+  let { drawing } = drawn;
   if (drawsAsPicture(drawing)) {
     const impl = await registry.load(type);
     const picture = drawPicture(
@@ -63,14 +61,28 @@ export async function draw({ title, result, choice, locale }: PictureRequest): P
       { ...context, title, separateNotes: true },
       drawn.stats,
     );
-    return {
-      kind: "picture",
-      title,
-      content: rasterize(picture.svg),
-      description: picture.description,
-      summary:
-        drawing.kind === "tile" ? "" : `${result.rowCount} rows. Open in Novi to see the chart.`,
-    };
+    const labelsFit = result.data.every((data) =>
+      (Array.isArray(data) ? data : data.dictionary).every(
+        (value) => typeof value !== "string" || coveredText(coverage, value),
+      ),
+    );
+    if (labelsFit && canDraw(coverage, picture.svg))
+      return {
+        kind: "picture",
+        title,
+        content: rasterize(picture.svg),
+        description: picture.description,
+        summary:
+          drawing.kind === "tile" ? "" : `${result.rowCount} rows. Open in Novi to see the chart.`,
+      };
+    drawing = (
+      await drawVisualization(
+        registry,
+        result,
+        { type: TABLE_VISUALIZATION, settings: {} },
+        context,
+      )
+    ).drawing;
   }
   if (drawing.kind !== "grid" && drawing.kind !== "pivot")
     throw new NoviError("unsupported", "Open in Novi to see this visualization.");
@@ -80,18 +92,46 @@ export async function draw({ title, result, choice, locale }: PictureRequest): P
       ? createGridModel(gridModelOptions(drawing, table))
       : createPivotGridModel(pivotModelOptions(drawing, table));
   try {
-    const lines = [model.columnLayout.map((c) => c.title)];
-    const shown = Math.min(model.rowCount, REPORT_LIMITS.tableRows);
-    let bytes = 0;
-    for (let row = 0; row < shown; row++) {
-      const line = model.columnLayout.map((_, i) => model.cellAt(row, i).text);
-      for (const cell of line) bytes += Buffer.byteLength(cell);
-      if (bytes > REPORT_LIMITS.messageBytes) return { kind: "omitted" };
-      lines.push(line);
-    }
     const notes = noticeTexts(drawn.notices);
-    if (shown < model.rowCount) notes.unshift(`${model.rowCount - shown} more rows`);
-    return { kind: "table", lines, align: model.columnLayout.map((c) => c.align), notes };
+    const layout = model.columnLayout;
+    const pivot = drawing.kind === "pivot" ? drawing : null;
+    const measures = pivot?.measures.length ?? 1;
+    const columns = layout.slice(0, pivot ? 11 : 3).map((_, i) => i);
+    if (layout.length > columns.length) {
+      // Keep complete groups where possible. If even one group and its totals
+      // exceed ten cells, show the same five measures from each.
+      if (pivot?.totals) {
+        const totals = Math.min(measures, 5);
+        const values = measures > 5 ? 5 : Math.floor((10 - totals) / measures) * measures;
+        columns.length = 1 + values;
+        for (let i = 0; i < totals; i++) columns.push(layout.length - measures + i);
+      }
+      notes.unshift("Only some columns are shown. Open in Novi for the whole table.");
+    }
+    const shown = Math.min(model.rowCount, REPORT_LIMITS.tableRows);
+    if (shown < model.rowCount)
+      notes.unshift(`${model.rowCount - shown} more rows. Open in Novi for the whole table.`);
+    let omitted = false;
+    function cell(value: string) {
+      if (value.length <= 4096 && Buffer.byteLength(value) <= 4096) return value;
+      omitted = true;
+      return "…";
+    }
+    const lines = [
+      columns.map((i) => {
+        const column = layout[i];
+        if (!column) throw new Error("Missing report column.");
+        const heading = model.columnTitle(column.id);
+        const measure = pivot?.measures[0];
+        return cell(i > 0 && measure && measures === 1 ? `${heading}, ${measure.title}` : heading);
+      }),
+    ];
+    for (let row = 0; row < shown; row++)
+      lines.push(columns.map((i) => cell(model.cellAt(row, i).text)));
+    const totals = model.totalsRow;
+    if (totals) lines.push(columns.map((i) => cell(totals.cellAt(i).text)));
+    if (omitted) notes.push("Some values were too long to show. Open in Novi for the whole table.");
+    return { kind: "table", lines, align: columns.map((i) => layout[i]?.align ?? "start"), notes };
   } finally {
     model.dispose();
   }

@@ -31,6 +31,7 @@ import {
   providedAttributes,
   signInProviders,
   users,
+  userTokens,
 } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
@@ -491,6 +492,11 @@ export async function updateUser(
       }
       throw error;
     }
+    // A live invitation can only speak for the address it was handed out for.
+    if (changes.email !== undefined && changes.email !== current.email)
+      await tx
+        .delete(userTokens)
+        .where(and(eq(userTokens.userId, id), eq(userTokens.kind, "invitation")));
     if (chosen !== null) await applyChosenGroups(services, tx, actor, id, chosen);
     if (changes.name !== undefined && changes.name !== current.name) {
       await renamePersonalCollection(tx, now, { id, name: changes.name });
@@ -557,7 +563,7 @@ export async function reinviteUser(
   id: string,
 ): Promise<OneTimeLink> {
   return transaction(services.db, async (tx) => {
-    const [user] = await tx.select().from(users).where(eq(users.id, id));
+    const [user] = await tx.select().from(users).where(eq(users.id, id)).for("update");
     if (!user) throw new NoviError("not-found", "There is no such person.");
     if (user.passwordHash !== null) {
       throw new NoviError(

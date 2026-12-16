@@ -93,6 +93,7 @@ async function walk(viewport) {
   await page.getByLabel("From address", { exact: true }).fill("reports@example.org");
   await button(page, "Send a test").click();
   await page.getByText("Test sent to your address. Settings saved.").waitFor();
+  await page.getByText("A successful test saves these settings.").waitFor();
   assert.ok((await mail()).includes(email));
   await shot("settings");
   const suffix = String(viewport.width);
@@ -172,10 +173,26 @@ async function walk(viewport) {
   const name = `Customer report ${suffix}`;
   const board = await send("dashboards", { name, collectionId });
   const cards = [];
-  for (const type of ["bar", "table"]) {
+  for (const type of ["bar", "table", "pivot"]) {
     const q = await send("questions", {
-      name: type === "bar" ? "Customers by country" : "By country",
-      query,
+      name:
+        type === "bar"
+          ? "Customers by country"
+          : type === "pivot"
+            ? "Plans by country"
+            : "By country",
+      query:
+        type === "pivot"
+          ? {
+              ...query,
+              stages: [
+                {
+                  ...query.stages[0],
+                  breakouts: [...query.stages[0].breakouts, { name: "Plan", expr: col("plan") }],
+                },
+              ],
+            }
+          : query,
       collectionId,
       visualization: { type, settings: {} },
     });
@@ -184,8 +201,8 @@ async function walk(viewport) {
       questionId: q.id,
       kind: "question",
       tabId: null,
-      x: cards.length * 12,
-      y: 0,
+      x: (cards.length % 2) * 12,
+      y: Math.floor(cards.length / 2) * 7,
       w: 12,
       h: 7,
       wiring: [{ parameterId: "plan", target: { type: "column", stage: 0, column: col("plan") } }],
@@ -214,12 +231,16 @@ async function walk(viewport) {
   await dialog.getByText(`North ${suffix}`, { exact: true }).click();
   await dialog.getByRole("searchbox").fill(`Pending ${suffix}`);
   await dialog.getByText(`Pending ${suffix}`, { exact: true }).click();
+  await dialog.getByText(/Schedule time zone/).waitFor();
   await shot("subscribe");
   await button(dialog, "Subscribe").click();
   await dialog.waitFor({ state: "hidden" });
   await page.goto("/account");
-  const row = page.getByRole("article").filter({ hasText: name });
-  await button(row, "Send now").click();
+  const label = new RegExp(`${name} · Mon · 09:00`);
+  const row = page.getByRole("article", { name: label });
+  const action = (row, what) =>
+    row.getByRole("button", { name: new RegExp(`^${what} · ${label.source}`) });
+  await action(row, "Send now").click();
   const messages = [await mail(), await mail()];
   const own = htmlOf(messages.find((m) => m.includes(email)));
   const theirs = htmlOf(messages.find((m) => m.includes(colleague)));
@@ -228,7 +249,7 @@ async function walk(viewport) {
   await row.getByText(/2 of 3 sent/).waitFor();
   assert.ok(!messages.some((message) => message.includes(invited)));
   assert.ok(!existsSync(inbox(index + 1)), "An unaccepted address received a message.");
-  await button(row, "Edit").click();
+  await action(row, "Edit").click();
   if (viewport.width === 390) await dialog.getByRole("button", { name: /Filters/ }).click();
   await page
     .getByRole("dialog")
@@ -247,6 +268,30 @@ async function walk(viewport) {
         () =>
           document.images[0].naturalWidth > 0 && document.documentElement.scrollWidth <= innerWidth,
       ),
+    );
+    await preview
+      .getByRole("columnheader", { name: /Free, .+/ })
+      .first()
+      .waitFor();
+    await preview
+      .getByRole("columnheader", { name: /Total, .+/ })
+      .first()
+      .waitFor();
+    assert.ok(
+      await preview.evaluate(() => {
+        const cells = [...document.querySelectorAll("td")].filter((cell) =>
+          /^[\d,.]+$/.test(cell.textContent),
+        );
+        return (
+          cells.length > 0 &&
+          cells.every((cell) => {
+            const text = document.createRange();
+            text.selectNodeContents(cell);
+            return text.getClientRects().length === 1 && cell.scrollWidth <= cell.clientWidth + 1;
+          })
+        );
+      }),
+      "A number wrapped or overflowed.",
     );
     await preview.evaluate(async () => {
       await Promise.all([...document.images].map((img) => img.decode()));
@@ -278,11 +323,41 @@ async function walk(viewport) {
   });
   assert.ok(signed.ok());
   await confirm.goto("/account");
-  const copy = confirm.getByRole("article").filter({ hasText: name });
-  await button(copy, "Receive again").click();
-  await button(copy, "Stop receiving").waitFor();
+  const copy = confirm.getByRole("article", { name: label });
+  await action(copy, "Receive again").click();
+  await action(copy, "Stop receiving").waitFor();
   const after = (await send("subscriptions")).subscriptions.find((s) => s.name === name);
   assert.equal(after.recipients, 3);
+  await page.goto("/admin/subscriptions");
+  await action(row, "Edit").waitFor();
+  const updated = await send(`dashboards/${board.id}`);
+  await send(
+    `dashboards/${board.id}`,
+    {
+      name,
+      revision: updated.revision,
+      description: null,
+      parameters: [],
+      tabs: [],
+      questions: [],
+      cards: cards.map((card) => ({ ...card, wiring: [] })),
+    },
+    "PUT",
+  );
+  await page.goto("/account");
+  await action(row, "Edit").press("Enter");
+  await dialog.getByText(/Unavailable filter.*plan.*Free/).waitFor();
+  assert.ok(await button(dialog, "Save").isDisabled());
+  await shot("filter-gone");
+  await button(dialog, "Remove filter").press("Enter");
+  const confirmRemoval = page.getByRole("alertdialog");
+  await confirmRemoval.getByText(/may include more rows/).waitFor();
+  await button(confirmRemoval, "Remove and continue").press("Enter");
+  await button(dialog, "Save").press("Enter");
+  await dialog.waitFor({ state: "hidden" });
+  const saved = await send(`subscriptions/${after.id}/edit`);
+  assert.deepEqual(saved.spec.parameters, {});
+  assert.equal(saved.revision, after.revision + 1);
   await guest.close();
   await context.close();
 }

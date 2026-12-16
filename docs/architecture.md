@@ -5932,8 +5932,12 @@ compiled, up to one attachment budget in the job's memory.
 
 The server uses the visualization registry's static light drawing and
 notices. It rasterizes SVG with the packaged Atkinson Hyperlegible Next
-fonts and system fonts disabled. Grids and pivots use the same Herceg
-models as the app. Each of two sending slots has at most one drawing
+fonts and system fonts disabled. The server reads the two fonts' Unicode
+character maps once. A label or visible glyph outside their coverage
+selects a text table so the reader's mail program can supply its fonts.
+Grids and pivots use the same Herceg models as the app, including the
+model's group and measure titles and totals. A cell over 4 KiB becomes
+an omission notice before the worker sends the table back. Each of two sending slots has at most one drawing
 worker. It accepts results and settings, checks the static markup again
 before rasterizing, and limits drawings to 8 MiB of SVG and 1216 by
 1920 pixels. The sending caches up to 10 MiB of output by a digest of
@@ -5947,13 +5951,20 @@ and displayed host come from one parsed URL. The channel isolates the
 label's writing direction from the destination, formats the content
 and supplies a way to stop receiving. Email uses
 one relay connection per sending and reconnects on a disconnect.
+Its counter charges the formatted alternatives and attachments as
+each part arrives. Collection stops on the first part that cannot fit.
 
 ### Scheduling and several servers
 
 `nextOccurrence` in core uses the report zone and the same clock rules
 as the rest of Novi for calendar schedules. Hourly matches actual minutes,
 including both copies of a repeated minute. Each server checks due times every 30 seconds.
-Changing the zone computes a fresh next time. A short transaction locks
+A zone edit locks schedules in pages, settles due times on the old
+calendar through the instant of the edit and sets each next time from
+that instant in the new zone in the same transaction. A shared advisory
+lock on creation keeps an insert from missing a zone edit. A sweep that
+finds pending calendar changes uses the setting's stored timestamp and
+the same locked update. A short transaction locks
 a due row with `SKIP LOCKED`, advances its cursor and enqueues a job
 deduplicated by subscription. A sending already in progress skips the
 next occurrence. The [running guide](running.md#email-and-subscriptions)
@@ -5962,7 +5973,15 @@ describes missed times and limits.
 The worker checks the job attempt and unexpired lease on the database
 clock under a shared lock before recording a handoff and again before
 recording its completion. It checks the subscription revision and current
-audience before sending. No database lock spans the relay exchange.
+audience before sending. Each attempt takes its minute allowance before
+reading and returns it if the reading ends without a handoff. The
+opening and run scopes record the questions and data sources
+they actually reach, including joins and dependencies. The handoff checks
+the active subject and address, collection access, item and question
+revisions, grants and policies, and source connection, metadata and grant
+versions together at repeatable read. A change discards the message and
+allows one fresh reading. A retry or takeover reads for itself. No database
+lock spans the relay exchange.
 The delivery is unique by job and user. A successor skips a finished
 delivery and retries an unfinished one with its original id. Writing the
 retry's token digest before that handoff prevents a third attempt even

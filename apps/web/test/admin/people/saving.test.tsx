@@ -509,3 +509,17 @@ describe("a long list keeps its rows reachable by Tab", () => {
     );
   });
 });
+
+it("explains how to replace an invitation before changing its address", async () => {
+  const user = userEvent.setup();
+  const api = new FakePeopleNovi();
+  const mia = api.addPerson({ name: "Mia", email: "mia@example.com", hasPassword: false });
+  openApp(`/admin/people/${mia.id}`, api);
+  const address = await screen.findByRole("textbox", { name: "Email" });
+  await user.clear(address);
+  await user.type(address, "new@example.com");
+  expect(screen.getByText(/ends the invitation.*New invitation link/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(mia.email).toBe("new@example.com"));
+  expect(await screen.findByRole("button", { name: "New invitation link" })).toBeTruthy();
+});

@@ -105,8 +105,10 @@ function Row({ row }: { row: SubscriptionRow }) {
       { settle: refresh, done: () => {} },
     );
   }
+  const label = `${row.name} · ${scheduleWords(row.schedule)} · ${row.owner.name}`;
+  const action = (text: string) => `${text} · ${label}`;
   return (
-    <article className="reports__row">
+    <article className="reports__row" aria-label={label}>
       <strong>{row.name}</strong>
       <span>
         {scheduleWords(row.schedule)} · {row.owner.name}
@@ -138,19 +140,26 @@ function Row({ row }: { row: SubscriptionRow }) {
               <Button
                 size="compact"
                 disabled={submit.busy || row.running}
+                aria-label={action(t("Send now"))}
                 onClick={() => change("send")}
               >
                 {t("Send now")}
               </Button>
             ) : null}
             {row.editable && row.ready ? (
-              <Button size="compact" disabled={submit.busy} onClick={() => setEdit(row)}>
+              <Button
+                size="compact"
+                disabled={submit.busy}
+                aria-label={action(t("Edit"))}
+                onClick={() => setEdit(row)}
+              >
                 {t("Edit")}
               </Button>
             ) : null}
             <Button
               size="compact"
               disabled={submit.busy || (!!row.paused && !row.canResume)}
+              aria-label={action(row.canResume ? t("Resume") : t("Pause"))}
               onClick={() => change(row.canResume ? "resume" : "pause")}
             >
               {row.canResume ? t("Resume") : t("Pause")}
@@ -159,6 +168,7 @@ function Row({ row }: { row: SubscriptionRow }) {
               size="compact"
               variant="quiet"
               disabled={submit.busy}
+              aria-label={action(t("Stop"))}
               onClick={() => setStop(row)}
             >
               {t("Stop")}
@@ -166,7 +176,12 @@ function Row({ row }: { row: SubscriptionRow }) {
           </>
         ) : null}
         {row.stopped ? (
-          <Button size="compact" disabled={submit.busy} onClick={() => change("join")}>
+          <Button
+            size="compact"
+            disabled={submit.busy}
+            aria-label={action(t("Receive again"))}
+            onClick={() => change("join")}
+          >
             {t("Receive again")}
           </Button>
         ) : null}
@@ -175,6 +190,7 @@ function Row({ row }: { row: SubscriptionRow }) {
             size="compact"
             variant="quiet"
             disabled={submit.busy}
+            aria-label={action(t("Stop receiving"))}
             onClick={() => change("leave")}
           >
             {t("Stop receiving")}

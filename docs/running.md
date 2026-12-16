@@ -1628,24 +1628,36 @@ group with them other than Everyone. They can name their own groups
 and groups named in the collection's audience. Administrators may
 choose any active person or group. Membership is read at sending time,
 once per active person even if groups overlap. Remove unavailable
-recipients when editing.
+recipients when editing. If a tab is gone, choose another tab or the
+whole dashboard when no tabs remain. Review each unavailable filter
+before removing it. The report can include more rows without it.
 
 An address entered by an administrator reserves it for account sign-in
 and recovery. Reports and test messages also require use of that address
 at setup, invitation acceptance or password sign-in, or a matching
-address from sign-in through a provider that Novi trusts. A provider's
-unverified address alone is insufficient. A replacement address waits
-for fresh evidence. People upgrading with an existing account should
-sign in again. This establishes account use. It does not prove who
-controls the mailbox.
+address from sign-in through a provider that Novi trusts. Confirmation
+establishes account use. It does not prove who controls the mailbox.
+A provider's unverified address alone is insufficient. A replacement address waits
+for fresh evidence. Saving a changed address ends an outstanding
+invitation. Choose **New invitation link** on that person's page to
+issue one for the new address. A password reset or recovery link alone
+does not confirm a replacement address.
+
+When upgrading, have people with existing accounts sign in again.
+Invitation records do not store the address at issuance. If an address
+may have changed while an invitation was pending, issue a new link
+before enabling delivery. This invalidates the outstanding link.
 
 Each person gets their own view of the live item as it is read for
 them. Edits between recipients can appear in later copies. The relay
 and mailbox receive the recipient's address, item name and filter values, the
 owner's name, card text, inline chart pictures, table excerpts, links
 and any requested CSV. The CSV can contain all the rows they may
-download. A file over a limit is omitted with a note. No remote image
-or tracking request is needed to open the message. A forwarded copy
+download. A file over a limit is omitted with a note. Charts with labels
+outside the packaged fonts travel as text tables. Wide tables show an
+excerpt. Pivots repeat the row label beside each set of measures and
+keep the totals. Open the item in Novi to see omitted rows or values.
+No remote image or tracking request is needed to open the message. A forwarded copy
 includes the data and the link to stop receiving. Losing access later
 cannot recall a copy. Opening the item in Novi requires sign-in.
 
@@ -1668,6 +1680,11 @@ never in a gap. For daily, weekly and monthly schedules a skipped clock
 time moves to the first real minute after the gap. A repeated time runs
 once. A day beyond the end of the month falls on its last day.
 
+Saving a different report time zone settles any time already due in the
+old zone. The next time is the first in the new zone after the save.
+A time crossed before the next 30-second check still counts, including
+when another zone change or a sending in progress crosses it.
+
 | Limit | What to do |
 | --- | --- |
 | 25 subscriptions per owner | Stop an unused schedule first. |
@@ -1675,8 +1692,9 @@ once. A day beyond the end of the month falls on its last day.
 | 20 cards per dashboard tab sent | Split the dashboard into tabs. |
 | 120 outgoing attempts per minute across all servers, including tests | Stagger times to suit this and the relay's own limit. |
 | 15 minutes per sending from its first start | Reduce the number of recipients or questions. |
+| 5 seconds per drawing | A slow drawing ends its worker. The other parts can still go with a notice. |
 | 10 displayed rows per table or pivot | Follow the link to see more. |
-| 10 MiB per encoded message | Parts that would exceed the budget are replaced with a note. Check the relay’s own message limit. |
+| 10 MiB per encoded message | The first part that will not fit ends collection. A note replaces the rest. Check the relay’s own message limit. |
 | 5 MiB per question CSV before transfer encoding | Narrow the filters. The installation's download limits also apply. |
 
 If no server runs at a due time, Novi catches up once when the most
@@ -1688,13 +1706,28 @@ six-hour grace period. Two sendings can run on each server beside other
 background work. A sending rotates the starting recipient and waits
 for room in the next minute, within its 15 minutes.
 
-An inactive owner or an item in the trash or gone pauses delivery until
-the cause ends. Five consecutive sendings that reach nobody pause the
-subscription until someone fixes the problem and chooses **Resume**.
+Allow for up to two drawing workers per server, each with a 192 MiB
+JavaScript old-generation limit, beside the server heap. Native drawing
+buffers, images, attachments and other heap regions use extra memory.
+Each distinct answer costs a statement at the source, even when the same
+dashboard goes to everyone. Different row policies can produce one per
+person. A CSV may need another statement. On a source with one statement
+slot, an interactive question can wait for a running report statement.
+If the question spends its 15-second wait allowance before getting a
+turn, Novi asks the person to try again. Preparation and other waits
+share that allowance. Use more slots where the source can support them,
+or stagger reports.
 
-When everyone has stopped receiving or has no confirmed destination,
-there is nobody to send to. This does not count as a failure. Owners
-see totals. Admin separates items people could not open, people who
+An inactive owner or an item in the trash or gone pauses delivery until
+the cause ends. Five consecutive sendings that reach nobody because of
+a broken definition, a failed query or chart, a delivery fault or a
+timeout pause the subscription. Follow the advice beside the result and
+choose **Resume**. An unanswered handoff can count even if it arrived.
+
+A stop, an unconfirmed destination or lack of access never counts as a
+failure. Owners see the same totals for all three. Totals count active
+people once, so they can reveal a group's size or how much two groups
+overlap. Only Admin separates items people could not open, people who
 stopped, unconfirmed destinations, refusals, unconfirmed handoffs
 and deliveries that ran out of time. Activity records counts for the
 original item and requester even if the subscription changed or ended.

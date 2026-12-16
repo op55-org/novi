@@ -222,7 +222,7 @@ it("protects headers and markup, escapes formula cells, and never attaches a par
       const { signal } = new AbortController();
       const pictures = new Pictures(signal);
       try {
-        const report = await reportMessage(
+        const { report } = await reportMessage(
           services,
           person,
           spec,

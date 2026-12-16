@@ -19,6 +19,7 @@ import { t } from "../../i18n/index.ts";
 import {
   Button,
   Checkbox,
+  ConfirmDialog,
   Dialog,
   DialogError,
   DialogFooter,
@@ -108,7 +109,7 @@ function Editor({
   const submit = useSubmit();
   const toast = useToast();
   const [revision] = useState(definition?.revision);
-  const [fields] = useState(parameters);
+  const [removing, setRemoving] = useState<string | null>(null);
   const [spec, setSpec] = useState<SubscriptionSpec>(
     () =>
       definition?.spec ?? {
@@ -129,18 +130,20 @@ function Editor({
       },
   );
   const read = useQuery({
-    queryKey: [...apiKey(routes.options), spec.item, edit?.id, fields],
+    queryKey: [...apiKey(routes.options), spec.item, edit?.id],
     queryFn: async ({ signal }) => {
       const options = await call(routes.options, { body: spec.item }, { signal });
       const input = { params: { id: spec.item.id } };
-      const filters =
-        fields ??
-        (spec.item.kind === "dashboard"
-          ? (await call(dashboardRoutes.get, input, { signal })).parameters
-          : await call(questionRoutes.get, input, { signal }).then((q) =>
-              q.query.type === "native" ? q.query.tags.map((tag) => tagParameter(tag)) : [],
-            ));
-      return { ...options, filters: filters ?? [] };
+      if (spec.item.kind === "dashboard") {
+        const dashboard = await call(dashboardRoutes.get, input, { signal });
+        return { ...options, filters: dashboard.parameters, tabs: dashboard.tabs };
+      }
+      const { query } = await call(questionRoutes.get, input, { signal });
+      return {
+        ...options,
+        filters: query.type === "native" ? query.tags.map((tag) => tagParameter(tag)) : [],
+        tabs: [],
+      };
     },
     refetchOnMount: "always",
   });
@@ -153,6 +156,14 @@ function Editor({
     refetchInterval: 5000,
   });
   const data = read.data;
+  const missingTab =
+    data &&
+    (data.tabs.length ? !data.tabs.some((tab) => tab.id === spec.tabId) : spec.tabId !== null);
+  const filterIds = new Set(data?.filters.map((p) => p.id));
+  const missing = Object.entries(spec.parameters).filter(([id]) => !filterIds.has(id));
+  const available = Object.fromEntries(
+    Object.entries(spec.parameters).filter(([id]) => filterIds.has(id)),
+  );
   const channel = spec.channel || data?.channels[0]?.id || "";
   const change = (patch: Partial<SubscriptionSpec>) =>
     setSpec((before) => ({ ...before, ...patch }));
@@ -214,14 +225,47 @@ function Editor({
             ) : null}
             <When
               schedule={spec.schedule}
+              zone={data.zone}
               preview={preview.isError ? undefined : preview.data}
               change={(schedule) => change({ schedule })}
             />
             {preview.isError ? <DialogError error={preview.error} /> : null}
+            {missingTab ? (
+              <p role="alert">
+                {spec.tabId
+                  ? t("Unavailable tab. Choose what to send instead.")
+                  : t("This dashboard has tabs. Choose one to send.")}
+              </p>
+            ) : null}
+            {data.tabs.length ? (
+              <Field label={t("Dashboard tab")}>
+                <Select
+                  value={missingTab ? "" : spec.tabId}
+                  placeholder={t("Choose a tab")}
+                  options={data.tabs.map((tab) => ({ value: tab.id, label: tab.name }))}
+                  onValueChange={(tabId) => change({ tabId })}
+                />
+              </Field>
+            ) : missingTab ? (
+              <Button onClick={() => change({ tabId: null })}>{t("Use the dashboard")}</Button>
+            ) : null}
+            {missing.map(([id, value]) => (
+              <div className="reports__gone" key={id}>
+                <p>
+                  {t("Unavailable filter · {id} · {value}", {
+                    id,
+                    value: typeof value === "string" ? value : JSON.stringify(value),
+                  })}
+                </p>
+                <Button size="compact" onClick={() => setRemoving(id)}>
+                  {t("Remove filter")}
+                </Button>
+              </div>
+            ))}
             {data.filters.length ? (
               <FilterBar
                 parameters={data.filters}
-                values={spec.parameters}
+                values={available}
                 onChange={(p, v) =>
                   change({
                     parameters: {
@@ -232,9 +276,10 @@ function Editor({
                 }
                 onReset={() =>
                   change({
-                    parameters: Object.fromEntries(
-                      data.filters.map((p) => [p.id, p.default ?? null]),
-                    ),
+                    parameters: {
+                      ...spec.parameters,
+                      ...Object.fromEntries(data.filters.map((p) => [p.id, p.default ?? null])),
+                    },
                   })
                 }
                 opened={null}
@@ -242,7 +287,7 @@ function Editor({
                 timeZone={preview.data?.zone ?? data.zone}
                 sourceFor={(p) =>
                   spec.item.kind === "dashboard"
-                    ? savedValuesSource(spec.item.id, p, spec.parameters)
+                    ? savedValuesSource(spec.item.id, p, available)
                     : null
                 }
               />
@@ -260,6 +305,24 @@ function Editor({
             </Checkbox>
             <Recipients spec={spec} toggle={toggle} others={data.others} definition={definition} />
           </fieldset>
+          {removing !== null ? (
+            <ConfirmDialog
+              open
+              title={t("Remove filter “{id}”?", { id: removing })}
+              description={t(
+                "Without this filter the report may include more rows for everyone who receives it.",
+              )}
+              confirmLabel={t("Remove and continue")}
+              onOpenChange={(open) => {
+                if (!open) setRemoving(null);
+              }}
+              onConfirm={async () => {
+                const parameters = { ...spec.parameters };
+                delete parameters[removing];
+                change({ parameters });
+              }}
+            />
+          ) : null}
           {submit.error ? <DialogError error={submit.error} /> : null}
           <DialogFooter>
             <Button onClick={close} disabled={submit.busy}>
@@ -268,7 +331,9 @@ function Editor({
             <Button
               variant="primary"
               loading={submit.busy}
-              disabled={!spec.people.length && !spec.groups.length}
+              disabled={
+                !!missingTab || missing.length > 0 || (!spec.people.length && !spec.groups.length)
+              }
               onClick={save}
             >
               {edit ? t("Save") : t("Subscribe")}

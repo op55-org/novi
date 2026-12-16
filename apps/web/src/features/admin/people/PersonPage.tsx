@@ -391,6 +391,13 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
           maxLength={254}
         />
       </Field>
+      {changes.email !== undefined && !base.hasPassword ? (
+        <p>
+          {t(
+            "Saving a different address ends the invitation. After saving, choose New invitation link and share it with this person.",
+          )}
+        </p>
+      ) : null}
       {offerAdmin ? (
         <Switch checked={draft.admin} onCheckedChange={(admin) => change({ admin })}>
           {t("Administrator")}

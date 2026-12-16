@@ -22,7 +22,7 @@ import {
   validateSpec,
 } from "./items.ts";
 import { listSubscriptions, targetItem } from "./list.ts";
-import { queueSending } from "./schedule.ts";
+import { creatingSchedule, queueSending } from "./schedule.ts";
 
 const missing = () =>
   new NoviError("not-found", "This subscription is unavailable. Check your account.");
@@ -78,13 +78,7 @@ async function byLink(
 ) {
   return transaction(services.db, async (db) => {
     const access = await deliveryAccess(db, token, subject, undo);
-    const [row] = await db
-      .select()
-      .from(subscriptions)
-      .where(eq(subscriptions.id, access.row.subscriptionId))
-      .for("update");
-    if (!row) throw missing();
-    if (!(await recipients(db, row.spec, undefined, access.row.userId)).length) throw missing();
+    const row = access.row.subscription;
     await optOut(services, db, row, access.row.userId, undo);
     return { name: row.spec.item.kind, canUndo: access.canUndo };
   });
@@ -231,6 +225,7 @@ export function registerSubscriptions(router: Router, services: Services) {
           throw missing();
         checkRevision(before, edit.revision);
       } else {
+        await creatingSchedule(tx);
         await tx
           .select({ id: users.id })
           .from(users)

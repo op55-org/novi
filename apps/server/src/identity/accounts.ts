@@ -380,15 +380,16 @@ export async function completePersonLink(
   }
   const passwordHash = await services.passwords.hash(input.password);
   return transaction(services.db, async (tx) => {
+    // Lock the account before its link, as an address change or reissue does.
+    const [person] = await tx
+      .select({ active: users.active })
+      .from(users)
+      .where(eq(users.id, link.userId))
+      .for("update");
     const used = await consumeLink(tx, input.token, ["invitation", "password-reset", "recovery"]);
     if (used.kind !== "recovery" && (await readSignInRequired(tx))) throw ssoRequired();
     const userId = used.userId;
     if (userId === null) throw new NoviError("not-found", "This link has no person.");
-    const [person] = await tx
-      .select({ active: users.active, email: users.email })
-      .from(users)
-      .where(eq(users.id, userId))
-      .for("update");
     if (!person?.active) {
       throw new NoviError(
         "forbidden",
@@ -399,7 +400,7 @@ export async function completePersonLink(
     await tx.update(users).set({ passwordHash, updatedAt: now }).where(eq(users.id, userId));
     await revokePersonLinks(tx, userId);
     await endUserSessions(tx, userId);
-    if (used.kind === "invitation") await confirmDeliveryAddress(tx, userId, person.email);
+    if (used.kind === "invitation") await confirmDeliveryAddress(tx, userId, link.email);
     const tokens = await answerTakenSession(tx, userId, input.revokeTokens, now);
     const started = await createSession(services, tx, userId, passwordProvider.id, request);
     await audit(services, tx, userActor(userId, request), {
