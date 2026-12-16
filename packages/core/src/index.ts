@@ -13,6 +13,7 @@ export * from "./keys.ts";
 export { linkDestination } from "./link-destination.ts";
 export * from "./metadata.ts";
 export * from "./names.ts";
+export * from "./parameter-input.ts";
 export * from "./query.ts";
 export * from "./reading.ts";
 export * from "./result.ts";

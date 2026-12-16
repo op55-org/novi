@@ -1,5 +1,5 @@
 import type { Parameter, ParameterValue } from "@novi/core";
-import { dayWords as day, rangeWords as range, valueWords as value } from "@novi/query";
+import { dayWords as day, parameterValuesFor, rangeWords as range } from "@novi/query";
 import { locale, t } from "../../../i18n/index.ts";
 
 export { QUICK_RANGES } from "@novi/query";
@@ -11,7 +11,7 @@ export const rangeWords = (from: string | null, to: string | null, zone: string)
   range(from, to, zone, locale(), t);
 /** The dashboard filter's displayed value. */
 export const valueWords = (parameter: Parameter, v: ParameterValue, zone: string) =>
-  value(parameter, v, zone, locale(), t);
+  parameterValuesFor(parameter).words(v, zone, locale(), t);
 
 /** The operators each kind of filter offers, with their names. */
 export function operatorsOf(

@@ -85,6 +85,8 @@ export interface ValuesProps {
   label: string;
   /** One value at most: choosing one replaces the one before. */
   single?: boolean | undefined;
+  /** The filter's comparison key, shared by typed and listed choices. */
+  valueKey?: (value: ChosenValue) => string;
 }
 
 /** The values chosen or typed for a list ("is one of", "is none of"), or the one value of a filter that takes one. */
@@ -151,10 +153,11 @@ function Checklist({
   options,
   single,
   someFailed,
+  valueKey = String,
 }: ValuesProps & { options: readonly ListedValue[]; someFailed: boolean }) {
   const [search, setSearch] = useState("");
   const name = useId();
-  const chosen = new Set(values.map(String));
+  const chosen = new Set(values.map(valueKey));
   const shown = search.trim()
     ? options.filter((option) => matches(option.label ?? String(option.value), search))
     : options;
@@ -164,7 +167,7 @@ function Checklist({
       return;
     }
     onChange(
-      on ? [...values, value] : values.filter((existing) => String(existing) !== String(value)),
+      on ? [...values, value] : values.filter((existing) => valueKey(existing) !== valueKey(value)),
     );
   };
   return (
@@ -191,7 +194,7 @@ function Checklist({
                 <input
                   type="radio"
                   name={name}
-                  checked={chosen.has(String(option.value))}
+                  checked={chosen.has(valueKey(option.value))}
                   onChange={() => toggle(option.value, true)}
                 />
                 <span className="ui-radio__dot" aria-hidden />
@@ -201,7 +204,7 @@ function Checklist({
           ) : (
             <Checkbox
               key={String(option.value)}
-              checked={chosen.has(String(option.value))}
+              checked={chosen.has(valueKey(option.value))}
               onCheckedChange={(on) => toggle(option.value, on)}
             >
               {option.label ?? String(option.value)}
@@ -233,6 +236,7 @@ function TypedValues({
   single,
   why,
   retry,
+  valueKey = String,
 }: RequestedProps & {
   why: string | undefined;
   retry?: { run: () => void; busy: boolean } | undefined;
@@ -256,14 +260,14 @@ function TypedValues({
     retry: false,
   });
   const offered = useMemo(() => {
-    const taken = new Set(values.map(String));
+    const taken = new Set(values.map(valueKey));
     return (text.trim() === "" ? [] : (suggestions.data?.values ?? [])).filter(
-      (option) => !taken.has(String(option.value)),
+      (option) => !taken.has(valueKey(option.value)),
     );
-  }, [suggestions.data, values, text]);
+  }, [suggestions.data, values, text, valueKey]);
 
   const add = (value: ChosenValue) => {
-    if (values.some((existing) => String(existing) === String(value))) return;
+    if (values.some((existing) => valueKey(existing) === valueKey(value))) return;
     onChange(single ? [value] : [...values, value]);
     setText("");
     setActive(-1);

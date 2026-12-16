@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { idSchema } from "../ids.ts";
 import { heldAsName } from "../names.ts";
+import { parameterListIssue } from "../parameter-input.ts";
 import { parameterSchema, parameterTargetSchema, querySchema } from "../query.ts";
 import { queryColumnSchema } from "../result.ts";
 import { defineRoute } from "../route.ts";
@@ -124,9 +125,14 @@ export const cardSaveSchema = z.discriminatedUnion("kind", [
 ]);
 
 /** A filter as a save sends it: its label held to the rule for names. */
-export const parameterInputSchema = parameterSchema.extend({
-  name: heldAsName(z.string().min(1).max(255), "The filter's label"),
-});
+export const parameterInputSchema = parameterSchema
+  .extend({
+    name: heldAsName(z.string().min(1).max(255), "The filter's label"),
+  })
+  .superRefine((parameter, ctx) => {
+    const issue = parameterListIssue(parameter);
+    if (issue) ctx.addIssue({ code: "custom", ...issue });
+  });
 
 export const tabSchema = z.strictObject({
   id: idSchema,

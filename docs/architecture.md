@@ -5401,8 +5401,15 @@ too, for scheduled reports, and titles a chart's items the same way.
   editing begins.
 - **Choosing filter values.** The filter bar, the default picker and
   subscription settings use the same choices. A fixed list offers only
-  its options, with their labels, without a request. A default outside
-  the list stays visible for the editor to clear or replace before saving.
+  its options, with their labels, without a request. It restricts the
+  choices and keeps the filter's kind. Each end of a between filter is
+  chosen separately. A date range names a whole period, a yes or no
+  choice is a boolean, and numbers compare by their exact digits, so
+  `1.00` and `1` are the same choice. Typed and listed values follow
+  the same rules in the query library, including in the address and the
+  words on the filter. A choice the filter cannot read is refused on
+  save. A default outside the list stays visible for the editor to clear
+  or replace before saving.
   A free-form filter requests no list. A filter with `targets` uses the
   dashboard's values route with the other filters' values. For a filter
   added or changed in the editor, including changes to its wiring or a

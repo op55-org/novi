@@ -1,5 +1,5 @@
 import type { Parameter, ParameterTarget } from "@novi/core";
-import { hasValue } from "@novi/query";
+import { hasValue, outsideList } from "@novi/query";
 import { ArrowLeft, ArrowRight, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { t } from "../../../i18n/index.ts";
@@ -22,7 +22,7 @@ import { Drawer } from "../Drawer.tsx";
 import { cardTitle, type QuestionCard } from "../document.ts";
 import type { EditorAction } from "../editor.ts";
 import { slugFor } from "../filters.ts";
-import { outsideList } from "../saved-values.ts";
+
 import { type TargetChoice, targetKey } from "../wiring.ts";
 import { FilterControl } from "./FilterControl.tsx";
 import { operatorsOf, valueWords } from "./words.ts";

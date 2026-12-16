@@ -1,11 +1,5 @@
-import {
-  type Parameter,
-  type ParameterValue,
-  type ParameterValues,
-  type Query,
-  runRoutes,
-} from "@novi/core";
-import { hasValue, sameExpr } from "@novi/query";
+import { type Parameter, type ParameterValues, type Query, runRoutes } from "@novi/core";
+import { sameExpr } from "@novi/query";
 import { call } from "../../api/index.ts";
 import { fieldValuesSource, type ValuesSource } from "../filters/index.ts";
 import type { DashboardDraft, QuestionCard } from "./document.ts";
@@ -88,11 +82,4 @@ export function filterValuesSource(
         { signal },
       ),
   };
-}
-
-/** A value kept from a different list stays visible until the person clears or replaces it. */
-export function outsideList(parameter: Parameter, value: ParameterValue | undefined): boolean {
-  if (parameter.values?.source !== "list" || !hasValue(value)) return false;
-  const allowed = new Set(parameter.values.options.map((option) => String(option.value)));
-  return (Array.isArray(value) ? value : [value]).some((item) => !allowed.has(String(item)));
 }

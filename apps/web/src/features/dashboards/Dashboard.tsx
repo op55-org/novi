@@ -10,6 +10,7 @@ import {
   type OwnedQuestion,
   type Parameter,
   type ParameterValue,
+  parameterListIssue,
   type Question,
   questionRoutes,
   type ResultSet,
@@ -17,7 +18,14 @@ import {
   runRoutes,
   type CardQuestion as ShownQuestion,
 } from "@novi/core";
-import { applyParameters, canDrill, type Drill, drills, type ParameterWiring } from "@novi/query";
+import {
+  applyParameters,
+  canDrill,
+  type Drill,
+  drills,
+  outsideList,
+  type ParameterWiring,
+} from "@novi/query";
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
@@ -163,7 +171,7 @@ import {
   DashboardRunner,
   type PlannedCard,
 } from "./runs.ts";
-import { filterValuesSource, outsideList } from "./saved-values.ts";
+import { filterValuesSource } from "./saved-values.ts";
 import { cardShape, phoneHeight } from "./shape.ts";
 import {
   clearStashedEdit,
@@ -1551,6 +1559,13 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
           }
         : undefined,
     );
+  const invalidList = useMemo(
+    () =>
+      editing
+        ? draft.parameters.find((parameter) => parameterListIssue(parameter) !== undefined)
+        : undefined,
+    [draft.parameters, editing],
+  );
   const invalidDefault = editing && draft.parameters.find((p) => outsideList(p, p.default));
 
   // -- Sharing --
@@ -1712,7 +1727,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       <Button
         variant="primary"
         loading={save.isPending}
-        disabled={!dirty || !!invalidDefault || !!finished}
+        disabled={!dirty || !!invalidList || !!invalidDefault || !!finished}
         onClick={() =>
           save.mutate({
             draft: state.present,
@@ -1938,6 +1953,11 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
                   {t("This draft was saved already. Copy your changes before leaving this page.")}
                 </Notice>
               ) : null}
+              {invalidList && panelFilter?.id !== invalidList.id ? (
+                <Notice role="alert" tone="danger">
+                  {parameterListIssue(invalidList)?.message}
+                </Notice>
+              ) : null}
               {invalidDefault && panelFilter?.id !== invalidDefault.id ? (
                 <Notice role="alert" tone="danger">
                   {t(
@@ -2044,7 +2064,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
                 targets={targetsByCard(panelFilter.type)}
                 failures={cardFailures}
                 onRetry={() => cardQuestions.retry()}
-                error={saveErrors.get(panelFilter.id)}
+                error={parameterListIssue(panelFilter)?.message ?? saveErrors.get(panelFilter.id)}
                 source={sourceFor(panelFilter)}
                 dispatch={dispatch}
                 onClose={() => setPanel(null)}

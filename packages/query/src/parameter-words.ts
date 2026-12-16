@@ -1,9 +1,9 @@
 import {
-  dateRangeSchema,
   formatDay,
   isDateOnly,
   type Parameter,
   type ParameterValue,
+  parameterItem,
   parseTime,
   startOf,
 } from "@novi/core";
@@ -168,30 +168,36 @@ export function valueWords(
 ): string {
   if (!hasValue(value)) return "";
   if (parameter.type === "date-range") {
-    const range = dateRangeSchema.safeParse(value);
-    if (!range.success) return "";
-    if (range.data.type === "absolute") {
-      return rangeWords(range.data.from, range.data.to, timeZone, locale, t);
+    const range = parameterItem(parameter.type, value);
+    if (typeof range !== "object") return "";
+    if (range.type === "absolute") {
+      return rangeWords(range.from, range.to, timeZone, locale, t);
     }
-    const { direction, amount, unit, includeCurrent } = range.data;
+    const { direction, amount, unit, includeCurrent } = range;
     const period = { direction, amount, unit, includeCurrent };
     const quick = pickPeriods(QUICK_RANGES, t).find((entry) => samePeriod(entry.period, period));
     return quick ? quick.label : capital(relativeText(period));
   }
-  if (parameter.type === "boolean") return value === true ? t("Yes") : t("No");
-  if (parameter.type === "date" && typeof value === "string") return dayWords(value, locale);
+  if (parameter.type === "boolean") {
+    const answer = parameterItem(parameter.type, value);
+    return answer === true ? t("Yes") : answer === false ? t("No") : "";
+  }
+  const words = (item: unknown) =>
+    parameter.type === "date" && typeof item === "string"
+      ? dayWords(item, locale)
+      : valueText(item);
   const list = Array.isArray(value) ? value : [value];
   // Text shows its blanks at either end, so one typed by accident is seen.
-  const first = valueText(list[0] ?? "");
+  const first = words(list[0] ?? "");
   const operator = parameter.operator ?? "equals";
   if (operator === "between" && list.length === 2) {
-    return t("{from} – {to}", { from: first, to: valueText(list[1] ?? "") });
+    return t("{from} – {to}", { from: first, to: words(list[1] ?? "") });
   }
   const shown =
     operator === "greater-than"
-      ? t("More than {value}", { value: first })
+      ? t(parameter.type === "date" ? "After {value}" : "More than {value}", { value: first })
       : operator === "less-than"
-        ? t("Less than {value}", { value: first })
+        ? t(parameter.type === "date" ? "Before {value}" : "Less than {value}", { value: first })
         : operator === "contains"
           ? t("Contains {value}", { value: first })
           : operator === "starts-with"
