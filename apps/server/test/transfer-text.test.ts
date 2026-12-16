@@ -1,0 +1,257 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import {
+  call,
+  col,
+  datasourceRoutes,
+  runRoutes,
+  type StructuredQuery,
+  uploadRoutes,
+} from "@novi/core";
+import pg from "pg";
+import { expect, inject, it } from "vitest";
+import { builtinEngines } from "../src/engines.ts";
+import { checkTransfer } from "./support/key-transfer.ts";
+import { freshDatabase, hasPostgres } from "./support/postgres.ts";
+import { runResult } from "./support/sample-world.ts";
+import { createTestServer, ORIGIN, type TestClient } from "./support/server.ts";
+
+async function add(client: TestClient, address: string, name: string) {
+  const url = new URL(address);
+  return (
+    await client.ok(datasourceRoutes.create, {
+      body: {
+        name,
+        engine: "postgres",
+        settings: {
+          host: url.hostname,
+          port: Number(url.port),
+          database: url.pathname.slice(1),
+          user: decodeURIComponent(url.username),
+          password: decodeURIComponent(url.password),
+          tls: "disable",
+        },
+        timeZone: null,
+        access: "none",
+        profiling: false,
+      },
+    })
+  ).id;
+}
+
+it.runIf(hasPostgres)(
+  "joins an uploaded code to a SQLite table and to PostgreSQL over HTTP",
+  async () => {
+    const folder = await mkdtemp(join(tmpdir(), "novi-upload-keys-"));
+    const server = await createTestServer({
+      engines: builtinEngines(),
+      env: { NOVI_SYNC_DIR: folder },
+    });
+    const database = await freshDatabase();
+    try {
+      const admin = await server.setupAdmin();
+      const path = join(folder, "file.sqlite");
+      const file = new DatabaseSync(path);
+      const ddl =
+        "CREATE TABLE codes(k TEXT,label TEXT); INSERT INTO codes VALUES('GB','Britain'),('US','America')";
+      try {
+        file.exec(ddl);
+      } finally {
+        file.close();
+      }
+      const db = new pg.Client({ connectionString: database.url });
+      await db.connect();
+      try {
+        await db.query(ddl);
+      } finally {
+        await db.end();
+      }
+      const sqlite = (
+        await admin.ok(datasourceRoutes.create, {
+          body: {
+            name: "Files",
+            engine: "sqlite",
+            settings: { path },
+            timeZone: null,
+            access: "none",
+            profiling: false,
+          },
+        })
+      ).id;
+      const postgres = await add(admin, database.url, "Remote");
+      const data = "k\nGB\nUS\n";
+      const size = Buffer.byteLength(data);
+      const { id } = await admin.ok(uploadRoutes.begin, { body: { fileName: "codes.csv", size } });
+      const params = { id };
+      const response = await server.app.request(`/api/v1/uploads/${id}/parts/0`, {
+        method: "PUT",
+        body: data,
+        headers: {
+          "X-Novi-Request": "1",
+          origin: ORIGIN,
+          cookie: admin.cookie ?? "",
+          "content-type": "application/octet-stream",
+          "content-length": String(size),
+        },
+      });
+      expect(response.status).toBe(200);
+      await admin.ok(uploadRoutes.finish, { params });
+      const { token } = await admin.ok(uploadRoutes.preview, { params, body: {} });
+      await admin.ok(uploadRoutes.confirm, { params, body: { token, name: "Countries" } });
+      while (await server.services.jobs.runNext()) {}
+      const { table } = await admin.ok(uploadRoutes.status, { params });
+      if (!table) throw Error("No table");
+      for (const [datasourceId, schema] of [
+        [postgres, "public"],
+        [sqlite, null],
+      ] as const) {
+        const query: StructuredQuery = {
+          version: 1,
+          type: "structured",
+          datasourceId: table.source,
+          source: { type: "table", schema: null, table: table.name },
+          stages: [
+            {
+              joins: [
+                {
+                  alias: "t",
+                  source: { type: "table", schema, table: "codes", datasourceId },
+                  strategy: "left",
+                  on: call("=", [col("k"), col("k", { join: "t" })]),
+                },
+              ],
+              fields: [col("k"), col("label", { join: "t" })],
+              orderBy: [{ by: col("k"), direction: "asc" }],
+            },
+          ],
+        };
+        const result = await runResult(admin, runRoutes.adHoc, { body: { query } });
+        expect(result.data.at(-1)).toEqual(["Britain", "America"]);
+      }
+    } finally {
+      await server.stop();
+      await database.drop();
+      await rm(folder, { recursive: true, force: true });
+    }
+  },
+  60000,
+);
+
+it.runIf(hasPostgres)(
+  "refuses distinct SQL_ASCII bytes that decode alike while keeping ordinary codes",
+  async () => {
+    const database = await freshDatabase("SQL_ASCII");
+    const server = await createTestServer({ engines: builtinEngines() });
+    try {
+      const client = new pg.Client({ connectionString: database.url });
+      await client.connect();
+      try {
+        await client.query(`CREATE TABLE refs (id int, k text, good text,label text);
+ INSERT INTO refs VALUES(1,convert_from(decode('ff','hex'),'SQL_ASCII'),'GB','match');
+CREATE TABLE clean(id INTEGER PRIMARY KEY,k VARCHAR(30),email TEXT,uid TEXT,d DATE,flag BOOLEAN,n BIGINT,label TEXT);
+INSERT INTO clean VALUES (1,'GB','alice@demo.example','f9e87800-683f-4b28-9733-87d5685255aa','2026-01-02',true,9007199254740993,'match');
+ CREATE TABLE dest AS SELECT id,convert_from(decode('fe','hex'),'SQL_ASCII') AS k,good,label FROM refs;`);
+        // The protocol asks for UTF-8. A SQL_ASCII database can store
+        // the two bytes but refuses to send either as UTF-8.
+        await expect(client.query("SELECT k FROM refs")).rejects.toMatchObject({ code: "22021" });
+      } finally {
+        await client.end();
+      }
+      const admin = await server.setupAdmin();
+      const a = await add(admin, database.url, "One"),
+        b = await add(admin, database.url, "Two");
+      await server.services.jobs.runDue();
+      const refs = { datasourceId: a, schema: "public", table: "refs" },
+        dest = { datasourceId: b, schema: "public", table: "dest" };
+      await checkTransfer(
+        admin,
+        { ...refs, table: "clean" },
+        { ...dest, table: "clean" },
+        ["k", "email", "uid", "d", "flag", "n"],
+        ["match"],
+      );
+      await checkTransfer(admin, refs, dest, ["good"], ["match"]);
+      await checkTransfer(admin, refs, dest, ["k"], null, /data source could not run/i);
+    } finally {
+      await server.stop();
+      await database.drop();
+    }
+  },
+  60000,
+);
+
+const influx = inject("influxdb");
+it.skipIf(!influx.url)(
+  "InfluxDB rejects malformed tag bytes and transfers Unicode tags unchanged",
+  async () => {
+    const db = `key_tags_${process.pid}`;
+    const headers = { Authorization: `Bearer ${influx.token}` };
+    const write = (body: Buffer | string) =>
+      fetch(`${influx.url}/api/v3/write_lp?db=${db}&precision=nanosecond`, {
+        method: "POST",
+        headers,
+        body,
+      });
+    const server = await createTestServer({ engines: builtinEngines() });
+    try {
+      const made = await fetch(`${influx.url}/api/v3/configure/database`, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ db }),
+      });
+      expect(made.ok).toBe(true);
+      for (const byte of [255, 254]) {
+        const response = await write(
+          Buffer.concat([
+            Buffer.from("refs,k="),
+            Buffer.from([byte]),
+            Buffer.from(' id=3i,label="bad" 1772323200000000002'),
+          ]),
+        );
+        expect(response.status, await response.text()).toBe(400);
+      }
+      const answer = await write(
+        'refs,k=GB id=1i,label="first" 1772323200000000000\nrefs,k=GB� id=2i,label="second" 1772323200000000001',
+      );
+      expect(answer.ok, await answer.text()).toBe(true);
+      const admin = await server.setupAdmin();
+      const addTags = async (name: string) =>
+        (
+          await admin.ok(datasourceRoutes.create, {
+            body: {
+              name,
+              engine: "influxdb",
+              settings: {
+                host: "127.0.0.1",
+                port: Number(new URL(influx.url ?? "").port),
+                database: db,
+                token: influx.token ?? "",
+                tls: "disable",
+              },
+              access: "none",
+              profiling: false,
+            },
+          })
+        ).id;
+      const a = await addTags("Tags"),
+        b = await addTags("More tags");
+      await server.services.jobs.runDue();
+      await checkTransfer(
+        admin,
+        { datasourceId: a, schema: null, table: "refs" },
+        { datasourceId: b, schema: null, table: "refs" },
+        ["k"],
+        ["first", "second"],
+      );
+    } finally {
+      await server.stop();
+      await fetch(`${influx.url}/api/v3/configure/database?db=${db}&hard_delete_at=now`, {
+        method: "DELETE",
+        headers,
+      });
+    }
+  },
+  60000,
+);

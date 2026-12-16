@@ -30,13 +30,17 @@ export interface FreshDatabase {
 }
 
 /** An empty database on the run's PostgreSQL server. */
-export async function freshDatabase(): Promise<FreshDatabase> {
+export async function freshDatabase(encoding?: "SQL_ASCII"): Promise<FreshDatabase> {
   if (POSTGRES_URL === null) throw new Error("No PostgreSQL server: set NOVI_TEST_POSTGRES_URL.");
   const name = `novi_test_${randomBytes(6).toString("hex")}`;
   const admin = new pg.Client({ connectionString: POSTGRES_URL });
   await admin.connect();
   // Made here of letters and digits; quoted as an identifier all the same.
-  await admin.query(`create database "${name}"`);
+  await admin.query(
+    encoding
+      ? `create database "${name}" template template0 encoding 'SQL_ASCII' lc_collate 'C' lc_ctype 'C'`
+      : `create database "${name}"`,
+  );
   await admin.end();
   const target = new URL(POSTGRES_URL);
   target.pathname = `/${name}`;
