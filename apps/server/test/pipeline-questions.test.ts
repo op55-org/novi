@@ -1,6 +1,7 @@
 import { copyFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { EngineInterrupted, EngineRestarted } from "@novi/connectors";
 import {
   call,
   col,
@@ -14,7 +15,13 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { queueSync } from "../src/datasources/sync.ts";
 import { questions } from "../src/db/schema.ts";
-import { buildSampleWorld, runError, runResult, type SampleWorld } from "./support/sample-world.ts";
+import {
+  buildSampleWorld,
+  rawRequest,
+  runError,
+  runResult,
+  type SampleWorld,
+} from "./support/sample-world.ts";
 
 /**
  * Saved questions as runs see them: the columns a question built on another
@@ -99,15 +106,13 @@ describe("a question built on SQL", () => {
       world.native('SELECT 1 AS x, 2 AS x, 3 AS x_2, 4 AS "   ", 5 AS ""'),
     );
     await run(id);
-    expect(
-      (await get(id)).resultColumns.map(({ name, reportedName }) => [name, reportedName]),
-    ).toEqual([
-      ["x", "x"],
-      ["x_2", "x"],
-      ["x_2_2", "x_2"],
-      ["column_4", "   "],
-      ["column_5", ""],
-    ]);
+    const columns = (await get(id)).resultColumns;
+    expect(columns.map((c) => c.reportedName)).toEqual(["x", "x", "x_2", "   ", ""]);
+    const names = columns.map((c) => c.name);
+    expect(names[2]).toBe("x_2");
+    expect(names).not.toContain("x");
+    expect(new Set(names).size).toBe(5);
+    expect((await run(id)).columns.map((c) => c.name)).toEqual(names);
   });
 
   it("takes no columns from a client", async () => {
@@ -179,7 +184,7 @@ describe("a view changed under saved SQL", () => {
         expect(resultRows(result)).toEqual([{ total: 300 }]);
         expect(result.columns[0]?.displayName).toBe("Total orders");
       }
-      expect(statements).toHaveBeenCalledTimes(2);
+      expect(statements).toHaveBeenCalledTimes(6);
       expect((await get(sql)).resultColumns.map((column) => column.reportedName)).toEqual([
         "orders",
         "returns",
@@ -188,7 +193,7 @@ describe("a view changed under saved SQL", () => {
       expect(
         resultRows(await runResult(world.clients.viewer, runRoutes.question, ask(built))),
       ).toEqual([{ total: 300 }]);
-      expect(statements).toHaveBeenCalledTimes(3);
+      expect(statements).toHaveBeenCalledTimes(9);
 
       replace("SELECT 20 AS returns, 300 AS purchases");
       const missing = await runError(world.clients.viewer, runRoutes.question, ask(further));
@@ -197,8 +202,8 @@ describe("a view changed under saved SQL", () => {
         message: expect.stringMatching(/Sales activity.*no longer returns.*orders.*Run .*again/),
         details: { questionId: sql },
       });
-      expect(statements).toHaveBeenCalledTimes(5);
-      expect(statements.mock.calls[4]?.[0].text).toMatch(/LIMIT 0$/);
+      expect(statements).toHaveBeenCalledTimes(10);
+      expect(statements.mock.calls[9]?.[0].text).toMatch(/LIMIT 0$/);
     } finally {
       statements.mockRestore();
       lease.release();
@@ -218,16 +223,17 @@ describe("a view changed under saved SQL", () => {
       ),
     );
     await run(sql);
+    const second = (await get(sql)).resultColumns[2]?.name ?? "";
     const built = await save("Second orders", {
       ...world.table("orders"),
       source: on(sql),
-      stages: [{ fields: [col("orders_2")] }],
+      stages: [{ fields: [col(second)] }],
     });
     const lease = await world.server.services.connections.lease(world.ids.source);
     const statements = vi.spyOn(lease.connection, "run");
     try {
-      expect(resultRows(await run(built))).toEqual([{ orders_2: 100 }, { orders_2: 200 }]);
-      expect(statements).toHaveBeenCalledTimes(2);
+      expect(resultRows(await run(built))).toEqual([{ [second]: 100 }, { [second]: 200 }]);
+      expect(statements).toHaveBeenCalledTimes(3);
       expect(statements.mock.calls[0]?.[0]).toMatchObject({
         text: expect.stringMatching(/LIMIT 2.*LIMIT 0$/s),
         params: [0],
@@ -237,8 +243,8 @@ describe("a view changed under saved SQL", () => {
         code: "invalid-query",
         message: expect.stringMatching(/Repeated orders.*no longer match.*Run .*again/),
       });
-      expect(statements).toHaveBeenCalledTimes(3);
-      expect(statements.mock.calls[2]?.[0].text).toMatch(/LIMIT 0$/);
+      expect(statements).toHaveBeenCalledTimes(4);
+      expect(statements.mock.calls[3]?.[0].text).toMatch(/LIMIT 0$/);
     } finally {
       statements.mockRestore();
       lease.release();
@@ -252,6 +258,7 @@ describe("a view changed under saved SQL", () => {
       world.native('SELECT orders AS "", returns AS column_1 FROM activity'),
     );
     await run(id);
+    const blank = (await get(id)).resultColumns[0]?.name ?? "";
     const joined = await save("Joined by orders", {
       ...world.table("orders"),
       source: on(id),
@@ -262,11 +269,11 @@ describe("a view changed under saved SQL", () => {
               alias: "other",
               source: on(id),
               strategy: "inner",
-              on: call("=", [col("column_1"), col("column_1", { join: "other" })]),
+              on: call("=", [col(blank), col(blank, { join: "other" })]),
             },
           ],
-          fields: [col("column_1"), col("column_1_2", { join: "other" })],
-          orderBy: [{ by: col("column_1"), direction: "asc" }],
+          fields: [col(blank), col("column_1", { join: "other" })],
+          orderBy: [{ by: col(blank), direction: "asc" }],
         },
       ],
     });
@@ -274,10 +281,10 @@ describe("a view changed under saved SQL", () => {
     const statements = vi.spyOn(lease.connection, "run");
     try {
       expect(resultRows(await run(joined))).toEqual([
-        { column_1: 100, other__column_1_2: 8 },
-        { column_1: 200, other__column_1_2: 12 },
+        { [blank]: 100, other__column_1: 8 },
+        { [blank]: 200, other__column_1: 12 },
       ]);
-      expect(statements).toHaveBeenCalledTimes(2);
+      expect(statements).toHaveBeenCalledTimes(3);
       expect(statements.mock.calls[0]?.[0].text).toMatch(/LIMIT 0$/);
     } finally {
       statements.mockRestore();
@@ -285,6 +292,59 @@ describe("a view changed under saved SQL", () => {
     }
   });
 
+  it("does not let a blank name take a removed column's name after reruns", async () => {
+    replace("SELECT 1 AS rid, 300 AS column_2");
+    const id = await save(
+      "Missing label",
+      world.native('SELECT a.*, b.* FROM activity a CROSS JOIN (SELECT 10 AS "") b'),
+    );
+    await run(id);
+    const report = await save("Codes", {
+      ...world.table("orders"),
+      source: on(id),
+      stages: [{ fields: [col("column_2")] }],
+    });
+    expect((await run(report)).data).toEqual([[300]]);
+    replace("SELECT 1 AS rid");
+    for (let i = 0; i < 2; i++) {
+      await runResult(world.clients.analyst, runRoutes.question, ask(id));
+      expect((await get(id)).resultColumns.map((c) => c.name)).not.toContain("column_2");
+      expect(await runError(world.clients.viewer, runRoutes.question, ask(report))).toMatchObject({
+        code: "invalid-query",
+        details: { questionId: id },
+        message: expect.stringMatching(/Missing label.*column_2.*Run .*again/),
+      });
+    }
+  });
+  it("keeps an existing pair of checked duplicate places and retires both on a change", async () => {
+    replace("SELECT 10 AS id, 300 AS amount");
+    const id = await save("Two ids", world.native("SELECT *, 20 AS id FROM activity"));
+    const first = await run(id);
+    const resultColumns = first.columns.map(({ encoding: _, ...column }, i) => ({
+      ...column,
+      name: ["id", "amount", "id_2"][i] ?? "",
+    }));
+    await world.server.services.db
+      .update(questions)
+      .set({ resultColumns })
+      .where(eq(questions.id, id));
+    const report = await save("Both", {
+      ...world.table("orders"),
+      source: on(id),
+      stages: [{ fields: [col("id"), col("id_2")] }],
+    });
+    await runResult(world.clients.analyst, runRoutes.question, ask(id));
+    expect((await run(report)).data).toEqual([[10], [20]]);
+    replace("SELECT 300 AS amount");
+    await runResult(world.clients.analyst, runRoutes.question, ask(id));
+    replace("SELECT 300 AS amount, 55 AS id_2");
+    await runResult(world.clients.analyst, runRoutes.question, ask(id));
+    expect((await get(id)).resultColumns.map((c) => c.name)).not.toContain("id_2");
+    expect(await runError(world.clients.viewer, runRoutes.question, ask(report))).toMatchObject({
+      code: "invalid-query",
+      details: { questionId: id },
+    });
+  });
   it("checks a stored question without reported names until the SQL runs again", async () => {
     replace(original);
     const sql = await save("Legacy activity", world.native("SELECT * FROM activity"));
@@ -359,11 +419,138 @@ describe("a view changed under saved SQL", () => {
     await run(sql);
     const built = await total(sql);
     replace("SELECT '300' AS orders");
-    expect(resultRows(await run(built))).toEqual([{ total: 300 }]);
+    expect(await runError(world.clients.viewer, runRoutes.question, ask(built))).toEqual({
+      code: "invalid-query",
+      details: { questionId: sql },
+      message: expect.stringMatching(
+        /Typed orders.*orders.*now text.*was a whole number.*Run .*again/,
+      ),
+    });
     expect((await get(sql)).resultColumns[0]?.baseType).toBe("integer");
     await runResult(world.clients.analyst, runRoutes.question, ask(sql));
     expect((await get(sql)).resultColumns[0]?.baseType).toBe("string");
   });
+
+  it("refuses a late change of kind, including a value beyond the first batch", async () => {
+    replace(
+      "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2001) SELECT CASE WHEN i=2001 THEN '0008' ELSE i END AS orders FROM n",
+    );
+    const sql = await save("Mixed orders", world.native("SELECT * FROM activity"));
+    await run(sql);
+    const built = await total(sql);
+    expect(await runError(world.clients.viewer, runRoutes.question, ask(built))).toEqual({
+      code: "invalid-query",
+      details: { questionId: sql },
+      message: expect.stringMatching(/Mixed orders.*orders.*now text.*whole number/),
+    });
+  });
+  it("replays each checked batch once, in order, with the exact values", async () => {
+    const sql = await save(
+      "Series",
+      world.native(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<3000) SELECT i AS orders FROM n",
+      ),
+    );
+    await run(sql);
+    const id = await save("Rows", {
+      ...world.table("orders"),
+      source: on(sql),
+      stages: [{ fields: [col("orders")], orderBy: [{ by: col("orders"), direction: "asc" }] }],
+    });
+    const revision = (await get(id)).revision;
+    const response = await rawRequest(
+      world.server,
+      world.clients.viewer,
+      runRoutes.downloadQuestion,
+      { params: { id }, body: { revision, format: "jsonl" } },
+    );
+    expect(response.status).toBe(200);
+    expect(
+      (await response.text())
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+    ).toEqual(Array.from({ length: 3000 }, (_, i) => ({ orders: i + 1 })));
+  });
+
+  it("withholds a download until its SQL columns are checked again", async () => {
+    replace(original);
+    const sql = await save("File source", world.native("SELECT * FROM activity"));
+    await run(sql);
+    const id = await total(sql);
+    const revision = (await get(id)).revision;
+    const file = () =>
+      rawRequest(world.server, world.clients.viewer, runRoutes.downloadQuestion, {
+        params: { id },
+        body: { revision, format: "csv" },
+      });
+    expect(await (await file()).text()).toContain("300");
+    const lease = await world.server.services.connections.lease(world.ids.source);
+    let calls = 0;
+    const real = lease.connection.run.bind(lease.connection);
+    const spy = vi.spyOn(lease.connection, "run").mockImplementation(async (req, opts) => {
+      if (++calls === 2) replace(moved);
+      return real(req, opts);
+    });
+    try {
+      const response = await file();
+      expect(response.status).toBe(422);
+      expect(await response.json()).toMatchObject({
+        error: {
+          code: "invalid-query",
+          details: { questionId: sql },
+          message: expect.stringMatching(/File source.*changed while/),
+        },
+      });
+    } finally {
+      spy.mockRestore();
+      lease.release();
+    }
+  });
+
+  it.each([
+    ["interruption", new EngineInterrupted()],
+    ["restart", new EngineRestarted()],
+  ] as const)(
+    "keeps the same source place and the engine's %s at either check or the statement",
+    async (_, failure) => {
+      replace(original);
+      const sql = await save(
+        "Repeated activity",
+        world.native("SELECT orders, orders FROM activity"),
+      );
+      const first = await run(sql);
+      const key = first.columns[1]?.name ?? "";
+      const id = await save("Orders", {
+        ...world.table("orders"),
+        source: on(sql),
+        stages: [{ fields: [col(key)] }],
+      });
+      const lease = await world.server.services.connections.lease(world.ids.source);
+      const real = lease.connection.run.bind(lease.connection);
+      const spy = vi.spyOn(lease.connection, "run");
+      try {
+        for (const step of [1, 2, 3]) {
+          spy.mockClear();
+          spy.mockImplementation(async (request, options) => {
+            if (spy.mock.calls.length === step) throw failure;
+            return real(request, options);
+          });
+          expect(await runError(world.clients.viewer, runRoutes.question, ask(id))).toMatchObject({
+            code: "query-failed",
+            message: failure.message,
+          });
+          expect(spy).toHaveBeenCalledTimes(step);
+          const place = spy.mock.calls[0]?.[1].place;
+          expect(place).toBeDefined();
+          for (const [, options] of spy.mock.calls) expect(options.place).toBe(place);
+        }
+      } finally {
+        spy.mockRestore();
+        lease.release();
+      }
+    },
+  );
 
   it("keeps the source error when a failing statement still has the requested names", async () => {
     replace(original);

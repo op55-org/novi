@@ -801,10 +801,18 @@ export interface Dialect extends RenderTarget {
 
 /** How the engine identifies and describes an embedded statement's columns. */
 export interface NativeColumns {
+  /** How to read a quoted output without another output or a string taking its place. */
+  reference: "qualified" | "unqualified";
+  /** Database type changes known to preserve how this dialect computes and decodes this kind. */
+  compatible?: (type: BaseType, before: string, after: string) => boolean;
+  /** Validate a dynamically typed output at each read when a description cannot give its kind. */
+  checkValue?: (value: Sql, type: BaseType, source: number, index: number) => Sql;
   /** Names with the same key cannot be told apart, even quoted. */
   key(name: string): string;
   /** Names the engine might invent while making a subquery's names unique. */
   synthetic?: (name: string) => boolean;
+  /** An engine may qualify the later of two equally named outputs on its own. */
+  unqualifiedName?: (name: string) => string | undefined;
   /** A subquery with any repeated names needs a column list, even if they are unused. */
   uniqueRequired?: boolean;
   /** Whether a column list can safely rename these outputs by position. */

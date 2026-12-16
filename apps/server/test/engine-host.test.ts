@@ -72,15 +72,18 @@ describe("losing an engine during a request", { timeout: 60_000 }, () => {
         query: sql(world.ids.ledger, "SELECT 1 AS x, 2 AS x"),
       },
     });
-    await runResult(admin, runRoutes.question, { params: { id }, body: {} });
+    const result = await runResult(admin, runRoutes.question, { params: { id }, body: {} });
+    const second = result.columns[1];
+    if (!second) throw Error("Missing second output");
+    expect(second.reportedName).toBe("x");
     const query: Query = {
       ...world.table("ledger", "accounts"),
       source: { type: "question", questionId: id },
-      stages: [{ fields: [col("x_2")] }],
+      stages: [{ fields: [col(second.name)] }],
     };
     expect(await killOn("duckdb/engine.ts", 1, () => failure(query))).toMatchObject(restart);
     await free();
-    expect((await run(query)).rowCount).toBe(1);
+    expect((await run(query)).data).toEqual([[2]]);
     await free();
   });
 

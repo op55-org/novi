@@ -1836,12 +1836,16 @@ describe("a question in SQL whose columns changed since its run", () => {
       await withMaxRows(5, () => runEvents(admin, runRoutes.adHoc, { body: { query } })),
     );
     if (!("result" in ran)) throw new Error(JSON.stringify(ran));
-    expect(ran.result.columns.map((column) => column.name)).toEqual([
+    expect(ran.result.columns.map((column) => column.reportedName)).toEqual([
       "id",
       "status",
-      "status_2",
+      "status",
       "total",
     ]);
+    const keys = ran.result.columns.map((column) => column.name);
+    expect(new Set(keys).size).toBe(4);
+    expect(keys).not.toContain("status");
+    expect(keys).not.toContain("status_2");
     const columns = ran.result.sealedColumns;
     const view: TableView = { version: 1, sort: [{ column: "id", direction: "desc" }] };
     const window: Target["window"] = (client, view, window, reading) =>
@@ -1851,6 +1855,12 @@ describe("a question in SQL whose columns changed since its run", () => {
     const read = await readAll({ whole: async () => [], window }, admin, view, 7);
     if ("error" in read) throw new Error(JSON.stringify(read.error));
     expect(read.rows.map((row) => row.id)).toEqual(Array.from({ length: 30 }, (_, n) => 30 - n));
+    const first = keys[1] ?? "";
+    const second = keys[2] ?? "";
+    for (const row of read.rows) {
+      expect(row[first]).toBeDefined();
+      expect(row[second]).toEqual(row[first]);
+    }
     replace("SELECT id, total AS status, status AS total FROM facts");
     try {
       expect(refusalOf(await window(admin, view, rowsAfter(null, 5), null))).toMatchObject(

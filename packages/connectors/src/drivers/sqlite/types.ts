@@ -1,4 +1,5 @@
 import type { BaseType, TemporalStorage } from "@novi/core";
+import { SQLITE_FUNCTIONS } from "@novi/core/engine";
 import type { DriverValue } from "../../types.ts";
 
 /**
@@ -36,12 +37,7 @@ export function inferredType(values: readonly DriverValue[]): BaseType {
   let type: BaseType | null = null;
   for (const value of values) {
     if (value === null) continue;
-    let own: BaseType;
-    if (typeof value === "bigint") own = "integer";
-    else if (typeof value === "number") own = Number.isInteger(value) ? "integer" : "float";
-    else if (typeof value === "string") own = "string";
-    else if (typeof value === "object" && "byteLength" in value) own = "binary";
-    else own = "unknown";
+    const own = SQLITE_FUNCTIONS.valueType(value);
     if (type === null) type = own;
     else if (type !== own) {
       if ((type === "integer" && own === "float") || (type === "float" && own === "integer")) {
