@@ -116,7 +116,12 @@ it("loads a joined question's stored types before offering matches", () => {
 
 it("checks SQL output types and transferred saved columns in scope and resolution", () => {
   const known = [
-    { baseType: "integer" as const, pattern: "bigint|int8", group: "whole" },
+    {
+      baseType: "integer" as const,
+      pattern: "bigint|int8",
+      group: "whole",
+      keepsKeyOnTransfer: true,
+    },
     { baseType: "float" as const, pattern: "float8", group: "double" },
   ];
   const id = column("ref", "integer", { databaseType: "bigint" });
@@ -219,6 +224,8 @@ it("suggests exactly the usable local links after a join to another source", () 
     ["decimal", "numeric", false],
     ["datetime", "timestamp", false],
     ["string", "uuid", true],
+    ["string", "text", false],
+    ["boolean", "looseflag", false],
   ] as const) {
     const id = column("id", "integer", { databaseType: "int8" });
     const metadata = {
@@ -240,8 +247,8 @@ it("suggests exactly the usable local links after a join to another source", () 
         { [elsewhere]: { name: "Another", tables: [{ ...products, columns: [id] }] } },
       ),
       keyTypes: [
-        { baseType: "integer" as const, pattern: "int8", group: "whole" },
-        { baseType: base, pattern: type, group: type },
+        { baseType: "integer" as const, pattern: "int8", group: "whole", keepsKeyOnTransfer: true },
+        { baseType: base, pattern: type, group: type, keepsKeyOnTransfer: kept },
       ],
     };
     const ctx = { metadata };
@@ -265,6 +272,17 @@ it("suggests exactly the usable local links after a join to another source", () 
       const fits = !other || kept;
       expect.soft(sides?.fits(left, right), type).toBe(fits);
       expect.soft(!!joinCondition(query, 0, source, ctx), type).toBe(fits);
+      const manual = addJoin(
+        query,
+        0,
+        {
+          source,
+          strategy: "left",
+          on: (alias) => call("=", [col("k"), col("code", { join: alias })]),
+        },
+        ctx,
+      );
+      expect.soft(resolve(manual.query, metadata).diagnostics.length === 0, type).toBe(fits);
       const result = addJoin(query, 0, { source, strategy: "left" }, ctx);
       expect.soft(!!result.refused, type).toBe(!fits);
       expect.soft(resolve(result.query, metadata).diagnostics, type).toEqual([]);

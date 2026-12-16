@@ -3,6 +3,7 @@ import {
   call,
   col,
   type Join,
+  type Query,
   questionRoutes,
   type ResultSet,
   runRoutes,
@@ -454,13 +455,25 @@ describe("who may run a question over several data sources", () => {
 
 it("keeps a transferred integer key and refuses flags, days and text that can collapse during loading", async () => {
   const { admin } = world.clients;
-  const save = async (name: string, query: StructuredQuery) => {
+  const save = async (name: string, query: Query) => {
     const { id } = await admin.ok(questionRoutes.create, {
       body: { name, query, collectionId: world.ids.shared },
     });
     return { type: "question" as const, questionId: id };
   };
   const saved = await save("Other table", world.table("copy", "dest"));
+  // A saved SQL input has no local field to consult at edit time. Its
+  // declared storage must still be checked when the inputs are loaded.
+  const native = await save("References", {
+    type: "native",
+    version: 1,
+    language: "sql",
+    datasourceId: world.ids.shop,
+    text: "SELECT id, flag, d, t, n FROM refs",
+    tags: [],
+  });
+  await runResult(admin, runRoutes.question, { params: { id: native.questionId }, body: {} });
+
   const foreign = world.joined("copy", "dest");
   const local = { type: "table" as const, schema: null, table: "dest" };
   const join = (field: string, source: Join["source"], alias: string): Join => ({
@@ -485,8 +498,19 @@ it("keeps a transferred integer key and refuses flags, days and text that can co
     });
     expect(own.data.at(-1)).toEqual([null, "Exact"]);
     const direct = query(field, [join(field, foreign, "m")]);
-    const combined = await save(`Both ${field}`, direct);
+    if (field !== "n") {
+      const rejected = await admin.call(questionRoutes.create, {
+        body: { name: `Invalid ${field}`, query: direct, collectionId: world.ids.shared },
+      });
+      expect(rejected.status).toBe(422);
+    }
+    const combined = await save(`Both ${field}`, { ...direct, source: native });
     const projected = await save(`Transfer ${field}`, query(field, [join("id", foreign, "m")]));
+    const passed = await runResult(admin, runRoutes.question, {
+      params: { id: projected.questionId },
+      body: { fresh: true },
+    });
+    expect(passed.data.at(-1)).toEqual(["Wrong", "Exact"]);
     const wrapped = { ...query(field, [join(field, local, "m")]), source: projected };
     const cases = {
       foreign: direct,

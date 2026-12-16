@@ -33,6 +33,8 @@ export function keyField(column: ScopeColumn, metadata: MetadataProvider): Colum
 export type JoinColumn = KeyColumn & {
   displayName: string;
   temporalStorage?: TemporalStorage | null;
+  /** A known source reader can rule out a match before materialization. */
+  transferable?: boolean;
 };
 
 /** Identity projections keep their field. Native outputs and materialized
@@ -47,10 +49,17 @@ export function joinColumn(
   const output = column.read.type === "position" ? column.read.description : undefined;
   if (output?.calculated || output?.kind === "aggregation" || output?.unit || output?.binning)
     return "calculation";
-  // The first pass over a combined question checks the kinds guaranteed
-  // by transfer. The rest resolves again over the actual loaded columns.
-  if (combined) return { baseType, displayName, databaseType: null };
   const field = keyField(column, metadata);
+  // The first pass knows the local source's readers. Other inputs
+  // supply their own proof when the plan resolves over loaded columns.
+  if (combined) {
+    const key: JoinColumn = { baseType, displayName, databaseType: null };
+    if (column.field?.datasourceId === undefined && field && metadata.keyTypes)
+      key.transferable =
+        field.baseType === baseType &&
+        !!keyClassification(field, metadata.keyTypes)?.keepsKeyOnTransfer;
+    return key;
+  }
   if (field) return field;
   const databaseType = output?.databaseType ?? null;
   if (
@@ -70,5 +79,6 @@ export function joinFits(
 ) {
   if (left.stored === "calculation" || right.stored === "calculation")
     return compatible(left.baseType, right.baseType);
+  if (left.stored?.transferable === false || right.stored?.transferable === false) return false;
   return !!(left.stored && right.stored && keyMatch(left.stored, right.stored, types));
 }

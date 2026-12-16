@@ -3550,7 +3550,9 @@ each chosen to hold every value of the column exactly:
 Across inputs the builder considers whole numbers, text, booleans and
 dates, each with its own kind. Before the loaded type can identify a key,
 the source must declare that its reader keeps equal and unequal values
-apart. SQLite integers qualify. An undeclared integer from a SQL question
+apart. The editor and resolver check local fields as soon as their
+source is known. Each input, including saved SQL, is checked again
+with its own source's declarations. SQLite integers qualify. An undeclared integer from a SQL question
 is checked on every row. SQLite flags can turn 1 and 2 into true, days
 can lose a time and text can hold blobs of the same length. These
 declarations cannot supply a key across sources. Join at the source or
