@@ -1085,7 +1085,8 @@ build questions separately on **Uploaded files**. See
 
 Check who can see the rows before replacing or appending. Anyone with
 a listed public link may see new rows. Check the names before replacing
-a file. Approval follows the name.
+a file. Approval follows the name. Reordering the file alone keeps the
+table's column order, including for SQL that reads columns by position.
 
 - A returning name can show its values immediately. If you rename
   `branch` to the approved name `city`, visitors can see the branches

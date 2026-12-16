@@ -1317,6 +1317,52 @@ it("names the field each fixed or typed filter reaches and shows the rows that w
   }
 },120000);
 
+it("keeps positional SQL working across reordered replacements, appends and a rebuild",async()=>{
+  const {table}=await save(await ready("qty,city\n7,York"),"Consignments");
+  const row=(await admin.ok(routes.mine,{query:{}})).tables.find(t=>t.name==="Consignments");
+  if(!table||!row) throw Error("Missing Consignments");
+  await sharing(admin);
+  const {id}=await admin.ok(questionRoutes.create,{body:{
+    name:"Total units",collectionId:ROOT_COLLECTION_ID,query:{
+      type:"native",version:1,language:"sql",datasourceId:table.source,
+      text:"select sum(units) as total from (select * from Consignments) as stock(units,place)",
+      tags:[],
+    }
+  }});
+  const link=await makeLink(admin,{kind:"question",id});
+  const guest=server.client();
+  const {publicationId}=await guest.ok(visitorRoutes.page,{},link.options);
+  const verify=async(total:number)=>{
+    const result=await answer(guest,link,publicationId,publicationId);
+    if(typeof result==="string") throw Error(result);
+    expect(String(resultRows(result)[0]?.total)).toBe(String(total));
+    const metadata=await admin.ok(metadataRoutes.table,{params:{id:row.id}});
+    expect(metadata.fields.map(f=>f.name)).toEqual(["qty","city"]);
+  };
+  await verify(7);
+  let revision=1;
+  for(const [mode,csv,total] of [
+    ["replace","city,qty\nBath,9",9],
+    ["replace","city,qty\nYork,4",4],
+    ["append","qty,city\n3,Leeds",7],
+    ["append","city,qty\nLondon,5",12],
+    ["replace","qty,city\n10,Hull",10],
+  ] as const){
+    const file=await ready(csv,{id:row.id,revision,mode});
+    const {impact,reading}=await admin.ok(routes.preview,{params:{id:file},body:{header:true}});
+    expect(reading.columns.map(c=>c.name)).toEqual(csv.split("\n")[0]?.split(","));
+    expect(impact.sqlAtRisk).toBeFalsy();
+    expect(impact.links?.atRisk?.count).toBe(0);
+    await save(file,"Consignments");
+    await verify(total);
+    if(revision===1) {
+      await save(await ready("code\n123"),"Other consignments");
+      await verify(total);
+    }
+    revision++;
+  }
+},180000);
+
 it("warns when replacing either end of a whole number key by a decimal", async () => {
   const ids: string[] = [];
   for (const name of ["Payments", "Accounts"]) {

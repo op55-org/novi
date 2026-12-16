@@ -34,6 +34,7 @@ export async function account(
     .where(eq(dataSources.id, row.source));
   const timeZone = source?.zone ?? (await readInstanceSettings(db)).reportTimeZone;
   let problem: string | null = null;
+  let columnOrder: string[] | undefined;
   const changedColumns: string[] = [];
   if (row.mode !== "create") {
     const table = await managedTable(db, user, row.tableId);
@@ -46,8 +47,10 @@ export async function account(
       .orderBy(uploads.generation)
       .limit(1);
     if (!first?.plan.reading) throw changed();
-    const next = new Map(kept(reading).map((c) => [c.name, c]));
-    for (const prior of kept(first.plan.reading)) {
+    const incoming = kept(reading);
+    const next = new Map(incoming.map((c) => [c.name, c]));
+    const existing = kept(first.plan.reading);
+    for (const prior of existing) {
       const match = next.get(prior.name);
       if (!match || !sameType(prior, match)) {
         if (row.mode === "replace") changedColumns.push(prior.name);
@@ -59,6 +62,11 @@ export async function account(
       next.delete(prior.name);
     }
     if (row.mode === "replace") changedColumns.push(...next.keys());
+    if (row.mode === "replace" && !changedColumns.length) {
+      // Positional SQL sees the table's order, even after several replacements.
+      const order = first.plan.columnOrder ?? existing.map(c=>c.name);
+      if (order.some((name,i)=>incoming[i]?.name!==name)) columnOrder=order;
+    }
     if (row.mode === "append" && next.size)
       problem ??= `Leave out “${next.keys().next().value}”. The table has no such column.`;
   }
@@ -74,6 +82,7 @@ export async function account(
     proposed,
   );
   return {
+    columnOrder,
     groups,
     canQuery: allowed.has(row.tableId),
     problem,
@@ -126,6 +135,7 @@ export async function checkReview(
   checkImpact(plan.impact, check.impact, receipt);
   if (
     check.problem ||
+    !isDeepStrictEqual(check.columnOrder, plan.columnOrder) ||
     check.timeZone !== plan.timeZone ||
     check.canQuery !== plan.canQuery ||
     !isDeepStrictEqual(check.groups, plan.groups)

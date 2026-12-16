@@ -2515,7 +2515,10 @@ access and compares those revisions and the UTC day. It resolves the
 impact again only on a change, then stores that reading for other servers.
 Appends require matching names and types in any order, including the number
 of decimal places. A mismatch prevents adding rows and leaves the schema
-alone. Renaming keeps the physical identity for saved questions. Reusing
+alone. A replacement with the same named columns and types keeps the
+table's order. The confirmed file retains that order separately from its
+input positions. Every rebuild reads each file into those columns by name.
+Renaming keeps the physical identity for saved questions. Reusing
 a removed table's display name gives a different table neither its grants
 nor its questions.
 
