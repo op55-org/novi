@@ -13,6 +13,7 @@ import {
   users,
 } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
+import type { Attempt } from "../identity/rate-limit.ts";
 import { loadUserSubject } from "../identity/subject.ts";
 import type { JobRun } from "../jobs/queue.ts";
 import { hashToken } from "../platform/tokens.ts";
@@ -144,11 +145,13 @@ export function registerReports(services: Services) {
             ).toString("base64url");
             let uncertain = !!prior;
             let reread = false;
+            let place: Attempt | undefined;
             for (;;) {
-              if (!reread) await messagePlace(services, signal);
+              place ??= await messagePlace(services, signal);
               const subject = await loadUserSubject(db, person.id, null);
               const authorized = subject && (await deliveryPerson(db, subject));
               if (!subject || !authorized || !channel.destination(authorized)) {
+                await place.giveBack();
                 if (!uncertain) unsent.unconfirmed++;
                 break;
               }
@@ -165,6 +168,7 @@ export function registerReports(services: Services) {
                 session.budget,
               );
               if (reading.kind !== "read") {
+                await place.giveBack();
                 if (!uncertain) {
                   unsent[reading.kind]++;
                   if (reading.kind !== "denied") unsent.unread++;
@@ -214,12 +218,14 @@ export function registerReports(services: Services) {
                 },
                 { isolationLevel: "repeatable read" },
               );
-              if (handoff === null) return;
+
               if (handoff === "stale" && !reread) {
                 reread = true;
                 continue;
               }
-              if (typeof handoff === "string") {
+              if (handoff === null || typeof handoff === "string") {
+                await place.giveBack();
+                if (handoff === null) return;
                 if (!uncertain) unsent[handoff === "stale" ? "denied" : handoff]++;
                 break;
               }
@@ -239,6 +245,7 @@ export function registerReports(services: Services) {
                 services.logger.warn("A report could not be delivered.", { kind, jobId: run.id });
                 if (kind === "unknown" && !uncertain && !signal.aborted) {
                   uncertain = true;
+                  place = undefined;
                   reread = false;
                   continue;
                 }

@@ -996,11 +996,9 @@ for (const proof of ["invitation", "replacement invitation", "password reset", "
     if (proof === "invitation") {
       expect(
         (
-          await server
-            .client()
-            .call(authRoutes.completeLink, {
-              body: { token: link?.url.split("#token=")[1] ?? "", password },
-            })
+          await server.client().call(authRoutes.completeLink, {
+            body: { token: link?.url.split("#token=")[1] ?? "", password },
+          })
         ).status,
       ).toBe(404);
       const id = await save({ people: [user.id] });
@@ -1018,3 +1016,37 @@ for (const proof of ["invitation", "replacement invitation", "password reset", "
     await send(id);
     expect(relay.messages).toHaveLength(proof === "replacement invitation" ? 3 : 2);
   });
+
+test("recipient decisions return the reserved place without telling the owner which one", async ({
+  admin,
+  viewer,
+  reader,
+  clients,
+  save,
+  send,
+  db,
+  spec,
+}) => {
+  const denied = (await clients.nobody.me()).user.id;
+  const invited = await admin.ok(userRoutes.create, {
+    body: { email: "pending@example.org", name: "Pending" },
+  });
+  const count = async () =>
+    (await db.select().from(rateLimits)).find((r) => r.key.startsWith("outgoing-message:"))?.count;
+  const used = await count();
+  expect(used).toBe(1);
+  for (const person of [denied, invited.user.id, reader]) {
+    const id = await save({ people: [person] });
+    if (person === reader)
+      await viewer.ok(routes.change, { params: { id }, body: { action: "leave", revision: 1 } });
+    await send(id);
+    const list = await admin.ok(routes.list, { query: {} });
+    expect(list.subscriptions.find((s) => s.id === id)).toMatchObject({
+      result: "0 of 1 sent.",
+      paused: null,
+    });
+    expect((await admin.ok(routes.status, {})).failed).toEqual([]);
+    expect((await admin.ok(routes.options, { body: spec.item })).failure).toBeNull();
+    expect(await count()).toBe(used);
+  }
+});

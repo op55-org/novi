@@ -5806,7 +5806,8 @@ The worker checks the job attempt and unexpired lease on the database
 clock under a shared lock before recording a handoff and again before
 recording its completion. It checks the subscription revision and current
 audience before sending. Each attempt takes its minute allowance before
-reading. The opening and run scopes record the questions and data sources
+reading and returns it if the reading ends without a handoff. The
+opening and run scopes record the questions and data sources
 they actually reach, including joins and dependencies. The handoff checks
 the active subject and address, collection access, item and question
 revisions, grants and policies, and source connection, metadata and grant
