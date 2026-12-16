@@ -189,6 +189,32 @@ for (const engine of ["sqlite", "postgres"]) {
       });
     }
 
+    it("uses the same identifier equivalence as the statement when an output gains a sibling", async () => {
+      await change("rid, orders AS amount");
+      const id = await save(
+        "Orders",
+        native("SELECT a.*,b.* FROM sold a JOIN refunded b ON a.rid=b.key"),
+      );
+      await refresh(id);
+      const report = await total(id, "amount");
+      await check(report, 300);
+      await change("rid, orders AS amount", 'rid AS key,refunds AS "AMOUNT"');
+      const both = await refresh(id);
+      expect(both.columns.map((c) => c.reportedName)).toEqual(["rid", "amount", "key", "AMOUNT"]);
+      // With case-sensitive quoting the two names stay distinct.
+      if (engine === "postgres") {
+        await check(report, 300);
+      } else {
+        await check(report, null);
+        await change("rid", "rid AS key,refunds AS amount");
+        const sole = await refresh(id);
+        await check(report, null);
+        const replacement = sole.columns.at(-1)?.name;
+        if (!replacement) throw Error("Missing amount");
+        await check(await total(id, replacement), 20);
+      }
+    });
+
     it("keeps a name retired when it disappears and returns once", async () => {
       await change("rid,orders AS amount");
       const id = await save("Sales", native("SELECT * FROM sold"));
