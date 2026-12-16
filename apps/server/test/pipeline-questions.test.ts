@@ -536,6 +536,71 @@ describe("a view changed under saved SQL", () => {
       await refuse(sum, "query-failed");
     });
 
+    it.each([
+      ["9007199254740991.0", "2.0", "9007199254740993"],
+      ["9223372036854775807", "0.0", "9223372036854775807"],
+      ["9223372036854775807", "-1.0", "9223372036854775806"],
+    ])("adds whole values %s and %s without rounding the total", async (a, b, expected) => {
+      const { sum } = await build(`SELECT ${a} AS orders UNION ALL SELECT ${b}`);
+      expect(await read(sum)).toEqual({
+        rows: [{ total: expected }],
+        error: undefined,
+        csv: [200, `Total orders\r\n${expected}\r\n`],
+        jsonl: [200, `{"Total orders":${expected}}\n`],
+      });
+    });
+
+    it.each([
+      [1, "0.5"],
+      [2000, "0.5"],
+      [2001, "0.5"],
+      [5, "'n/a'"],
+      [2001, "'n/a'"],
+      [2001, "'0008'"],
+    ] as const)("reads row %i holding %s the same on screen and in a file", async (at, literal) => {
+      const limits = world.server.services.pipeline.limits;
+      const saved = limits.maxResultBytes;
+      try {
+        for (const cut of [false, true]) {
+          const count = cut ? 6 : 2001;
+          const row = Math.min(at, count);
+          const mixed = literal !== "0.5";
+          const value = mixed ? literal.slice(1, -1) : 0.5;
+          const { id, sum } = await build("SELECT 1 AS orders");
+          const sql = `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<${count})
+            SELECT CASE WHEN i=${row} THEN ${literal} ELSE 1 END AS orders FROM n
+            ${cut ? "UNION ALL SELECT 1" : ""}`;
+          await update(id, world.native(sql));
+          limits.maxResultBytes = cut ? (mixed ? 27 : 44) : saved;
+          const page = await runResult(world.clients.viewer, runRoutes.question, ask(id));
+          limits.maxResultBytes = saved;
+          expect(page.truncated).toBe(cut);
+          expect(page.columns[0]?.baseType).toBe(mixed ? "unknown" : "float");
+          const values = Array.from({ length: count }, (_, i) => i + 1 === row ? value : 1);
+          expect(resultRows(page)).toEqual(values.map((v) => ({ orders: mixed ? String(v) : v })));
+          // The files and the aggregate read the entire input, including rows past a page cut.
+          const all = [...values.map(String), ...(cut ? ["1"] : [])];
+          const actual = await read(id);
+          expect(actual.csv).toEqual([200, `orders\r\n${all.join("\r\n")}\r\n`]);
+          expect(actual.jsonl).toEqual([200, all.map((v, i) =>
+            `{"orders":${mixed && i + 1 === row ? JSON.stringify(v) : v}}\n`,
+          ).join("")]);
+          if (mixed) await refuse(sum);
+          else {
+            const expected = all.length - 0.5;
+            expect(await read(sum)).toEqual({
+              rows: [{ total: expected }],
+              error: undefined,
+              csv: [200, `Total orders\r\n${expected}\r\n`],
+              jsonl: [200, `{"Total orders":${expected}}\n`],
+            });
+          }
+        }
+      } finally {
+        limits.maxResultBytes = saved;
+      }
+    });
+
     it.each(["9223372036854775808", "'0008'", "'180 units'"])(
       "refuses %s in a whole-number column before reading or adding it",
       async (value) => {
@@ -623,7 +688,7 @@ describe("a view changed under saved SQL", () => {
     }
   });
 
-  it("refuses a late change of kind, including a value beyond the first batch", async () => {
+  it("checks a saved type beyond the first batch until the SQL itself runs again", async () => {
     replace("SELECT 120 AS orders");
     const sql = await save("Mixed orders", world.native("SELECT * FROM activity"));
     await run(sql);
@@ -631,15 +696,14 @@ describe("a view changed under saved SQL", () => {
     replace(
       "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2001) SELECT CASE WHEN i=2001 THEN '0008' ELSE i END AS orders FROM n",
     );
-    expect(await runError(world.clients.viewer, runRoutes.question, ask(sql))).toMatchObject({
-      code: "invalid-query",
-      message: expect.stringMatching(/orders.*numeric type/),
-    });
     expect(await runError(world.clients.viewer, runRoutes.question, ask(built))).toEqual({
       code: "invalid-query",
       details: { questionId: sql },
       message: expect.stringMatching(/Mixed orders.*orders.*now text.*whole number/),
     });
+    const current = await runResult(world.clients.viewer, runRoutes.question, ask(sql));
+    expect(current.columns[0]?.baseType).toBe("unknown");
+    expect(resultRows(current).at(-1)).toEqual({ orders: "0008" });
   });
   it("replays each checked batch once, in order, with the exact values", async () => {
     const sql = await save(

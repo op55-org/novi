@@ -83,6 +83,72 @@ describe("SQLite specifics", () => {
     expect(valueAt(result.columns[0]?.data ?? [], 0)).toBe(3);
   });
 
+  it.each([
+    [1, "0.5"],
+    [2000, "0.5"],
+    [2001, "0.5"],
+    [5, "'n/a'"],
+    [2001, "'n/a'"],
+  ] as const)("infers over retained values with row %i holding %s", async (at, literal) => {
+    const connection = await sqliteDriver().connect({ path }, context);
+    try {
+      for (const cut of [false, true]) {
+        const maxBytes = cut ? 48 : limits.maxBytes;
+        const count = cut ? 6 : 2001;
+        const row = Math.min(at, count);
+        const text = `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<${count})
+          SELECT CASE WHEN i=${row} THEN ${literal} ELSE 1 END AS total FROM n
+          ${cut ? "UNION ALL SELECT printf('%100s','x')" : ""}`;
+        const result = await collect(
+          await connection.run(
+            { kind: "sql", text, params: [] },
+            { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 20000, maxBytes },
+          ),
+          { ...limits, maxRows: 3000, maxBytes },
+        );
+        expect(result.rowCount).toBe(count);
+        expect(result.truncated).toBe(cut);
+        const column = result.columns[0];
+        const mixed = literal === "'n/a'";
+        expect(column?.baseType).toBe(mixed ? "unknown" : "float");
+        expect(valueAt(column?.data ?? [], row - 1)).toBe(mixed ? "n/a" : 0.5);
+        expect(valueAt(column?.data ?? [], row === 1 ? 1 : 0)).toBe(mixed ? "1" : 1);
+      }
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("ignores all cells of a dropped row, including values before the byte cut", async () => {
+    const connection = await sqliteDriver().connect({ path }, context);
+    try {
+      const result = await collect(
+        await connection.run(
+          {
+            kind: "sql",
+            text: "SELECT 120 AS amount,1 AS id,'a' AS note UNION ALL SELECT 'x',2,printf('%300s','x')",
+            params: [],
+          },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000, maxBytes: 16 },
+        ),
+        { ...limits, maxBytes: 16 },
+      );
+      expect(result.truncated).toBe(true);
+      expect(result.columns.map((c) => c.baseType)).toEqual(["integer", "integer", "string"]);
+      expect(result.columns.map((c) => valueAt(c.data, 0))).toEqual([120, 1, "a"]);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("keeps exact digits when a wide integer shares an expression with a fraction", async () => {
+    for (const values of [["9223372036854775807", "0.5"], ["0.5", "9223372036854775807"]]) {
+      const result = await run(`SELECT ${values[0]} AS value UNION ALL SELECT ${values[1]}`);
+      expect(result.columns[0]?.baseType).toBe("unknown");
+      expect(result.columns[0]?.data).toEqual(values);
+    }
+  });
+
   it("has the zone functions the SQLite dialect calls outside UTC on every connection", async () => {
     const instant = Date.UTC(2026, 6, 1, 22, 15, 30, 250);
     const result = await run(
