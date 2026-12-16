@@ -188,7 +188,7 @@ describe("a published copy", () => {
         cards: [ids.ordersQuestion, more.id, ids.ordersQuestion, dotted.id].map(
           (questionId, i) => ({
             id: newId(),
-            kind: "question",
+            kind: "question" as const,
             questionId,
             overrides: questionId === dotted.id ? { title: "Outlet" } : {},
             tabId: null,
@@ -197,7 +197,10 @@ describe("a published copy", () => {
             w: 8,
             h: 6,
             wiring: [
-              { parameterId: "area", target: { type: "column", stage: 0, column: col("region") } },
+              {
+                parameterId: "area",
+                target: { type: "column" as const, stage: 0, column: col("region") },
+              },
             ],
           }),
         ),
