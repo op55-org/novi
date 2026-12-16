@@ -58,7 +58,7 @@ async function checkGroups(e: Engine, fold: string, folds: boolean, collate?: ()
         columns: [info("label", "integer", types.integer), info("code", "string", types.text)],
       },
     ];
-    const options = { reportTimeZone: "UTC", weekStart: 1 };
+    const options = { reportTimeZone: "UTC", weekStart: 1 as const };
     const metadata = { ...metadataFrom(tables), keyTypes: e.dialect.keyTypes };
     const only = { breakouts: [{ name: "ref", expr: col("ref") }] };
     const counted = { ...only, aggregations: [{ name: "total", expr: call("count", []) }] };
