@@ -238,6 +238,8 @@ export const keyTypesSchema = z.array(
     identical: z.boolean().optional(),
     /** Grouping the displayed value can collapse different stored keys. */
     losesKeyOnGrouping: z.boolean().optional(),
+    /** The source can supply an injective value to the combining engine. */
+    keepsKeyOnTransfer: z.boolean().optional(),
     text: z.boolean().optional(),
   }),
 );

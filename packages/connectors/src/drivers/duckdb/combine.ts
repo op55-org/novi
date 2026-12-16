@@ -41,6 +41,26 @@ export function duckdbCombiner(): Combiner {
     return name;
   };
   return {
+    inputType(base, time) {
+      switch (base) {
+        case "integer":
+          return "BIGINT";
+        case "decimal":
+          return "DECIMAL(38, 9)";
+        case "float":
+          return "DOUBLE";
+        case "boolean":
+          return "BOOLEAN";
+        case "date":
+          return "DATE";
+        case "datetime":
+          return time === "date" ? "DATE" : time === "instant" ? "TIMESTAMPTZ" : "TIMESTAMP";
+        case "time":
+          return "TIME";
+        default:
+          return "VARCHAR";
+      }
+    },
     version(ended) {
       version ??= readVersion(ended).catch((error) => {
         version = undefined;

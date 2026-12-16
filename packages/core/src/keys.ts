@@ -10,6 +10,7 @@ export function keyClassification(column: KeyColumn, types: KeyTypes | undefined
     if (["integer", "string", "date", "boolean"].includes(baseType))
       return {
         losesKeyOnGrouping: false,
+        keepsKeyOnTransfer: false,
         group: baseType,
         text: baseType === "string",
         identity: undefined,
@@ -24,6 +25,7 @@ export function keyClassification(column: KeyColumn, types: KeyTypes | undefined
       return {
         group: rule.group,
         losesKeyOnGrouping: rule.losesKeyOnGrouping,
+        keepsKeyOnTransfer: rule.keepsKeyOnTransfer,
         text: !!rule.text,
         identity: rule.identical ? (match[1] ?? match[0]) : undefined,
       };

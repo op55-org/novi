@@ -586,15 +586,20 @@ export const redshift: Dialect = {
   limit: limitClause,
   offset: offsetClause,
   keyTypes: [
-    { baseType: "integer", pattern: "smallint|integer|bigint|int[248]", group: "whole" },
+    {
+      baseType: "integer",
+      keepsKeyOnTransfer: true,
+      pattern: "smallint|integer|bigint|int[248]",
+      group: "whole",
+    },
     {
       baseType: "decimal",
       pattern: "(?:numeric|decimal)\\(\\d+,\\s*\\d+\\)",
       group: "same",
       identical: true,
     },
-    { baseType: "boolean", pattern: "boolean|bool", group: "flag" },
-    { baseType: "date", pattern: "date", group: "day" },
+    { baseType: "boolean", keepsKeyOnTransfer: true, pattern: "boolean|bool", group: "flag" },
+    { baseType: "date", keepsKeyOnTransfer: true, pattern: "date", group: "day" },
     {
       baseType: "datetime",
       pattern: "timestamp|timestamp without time zone",

@@ -822,6 +822,8 @@ export interface NativeColumns {
   reference: "qualified" | "unqualified";
   /** Database type changes known to preserve how this dialect computes and decodes this kind. */
   compatible?: (type: BaseType, before: string, after: string) => boolean;
+  /** Undeclared SQL kinds whose values checkValue verifies before transfer. */
+  checkedTransfer?: readonly BaseType[];
   /** Validate a dynamic output at each read where its declaration cannot guarantee its kind. */
   checkValue?: (
     value: Sql,

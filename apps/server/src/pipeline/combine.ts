@@ -14,7 +14,6 @@ import {
   type RunRoom,
 } from "@novi/connectors";
 import {
-  type ColumnDecoding,
   type CombinedInputSize,
   combinedTooLargeMessage,
   isNoviError,
@@ -459,30 +458,12 @@ function guessedTypes(combined: CombinedRun): InputColumn[][] {
   return combined.inputs.map((input) =>
     input.columns.map((column, index) => {
       const time = input.statement?.decoding?.[index]?.time;
-      return { databaseType: guessedType(column, time), ...(time !== undefined ? { time } : {}) };
+      return {
+        databaseType: combined.combining.combiner.inputType(column.baseType, time),
+        ...(time !== undefined ? { time } : {}),
+      };
     }),
   );
-}
-
-function guessedType(column: QueryColumn, time: ColumnDecoding["time"]): string {
-  switch (column.baseType) {
-    case "integer":
-      return "BIGINT";
-    case "decimal":
-      return "DECIMAL(38, 9)";
-    case "float":
-      return "DOUBLE";
-    case "boolean":
-      return "BOOLEAN";
-    case "date":
-      return "DATE";
-    case "datetime":
-      return time === "date" ? "DATE" : time === "instant" ? "TIMESTAMPTZ" : "TIMESTAMP";
-    case "time":
-      return "TIME";
-    default:
-      return "VARCHAR";
-  }
 }
 
 /**
@@ -504,7 +485,12 @@ function compileRest(
     const physical = loaded[input.index - 1] ?? [];
     infos[input.planned.id] = {
       name: input.name,
-      columns: loadedColumns(input.columns, physical),
+      columns: loadedColumns(input.columns, physical, {
+        keyTypes: input.dialect.keyTypes,
+        checkedTransfer: input.dialect.nativeColumns.checkedTransfer,
+        table: (ref) =>
+          context.graph?.sources.get(input.planned.datasourceId)?.metadata.get(ref)?.relation,
+      }),
     };
     nested[input.planned.id] = {
       type: "input",

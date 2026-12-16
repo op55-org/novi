@@ -10,7 +10,7 @@ import type {
   RelationInfo,
   TimeUnit,
 } from "@novi/core";
-import { typeFamily } from "@novi/core";
+import { keyClassification, typeFamily } from "@novi/core";
 import { columnLabel, exprText, humanize } from "./display.ts";
 import type { Binning, From, ResolvedExpr, ResolvedNamed, ScopeColumn } from "./resolved.ts";
 import { columnType } from "./types.ts";
@@ -312,10 +312,34 @@ export function foreignKeyOf(
 }
 
 /** Descriptions for the rest of a combined question. Keep display and
- * expression metadata, but compare the types the combiner loaded. */
+ * expression metadata. A physical type is proof for a later comparison
+ * only if the source's reader preserved equality when leaving the source.
+ * An undeclared SQL output needs a check of every value at the source. */
 export function loadedColumns(
   columns: readonly QueryColumn[],
   loaded: readonly { databaseType: string }[],
+  source: Pick<MetadataProvider, "keyTypes" | "table"> & {
+    checkedTransfer?: readonly BaseType[] | undefined;
+  },
 ): QueryColumn[] {
-  return columns.map((column, i) => ({ ...column, databaseType: loaded[i]?.databaseType }));
+  return columns.map((column, i) => {
+    const origin = column.field;
+    const field =
+      origin && source.table(origin)?.columns.find((info) => info.name === origin.column);
+    const stored = field ?? {
+      baseType: column.baseType,
+      databaseType: column.databaseType ?? null,
+    };
+    const rule = keyClassification(stored, source.keyTypes);
+    const exact = rule
+      ? rule.keepsKeyOnTransfer &&
+        stored.baseType === column.baseType &&
+        !(rule.losesKeyOnGrouping && column.kind === "breakout")
+      : !origin &&
+        !column.databaseType &&
+        column.kind === "raw" &&
+        !column.calculated &&
+        source.checkedTransfer?.includes(column.baseType);
+    return { ...column, databaseType: exact ? loaded[i]?.databaseType : undefined };
+  });
 }

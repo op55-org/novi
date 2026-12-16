@@ -743,7 +743,13 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
         identical: true,
         losesKeyOnGrouping: true,
       },
-      { baseType: "boolean", pattern: "bit\\(1\\)", group: "same", identical: true },
+      {
+        baseType: "boolean",
+        keepsKeyOnTransfer: true,
+        pattern: "bit\\(1\\)",
+        group: "same",
+        identical: true,
+      },
       { baseType: "binary", pattern: "varbinary\\(\\d+\\)", group: "bytes" },
     ],
     keyText: (left, right, a, b) => {

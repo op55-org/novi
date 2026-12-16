@@ -655,6 +655,8 @@ export interface ReadAhead {
  * "the engine that combines" and names none.
  */
 export interface Combiner {
+  /** Expected type before the values are available. The actual load determines the final type. */
+  inputType(base: BaseType, time: ColumnDecoding["time"]): string;
   /** The engine and its version, as the cache's keys hold it: an answer computed by another is not reused. */
   version(ended?: (end: EngineEnd) => void): Promise<string>;
   /** A database for one combining step, nothing else in it and nothing outside reachable from it. */

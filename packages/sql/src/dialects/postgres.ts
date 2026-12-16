@@ -375,7 +375,12 @@ export const postgres: Dialect = {
   offset: offsetClause,
   keyTypes: [
     { baseType: "float", pattern: "double precision|float8", group: "double" },
-    { baseType: "integer", pattern: "smallint|integer|bigint|int[248]", group: "number" },
+    {
+      baseType: "integer",
+      keepsKeyOnTransfer: true,
+      pattern: "smallint|integer|bigint|int[248]",
+      group: "number",
+    },
     {
       baseType: "decimal",
       pattern: "(?:numeric|decimal)(?:\\(\\d+,\\s*-?\\d+\\))?",
@@ -383,12 +388,13 @@ export const postgres: Dialect = {
     },
     {
       baseType: "string",
+      keepsKeyOnTransfer: true,
       pattern: "text|(?:character varying|varchar)(?:\\(\\d+\\))?",
       group: "text",
       text: true,
       losesKeyOnGrouping: true,
     },
-    { baseType: "string", pattern: "uuid", group: "uuid" },
+    { baseType: "string", keepsKeyOnTransfer: true, pattern: "uuid", group: "uuid" },
     { baseType: "binary", pattern: "bytea", group: "bytes" },
     { baseType: "time", pattern: "time(?:\\(\\d\\))?(?: without time zone)?", group: "time" },
     {
@@ -401,8 +407,8 @@ export const postgres: Dialect = {
       pattern: "timestamptz|timestamp(?:\\(\\d\\))? with time zone",
       group: "instant",
     },
-    { baseType: "date", pattern: "date", group: "day" },
-    { baseType: "boolean", pattern: "bool|boolean", group: "flag" },
+    { baseType: "date", keepsKeyOnTransfer: true, pattern: "date", group: "day" },
+    { baseType: "boolean", keepsKeyOnTransfer: true, pattern: "bool|boolean", group: "flag" },
   ],
   keyPresent(value, field, settings) {
     if (field.baseType === "decimal") {

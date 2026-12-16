@@ -1367,6 +1367,14 @@ repeat the grouping through a saved question. Check the counts and
 that no lookup, join suggestion or drill attributes a merged count to
 one label. Test an identity alias and a direct match as controls.
 
+Set `keepsKeyOnTransfer` only when reading and loading a stored column
+preserves equality. Test values that display alike and differ in storage,
+including two byte strings of equal length in a text column. An undeclared
+SQL output needs a per-value check at the source (`nativeColumns.checkValue`
+and `checkedTransfer`). A combining engine supplies `Combiner.inputType`
+for the estimate and reports the physical types on loading. Test the
+join through a saved combined question and a subsequent grouping.
+
 Use `keyPresent` for values the result reader shows as missing. Reuse
 `time.read` with the field's storage and zone, and the limits and parsers
 in `RESULT_READERS`. Check both columns unless stored equality alone

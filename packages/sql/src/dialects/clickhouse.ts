@@ -599,16 +599,19 @@ export const clickhouse: Dialect = {
     },
     {
       baseType: "integer",
+      keepsKeyOnTransfer: true,
       pattern: "(?:(?:Nullable|LowCardinality)\\(){0,2}(Int(?:8|16|32|64|128))\\){0,2}",
       group: "signed",
     },
     {
       baseType: "integer",
+      keepsKeyOnTransfer: true,
       pattern: "(?:(?:Nullable|LowCardinality)\\(){0,2}(UInt(?:8|16|32|64|128))\\){0,2}",
       group: "unsigned",
     },
     {
       baseType: "integer",
+      keepsKeyOnTransfer: true,
       pattern: "(?:(?:Nullable|LowCardinality)\\(){0,2}(U?Int256)\\){0,2}",
       group: "same",
       identical: true,
@@ -621,22 +624,26 @@ export const clickhouse: Dialect = {
     },
     {
       baseType: "string",
+      keepsKeyOnTransfer: true,
       pattern: "(?:(?:Nullable|LowCardinality)\\(){0,2}(String)\\){0,2}",
       group: "text",
       text: true,
     },
     {
       baseType: "string",
+      keepsKeyOnTransfer: true,
       pattern: "(?:(?:Nullable|LowCardinality)\\(){0,2}(UUID)\\){0,2}",
       group: "uuid",
     },
     {
       baseType: "date",
+      keepsKeyOnTransfer: true,
       pattern: "(?:(?:Nullable|LowCardinality)\\(){0,2}(Date(?:32)?)\\){0,2}",
       group: "day",
     },
     {
       baseType: "boolean",
+      keepsKeyOnTransfer: true,
       pattern: "(?:(?:Nullable|LowCardinality)\\(){0,2}(Bool)\\){0,2}",
       group: "flag",
     },

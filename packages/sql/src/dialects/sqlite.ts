@@ -340,7 +340,7 @@ export const sqlite: Dialect = {
   offset: offsetClause,
   keyTypes: [
     { baseType: "float", pattern: "REAL|DOUBLE|DOUBLE PRECISION|FLOAT", group: "double" },
-    { baseType: "integer", pattern: ".*INT.*", group: "whole" },
+    { baseType: "integer", keepsKeyOnTransfer: true, pattern: ".*INT.*", group: "whole" },
     {
       baseType: "string",
       pattern: ".*(?:CHAR|TEXT|CLOB).*",
@@ -435,6 +435,7 @@ export const sqlite: Dialect = {
   nativeColumns: {
     reference: "qualified",
     compatible: (type) => type === "integer",
+    checkedTransfer: ["integer"],
     checkValue: (value, type, source, index, databaseType) => {
       // A numeric affinity still admits text. SUM would quietly take its
       // numeric prefix, or zero. DECIMAL can store integers and reals.
