@@ -540,6 +540,20 @@ it("keeps a single name on moving between sources with the same identifier rules
   expect((await refresh(id)).columns[0]?.name).toBe(key);
 });
 
+it("counts the entire old family before retiring any positions on an edit", async () => {
+  const id = await save("Amounts", world.native('SELECT 20 AS amount, 10 AS amount, 300 AS "AMOUNT"'));
+  const chosen = (await refresh(id)).columns[2]?.name;
+  if (!chosen) throw Error("Missing third amount");
+  const report = await save("Sales", {
+    ...world.table("orders"), source: { type: "question", questionId: id },
+    stages: [{ aggregations: [{ name: "sales", displayName: "Total sales", expr: call("sum", [col(chosen)]) }] }],
+  });
+  await check(report, 300);
+  await edit(id, world.native('SELECT 20 AS "AMOUNT"'));
+  expect((await refresh(id)).columns[0]?.name).not.toBe(chosen);
+  await check(report, null);
+});
+
 const charts = createVisualizationRegistry(builtinVisualizations());
 
 async function chart(id: string) {
@@ -640,9 +654,9 @@ it("keeps generated keys out of publication review and a missing builder's diagn
 
 it("selects either long repeated heading through nested joins and sums it in a CSV", async () => {
   const label = "𝑥".repeat(80);
-  const keys = await save("Keys", world.native("SELECT 1 AS rid"));
+  const keys = await save("Keys", world.native("SELECT id AS rid FROM orders ORDER BY id LIMIT 1"));
   await refresh(keys);
-  let right = await save("Amounts", world.native(`SELECT 1 AS rid, 300 AS "${label}", 20 AS "${label}"`));
+  let right = await save("Amounts", world.native(`SELECT id AS rid, 300 AS "${label}", 20 AS "${label}" FROM orders ORDER BY id LIMIT 1`));
   for (const alias of ["department_report_amounts", "a".repeat(64), "b".repeat(64)]) {
     const measures = (await refresh(right)).columns.slice(1);
     right = await save("Joined", {
@@ -654,7 +668,7 @@ it("selects either long repeated heading through nested joins and sums it in a C
       }],
     });
     const result = await refresh(right);
-    expect(result.data).toEqual([[1], [300], [20]]);
+    expect(result.data.slice(1)).toEqual([[300], [20]]);
     expect(new Set(result.columns.map((c) => c.name)).size).toBe(3);
     for (const { name } of result.columns) {
       expect(name.length).toBeLessThanOrEqual(255);

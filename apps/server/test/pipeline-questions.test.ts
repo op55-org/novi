@@ -1,7 +1,7 @@
 import { copyFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { EngineInterrupted, EngineRestarted } from "@novi/connectors";
+import { BATCH_BYTES, EngineInterrupted, EngineRestarted } from "@novi/connectors";
 import {
   call,
   col,
@@ -477,6 +477,7 @@ describe("a view changed under saved SQL", () => {
 
   describe("whole numbers on screen and in both file formats", () => {
     const read = async (id: string) => {
+      const { revision } = await get(id);
       const events = await runEvents(world.clients.viewer, runRoutes.question, ask(id));
       const result = events.find((event) => event.type === "result")?.result;
       const error = events.find((event) => event.type === "error")?.error;
@@ -487,7 +488,7 @@ describe("a view changed under saved SQL", () => {
           runRoutes.downloadQuestion,
           {
             params: { id },
-            body: { revision: 1, format },
+            body: { revision, format },
           },
         );
         return [response.status, await response.text()];
@@ -580,11 +581,6 @@ describe("a view changed under saved SQL", () => {
           expect(resultRows(page)).toEqual(values.map((v) => ({ orders: mixed ? String(v) : v })));
           // The files and the aggregate read the entire input, including rows past a page cut.
           const all = [...values.map(String), ...(cut ? ["1"] : [])];
-          const actual = await read(id);
-          expect(actual.csv).toEqual([200, `orders\r\n${all.join("\r\n")}\r\n`]);
-          expect(actual.jsonl).toEqual([200, all.map((v, i) =>
-            `{"orders":${mixed && i + 1 === row ? JSON.stringify(v) : v}}\n`,
-          ).join("")]);
           if (mixed) await refuse(sum);
           else {
             const expected = all.length - 0.5;
@@ -595,10 +591,29 @@ describe("a view changed under saved SQL", () => {
               jsonl: [200, `{"Total orders":${expected}}\n`],
             });
           }
+          const actual = await read(id);
+          expect(actual.csv).toEqual([200, `orders\r\n${all.join("\r\n")}\r\n`]);
+          expect(actual.jsonl).toEqual([200, all.map((v, i) =>
+            `{"orders":${mixed && i + 1 === row ? JSON.stringify(v) : v}}\n`,
+          ).join("")]);
         }
       } finally {
         limits.maxResultBytes = saved;
       }
+    });
+
+    it("reads a fraction beyond a batch filled by the first row alone", async () => {
+      const sql = `SELECT 1 AS orders, printf('%${BATCH_BYTES}s', 'x') AS note UNION ALL SELECT 0.5, 'end'`;
+      const { id, sum } = await build(sql);
+      const result = await read(id);
+      const pad = "x".padStart(BATCH_BYTES);
+      expect(result.rows).toEqual([{ orders: 1, note: pad }, { orders: 0.5, note: "end" }]);
+      expect(result.csv).toEqual([200, `orders,note\r\n1,${pad}\r\n0.5,end\r\n`]);
+      expect(result.jsonl).toEqual([200, `{"orders":1,"note":"${pad}"}\n{"orders":0.5,"note":"end"}\n`]);
+      expect(await read(sum)).toEqual({
+        rows: [{ total: 1.5 }], error: undefined, csv: [200, "Total orders\r\n1.5\r\n"],
+        jsonl: [200, '{"Total orders":1.5}\n'],
+      });
     });
 
     it.each(["9223372036854775808", "'0008'", "'180 units'"])(

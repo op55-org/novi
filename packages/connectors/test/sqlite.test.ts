@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { valueAt } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { collect, type StopOutcome, sqliteDriver } from "../src/index.ts";
+import { BATCH_BYTES, collect, type StopOutcome, sqliteDriver } from "../src/index.ts";
 import { ALL_FUNCTIONS, context, path, root } from "./engines/sqlite.ts";
 import { contextFor } from "./support/languages.ts";
 import { TEST_RUN } from "./support/run-id.ts";
@@ -114,6 +114,22 @@ describe("SQLite specifics", () => {
         expect(valueAt(column?.data ?? [], row - 1)).toBe(mixed ? "n/a" : 0.5);
         expect(valueAt(column?.data ?? [], row === 1 ? 1 : 0)).toBe(mixed ? "1" : 1);
       }
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("widens a column after a single row fills a batch by bytes", async () => {
+    const connection = await sqliteDriver().connect({ path }, context);
+    try {
+      const text = `SELECT 1 AS amount, printf('%${BATCH_BYTES}s', 'x') AS note UNION ALL SELECT 0.5, 'end'`;
+      const handle = await connection.run(
+        { kind: "sql", text, params: [] },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 20000 },
+      );
+      expect(handle.columns[0]?.baseType).toBe("unknown");
+      const result = await collect(handle, { ...limits, maxBytes: BATCH_BYTES + 128 });
+      expect(result.columns[0]).toMatchObject({ baseType: "float", data: [1, 0.5] });
     } finally {
       await connection.close();
     }
