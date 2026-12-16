@@ -793,6 +793,10 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
     const ids = {
       joined: await create(joined("Flights")),
       self: await create(joined(name)),
+      count: await create({
+        ...base,
+        stages: [{ aggregations: [{ name: "records", expr: call("count", [col("region")]) }] }],
+      }),
       expression: await create({
         ...base,
         source: { type: "question", questionId: calculated },
@@ -821,6 +825,7 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
       "joined",
       "self",
       "expression",
+      "count",
       "renamed",
       "filter",
       "fixed",
@@ -835,14 +840,17 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
       const cardId = cards[0]?.id ?? "";
       const joined = kind === "joined" || kind === "self";
       const sql = kind === "sql";
+      const calculated = kind === "count" || kind === "expression";
       const outputs =
-        kind === "expression"
-          ? ["label"]
-          : kind === "renamed"
-            ? ["destination"]
-            : kind === "self"
-              ? ["region", "routes__region"]
-              : ["routes__region"];
+        kind === "count"
+          ? ["records"]
+          : kind === "expression"
+            ? ["label"]
+            : kind === "renamed"
+              ? ["destination"]
+              : kind === "self"
+                ? ["region", "routes__region"]
+                : ["routes__region"];
       for (const [step, body, value] of [
         ["drop", "id\n1", null],
         ["return", "id,region\n1,York", "York"],
@@ -881,7 +889,8 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
             uncertain: { count: +sql },
             atRisk: { count: +(sql && step !== "reuse") },
             columns: {
-              shown: show ? ["region"] : [],
+              shown: show && !calculated ? ["region"] : [],
+              used: show && calculated ? ["region"] : [],
               choices: kind === "filter" && !lost ? ["region"] : [],
               possible: sql && !lost ? ["region"] : [],
               private: kind === "fixed" && step === "return" ? ["region"] : [],
@@ -891,7 +900,14 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
           if (manager && show)
             expect
               .soft(links?.exposures, label)
-              .toEqual([{ reference: link.reference, field: "region", outputs }]);
+              .toEqual([
+                {
+                  reference: link.reference,
+                  field: "region",
+                  outputs,
+                  ...(calculated ? { calculated: true } : {}),
+                },
+              ]);
           if (manager && lost && joined)
             expect
               .soft(links?.losses, label)
@@ -931,7 +947,9 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
             if (value)
               expect
                 .soft(actual.data[index], label)
-                .toEqual([kind === "expression" ? value.toLowerCase() : value]);
+                .toEqual([
+                  kind === "count" ? 1 : kind === "expression" ? value.toLowerCase() : value,
+                ]);
           }
         }
       }

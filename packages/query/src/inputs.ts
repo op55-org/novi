@@ -7,7 +7,6 @@ import type {
   Query,
 } from "@novi/core";
 import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
-
 import { lex } from "./template.ts";
 
 type Question = (id: string) => ResolvedQuery | null | undefined;
@@ -15,7 +14,15 @@ type Question = (id: string) => ResolvedQuery | null | undefined;
 /** A field qualified even when the query reading it belongs to another source. */
 export type InputField = Required<
   Pick<FieldOrigin, "datasourceId" | "schema" | "table" | "column">
->;
+> & { role: "value" | "used" };
+
+function collect(unique: Map<string, InputField>, field: InputField, returned: boolean) {
+  const { datasourceId, schema, table, column } = field;
+  const key = JSON.stringify([datasourceId, schema, table, column]);
+  // A branch can return the very field tested in its condition.
+  if (unique.get(key)?.role !== "value")
+    unique.set(key, returned ? field : { ...field, role: "used" });
+}
 
 function trace(question?: Question) {
   // Definitions can be shared by many references in the same expression.
@@ -31,16 +38,24 @@ function trace(question?: Question) {
     if (expr.kind === "custom") return fields(query, stage, expr.definition);
     if (expr.kind === "call") {
       const unique = new Map<string, InputField>();
-      for (const arg of expr.args)
-        for (const field of fields(query, stage, arg)) unique.set(JSON.stringify(field), field);
+      const values = expr.fn.valueArguments;
+      const returned = values === "all" ? "all" : values?.(expr);
+      for (const [index, arg] of expr.args.entries()) {
+        const pass = returned === "all" || !!returned?.includes(index);
+        for (const field of fields(query, stage, arg)) collect(unique, field, pass);
+      }
       return [...unique.values()];
+    }
+    if (expr.kind === "output") {
+      const output = stage.outputs[expr.index];
+      return output ? fields(query, stage, output.expr) : [];
     }
     if (expr.kind !== "column") return [];
     const { from, read, field } = expr.column;
     if (read.type === "table") {
       if (!field) return [];
       const { schema, table, column, datasourceId = query.query.datasourceId } = field;
-      return [{ datasourceId, schema, table, column }];
+      return [{ datasourceId, schema, table, column, role: "value" }];
     }
     const relation =
       from.kind === "join" ? stage.joins.find((j) => j.alias === from.alias)?.source : stage.input;
@@ -63,6 +78,63 @@ export function outputFields(query: ResolvedQuery, question?: Question) {
     : [];
 }
 
+/** Inputs that affect which rows or groups appear and in what order.
+ * Keep these separate from the values of individual outputs. */
+export function rowFields(query: ResolvedQuery, question?: Question) {
+  const fields = trace(question);
+  const seen = new Set<ResolvedQuery>();
+  const used = new Map<string, InputField>();
+  function visit(source: ResolvedQuery) {
+    if (seen.has(source)) return;
+    seen.add(source);
+    for (const stage of source.stages) {
+      for (const relation of [stage.input, ...stage.joins.map((j) => j.source)]) {
+        if (relation.type !== "question") continue;
+        const nested = question?.(relation.questionId);
+        if (nested) visit(nested);
+      }
+      for (const expr of [
+        ...stage.filters,
+        ...stage.joins.map((j) => j.on),
+        ...stage.breakouts.map((b) => b.expr),
+        ...stage.orderBy.map((o) => o.expr),
+      ]) {
+        for (const field of fields(source, stage, expr)) collect(used, field, false);
+      }
+      for (const { key, table, target } of stage.via) {
+        const datasourceId = source.query.datasourceId;
+        if (key.field) {
+          const { schema, table, column } = key.field;
+          collect(
+            used,
+            {
+              datasourceId: key.field.datasourceId ?? datasourceId,
+              schema,
+              table,
+              column,
+              role: "used",
+            },
+            false,
+          );
+        }
+        collect(
+          used,
+          {
+            datasourceId,
+            schema: table.schema,
+            table: table.table,
+            column: target.name,
+            role: "used",
+          },
+          false,
+        );
+      }
+    }
+  }
+  visit(query);
+  return [...used.values()];
+}
+
 /** Trace the one target added by withFilterTargets, including a column
  * the question does not select and a calculation made before grouping. */
 export function choiceFields(
@@ -72,7 +144,10 @@ export function choiceFields(
 ) {
   const stage = query.stages[target.stage];
   const filter = stage?.filters.at(-1);
-  return stage && filter ? trace(question)(query, stage, filter) : [];
+  // The artificial not-null test is not part of the listed value.
+  const value =
+    filter?.kind === "call" && filter.fn.name === "not-null" ? filter.args[0] : undefined;
+  return stage && value ? trace(question)(query, stage, value) : [];
 }
 
 /** Only target-backed controls that list values request a field from the source. */
@@ -95,7 +170,7 @@ export function choiceSource(query: Query, target: ParameterTarget) {
   const { schema, table, column } = tag.field;
   return {
     type: "field" as const,
-    field: { datasourceId: query.datasourceId, schema, table, column },
+    field: { datasourceId: query.datasourceId, schema, table, column, role: "value" as const },
   };
 }
 

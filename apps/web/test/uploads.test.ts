@@ -862,10 +862,19 @@ it.each([true, false])(
           uncertain: { count: 1, references: manager ? ["L0000002"] : [] },
           direct: { count: 1, references: manager ? ["L0000001"] : [] },
           exposures: manager
-            ? [{ reference: "L0000001", field: "qty", outputs: ["routes__qty"] }]
+            ? [
+                { reference: "L0000001", field: "qty", outputs: ["routes__qty"] },
+                {
+                  reference: "L0000001",
+                  field: "onlycount",
+                  outputs: ["records"],
+                  calculated: true,
+                },
+              ]
             : [],
           columns: {
             shown: ["qty"],
+            used: ["onlycount", "condition", "matchcol", "sortcol"],
             choices: ["region"],
             possible: ["place"],
             private: ["note"],
@@ -888,7 +897,11 @@ it.each([true, false])(
     expect
       .soft(notice.textContent)
       .not.toMatch(/administrator can tell you|Hidden uses|other uses are hidden|2 public links/i);
-    expect.soft(notice.textContent).toMatch(/Links will show values from qty.*different column/);
+    expect.soft(notice.textContent).toMatch(/Links can show values from qty.*different column/);
+    expect
+      .soft(notice.textContent)
+      .toContain("Linked results use onlycount, condition, matchcol, and sortcol");
+    expect.soft(notice.textContent).not.toMatch(/show values from [^.]*onlycount/);
     expect.soft(notice.textContent).toContain("Visitors can see values from region in a filter.");
     expect.soft(notice.textContent).toContain("Links may show values from place");
     expect.soft(notice.textContent).toMatch(/Links will lose.*city/);
@@ -901,9 +914,10 @@ it.each([true, false])(
     await user.click(await button("Show all"));
     if (manager) {
       expect(notice.textContent).toContain("SQL 8");
-      expect(notice.textContent).toContain("L0000001 shows qty as routes__qty");
+      expect(notice.textContent).toContain("L0000001 can show qty as routes__qty");
+      expect(notice.textContent).toContain("L0000001 uses onlycount to calculate records");
     } else {
-      expect(notice.textContent).not.toMatch(/routes__qty|L000000|SQL 1/);
+      expect(notice.textContent).not.toMatch(/routes__qty|records|L000000|SQL 1/);
       expect(notice.textContent).toContain("Hidden questions and cards · 1");
       expect(notice.textContent).toContain("Other affected uses · 3");
     }

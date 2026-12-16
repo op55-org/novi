@@ -1086,6 +1086,10 @@ a file. Approval follows the name.
   use them under a different name, and a filter can offer them as choices
   even on a page that shows only IDs. If the question still needs
   another missing column, the values can appear when it returns.
+- A minimum, maximum, branch or fallback can show a field’s values.
+  A count, condition, match or sort can use a field without showing it.
+  For example, counting trips by city can show the city and use the
+  trip number only for the count.
 - Check possible SQL uses too. A file preview can only promise privacy
   when no approved output or filter can show those values.
 - Removing columns can leave a link with fewer columns or prevent a

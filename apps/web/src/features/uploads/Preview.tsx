@@ -103,8 +103,8 @@ export function Impact({
     readers?.names ?? [],
     ...Object.values(names ?? {}),
   ];
-  const renamed = links?.exposures?.filter(({ field, outputs }) =>
-    outputs.some((name) => name !== field),
+  const renamed = links?.exposures?.filter(
+    ({ field, outputs, calculated }) => calculated || outputs.some((name) => name !== field),
   );
   const long =
     Boolean(
@@ -129,21 +129,27 @@ export function Impact({
   const messages = [
     names?.shown.length
       ? t(
-          "Links will show values from {columns}, even if you give the name to a different column.",
+          "Links can show values from {columns}, even if you give the name to a different column.",
           { columns: some(names.shown) },
         )
       : null,
+    names?.used?.length ? t("Linked results use {columns}.", { columns: some(names.used) }) : null,
     names?.choices?.length
       ? t("Visitors can see values from {columns} in a filter.", { columns: some(names.choices) })
       : null,
     all && renamed?.length
       ? renamed
-          .map(({ field, reference, outputs }) =>
-            t("{link} shows {field} as {columns}.", {
-              link: reference,
-              field,
-              columns: some(outputs),
-            }),
+          .map(({ field, reference, outputs, calculated }) =>
+            t(
+              calculated
+                ? "{link} uses {field} to calculate {columns}."
+                : "{link} can show {field} as {columns}.",
+              {
+                link: reference,
+                field,
+                columns: some(outputs),
+              },
+            ),
           )
           .join(" ")
       : null,

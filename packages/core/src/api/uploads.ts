@@ -94,6 +94,7 @@ export const impactSchema = z.strictObject({
             reference: z.string(),
             field: z.string(),
             outputs: z.array(z.string()),
+            calculated: z.boolean().optional(),
           }),
         )
         .optional(),
@@ -108,6 +109,7 @@ export const impactSchema = z.strictObject({
       columns: z
         .strictObject({
           shown: z.array(z.string()),
+          used: z.array(z.string()).optional(),
           choices: z.array(z.string()).optional(),
           private: z.array(z.string()),
           gone: z.array(z.string()),

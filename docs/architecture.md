@@ -2440,6 +2440,11 @@ rows keeps the schema.
   answer, including an empty projection, questions that lose outputs,
   and filters that stop applying. Trace each approved output's expression
   through joins, stages and saved questions to the fields it reads.
+  A function declares which arguments can supply its result unchanged.
+  A minimum, maximum, branch or fallback can return an input value.
+  Counts, conditions, matches, sorting and filtering use inputs without
+  exposing those fields as outputs. Keep those uses distinct even when
+  a calculation is the source of a filter's choices.
   Trace a filter's choices through the same target as the visitor's list,
   even when the field does not appear in the answer. A fixed list reads
   no field. Link managers see references, output names and losses per
