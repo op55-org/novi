@@ -23,7 +23,7 @@ import {
 } from "@novi/core";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { memberships, publicLinks, jobs as queue } from "../src/db/schema.ts";
+import { memberships, publicLinks, jobs as queue, users } from "../src/db/schema.ts";
 import { syncedEngine } from "../src/engines.ts";
 import { CLUSTER_DATABASES, type Cluster, type Person, startCluster } from "./support/cluster.ts";
 import { documentOf } from "./support/dashboards.ts";
@@ -31,7 +31,7 @@ import { answer, makeLink, sharing } from "./support/public-links.ts";
 import { runResult } from "./support/sample-world.ts";
 import { ORIGIN, TestClient } from "./support/server.ts";
 
-async function boardWithChoices(admin: TestClient, questionId: string) {
+async function boardWithChoices(admin: TestClient, questionId: string, fixed = false) {
   const { id } = await admin.ok(dashboardRoutes.create, {
     body: { name: "Private filter", collectionId: ROOT_COLLECTION_ID },
   });
@@ -42,7 +42,15 @@ async function boardWithChoices(admin: TestClient, questionId: string) {
     body: {
       ...doc,
       parameters: [
-        { id: "where", slug: "where", name: "Region", type: "text", values: { source: "targets" } },
+        {
+          id: "where",
+          slug: "where",
+          name: "Region",
+          type: "text",
+          values: fixed
+            ? { source: "list", options: [{ value: "Preset" }] }
+            : { source: "targets" },
+        },
       ],
       cards: [
         {
@@ -701,16 +709,22 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
         .values({ groupId: ADMIN_GROUP_ID, userId, origin: "manual", createdAt: new Date() });
       const one = await makeLink(first ? other : admin, target);
       const two = await makeLink(first ? admin : other, target);
+      const [suspended, live] = first ? [one, two] : [two, one];
+      const check = async (state: "deactivated" | "demoted") => {
+        const { links } = await admin.ok(publicLinkRoutes.list, { query: target });
+        expect
+          .soft(links.map((l) => [l.id, l.state]))
+          .toEqual([two, one].map((l) => [l.id, l === suspended ? state : "works"]));
+        const notice = await admin.ok(routes.manage, { params: { id: table.id } });
+        expect.soft(notice?.impact.links).toMatchObject({ count: 1, references: [live.reference] });
+      };
+      await c.db.update(users).set({ active: false }).where(eq(users.id, userId));
+      await check("deactivated");
+      await c.db.update(users).set({ active: true }).where(eq(users.id, userId));
       await c.db
         .delete(memberships)
         .where(and(eq(memberships.userId, userId), eq(memberships.groupId, ADMIN_GROUP_ID)));
-      const { links } = await admin.ok(publicLinkRoutes.list, { query: target });
-      const [suspended, live] = first ? [one, two] : [two, one];
-      expect
-        .soft(links.map((l) => [l.id, l.state]))
-        .toEqual([two, one].map((l) => [l.id, l === suspended ? "demoted" : "works"]));
-      const check = await admin.ok(routes.manage, { params: { id: table.id } });
-      expect.soft(check?.impact.links).toMatchObject({ count: 1, references: [live.reference] });
+      await check("demoted");
       for (const link of [one, two])
         await admin.ok(publicLinkRoutes.stop, {
           params: { id: link.id },
@@ -795,18 +809,29 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
         tags: [],
       }),
     };
-    const board = await boardWithChoices(admin, ids.filter);
+    const boards = {
+      filter: await boardWithChoices(admin, ids.filter),
+      fixed: await boardWithChoices(admin, ids.filter, true),
+    };
     let revision = 1;
-    for (const kind of ["joined", "self", "expression", "renamed", "filter", "sql"] as const) {
+    for (const kind of [
+      "joined",
+      "self",
+      "expression",
+      "renamed",
+      "filter",
+      "fixed",
+      "sql",
+    ] as const) {
+      const filter = kind === "filter" || kind === "fixed";
       const link = await makeLink(
         admin,
-        kind === "filter" ? { kind: "dashboard", id: board } : { kind: "question", id: ids[kind] },
+        filter ? { kind: "dashboard", id: boards[kind] } : { kind: "question", id: ids[kind] },
       );
       const { publicationId, cards } = await guest.ok(visitorRoutes.page, {}, link.options);
       const cardId = cards[0]?.id ?? "";
       const joined = kind === "joined" || kind === "self";
       const sql = kind === "sql";
-      const filter = kind === "filter";
       const outputs =
         kind === "expression"
           ? ["label"]
@@ -854,9 +879,9 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
             atRisk: { count: +(sql && lost) },
             columns: {
               shown: show ? ["region"] : [],
-              choices: filter && !lost ? ["region"] : [],
+              choices: kind === "filter" && !lost ? ["region"] : [],
               possible: sql && !lost ? ["region"] : [],
-              private: [],
+              private: kind === "fixed" && step === "return" ? ["region"] : [],
               gone: lost && !sql && !filter ? ["region"] : [],
             },
           });
@@ -889,7 +914,9 @@ describe.each(CLUSTER_DATABASES)("uploads across servers on %s", (database) => {
             { body: { publicationId, filterId: "where", parameters: {} } },
             link.options,
           );
-          if (lost) expect.soft(choices.status).toBe(503);
+          if (kind === "fixed")
+            expect.soft(choices.body, label).toMatchObject({ values: [{ value: "Preset" }] });
+          else if (lost) expect.soft(choices.status).toBe(503);
           else expect.soft(choices.body, label).toMatchObject({ values: [{ value }] });
         } else if (lost && !joined)
           expect.soft(actual, label).toBe("This question cannot be shown.");
