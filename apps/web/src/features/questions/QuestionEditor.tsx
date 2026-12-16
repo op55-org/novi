@@ -27,7 +27,7 @@ import {
   templateFromStatement,
   templateTags,
 } from "@novi/query";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ArrowLeft,
@@ -60,6 +60,7 @@ import {
   ConflictDialog,
   useInTurn,
   useLeaveSignal,
+  useSaveMutation,
 } from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
 import { Page } from "../../app/shell/Page.tsx";
@@ -791,7 +792,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       },
     );
   };
-  const trash = useMutation({
+  const trash = useSaveMutation({
     mutationFn: (from: number) => {
       if (!question) throw new Error("There is no saved question.");
       const id = question.id;

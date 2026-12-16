@@ -1,4 +1,5 @@
 import { datasourceRoutes } from "@novi/core";
+import { onlineManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +13,7 @@ import { FakeDashboardApi, Gate, openDashboard, QUESTIONS } from "./harness.tsx"
 
 useBoxes(1280, 800);
 afterEach(() => {
+  onlineManager.setOnline(true);
   vi.unstubAllGlobals();
 });
 
@@ -234,6 +236,49 @@ for (const fresh of [true, false])
       await screen.findByRole("button", { name: "Edit" });
       expect(api.board.questions).toHaveLength(1);
       expect(api.board.cards.find((card) => card.kind === "question")?.tabId).toBe(second);
+    });
+
+    it("says a save already sent may still finish and leaves its answer off the next page", async () => {
+      const { app, api, user, writes } = await open(fresh);
+      api.savesGate.close();
+      try {
+        await user.click(save());
+        await waitFor(() => expect(writes()).toHaveLength(1));
+        void app.router.navigate({ to: "/account" });
+        const leave = await screen.findByRole("alertdialog");
+        expect(leave.textContent).toContain("may still finish");
+        await user.click(within(leave).getByRole("button", { name: "Leave" }));
+        await waitFor(() => expect(app.router.state.location.pathname).toBe("/account"));
+      } finally {
+        api.savesGate.release();
+      }
+      await waitFor(() => expect(api.saves).toHaveLength(1));
+      await waitFor(() => expect(app.queryClient.isMutating()).toBe(0));
+      expect(app.router.state.location.pathname).toBe("/account");
+    });
+
+    it("does not send a paused save after Leave without saving", async () => {
+      const { app, user, writes } = await open(fresh);
+      onlineManager.setOnline(false);
+      await user.click(save());
+      await waitFor(() =>
+        expect(
+          app.queryClient
+            .getMutationCache()
+            .getAll()
+            .some((m) => m.state.isPaused),
+        ).toBe(true),
+      );
+      expect(writes()).toHaveLength(0);
+      void app.router.navigate({ to: "/account" });
+      const leave = await screen.findByRole("alertdialog", { name: "Leave without saving?" });
+      await user.click(within(leave).getByRole("button", { name: "Leave" }));
+      await waitFor(() => expect(app.router.state.location.pathname).toBe("/account"));
+      await act(async () => {
+        onlineManager.setOnline(true);
+      });
+      await waitFor(() => expect(app.queryClient.isMutating()).toBe(0));
+      expect(writes()).toHaveLength(0);
     });
   });
 

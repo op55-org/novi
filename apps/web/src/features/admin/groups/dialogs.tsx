@@ -6,10 +6,10 @@ import {
   permissionRoutes,
   type UserDetail,
 } from "@novi/core";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
-import { isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
+import { isAbort, useLeaveSignal, useOneAtATime, useSaveMutation } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -55,7 +55,7 @@ export function GroupNameDialog({
   const [tried, setTried] = useState(false);
   // The read of the group the rename started from.
   const [from, setFrom] = useState(group);
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: ({ sent, of }: { sent: string; of: GroupDetail | undefined }) =>
       of
         ? call(

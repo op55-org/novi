@@ -1,3 +1,4 @@
+import { type MutationFunction, type UseMutationOptions, useMutation } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { locale, t } from "../i18n/index.ts";
 import { Button, Dialog, DialogError, DialogFooter, type DialogProps } from "../ui/index.ts";
@@ -5,8 +6,8 @@ import { Button, Dialog, DialogError, DialogFooter, type DialogProps } from "../
 /**
  * What every save in the app holds to. A save runs once at a time for each
  * thing it changes: pressing again, or Enter held down, while it is on its
- * way does nothing. Its requests end when the screen goes away, so nothing
- * is sent after someone chose to leave. And when someone else saved first,
+ * way does nothing. Leaving drops work waiting to be sent, including
+ * offline saves. Writes already sent may finish. When someone else saved first,
  * the person chooses between their changes and the other ones.
  */
 
@@ -30,6 +31,30 @@ export function useLeaveSignal(): () => AbortSignal {
     controller.current ??= new AbortController();
     return controller.current.signal;
   }, []);
+}
+
+/**
+ * A save that TanStack Query can pause. The function runs at the start
+ * of each attempt, including after reconnecting or waiting behind another
+ * write. Check here, before even remembering a request as sent. A request
+ * already on the wire can still commit.
+ */
+export function useSaveMutation<Result, Input = void>({
+  mutationFn,
+  onError,
+  ...options
+}: UseMutationOptions<Result, Error, Input> & { mutationFn: MutationFunction<Result, Input> }) {
+  const leaving = useLeaveSignal();
+  return useMutation<Result, Error, Input>({
+    ...options,
+    mutationFn: (input, context) => {
+      leaving().throwIfAborted();
+      return mutationFn(input, context);
+    },
+    onError: (error, ...rest) => {
+      if (!isAbort(error)) return onError?.(error, ...rest);
+    },
+  });
 }
 
 /** One try at what a person asked for: one press of Connect, one opening of a dialog. */
@@ -132,6 +157,7 @@ export interface Submit {
  * something, `doneAfterLeaving` says so.
  */
 export function useSubmit(): Submit {
+  const leaving = useLeaveSignal();
   const attempts = useAttempts();
   const live = useRef<Attempt | null>(null);
   const [busy, setBusy] = useState(false);
@@ -144,7 +170,7 @@ export function useSubmit(): Submit {
   }, [attempts]);
   const run = useCallback(
     async <T,>(work: (attempt: Attempt) => Promise<T>, handlers: SubmitHandlers<T>) => {
-      if (live.current?.current()) return;
+      if (leaving().aborted || live.current?.current()) return;
       const attempt = attempts.start();
       live.current = attempt;
       setBusy(true);
@@ -168,7 +194,7 @@ export function useSubmit(): Submit {
         }
       }
     },
-    [attempts],
+    [attempts, leaving],
   );
   return { run, busy, error, end };
 }
@@ -194,20 +220,24 @@ export interface OneAtATime<K> {
 
 /** Saves that run one at a time for each thing, by a key that names the thing. */
 export function useOneAtATime<K = string>(): OneAtATime<K> {
+  const leaving = useLeaveSignal();
   // The ref decides at once, before the screen draws again; the state draws it.
   const running = useRef(new Set<K>());
   const [pending, setPending] = useState<ReadonlySet<K>>(() => new Set());
-  const run = useCallback(async <T,>(key: K, work: () => Promise<T>) => {
-    if (running.current.has(key)) return undefined;
-    running.current.add(key);
-    setPending(new Set(running.current));
-    try {
-      return await work();
-    } finally {
-      running.current.delete(key);
+  const run = useCallback(
+    async <T,>(key: K, work: () => Promise<T>) => {
+      if (leaving().aborted || running.current.has(key)) return undefined;
+      running.current.add(key);
       setPending(new Set(running.current));
-    }
-  }, []);
+      try {
+        return await work();
+      } finally {
+        running.current.delete(key);
+        setPending(new Set(running.current));
+      }
+    },
+    [leaving],
+  );
   const isPending = useCallback((key: K) => pending.has(key), [pending]);
   return { run, isPending };
 }
@@ -245,17 +275,11 @@ export function useInTurn(): InTurn {
   const last = useRef<Promise<unknown>>(Promise.resolve());
   // Each revision a save of this page's was sent from, and the revision that save made.
   const made = useRef(new Map<number, number>());
-  const gone = useRef(false);
-  useEffect(() => {
-    gone.current = false;
-    return () => {
-      gone.current = true;
-    };
-  }, []);
+  const leaving = useLeaveSignal();
   const run = useCallback(
     <T extends { revision: number }>(from: number, send: (revision: number) => Promise<T>) => {
       const turn = last.current.then(async () => {
-        if (gone.current) throw leftTheScreen();
+        leaving().throwIfAborted();
         let revision = from;
         for (let next = made.current.get(revision); next !== undefined && next > revision; ) {
           revision = next;
@@ -268,7 +292,7 @@ export function useInTurn(): InTurn {
       last.current = turn.catch(() => undefined);
       return turn;
     },
-    [],
+    [leaving],
   );
   return useMemo(() => ({ run }), [run]);
 }

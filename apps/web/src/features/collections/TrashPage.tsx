@@ -1,7 +1,8 @@
 import { type Item, trashRoutes } from "@novi/core";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { ArchiveRestore } from "lucide-react";
 import { useListParts } from "../../api/index.ts";
+import { useSaveMutation } from "../../app/saving.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
@@ -95,7 +96,7 @@ export function TrashPage() {
 function RestoreButton({ item }: { item: Item }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const restore = useMutation({
+  const restore = useSaveMutation({
     mutationFn: () => restoreItem(item),
     onSuccess: async () => {
       await invalidateContent(queryClient);

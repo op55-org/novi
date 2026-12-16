@@ -1,8 +1,9 @@
 import { authRoutes, isNoviError } from "@novi/core";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { call } from "../../api/index.ts";
+import { useSaveMutation } from "../../app/saving.tsx";
 import { useDocumentTitle } from "../../app/shell/Page.tsx";
 import { formatDateTime } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
@@ -119,7 +120,7 @@ function ChoosePassword({
   const [revokeTokens, setRevokeTokens] = useState(true);
   const [tried, setTried] = useState(false);
 
-  const complete = useMutation({
+  const complete = useSaveMutation({
     mutationFn: (sent: { password: string; revokeTokens: boolean }) =>
       call(authRoutes.completeLink, { body: { token, ...sent } }),
     // The page starts clean at home, in place of the used link and its token. A new password

@@ -26,7 +26,7 @@ import {
   outsideList,
   type ParameterWiring,
 } from "@novi/query";
-import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
   ChartColumnBig,
@@ -63,7 +63,7 @@ import {
 import { apiKey, apiQuery, call, failedTableRun } from "../../api/index.ts";
 import { useKeptWork, useShownKept } from "../../app/keep.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
-import { ConflictDialog, useAttempts, useLeaveSignal } from "../../app/saving.tsx";
+import { ConflictDialog, useAttempts, useLeaveSignal, useSaveMutation } from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
@@ -1063,7 +1063,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   useShownKept([editing ? stashedEditKey(dashboard.id) : null]);
 
   // What was sent is remembered: changes made while the save is on its way are kept, unsaved.
-  const save = useMutation({
+  const save = useSaveMutation({
     mutationFn: (sent: SentDashboard) => {
       // A write sent before leaving can still commit. Disown its answer on this screen.
       keepSaving("sent", sent);
@@ -2293,8 +2293,14 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         onOpenChange={(open) => {
           if (!open && blocker.status === "blocked") blocker.reset();
         }}
-        title={t("Leave without saving?")}
-        description={t("Your changes to “{name}” will be lost.", { name: draft.name })}
+        title={
+          save.isPending && !save.isPaused ? t("Leave while saving?") : t("Leave without saving?")
+        }
+        description={
+          save.isPending && !save.isPaused
+            ? t("The save you sent may still finish. Any changes made since then will be lost.")
+            : t("Your changes to “{name}” will be lost.", { name: draft.name })
+        }
         confirmLabel={t("Leave")}
         tone="danger"
         onConfirm={async () => {

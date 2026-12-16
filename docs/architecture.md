@@ -6786,9 +6786,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   a time as the list scrolls or is searched, and every membership through
   one module (`features/admin/people/memberships.ts`), which tells an
   administrator's from a sign-in provider's.
-- Saves hold to one module (`app/saving.tsx`): one at a time for each
-  thing they change, each with its own answer; their requests end when
-  the screen goes away; and when someone else saved first, the person
+- Saves use one module (`app/saving.tsx`). They run one at a time for
+  each thing they change, each with its own answer. A save checks that
+  its screen is still open before sending, including on reconnect and
+  when its turn comes. Leaving drops unsent changes. A write already
+  sent may still finish. When someone else saved first, the person
   chooses whose changes stay: in a dialog over the page, or, for what is
   saved from a dialog, in that dialog's place (`SavingDialog`), so one
   frame holds the choice and nothing of the form beneath it. A form or a set of grants being changed

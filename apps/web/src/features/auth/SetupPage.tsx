@@ -1,8 +1,9 @@
 import { authRoutes, isNoviError } from "@novi/core";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { authStatusQuery, call } from "../../api/index.ts";
+import { useSaveMutation } from "../../app/saving.tsx";
 import { useDocumentTitle } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import {
@@ -94,7 +95,7 @@ function SetupForm({ token }: { token: string }) {
   const [password, setPassword] = useState("");
   const [tried, setTried] = useState(false);
 
-  const setup = useMutation({
+  const setup = useSaveMutation({
     mutationFn: () =>
       call(authRoutes.setup, { body: { token, name: name.trim(), email: email.trim(), password } }),
     // The page starts clean at home, in place of the used link and its token.

@@ -9,11 +9,11 @@ import {
   type StructuredQuery,
 } from "@novi/core";
 import { describe as describeQuery } from "@novi/query";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import { call, useMe } from "../../api/index.ts";
-import { useSubmit } from "../../app/saving.tsx";
+import { useSaveMutation, useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -270,7 +270,7 @@ export function useSaveChanges(
   onSaved: () => void,
 ) {
   const queryClient = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: (input: { draft: QuestionDraft; revision: number }) => {
       if (!question) throw new Error("There is no saved question to change.");
       const body = {
