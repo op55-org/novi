@@ -866,11 +866,12 @@ export interface NativeColumns {
    */
   byPlace?: (text: Sql, names: readonly Sql[]) => Sql;
   /**
-   * Whether `name`, one of the `names` the engine reported for a statement,
-   * is one it made for the statement's result alone (for an output without
-   * a name, or the second of two alike), which a query around the statement
-   * cannot refer to: such an output is read by its place. True for a name a
-   * person wrote is never wrong.
+   * Whether a query around a statement cannot refer to one of its outputs by
+   * `name`, one of the `names` the engine reported for it, since the engine
+   * made names for the statement's result alone: for an output without a
+   * name, or for the second of two alike, whose first then has a name that
+   * means both. Such an output is read by its place. True for a name that
+   * would do is never wrong.
    */
   invented?: (name: string, names: readonly string[]) => boolean;
   /** One statement giving the original names in order without reading any rows. */

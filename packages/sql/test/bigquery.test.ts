@@ -323,8 +323,12 @@ describe("a BigQuery question written by hand", () => {
       "AS (SELECT NULL AS c0, NULL AS c1 FROM (SELECT 1 AS one) WHERE FALSE UNION ALL (\nSELECT 1\n))";
     expect(read(["total", "f0_"], 1)).toContain(byPlace);
     expect(read(["total", "total_1"], 1)).toContain(byPlace);
+    // The first of the two kept its name, which means both of them inside.
+    expect(read(["total", "total_1"], 0)).toContain(byPlace);
+    expect(read(["Total", "total_1"], 0)).toContain(byPlace);
     // A name of that form is a person's own where no other output has the rest of it.
     expect(read(["total", "sales_2024"], 1)).toContain("d0.`sales_2024` AS c1");
+    expect(read(["sales", "sales_total"], 0)).toContain("d0.`sales` AS c0");
   });
 
   it("is described without a LIMIT, which would be billed for the whole read", () => {

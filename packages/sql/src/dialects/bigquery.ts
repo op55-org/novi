@@ -476,6 +476,10 @@ function fitsBigNumeric(value: string): boolean {
   return digits !== null && digits.whole.length <= 38 && digits.places.length <= 38;
 }
 
+/** Whether `name` is what BigQuery calls a later output of the name `first`: `a_1` of `a`. */
+const isNumbered = (name: string, first: string): boolean =>
+  name.startsWith(`${first}_`) && /^\d+$/.test(name.slice(first.length + 1));
+
 export const bigquery: Dialect = {
   id: "bigquery",
   displayName: "Google BigQuery",
@@ -702,11 +706,15 @@ export const bigquery: Dialect = {
         ", ",
       )} FROM (SELECT 1 AS one) WHERE FALSE UNION ALL (\n${query}\n)`,
     // An output with no name is reported as f0_, and the second of two alike
-    // as a_1 (query-syntax, "Duplicate aliases").
+    // as a_1 (query-syntax, "Duplicate aliases"): the first keeps its name,
+    // which then stands for both in the query around them.
     invented: (name, names) => {
       if (/^f\d+_$/.test(name)) return true;
-      const base = /^(.+)_\d+$/.exec(name)?.[1]?.toLowerCase();
-      return base !== undefined && names.some((each) => each.toLowerCase() === base);
+      const own = name.toLowerCase();
+      return names.some((each) => {
+        const other = each.toLowerCase();
+        return isNumbered(own, other) || isNumbered(other, own);
+      });
     },
     // A dry run gives the columns and reads nothing; a LIMIT 0 would be billed for the whole read.
     describe: (query, dialect) => ({ ...render(query, dialect), describeOnly: true }),

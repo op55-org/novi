@@ -1140,9 +1140,11 @@ covers. What most often needs care:
   require a column list (`uniqueRequired`), and any case where that list
   cannot safely rename the outputs (`canPosition`). Where a `WITH` takes
   no column list, write how outputs are renamed by place (`byPlace`);
-  where the names an engine reports include some it made for the result
-  alone, which a query around the statement cannot refer to, say which
-  (`invented`), and they are read by their place. An engine that adds
+  where an engine makes names for the result alone (a name for an output
+  without one, or for the second of two alike), say which reported names a
+  query around the statement cannot refer to (`invented`), the first of two
+  alike among them, since its name means both there; they are read by their
+  place. An engine that adds
   a qualifier to the second output of a repeated name needs
   `unqualifiedName` to recover the possible original spelling.
   The compiler reserves aliases across all the embedded SQL, folding
