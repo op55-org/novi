@@ -2,7 +2,7 @@
 
 To ask questions of a spreadsheet, save it as CSV and upload it. It becomes
 a table like any other. You need a group that
-[may upload](../running.md#uploaded-files).
+[may upload](../../running.md#uploaded-files).
 
 1. Choose **New**, then **Upload a file**.
 2. Choose the file, or drop it on the page. It is delimited text in UTF-8,

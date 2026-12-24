@@ -31,7 +31,7 @@ open the field and choose under **Points to**: the table, then its key. Only
 keys whose stored values can match exactly are offered. Choose one with a
 different value in each row, or answers repeat rows.
 
-**Links to fix** counts links that cannot be used, such as one to a table
+**Links to fix (2)** counts links that cannot be used, such as one to a table
 that is gone. Open the field marked **Check link** to see why. Choose
 another key, or **Clear link**.
 

@@ -64,7 +64,7 @@ its cells, a pivot shows only the rows the question returned.
 ## Move around a street map
 
 Drag to pan. Hold Control, or Command on a Mac, and scroll to zoom; the
-wheel alone scrolls the page. With the keyboard, focus the map: **+** and
-**−** zoom, Shift with an arrow pans, and **0** goes back to the start.
+wheel alone scrolls the page. With the keyboard, focus the map: `+` and `-`
+zoom, Shift with an arrow pans, and `0` goes back to the start.
 With points further than 80° north or south, in downloaded pictures, and
 when the service does not answer, the map shows country outlines instead.

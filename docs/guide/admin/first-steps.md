@@ -19,7 +19,7 @@ others to see it. Removing it is for good.
 
 ## What a new installation allows
 
-- Everyone may see and add to **Our analytics**, so the first people in can
+- Everyone may see and add to Our analytics, so the first people in can
   share their work.
 - Who may use a data source is asked when you add it. The sample data is
   open to everyone.

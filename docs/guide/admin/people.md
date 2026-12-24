@@ -44,6 +44,6 @@ region, a team, the accounts they look after.
 ## Given by a provider
 
 A group or attribute marked with a provider's name was given at sign-in,
-and is set again each time. Change it at the provider. One marked **Added,
-and from** the provider was also added here. Removing it here takes away
-only that.
+and is set again each time. Change it at the provider. One marked, for
+example, **Added, and from Okta** was also added here. Removing it here
+takes away only that.

@@ -60,8 +60,8 @@ source's menu, reads everything again.
 
 ## When a kind is missing
 
-**This server cannot connect to** a kind means the engine is not on the
-server any more. Its settings cannot be changed and its questions do not
+**Not available on this server** beside a data source means the server does
+not have its engine any more. Its settings cannot be changed and its questions do not
 run until whoever runs Novi adds it back.
 
 ## Remove one

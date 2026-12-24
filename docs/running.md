@@ -1673,8 +1673,8 @@ see [Locked out](#locked-out).
    this means the container's own network namespace.
 2. In **Admin → Subscriptions**, enter the host and port. Choose **TLS
    from the start** (often port 465) or **Require STARTTLS** (often
-   587). Novi verifies the certificate and host. **Unprotected** is
-   available only on this machine. It sends even credentials in clear
+   587). Novi verifies the certificate and host. **Unprotected (this machine only)**
+   is for a relay on the same machine. It sends even credentials in clear
    text.
 3. Enter the user name and password together if required, the From
    address, and optionally a name and Reply to address. Use **Send a
@@ -1994,7 +1994,7 @@ claude mcp add --transport http novi https://novi.example.com/mcp \
 | Protocol revisions | 2026-07-28, 2025-11-25, 2025-06-18. |
 | Sessions | None: every request stands alone, so no proxy stickiness is needed. |
 | Origin | A request from a web page must come from the site's own origin; other clients send none. |
-| Drafts | An agent with **Save drafts** answers with a link; opening it shows the question or dashboard as unsaved changes, for the person to look over and save. A person may have 100 drafts they have not opened; a draft nobody opens for 30 days is removed. |
+| Drafts | An agent with **Save drafts for me to open** answers with a link; opening it shows the question or dashboard as unsaved changes, for the person to look over and save. A person may have 100 drafts they have not opened; a draft nobody opens for 30 days is removed. |
 
 Clients that only sign in with OAuth, and cannot send a header, cannot
 connect.

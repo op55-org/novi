@@ -2,7 +2,7 @@
 
 Often no join is needed. When a table points to another, as Orders does to
 Customers, the other's columns are offered everywhere under its name:
-**Customer → Country**. Join when no such link exists, when you need the
+Customer → Country. Join when no such link exists, when you need the
 rows of both, or when the other data is a saved question or in another
 data source.
 

@@ -28,7 +28,7 @@ A column of your own:
 
 | To get | Write |
 | --- | --- |
-| What was paid | `[Total] - coalesce([Discount], 0)` |
+| The price before the discount | `[Total] + coalesce([Discount], 0)` |
 | Large and small orders | `case([Total] >= 100, "Large", "Small")` |
 | This or that | `[Status] = "Returned" or [Total] = 0` |
 | Days from signing up to the order | `timeDiff([Customer → Signup date], [Created at], unit: "day")` |
@@ -40,7 +40,7 @@ A summary by formula:
 | Average order | `sum([Total]) / count()` |
 | Share of orders returned | `share([Status] = "Returned")` |
 | Revenue from the website | `sumIf([Total], [Channel] = "Website")` |
-| The value 9 orders in 10 stay under | `percentile([Total], p: 0.9)` |
+| The amount 9 orders in 10 stay under, [where the database can](../reference/engines.md) | `percentile([Total], p: 0.9)` |
 
-A missing value stays missing: `[Total] - [Discount]` is missing where the
+A missing value stays missing: `[Total] + [Discount]` is missing where the
 discount is. `coalesce([Discount], 0)` gives 0 instead.

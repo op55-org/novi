@@ -27,12 +27,12 @@ parts. **add**, at the end of the sentence, lists them all.
 | **Sort** | Orders the answer. | Total, **Descending** |
 | **Row limit** | Keeps the first rows only. | The first 10 |
 | **Data from another table** | [Joins](more-data.md) another table or saved question. | Orders with Customers |
-| **Column of your own** | Adds a column [by formula](formulas.md). | `[Total] - [Discount]` |
+| **Column of your own** | Adds a column [by formula](formulas.md). | `[Total] + [Discount]` |
 | **Which columns to show** | Picks and orders a table's columns, while nothing is summarized. | Created at, Total |
 | **Filter on the result** | Keeps the groups that match, after summarizing. | Months where the sum is over 10,000 |
 
-**Which columns** a summary or a filter offers includes those of tables
-your table points to: on Orders, **Customer → Country** is there without a
+The columns a summary or a filter offers include those of the tables
+your table points to: on Orders, Customer → Country is there without a
 join, because each order names its customer.
 
 ## Summaries
@@ -50,11 +50,11 @@ number.
 
 ## Groupings
 
-- **A date or time** is grouped by hour, day, week, month, quarter, or
+- A date or time is grouped by hour, day, week, month, quarter, or
   year. **Suggested** marks the one that suits the column's span.
-- **A number** is grouped into 10, 50, or 100 bins, or **Not binned**, by
+- A number is grouped into 10, 50, or 100 bins, or **Not binned**, by
   each value.
-- **Anything else** is grouped by its values.
+- Anything else is grouped by its values.
 
 Two groupings make a series for each value of the second in a chart, and a
 [pivot table](charts.md) as a table.

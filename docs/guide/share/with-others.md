@@ -3,8 +3,8 @@
 Choose **Share**. The dialog says who can open it now, and who of them can
 also see its data.
 
-- **If they can open it**, choose **Copy link** and send it.
-- **If only you can**, because it is in **My items**, choose a collection
+- If they can open it, choose **Copy link** and send it.
+- If only you can, because it is in **My items**, choose a collection
   under **Move it to**. Novi says who can open it there before you confirm.
   For a dashboard, it lists your own questions on it to move along.
 

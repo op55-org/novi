@@ -12,7 +12,7 @@ it. Each choice opens a new question and leaves yours as it was.
 | Split by… | Any summary | The number, by a grouping you choose. |
 
 With the keyboard: focus the chart, move with the arrows, and press Enter.
-Press **i** to read the values at a point.
+Press `i` to read the values at a point.
 
 On a dashboard, the same menu can also
 [filter the whole page](../dashboards/read.md#click-to-filter) by what you

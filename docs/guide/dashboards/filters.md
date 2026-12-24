@@ -34,11 +34,11 @@ filter. That card shows the same whatever is chosen.
 
 ## Good to know
 
-- **A question in SQL** takes a filter through one of its
-  [variables](../sql/variables.md) of the same kind.
-- **A question built on another** is filtered on its own columns. The
-  filter does not reach into the question underneath.
-- **Two links to the same table**, such as a billing and a shipping
-  address, are left for you to choose between.
+- **SQL needs a variable.** A question in SQL takes a filter through one
+  of its [variables](../sql/variables.md) of the same kind.
+- **A question built on another keeps what is underneath.** It is filtered
+  on its own columns. The filter does not reach into the question below.
+- **Two ways to the same column are yours to choose between.** An order's
+  billing and shipping address both lead to a city.
 - **A filter is not a lock.** Anyone who opens the dashboard can clear it.
   To keep rows from someone, use [row policies](../admin/permissions.md#limit-the-rows).

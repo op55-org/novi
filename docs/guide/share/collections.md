@@ -5,16 +5,16 @@ It also decides who may open what is in it.
 
 | Place | Holds | Who can open it |
 | --- | --- | --- |
-| **Our analytics** | What everyone shares, and every other shared collection | Everyone, unless an administrator narrowed it |
+| Our analytics | What everyone shares, and every other shared collection | Everyone, unless an administrator narrowed it |
 | A collection inside it | A team's or a topic's work | The groups given access |
 | **My items** | Your own | You, and administrators |
 
-- **To make one**, choose **New**, then **Collection**, and choose where it
+- To make one, choose **New**, then **Collection**, and choose where it
   goes.
-- **To move something**, open it, then **More** and **Move**. It takes the
+- To move something, open it, then **More** and **Move**. It takes the
   access of the place it moves to. A collection moves with everything in
   it.
-- **To rename or move a collection**, open it and use the menu beside its
+- To rename or move a collection, open it and use the menu beside its
   name.
 
 The page of a collection says who can open it.
