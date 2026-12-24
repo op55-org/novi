@@ -37,7 +37,7 @@ const aggregate = (name: string, says: Partial<FunctionDef> = {}): FunctionDef =
     displayName: name,
     params: [number],
     returns: "float",
-    missing: "empty",
+    missing: "no-values",
     ...says,
   });
 
