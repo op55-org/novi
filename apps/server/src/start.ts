@@ -4,11 +4,11 @@ import { createConnectContext } from "@novi/connectors";
 import { isNoviError, NoviError } from "@novi/core";
 import { sql } from "drizzle-orm";
 import { createApp, type NoviApp } from "./app.ts";
-import { type Config, ConfigError, loadConfig } from "./config.ts";
+import { type Config, ConfigError, loadConfig, unknownSettings } from "./config.ts";
 import type { ConnectContextFactory } from "./datasources/connections.ts";
 import { ensureSampleDatasource } from "./datasources/sample.ts";
 import { claimSyncFolder } from "./datasources/sync-folder.ts";
-import { databaseFailure, SchemaError } from "./db/database.ts";
+import { databaseFailure, RELEASE, SchemaError } from "./db/database.ts";
 import type { Signals } from "./db/signals.ts";
 import type { EngineDefinition } from "./engines.ts";
 import { createRemainderHandler } from "./http/remainder.ts";
@@ -144,13 +144,21 @@ function listen(novi: NoviApp, config: Config): Promise<ServerType> {
   });
 }
 
+/** What whoever runs Novi reads of settings it does not know: their names, never what they hold. */
+const unknownWords = (names: readonly string[]): string =>
+  `Novi ${RELEASE} does not know ${names.length === 1 ? "this setting, so it does" : "these settings, so they do"} nothing: ${names.join(", ")}. Check the spelling against the settings in the guide to running Novi.`;
+
 async function runServer(
   config: Config,
   logger: Logger,
   engines: readonly EngineDefinition[],
 ): Promise<void> {
+  // First of all, so that whatever goes wrong after it, the log says which Novi it was.
+  logger.info(`Novi ${RELEASE} is starting.`, { release: RELEASE, mode: config.mode });
+  const unknown = unknownSettings(process.env);
+  if (unknown.length > 0) logger.warn(unknownWords(unknown), { settings: unknown });
   const runtime = await openRuntime(config, logger);
-  logger.info(`Novi is starting. ${runtime.description}`, { mode: config.mode });
+  logger.info(runtime.description, { mode: config.mode });
   if (config.baseMapLoopbackHttp.length > 0) {
     logger.warn(
       "NOVI_BASE_MAP_LOOPBACK_HTTP lets viewers request map tiles over plain HTTP from their own machine. Leave it unset except when trying a stand-in.",
@@ -337,7 +345,7 @@ async function runMigrations(config: Config, logger: Logger): Promise<void> {
   const runtime = await openRuntime(config, logger);
   try {
     await prepareDatabase(runtime);
-    logger.info("Migrations are applied.", { mode: config.mode });
+    logger.info("Migrations are applied.", { release: RELEASE, mode: config.mode });
   } finally {
     await runtime.close();
   }
@@ -384,6 +392,9 @@ export async function startNovi(options: StartOptions): Promise<void> {
     config = loadConfig(process.env);
   } catch (error) {
     process.stderr.write(`${error instanceof ConfigError ? error.message : String(error)}\n`);
+    // A mistyped name is often why a setting that is needed seems to be missing.
+    const unknown = unknownSettings(process.env);
+    if (unknown.length > 0) process.stderr.write(`${unknownWords(unknown)}\n`);
     process.exit(1);
   }
   const logger = createLogger({ level: config.logLevel });

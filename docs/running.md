@@ -2177,6 +2177,12 @@ connections left, and a database starting up or shutting down. Readiness
 (`/api/v1/health/ready`) answers with the same words while the database
 does not answer, and says the schema is missing only when it is.
 
+**A setting that does nothing.** At every start a server names, in one
+line at `warn` level, each variable beginning with `NOVI_` that is not a
+setting it knows: a mistyped name, or one of another version. The line
+gives names only, never values. [Architecture:
+Deployment](architecture.md#deployment) lists every setting.
+
 **The data directory's lock.** An embedded server rewrites its lock file
 in the data directory every second. A server starting on a directory that
 has one watches it for 4 seconds: a lock that changes is held, whatever

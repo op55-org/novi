@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { ConfigError, loadConfig } from "../src/config.ts";
+import { ConfigError, loadConfig, settingNames, unknownSettings } from "../src/config.ts";
 import { createAddressResolver } from "../src/http/client-address.ts";
 import { DataDirectoryError, openDataDirectory } from "../src/platform/data-dir.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
@@ -145,6 +145,31 @@ describe("configuration", () => {
         expect.stringMatching(/^NOVI_SYNC_LOOPBACK_HTTP: .*such as 127\.0\.0\.1:3241/),
       ]);
     }
+  });
+
+  it("knows every setting its source reads, and no other", async () => {
+    const source = await readFile(new URL("../src/config.ts", import.meta.url), "utf8");
+    const read = new Set(
+      [...source.matchAll(/env\.(NOVI_[A-Z_]+)|(?:read|loopbackPlaces)\(\s*"(NOVI_[A-Z_]+)"/g)].map(
+        (match) => match[1] ?? match[2],
+      ),
+    );
+    expect(read.size).toBeGreaterThan(30);
+    expect(new Set(settingNames())).toEqual(read);
+  });
+
+  it("finds settings it does not know by name alone, and takes a blank one as not set", () => {
+    const env = {
+      NOVI_PORT: "3000",
+      NOVI_QUERY_TIMEOUT: "60",
+      NOVI_SECRET_KY: "a-secret-typed-under-a-wrong-name",
+      NOVI_PUBLISH: "",
+      NOVI_DB_PASSWORD: " ",
+      PATH: "/usr/bin",
+      DATABASE_URL: "postgres://elsewhere",
+    };
+    expect(unknownSettings(env)).toEqual(["NOVI_QUERY_TIMEOUT", "NOVI_SECRET_KY"]);
+    expect(unknownSettings({ NOVI_PORT: "3000" })).toEqual([]);
   });
 
   it("opens no copy or upload as a file, wherever the operator keeps them", async () => {

@@ -34,7 +34,10 @@ export interface Config {
     /** Whether cookies are marked `Secure`. */
     secure: boolean;
   };
-  /** Absolute. Holds the embedded database, its lock, and its secret key. */
+  /**
+   * Absolute; a relative one is read from the folder the server starts in.
+   * Holds the embedded database, its lock, and its secret key.
+   */
   dataDir: string;
   databaseUrl: string | null;
   /**
@@ -455,4 +458,42 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
       combineMemoryBytes: combineMemoryMb * MB,
     },
   };
+}
+
+/** What the name of every setting of Novi's begins with. */
+const SETTING_PREFIX = "NOVI_";
+
+/**
+ * The name of every setting there is: whatever `loadConfig` asks its
+ * environment for, so a setting it reads is known by being read. It must
+ * ask for each whatever the others hold.
+ */
+export function settingNames(): string[] {
+  const asked = new Set<string>();
+  loadConfig(
+    new Proxy<Record<string, string | undefined>>(
+      {},
+      {
+        get(_, name) {
+          asked.add(String(name));
+          return undefined;
+        },
+      },
+    ),
+    "/",
+  );
+  return [...asked];
+}
+
+/**
+ * The names in `env` that are written as a setting of Novi's and are none
+ * (a mistyped one, or one of another release): what they say is not done,
+ * so whoever runs Novi is told of them, by name alone, since a value may
+ * be a secret. A blank one counts as not set, as it does for a setting.
+ */
+export function unknownSettings(env: Record<string, string | undefined>): string[] {
+  const known = new Set(settingNames());
+  return Object.keys(env)
+    .filter((name) => name.startsWith(SETTING_PREFIX) && !known.has(name) && env[name]?.trim())
+    .sort();
 }

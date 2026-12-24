@@ -8,7 +8,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { afterAll, describe, expect, it } from "vitest";
-import { databaseFailure, openPostgresDatabase } from "../src/db/database.ts";
+import { databaseFailure, openPostgresDatabase, RELEASE } from "../src/db/database.ts";
 import { openDataDirectory } from "../src/platform/data-dir.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { POSTGRES_URL } from "./support/cluster.ts";
@@ -49,13 +49,18 @@ async function freePort(): Promise<number> {
   return address.port;
 }
 
+/** This process's environment without settings of Novi's: a server starts with those its test gives. */
+const OUTSIDE = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => !name.startsWith("NOVI_")),
+);
+
 /** Runs the server's command with `env`; what it printed, and how it ended. */
 async function run(
   env: Record<string, string>,
   command = "serve",
 ): Promise<{ code: number | null; output: string }> {
   const child = spawn(process.execPath, [MAIN, command], {
-    env: { ...process.env, NOVI_LOG_LEVEL: "info", NOVI_HOST: "127.0.0.1", ...env },
+    env: { ...OUTSIDE, NOVI_LOG_LEVEL: "info", NOVI_HOST: "127.0.0.1", ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
@@ -72,14 +77,20 @@ async function run(
   return { code, output };
 }
 
+/** What the server logged, a line at a time. */
+function logged(output: string): { level: string; msg: string; [field: string]: unknown }[] {
+  return (
+    output
+      .split("\n")
+      // Node's own warnings are not the server's log.
+      .filter((line) => line.startsWith("{"))
+      .map((line) => JSON.parse(line) as { level: string; msg: string })
+  );
+}
+
 /** The one line logged at `error` level, as written. */
 function failure(output: string): string {
-  const lines = output
-    .split("\n")
-    // Node's own warnings are not the server's log.
-    .filter((line) => line.startsWith("{"))
-    .map((line) => JSON.parse(line) as { level: string; msg: string });
-  const errors = lines.filter((line) => line.level === "error");
+  const errors = logged(output).filter((line) => line.level === "error");
   expect(errors).toHaveLength(1);
   return errors[0]?.msg ?? "";
 }
@@ -190,6 +201,47 @@ describe("starting embedded", () => {
     } finally {
       await new Promise<void>((resolve) => taken.close(() => resolve()));
     }
+  }, 60_000);
+
+  it("says which Novi it is, and names each setting it does not know but never its value", async () => {
+    const taken: Server = createServer();
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    const address = taken.address();
+    if (address === null || typeof address === "string") throw new Error("No port.");
+    try {
+      const { output } = await run({
+        NOVI_DATA_DIR: join(await scratch(), "data"),
+        // Taken, so the server ends once it has said what it has to say.
+        NOVI_PORT: String(address.port),
+        NOVI_QUERY_TIMEOUT: "not-for-logs",
+        NOVI_PUBLISH: "",
+      });
+      const [first, second] = logged(output);
+      expect(first).toMatchObject({
+        level: "info",
+        msg: `Novi ${RELEASE} is starting.`,
+        release: RELEASE,
+        mode: "embedded",
+      });
+      expect(second).toMatchObject({ level: "warn", settings: ["NOVI_QUERY_TIMEOUT"] });
+      expect(second?.msg).toBe(
+        `Novi ${RELEASE} does not know this setting, so it does nothing: NOVI_QUERY_TIMEOUT. Check the spelling against the settings in the guide to running Novi.`,
+      );
+      expect(output).not.toContain("not-for-logs");
+    } finally {
+      await new Promise<void>((resolve) => taken.close(() => resolve()));
+    }
+  }, 60_000);
+
+  it("names a mistyped setting beside the one that seems to be missing", async () => {
+    const { code, output } = await run({
+      NOVI_DATABASE_URL: "postgres://novi@127.0.0.1:1/novi",
+      NOVI_SECRET_KY: KEY,
+    });
+    expect(code).toBe(1);
+    expect(output).toContain("NOVI_SECRET_KEY is required");
+    expect(output).toContain("does not know this setting, so it does nothing: NOVI_SECRET_KY.");
+    expect(output).not.toContain(KEY);
   }, 60_000);
 
   it("names the migration that failed, and leaves the database as it was", async () => {
