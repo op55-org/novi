@@ -1,13 +1,12 @@
 import {
-  agentAdminRoutes,
   agentAppAdminRoutes,
   isNoviError,
   type RegisteredApp,
   redirectAddressProblem,
 } from "@novi/core";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useState } from "react";
-import { apiKey, apiQuery, call } from "../../../api/index.ts";
+import { apiQuery, call } from "../../../api/index.ts";
 import { useSubmit } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -26,6 +25,7 @@ import {
   TextField,
   useToast,
 } from "../../../ui/index.ts";
+import { useReadListsAgain } from "./lists.ts";
 
 /**
  * The apps an administrator registers by hand, for one that cannot make
@@ -33,12 +33,10 @@ import {
  * removed here, which disconnects whoever connected it.
  */
 export function RegisteredApps() {
-  const queryClient = useQueryClient();
+  const readAgain = useReadListsAgain();
   const list = useQuery(apiQuery(agentAppAdminRoutes.list));
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<RegisteredApp | null>(null);
-  const refresh = () =>
-    queryClient.invalidateQueries({ queryKey: apiKey(agentAppAdminRoutes.list) });
   return (
     <section className="agents-tokens" aria-labelledby="agents-apps-title">
       <h2 id="agents-apps-title" className="agents-tokens__title">
@@ -85,7 +83,7 @@ export function RegisteredApps() {
       <div>
         <Button onClick={() => setAdding(true)}>{t("Register an app")}</Button>
       </div>
-      <RegisterDialog open={adding} onOpenChange={setAdding} onMade={() => void refresh()} />
+      <RegisterDialog open={adding} onOpenChange={setAdding} onMade={() => void readAgain()} />
       <ConfirmDialog
         open={removing !== null}
         onOpenChange={(open) => (open ? null : setRemoving(null))}
@@ -96,10 +94,7 @@ export function RegisteredApps() {
         onConfirm={async () => {
           if (!removing) return;
           await call(agentAppAdminRoutes.remove, { params: { id: removing.id } });
-          await Promise.all([
-            refresh(),
-            queryClient.invalidateQueries({ queryKey: apiKey(agentAdminRoutes.tokens) }),
-          ]);
+          await readAgain();
         }}
       />
     </section>

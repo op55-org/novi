@@ -38,6 +38,7 @@ import {
 import { abilitiesOf, appOf, endingWords, lastUseOf, limitsOf } from "../../account/Tokens.tsx";
 import { AdminScreen } from "../people/AdminScreen.tsx";
 import { isForbidden } from "../people/data.ts";
+import { useReadListsAgain } from "./lists.ts";
 import { RegisteredApps } from "./RegisteredApps.tsx";
 
 /**
@@ -381,7 +382,7 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
 
 /** Every token and connected app that is neither revoked nor expired, newest first, with whose it is. */
 function EveryonesTokens() {
-  const queryClient = useQueryClient();
+  const readAgain = useReadListsAgain();
   const list = useListParts(agentAdminRoutes.tokens, { query: {} }, (answer) => answer.tokens);
   const [revoking, setRevoking] = useState<AccessToken | null>(null);
   return (
@@ -437,7 +438,7 @@ function EveryonesTokens() {
         onConfirm={async () => {
           if (!revoking) return;
           await call(agentAdminRoutes.revoke, { params: { id: revoking.id } });
-          await queryClient.invalidateQueries({ queryKey: apiKey(agentAdminRoutes.tokens) });
+          await readAgain();
         }}
       />
     </section>

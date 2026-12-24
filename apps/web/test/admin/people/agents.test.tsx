@@ -25,21 +25,60 @@ afterEach(() => {
 
 const NOW = "2026-12-05T10:00:00.000Z";
 
+const BO = { id: ME_ID, name: "Bo Berg" };
+
 let counter = 0;
 const newId = () => {
   counter++;
   return `01a24000-0000-7000-8000-${String(70_000 + counter).padStart(12, "0")}`;
 };
 
-/** The agents' administration in memory, as strict as the server's: a stale revision, a full list. */
+/**
+ * The agents' administration in memory, as strict as the server's: a stale
+ * revision, a full list, how many people have an app connected now, and
+ * only an app's own connections ended with it.
+ */
 class FakeAgentsNovi extends FakePeopleNovi {
   agentSettings: AgentSettings = { ...DEFAULT_AGENT_SETTINGS, enabled: true };
   agentRevision = 0;
   signingIn = true;
   tokens: AccessToken[] = [];
-  apps: RegisteredApp[] = [];
+  apps: Omit<RegisteredApp, "people">[] = [];
+  /** The registered app that holds a token, by the token's id. */
+  private holders = new Map<string, string>();
 
-  addToken(name: string, app: AccessToken["app"]): AccessToken {
+  addApp(name: string): Omit<RegisteredApp, "people"> {
+    const app = {
+      id: newId(),
+      name,
+      addresses: ["https://bot.example.com/callback"],
+      secret: false,
+      createdAt: NOW,
+    };
+    this.apps.push(app);
+    return app;
+  }
+
+  /** Connects a registered app for `owner`. */
+  connect(app: Omit<RegisteredApp, "people">, owner = BO): AccessToken {
+    const token = this.addToken(
+      app.name,
+      { kind: "registered", address: null, sentTo: "bot.example.com" },
+      owner,
+    );
+    this.holders.set(token.id, app.id);
+    return token;
+  }
+
+  /** The app as the server describes it: with how many people have it connected now. */
+  private described(app: Omit<RegisteredApp, "people">): RegisteredApp {
+    const live = this.tokens.filter(
+      (each) => this.holders.get(each.id) === app.id && !each.revokedAt && each.expiresAt > NOW,
+    );
+    return { ...app, people: new Set(live.map((each) => each.owner?.id)).size };
+  }
+
+  addToken(name: string, app: AccessToken["app"], owner = BO): AccessToken {
     const token: AccessToken = {
       id: newId(),
       name,
@@ -52,7 +91,7 @@ class FakeAgentsNovi extends FakePeopleNovi {
       lastUsedAt: null,
       lastClient: null,
       revokedAt: null,
-      owner: { id: ME_ID, name: "Bo Berg" },
+      owner,
     };
     this.tokens.push(token);
     return token;
@@ -85,16 +124,18 @@ class FakeAgentsNovi extends FakePeopleNovi {
       token.revokedAt ??= NOW;
       return ok(token);
     }
-    if (route === "GET /api/v1/agents/apps") return ok({ apps: this.apps });
+    if (route === "GET /api/v1/agents/apps") {
+      return ok({ apps: this.apps.map((app) => this.described(app)) });
+    }
     if (route === "POST /api/v1/agents/apps") {
       const sent = agentAppAdminRoutes.create.body?.parse(body);
       if (!sent) return refuse(400, "invalid-request", "The request is not valid.");
       if (this.apps.length >= MAX_REGISTERED_APPS) {
         return refuse(409, "conflict", "There are too many registered apps already.");
       }
-      const app: RegisteredApp = { ...sent, id: newId(), createdAt: NOW, people: 0 };
+      const app = { ...sent, id: newId(), createdAt: NOW };
       this.apps.push(app);
-      return ok({ app, secret: sent.secret ? "the-one-secret" : null });
+      return ok({ app: this.described(app), secret: sent.secret ? "the-one-secret" : null });
     }
     const remove = /^\/api\/v1\/agents\/apps\/([^/]+)$/.exec(path);
     if (method === "DELETE" && remove) {
@@ -102,7 +143,7 @@ class FakeAgentsNovi extends FakePeopleNovi {
         return refuse(404, "not-found", "There is no such app.");
       }
       this.apps = this.apps.filter((each) => each.id !== remove[1]);
-      this.tokens = this.tokens.filter((each) => each.app?.kind !== "registered");
+      this.tokens = this.tokens.filter((each) => this.holders.get(each.id) !== remove[1]);
       return ok({ ok: true });
     }
     return super.answer(method, path, body, query);
@@ -222,21 +263,7 @@ describe("registering an app by hand", () => {
   it("removes one after asking, saying it disconnects whoever connected it", async () => {
     const user = userEvent.setup();
     const api = new FakeAgentsNovi();
-    api.apps = [
-      {
-        id: newId(),
-        name: "Reports bot",
-        addresses: ["https://bot.example.com/callback"],
-        secret: false,
-        createdAt: NOW,
-        people: 1,
-      },
-    ];
-    api.addToken("Reports bot", {
-      kind: "registered",
-      address: null,
-      sentTo: "bot.example.com",
-    });
+    api.connect(api.addApp("Reports bot"));
     openApp("/admin/agents", api);
     expect(await screen.findByText(/Connected by 1 person/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Remove" }));
@@ -251,6 +278,33 @@ describe("registering an app by hand", () => {
 });
 
 describe("everyone's tokens and apps", () => {
+  it("disconnects a registered app, which is then counted as connected by one person fewer", async () => {
+    const user = userEvent.setup();
+    const api = new FakeAgentsNovi();
+    const [reports, planning] = [api.addApp("Reports bot"), api.addApp("Planning")];
+    api.connect(reports);
+    api.connect(planning);
+    api.connect(planning, { id: newId(), name: "Cy Coe" });
+    openApp("/admin/agents", api);
+    const apps = await screen.findByRole("region", { name: "Registered apps" });
+    const saying = async (name: string) =>
+      (await within(apps).findByText(name)).closest("li")?.textContent;
+    expect(await saying("Reports bot")).toContain("Connected by 1 person");
+    expect(await saying("Planning")).toContain("Connected by 2 people");
+
+    const row = (await screen.findByText("Reports bot, Bo Berg’s")).closest("li");
+    if (!row) throw new Error("No row.");
+    await user.click(within(row).getByRole("button", { name: "Disconnect" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Disconnect “Reports bot”?" });
+    await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => expect(screen.queryByText("Reports bot, Bo Berg’s")).toBeNull());
+    await waitFor(async () =>
+      expect(await saying("Reports bot")).toContain("Connected by 0 people"),
+    );
+    expect(await saying("Planning")).toContain("Connected by 2 people");
+    expect(screen.getByText("Planning, Cy Coe’s")).toBeTruthy();
+  });
+
   it("tells an app from a token, by its host, and disconnects it", async () => {
     const user = userEvent.setup();
     const api = new FakeAgentsNovi();
