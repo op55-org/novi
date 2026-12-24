@@ -91,7 +91,8 @@ describe("what a function declares of itself", () => {
   it("says whether totals may be drawn, and whether a summary keeps its column's meaning", () => {
     const stage: Stage = { aggregations: [{ name: "v", expr: call("added", [col("total")]) }] };
     const [plain] = describedWith(stage, aggregate("added"));
-    expect(plain).toMatchObject({ semanticType: null });
+    expect(plain?.name).toBe("v");
+    expect(plain?.semanticType).toBeUndefined();
     expect(plain?.additive).not.toBe(true);
     const [said] = describedWith(stage, aggregate("added", { additive: true, keepsMeaning: true }));
     expect(said).toMatchObject({ semanticType: "currency", additive: true });
