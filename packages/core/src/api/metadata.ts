@@ -38,7 +38,8 @@ export const tableMetadataSchema = tableWithFieldsSchema.extend({
    * (`largeTableRows`), so a new question on it opens on a recent period of
    * its main time column. Told as well to someone who is not told the
    * estimate (`rowEstimate` null under a row policy), and to them only where
-   * the table has such a column: the period they then see says as much.
+   * the table has such a column: the period they then see says as much. Their
+   * agents are told the same.
    */
   large: z.boolean(),
   /** Opaque identity of this person's effective access and the fields shown in answers. */

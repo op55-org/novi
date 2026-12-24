@@ -3955,8 +3955,11 @@ share, each seeing their own rows, is where a period matters most, and
 opening it on one says that it is large anyway: the period stands in the
 sentence. So the word tells them that the estimate reaches the setting,
 and nothing finer. Without a main time column no period would show, and
-they are told `large: false`. The estimate, the fields' profiles, a list
-of tables, and an agent's tools (`large` is null there) say nothing of it.
+they are told `large: false`. An agent of theirs is told exactly that, by
+the same rule (`toldLarge` in `apps/server/src/datasources/metadata.ts`):
+its tools say `large` where the person's page would, and never the
+estimate. The fields' profiles and a page's list of tables say nothing of
+it.
 
 `isLargeTable`, `openingFilter`, and `newQuery` (`packages/query`) hold
 the rule, and nothing else says what large means:
@@ -3977,8 +3980,8 @@ the rule, and nothing else says what large means:
   main time column (`onlyPeriod`) says "No rows from the previous 30 days
   and today" and offers "Show all dates", which removes the filter.
 - An agent is told instead: `list_tables` and `describe_table` say whether
-  a table is large and what its main time column is. Nothing is added to
-  an agent's query.
+  a table is large, as its person's page is told, and what its main time
+  column is. Nothing is added to an agent's query.
 
 ### Large tables
 

@@ -7,6 +7,7 @@ import {
   settingsRoutes,
   type TableMetadata,
   tableStateSchema,
+  tokenRoutes,
   toRelationInfo,
 } from "@novi/core";
 import { newQuery } from "@novi/query";
@@ -225,33 +226,51 @@ describe("an administrator's main time column", () => {
   });
 });
 
-describe("what an agent is told of a large table", () => {
-  type Told = { rowEstimate: number | null; large: boolean | null; mainTime: string | null };
-  /** What the two tools that describe a table say of the events table. */
-  async function told(): Promise<Told[]> {
-    const client = await connect(
-      world.server,
-      (await makeToken(world.analyst, ["data:read"])).secret,
-    );
-    try {
-      const table = await events();
-      const described = structured(
-        await client.callTool({ name: "describe_table", arguments: { tableId: table.id } }),
-      ) as { data: { table: Told } };
-      const listed = structured(
-        await client.callTool({
-          name: "list_tables",
-          arguments: { dataSourceId: world.ids.source, words: "events" },
-        }),
-      ) as { data: { tables: Told[] } };
-      return [described.data.table, ...listed.data.tables].map(
-        ({ rowEstimate, large, mainTime }) => ({ rowEstimate, large, mainTime }),
-      );
-    } finally {
-      await client.close();
-    }
+/** What a tool that describes a table says of its size. */
+type AgentTold = {
+  rowEstimate: number | null;
+  large: boolean;
+  mainTime: string | null;
+  rowsLimited: boolean;
+};
+
+/** What each of the two tools that describe a table says of one to an agent of `person`. */
+async function toldToAgent(
+  person: TestClient,
+  tableId: string,
+  words: string,
+): Promise<{ told: AgentTold[]; answers: unknown[] }> {
+  const { secret, id } = await makeToken(person, ["content:read"]);
+  const client = await connect(world.server, secret);
+  try {
+    const described = await client.callTool({ name: "describe_table", arguments: { tableId } });
+    const listed = await client.callTool({
+      name: "list_tables",
+      arguments: { dataSourceId: world.ids.source, words },
+    });
+    const { data: one } = structured(described) as { data: { table: AgentTold } };
+    const { data: list } = structured(listed) as { data: { tables: AgentTold[] } };
+    return {
+      told: [one.table, ...list.tables].map(({ rowEstimate, large, mainTime, rowsLimited }) => ({
+        rowEstimate,
+        large,
+        mainTime,
+        rowsLimited,
+      })),
+      answers: [described, listed],
+    };
+  } finally {
+    await client.close();
+    await person.ok(tokenRoutes.revoke, { params: { id } });
   }
-  const twice = (of: Told) => [of, of];
+}
+
+describe("what an agent is told of a large table", () => {
+  const told = async () => (await toldToAgent(world.analyst, (await events()).id, "events")).told;
+  const twice = (of: Omit<AgentTold, "rowsLimited">) => {
+    const each = { ...of, rowsLimited: false };
+    return [each, each];
+  };
 
   it("is its size, whether that counts as large here, and its main time column", async () => {
     expect(await told()).toEqual(
@@ -300,10 +319,11 @@ describe("what an agent is told of a large table", () => {
 });
 
 /**
- * Who is told what of a table's size. Orders is seen whole by the
- * administrator, the analyst, and the viewer, and through a row policy by
- * the seller, who is told that it is large, and only where it has a main
- * time to open on: never how large.
+ * Who is told what of a table's size, on their pages and through an agent
+ * of theirs alike. Orders is seen whole by the administrator, the analyst,
+ * and the viewer, and through a row policy by the seller, who is told that
+ * it is large, and only where it has a main time to open on: never how
+ * large.
  */
 describe("a table's size, by who asks", () => {
   beforeAll(async () => {
@@ -441,6 +461,11 @@ describe("a table's size, by who asks", () => {
       }).toEqual(told);
     }
     expect(named).toHaveLength(1);
+    // An agent of theirs is told as much of its size as their page, by both tools.
+    const { rowEstimate, large, mainTime, access } = read;
+    const same = { rowEstimate, large, mainTime, rowsLimited: access.rowsLimited };
+    expect((await toldToAgent(client, world.ids.orders, "orders")).told).toEqual([same, same]);
+    expect(access.rowsLimited).toBe(who === "seller");
   });
 
   it("is nothing but that one word to someone under a row policy, by any way they can ask", async () => {
@@ -469,25 +494,11 @@ describe("a table's size, by who asks", () => {
       );
       answers.push({ message: refusal.message, details: refusal.details });
     }
-    const client = await connect(world.server, (await makeToken(seller, ["data:read"])).secret);
-    try {
-      const described = await client.callTool({
-        name: "describe_table",
-        arguments: { tableId: ids.orders },
-      });
-      const found = await client.callTool({
-        name: "list_tables",
-        arguments: { dataSourceId: ids.source, words: "orders" },
-      });
-      // An agent is told that it is not told.
-      const untold = { rowEstimate: null, large: null, rowsLimited: true };
-      expect(structured(described)).toMatchObject({ data: { table: untold } });
-      expect(structured(found)).toMatchObject({ data: { tables: [untold] } });
-      answers.push(described, found);
-    } finally {
-      await client.close();
-    }
-    answers.push(listed);
+    // Their agent is told the same word, and no more.
+    const agent = await toldToAgent(seller, ids.orders, "orders");
+    const word = { rowEstimate: null, large: true, mainTime: "placed_at", rowsLimited: true };
+    expect(agent.told).toEqual([word, word]);
+    answers.push(...agent.answers, listed);
     expect(JSON.stringify(answers)).not.toContain(String(ROWS));
     // The same ways tell someone who sees every row how many there are.
     const whole = await world.analyst.ok(metadataRoutes.table, { params: { id: ids.orders } });
@@ -496,8 +507,13 @@ describe("a table's size, by who asks", () => {
 
   it("follows the setting for someone under a row policy as for anyone", async () => {
     await orders(kept);
-    const read = async (who: Person) =>
-      (await world[who].ok(metadataRoutes.table, { params: { id: world.ids.orders } })).large;
+    /** What their page says, and each tool of an agent of theirs; one answer, being the same. */
+    const read = async (who: Person) => {
+      const page = await world[who].ok(metadataRoutes.table, { params: { id: world.ids.orders } });
+      const { told } = await toldToAgent(world[who], world.ids.orders, "orders");
+      expect(told.map((each) => each.large)).toEqual([page.large, page.large]);
+      return page.large;
+    };
     const { revision } = await world.admin.ok(settingsRoutes.get, {});
     const set = await world.admin.ok(settingsRoutes.update, {
       body: { revision, largeTableRows: null },

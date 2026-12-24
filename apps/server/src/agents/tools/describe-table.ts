@@ -1,9 +1,7 @@
 import { describeTableInput, describeTableOutput } from "@novi/core";
-import { isLargeTable } from "@novi/query";
 import { eq } from "drizzle-orm";
 import { tableWithFields } from "../../datasources/metadata.ts";
 import { dataSources } from "../../db/schema.ts";
-import { readInstanceSettings } from "../../services/settings.ts";
 import { engineTakes } from "../answers.ts";
 import { defineTool } from "../registry.ts";
 
@@ -26,7 +24,6 @@ export const describeTable = defineTool({
       .where(eq(dataSources.id, table.datasourceId));
     const engine = source ? context.services.engines.get(source.engine) : undefined;
     const driver = engine?.driver;
-    const settings = await readInstanceSettings(context.services.db);
     const fields = table.fields.map((field) => {
       const profile = field.fingerprint;
       return {
@@ -69,7 +66,7 @@ export const describeTable = defineTool({
           description: table.description,
           kind: table.kind,
           rowEstimate: table.rowEstimate,
-          large: table.access.rowsLimited ? null : isLargeTable(table, settings),
+          large: table.large,
           // A column an administrator chose may have left the table since.
           mainTime: table.fields.some((field) => field.name === table.mainTime)
             ? table.mainTime

@@ -67,8 +67,8 @@ export function describeFieldForAdmin(row: FieldRow): Field {
  * (how many there are, and each field's profile of values) is told only to
  * someone who sees all its rows (`seesAllRows`): under a row policy,
  * neither, whatever the list or tool asking. One thing learnt from them is
- * told: that the table is large, with its fields (`describeTable`). The one
- * place a table's metadata is given out from.
+ * told: that the table is large (`toldLarge`). The one place a table's
+ * metadata is given out from.
  */
 function describeSummary(row: TableRow, access: TableAccess, forAdmin: boolean): TableSummary {
   const limited = !seesAllRows(access);
@@ -93,13 +93,28 @@ function describeSummary(row: TableRow, access: TableAccess, forAdmin: boolean):
 }
 
 /**
- * A table with its fields, as `access` lets it be told, and whether it is
- * large. Someone under a row policy is told that too, so a table many
- * tenants share opens on a recent period for each of them, but only where
- * the table has a main time column to open on: the period in the sentence
- * then says it anyway. Where there is none, it would tell them something of
- * the rows they may not see for nothing.
+ * Whether someone with `access` to a table is told that it is large: the
+ * one rule, for their pages and for an agent of theirs. Someone under a row
+ * policy is told too, so a table many tenants share opens on a recent
+ * period for each of them, but only where the table has a main time column
+ * to open on: the period in the sentence then says it anyway. Where there
+ * is none, it would tell them something of the rows they may not see for
+ * nothing. `fieldRows` are the table's active fields, or the one of them
+ * its main time names.
  */
+function toldLarge(
+  row: TableRow,
+  fieldRows: readonly FieldRow[],
+  access: TableAccess,
+  settings: InstanceSettings,
+): boolean {
+  if (!isLargeTable(row, settings)) return false;
+  if (seesAllRows(access)) return true;
+  const table = { ...describeSummary(row, access, false), fields: fieldRows.map(describeField) };
+  return mainTimeColumn(toRelationInfo(table)) !== undefined;
+}
+
+/** A table with its fields, as `access` lets it be told, and whether it is large (`toldLarge`). */
 function describeTable(
   row: TableRow,
   fieldRows: FieldRow[],
@@ -116,11 +131,10 @@ function describeTable(
       ...describe(field),
       ...(summary.access.rowsLimited ? { fingerprint: null } : {}),
     }));
-  const table = { ...summary, fields };
-  const opens = !summary.access.rowsLimited || mainTimeColumn(toRelationInfo(table)) !== undefined;
   return {
-    ...table,
-    large: opens && isLargeTable(row, settings),
+    ...summary,
+    fields,
+    large: toldLarge(row, fieldRows, access, settings),
     accessKey: checker.tableAccessKey(secrets, row.id, access, fields),
   };
 }
@@ -314,6 +328,34 @@ export async function tableSummaries(
     out.push(describeSummary(row, access, checker.isAdmin));
   }
   return out;
+}
+
+/**
+ * Which of the tables `ids` the subject is told are large (`toldLarge`), for
+ * a list that says so of tables without their fields: only the field each
+ * one's main time names is read.
+ */
+export async function largeTables(
+  services: Pick<Services, "db">,
+  checker: AccessChecker,
+  ids: readonly string[],
+): Promise<ReadonlySet<string>> {
+  const large = new Set<string>();
+  if (ids.length === 0) return large;
+  const settings = await readInstanceSettings(services.db);
+  const rows = await services.db
+    .select({ table: tables, field: fields })
+    .from(tables)
+    .leftJoin(
+      fields,
+      and(eq(fields.tableId, tables.id), eq(fields.name, tables.mainTime), eq(fields.active, true)),
+    )
+    .where(and(inIds(tables.id, [...ids]), eq(tables.active, true)));
+  for (const { table, field } of rows) {
+    const access = await seenAccess(checker, table);
+    if (access && toldLarge(table, field ? [field] : [], access, settings)) large.add(table.id);
+  }
+  return large;
 }
 
 /** Tables asked for by id, and by schema and name as questions name them. */
