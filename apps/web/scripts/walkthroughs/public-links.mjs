@@ -507,10 +507,10 @@ async function walk(viewport) {
   const visibleContents = (await contents.allInnerTexts()).join("\n");
   assert.match(visibleContents, /Go · https:\/\/example.com/);
   assert.match(visibleContents, /Orders by month/);
-  assert.match(visibleContents, /Status · Category or text/);
+  assert.match(visibleContents, /^Status · Category or text · Is$/m);
   assert.match(
     visibleContents,
-    /Filters Orders, Revenue, Average order, Orders by month, Revenue by channel/,
+    /^Filters Orders · Status, Revenue · Status, Average order · Status, Orders by month · Status, Revenue by channel · Status$/m,
   );
   assert.match(visibleContents, /Choices from orders\.status/);
   assert.match(visibleContents, /select count\(\*\) as order_count from orders/);
