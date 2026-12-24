@@ -1,6 +1,5 @@
 import type http from "node:http";
 import https from "node:https";
-import type { AddressInfo } from "node:net";
 import { type TestCertificate, testCertificate } from "./certificates.ts";
 
 /**
@@ -60,17 +59,20 @@ export interface Seen {
 }
 
 /** What a test does to a request instead of what the service would. */
-export type Interference =
-  /** Answers this. A string body is sent as it is. */
-  | { status: number; headers?: Record<string, string>; body?: string | object }
+export interface Interference {
+  /** Answers this, with `headers` and `body`; a string body is sent as it is. */
+  status?: number;
+  headers?: Record<string, string>;
+  body?: string | object;
   /** Closes the connection without an answer; `after` the statement was taken in. */
-  | { hangUp: "before" | "after" }
+  hangUp?: "before" | "after";
   /** Answers as it would, this much later, in milliseconds. */
-  | { late: number }
-  /** Sends the first `bytes` of the answer, then closes the connection. */
-  | { cutAt: number }
+  late?: number;
+  /** Sends this many bytes of the answer, then closes the connection. */
+  cutAt?: number;
   /** Sends this instead of the body it would. */
-  | { instead: string };
+  instead?: string;
+}
 
 interface Held {
   sent: SentStatement;
@@ -117,6 +119,13 @@ const MOST_INLINE = 25 * 1024 * 1024;
 /** The bytes the service is taken to count for rows: its own measure, not the JSON's. */
 const sizeOf = (rows: Held["rows"]): number =>
   rows.reduce((sum, row) => sum + row.reduce((own, value) => own + 8 + (value?.length ?? 0), 0), 0);
+
+/** The port a server listens at. */
+function portOf(server: https.Server | undefined): number {
+  const address = server?.address();
+  if (typeof address !== "object" || address === null) throw new Error("The stand-in is not started.");
+  return address.port;
+}
 
 export class DatabricksStandin {
   readonly certificate: TestCertificate = testCertificate([`DNS:${WORKSPACE}`, "IP:127.0.0.1"]);
@@ -195,11 +204,11 @@ export class DatabricksStandin {
   }
 
   get port(): number {
-    return (this.#workspace?.address() as AddressInfo).port;
+    return portOf(this.#workspace);
   }
 
   get storagePort(): number {
-    return (this.#storage?.address() as AddressInfo).port;
+    return portOf(this.#storage);
   }
 
   /** Requests that hold `part` in their method and path. */
@@ -242,24 +251,24 @@ export class DatabricksStandin {
     const pieces: Buffer[] = [];
     for await (const piece of request as AsyncIterable<Buffer>) pieces.push(piece);
     const found = this.interfere({ server, method, path, earlier }) ?? {};
-    if ("status" in found) {
+    if (found.status !== undefined) {
       const text = typeof found.body === "object" ? JSON.stringify(found.body) : found.body;
       response.writeHead(found.status, found.headers).end(text ?? "");
       return;
     }
-    if ("hangUp" in found && found.hangUp === "before") {
+    if (found.hangUp === "before") {
       request.socket.destroy();
       return;
     }
     const reply = handle(request, Buffer.concat(pieces).toString("utf8"));
-    if ("hangUp" in found) {
+    if (found.hangUp === "after") {
       request.socket.destroy();
       return;
     }
-    if ("late" in found) await new Promise((resolve) => setTimeout(resolve, found.late));
-    const body = "instead" in found ? found.instead : reply.body;
+    if (found.late !== undefined) await new Promise((resolve) => setTimeout(resolve, found.late));
+    const body = found.instead ?? reply.body;
     const headers = { "Content-Type": "application/json" };
-    if ("cutAt" in found) {
+    if (found.cutAt !== undefined) {
       response.writeHead(reply.status, { ...headers, "Content-Length": Buffer.byteLength(body) });
       response.write(body.slice(0, found.cutAt), () => request.socket.destroy());
       return;

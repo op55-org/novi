@@ -201,11 +201,12 @@ describe("Databricks' connection form", () => {
   });
 
   it("reads the workspace's address and the warehouse's path however they were copied", async () => {
-    for (const extra of [
+    const copied: FormValue[] = [
       { host: `https://${WORKSPACE}:${standin.port}/?o=123#sql` },
       { warehouse: `/sql/1.0/warehouses/${WAREHOUSE}` },
       { token: ` ${TOKEN}\n` },
-    ]) {
+    ];
+    for (const extra of copied) {
       expect((await rowsOf(await connect(extra))).rows).toEqual([[1]]);
     }
   });
@@ -602,6 +603,15 @@ describe("a Databricks result", () => {
     // Asked for once.
     expect(asked()).toBe(1);
     zone = "America/New_York";
+    // One that says its offset, and one that is missing, need no zone.
+    const { answer } = standin;
+    standin.answer = () => ({
+      columns: [["at", "TIMESTAMP"]],
+      rows: [["2026-03-08T07:30:00.000Z"], [null]],
+    });
+    expect((await rowsOf(await connect())).rows).toEqual([[at], [null]]);
+    expect(asked()).toBe(1);
+    standin.answer = answer;
     const elsewhere = await failure(rowsOf(await connect()));
     expect(elsewhere).toMatchObject({
       code: "unsupported",
@@ -732,7 +742,8 @@ describe("stopping a Databricks statement", () => {
     // It may be running, so it is counted until the run's own time would have passed.
     expect(Date.now() - from).toBeGreaterThan(500);
     expect(standin.statements.filter(({ text }) => text.includes("novi-run"))).toHaveLength(2);
-  });
+    // Each of the two is waited for as long as its limit and the margin an engine is given.
+  }, 20_000);
 
   it("ends the reading of a result, whose statement has ended by itself", async () => {
     const connection = await connect();
@@ -777,7 +788,7 @@ describe("a Databricks service that is busy, away, or breaks off", () => {
       if (earlier > 0) return undefined;
       return {
         status: 429,
-        headers: path.endsWith("/statements") ? { "Retry-After": "1" } : {},
+        ...(path.endsWith("/statements") ? { headers: { "Retry-After": "1" } } : {}),
         body: { error_code: "REQUEST_LIMIT_EXCEEDED", message: "Too many requests" },
       };
     };

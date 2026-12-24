@@ -359,7 +359,7 @@ describe("Databricks' exact numbers", () => {
 
   it("compute whole numbers as decimals, which never wrap", () => {
     const sum = computed(call("+", [col("quantity"), col("id")]));
-    expect(sum.ok && sum.query.request.text).toContain(
+    expect(sum.ok && sum.request.text).toContain(
       "(CAST(t0.`quantity` AS DECIMAL(19,0)) + CAST(t0.`id` AS DECIMAL(19,0)))",
     );
     const total = compiled("orders", {

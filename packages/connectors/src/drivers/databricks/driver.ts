@@ -565,7 +565,8 @@ class DatabricksConnection implements Connection {
             break;
           }
           const written = readRow(row, columns.length);
-          if (!inUtc && instants.some((index) => !zoned(written[index] ?? "Z"))) {
+          // A missing one says no time.
+          if (!inUtc && instants.some((index) => written[index] != null && !zoned(written[index]))) {
             await untilAborted(this.#showsUtc(), controller.signal);
             inUtc = true;
           }

@@ -63,7 +63,7 @@ interface Answer {
 }
 
 /** A value as its driver would hand it over, from the service's text. */
-function valueOf(text: string | null, type: string): unknown {
+function readValue(text: string | null, type: string): unknown {
   if (text === null) return null;
   if (type === "DOUBLE" || type === "FLOAT") return Number(text);
   return type === "BOOLEAN" ? text === "true" : text;
@@ -122,7 +122,7 @@ function client(target: Warehouse) {
     return {
       names: columns.map((column) => column.name),
       rows: rows.map((row) =>
-        row.map((value, index) => valueOf(value, columns[index]?.type_name ?? "STRING")),
+        row.map((value, index) => readValue(value, columns[index]?.type_name ?? "STRING")),
       ),
     };
   };
