@@ -537,6 +537,80 @@ describe("the tables a picker offers, and tables read by name", () => {
     },
   );
 
+  // Every source at once: events is the other one's, which Everyone may only see.
+  const found: { who: Who; tables: string[] }[] = [
+    { who: "admin", tables: ["warehouse.events", "public.orders", "hr.salaries"] },
+    { who: "analyst", tables: ["public.orders", "hr.salaries"] },
+    { who: "seller", tables: ["public.orders"] },
+    { who: "viewer", tables: [] },
+  ];
+
+  it.each(found)(
+    "finds for $who, by name, the tables of any source they may build on, every part full",
+    async ({ who, tables }) => {
+      const { items, sizes } = await everyPart(async (cursor) => {
+        const part = await world[who].ok(searchRoutes.tables, {
+          query: { q: "E", limit: 1, ...(cursor ? { cursor } : {}) },
+        });
+        return { items: part.tables, nextCursor: part.nextCursor };
+      });
+      // Names that start with the words come first; customers, hidden in the data model, never.
+      expect(items.map(named)).toEqual(tables);
+      expect(sizes.reduce((sum, size) => sum + size, 0)).toBe(tables.length);
+      expect(sizes.slice(0, -1).every((size) => size === 1)).toBe(true);
+    },
+  );
+
+  it("names the source of a table it finds, by either of its names, words taken as they are", async () => {
+    const find = async (q: string) =>
+      (await world.admin.ok(searchRoutes.tables, { query: { q } })).tables;
+    expect(await find("event")).toEqual([
+      {
+        id: elsewhere.id,
+        datasourceId: expect.any(String),
+        datasourceName: "Warehouse",
+        schema: "warehouse",
+        name: "events",
+        displayName: "Events",
+        description: null,
+      },
+    ]);
+    await world.admin.ok(metadataRoutes.updateTable, {
+      params: { id: elsewhere.id },
+      body: { displayName: "Page views, 100%" },
+    });
+    try {
+      // What people call it, and what the database does.
+      expect((await find("page views")).map(named)).toEqual(["warehouse.events"]);
+      expect((await find("EVENTS")).map(named)).toEqual(["warehouse.events"]);
+      expect((await find("0%")).map(named)).toEqual(["warehouse.events"]);
+      expect(await find("%")).toHaveLength(1);
+      expect(await find("_")).toEqual([]);
+    } finally {
+      await world.admin.ok(metadataRoutes.updateTable, {
+        params: { id: elsewhere.id },
+        body: { reset: ["displayName"] },
+      });
+    }
+  });
+
+  it("goes on only under the words, and for the person, a cursor was given for", async () => {
+    const { nextCursor } = await world.admin.ok(searchRoutes.tables, {
+      query: { q: "e", limit: 1 },
+    });
+    if (nextCursor === null) throw new Error("The list ended.");
+    for (const [client, q] of [
+      [world.admin, "s"],
+      [world.analyst, "e"],
+    ] as const) {
+      await client.fails(
+        searchRoutes.tables,
+        { query: { q, cursor: nextCursor } },
+        "invalid-request",
+      );
+    }
+  });
+
   const seen: { who: Who; tables: string[] }[] = [
     { who: "admin", tables: ["hr.salaries", "public.customers", "public.orders"] },
     { who: "seller", tables: ["public.customers", "public.orders"] },

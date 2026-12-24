@@ -13,6 +13,7 @@ import {
   sameFieldState,
   type TableAccess,
   type TableEdit,
+  type TableMatch,
   type TableMetadata,
   type TableName,
   type TableSummary,
@@ -262,6 +263,103 @@ export async function tableList(
     for (const table of part.items) table.keyIssues = issues.get(table.id);
   }
   return { tables: part.items, nextCursor: part.nextCursor };
+}
+
+/** How many characters of a name a search's order reads: a cursor holds the key, which has a size. */
+const ORDERED_NAME = 200;
+
+/**
+ * The tables of any data source whose name or display name holds the
+ * words, among those the subject may start a question on: shown in the
+ * data model, on an engine that builds questions, and with `query`, which
+ * the statement decides for every source at once. The name that is the
+ * words comes first, then names that start with them, then the others,
+ * each by display name. A substring has no index to use, so each part
+ * reads the name of every table there is.
+ */
+export async function searchTables(
+  services: Pick<Services, "db" | "secrets" | "engines">,
+  checker: AccessChecker,
+  input: { q: string; cursor?: string | undefined; limit?: number | undefined },
+): Promise<{ tables: TableMatch[]; nextCursor: string | null }> {
+  const { q } = input;
+  const starts = `${likeLiteral(q)}%`;
+  const parts: KeyPart[] = [
+    {
+      expr: sql`(case when lower(${tables.displayName}) = lower(${q}) or lower(${tables.name}) = lower(${q}) then 0 when ${tables.displayName} ilike ${starts} or ${tables.name} ilike ${starts} then 1 else 2 end)`,
+      kind: "number",
+      direction: "asc",
+    },
+    {
+      expr: sql`lower(left(${tables.displayName}, ${sql.raw(String(ORDERED_NAME))})) collate "C"`,
+      kind: "text",
+      direction: "asc",
+    },
+    { expr: sql`${tables.id}`, kind: "text", direction: "asc" },
+  ];
+  const building = services.engines
+    .list()
+    .filter((engine) => engine.driver.capabilities.structured)
+    .map((engine) => engine.driver.id);
+  const where = and(
+    eq(tables.active, true),
+    eq(tables.visible, true),
+    or(ilike(tables.displayName, `%${starts}`), ilike(tables.name, `%${starts}`)),
+    sql`${tables.datasourceId} in (select ${dataSources.id} from ${dataSources} where ${inTexts(dataSources.engine, building)})`,
+    tableAllows(await checker.dataReach("query"), {
+      id: sql`${tables.id}`,
+      datasourceId: sql`${tables.datasourceId}`,
+      schema: sql`${tables.schema}`,
+    }),
+  );
+  const part = await judgedPart<TableRow, TableRow>({
+    parts,
+    sources: [
+      (cursor, limit) =>
+        readKeyed<TableRow>(
+          services.db,
+          tables,
+          getTableColumns(tables),
+          parts,
+          where,
+          cursor,
+          limit,
+        ),
+    ],
+    cursor: input.cursor,
+    limit: input.limit ?? 50,
+    // The ranking reads the words, so a cursor goes on only under the words that gave it.
+    seal: cursorSeal(services.secrets, checker.subject, JSON.stringify(["search-tables", q])),
+    judge: (rows) =>
+      Promise.all(
+        rows.map(async (row) => ((await seenAccess(checker, row))?.level === "query" ? row : null)),
+      ),
+  });
+  const named =
+    part.items.length === 0
+      ? []
+      : await services.db
+          .select({ id: dataSources.id, name: dataSources.name })
+          .from(dataSources)
+          .where(inIds(dataSources.id, [...new Set(part.items.map((row) => row.datasourceId))]));
+  const sources = new Map(named.map((source) => [source.id, source.name] as const));
+  return {
+    tables: part.items.flatMap((row) => {
+      // One removed since the tables were read has no tables to offer.
+      const datasourceName = sources.get(row.datasourceId);
+      if (datasourceName === undefined) return [];
+      return {
+        id: row.id,
+        datasourceId: row.datasourceId,
+        datasourceName,
+        schema: row.schema,
+        name: row.name,
+        displayName: row.displayName,
+        description: row.description,
+      };
+    }),
+    nextCursor: part.nextCursor,
+  };
 }
 
 /**

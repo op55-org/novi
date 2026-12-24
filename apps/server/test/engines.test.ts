@@ -17,6 +17,7 @@ import {
   NoviError,
   questionRoutes,
   runRoutes,
+  searchRoutes,
   SQLITE_FUNCTIONS,
   type StructuredQuery,
   valueAt,
@@ -774,6 +775,12 @@ describe("an engine's languages", () => {
     expect(datasources.find((item) => item.id === source.id)?.languages).toEqual([
       { id: "toyplain", displayName: "ToyPlain", syntax: plainLanguage.syntax, sql: false },
     ]);
+    // No question can be built on its table, so searching for one to start on does not find it.
+    expect(
+      (await admin.ok(searchRoutes.tables, { query: { q: "sales" } })).tables.filter(
+        (table) => table.datasourceId === source.id,
+      ),
+    ).toEqual([]);
     const counted = await runResult(admin, runRoutes.adHoc, {
       body: {
         query: { ...native(source.id, "SELECT count(*) AS n FROM sales", "toyplain"), tags: [] },
